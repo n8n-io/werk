@@ -12,6 +12,10 @@ function devOnly(): never {
   throw new Error('Only available in the dev build.');
 }
 
+function pinnedOnly(): never {
+  throw new Error('Cannot switch databases when --user-data-dir is set.');
+}
+
 /** `restart` tears the app's state down and builds it again on the folder `userData` now points at. */
 export function devDataHandlers(
   dev: DevData,
@@ -23,7 +27,23 @@ export function devDataHandlers(
       devDataUse: devOnly,
       devDataDelete: devOnly,
       devDataReveal: devOnly,
-      devAppearance: devOnly,
+      devAppearance(mode) {
+        nativeTheme.themeSource = mode;
+      },
+    };
+  }
+
+  if (dev.isPinned) {
+    return {
+      devData: () => dev.state(),
+      devDataUse: pinnedOnly,
+      devDataDelete: pinnedOnly,
+      devDataReveal() {
+        void shell.openPath(app.getPath('userData'));
+      },
+      devAppearance(mode) {
+        nativeTheme.themeSource = mode;
+      },
     };
   }
 

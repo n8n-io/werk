@@ -17,13 +17,21 @@ import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import type {AppContext} from '../app-context';
 import {locateFile} from '../locate-file';
 import {ripgrepArgs} from '../search-args';
+import {parseWslUncPath} from '../wsl/wsl';
+import {
+  listLocalFiles,
+  MAX_FILE_MATCHES,
+  MAX_FILES_LISTED,
+  normalizeFileQuery,
+  scoreIndexedPath,
+  TopKMatches,
+  type WorkspaceFileIndex,
+} from './file-index';
 
 /** Past these a file isn't shown in a tab: open it in its own app instead. */
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_MATCHES = 200;
-const MAX_FILES_LISTED = 200_000;
-const MAX_FILE_MATCHES = 100;
 
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -79,36 +87,19 @@ export interface WorkspaceFS {
     query: string,
     options?: SearchOptions,
   ): Promise<CodeMatch[]>;
-  searchFiles(path: string, query: string): Promise<string[]>;
+  searchFiles(
+    path: string,
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
+  warmFiles?(path: string): void;
 }
 
-/** Subsequence match, scored so prefix and word-start hits rank first; -1 for no match. */
-function fuzzy(q: string, t: string): number {
-  const at = t.indexOf(q);
-  if (at === 0) return 1000;
-  if (at > 0) return (/[\s/._-]/.test(t[at - 1]!) ? 800 : 500) - at;
-  let i = 0;
-  let s = 0;
+/** Scores a single path without an index (fallback when no WorkspaceFileIndex is wired). */
+function scorePathDirect(q: string, path: string): number {
+  const lower = path.toLowerCase();
 
-  for (let j = 0; j < t.length && i < q.length; j++)
-    if (t[j] === q[i]) {
-      s += j === 0 || /[\s/._-]/.test(t[j - 1]!) ? 10 : 1;
-      i++;
-    }
-
-  return i === q.length ? s : -1;
-}
-
-/** How well a path matches a file-name search: hits in the file's own name beat hits in its folders. */
-function pathScore(query: string, path: string): number {
-  const q = query.toLowerCase().replace(/\s+/g, '');
-  const p = path.toLowerCase();
-  const name = p.slice(p.lastIndexOf('/') + 1);
-  const inName = fuzzy(q, name);
-  if (inName >= 0) return 10_000 + inName - name.length;
-  const inPath = fuzzy(q, p);
-
-  return inPath < 0 ? -1 : inPath - p.length / 100;
+  return scoreIndexedPath(q, lower, lower.lastIndexOf('/') + 1);
 }
 
 /** Shared artifact classification pipeline for local and cloud file reads. */
@@ -197,17 +188,32 @@ async function classifyFileArtifact(opts: {
   return {...where, type: 'text', text};
 }
 
+function normalizeRelativeOutputPath(p: string): string {
+  return p.replace(/^\.[\\/]/, '').replaceAll('\\', '/');
+}
+
 /** ripgrep over a local folder (see ripgrepArgs), stopped after MAX_MATCHES lines. Paths come back relative to cwd. */
 function ripgrep(
   cwd: string,
   query: string,
   options?: SearchOptions,
   hidden = true,
+  forceLocal = false,
 ): Promise<CodeMatch[]> {
+  const wsl =
+    !forceLocal && process.platform === 'win32' ? parseWslUncPath(cwd) : null;
+
+  const rgArgs = ripgrepArgs(query, options, {hidden});
+  const cmd = wsl ? 'wsl.exe' : 'rg';
+  const argv = wsl
+    ? ['-d', wsl.distro, '--cd', wsl.linuxPath, '--exec', 'rg', ...rgArgs]
+    : rgArgs;
+
   return new Promise((resolve, reject) => {
-    const rg = spawn('rg', ripgrepArgs(query, options, {hidden}), {
-      cwd,
+    const rg = spawn(cmd, argv, {
+      ...(wsl ? {} : {cwd}),
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     });
 
     const matches: CodeMatch[] = [];
@@ -216,14 +222,14 @@ function ripgrep(
 
     rg.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       if (matches.length >= MAX_MATCHES) return;
-      const lines = (rest + chunk).split('\n');
+      const lines = (rest + chunk).split(/\r?\n/);
       rest = lines.pop() ?? '';
 
       for (const l of lines) {
         const m = /^(.*?):(\d+):(.*)$/.exec(l);
         if (!m) continue;
         matches.push({
-          path: m[1]!.replace(/^\.\//, ''),
+          path: normalizeRelativeOutputPath(m[1]!),
           line: Number(m[2]),
           text: m[3]!.trim(),
         });
@@ -245,96 +251,22 @@ function ripgrep(
     );
 
     // 0: matches, 1: none, a signal: we had enough and stopped it.
-    rg.on('close', (code, signal) =>
-      code === 0 || code === 1 || signal
-        ? resolve(matches)
-        : reject(new Error(stderr.trim() || `ripgrep exited with ${code}`)),
-    );
-  });
-}
+    // Note: wsl.exe --exec exits 1 with "execvpe(rg) failed" when rg isn't installed in the distro.
+    rg.on('close', (code, signal) => {
+      if (
+        wsl &&
+        (code === 127 ||
+          (code !== 0 && /execvp|no such file|not found/i.test(stderr)))
+      ) {
+        void ripgrep(cwd, query, options, hidden, true).then(resolve, reject);
 
-/** Runs `rg --files`; entries in `globs` are -g globs, except '--no-ignore'. */
-function rgFiles(
-  cwd: string,
-  globs: string[],
-  hidden = true,
-): Promise<string[]> {
-  const args = ['--files', ...(hidden ? ['--hidden'] : []), '--color=never'];
-
-  for (const g of globs)
-    if (g === '--no-ignore') args.push(g);
-    else args.push('-g', g);
-
-  return new Promise((resolve, reject) => {
-    const rg = spawn('rg', [...args, '.'], {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
-    const files: string[] = [];
-    let rest = '';
-    let stderr = '';
-
-    rg.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      if (files.length >= MAX_FILES_LISTED) return;
-      const lines = (rest + chunk).split('\n');
-      rest = lines.pop() ?? '';
-
-      for (const l of lines) {
-        if (l)
-          files.push(
-            l
-              .replace(/^\.[\\/]/, '')
-              .split('\\')
-              .join('/'),
-          );
-
-        if (files.length >= MAX_FILES_LISTED) {
-          rg.kill();
-          break;
-        }
+        return;
       }
+
+      if (code === 0 || code === 1 || signal) resolve(matches);
+      else reject(new Error(stderr.trim() || `ripgrep exited with ${code}`));
     });
-
-    rg.stderr.setEncoding('utf8').on('data', (c: string) => (stderr += c));
-    rg.on('error', err =>
-      reject(
-        (err as NodeJS.ErrnoException).code === 'ENOENT'
-          ? new Error('File search needs ripgrep (rg) installed.')
-          : err,
-      ),
-    );
-
-    // 0: files, 1: none, 2: some unreadable (still a list), a signal: we had enough.
-    rg.on('close', (code, signal) =>
-      code === 0 || code === 1 || code === 2 || signal
-        ? resolve(files)
-        : reject(new Error(stderr.trim() || `ripgrep exited with ${code}`)),
-    );
   });
-}
-
-/**
- * Every file in a local folder, as ripgrep sees them (honouring .gitignore, .git out). Git folders include hidden files
- * plus gitignored `.env*` files; gitless folders skip dotfiles/dotfolders so internal state like `.n8n-loop` stays hidden.
- */
-async function listLocalFiles(cwd: string, hidden = true): Promise<string[]> {
-  const files = await rgFiles(cwd, ['!.git'], hidden);
-  if (!hidden) return files;
-  const seen = new Set(files);
-  const env = await rgFiles(cwd, [
-    '--no-ignore',
-    '.env*',
-    '!**/.git',
-    '!**/node_modules',
-    '!**/dist',
-    '!**/build',
-    '!**/.turbo',
-  ]).catch(() => []);
-
-  for (const f of env) if (!seen.has(f)) files.push(f);
-
-  return files;
 }
 
 /** True when `dir` (or an ancestor) has a `.git` entry (repo or worktree). */
@@ -366,15 +298,32 @@ function gitIgnored(dir: string, names: string[]): Promise<Set<string>> {
       }
     };
 
-    const git = spawn('git', ['check-ignore', '--stdin'], {
-      cwd: dir,
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
+    const wsl = process.platform === 'win32' ? parseWslUncPath(dir) : null;
+    const git = spawn(
+      wsl ? 'wsl.exe' : 'git',
+      wsl
+        ? [
+            '-d',
+            wsl.distro,
+            '--exec',
+            'git',
+            '-C',
+            wsl.linuxPath,
+            'check-ignore',
+            '--stdin',
+          ]
+        : ['check-ignore', '--stdin'],
+      {
+        ...(wsl ? {} : {cwd: dir}),
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+      },
+    );
 
     let out = '';
     git.stdout.setEncoding('utf8').on('data', (c: string) => (out += c));
     git.on('error', () => finish(new Set()));
-    git.on('close', () => finish(new Set(out.split('\n').filter(Boolean))));
+    git.on('close', () => finish(new Set(out.split(/\r?\n/).filter(Boolean))));
     git.stdin.write(`${names.join('\n')}\n`);
     git.stdin.end();
   });
@@ -386,6 +335,7 @@ export class LocalWorkspaceFS implements WorkspaceFS {
   constructor(
     private readonly mounts: WorkspaceMount[],
     private readonly previewStage: AppContext['previewStage'],
+    private readonly fileIndex?: WorkspaceFileIndex,
   ) {}
 
   get folderCount(): number {
@@ -486,6 +436,8 @@ export class LocalWorkspaceFS implements WorkspaceFS {
       await writeFile(file.absolute, text, 'utf8');
     }
 
+    this.fileIndex?.notifyLocalChange(file.absolute);
+
     return {
       saved: true,
       where: {
@@ -517,6 +469,7 @@ export class LocalWorkspaceFS implements WorkspaceFS {
 
       try {
         await writeFile(file.absolute, bytes, {flag: 'wx'});
+        this.fileIndex?.notifyLocalChange(file.absolute);
 
         return {
           folder: file.folder,
@@ -596,22 +549,37 @@ export class LocalWorkspaceFS implements WorkspaceFS {
     return out.slice(0, MAX_MATCHES);
   }
 
-  async searchFiles(path: string, query: string): Promise<string[]> {
-    const scored: {path: string; s: number}[] = [];
+  warmFiles(path: string): void {
+    if (!this.fileIndex) return;
+
+    for (const {abs} of this.searchDirs(path)) {
+      this.fileIndex.warmLocal(abs, isInGitRepo(abs));
+    }
+  }
+
+  async searchFiles(
+    path: string,
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const q = normalizeFileQuery(query);
+    const topK = new TopKMatches(MAX_FILE_MATCHES);
 
     for (const {name, abs} of this.searchDirs(path)) {
+      if (signal?.aborted) return [];
       const hidden = isInGitRepo(abs);
 
-      for (const f of await listLocalFiles(abs, hidden)) {
-        const s = pathScore(query, f);
-        if (s >= 0) scored.push({path: `${name}/${f}`, s});
+      if (this.fileIndex) {
+        await this.fileIndex.searchLocalDir(abs, name, hidden, q, topK, signal);
+      } else {
+        for (const f of await listLocalFiles(abs, hidden, signal)) {
+          const s = scorePathDirect(q, f);
+          if (s >= 0) topK.push(`${name}/${f}`, s);
+        }
       }
     }
 
-    return scored
-      .sort((a, b) => b.s - a.s)
-      .slice(0, MAX_FILE_MATCHES)
-      .map(x => x.path);
+    return signal?.aborted ? [] : topK.toSortedPaths();
   }
 }
 
@@ -623,6 +591,8 @@ export class CloudWorkspaceFS implements WorkspaceFS {
   constructor(
     private readonly box: CloudSandbox,
     private readonly previewStage: AppContext['previewStage'],
+    private readonly fileIndex?: WorkspaceFileIndex,
+    private readonly cacheScope?: string,
   ) {}
 
   get folderCount(): number {
@@ -733,6 +703,7 @@ export class CloudWorkspaceFS implements WorkspaceFS {
     }
 
     await this.box.writeFile(found.abs, text);
+    if (this.cacheScope) this.fileIndex?.invalidateCloud(this.cacheScope);
 
     return {saved: true, where: found.where};
   }
@@ -823,8 +794,13 @@ export class CloudWorkspaceFS implements WorkspaceFS {
     return out.slice(0, MAX_MATCHES);
   }
 
-  async searchFiles(path: string, query: string): Promise<string[]> {
-    const scored: {path: string; s: number}[] = [];
+  async searchFiles(
+    path: string,
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const q = normalizeFileQuery(query);
+    const topK = new TopKMatches(MAX_FILE_MATCHES);
     const cmd =
       `if command -v rg >/dev/null 2>&1; then ` +
       `rg --files --hidden --color=never -g '!.git' . ; ` +
@@ -833,21 +809,34 @@ export class CloudWorkspaceFS implements WorkspaceFS {
       `else find . -maxdepth 8 -not -path '*/.git/*' -not -path '*/node_modules/*' -type f ; fi | head -n ${MAX_FILES_LISTED}`;
 
     for (const {name, abs} of this.searchDirs(path)) {
-      const res = await this.box.exec(cmd, {cwd: abs, timeoutMs: 15_000});
-      const files = res.output
-        .split('\n')
-        .map(l => l.trim().replace(/^\.\//, ''))
-        .filter(Boolean);
+      if (signal?.aborted) return [];
 
-      for (const f of files) {
-        const s = pathScore(query, f);
-        if (s >= 0) scored.push({path: `${name}/${f}`, s});
+      const listFiles = async () => {
+        const res = await this.box.exec(cmd, {cwd: abs, timeoutMs: 15_000});
+
+        return res.output
+          .split('\n')
+          .map(l => l.trim().replace(/^\.\//, ''))
+          .filter(Boolean);
+      };
+
+      if (this.fileIndex && this.cacheScope) {
+        await this.fileIndex.searchCloudDir(
+          `${this.cacheScope}:${abs}`,
+          listFiles,
+          name,
+          q,
+          topK,
+          signal,
+        );
+      } else {
+        for (const f of await listFiles()) {
+          const s = scorePathDirect(q, f);
+          if (s >= 0) topK.push(`${name}/${f}`, s);
+        }
       }
     }
 
-    return scored
-      .sort((a, b) => b.s - a.s)
-      .slice(0, MAX_FILE_MATCHES)
-      .map(x => x.path);
+    return signal?.aborted ? [] : topK.toSortedPaths();
   }
 }

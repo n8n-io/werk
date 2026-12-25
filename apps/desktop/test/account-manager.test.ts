@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {afterEach, beforeEach, mock, test} from 'node:test';
+import {delimiter, join} from 'node:path';
+import {after, afterEach, beforeEach, mock, test} from 'node:test';
 
 import type {AccountStatus} from '@n8n-werk/protocol/host-api/types';
 
@@ -112,6 +112,14 @@ mock.module('@n8n-werk/host/desktop', {
   },
 });
 
+// Signing in asks `gh` for its token. The machine's own can wait seconds for a keyring, as on CI, so these tests have
+// one that answers at once.
+const ghDir = mkdtempSync(join(tmpdir(), 'loop-account-gh-'));
+writeFileSync(join(ghDir, 'gh'), '#!/bin/sh\necho gho_test\n');
+chmodSync(join(ghDir, 'gh'), 0o755);
+process.env.PATH = `${ghDir}${delimiter}${process.env.PATH ?? ''}`;
+after(() => rmSync(ghDir, {recursive: true, force: true}));
+
 const loadAccount = () => import('../src/main/account.ts');
 
 /** Spins up a tiny local HTTP server to handle `/api/*` sync & sign-out routes. */
@@ -168,7 +176,7 @@ function seedSignedInSession(
 
 async function waitFor(
   predicate: () => boolean,
-  timeoutMs = 3_000,
+  timeoutMs = 10_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
 

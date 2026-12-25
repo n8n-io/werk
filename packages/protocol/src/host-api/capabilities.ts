@@ -13,6 +13,10 @@ type PushName = keyof typeof pushChannels;
 
 const LOCAL_ONLY_INVOKES = [
   'pickFolders',
+  'listGitHubRepos',
+  'cloneGitHubRepo',
+  'createWorkspaceFolder',
+  'wslDistros',
   'saveThreadExport',
   'openThreadImport',
   'openAttachment',
@@ -21,6 +25,8 @@ const LOCAL_ONLY_INVOKES = [
   'openSkill',
   'themes',
   'openThemes',
+  'iconThemes',
+  'openIconThemes',
   'keymap',
   'openKeymap',
   'scanImports',
@@ -105,6 +111,7 @@ const LOCAL_ONLY_INVOKES = [
   'voiceMicStatus',
   'voiceRequestMicPermission',
   'contextMenuAction',
+  'setTitleBarOverlay',
   'takePendingMcpInstall',
 ] as const satisfies readonly InvokeName[];
 
@@ -130,6 +137,7 @@ const LOCAL_ONLY_PUSHES = [
   'filesChanged',
   'checkoutChanged',
   'themesChanged',
+  'iconThemesChanged',
   'keymapChanged',
   'accountChanged',
   'scriptsChanged',

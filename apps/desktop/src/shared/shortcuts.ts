@@ -31,6 +31,7 @@ export type ShortcutIconName =
   | 'threads'
   | 'file-search'
   | 'compose'
+  | 'archive'
   | 'settings'
   | 'terminal'
   | 'tab-plus'
@@ -247,6 +248,18 @@ const SHORTCUT_DEFS = {
     icon: 'threads',
     keys: cmd(at('KeyE')),
   },
+  'next-needy': {
+    category: 'navigation',
+    label: 'Next unread thread',
+    description:
+      'Go to the thread that just chimed, or the next one that needs you.',
+    icon: 'arrow-right',
+    // Off macOS, Ctrl+J is Vim-style navigation's and the shell's newline.
+    keys: {
+      mac: cmd(letter('j')).mac,
+      win: [{mods: ['ctrl', 'alt'], ...letter('j')}],
+    },
+  },
   'quick-open': {
     category: 'navigation',
     label: 'Quick open file',
@@ -260,6 +273,26 @@ const SHORTCUT_DEFS = {
     description: 'Start a fresh thread in the current project or worktree.',
     icon: 'compose',
     keys: windowKey('n', 'KeyN'),
+  },
+  'new-sub-thread': {
+    category: 'navigation',
+    label: 'New sub-thread',
+    description: 'Start a sub-thread under the current thread.',
+    icon: 'compose',
+    keys: ({local}) =>
+      local
+        ? cmd(letter('n'), ['shift'])
+        : either(
+            both({mods: ['alt', 'shift'], ...at('KeyN')}),
+            quietly(cmd(at('KeyN'), ['shift'])),
+          ),
+  },
+  'archive-thread': {
+    category: 'navigation',
+    label: 'Archive thread',
+    description: 'Archive the current thread.',
+    icon: 'archive',
+    keys: cmd(letter('a'), ['shift']),
   },
   settings: {
     category: 'navigation',

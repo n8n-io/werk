@@ -18,6 +18,7 @@ import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {feedbackHandlers} from './handlers/feedback-handlers';
 import {fileHandlers} from './handlers/file-handlers';
+import {iconThemeHandlers} from './handlers/icon-theme-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {issueHandlers} from './handlers/issue-handlers';
 import {keymapHandlers} from './handlers/keymap-handlers';
@@ -130,6 +131,7 @@ function hostHandlers(ctx: AppContext) {
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
     ...themeHandlers(ctx),
+    ...iconThemeHandlers(ctx),
     ...keymapHandlers(ctx),
     ...importHandlers(ctx),
     ...memoryHandlers(ctx),
@@ -432,6 +434,7 @@ export async function createHost({
         context.todos.dispose();
         context.queue.dispose();
         context.fileWatch.stop();
+        context.fileIndex.dispose();
         context.checkoutWatch.stop();
         context.dreamer.stop();
         context.scratchpad.stop();

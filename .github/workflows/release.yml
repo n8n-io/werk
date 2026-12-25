@@ -192,11 +192,29 @@ jobs:
         with:
           retention-days: 7
 
-  verify:
-    needs: [plan, mac, linux]
+  windows:
+    needs: plan
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      needs.mac.result == 'success' && needs.linux.result == 'success'
+      (needs.plan.outputs.operation == 'build' || needs.plan.outputs.operation == 'rehearse')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/desktop'
+      - *set-version
+      - uses: ./.github/actions/windows
+        with:
+          retention-days: 7
+
+  verify:
+    needs: [plan, mac, linux, windows]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success' &&
+      needs.windows.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - *checkout
@@ -296,8 +314,10 @@ jobs:
     if: >-
       always() && !cancelled() && needs.plan.result == 'success' &&
       (needs.plan.outputs.operation == 'cloud' ||
-       (needs.plan.outputs.operation == 'publish' && needs.plan.outputs.target == 'all' &&
-        needs.draft.result == 'success' && needs.draft.outputs.live == 'false'))
+       (needs.plan.outputs.target == 'all' &&
+        needs.draft.result == 'success' && needs.draft.outputs.live == 'false' &&
+        (needs.plan.outputs.operation == 'publish' ||
+         (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true'))))
     runs-on: ubuntu-latest
     environment: release-cloud
     permissions:
@@ -335,8 +355,7 @@ jobs:
       always() && !cancelled() && needs.plan.result == 'success' &&
       needs.draft.result == 'success' &&
       (needs.plan.outputs.operation == 'publish' ||
-       (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true' &&
-        needs.plan.outputs.target == 'desktop')) &&
+       (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true')) &&
       (needs.plan.outputs.target == 'desktop' || needs.draft.outputs.live == 'true' ||
        needs.cloud.result == 'success')
     runs-on: ubuntu-latest

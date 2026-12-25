@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,6 +22,7 @@ import {
   discardFiles,
   discardUnstaged,
   editsIn,
+  forkAndHeadBatch,
   headTexts,
   otherStaged,
   othersOnly,
@@ -344,6 +346,130 @@ test("staging for the agent stages only this thread's part, and reports, keeps o
   );
 });
 
+/**
+ * A repository whose project is `prefix` below its top ('' for the top itself), with a tracked file whose name has a
+ * space and a tracked executable, each changed by this thread and by another one.
+ */
+async function sharedInFolder(prefix: '' | 'pkg/') {
+  const top = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-top-')));
+  execFileSync('git', ['init', '-q', '-b', 'main', top]);
+  sh(top, 'config', 'user.email', 't@t');
+  sh(top, 'config', 'user.name', 't');
+  const root = path.join(top, prefix);
+  mkdirSync(path.join(root, 'src'), {recursive: true});
+  writeFileSync(path.join(root, 'src', 'my file.ts'), 'one\ntwo\nthree\n');
+  writeFileSync(path.join(root, 'src', 'run.sh'), 'a\nb\nc\n');
+  chmodSync(path.join(root, 'src', 'run.sh'), 0o755);
+  sh(top, 'add', '.');
+  // Recorded as executable even where git ignores the bit on disk.
+  sh(top, 'add', '--chmod=+x', `${prefix}src/run.sh`);
+  sh(top, 'commit', '-qm', 'init');
+
+  const folders = [{name: 'pkg', path: root}];
+  const paths = ['src/my file.ts', 'src/run.sh'];
+  const mine = edits(root, [
+    {path: 'src/my file.ts', old: 'one', new: 'ONE'},
+    {path: 'src/run.sh', old: 'a', new: 'A'},
+  ]);
+
+  const others = [
+    {
+      id: 't2',
+      title: 'Other',
+      edits: editsIn(
+        edits(root, [
+          {path: 'src/my file.ts', old: 'three', new: '3'},
+          {path: 'src/run.sh', old: 'c', new: 'C'},
+        ]),
+      ),
+    },
+  ];
+
+  const [r, files] = only(
+    plan(
+      folders,
+      paths,
+      await sharedFiles(folders, paths, mine, others),
+      'own',
+    ),
+  );
+
+  assert.deepEqual(
+    files.map(f => f.content),
+    ['ONE\ntwo\nthree\n', 'A\nb\nc\n'],
+    'only part of each file is planned',
+  );
+
+  return {top, root, r, files};
+}
+
+async function commitsOwnPartIn(prefix: '' | 'pkg/') {
+  const {top, root, r, files} = await sharedInFolder(prefix);
+  const name = `${prefix}src/my file.ts`;
+  const script = `${prefix}src/run.sh`;
+
+  assert.ok(await commitFiles(r, files, 'mine'));
+  assert.deepEqual(
+    sh(top, 'diff-tree', '-r', '-z', '--name-only', 'HEAD~', 'HEAD')
+      .split('\0')
+      .filter(Boolean),
+    [name, script],
+    'the commit changes the real paths and nothing else',
+  );
+
+  assert.equal(sh(top, 'show', `HEAD:${name}`), 'ONE\ntwo\nthree');
+  assert.equal(sh(top, 'show', `HEAD:${script}`), 'A\nb\nc');
+  assert.match(sh(top, 'ls-tree', 'HEAD', '--', script), /^100755 /);
+  assert.equal(
+    sh(top, 'diff', '--cached', '--name-only'),
+    '',
+    'nothing is left staged',
+  );
+
+  // The other thread's part is still on disk, uncommitted.
+  assert.equal(
+    readFileSync(path.join(root, 'src', 'my file.ts'), 'utf8'),
+    'ONE\ntwo\n3\n',
+  );
+
+  assert.equal(
+    readFileSync(path.join(root, 'src', 'run.sh'), 'utf8'),
+    'A\nb\nC\n',
+  );
+
+  assert.deepEqual(
+    sh(top, 'diff', '--name-only', '-z').split('\0').filter(Boolean),
+    [name, script],
+  );
+}
+
+test("committing part of a shared file at the repository's top changes only that file", async () => {
+  await commitsOwnPartIn('');
+});
+
+test('committing part of a shared file in a folder below the repository top changes the real path', async () => {
+  await commitsOwnPartIn('pkg/');
+});
+
+test('staging part of a shared file for the agent in a folder below the repository top stages the real path', async () => {
+  const {top, r, files} = await sharedInFolder('pkg/');
+
+  assert.deepEqual(await stageFiles(r, files, 'unstage'), [
+    'src/my file.ts',
+    'src/run.sh',
+  ]);
+
+  assert.deepEqual(
+    sh(top, 'diff', '--cached', '--name-only', '-z')
+      .split('\0')
+      .filter(Boolean),
+    ['pkg/src/my file.ts', 'pkg/src/run.sh'],
+  );
+
+  assert.equal(sh(top, 'show', ':pkg/src/my file.ts'), 'ONE\ntwo\nthree');
+  assert.match(sh(top, 'ls-files', '-s', '--', 'pkg/src/run.sh'), /^100755 /);
+});
+
 test('HEAD texts come back for every file git has, in folders at or below the repository root', async () => {
   const {root} = repo();
   // Multi-byte text first: a parser counting characters instead of bytes would garble the files after it.
@@ -517,4 +643,73 @@ test('stageFiles unstages non-ASCII and special filenames without leaking them i
     .filter(Boolean);
 
   assert.deepEqual(cached, ['a.txt']);
+});
+
+test('forkAndHeadBatch batches text diffs, skips binary blob decoding, and isolates newline paths', async () => {
+  const {root: r} = repo();
+  writeFileSync(path.join(r, 'keep.txt'), 'line1\nline2\n');
+  writeFileSync(path.join(r, 'drop.txt'), 'gone\n');
+  writeFileSync(
+    path.join(r, 'img.bin'),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]),
+  );
+
+  sh(r, 'add', '.');
+  sh(r, 'commit', '-q', '-m', 'base');
+
+  sh(r, 'checkout', '-q', '-b', 'feat');
+  writeFileSync(path.join(r, 'keep.txt'), 'line1\nline2-edited\nline3\n');
+  unlinkSync(path.join(r, 'drop.txt'));
+  writeFileSync(path.join(r, 'added.txt'), 'fresh\n');
+  writeFileSync(
+    path.join(r, 'img.bin'),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 9, 8, 7, 6]),
+  );
+
+  sh(r, 'add', '-A');
+  sh(r, 'commit', '-q', '-m', 'feat changes');
+
+  const keepAbs = path.join(r, 'keep.txt');
+  const dropAbs = path.join(r, 'drop.txt');
+  const addedAbs = path.join(r, 'added.txt');
+  const binAbs = path.join(r, 'img.bin');
+  const badAbs = path.join(r, 'bad\nname.txt');
+
+  const results = await forkAndHeadBatch(
+    [keepAbs, dropAbs, addedAbs, binAbs, badAbs].map(absolute => ({
+      root: r,
+      absolute,
+    })),
+    'main',
+    'HEAD',
+  );
+
+  const keep = results.get(keepAbs);
+  assert.ok(keep && !('error' in keep));
+  assert.equal(keep.original, 'line1\nline2\n');
+  assert.equal(keep.modified, 'line1\nline2-edited\nline3\n');
+  assert.equal(keep.additions, 2);
+  assert.equal(keep.deletions, 1);
+
+  const drop = results.get(dropAbs);
+  assert.ok(drop && !('error' in drop));
+  assert.equal(drop.original, 'gone\n');
+  assert.equal(drop.modified, '');
+  assert.equal(drop.deletions, 1);
+
+  const added = results.get(addedAbs);
+  assert.ok(added && !('error' in added));
+  assert.equal(added.original, '');
+  assert.equal(added.modified, 'fresh\n');
+  assert.equal(added.additions, 1);
+
+  const bin = results.get(binAbs);
+  assert.ok(bin && !('error' in bin));
+  assert.equal(bin.binary, true);
+  assert.equal(bin.original, '');
+  assert.equal(bin.modified, '');
+
+  const bad = results.get(badAbs);
+  assert.ok(bad && 'error' in bad);
+  assert.match(bad.error, /newline/i);
 });

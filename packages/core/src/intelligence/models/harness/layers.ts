@@ -209,6 +209,23 @@ export const openaiCompatible: ModelHarnessLayer = {
   },
 };
 
+export const deepseek: ModelHarnessLayer = {
+  name: 'deepseek',
+  match: {
+    adapter: 'openai-compatible',
+    providerId: 'deepseek',
+  },
+  providerOptions: (config, prev) => {
+    const extra = deepseekReasoning(config);
+    if (!extra) return prev;
+
+    return {
+      ...prev,
+      deepseek: {...prev.deepseek, ...extra},
+    };
+  },
+};
+
 export const openrouter: ModelHarnessLayer = {
   name: 'openrouter',
   match: {
@@ -360,6 +377,44 @@ function googleThinking({
   }
 
   return effort === 'on' ? {includeThoughts: true} : {thinkingBudget: 0};
+}
+
+function deepseekReasoning({
+  reasoning,
+  effort,
+}: ModelConfig): JSONObject | undefined {
+  if (!reasoning || !effort) return undefined;
+
+  if (reasoning.via === 'effort') {
+    if (effort === 'off' || effort === 'none') {
+      return {thinking: {type: 'disabled'}};
+    }
+
+    const mapped =
+      effort === 'minimal' || effort === 'low'
+        ? 'low'
+        : effort === 'medium' || effort === 'high'
+          ? 'high'
+          : effort === 'xhigh' || effort === 'max'
+            ? 'max'
+            : undefined;
+
+    return mapped
+      ? {thinking: {type: 'enabled'}, reasoningEffort: mapped}
+      : undefined;
+  }
+
+  if (reasoning.via === 'budget') {
+    const budget = reasoning.budgets?.[reasoning.levels.indexOf(effort)];
+
+    if (budget !== undefined) {
+      return {thinking: {type: budget > 0 ? 'enabled' : 'disabled'}};
+    }
+
+    return undefined;
+  }
+
+  return {thinking: {type: effort === 'on' ? 'enabled' : 'disabled'}};
 }
 
 function openrouterReasoning({

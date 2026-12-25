@@ -138,6 +138,10 @@ import {
 import {
   ModCreateGroupInput,
   type ModEventPayload,
+  type ModPromptRequest,
+  ModPromptResponseInput,
+  type ModThreadDraft,
+  type ModUiEffect,
   ModGroupId,
   ModId,
   ModRenameGroupInput,
@@ -146,7 +150,9 @@ import {
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
+  ModSetSettingsInput,
   ModUiActionInput,
+  ModUiErrorInput,
   ModUiRenderInput,
   type ModUiRenderResult,
   type ModUiSnapshot,
@@ -204,6 +210,7 @@ import type {
   EarlierEventsPage,
   FileDiff,
   GhTokenSyncResult,
+  GitHubReposResult,
   TerminalAppearanceCatalog,
   StorageOptimizeResult,
   StorageUsage,
@@ -396,6 +403,18 @@ export const ContextMenuActionInput = z.discriminatedUnion('kind', [
 ]);
 export type ContextMenuAction = z.infer<typeof ContextMenuActionInput>;
 
+const HexColor = z.string().regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
+
+export const TitleBarOverlayAppearanceInput = z.object({
+  dark: z.boolean(),
+  color: HexColor.optional(),
+  symbolColor: HexColor.optional(),
+});
+
+export type TitleBarOverlayAppearance = z.infer<
+  typeof TitleBarOverlayAppearanceInput
+>;
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -442,7 +461,36 @@ export const invokes = {
         .nullable(),
     ]),
   ),
-  pickFolders: returns<string[]>()(none),
+  pickFolders: returns<string[]>()(z.tuple([z.string().max(1024).optional()])),
+  /** Lists recent GitHub repositories via the local `gh` CLI and returns default App data paths. */
+  listGitHubRepos: returns<GitHubReposResult>()(none),
+  /** Clones a git repository into App data (or a chosen parent folder) and returns its local path. */
+  cloneGitHubRepo: returns<string>()(
+    z.tuple([
+      z.strictObject({
+        url: z.string().min(1).max(2048),
+        /** Set when picked from the GitHub list so `gh repo clone` uses the user's configured protocol (SSH/HTTPS). */
+        githubRepo: z
+          .string()
+          .regex(/^[\w.-]+\/[\w.-]+$/)
+          .max(256)
+          .nullable()
+          .optional(),
+        parentDir: z.string().min(1).max(4096).nullable().optional(),
+      }),
+    ]),
+  ),
+  /** Creates a new empty folder in App data (or a chosen parent folder) and returns its local path. */
+  createWorkspaceFolder: returns<string>()(
+    z.tuple([
+      z.strictObject({
+        name: z.string().min(1).max(200),
+        parentDir: z.string().min(1).max(4096).nullable().optional(),
+      }),
+    ]),
+  ),
+  wslDistros:
+    returns<{name: string; default: boolean; rootPath: string}[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
@@ -451,11 +499,12 @@ export const invokes = {
   moveWorktreesToGroup: returns()(
     z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
   ),
+  /** Orders a workspace's named projects as listed, as the sidebar shows them. */
+  reorderWorkspaceGroups: returns()(z.tuple([Id, z.array(GroupId).max(1000)])),
   workspaceGroupImpact: returns<{
     name: string;
     worktrees: number;
     threads: number;
-    hasOrchestrator: boolean;
     /** Active entries in the project's own memory, deleted with it. */
     memories: number;
     links: number;
@@ -463,16 +512,6 @@ export const invokes = {
   }>()(z.tuple([Id, GroupId])),
   deleteWorkspaceGroup: returns()(
     z.tuple([Id, GroupId, z.string().length(64)]),
-  ),
-  openProjectOrchestrator: returns<string>()(z.tuple([Id, GroupId])),
-  /** Archives the project's Orchestrator conversation and starts a fresh one, returning its thread id. */
-  newProjectOrchestrator: returns<string>()(z.tuple([Id, GroupId])),
-  setProjectOrchestration: returns()(
-    z.tuple([
-      Id,
-      GroupId,
-      z.object({autoReplies: z.boolean(), askBeforeStart: z.boolean()}),
-    ]),
   ),
   saveWorkspaceGroup: returns()(
     z.tuple([
@@ -526,6 +565,8 @@ export const invokes = {
   /** A page covers the open thread (true) or no longer does, so the host knows whether the user can see it. */
   coverThread: returns()(z.tuple([z.boolean()])),
   renameThread: returns()(z.tuple([Id, z.string().max(200)])),
+  /** Pins a thread to the top of its project, or lets it go again. */
+  pinThread: returns()(z.tuple([Id, z.boolean()])),
   deleteThread: returns()(z.tuple([Id])),
   /** Copies a thread's first `turns` finished turns into a new thread and opens it. */
   forkThread: returns()(z.tuple([Id, z.number().int().min(1).max(100_000)])),
@@ -1127,6 +1168,10 @@ export const invokes = {
   themes: returns<UserTheme[]>()(none),
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
+  /** File icon themes the user added: each folder in `~/.n8n-werk/icon-themes` with a `theme.json`, by name. Read-only. */
+  iconThemes: returns<UserIconTheme[]>()(none),
+  /** Shows the icon-themes folder in Finder, creating it the first time. */
+  openIconThemes: returns()(none),
   /**
    * The user's keys for Vim-style navigation, read from `~/.config/loop/keymap.json`, which is data and never run.
    * Read-only: with no file there are no keys of the user's, and none is made. Asked for while the navigation is on.
@@ -1320,6 +1365,8 @@ export const invokes = {
   searchFiles: returns<string[]>()(
     z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
   ),
+  /** Warms the in-memory filename index for the open project in the background (fire-and-forget). */
+  warmFileSearch: returns<void>()(z.tuple([z.string().max(4096).optional()])),
   /** Creates an empty file or folder at a path of the open project, given as for listDir; its parent must exist. */
   createEntry: returns()(
     z.tuple([z.string().min(1).max(4096), z.enum(['file', 'folder'])]),
@@ -1725,6 +1772,10 @@ export const invokes = {
   modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
   /** Saves encrypted secret values for a mod (empty string clears a key). */
   modsSetSecrets: returns<ModsView>()(z.tuple([ModSetSecretsInput])),
+  /** Saves declarative setting values for a mod (null resets a key to its default). */
+  modsSetSettings: returns<ModsView>()(z.tuple([ModSetSettingsInput])),
+  /** Delivers the user's answer to an interactive mod prompt (confirm, pick, or prompt). */
+  modsPromptRespond: returns()(z.tuple([ModPromptResponseInput])),
   /** Deletes a mod's folder from disk and unloads it. */
   modsRemove: returns<ModsView>()(z.tuple([ModId])),
   /** Pauses or resumes all active mods without changing their individual switches. */
@@ -1747,8 +1798,12 @@ export const invokes = {
   modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
   /** Executes a mod-registered command palette or thread context-menu action. */
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
+  /** Records a runtime error reported by a mod's sandboxed HTML slot into its log buffer. */
+  modsReportUiError: returns()(z.tuple([ModUiErrorInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
+  /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */
+  setTitleBarOverlay: returns()(z.tuple([TitleBarOverlayAppearanceInput])),
   /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
   /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */
@@ -1814,6 +1869,12 @@ export interface Pushes {
   modsUiChanged: null;
   /** Live event emitted by an active host mod via ctx.emit(event, data). */
   modEvent: ModEventPayload;
+  /** A mod asked for a new thread: open that place's new-thread page with the text in its box, unsent. */
+  modThreadDraft: ModThreadDraft;
+  /** A mod requested a one-shot UI effect (toast notification or navigation). */
+  modUiEffect: ModUiEffect;
+  /** A mod asked for an interactive user prompt (confirm, pick, or text input). */
+  modPromptRequest: ModPromptRequest;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
@@ -1872,6 +1933,8 @@ export interface Pushes {
   keepAwakeChanged: KeepAwakeState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
+  /** An icon theme in the icon-themes folder was added, edited or removed; icon theme lists should fetch again. */
+  iconThemesChanged: null;
   /** The user's `keymap.json` was saved, made or removed; the keys should be fetched again. */
   keymapChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
@@ -1921,6 +1984,26 @@ export interface UserTheme {
   /** The folder's name, readable: `my-theme` is "My theme". */
   name: string;
   css: string;
+}
+
+/** A declarative file icon pack from `~/.n8n-werk/icon-themes/<id>/`. */
+export interface UserIconTheme {
+  /** The folder's name. */
+  id: string;
+  /** Display name from `theme.json`, or the folder's name humanized. */
+  name: string;
+  /** Validated SVG data URIs keyed by normalized relative asset path. */
+  assets: Record<string, string>;
+  /** Fallback icon asset keys: `file` is required; `folder` and `folder-open` are optional. */
+  icons: {
+    file: string;
+    folder?: string;
+    'folder-open'?: string;
+  };
+  /** Lowercased exact filename -> asset key. */
+  fileNames: Record<string, string>;
+  /** Lowercased extension without leading dot (e.g. `ts`, `component.ts`) -> asset key. */
+  fileExtensions: Record<string, string>;
 }
 
 /** Where a find-in-page search stands: the match picked out (1-based, 0 when none) and how many there are. */
@@ -2032,6 +2115,12 @@ export type InvokeResult<K extends InvokeName> =
 /** The API the preload script exposes to the renderer as `window.n8nWerk` (with `window.n8nLoop` as a legacy alias). */
 export type N8nWerkApi = {
   platform: string;
+  /** Coarse OS version (major.minor on macOS, '11'/'10' on Windows, VERSION_ID on Linux). */
+  osVersion?: string;
+  /** Normalized Linux distribution ID from `/etc/os-release`. */
+  osDistro?: string;
+  /** Desktop packaging distribution (e.g. 'dmg', 'nsis', 'appimage', 'dev'). */
+  distribution?: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
   /** The path of a dropped or picked file, or "" for one with no path, such as a pasted image. */

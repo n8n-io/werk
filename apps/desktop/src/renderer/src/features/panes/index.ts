@@ -1,5 +1,6 @@
 export {CHAT, type Edge, type ShownPane} from './layout';
-export {PaneFrames, type TabDrag} from './pane-frames';
+export {type TabDrag, usePaneDrag} from './pane-drag';
+export {PaneDragProvider, PaneFrames} from './pane-frames';
 export {paneBodyStyle} from './pane-style';
 export {
   SplitContextSubmenu,

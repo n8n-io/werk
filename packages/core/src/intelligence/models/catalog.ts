@@ -16,6 +16,7 @@ const ADAPTER_BY_NPM: Record<string, AdapterId> = {
   '@ai-sdk/google': 'google',
   '@ai-sdk/google-vertex': 'google-vertex',
   '@ai-sdk/openai-compatible': 'openai-compatible',
+  '@ai-sdk/deepseek': 'openai-compatible',
   // OpenRouter's own SDK wraps an OpenAI-compatible API (models.dev lists its endpoint).
   '@openrouter/ai-sdk-provider': 'openai-compatible',
 };

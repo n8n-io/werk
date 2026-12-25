@@ -33,7 +33,7 @@ import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
-import {keptDrafts, onResetDraft} from './kept-drafts';
+import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
@@ -217,9 +217,21 @@ export function Composer({
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
-  onSend: (text: string, attachments: PendingAttachment[]) => void;
+  /**
+   * `typed`: the text is what the user wrote in the box, rather than the suggested prompt taken as it was. It lets
+   * the turn act on the user's word (see `typed` on `turn.started`).
+   */
+  onSend: (
+    text: string,
+    attachments: PendingAttachment[],
+    typed: boolean,
+  ) => void;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
-  onQueue?: (text: string, attachments: PendingAttachment[]) => void;
+  onQueue?: (
+    text: string,
+    attachments: PendingAttachment[],
+    typed: boolean,
+  ) => void;
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
   onStop: () => void;
@@ -258,6 +270,17 @@ export function Composer({
       onResetDraft(key => {
         if (key !== draftKey) return;
         setDraft({key, segments: []});
+        setResets(n => n + 1);
+      }),
+    [draftKey],
+  );
+
+  // A mod filled this page's box while it was open: show what's kept now, in a fresh input.
+  useEffect(
+    () =>
+      onFillDraft(key => {
+        if (key !== draftKey) return;
+        setDraft({key, segments: keptDrafts.get(key) ?? []});
         setResets(n => n + 1);
       }),
     [draftKey],
@@ -400,8 +423,10 @@ export function Composer({
 
     if (running && !onQueue) return;
     setSentPast(suggestion);
-    if (running) onQueue?.(text.trim(), attachments.items);
-    else onSend(text.trim(), attachments.items);
+    // The agent's suggestion sent unchanged is the agent's wording, not the user's.
+    const typed = text.trim() !== suggestion?.trim();
+    if (running) onQueue?.(text.trim(), attachments.items, typed);
+    else onSend(text.trim(), attachments.items, typed);
     input.current?.set([]);
     attachments.clear();
     setFocused(false);

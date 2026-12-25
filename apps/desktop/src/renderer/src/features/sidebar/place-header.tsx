@@ -16,6 +16,7 @@ import {
   GitPullRequestClosedIcon,
   LaptopIcon,
   MessageSquareIcon,
+  PlusIcon,
   Trash2Icon,
 } from 'lucide-react';
 import {
@@ -32,6 +33,11 @@ import {
   ChevronDownIcon,
   MoreIcon,
 } from '@/components/icons';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -296,8 +302,9 @@ export function PlaceHeader({
     ? `${FINISHED_WORD[finished]}${lastActive > 0 ? ` · last active ${relativeTime(lastActive)}` : ''}`
     : null;
 
+  // A project's Threads row is a heading, not a place: it has no icon.
   const placeIcon =
-    isBoard || closedReason ? (
+    kind === 'folder' ? null : isBoard || closedReason ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -348,13 +355,21 @@ export function PlaceHeader({
       </span>
     );
 
-  return (
+  // A main checkout's icon opens its branch picker, so in a project's tree it never gives way to the fold chevron:
+  // that one shows after the name, under the pointer or the keyboard (project-tree.css).
+  const keepsIcon =
+    (kind === 'local' || kind === 'cloud') &&
+    !!iconPicker &&
+    !renaming &&
+    !removing;
+
+  const row = (
     <SidebarRow
       active={active}
       header={Boolean(fold)}
       className={cn(
-        fold ? 'h-[26px]' : 'mb-px h-[30px]',
-        twoLines && 'h-auto min-h-[42px]',
+        fold ? 'h-[26px] in-[.project-tree]:h-7' : 'mb-px h-[30px]',
+        twoLines && 'h-auto min-h-[42px] in-[.project-tree]:h-auto',
         dragging &&
           'bg-surface-raised/90 shadow-xs ring-1 ring-hairline-soft select-none',
       )}
@@ -368,7 +383,7 @@ export function PlaceHeader({
           // Heading its threads, the place sits back as a quiet monospace section divider so the thread titles lead.
           fold
             ? cn(
-                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink in-[[data-project-group]]:type-caption in-[[data-project-group]]:font-[450]',
+                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink group-data-popup-open/row:text-ink in-[[data-project-group]]:type-caption in-[[data-project-group]]:font-normal in-[[data-project-group]]:tracking-normal',
                 active ? 'text-ink' : 'text-muted-soft',
               )
             : 'type-small text-body-strong in-[[data-project-group]]:type-caption',
@@ -400,7 +415,31 @@ export function PlaceHeader({
           else onNewThread();
         }}
       >
-        {placeIcon}
+        {placeIcon && (
+          <span
+            data-place-icon={keepsIcon ? 'picker' : ''}
+            className="contents"
+          >
+            {placeIcon}
+          </span>
+        )}
+        {/* In a project's tree the slot is the fold: a checkout shows its state there and, under the pointer or with
+        the keyboard on its name, this chevron; Threads, which has no state, always this (project-tree.css). */}
+        {fold && !keepsIcon && (
+          <span
+            data-place-chevron=""
+            className="hidden h-5 w-4 shrink-0 items-center justify-center text-muted-soft"
+          >
+            <ChevronDownIcon
+              size={12}
+              aria-hidden
+              className={cn(
+                'transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                fold.folded && '-rotate-90',
+              )}
+            />
+          </span>
+        )}
         {renaming ? (
           <input
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small in-[[data-project-group]]:type-caption text-ink outline-3 outline-focus-ring outline-solid"
@@ -472,8 +511,9 @@ export function PlaceHeader({
                   <ChevronDownIcon
                     size={12}
                     aria-hidden
+                    data-place-chevron-after={keepsIcon ? '' : undefined}
                     className={cn(
-                      'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                      'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none in-[.project-tree]:hidden',
                       fold.folded && '-rotate-90',
                     )}
                   />
@@ -506,25 +546,37 @@ export function PlaceHeader({
                         </TooltipContent>
                       </Tooltip>
                     )}
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <SidebarAction
-                            title={`${name} actions`}
-                            aria-label={`Actions for ${name}`}
-                          />
-                        }
+                    {kind === 'folder' ? (
+                      // A project's own threads have no checkout to act on: the one action starts a thread there.
+                      <SidebarAction
+                        title="New thread"
+                        aria-label={`New thread in ${name}`}
+                        onClick={onNewThread}
                       >
-                        <MoreIcon size={14} />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="end"
-                        sideOffset={6}
-                        className="min-w-56"
-                      >
-                        {menu}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                        <PlusIcon size={14} />
+                      </SidebarAction>
+                    ) : (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <SidebarAction
+                              title={`${name} actions`}
+                              aria-label={`Actions for ${name}`}
+                            />
+                          }
+                        >
+                          <MoreIcon size={14} />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          sideOffset={6}
+                          finalFocus={false}
+                          className="min-w-56"
+                        >
+                          {menu}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </span>
                 </span>
               )}
@@ -586,6 +638,7 @@ export function PlaceHeader({
             <DropdownMenuContent
               align="end"
               sideOffset={6}
+              finalFocus={false}
               className="min-w-56"
             >
               {menu}
@@ -594,6 +647,17 @@ export function PlaceHeader({
         </SidebarRowActions>
       )}
     </SidebarRow>
+  );
+
+  if (renaming || removing || !menu) return row;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={row} />
+      <ContextMenuContent finalFocus={false} className="min-w-56">
+        {menu}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

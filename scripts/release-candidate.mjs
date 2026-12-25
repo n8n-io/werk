@@ -39,10 +39,12 @@ const desktopPaths = [
   ':(exclude)apps/desktop/release.json',
 ];
 
-function hasChanges(cwd, from, to) {
-  return Boolean(
-    git(cwd, 'diff', '--name-only', from, to, '--', ...desktopPaths),
-  );
+const combinedPaths = ['apps/server/', ...desktopPaths];
+
+function hasChanges(cwd, from, to, combined = false) {
+  const paths = combined ? combinedPaths : desktopPaths;
+
+  return Boolean(git(cwd, 'diff', '--name-only', from, to, '--', ...paths));
 }
 
 // The scheduler can fire while another main push is being tested. Follow
@@ -137,7 +139,14 @@ function previousSource(cwd, head, {native, previous}) {
   return from;
 }
 
-function automaticNotes(cwd, source, previous, version, base) {
+function automaticNotes(
+  cwd,
+  source,
+  previous,
+  version,
+  base,
+  combined = false,
+) {
   if (previous.repository === legacyRepository)
     return [
       `n8n Werk ${version} for Apple Silicon Macs and x86_64 Linux.`,
@@ -145,6 +154,7 @@ function automaticNotes(cwd, source, previous, version, base) {
       cliUpgrade(version),
     ].join('\n\n');
 
+  const paths = combined ? combinedPaths : desktopPaths;
   const log = git(
     cwd,
     'log',
@@ -154,7 +164,7 @@ function automaticNotes(cwd, source, previous, version, base) {
     '50',
     `${base}..${source}`,
     '--',
-    ...desktopPaths,
+    ...paths,
   ).trim();
 
   // Treat commit subjects as text. Do not forward command markup, images
@@ -181,16 +191,23 @@ function automaticNotes(cwd, source, previous, version, base) {
     : `n8n Werk ${version}.`;
 }
 
-function generatedRelease(cwd, source, previous, base) {
+function generatedRelease(cwd, source, previous, base, combined = false) {
   const {version: current} = packageAt(cwd, source);
   const version = proposedVersion(current, 'patch', previous);
-  const notes = automaticNotes(cwd, source, previous, version, base);
+  const notes = automaticNotes(cwd, source, previous, version, base, combined);
   checkNotes(notes);
 
-  return {version, previous, target: 'desktop', notes};
+  return {version, previous, target: combined ? 'all' : 'desktop', notes};
 }
 
-export async function selectCandidate(api, cwd, head, mode, state) {
+export async function selectCandidate(
+  api,
+  cwd,
+  head,
+  mode,
+  state,
+  combined = false,
+) {
   const {previous} = state;
   const nightly = mode === 'nightly';
 
@@ -246,14 +263,17 @@ export async function selectCandidate(api, cwd, head, mode, state) {
     if (from === head) return {skip: 'This commit is already released.'};
 
     if (nightly) {
-      const skip = 'No new desktop or CLI changes with passing CI.';
-      if (!hasChanges(cwd, from, head)) return {skip};
+      const skip = combined
+        ? 'No new product changes with passing CI.'
+        : 'No new desktop or CLI changes with passing CI.';
+
+      if (!hasChanges(cwd, from, head, combined)) return {skip};
       source = await latestGreen(api, cwd, from, head);
-      if (!hasChanges(cwd, from, source)) return {skip};
+      if (!hasChanges(cwd, from, source, combined)) return {skip};
     }
   }
 
-  const release = generatedRelease(cwd, source, previous, from);
+  const release = generatedRelease(cwd, source, previous, from, combined);
   assertAvailable(release.version, state);
 
   return {source, release};

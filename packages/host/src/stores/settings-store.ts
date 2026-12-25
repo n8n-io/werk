@@ -17,6 +17,7 @@ import {
   configFromCatalog,
   configFromCustom,
   DEFAULT_MODELS,
+  DEFAULT_SMALL_MODELS,
   findApiKey,
   HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
@@ -81,7 +82,7 @@ const CHATGPT_SUBSCRIPTION_EXCLUDED_VARIANT =
   /mini|nano|pro|audio|realtime|image|tts|search|preview|latest|chat|oss|healthcare|-\d{8}$/i;
 
 const CHATGPT_SUBSCRIPTION_SUPPORTED_FAMILY =
-  /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+)$/i;
+  /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+|5\.\d+-codex)$/i;
 
 /** Whether a settings model id is one of a subscription plan's (Claude / ChatGPT), e.g. `claude-subscription/claude-haiku-5-5`. */
 export function isPlanModelId(id: string | null | undefined): boolean {
@@ -115,8 +116,17 @@ export function chatgptSubscriptionProbeModels(catalog: Catalog): string[] {
   );
 
   const supported = sorted.filter(m => isChatGptSubscriptionModel(m.id));
+  const pool = (supported.length > 0 ? supported : sorted).map(m => m.id);
+  const smallDefault = DEFAULT_SMALL_MODELS.openai;
 
-  return (supported.length > 0 ? supported : sorted).slice(0, 4).map(m => m.id);
+  if (smallDefault && pool.includes(smallDefault)) {
+    return [smallDefault, ...pool.filter(id => id !== smallDefault)].slice(
+      0,
+      4,
+    );
+  }
+
+  return pool.slice(0, 4);
 }
 
 /** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
@@ -217,6 +227,8 @@ interface StoredSettings {
   featureFlags?: Partial<Record<string, boolean>>;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
   theme?: string;
+  /** The picked file icon theme: a pack's folder name; Werk's default icons when absent. */
+  iconTheme?: string;
   /** Share anonymous usage & crash reports; on when absent. */
   telemetryEnabled?: boolean;
   /** Daytona's API URL and cloud defaults. Versions up to 3 also kept its API key and git token here. */
@@ -646,6 +658,16 @@ export class SettingsStore {
   setTheme(theme: string): void {
     if (theme === 'n8n') delete this.data.theme;
     else this.data.theme = theme;
+    this.save();
+  }
+
+  get iconTheme(): string {
+    return this.data.iconTheme ?? 'default';
+  }
+
+  setIconTheme(iconTheme: string): void {
+    if (iconTheme === 'default') delete this.data.iconTheme;
+    else this.data.iconTheme = iconTheme;
     this.save();
   }
 
@@ -2182,6 +2204,7 @@ export class SettingsStore {
       botTeamMaxDepth: this.botTeamMaxDepth,
       featureFlags: this.featureFlags,
       theme: this.theme,
+      iconTheme: this.iconTheme,
       telemetryEnabled: this.telemetryEnabled,
       hostId: this.installHostId,
       daytona: {
