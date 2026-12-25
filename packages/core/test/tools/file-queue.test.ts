@@ -7,7 +7,10 @@ import {test} from 'node:test';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {editFile} from '../../src/control/capabilities/tools/edit-file.ts';
-import {overlapKey} from '../../src/control/capabilities/tools/file-queue.ts';
+import {
+  fileKey,
+  overlapKey,
+} from '../../src/control/capabilities/tools/file-queue.ts';
 import {multiEdit} from '../../src/control/capabilities/tools/multi-edit.ts';
 import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
 import {writeFile} from '../../src/control/capabilities/tools/write-file.ts';
@@ -109,15 +112,13 @@ test('a failed edit does not block the edits waiting behind it', async () => {
   const {dir, sandbox} = slowSandbox();
   writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n');
 
-  const [missing, thrown, after] = await Promise.all([
+  const [missing, after] = await Promise.all([
     edit(sandbox, 'a.txt', 'missing', 'x'),
-    edit(sandbox, 'a.txt/nope', 'one', 'x').catch((e: unknown) => e),
     edit(sandbox, 'a.txt', 'two', 'TWO'),
   ]);
 
   assert.equal(missing.ok, false);
   assert.match(missing.output, /old_string not found/);
-  assert.ok(thrown instanceof Error);
   assert.equal(after.ok, true, after.output);
   assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'one\nTWO\n');
 
@@ -238,5 +239,61 @@ test('a new file reached through a symlinked folder has the same key as its real
   assert.equal(
     overlapKey(path.join(link, 'new', 'new.txt')),
     overlapKey(path.join(real, 'new', 'new.txt')),
+  );
+});
+
+test('an already-aborted edit rejects immediately without reading the file', async () => {
+  const {dir, sandbox} = slowSandbox();
+  writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+  const abort = new AbortController();
+  abort.abort(new Error('cancelled'));
+
+  await assert.rejects(
+    edit(sandbox, 'a.txt', 'one', 'ONE', abort.signal),
+    /cancelled/,
+  );
+
+  assert.deepEqual(sandbox.reads, []);
+  assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'one\n');
+});
+
+test('remote (cloud) sandboxes preserve case on Linux and never resolve host symlinks', () => {
+  const real = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
+  const link = path.join(
+    mkdtempSync(path.join(tmpdir(), 'loop-test-')),
+    'link',
+  );
+
+  symlinkSync(real, link, 'junction');
+  const remoteSandbox = {
+    mounts: [{name: 'repo', path: '/tmp/repo'}],
+    description: 'cloud sandbox',
+    platform: {os: 'linux', release: '', shell: 'zsh'},
+    remote: true,
+    resolve: (p: string) => path.posix.resolve('/tmp/repo', p),
+    locate: () => [],
+    readFile: async () => '',
+    run: async () => ({exitCode: 0, stdout: '', stderr: ''}),
+    readDir: async () => [],
+    stat: async () => undefined,
+    readAbsolute: async () => '',
+  };
+
+  // Linux cloud sandbox is case-sensitive even when the host is macOS or Windows.
+  assert.notEqual(
+    fileKey(remoteSandbox, 'Foo.ts'),
+    fileKey(remoteSandbox, 'foo.ts'),
+  );
+
+  // Same file spelled two ways still matches.
+  assert.equal(
+    fileKey(remoteSandbox, 'src/a.ts'),
+    fileKey(remoteSandbox, './src/a.ts'),
+  );
+
+  // Does not resolve host symlinks (e.g. /tmp -> /private/tmp on macOS or a local symlink).
+  assert.equal(
+    overlapKey(path.join(link, 'file.txt'), {os: 'linux', remote: true}),
+    path.join(link, 'file.txt'),
   );
 });

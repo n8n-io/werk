@@ -3,49 +3,60 @@ import path from 'node:path';
 
 import type {WorkspaceView} from '../../../execution/sandbox.ts';
 
-const CASE_INSENSITIVE_FS =
-  process.platform === 'darwin' || process.platform === 'win32';
+function isCaseInsensitive(os: string): boolean {
+  return os === 'darwin' || os === 'win32';
+}
 
 /**
- * Canonical key for a resolved file path, so two spellings of one file match: resolves symlinks and folds case on
- * darwin/win32. A file that doesn't exist yet keeps its resolved path under its nearest existing folder's real one.
+ * Canonical key for a resolved file path, so two spellings of one file match: resolves symlinks on local filesystems
+ * and folds case on darwin/win32. A local file that doesn't exist yet keeps its resolved path under its nearest
+ * existing folder's real one. Remote (cloud) paths are never resolved against the host filesystem.
  */
-export function overlapKey(resolved: string): string {
+export function overlapKey(
+  resolved: string,
+  opts: {os?: string; remote?: boolean} = {},
+): string {
+  const os = opts.os ?? process.platform;
   let canonical = resolved;
-  let rest = '';
 
-  for (;;) {
-    try {
-      canonical = path.join(realpathSync.native(canonical), rest);
-      break;
-    } catch {
-      // Not there yet (e.g. write_file creating a file), or on a cloud sandbox whose paths only exist in the box.
-      const parent = path.dirname(canonical);
+  if (!opts.remote) {
+    let rest = '';
 
-      if (parent === canonical) {
-        canonical = resolved;
+    for (;;) {
+      try {
+        canonical = path.join(realpathSync.native(canonical), rest);
         break;
-      }
+      } catch {
+        // File or folder does not exist yet (e.g. write_file creating a new path).
+        const parent = path.dirname(canonical);
 
-      rest = path.join(path.basename(canonical), rest);
-      canonical = parent;
+        if (parent === canonical) {
+          canonical = resolved;
+          break;
+        }
+
+        rest = path.join(path.basename(canonical), rest);
+        canonical = parent;
+      }
     }
   }
 
-  return CASE_INSENSITIVE_FS ? canonical.toLowerCase() : canonical;
+  return isCaseInsensitive(os) ? canonical.toLowerCase() : canonical;
 }
 
 /** The overlap key for a workspace path, or for the path as given when the workspace refuses it. */
 export function fileKey(workspace: WorkspaceView, p: string): string {
+  const remote = Boolean(workspace.remote);
+  const os = workspace.platform?.os ?? process.platform;
   let resolved: string;
 
   try {
     resolved = workspace.resolve(p);
   } catch {
-    resolved = path.resolve(p);
+    resolved = remote ? path.posix.resolve(p) : path.resolve(p);
   }
 
-  return overlapKey(resolved);
+  return overlapKey(resolved, {os, remote});
 }
 
 /** Per sandbox, the end of each file's queue: settles when the last call waiting for that file is done. */
@@ -63,6 +74,8 @@ export async function inFileTurn<T>(
   signal: AbortSignal,
   fn: () => Promise<T>,
 ): Promise<T> {
+  signal.throwIfAborted();
+
   const key = fileKey(workspace, p);
   let files = queues.get(workspace);
 
