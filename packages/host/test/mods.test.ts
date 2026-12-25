@@ -972,8 +972,8 @@ test('only active mods with browser.open get browser access in panel and rail HT
       parent: {
         postMessage: (data: unknown) => sent.push(structuredClone(data)),
       },
-      addEventListener: (_type: string, fn: typeof receive) => {
-        receive = fn;
+      addEventListener: (type: string, fn: typeof receive) => {
+        if (type === 'message') receive = fn;
       },
     };
 
