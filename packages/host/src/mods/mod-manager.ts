@@ -2242,7 +2242,13 @@ export class ModManager {
         const headerActions =
           active.railHeaderActions.get(page.id) ?? page.headerActions;
 
-        const activeThread = active.railThreads.get(page.id);
+        const rawActiveThread = active.railThreads.get(page.id);
+        const activeThread =
+          rawActiveThread &&
+          (!this.deps.hasThread ||
+            this.deps.hasThread(rawActiveThread.threadId))
+            ? rawActiveThread
+            : undefined;
 
         railPages.push({
           id: page.id,
