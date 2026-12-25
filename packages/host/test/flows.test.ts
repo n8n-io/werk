@@ -1,0 +1,692 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test, type TestContext} from 'node:test';
+
+import {DEFAULT_BOARD_STAGES} from '@n8n-werk/protocol/host-api/board';
+
+import {boardService} from '../src/board/board-service.ts';
+import {FileEntryLog} from '../src/data/file-documents.ts';
+import {
+  checkFlow,
+  type EngineClock,
+  flowFromStages,
+  MAX_AGENT_ATTEMPTS,
+  startItem,
+} from '../src/flows/engine.ts';
+import {FlowStore} from '../src/flows/store.ts';
+import {Rig, settle} from './flow-rig.ts';
+
+async function open(
+  t: TestContext,
+  opts?: Parameters<typeof Rig.open>[0],
+): Promise<Rig> {
+  const rig = await Rig.open(opts);
+  t.after(() => rig.close());
+
+  return rig;
+}
+
+test('the board preset becomes a flow that can always finish', () => {
+  const flow = flowFromStages(DEFAULT_BOARD_STAGES, 3);
+  assert.equal(flow.version, 3);
+  assert.deepEqual(flow.stages.find(s => s.id === 'proof')!.transitions, [
+    {outcome: 'continue', to: 'prepare-pr', decidedBy: 'person'},
+    {outcome: 'send-back', to: 'build', decidedBy: 'worker'},
+    {outcome: 'send-back', to: 'prepare', decidedBy: 'worker'},
+    {outcome: 'more-evidence', to: 'proof', decidedBy: 'person'},
+  ]);
+
+  assert.deepEqual(flow.stages.at(-1)!.transitions[0], {
+    outcome: 'continue',
+    to: null,
+    decidedBy: 'worker',
+  });
+});
+
+test('a flow with a missing destination, a trap or no limit is refused', () => {
+  const stage = {id: 'a', name: 'A', prompt: '', maxAttempts: 5};
+  const on = (to: string | null) => [
+    {outcome: 'continue' as const, to, decidedBy: 'worker' as const},
+  ];
+
+  assert.throws(
+    () => checkFlow({version: 1, stages: [{...stage, transitions: on('b')}]}),
+    /isn't there/,
+  );
+
+  assert.throws(
+    () => checkFlow({version: 1, stages: [{...stage, transitions: on('a')}]}),
+    /can never finish/,
+  );
+
+  assert.throws(
+    () =>
+      checkFlow({
+        version: 1,
+        stages: [{...stage, maxAttempts: Infinity, transitions: on(null)}],
+      }),
+    /limit/,
+  );
+});
+
+/** Plays the same work through the board, with the person's buttons doing what they do in each. */
+async function playThrough(t: TestContext, flow: boolean) {
+  const rig = await open(t, {flow});
+  const {ctx} = rig;
+  const legacy = boardService(ctx);
+  const bot = rig.addReviewer('Prepare Challenger', 'prepare');
+  const id = await rig.card('Fix export', 'It drops events.');
+  const seen: unknown[] = [];
+
+  const look = (step: string) => {
+    const {flow: _tracked, updatedAt: _at, ...board} = rig.board(id);
+    seen.push({step, board});
+  };
+
+  look('sent');
+  await rig.finish(id);
+  // The board's own check runs before the session has stopped (see below), so the test plays that part for it.
+  if (!flow) await legacy.onTurnFinished(id);
+  await settle();
+  look('bots asked');
+  seen.push(await rig.tool(id, {action: 'move'}));
+  rig.feedback(bot, id, 'You missed the leap year.');
+  await rig.finish(bot.threadId);
+  look('bots checked in');
+  seen.push(await rig.tool(id, {action: 'move'}));
+  look('build');
+  await rig.finish(id);
+  seen.push(await rig.tool(id, {action: 'move', stage: 'Proof'}));
+  await rig.finish(id);
+  look('proof');
+
+  const back = 'The UTC case is missing.';
+  if (flow) await rig.move(id, 'build', back);
+  else
+    await legacy.moveBoardCard({
+      threadId: id,
+      toStageId: 'build',
+      reason: back,
+      force: true,
+    });
+
+  await settle();
+  look('sent back');
+  await rig.finish(id);
+  seen.push(await rig.tool(id, {action: 'move'}));
+  await rig.finish(id);
+  seen.push(await rig.tool(id, {action: 'move'}));
+  look('waiting');
+  await rig.finish(id);
+  if (flow) await rig.decide(id, 'continue:prepare-pr');
+  else await legacy.approveBoardCard({threadId: id});
+  await settle();
+  look('approved');
+  seen.push(await rig.tool(id, {action: 'move'}));
+  look('done');
+
+  // The bot's id is made up anew each time.
+  const plain = <T>(value: T): T =>
+    JSON.parse(JSON.stringify(value).replaceAll(bot.id, 'bot'));
+
+  return plain({
+    seen,
+    turns: rig.turns.map(turn => {
+      const intent: any = {...turn.intent};
+      delete intent.flow;
+      delete intent.attemptIds;
+      delete intent.triggerId;
+
+      return {...turn, intent};
+    }),
+    events: rig.emitted.map(({at: _at, botIds: _bots, ...event}) => {
+      const {attempt: _attempt, ...fields} = event.fields;
+
+      return {...event, fields};
+    }),
+  });
+}
+
+test('a tracked card goes through the board exactly as an untracked one does', async t => {
+  const [legacy, flow] = [
+    await playThrough(t, false),
+    await playThrough(t, true),
+  ];
+
+  assert.deepEqual(flow.seen, legacy.seen);
+  assert.deepEqual(flow.turns, legacy.turns);
+  assert.deepEqual(flow.events, legacy.events);
+  assert.ok(flow.turns.length > 7);
+});
+
+test('projects that did not opt in, and cards already on the board, stay on the old path', async t => {
+  const rig = await open(t, {flow: false});
+  const old = await rig.card('Old');
+  assert.equal(rig.board(old).flow, undefined);
+  await rig.ctx.flows.configure({projectId: 'p1', enabled: true});
+  const fresh = await rig.card('New');
+  assert.ok(rig.board(fresh).flow);
+  await rig.tool(old, {action: 'move'});
+  assert.equal(rig.board(old).stageId, 'build');
+  assert.equal(rig.board(old).flow, undefined);
+
+  // Turned off again, what's tracked stays tracked and new cards don't.
+  await rig.ctx.flows.configure({projectId: 'p1', enabled: false});
+  assert.ok(rig.board(fresh).flow);
+  assert.equal(rig.board(await rig.card('Later')).flow, undefined);
+  assert.deepEqual(await rig.storage.logs.streams('flows/'), [
+    `flows/${rig.item(fresh).id}.jsonl`,
+  ]);
+});
+
+test('a card has one authority: the old commands and other agents cannot move it', async t => {
+  const rig = await open(t);
+  const svc = boardService(rig.ctx);
+  const id = await rig.card();
+  const other = await rig.card('Another');
+  const before = rig.item(id);
+
+  await assert.rejects(
+    svc.moveBoardCard({threadId: id, toStageId: 'prepare-pr', force: true}),
+    /tracked by a flow/,
+  );
+
+  await assert.rejects(
+    svc.approveBoardCard({threadId: id}),
+    /tracked by a flow/,
+  );
+
+  await assert.rejects(
+    svc.sendToBoard({threadId: id, stageId: 'proof'}),
+    /tracked by a flow/,
+  );
+
+  for (const [from, input, why] of [
+    [other, {action: 'move', thread_id: id}, /Only the thread doing this work/],
+    [id, {action: 'move', stage: 'Prepare PR'}, /can only move on to Build/],
+    [id, {action: 'remove'}, /Only the user can take this card off/],
+  ] as const) {
+    const res = await rig.tool(from, input);
+    assert.equal(res.ok, false);
+    assert.match(res.output, why);
+  }
+
+  assert.equal(rig.item(id), before);
+});
+
+test('a person sends work back, then the old reviewer reports success: nothing advances', async t => {
+  const rig = await open(t);
+  const reviewer = rig.addReviewer('Build Reviewer', 'build');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.finish(id);
+  const first = rig.item(id).attempt;
+  assert.equal(first.review?.phase, 'waiting');
+  assert.ok(rig.isRunning(reviewer.threadId));
+
+  // Back to Prepare and forward again: the same stage and the same bot, but another attempt.
+  await rig.move(id, 'prepare', 'Wrong cause.');
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'}).catch(() => {});
+  if (rig.item(id).stageId !== 'build') await rig.move(id, 'build');
+  const second = rig.item(id).attempt;
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.number, 2);
+
+  const revision = rig.item(id).revision;
+  await rig.finish(reviewer.threadId);
+  assert.equal(rig.item(id).attempt.id, second.id);
+  assert.equal(rig.item(id).revision, revision);
+  assert.equal(rig.item(id).attempt.review, undefined);
+
+  const kept = rig.record(id).attempts.find(a => a.id === first.id)!;
+  assert.deepEqual(
+    kept.lateReviews?.map(r => r.name),
+    ['Build Reviewer'],
+  );
+
+  // Only the first attempt was reviewed, so the second still can't move on.
+  if (rig.isRunning(id)) {
+    const res = await rig.tool(id, {action: 'move'});
+    assert.equal(res.ok, false);
+  }
+
+  assert.equal(rig.item(id).stageId, 'build');
+});
+
+test('a turn that was running when the card moved cannot report on the new attempt', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.equal(rig.item(id).stageId, 'build');
+
+  // The agent is still building when the person sends the card back.
+  await rig.move(id, 'prepare', 'Start over.');
+  const res = await rig.tool(id, {action: 'move'});
+  assert.equal(res.ok, false);
+  assert.match(res.output, /earlier attempt/);
+  assert.equal(rig.item(id).stageId, 'prepare');
+
+  // Its instructions are next in line; once it has read them, its word counts again.
+  await rig.finish(id);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /sent back from Build to Prepare/);
+  assert.ok((await rig.tool(id, {action: 'move'})).ok);
+});
+
+test("messages of an attempt that's over are taken back before the agent reads them", async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.move(id, 'proof');
+  await rig.move(id, 'prepare', 'Never mind.');
+  await rig.finish(id);
+  assert.deepEqual(
+    rig.turnsOf(id).map(turn => (turn.intent as any).stageId),
+    ['prepare', 'prepare'],
+  );
+});
+
+test('two people approve at once: one decision, one next step', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const {revision} = rig.item(id);
+  const turns = rig.turnsOf(id).length;
+
+  const results = await Promise.allSettled([
+    rig.decide(id, 'continue:prepare-pr', {revision}),
+    rig.decide(id, 'send-back:build', {revision}),
+  ]);
+
+  assert.deepEqual(
+    results.map(r => r.status),
+    ['fulfilled', 'rejected'],
+  );
+
+  assert.match(
+    String((results[1] as PromiseRejectedResult).reason),
+    /already answered/,
+  );
+
+  assert.equal(rig.item(id).stageId, 'prepare-pr');
+  assert.equal(rig.turnsOf(id).length, turns + 1);
+  assert.equal(rig.record(id).decisions.filter(d => d.requestId).length, 1);
+});
+
+test('a retry after a timeout gets the first answer, even after a restart', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const item = rig.item(id);
+  const input = {
+    itemId: item.id,
+    requestId: item.request!.id,
+    expectedRevision: item.revision,
+    choiceId: 'continue:prepare-pr',
+    commandId: 'the-same-command',
+  };
+
+  const first = await rig.ctx.flows.decide(input);
+  await settle();
+  const turns = rig.turnsOf(id).length;
+  assert.deepEqual(await rig.ctx.flows.decide(input), first);
+  await rig.restart();
+  assert.deepEqual(await rig.ctx.flows.decide(input), first);
+  await settle();
+  assert.equal(rig.turnsOf(id).length, turns);
+});
+
+test('a decision made on an older revision is refused', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const {revision} = rig.item(id);
+  await rig.ctx.flows.pause({itemId: rig.item(id).id, paused: true});
+  await assert.rejects(
+    rig.decide(id, 'continue:prepare-pr', {revision}),
+    /changed since you looked/,
+  );
+});
+
+test('the app stops after saving a move and before sending it: it goes out once', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const turns = rig.turnsOf(id).length;
+  rig.dead = true;
+  await rig.decide(id, 'continue:prepare-pr');
+  assert.equal(rig.turnsOf(id).length, turns);
+  await rig.restart();
+  assert.equal(rig.board(id).stageId, 'prepare-pr');
+  assert.equal(rig.turnsOf(id).length, turns + 1);
+  // It arrived this time, so the next start has nothing to do.
+  await rig.restart();
+  assert.equal(rig.turnsOf(id).length, turns + 1);
+});
+
+test('a move that could not be saved never happened', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const before = {item: rig.item(id), board: structuredClone(rig.board(id))};
+  const turns = rig.turns.length;
+  const {logs} = rig.storage;
+  const append = logs.append.bind(logs);
+
+  logs.append = async () => {
+    throw new Error('disk full');
+  };
+
+  await assert.rejects(rig.decide(id, 'continue:prepare-pr'), /disk full/);
+  assert.equal(rig.item(id), before.item);
+  assert.deepEqual(rig.board(id), before.board);
+  assert.equal(rig.turns.length, turns);
+  logs.append = append;
+  await rig.decide(id, 'continue:prepare-pr');
+  assert.equal(rig.item(id).stageId, 'prepare-pr');
+});
+
+test('a review lost in a restart is asked for again, only from the bots that did not answer', async t => {
+  const rig = await open(t);
+  const [a, b] = [
+    rig.addReviewer('First', 'prepare'),
+    rig.addReviewer('Second', 'prepare'),
+  ];
+
+  const id = await rig.card();
+  await rig.finish(id);
+  rig.feedback(a, id, 'Add a test.');
+  await rig.finish(a.threadId);
+  assert.deepEqual(rig.board(id).botReview.pendingBotIds, [b.id]);
+
+  // The second bot's turn ended, but the app was gone before its answer was saved.
+  rig.history.get(b.threadId)!.push({
+    type: 'turn.finished',
+    status: 'completed',
+    seq: 99,
+  } as any);
+
+  await rig.restart();
+  assert.equal(rig.turnsOf(a.threadId).length, 1);
+  assert.equal(rig.turnsOf(b.threadId).length, 2);
+  await rig.finish(b.threadId);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /all stage bots have checked in/);
+  // What the first one said was saved with its review, though the queue it waited in is gone.
+  assert.match(rig.turnsOf(id).at(-1)!.text, /Add a test\./);
+});
+
+test("a reviewer's turn cut short is left to carry on, and its answer still counts", async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.restart();
+  assert.equal(rig.turnsOf(bot.threadId).length, 1);
+  rig.ctx.queue.add(bot.threadId, {
+    text: 'Continue.',
+    attachments: [],
+    intent: {kind: 'resume'},
+  });
+
+  await rig.finish(bot.threadId);
+  assert.equal(rig.board(id).botReview.phase, 'checked');
+});
+
+test('a review that failed or never came is not a review that passed', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const gone = rig.addReviewer('Leaver', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.finish(bot.threadId, 'failed');
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  assert.match(
+    rig.board(id).flow.problem,
+    /Reviewer couldn't finish reviewing/,
+  );
+
+  rig.say(id, 'Go on.');
+  const res = await rig.tool(id, {action: 'move'});
+  assert.equal(res.ok, false);
+  assert.match(res.output, /still checking in/);
+  await rig.finish(id);
+
+  // Asked again, it does its job; the bot that was deleted is on record as gone, not as having agreed.
+  rig.ctx.bots.delete(gone.id);
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.board(id).flow.problem, undefined);
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  await rig.finish(bot.threadId);
+  const review = rig.item(id).attempt.review!;
+  assert.equal(review.phase, 'checked');
+  assert.deepEqual(
+    review.reviewers.map(r => [r.name, r.status]),
+    [
+      ['Reviewer', 'checked'],
+      ['Leaver', 'removed'],
+    ],
+  );
+});
+
+test('a turn that cannot start says so on the card, and goes out on retry', async t => {
+  const rig = await open(t);
+  rig.startError = 'No key for this model.';
+  const id = await rig.card();
+  assert.equal(
+    rig.board(id).flow.problem,
+    "Couldn't start Prepare: No key for this model.",
+  );
+
+  assert.equal(rig.turns.length, 0);
+  rig.startError = undefined;
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.board(id).flow.problem, undefined);
+  assert.equal(rig.turnsOf(id).length, 1);
+});
+
+test('editing the board mid-run keeps the version work started with, but a new gate applies at once', async t => {
+  const rig = await open(t);
+  const svc = boardService(rig.ctx);
+  const id = await rig.card();
+  const edit = (change: (s: any) => any) =>
+    svc.updateBoardConfig({
+      projectId: 'p1',
+      board: {stages: rig.project.board.stages.map(change)},
+    });
+
+  edit(s => ({
+    ...s,
+    prompt: s.id === 'build' ? 'A new prompt.' : s.prompt,
+    gate: s.id === 'prepare' ? 'you' : 'auto',
+  }));
+
+  assert.equal(rig.project.board.flow.version, 2);
+  assert.equal(rig.item(id).flow.version, 1);
+
+  // Stricter now: Prepare waits for a person although it didn't when the card started.
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.board(id).status, 'waiting');
+  await rig.finish(id);
+  await rig.decide(id, 'continue:build');
+  assert.doesNotMatch(rig.turnsOf(id).at(-1)!.text, /A new prompt/);
+
+  // More lenient now: Proof still waits, as it did when the card started.
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.board(id).stageId, 'proof');
+  assert.equal(rig.board(id).status, 'waiting');
+
+  const fresh = await rig.card('Fresh');
+  assert.equal(rig.item(fresh).flow.version, 2);
+});
+
+for (const scope of ['item', 'project'] as const)
+  test(`nothing new starts while the ${scope} is paused, across a restart, until it goes on`, async t => {
+    const rig = await open(t);
+    const id = await rig.card();
+    const pause = (paused: boolean) =>
+      scope === 'item'
+        ? rig.ctx.flows.pause({itemId: rig.item(id).id, paused})
+        : rig.ctx.flows.configure({projectId: 'p1', paused});
+
+    await pause(true);
+    // The turn under way carries on and its result counts; what it leads to waits.
+    assert.ok((await rig.tool(id, {action: 'move'})).ok);
+    await rig.finish(id);
+    assert.equal(rig.board(id).stageId, 'build');
+    assert.equal(rig.turnsOf(id).length, 1);
+    await rig.restart();
+    assert.equal(rig.turnsOf(id).length, 1);
+    await pause(false);
+    await settle();
+    assert.equal(rig.turnsOf(id).length, 2);
+    assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
+  });
+
+test('agents that keep sending work back have to ask a person in the end', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+
+  for (let i = 1; i < MAX_AGENT_ATTEMPTS; i++) {
+    await rig.tool(id, {action: 'move'});
+    await rig.finish(id);
+    await rig.tool(id, {action: 'send_back', reason: 'Not there yet.'});
+    await rig.finish(id);
+  }
+
+  assert.equal(rig.item(id).attempt.number, MAX_AGENT_ATTEMPTS);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'send_back', reason: 'Once more.'});
+  assert.equal(rig.board(id).status, 'waiting');
+  assert.equal(rig.board(id).flow.request.kind, 'limit');
+  await rig.finish(id);
+  await rig.decide(id, 'send-back:prepare', {reason: 'One last time.'});
+  assert.equal(rig.item(id).attempt.number, MAX_AGENT_ATTEMPTS + 1);
+});
+
+test('asking for more evidence keeps the card where it is, with a new attempt', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  await rig.decide(id, 'more-evidence:proof', {
+    reason: 'Show it in another timezone.',
+  });
+
+  assert.equal(rig.board(id).stageId, 'proof');
+  assert.equal(rig.item(id).attempt.number, 2);
+  assert.match(
+    rig.turnsOf(id).at(-1)!.text,
+    /more evidence needed in Proof\]\nWhat's missing: Show it in another timezone\./,
+  );
+});
+
+test('a person can send finished work back; its agent cannot', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  await rig.decide(id, 'continue:prepare-pr');
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.board(id).status, 'done');
+  const res = await rig.tool(id, {action: 'send_back'});
+  assert.equal(res.ok, false);
+  assert.match(res.output, /finished/);
+  await rig.finish(id);
+  const last = rig.item(id).attempt;
+  await rig.move(id, 'build', 'It broke in production.');
+  assert.equal(rig.board(id).status, 'sent-back');
+  assert.deepEqual(
+    rig.record(id).attempts.filter(a => a.id === last.id),
+    [last],
+  );
+
+  assert.match(rig.turnsOf(id).at(-1)!.text, /It broke in production/);
+});
+
+test('taking a card off the board, or deleting the board or the thread, closes the item and keeps its history', async t => {
+  const rig = await open(t);
+  const [a, b, c] = [
+    await rig.card('A'),
+    await rig.card('B'),
+    await rig.card('C'),
+  ];
+
+  const items = [a, b, c].map(id => rig.item(id).id);
+  await boardService(rig.ctx).removeFromBoard({threadId: a});
+  rig.threads.delete(b);
+  rig.ctx.flows.threadDeleted(b);
+  boardService(rig.ctx).deleteBoard({projectId: 'p1'});
+  await rig.ctx.flows.cancelProject('p1');
+  await settle();
+  await rig.restart();
+
+  for (const id of items) {
+    const {item, attempts} = rig.ctx.flows.record(id)!;
+    assert.equal(item.status, 'cancelled');
+    assert.equal(attempts.length, 1);
+  }
+
+  assert.equal(rig.board(a), undefined);
+  assert.equal(rig.board(c), undefined);
+});
+
+test('an item another computer runs is shown but never acted on', async t => {
+  const rig = await open(t);
+  rig.dead = true;
+  const id = await rig.card();
+  const stream = `flows/${rig.item(id).id}.jsonl`;
+  const entries = await rig.storage.logs.read<any>(stream);
+  await rig.storage.logs.replace(
+    stream,
+    entries.map(e => ({...e, item: {...e.item, hostId: 'elsewhere'}})),
+  );
+
+  await rig.restart();
+  assert.equal(rig.board(id).stageId, 'prepare');
+  assert.equal(rig.turns.length, 0);
+  await assert.rejects(rig.move(id, 'build'), /runs on another computer/);
+  await rig.ctx.flows.cancelProject('p1');
+  assert.equal(rig.item(id).status, 'working');
+});
+
+test('a log cut short by a crash loses only the cut line, and what is saved next survives', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'flows-'));
+  let n = 0;
+  const clock: EngineClock = {id: () => `id-${++n}`, now: () => ++n};
+  const change = startItem(
+    {
+      projectId: 'p1',
+      threadId: 't1',
+      hostId: 'h1',
+      title: 'Fix',
+      flow: flowFromStages(DEFAULT_BOARD_STAGES, 1),
+      stageId: 'prepare',
+    },
+    clock,
+  );
+
+  const store = new FlowStore(new FileEntryLog(dir));
+  await store.open();
+  await store.commit(change);
+  await store.commit({item: {...change.item, revision: 2}});
+  const file = join(dir, 'flows', `${change.item.id}.jsonl`);
+  const text = readFileSync(file, 'utf8');
+  writeFileSync(file, text.slice(0, -40));
+
+  const again = new FlowStore(new FileEntryLog(dir));
+  await again.open();
+  assert.equal(again.get(change.item.id)!.item.revision, 1);
+  await again.commit({item: {...change.item, revision: 2, title: 'Saved'}});
+  await again.commit({item: {...change.item, revision: 3, title: 'Saved'}});
+
+  const last = new FlowStore(new FileEntryLog(dir));
+  await last.open();
+  assert.equal(last.get(change.item.id)!.item.revision, 3);
+});

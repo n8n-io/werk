@@ -4,7 +4,8 @@ import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
-import {boardService, resolveStage} from './board-service';
+import {boardService} from './board-service';
+import {resolveStage} from './stages';
 
 type BoardProposal = Extract<AppProposal, {domain: 'board'}>;
 
@@ -243,8 +244,14 @@ export function boardToolProvider(
 
             if (input.action === 'remove') {
               const tid = input.thread_id ?? currentThreadId;
-              requireManageableThread(tid);
-              svc.removeFromBoard({threadId: tid});
+
+              if (requireManageableThread(tid).board?.flow) {
+                return fail(
+                  'Only the user can take this card off the board: it is tracked by a flow, and removing it would skip the decisions it still needs.',
+                );
+              }
+
+              await svc.removeFromBoard({threadId: tid});
 
               return ok(
                 `Removed thread ${tid} from the board.`,
@@ -257,7 +264,9 @@ export function boardToolProvider(
             const thread = requireManageableThread(tid);
             const project = ctx.store.project(thread.projectId);
             if (!project) return fail('Project not found.');
-            const stages = projectBoardStages(project.board);
+            const item = ctx.flows?.itemOf(tid);
+            const stages: readonly {id: string; name: string}[] =
+              item?.flow.stages ?? projectBoardStages(project.board);
 
             const curIdx = thread.board
               ? stages.findIndex(s => s.id === thread.board!.stageId)
@@ -306,14 +315,22 @@ export function boardToolProvider(
               targetStageId = resolveStage(stages, targetStageId).id;
             }
 
-            const res = await svc.moveBoardCard(
-              {
-                threadId: tid,
-                toStageId: targetStageId,
-                ...(input.reason && {reason: input.reason}),
-              },
-              {enforceBotReview: input.action === 'move'},
-            );
+            const res = item
+              ? await ctx.flows.report({
+                  itemId: item.id,
+                  threadId: currentThreadId,
+                  stage: targetStageId,
+                  back: input.action === 'send_back',
+                  ...(input.reason && {reason: input.reason}),
+                })
+              : await svc.moveBoardCard(
+                  {
+                    threadId: tid,
+                    toStageId: targetStageId,
+                    ...(input.reason && {reason: input.reason}),
+                  },
+                  {enforceBotReview: input.action === 'move'},
+                );
 
             if (res.pausedForGate) {
               const gateNote =
@@ -322,7 +339,7 @@ export function boardToolProvider(
                   : '';
 
               return ok(
-                `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.${gateNote}`,
+                `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId ?? targetStageId}". The card is now marked as waiting for the user.${gateNote}`,
                 `Waiting for approval at ${res.stageId}`,
               );
             }

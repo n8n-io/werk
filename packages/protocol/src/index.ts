@@ -307,6 +307,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     deliveryId: z.string().max(200).optional(),
     event: z.string().max(200),
     summary: z.string().max(500),
+    /** The attempts at a board stage it asks the bot to review, for cards a flow tracks. */
+    attemptIds: z.array(z.string().max(100)).max(100).optional(),
   }),
   /**
    * Another bot handed it work. `chain` is every bot the request passed through, the sender last, so a bot can't be
@@ -388,6 +390,14 @@ export const MessageIntent = z.discriminatedUnion('kind', [
       .optional(),
     /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
     userPrompt: z.string().max(50_000).optional(),
+    /** For a card a flow tracks: which attempt the message belongs to, and the saved action it carries out. */
+    flow: z
+      .object({
+        itemId: z.string().max(100),
+        attemptId: z.string().max(100),
+        actionId: z.string().max(100),
+      })
+      .optional(),
   }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;

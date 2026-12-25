@@ -496,6 +496,8 @@ export interface TriggerEvent {
   details: readonly {label: string; value: string}[];
   /** The thread it happened in, if any: a bot is never triggered by its own conversation or the threads it started. */
   threadId?: string;
+  /** Only these bots, when they're asked by name, e.g. the reviewers a board card still waits for. */
+  botIds?: readonly string[];
 }
 
 /** Whether a trigger waits for this event. */

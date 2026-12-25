@@ -91,6 +91,14 @@ import {
   InterviewRequestInput,
 } from './feedback.ts';
 import {
+  ConfigureFlowInput,
+  DecideFlowInput,
+  type FlowDecisionResult,
+  MoveFlowItemInput,
+  PauseFlowItemInput,
+  RetryFlowItemInput,
+} from './flows.ts';
+import {
   type ImportResult,
   type ImportScan,
   ImportSelection,
@@ -1687,6 +1695,16 @@ export const invokes = {
   enableBoard: returns<EnableBoardResult>()(z.tuple([EnableBoardInput])),
   /** Deletes a project's board, removes its threads from the board, and deletes its board-only stage bots. */
   deleteBoard: returns<DeleteBoardResult>()(z.tuple([DeleteBoardInput])),
+  /** Turns flows on or off for a project's new board cards, or pauses the ones it tracks. */
+  configureFlow: returns()(z.tuple([ConfigureFlowInput])),
+  /** Answers a tracked card's open question, naming the question and the revision the user looked at. */
+  decideFlow: returns<FlowDecisionResult>()(z.tuple([DecideFlowInput])),
+  /** Moves a tracked card by hand; kept on record as an override. */
+  moveFlowItem: returns<FlowDecisionResult>()(z.tuple([MoveFlowItemInput])),
+  /** Holds back anything new for a tracked card, or lets it go on. */
+  pauseFlowItem: returns()(z.tuple([PauseFlowItemInput])),
+  /** Sends again what didn't reach a tracked card's thread or reviewers. */
+  retryFlowItem: returns()(z.tuple([RetryFlowItemInput])),
   listScratchpadPads: returns<ScratchpadPad[]>()(none),
   getScratchpadPad: returns<ScratchpadPad | null>()(z.tuple([ScratchpadPadId])),
   upsertScratchpadPad: returns<ScratchpadPad>()(

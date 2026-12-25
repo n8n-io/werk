@@ -1,0 +1,85 @@
+{
+  "turns": [
+    {
+      "expect": "Export drops midnight",
+      "say": "I reproduced it: events that cross midnight are dropped."
+    },
+    {
+      "expect": "finished a turn in Prepare",
+      "say": "Solid reproduction, no gaps."
+    },
+    {
+      "expect": "all stage bots have checked in for Prepare",
+      "say": "Moving on.",
+      "tools": [
+        {
+          "name": "call_tool",
+          "args": {
+            "namespace": "werk",
+            "tool": "werk_board",
+            "arguments": {
+              "action": "move"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "say": "Prepare is done."
+    },
+    {
+      "expect": "moved to Build",
+      "say": "The date boundary now uses the calendar timezone."
+    },
+    {
+      "expect": "finished a turn in Build",
+      "say": "Clean, nothing to add."
+    },
+    {
+      "expect": "all stage bots have checked in for Build",
+      "say": "Moving on.",
+      "tools": [
+        {
+          "name": "call_tool",
+          "args": {
+            "namespace": "werk",
+            "tool": "werk_board",
+            "arguments": {
+              "action": "move"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "say": "Build is done."
+    },
+    {
+      "expect": "moved to Proof",
+      "say": "The original failure now passes. The UTC export passes too."
+    },
+    {
+      "expect": "finished a turn in Proof",
+      "say": "The proof is real."
+    },
+    {
+      "expect": "all stage bots have checked in for Proof",
+      "say": "Asking for your OK.",
+      "tools": [
+        {
+          "name": "call_tool",
+          "args": {
+            "namespace": "werk",
+            "tool": "werk_board",
+            "arguments": {
+              "action": "move"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "say": "Waiting for you to decide."
+    }
+  ]
+}

@@ -102,6 +102,28 @@ async function makeBots(
   return {bots, posted};
 }
 
+test('an event for some bots reaches only those, and says which attempts it is about', async () => {
+  const {bots, posted} = await makeBots();
+  const [asked] = [bots.save(null, input), bots.save(null, input)];
+  await bots.onTrigger({
+    ...failed,
+    fields: {...failed.fields, attempt: 'a1'},
+    botIds: [asked!.id],
+  });
+
+  assert.deepEqual(
+    posted.map(p => p.threadId),
+    [asked!.threadId],
+  );
+
+  const intent = posted[0]!.message.intent;
+  assert.deepEqual(intent?.kind === 'trigger' && intent.attemptIds, ['a1']);
+  await bots.onTrigger(failed);
+  assert.equal(posted.length, 3);
+  const plain = posted[2]!.message.intent;
+  assert.ok(plain?.kind === 'trigger' && !('attemptIds' in plain));
+});
+
 test('a field left out matches anything; a narrowed one only its values', () => {
   const when = {source: 'loop', event: 'thread.finished'} as const;
   assert.ok(triggerMatches(when, failed));

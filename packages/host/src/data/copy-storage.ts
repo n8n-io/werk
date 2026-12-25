@@ -24,7 +24,7 @@ export const DOCUMENT_NAMES = [
 ] as const;
 
 /** Where a host's logs are; every stream starts with one of these. */
-export const LOG_PREFIXES = ['memory/', 'usage/'] as const;
+export const LOG_PREFIXES = ['memory/', 'usage/', 'flows/'] as const;
 
 /** Storage that can list what it holds, which a database can and a folder of files only by knowing the names. */
 interface Listing {

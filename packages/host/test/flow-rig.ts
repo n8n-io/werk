@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict';
+
+import type {CoreEvent, MessageIntent, TurnStatus} from '@n8n-werk/protocol';
+import {
+  DEFAULT_BOARD_STAGES,
+  type ProjectBoard,
+} from '@n8n-werk/protocol/host-api/board';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {TriggerEvent} from '@n8n-werk/protocol/host-api/triggers';
+
+import type {AppContext} from '../src/app-context.ts';
+import {boardService} from '../src/board/board-service.ts';
+import {boardToolProvider} from '../src/board/board-tool.ts';
+import {Bots} from '../src/bots/bots.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
+import {Flows} from '../src/flows/flows.ts';
+import {
+  MessageQueue,
+  type OutgoingMessage,
+} from '../src/threads/message-queue.ts';
+import {LoopTriggerSource} from '../src/triggers/loop-source.ts';
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+/** Lets everything a call set off finish: saves, triggers, and the turns they start. */
+export async function settle(): Promise<void> {
+  for (let i = 0; i < 12; i++) await tick();
+}
+
+export interface Turn {
+  threadId: string;
+  text: string;
+  intent?: MessageIntent;
+}
+
+/**
+ * A host with the real board, bots, triggers, message queue and flows, where the test plays the agents: it sees each
+ * turn that starts and says what the agent does and how it ends. What's saved outlives `restart`; the queue doesn't.
+ */
+export class Rig {
+  readonly storage = memoryStorage();
+  readonly project: any;
+  readonly threads = new Map<string, any>();
+  readonly history = new Map<string, CoreEvent[]>();
+  /** Every turn that started, in order. */
+  readonly turns: Turn[] = [];
+  readonly emitted: TriggerEvent[] = [];
+  boardOn = true;
+  /** Makes the next turns fail to start, as with a model that has no key. */
+  startError: string | undefined;
+  /** The app is gone: whatever is sent now never arrives. */
+  dead = false;
+  ctx!: AppContext;
+  private readonly running = new Set<string>();
+  private readonly status = new Map<string, TurnStatus>();
+  private readonly timers: MessageQueue[] = [];
+  private next = 1;
+
+  private constructor(board: ProjectBoard) {
+    this.project = {
+      id: 'p1',
+      name: 'Relay',
+      sources: [],
+      worktrees: [],
+      createdAt: 1,
+      board,
+    };
+  }
+
+  static async open(opts: {flow?: boolean; board?: ProjectBoard} = {}) {
+    const board = opts.board ?? {stages: [...DEFAULT_BOARD_STAGES]};
+    const rig = new Rig({
+      ...board,
+      ...(opts.flow !== false && {flow: {enabled: true, version: 1}}),
+    });
+
+    await rig.boot();
+
+    return rig;
+  }
+
+  /** Stops the app without warning and starts it again on what it had saved. */
+  async restart(): Promise<void> {
+    this.running.clear();
+    this.dead = false;
+    await this.boot();
+    await settle();
+  }
+
+  close(): void {
+    for (const q of this.timers) q.dispose();
+  }
+
+  private async boot(): Promise<void> {
+    const {threads, project} = this;
+
+    const queue: MessageQueue = new MessageQueue({
+      running: id => this.running.has(id),
+      held: () => false,
+      botHeld: id => threads.get(id)?.board?.botReview?.phase === 'waiting',
+      start: (id, message) => this.begin(id, message),
+      steer: () => false,
+      unsteer: () => false,
+      cancel: () => {},
+      onChanged: () => {},
+    });
+
+    this.timers.push(queue);
+
+    const store = {
+      get projects() {
+        return [project];
+      },
+      get threads() {
+        return [...threads.values()];
+      },
+      project: (id: string) => (id === project.id ? project : undefined),
+      thread: (id: string) => threads.get(id),
+      createThread: (
+        projectId: string,
+        title: string,
+        modelId: string,
+        worktreeId: string | undefined,
+        placement: string,
+        extra: any,
+      ) => {
+        const t = {
+          id: `t${this.next++}`,
+          projectId,
+          title,
+          modelId,
+          worktreeId: worktreeId ?? null,
+          placement,
+          ...(extra?.board && {board: extra.board}),
+        };
+
+        threads.set(t.id, t);
+
+        return t;
+      },
+      updateThread: (id: string, patch: object) =>
+        Object.assign(threads.get(id) ?? {}, patch),
+      // Kept as saved: nobody holds on to the object it was given.
+      setThreadBoard: (id: string, board: unknown) => {
+        const t = threads.get(id);
+        if (!t) return;
+        if (board) t.board = structuredClone(board);
+        else delete t.board;
+      },
+      updateBoard: (_id: string, board: unknown) => {
+        if (board) project.board = structuredClone(board);
+        else delete project.board;
+      },
+      markWorktreeBoardManaged: () => {},
+      setThreadsWorktree: () => {},
+      addWorktree: () => {},
+    };
+
+    const model = {id: 'model-1', name: 'Model', contextWindow: 128_000};
+    const events = (id: string) => this.history.get(id) ?? [];
+
+    const bots = await Bots.open({
+      documents: this.storage.documents,
+      makePlace: ({name}) => {
+        const threadId = `b${this.next++}`;
+        const projectId = `bp-${threadId}`;
+        threads.set(threadId, {id: threadId, projectId, title: name});
+
+        return {projectId, threadId};
+      },
+      syncPlace: () => {},
+      removePlace: () => {},
+      busy: id => this.running.has(id),
+      send: () => assert.fail('triggers post, never send'),
+      post: (id, message) => queue.add(id, message),
+      events,
+      queued: id => queue.list(id),
+      thread: id => threads.get(id),
+      changed: () => {},
+    });
+
+    const loopEvents = new LoopTriggerSource({
+      thread: id => threads.get(id),
+      projectName: () => project.name,
+      stageName: (_p, id) =>
+        project.board?.stages.find((s: {id: string}) => s.id === id)?.name,
+      ofBot: id => Boolean(bots.ofThread(id)),
+      events,
+    });
+
+    loopEvents.start(event => {
+      this.emitted.push(event);
+      void bots.onTrigger(event);
+    });
+
+    const ctx = {
+      store,
+      storage: this.storage,
+      settings: {
+        models: [model],
+        policy: 'ask',
+        worktreeCopy: [],
+        modelFor: () => model,
+        model: () => model,
+        featureFlag: (id: string) => id === 'board' && this.boardOn,
+      },
+      effectivePlacement: (p: string) => p ?? 'local',
+      placements: () => ['local'],
+      broadcastWorkspace: () => {},
+      isStartingTurn: () => false,
+      loopEvents,
+      queue,
+      bots,
+      threads: {
+        lastTurnStatus: (id: string) => this.status.get(id),
+        cachedEvents: events,
+        events: async (id: string) => events(id),
+        running: (id: string) => this.running.has(id),
+        invalidate: () => {},
+      },
+      gitLocks: {
+        exclusive: async (_k: string, _i: unknown, fn: () => unknown) => fn(),
+      },
+      git: {},
+      env: {worktreesDir: '/tmp'},
+      telemetry: {track: () => {}},
+    } as unknown as AppContext;
+
+    this.ctx = ctx;
+    (ctx as {flows: Flows}).flows = await Flows.open(ctx, 'host-1');
+    await ctx.flows.start();
+  }
+
+  private begin(threadId: string, message: OutgoingMessage): void {
+    if (this.dead) return;
+
+    if (this.startError) {
+      void this.ctx.flows.undelivered(
+        threadId,
+        message.intent,
+        this.startError,
+      );
+
+      return;
+    }
+
+    const {text, intent} = message;
+    this.running.add(threadId);
+    this.turns.push({threadId, text, ...(intent && {intent})});
+    this.log(threadId, {type: 'turn.started', text, ...(intent && {intent})});
+  }
+
+  private log(threadId: string, event: object): void {
+    const list = this.history.get(threadId) ?? [];
+    list.push({
+      sessionId: threadId,
+      seq: list.length,
+      ...event,
+    } as unknown as CoreEvent);
+
+    this.history.set(threadId, list);
+  }
+
+  /** Ends the turn running in a thread, in the order the app does it. */
+  async finish(threadId: string, status: TurnStatus = 'completed') {
+    assert.ok(this.running.has(threadId), `${threadId} isn't running`);
+    this.log(threadId, {type: 'turn.finished', status, usage: {}});
+    this.status.set(threadId, status);
+    void boardService(this.ctx).onTurnFinished(threadId);
+    const flows = this.ctx.flows.onTurnFinished(threadId);
+    // The session stops right after it reported the end; what waits in the queue goes out after that.
+    this.running.delete(threadId);
+    await flows;
+    const next = this.ctx.queue.list(threadId).find(m => !m.botQueue);
+    if (next && status === 'completed') this.ctx.queue.resume(threadId);
+    await settle();
+  }
+
+  say(threadId: string, text: string): void {
+    this.ctx.queue.add(threadId, {text, attachments: []});
+  }
+
+  isRunning(threadId: string): boolean {
+    return this.running.has(threadId);
+  }
+
+  /** The agent in a thread calls werk_board. */
+  async tool(
+    threadId: string,
+    input: Record<string, unknown>,
+  ): Promise<{ok: boolean; output: string}> {
+    const provider = boardToolProvider(this.ctx, threadId);
+    const res = await (provider.tools!.werk_board as any).run(input, {
+      toolCallId: 'call',
+      emit: () => {},
+      approved: {
+        kind: 'app',
+        proposal: {domain: 'board', action: input.action, title: 'card'},
+      },
+    });
+
+    await settle();
+
+    return res;
+  }
+
+  addReviewer(name: string, stage: string) {
+    const input: BotInput = {
+      name,
+      job: 'Review.',
+      mcpServers: [],
+      policy: 'ask',
+      routines: [],
+      triggers: [
+        {
+          when: {
+            source: 'loop',
+            event: 'board.stage.finished',
+            match: {project: ['p1'], stage: [stage]},
+          },
+          prompt: 'Review this card.',
+          enabled: true,
+        },
+      ],
+    };
+
+    return this.ctx.bots.save(null, input);
+  }
+
+  /** A bot messages the card, as werk_threads does for bots. */
+  feedback(
+    bot: {id: string; name: string},
+    threadId: string,
+    text: string,
+  ): void {
+    this.ctx.queue.addBotMessage(threadId, {
+      text,
+      attachments: [],
+      intent: {kind: 'task', fromId: bot.id, fromName: bot.name},
+    });
+  }
+
+  async card(title = 'Fix export', prompt?: string): Promise<string> {
+    const sent = await boardService(this.ctx).sendToBoard({
+      projectId: 'p1',
+      title,
+      ...(prompt && {prompt}),
+    });
+
+    await settle();
+
+    return sent.threadId;
+  }
+
+  board(threadId: string) {
+    return this.threads.get(threadId)?.board;
+  }
+
+  item(threadId: string) {
+    const item = this.ctx.flows.itemOf(threadId);
+    assert.ok(item, `${threadId} has no item`);
+
+    return item;
+  }
+
+  record(threadId: string) {
+    return this.ctx.flows.record(this.item(threadId).id)!;
+  }
+
+  /** The turns a thread's agent got. */
+  turnsOf(threadId: string): Turn[] {
+    return this.turns.filter(t => t.threadId === threadId);
+  }
+
+  /** Answers the card's question the way the board does. */
+  async decide(
+    threadId: string,
+    choiceId: string,
+    opts: {commandId?: string; revision?: number; reason?: string} = {},
+  ) {
+    const item = this.item(threadId);
+    const res = await this.ctx.flows.decide({
+      itemId: item.id,
+      requestId: item.request?.id ?? 'none',
+      expectedRevision: opts.revision ?? item.revision,
+      choiceId,
+      ...(opts.reason && {reason: opts.reason}),
+      commandId: opts.commandId ?? `cmd-${Math.random()}`,
+    });
+
+    await settle();
+
+    return res;
+  }
+
+  async move(threadId: string, toStageId: string, reason?: string) {
+    const item = this.item(threadId);
+    const res = await this.ctx.flows.move({
+      itemId: item.id,
+      expectedRevision: item.revision,
+      toStageId,
+      ...(reason && {reason}),
+      commandId: `cmd-${Math.random()}`,
+    });
+
+    await settle();
+
+    return res;
+  }
+
+  /** Takes a card with no reviewers to the question at Proof. */
+  async toGate(threadId: string): Promise<void> {
+    for (const stage of ['build', 'proof', 'prepare-pr']) {
+      const res = await this.tool(threadId, {action: 'move'});
+      assert.ok(res.ok, `${stage}: ${res.output}`);
+      await this.finish(threadId);
+    }
+
+    assert.equal(this.board(threadId).status, 'waiting');
+  }
+}
