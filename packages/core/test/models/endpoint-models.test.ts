@@ -61,6 +61,23 @@ before(async () => {
       return;
     }
 
+    if (url === '/huge/v1/models') {
+      res.end(
+        JSON.stringify({
+          object: 'list',
+          data: [
+            {id: 'constructor'},
+            {id: '__proto__'},
+            {id: 'x'.repeat(100_000)},
+            {id: 'a\nb'},
+            ...Array.from({length: 3_000}, (_, i) => ({id: `m-${i}`})),
+          ],
+        }),
+      );
+
+      return;
+    }
+
     if (url === '/odd/v1/models') {
       res.end(JSON.stringify({models: ['a']}));
 
@@ -136,6 +153,23 @@ describe('discoverEndpointModels', () => {
 
     assert.equal(models.length, 2);
     assert.equal(seen[0]?.headers.authorization, undefined);
+  });
+
+  it('caps the list, drops odd ids, and gives no id a lab from the prototype', async () => {
+    const models = await discoverEndpointModels(
+      `${base}/huge/v1`,
+      KEY,
+      catalog,
+    );
+
+    assert.equal(models.length, 2_000);
+    assert.ok(models.every(m => m.id.length <= 200 && !m.id.includes('\n')));
+    for (const id of ['constructor', '__proto__']) {
+      const model = models.find(m => m.id === id);
+      assert.ok(model, id);
+      assert.equal(model.lab, undefined);
+    }
+    structuredClone(models);
   });
 
   it('rejects a list that is not in the OpenAI format', async () => {

@@ -119,8 +119,9 @@ function findInProvider(
 
 function inferLab(parts: string[], leaf: string): string | undefined {
   for (const seg of parts) {
-    const mapped = KNOWN_LAB_PREFIXES[seg.replace(/^~/, '').toLowerCase()];
-    if (mapped) return mapped;
+    const key = seg.replace(/^~/, '').toLowerCase();
+    // A segment such as `constructor` must not resolve through the object's prototype.
+    if (Object.hasOwn(KNOWN_LAB_PREFIXES, key)) return KNOWN_LAB_PREFIXES[key];
   }
 
   const lower = leaf.toLowerCase();

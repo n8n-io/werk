@@ -50,6 +50,10 @@ export function isEndpointChatModel(modelId: string): boolean {
   );
 }
 
+/** Bounds on what an endpoint's list may add to settings. */
+const MAX_ENDPOINT_MODELS = 2_000;
+const MAX_ENDPOINT_MODEL_ID = 200;
+
 /** What an endpoint model gets when the catalog doesn't know it. */
 const DEFAULT_ENDPOINT_CONTEXT = 128_000;
 const DEFAULT_CONTEXT_LIMIT = 200_000;
@@ -134,7 +138,15 @@ export async function discoverEndpointModels(
         ? (item as {id: string}).id.trim()
         : '';
 
-    if (!id || seen.has(id) || !isEndpointChatModel(id)) continue;
+    if (
+      !id ||
+      id.length > MAX_ENDPOINT_MODEL_ID ||
+      /\p{Cc}/u.test(id) ||
+      seen.has(id) ||
+      !isEndpointChatModel(id)
+    )
+      continue;
+    if (models.length >= MAX_ENDPOINT_MODELS) break;
     seen.add(id);
 
     const {model: match, lab} = bifrostModelLookup(catalog, id);
