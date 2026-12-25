@@ -221,7 +221,7 @@ describe('journals left to a lease at startup', () => {
     const store = await reopen();
     store.stopJournalRecheck();
     let busy = true;
-    store.busyHere = id => busy && id === thread.id;
+    store.busyHere = id => busy && id === thread.id && 'running';
     await sleep(150);
 
     assert.deepEqual(await store.recheckDeferredJournals(), []);
@@ -277,11 +277,21 @@ describe('journals left to a lease at startup', () => {
       await store.stopJournalRecheck();
 
       // The window opens the thread that was running while the old lease still holds it: the journal isn't replayed.
+      store.setActive(project.id, thread.id);
       const early = await threads.eventTail(thread.id, 50);
       assert.deepEqual(turnTexts(early.events), []);
 
+      const views: string[] = [];
+      const off = host.context.events.subscribe((name, payload) => {
+        if (name === 'sessionChanged') views.push(JSON.stringify(payload));
+      });
+
       await sleep(350);
       assert.deepEqual(await store.recheckDeferredJournals(), [thread.id]);
+      // The open view is sent the thread again, now with the cut-off turn.
+      await until(() => views.some(v => v.includes('"text":"go"')));
+      off();
+      assert.ok(views.some(v => v.includes('"text":"go"')));
 
       const events = (await threads.eventTail(thread.id, 50)).events;
       assert.deepEqual(turnTexts(events), ['go']);
@@ -380,6 +390,205 @@ describe('journals left to a lease at startup', () => {
       other.kill();
       await host.dispose(1000);
     }
+  });
+
+  it('are flagged once a turn that was only starting here meanwhile has failed', async () => {
+    const {thread, reopen} = await cutOffTurn(null, 100);
+    const store = await reopen();
+    await store.stopJournalRecheck();
+    await sleep(150);
+
+    // A turn starts here while the journal is read; it fails, so the next look flags the thread.
+    let busy: 'starting' | 'running' | false = false;
+    store.busyHere = () => busy;
+    const read = store.files.journalState.bind(store.files);
+    let during: 'starting' | false = false;
+    store.files.journalState = async (...args) => {
+      const state = await read(...args);
+      busy = during;
+
+      return state;
+    };
+
+    during = 'starting';
+    assert.deepEqual(await store.recheckDeferredJournals(), []);
+    busy = during = false;
+    assert.deepEqual(await store.recheckDeferredJournals(), [thread.id]);
+  });
+
+  it('are not looked at again once a turn runs here', async () => {
+    const {thread, reopen} = await cutOffTurn(null, 100);
+    const store = await reopen();
+    await store.stopJournalRecheck();
+    await sleep(150);
+
+    let busy: 'starting' | 'running' | false = false;
+    store.busyHere = () => busy;
+    const read = store.files.journalState.bind(store.files);
+    store.files.journalState = async (...args) => {
+      const state = await read(...args);
+      busy = 'running';
+
+      return state;
+    };
+
+    assert.deepEqual(await store.recheckDeferredJournals(), []);
+    // Its turn finishes; its own save looks after the journal from here on.
+    busy = false;
+    store.files.journalState = read;
+    assert.deepEqual(await store.recheckDeferredJournals(), []);
+    assert.equal(store.thread(thread.id)?.interrupted ?? false, false);
+  });
+
+  it('do not flag a thread a turn started in while another thread’s journal was read', async () => {
+    const {dir, thread, log, reopen} = await cutOffTurn(null, 100);
+    const before = await WorkspaceStore.open(null, dir, {threadLog: log});
+
+    await before.stopJournalRecheck();
+    const second = before.createThread(
+      before.thread(thread.id)!.projectId,
+      'slow',
+    );
+    await log.acquireLease!(second.id, before.hostId, 100);
+    await before.appendJournal(second.id, {
+      checkpoint: {
+        at: 0,
+        messages: [{role: 'user', content: 'go'}],
+        pending: [],
+      },
+      events: [],
+    });
+
+    await before.flush();
+
+    const store = await reopen();
+    await store.stopJournalRecheck();
+    await sleep(150);
+
+    let starting = false;
+    store.busyHere = id => starting && id === thread.id && 'starting';
+    const read = store.files.journalState.bind(store.files);
+    store.files.journalState = async (id, ...rest) => {
+      const state = await read(id, ...rest);
+      // The second thread's read is slow; a turn starts in the first meanwhile.
+      if (id === second.id) {
+        await sleep(20);
+        starting = true;
+      }
+
+      return state;
+    };
+
+    assert.deepEqual(await store.recheckDeferredJournals(), [second.id]);
+    assert.equal(store.thread(thread.id)?.interrupted ?? false, false);
+
+    // The turn failed to start: the next look flags it.
+    starting = false;
+    assert.deepEqual(await store.recheckDeferredJournals(), [thread.id]);
+  });
+
+  it('keep the copy a turn is starting on when a read under way lands after the flag', async () => {
+    const {dir, storage, log, thread} = await cutOffTurn(null, 100);
+    const host = await createHost({
+      env: testEnv(dir),
+      storage: {threadLog: storage.threadLog},
+      loadCatalog: false,
+    });
+
+    try {
+      const {store, threads} = host.context;
+      await store.stopJournalRecheck();
+      await sleep(150);
+
+      // The window's read of the thread has replayed the journal but not yet landed when the thread is flagged.
+      let land = () => {};
+      const landed = new Promise<void>(resolve => (land = resolve));
+      let read = false;
+      const loadEvents = store.loadThreadEvents.bind(store);
+      store.loadThreadEvents = async id => {
+        const data = await loadEvents(id);
+        read = true;
+        await landed;
+
+        return data;
+      };
+
+      const tail = threads.eventTail(thread.id, 50);
+      assert.deepEqual(await store.recheckDeferredJournals(), [thread.id]);
+      await until(() => read);
+      store.loadThreadEvents = loadEvents;
+
+      const work = mkdtempSync(path.join(tmpdir(), 'loop-deferred-work-'));
+      const {model, release} = heldModel();
+      host.context.runtime = () =>
+        ({
+          model,
+          sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+          inputs: {image: true, pdf: false},
+          label: 'fake',
+        }) as never;
+
+      // A turn starts; the read lands while it is getting ready.
+      const sent = host.context.startTurn(thread.id, {
+        text: 'more',
+        attachments: [],
+      });
+
+      assert.ok(host.context.isStartingTurn(thread.id));
+      land();
+      await tail;
+      await sent;
+
+      assert.ok(threads.running(thread.id), 'the turn runs on the live copy');
+      release();
+      await until(() => !threads.running(thread.id));
+      await until(async () => (await log.journal(thread.id)).length === 0);
+
+      assert.deepEqual(turnTexts((await store.loadThread(thread.id)).events), [
+        'go',
+        'more',
+      ]);
+    } finally {
+      await host.dispose(1000);
+    }
+  });
+
+  it('keep a cached copy a turn is starting on, and drop it once none is', async () => {
+    const {dir, storage, thread} = await cutOffTurn(null, 100);
+    const host = await createHost({
+      env: testEnv(dir),
+      storage: {threadLog: storage.threadLog},
+      loadCatalog: false,
+    });
+
+    try {
+      const {store, threads} = host.context;
+      await store.stopJournalRecheck();
+      await threads.eventTail(thread.id, 50);
+      const cached = threads['live'].get(thread.id);
+      assert.ok(cached, 'reading the thread cached it');
+
+      threads.reloadIdle(thread.id, () => true);
+      assert.equal(threads['live'].get(thread.id), cached);
+
+      threads.reloadIdle(thread.id, () => false);
+      assert.equal(threads['live'].get(thread.id), undefined);
+    } finally {
+      await host.dispose(1000);
+    }
+  });
+
+  it('flag nothing from a look still under way when the host stops', async () => {
+    const {thread, reopen} = await cutOffTurn(null, 100);
+    const store = await reopen();
+    await store.stopJournalRecheck();
+    await sleep(150);
+
+    const abort = new AbortController();
+    const look = store.recheckDeferredJournals(abort.signal);
+    abort.abort();
+    assert.deepEqual(await look, []);
+    assert.equal(store.thread(thread.id)?.interrupted ?? false, false);
   });
 
   it('stop being looked at once the host stops', async () => {

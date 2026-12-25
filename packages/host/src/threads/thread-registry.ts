@@ -770,6 +770,8 @@ export class ThreadRegistry {
     const skillDirs = discovery && (await discovery);
     // Another caller may have created the session while discovery was reading the filesystem.
     while (t.updating) await t.updating;
+    // The copy may have been dropped or reloaded meanwhile; a session built on it would be orphaned.
+    if (this.live.get(threadId) !== t) return this.session(threadId);
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
@@ -820,6 +822,7 @@ export class ThreadRegistry {
       (meta.policy ?? this.deps.settings.policy) === 'read-only';
 
     const history = [...(await this.ensureHistory(threadId, t))];
+    if (this.live.get(threadId) !== t) return this.session(threadId);
     const initialContextTokens = lastMeasuredContextTokens(
       t.events,
       history,
@@ -1027,16 +1030,18 @@ export class ThreadRegistry {
 
   /**
    * Drops an idle thread's cached copy, read while another writer held its journal, so the next read replays the
-   * journal; tells the open view. A thread busy here is left alone: its own turn writes the journal. A read still under
-   * way may have started while the writer held it too, so its copy is dropped once it lands.
+   * journal; tells the open view. A thread busy here, or that `busy` says a turn is starting in, is left alone: its own
+   * turn writes the journal. A read still under way may have started while the writer held it too, so its copy is
+   * dropped once it lands, unless a turn has started meanwhile.
    */
-  reloadIdle(id: string): void {
+  reloadIdle(id: string, busy?: () => boolean): void {
     const inflight = this.loading.get(id) ?? this.tailLoading.get(id);
     if (inflight)
       void inflight.then(
-        () => this.reloadIdle(id),
+        () => this.reloadIdle(id, busy),
         () => {},
       );
+    if (busy?.()) return;
     const t = this.live.get(id);
     if (t && (t.status !== 'idle' || t.session?.running || t.writing)) return;
     this.live.delete(id);

@@ -85,13 +85,17 @@ export class WorkspaceStore {
   onWorktreeAdded?: (worktree: StoredWorktree, source: WorktreeSource) => void;
   /** Told of threads flagged interrupted after startup: their journal's writer is gone and its lease has lapsed. */
   onInterrupted?: (threadIds: readonly string[]) => void;
-  /** Whether a turn is starting or running in the thread in this copy of the app, so its journal is being written. */
-  busyHere?: (threadId: string) => boolean;
+  /**
+   * Whether a turn is running in the thread in this copy of the app, so its journal is being written, or only starting,
+   * so it may yet fail to.
+   */
+  busyHere?: (threadId: string) => 'starting' | 'running' | false;
 
   /** Threads whose journal startup left alone because another writer held them; see `recheckDeferredJournals`. */
   private readonly deferredJournals = new Set<string>();
   private journalRecheck?: NodeJS.Timeout;
   private journalRecheckTick?: Promise<void>;
+  private journalRecheckAbort?: AbortController;
 
   private constructor(
     legacyWorkspace: string | null,
@@ -194,15 +198,17 @@ export class WorkspaceStore {
    * app that wrote one was killed and its lease has lapsed), the thread is flagged interrupted, as startup would have
    * done, and its journal is kept for opening the thread to replay. Threads whose journal went (their turn finished, or
    * opening them recovered it), that were flagged or deleted meanwhile, or that a turn here took over, are dropped; one
-   * still written elsewhere is kept for later. Returns the threads flagged.
+   * still written elsewhere is kept for later. Returns the threads flagged; none once `signal` aborts.
    */
-  async recheckDeferredJournals(): Promise<string[]> {
+  async recheckDeferredJournals(signal?: AbortSignal): Promise<string[]> {
     const flagged: string[] = [];
 
-    // A turn here writes the journal under this host's own lease, or this process in files, and its save clears it.
+    // A turn running here writes the journal under this host's own lease, or this process in files, and its save
+    // clears it. One only starting may still fail, so its thread is looked at again next time.
     const takenOver = (id: string) => {
-      if (!this.busyHere?.(id)) return false;
-      this.deferredJournals.delete(id);
+      const busy = this.busyHere?.(id);
+      if (!busy) return false;
+      if (busy === 'running') this.deferredJournals.delete(id);
 
       return true;
     };
@@ -235,20 +241,31 @@ export class WorkspaceStore {
       }),
     );
 
+    if (signal?.aborted) return [];
+    // Other threads' reads may have let a turn start in one flagged early; look again before flagging any.
+    const settled = flagged.filter(id => {
+      const busy = this.busyHere?.(id);
+      if (busy === 'starting') this.deferredJournals.add(id);
+
+      return !busy;
+    });
+
     if (this.deferredJournals.size === 0) {
       clearInterval(this.journalRecheck);
       this.journalRecheck = undefined;
     }
 
-    if (flagged.length === 0) return flagged;
-    this.threadIndex.markInterrupted(id => flagged.includes(id));
-    this.onInterrupted?.(flagged);
+    if (settled.length === 0) return settled;
+    this.threadIndex.markInterrupted(id => settled.includes(id));
+    this.onInterrupted?.(settled);
 
-    return flagged;
+    return settled;
   }
 
   /** Stops looking again at journals left to another writer, e.g. as the host stops; resolves once a look under way ends. */
   async stopJournalRecheck(): Promise<void> {
+    // A look under way may outlast the caller's wait; it then flags nothing.
+    this.journalRecheckAbort?.abort();
     clearInterval(this.journalRecheck);
     this.journalRecheck = undefined;
     await this.journalRecheckTick;
@@ -259,7 +276,9 @@ export class WorkspaceStore {
 
     this.journalRecheck = setInterval(() => {
       if (this.journalRecheckTick) return;
-      this.journalRecheckTick = this.recheckDeferredJournals()
+      const abort = new AbortController();
+      this.journalRecheckAbort = abort;
+      this.journalRecheckTick = this.recheckDeferredJournals(abort.signal)
         .then(() => {})
         .catch(err => console.error("Couldn't recheck journals:", err))
         .finally(() => {

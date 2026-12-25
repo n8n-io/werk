@@ -480,13 +480,14 @@ export class AppContext {
     // A thread whose cut-off turn startup left to a writer that has since gone shows as interrupted. A copy read while
     // that writer held it lacks the journal's steps: drop it, so the open view and the next turn replay them.
     store.onInterrupted = ids => {
-      for (const id of ids) this.threads.reloadIdle(id);
+      for (const id of ids)
+        this.threads.reloadIdle(id, () => Boolean(store.busyHere?.(id)));
       this.broadcastWorkspace();
     };
     store.busyHere = id =>
-      this.startingTurns.has(id) ||
-      this.threads.running(id) ||
-      this.threads.status(id) !== 'idle';
+      this.threads.running(id) || this.threads.status(id) !== 'idle'
+        ? 'running'
+        : this.startingTurns.has(id) && 'starting';
 
     store.onCreated = (thread, source) =>
       this.telemetry.track('thread_created', {

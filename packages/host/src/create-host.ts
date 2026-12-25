@@ -422,7 +422,7 @@ export async function createHost({
         }
 
         archivePurger.stop();
-        await store.stopJournalRecheck();
+        await bounded(store.stopJournalRecheck(), Math.min(1_000, snapshotMs));
         // Threads in the middle of a turn haven't been snapshotted since their files last changed.
         const busy = store.threads
           .filter(t => context.threads.status(t.id) !== 'idle')
