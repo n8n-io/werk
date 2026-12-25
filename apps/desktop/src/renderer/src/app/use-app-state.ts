@@ -142,7 +142,10 @@ function sameWorkspaceSwitch(a: Workspace, b: Workspace): boolean {
     if (
       x.id !== y.id ||
       x.unread !== y.unread ||
+      x.failed !== y.failed ||
+      x.interrupted !== y.interrupted ||
       x.status !== y.status ||
+      x.lastTurnStatus !== y.lastTurnStatus ||
       x.updatedAt !== y.updatedAt ||
       x.title !== y.title ||
       x.worktreeId !== y.worktreeId ||
@@ -770,33 +773,49 @@ export function useAppState(callbacks: Callbacks) {
       );
     };
 
+    const applyThreadSelection = (
+      base: Workspace,
+      target: Workspace['threads'][number],
+    ): Workspace => ({
+      ...base,
+      activeProjectId: target.projectId,
+      activeThreadId: target.id,
+      activeWorktreeId: target.worktreeId ?? null,
+      activePlacement: target.placement ?? homePlacement(base),
+      overview: false,
+      board: false,
+      threads: target.unread
+        ? base.threads.map(x =>
+            x.id === target.id ? {...x, unread: false} : x,
+          )
+        : base.threads,
+    });
+
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       const ws = lastWorkspace.current;
       const t = ws?.threads.find(x => x.id === id);
-      if (
-        !ws ||
-        !t ||
-        id === openThread.current ||
-        id === opening.current?.thread
-      )
+      if (!ws || !t) return;
+
+      if (id === openThread.current) {
+        // Switching back to the currently shown thread while a deferred cold switch is pending: cancel the pending switch.
+        if (opening.current && opening.current.thread !== id) {
+          clearTimeout(coldBlankTimer);
+          coldBlankTimer = undefined;
+          clearTimeout(fallback);
+          opening.current = null;
+          setOpeningThread(null);
+        }
+
         return;
+      }
+
+      if (id === opening.current?.thread) return;
 
       clearTimeout(coldBlankTimer);
       coldBlankTimer = undefined;
 
-      const placeOf: Workspace = {
-        ...ws,
-        activeProjectId: t.projectId,
-        activeThreadId: id,
-        activeWorktreeId: t.worktreeId ?? null,
-        activePlacement: t.placement ?? homePlacement(ws),
-        overview: false,
-        board: false,
-        threads: t.unread
-          ? ws.threads.map(x => (x.id === id ? {...x, unread: false} : x))
-          : ws.threads,
-      };
+      const placeOf = applyThreadSelection(ws, t);
 
       const cached = sessionCache.get(id);
 
@@ -853,11 +872,15 @@ export function useAppState(callbacks: Callbacks) {
             promptSuggestion: null,
           };
 
+          const latestWs = lastWorkspace.current ?? placeOf;
+          const latestThread = latestWs.threads.find(x => x.id === id) ?? t;
+          const freshPlaceOf = applyThreadSelection(latestWs, latestThread);
+
           if (info) setSession(info);
-          opening.current = {thread: id, placeOf};
+          opening.current = {thread: id, placeOf: freshPlaceOf};
           setOpeningThread(id);
-          lastWorkspace.current = placeOf;
-          showWorkspace(placeOf);
+          lastWorkspace.current = freshPlaceOf;
+          showWorkspace(freshPlaceOf);
           if (info && seenSession.current)
             latest.current.onSessionShown(info, true, false);
         }, COLD_BLANK_DELAY_MS);

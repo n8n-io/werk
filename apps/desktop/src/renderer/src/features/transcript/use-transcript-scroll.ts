@@ -313,10 +313,10 @@ export function useFollowEnd(
       const height = knownHeight ?? scroller.scrollHeight;
       lastHeight.current = height;
 
-      // When following and untouched, we just pinned to the bottom, so away is guaranteed false without reading clientHeight.
-      if (following.current && !touched.current) {
-        lastTop.current = height;
+      // Record the actual clamped scrollTop (never scrollHeight) so the next scroll event doesn't look upward.
+      lastTop.current = scroller.scrollTop;
 
+      if (following.current && !touched.current) {
         if (awayRef.current) {
           awayRef.current = false;
           setAway(false);

@@ -409,6 +409,7 @@ export const ThreadListRow = memo(function ThreadListRow({
       onContextMenu={e => {
         if (renaming) return;
         e.preventDefault();
+        e.stopPropagation();
         setContextAnchor({x: e.clientX, y: e.clientY});
       }}
     >

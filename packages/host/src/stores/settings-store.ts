@@ -312,18 +312,28 @@ export class SettingsStore {
     docs?: DocumentStore,
   ): Promise<SettingsStore> {
     const store = new SettingsStore(env, docs);
-    const [authVersion, authText, settingsVersion, settingsText] =
-      await Promise.all([
-        store.docs.version(AUTH),
-        store.docs.read(AUTH),
-        store.docs.version(SETTINGS),
-        store.docs.read(SETTINGS),
-      ]);
+    // Read version before content for each file (so a concurrent write never pairs an old body with a new version),
+    // while loading auth and settings in parallel.
+    const [authData, settingsData] = await Promise.all([
+      (async () => {
+        const version = await store.docs.version(AUTH);
+        const text = await store.docs.read(AUTH);
 
-    await store.applyAuth(authVersion, authText);
+        return {version, text};
+      })(),
+      (async () => {
+        const version = await store.docs.version(SETTINGS);
+        if (version === 0) return {version, text: undefined};
+        const text = await store.docs.read(SETTINGS);
 
-    if (settingsVersion !== 0 || settingsText !== undefined) {
-      await store.applySettings(settingsVersion, settingsText);
+        return {version, text};
+      })(),
+    ]);
+
+    await store.applyAuth(authData.version, authData.text);
+
+    if (settingsData.version !== 0) {
+      await store.applySettings(settingsData.version, settingsData.text);
     }
 
     await store.flush();
@@ -364,10 +374,8 @@ export class SettingsStore {
   }
 
   private async loadAuth(expectedEpoch?: number): Promise<void> {
-    const [version, text] = await Promise.all([
-      this.docs.version(AUTH),
-      this.docs.read(AUTH),
-    ]);
+    const version = await this.docs.version(AUTH);
+    const text = await this.docs.read(AUTH);
 
     if (expectedEpoch !== undefined && this.mutationEpoch !== expectedEpoch) {
       return;
@@ -399,10 +407,8 @@ export class SettingsStore {
   }
 
   private async load(expectedEpoch?: number): Promise<boolean> {
-    const [version, text] = await Promise.all([
-      this.docs.version(SETTINGS),
-      this.docs.read(SETTINGS),
-    ]);
+    const version = await this.docs.version(SETTINGS);
+    const text = await this.docs.read(SETTINGS);
 
     if (expectedEpoch !== undefined && this.mutationEpoch !== expectedEpoch) {
       return false;
