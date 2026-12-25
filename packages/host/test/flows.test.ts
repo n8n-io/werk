@@ -473,6 +473,19 @@ test('a review that failed or never came is not a review that passed', async t =
   );
 });
 
+test('the only reviewer failing leaves the review open: the agent is not told to go on', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.finish(bot.threadId, 'failed');
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  assert.equal(rig.turnsOf(id).length, 1);
+  const res = await rig.tool(id, {action: 'move'});
+  assert.equal(res.ok, false);
+  assert.equal(rig.board(id).stageId, 'prepare');
+});
+
 test('a turn that cannot start says so on the card, and goes out on retry', async t => {
   const rig = await open(t);
   rig.startError = 'No key for this model.';
