@@ -91,6 +91,7 @@ export class WorkspaceStore {
   /** Threads whose journal startup left alone because another writer held them; see `recheckDeferredJournals`. */
   private readonly deferredJournals = new Set<string>();
   private journalRecheck?: NodeJS.Timeout;
+  private journalRecheckTick?: Promise<void>;
 
   private constructor(
     legacyWorkspace: string | null,
@@ -192,11 +193,19 @@ export class WorkspaceStore {
    * Looks again at the journals startup left alone because another writer held them. Once none does (the copy of the
    * app that wrote one was killed and its lease has lapsed), the thread is flagged interrupted, as startup would have
    * done, and its journal is kept for opening the thread to replay. Threads whose journal went (their turn finished, or
-   * opening them recovered it), that were flagged or deleted meanwhile are dropped; one still written is kept for later.
-   * Returns the threads flagged.
+   * opening them recovered it), that were flagged or deleted meanwhile, or that a turn here took over, are dropped; one
+   * still written elsewhere is kept for later. Returns the threads flagged.
    */
   async recheckDeferredJournals(): Promise<string[]> {
     const flagged: string[] = [];
+
+    // A turn here writes the journal under this host's own lease, or this process in files, and its save clears it.
+    const takenOver = (id: string) => {
+      if (!this.busyHere?.(id)) return false;
+      this.deferredJournals.delete(id);
+
+      return true;
+    };
 
     await Promise.all(
       [...this.deferredJournals].map(async id => {
@@ -208,28 +217,29 @@ export class WorkspaceStore {
           return;
         }
 
-        // A turn running here writes the journal under this host's own lease, or under this process when in files.
-        if (this.busyHere?.(id)) return;
-
+        if (takenOver(id)) return;
         let state;
 
         try {
-          state = await this.files.journalState(id);
+          state = await this.files.journalState(id, false);
         } catch (err) {
           console.error(`Couldn't check thread ${id}'s journal:`, err);
 
           return;
         }
 
-        if (state === 'elsewhere') return;
         // A turn may have started here while the journal was read.
-        if (state === 'interrupted' && this.busyHere?.(id)) return;
+        if (state === 'elsewhere' || takenOver(id)) return;
         this.deferredJournals.delete(id);
         if (state === 'interrupted' && this.thread(id)) flagged.push(id);
       }),
     );
 
-    if (this.deferredJournals.size === 0) this.stopJournalRecheck();
+    if (this.deferredJournals.size === 0) {
+      clearInterval(this.journalRecheck);
+      this.journalRecheck = undefined;
+    }
+
     if (flagged.length === 0) return flagged;
     this.threadIndex.markInterrupted(id => flagged.includes(id));
     this.onInterrupted?.(flagged);
@@ -237,23 +247,23 @@ export class WorkspaceStore {
     return flagged;
   }
 
-  /** Stops looking again at journals left to another writer, e.g. as the host stops. */
-  stopJournalRecheck(): void {
+  /** Stops looking again at journals left to another writer, e.g. as the host stops; resolves once a look under way ends. */
+  async stopJournalRecheck(): Promise<void> {
     clearInterval(this.journalRecheck);
     this.journalRecheck = undefined;
+    await this.journalRecheckTick;
   }
 
   private startJournalRecheck(ms: number): void {
     if (this.deferredJournals.size === 0) return;
-    let checking = false;
 
     this.journalRecheck = setInterval(() => {
-      if (checking) return;
-      checking = true;
-      void this.recheckDeferredJournals()
+      if (this.journalRecheckTick) return;
+      this.journalRecheckTick = this.recheckDeferredJournals()
+        .then(() => {})
         .catch(err => console.error("Couldn't recheck journals:", err))
         .finally(() => {
-          checking = false;
+          this.journalRecheckTick = undefined;
         });
     }, ms);
 

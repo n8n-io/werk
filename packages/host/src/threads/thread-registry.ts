@@ -1025,6 +1025,25 @@ export class ThreadRegistry {
     if (t) this.invalidateLive(t);
   }
 
+  /**
+   * Drops an idle thread's cached copy, read while another writer held its journal, so the next read replays the
+   * journal; tells the open view. A thread busy here is left alone: its own turn writes the journal. A read still under
+   * way may have started while the writer held it too, so its copy is dropped once it lands.
+   */
+  reloadIdle(id: string): void {
+    const inflight = this.loading.get(id) ?? this.tailLoading.get(id);
+    if (inflight)
+      void inflight.then(
+        () => this.reloadIdle(id),
+        () => {},
+      );
+    const t = this.live.get(id);
+    if (t && (t.status !== 'idle' || t.session?.running || t.writing)) return;
+    this.live.delete(id);
+    this.tailCache.delete(id);
+    this.deps.onThreadChanged(id);
+  }
+
   /** How many background commands are running, in every thread: the app asks before quitting stops them. */
   runningJobs(): number {
     let n = 0;

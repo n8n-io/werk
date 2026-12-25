@@ -1,17 +1,103 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {spawn} from 'node:child_process';
+import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {memoryStorage} from '../src/data/memory-storage.ts';
-import {createHost} from '../src/index.ts';
+import {connectInMemory, createHost, type Host} from '../src/index.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {testEnv} from './host-env.ts';
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+async function until(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400 && !(await done()); i++) await sleep(10);
+}
+
+const usage = {
+  inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
+};
+
+/** A model whose reply holds until `release`, so a turn runs meanwhile. */
+function heldModel() {
+  let release!: () => void;
+  const released = new Promise<void>(resolve => (release = resolve));
+
+  const model = {
+    specificationVersion: 'v4',
+    provider: 'fake',
+    modelId: 'fake',
+    supportedUrls: {},
+    async doGenerate() {
+      throw new Error('unused');
+    },
+    async doStream() {
+      return {
+        stream: new ReadableStream({
+          async start(c) {
+            await released;
+            c.enqueue({type: 'text-start', id: 't'});
+            c.enqueue({type: 'text-delta', id: 't', delta: 'done'});
+            c.enqueue({type: 'text-end', id: 't'});
+            c.enqueue({
+              type: 'finish',
+              usage,
+              finishReason: {unified: 'stop', raw: 'stop'},
+            });
+
+            c.close();
+          },
+        }),
+      };
+    },
+  };
+
+  return {model, release};
+}
+
+/** Sends a message to `threadId` with a held model; resolves once the turn started, with what ends it. */
+async function startTurn(host: Host, projectId: string, threadId: string) {
+  const work = mkdtempSync(path.join(tmpdir(), 'loop-deferred-work-'));
+  const {model, release} = heldModel();
+  host.context.runtime = () =>
+    ({
+      model,
+      sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+      inputs: {image: true, pdf: false},
+      label: 'fake',
+    }) as never;
+
+  const client = connectInMemory(
+    host.dispatcher(() => ({}) as never),
+    host.events,
+  );
+
+  let started = false;
+  let finish = () => {};
+  const finished = new Promise<void>(resolve => (finish = resolve));
+
+  client.on('event', e => {
+    if (e.sessionId !== threadId) return;
+    if (e.type === 'turn.started') started = true;
+    if (e.type === 'turn.finished') finish();
+  });
+
+  host.context.store.setActive(projectId, threadId);
+  await client.invoke('sendMessage', {text: 'more', attachments: []});
+  await until(() => started);
+  assert.ok(started, 'the turn started');
+
+  return {release, finished};
+}
+
+const turnTexts = (events: readonly CoreEvent[]) =>
+  events.flatMap(e => (e.type === 'turn.started' ? [e.text] : []));
 
 /** Resolves with the first ids the store flags after startup, or rejects after `ms`. */
 function nextInterrupted(
@@ -64,7 +150,7 @@ async function cutOffTurn(owner: string | null, ttlMs: number) {
   const reopen = () =>
     WorkspaceStore.open(null, dir, {threadLog: log, journalRecheckMs: 20});
 
-  return {dir, storage, log, thread, reopen};
+  return {dir, storage, log, project, thread, reopen};
 }
 
 describe('journals left to a lease at startup', () => {
@@ -176,5 +262,137 @@ describe('journals left to a lease at startup', () => {
     } finally {
       await host.dispose();
     }
+  });
+
+  it('replay the cut-off turn in a copy read while the lease was held, and keep it through the next turn', async () => {
+    const {dir, storage, log, project, thread} = await cutOffTurn(null, 300);
+    const host = await createHost({
+      env: testEnv(dir),
+      storage: {threadLog: storage.threadLog},
+      loadCatalog: false,
+    });
+
+    try {
+      const {store, threads} = host.context;
+      await store.stopJournalRecheck();
+
+      // The window opens the thread that was running while the old lease still holds it: the journal isn't replayed.
+      const early = await threads.eventTail(thread.id, 50);
+      assert.deepEqual(turnTexts(early.events), []);
+
+      await sleep(350);
+      assert.deepEqual(await store.recheckDeferredJournals(), [thread.id]);
+
+      const events = (await threads.eventTail(thread.id, 50)).events;
+      assert.deepEqual(turnTexts(events), ['go']);
+      const last = events.at(-1);
+      assert.equal(
+        last?.type === 'turn.finished' && last.status,
+        'interrupted',
+      );
+
+      const turn = await startTurn(host, project.id, thread.id);
+      turn.release();
+      await turn.finished;
+      await until(async () => (await log.journal(thread.id)).length === 0);
+
+      assert.deepEqual(turnTexts((await store.loadThread(thread.id)).events), [
+        'go',
+        'more',
+      ]);
+    } finally {
+      await host.dispose(1000);
+    }
+  });
+
+  it('are not flagged while a turn runs in the thread here, in files', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-deferred-files-'));
+    const first = await WorkspaceStore.open(null, dir);
+    const work = path.join(dir, 'project');
+    mkdirSync(work);
+    const project = first.createProject({
+      name: 'p',
+      sources: [{kind: 'folder', path: work}],
+    });
+
+    const thread = first.createThread(project.id, 'long turn');
+    await first.appendJournal(thread.id, {
+      checkpoint: {
+        at: 0,
+        messages: [{role: 'user', content: 'go'}],
+        pending: [],
+      },
+      events: [
+        {
+          type: 'turn.started',
+          sessionId: thread.id,
+          seq: 0,
+          text: 'go',
+        } as CoreEvent,
+      ],
+    });
+
+    await first.flush();
+
+    // Another live process wrote the journal, so startup leaves it to that process.
+    const other = spawn(
+      process.execPath,
+      ['-e', 'setTimeout(() => {}, 60000)'],
+      {
+        stdio: 'ignore',
+      },
+    );
+
+    const journalFile = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
+    writeFileSync(
+      journalFile,
+      readFileSync(journalFile, 'utf8').replaceAll(
+        `"pid":${process.pid}`,
+        `"pid":${other.pid}`,
+      ),
+    );
+
+    const host = await createHost({env: testEnv(dir), loadCatalog: false});
+
+    try {
+      const {store} = host.context;
+      await store.stopJournalRecheck();
+
+      const turn = await startTurn(host, project.id, thread.id);
+      // The turn here now writes the journal under this process, so only it being busy here stops the flag.
+      await until(async () =>
+        readFileSync(journalFile, 'utf8').includes(`"pid":${process.pid}`),
+      );
+
+      assert.equal(
+        await store.files.journalState(thread.id, false),
+        'interrupted',
+      );
+
+      assert.deepEqual(await store.recheckDeferredJournals(), []);
+      assert.equal(store.thread(thread.id)?.interrupted ?? false, false);
+
+      turn.release();
+      await turn.finished;
+      assert.deepEqual(await store.recheckDeferredJournals(), []);
+      assert.equal(store.thread(thread.id)?.interrupted ?? false, false);
+    } finally {
+      other.kill();
+      await host.dispose(1000);
+    }
+  });
+
+  it('stop being looked at once the host stops', async () => {
+    const {dir, storage} = await cutOffTurn(null, 60_000);
+    const host = await createHost({
+      env: testEnv(dir),
+      storage: {threadLog: storage.threadLog},
+      loadCatalog: false,
+    });
+
+    const store = host.context.store;
+    assert.ok(store['journalRecheck'], 'startup left a journal to recheck');
+    await host.dispose(1000);
+    assert.equal(store['journalRecheck'], undefined);
   });
 });
