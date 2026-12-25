@@ -8,6 +8,7 @@ import {test} from 'node:test';
 import {
   canonicalRemote,
   exportableRemote,
+  normalizeRepoIdentity,
   refreshRepoIdentities,
 } from '../src/git/repo-identity.ts';
 import {fromPortable, toPortable} from '../src/stores/portable-paths.ts';
@@ -41,16 +42,30 @@ test('remotes get one name however they were cloned, without credentials', () =>
     'github.com/n8n-io/n8n',
   );
 
-  assert.equal(
-    exportableRemote('github.com/n8n-io/n8n.git'),
-    'github.com/n8n-io/n8n',
-  );
-
+  // Raw Git remotes reject relative local paths even when a segment contains a dot.
+  assert.equal(exportableRemote('backups.local/private.git'), null);
+  assert.equal(exportableRemote('github.com/n8n-io/n8n.git'), null);
   assert.equal(exportableRemote('file:///Users/sam/n8n'), null);
   assert.equal(exportableRemote('/Users/sam/n8n'), null);
   assert.equal(exportableRemote('~/code/n8n'), null);
   assert.equal(exportableRemote('C:\\Users\\sam\\n8n'), null);
   assert.equal(exportableRemote(''), null);
+
+  // Single-label SSH hosts export and round-trip through bundle identity normalization.
+  assert.equal(
+    exportableRemote('ssh://git@gitlab/team/repo.git'),
+    'gitlab/team/repo',
+  );
+
+  assert.equal(normalizeRepoIdentity('gitlab/team/repo'), 'gitlab/team/repo');
+
+  assert.equal(
+    normalizeRepoIdentity('github.com/n8n-io/n8n.git'),
+    'github.com/n8n-io/n8n',
+  );
+
+  assert.equal(normalizeRepoIdentity('file:///Users/sam/n8n'), null);
+  assert.equal(normalizeRepoIdentity('/Users/sam/n8n'), null);
 });
 
 test('paths in the data folder are saved relative to it; others stay as they are', () => {

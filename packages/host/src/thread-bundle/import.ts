@@ -13,7 +13,7 @@ import {
 import type {RepoIdentity} from '@n8n-werk/protocol/host-api/types';
 
 import {ensurePagesIgnored, threadPagesRoot} from '../canvas/preview-files';
-import {exportableRemote} from '../git/repo-identity';
+import {normalizeRepoIdentity} from '../git/repo-identity';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
   ThreadData,
@@ -63,7 +63,7 @@ export function readThreadBundle(
 
   const repos = manifest.data.repos.map(r => {
     if (!r.remote) return r;
-    const clean = exportableRemote(r.remote);
+    const clean = normalizeRepoIdentity(r.remote);
 
     return clean
       ? {...r, remote: clean}
@@ -104,41 +104,60 @@ export interface MatchableProject {
   )[];
 }
 
-/** Local non-bot workspaces whose healthy folder sources cover every network remote recorded in `repos`. */
+/** Folder slot a bundle placeholder restores to: `$project` -> 0, `$project2` -> 1, etc. */
+function placeholderIndex(folder: string): number | null {
+  if (folder === '$project') return 0;
+  const match = /^\$project([2-9]\d*)$/.exec(folder);
+
+  return match ? Number(match[1]) - 1 : null;
+}
+
+/**
+ * Local non-bot workspaces whose healthy folder sources match every network remote recorded in `repos` at the exact
+ * folder position its `$project` placeholder restores to.
+ */
 export function matchImportProjects(
   projects: readonly MatchableProject[],
   repos: readonly BundleRepo[],
 ): string[] {
-  const needed = [
-    ...new Set(
-      repos
-        .map(r => (r.remote ? exportableRemote(r.remote)?.toLowerCase() : null))
-        .filter((r): r is string => Boolean(r)),
-    ),
-  ];
+  const slots: {index: number; remote: string}[] = [];
 
-  if (needed.length === 0) return [];
+  for (const repo of repos) {
+    const remote = repo.remote
+      ? normalizeRepoIdentity(repo.remote)?.toLowerCase()
+      : null;
+
+    if (!remote) continue;
+    const index = placeholderIndex(repo.folder);
+    if (index === null) return [];
+    slots.push({index, remote});
+  }
+
+  if (slots.length === 0) return [];
 
   return projects
     .filter(project => {
       if (project.botId) return false;
       const localFolders = project.sources.filter(
-        s => s.kind === 'folder' && s.path && !s.problem,
+        (
+          s,
+        ): s is Extract<
+          MatchableProject['sources'][number],
+          {kind: 'folder'}
+        > => s.kind === 'folder' && Boolean(s.path),
       );
 
       if (localFolders.length === 0) return false;
 
-      const remotes = new Set(
-        localFolders
-          .map(s =>
-            s.repo?.remote
-              ? exportableRemote(s.repo.remote)?.toLowerCase()
-              : null,
-          )
-          .filter((r): r is string => Boolean(r)),
-      );
+      return slots.every(({index, remote}) => {
+        const folder = localFolders[index];
+        if (!folder || folder.problem) return false;
+        const candidate = folder.repo?.remote
+          ? normalizeRepoIdentity(folder.repo.remote)?.toLowerCase()
+          : null;
 
-      return needed.every(r => remotes.has(r));
+        return candidate === remote;
+      });
     })
     .map(p => p.id);
 }

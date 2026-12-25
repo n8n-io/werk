@@ -39,8 +39,8 @@ export function canonicalRemote(url: string): string {
 }
 
 /**
- * Canonical network remote suitable for sharing in a portable bundle (no credentials, no `.git`), or null for empty,
- * `file://`, or local filesystem remotes that would only be meaningful on this machine.
+ * Canonical network remote parsed from a raw Git remote URL (no credentials, no `.git`), or null for empty,
+ * `file://`, or local/relative filesystem remotes that would only be meaningful on this machine.
  */
 export function exportableRemote(url: string): string | null {
   const trimmed = url.trim();
@@ -64,26 +64,43 @@ export function exportableRemote(url: string): string | null {
     return canonicalRemote(trimmed);
   }
 
-  // Already canonical `host/path` (e.g. `github.com/acme/api`), never a local path.
+  return null;
+}
+
+/**
+ * Normalizes a repository identity stored in a bundle or workspace metadata (either a raw network remote URL or an
+ * already-canonical `host/path` identity, including single-label SSH hosts like `gitlab/team/repo`). Rejects local
+ * filesystem and `file://` paths.
+ */
+export function normalizeRepoIdentity(value: string): string | null {
+  const fromUrl = exportableRemote(value);
+  if (fromUrl) return fromUrl;
+
+  const trimmed = value.trim();
+
   if (
-    !trimmed.startsWith('/') &&
-    !trimmed.startsWith('.') &&
-    !trimmed.startsWith('~')
+    !trimmed ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('.') ||
+    trimmed.startsWith('~') ||
+    /^[a-z]:[/\\]/i.test(trimmed) ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ||
+    trimmed.includes('\\')
   ) {
-    const slash = trimmed.indexOf('/');
-
-    if (slash > 0) {
-      const host = trimmed.slice(0, slash);
-      const rest = trimmed
-        .slice(slash + 1)
-        .replace(/^\/+|\/+$/g, '')
-        .replace(/\.git$/i, '');
-
-      if (host.includes('.') && rest) return `${host.toLowerCase()}/${rest}`;
-    }
+    return null;
   }
 
-  return null;
+  const slash = trimmed.indexOf('/');
+  if (slash <= 0) return null;
+  const host = trimmed.slice(0, slash);
+  const rest = trimmed
+    .slice(slash + 1)
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/i, '');
+
+  if (!host || !rest || /\s/.test(host)) return null;
+
+  return `${host.toLowerCase()}/${rest}`;
 }
 
 /** Which repository `dir` is a checkout of, or undefined when it isn't in one. */

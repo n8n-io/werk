@@ -799,7 +799,7 @@ test('matchImportProjects handles legacy bundles without remote, unmatched repos
     [],
   );
 
-  // Multi-repo bundle matches only workspaces covering all remotes.
+  // Multi-repo bundle matches only when folder positions match $project / $project2.
   assert.deepEqual(
     matchImportProjects(projects, [
       {
@@ -816,5 +816,42 @@ test('matchImportProjects handles legacy bundles without remote, unmatched repos
       },
     ]),
     ['mono'],
+  );
+
+  // Reversed folder order does not match because $project would resolve to the wrong repo.
+  assert.deepEqual(
+    matchImportProjects(
+      [
+        project('reversed', [
+          'github.com/n8n-io/werk',
+          'github.com/n8n-io/n8n',
+        ]),
+      ],
+      [
+        {
+          folder: '$project',
+          branch: 'main',
+          commit: 'abc1234',
+          remote: 'github.com/n8n-io/n8n',
+        },
+      ],
+    ),
+    [],
+  );
+
+  // Single-label SSH host identities match cleanly.
+  assert.deepEqual(
+    matchImportProjects(
+      [project('internal', ['gitlab/team/repo'])],
+      [
+        {
+          folder: '$project',
+          branch: 'main',
+          commit: 'abc1234',
+          remote: 'gitlab/team/repo',
+        },
+      ],
+    ),
+    ['internal'],
   );
 });
