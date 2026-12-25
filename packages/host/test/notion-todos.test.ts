@@ -967,26 +967,26 @@ describe('notion todo sync', () => {
     // The Complete group makes a label done, whatever it says.
     assert.deepEqual(
       [item.remoteStatus, item.completed],
-      [{id: 'approved', label: 'Approved', type: 'completed'}, true],
+      [{id: 'o4', label: 'Approved', type: 'completed'}, true],
     );
 
     assert.deepEqual(
       item.statusOptions!.map(s => [s.id, s.type]),
       [
-        ['not-started', 'unstarted'],
-        ['in-progress', 'started'],
-        ['done', 'completed'],
-        ['approved', 'completed'],
+        ['o1', 'unstarted'],
+        ['o2', 'started'],
+        ['o3', 'completed'],
+        ['o4', 'completed'],
       ],
     );
 
     const reopened = await TODO_ADAPTERS.notion.update!(mcp, config, item, {
-      statusId: 'in-progress',
+      statusId: 'o2',
     });
 
     assert.deepEqual(
       [reopened?.remoteStatus?.id, reopened?.completed],
-      ['in-progress', false],
+      ['o2', false],
     );
 
     await TODO_ADAPTERS.notion.update!(mcp, config, item, {completed: true});
@@ -1164,12 +1164,9 @@ describe('notion todo status options', () => {
       ],
     );
 
-    const done = await TODO_ADAPTERS.notion.update!(
-      status.mcp,
-      config,
-      open!,
-      {completed: true},
-    );
+    const done = await TODO_ADAPTERS.notion.update!(status.mcp, config, open!, {
+      completed: true,
+    });
 
     assert.equal(done?.remoteStatus?.label, 'Done');
 

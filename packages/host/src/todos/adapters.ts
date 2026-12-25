@@ -548,16 +548,22 @@ const NOTION_STATUS_NAME = /^(?:status|stage|state)$/i;
 const NOTION_DONE_NAME =
   /^(?:done|completed?|finished|closed|resolved|status)$/i;
 
-/** Labels that say a task isn't done, such as Not done, Incomplete or Unresolved. */
-const NOTION_NOT_DONE =
-  /\b(?:not|un|in)[\s_-]*(?:done|complete|finished|closed|resolved)/i;
+/** Words that say a task is done, shared so a negated one is never read as done. */
+const NOTION_DONE_WORDS = 'done|completed?|finished|closed|resolved|shipped';
+
+/** Labels that say a task isn't done, such as Not done, Incomplete or Not shipped. */
+const NOTION_NOT_DONE = new RegExp(
+  `\\b(?:not|un|in)[\\s_-]*(?:yet[\\s_-]*)?(?:${NOTION_DONE_WORDS})`,
+  'i',
+);
 
 /** Labels that say a task is done, such as Resolved or Shipped. */
-const NOTION_DONE_LABEL =
-  /\b(?:done|completed?|finished|closed|resolved|shipped)\b/i;
+const NOTION_DONE_LABEL = new RegExp(`\\b(?:${NOTION_DONE_WORDS})\\b`, 'i');
 
-/** Labels that say a task was dropped, such as Won't do. */
-const NOTION_WONT_DO = /\bwon[’']?t[\s_-]*(?:do|fix)\b|\bwontfix\b/i;
+/** Labels that say a task was dropped, such as Canceled or Won't do. */
+const NOTION_CANCELED =
+  /\bcancel|\bwon[’']?t[\s_-]*(?:do|fix)\b|\bwontfix\b|\bduplicate\b/i;
+
 /** A checkbox is ticked or not, so it holds no in-between status. */
 const NOTION_CHECKBOX_STATUSES = NOTION_DEFAULT_STATUSES.filter(
   s => s.type !== 'started',
@@ -673,8 +679,9 @@ function notionSchema(
 
   const obj = asRecord(value);
   if (!obj) return out;
+  const own = ['schema', 'properties'].filter(key => asRecord(obj[key]));
 
-  for (const key of ['schema', 'properties']) {
+  for (const key of own) {
     for (const [name, value] of Object.entries(asRecord(obj[key]) ?? {})) {
       const prop = asRecord(value);
       const type = asString(prop?.type)?.toLowerCase();
@@ -683,6 +690,8 @@ function notionSchema(
     }
   }
 
+  // Schemas nested in this one, such as a relation's target, belong to other databases.
+  if (own.length > 0) return out;
   for (const v of Object.values(obj)) notionSchema(v, out, depth + 1);
 
   return out;
@@ -724,9 +733,19 @@ function notionOptions(
     }
   }
 
-  return options.flatMap(({label}) =>
-    label ? [notionStatusOption(label, groups.get(label.toLowerCase()))] : [],
-  );
+  const used = new Set<string>();
+
+  return options.flatMap(({id, label}) => {
+    if (!label) return [];
+    const opt = notionStatusOption(label, groups.get(label.toLowerCase()));
+    // Notion's own id where the schema gives one; labels like To do and To-do slug alike.
+    const base = id ?? opt.id;
+    let unique = base;
+    for (let n = 2; used.has(unique); n++) unique = `${base}-${n}`;
+    used.add(unique);
+
+    return [{...opt, id: unique}];
+  });
 }
 
 function notionSource(url: string, value: unknown): NotionDataSource {
@@ -766,7 +785,13 @@ function notionDataSources(text: string, structured: unknown) {
     const obj = asRecord(value);
     if (!obj) return;
     const url = asString(obj.url);
-    if (url?.startsWith('collection://')) out.set(url, notionSource(url, obj));
+
+    if (url?.startsWith('collection://')) {
+      out.set(url, notionSource(url, obj));
+
+      return;
+    }
+
     for (const v of Object.values(obj)) visit(v, depth + 1);
   };
 
@@ -825,7 +850,8 @@ function notionStatusProp(
 /** Notion's status groups (To-do, In progress, Complete) say more than a label's words. */
 function notionStatusType(label: string, group = ''): TodoStatusType {
   if (NOTION_NOT_DONE.test(label)) return 'unstarted';
-  if (NOTION_WONT_DO.test(label)) return 'canceled';
+  // Before the group, as Notion's Complete group often holds Canceled beside Done.
+  if (NOTION_CANCELED.test(label)) return 'canceled';
   if (/complete|done/i.test(group)) return 'completed';
   if (/progress/i.test(group)) return 'started';
   if (/to-?do|not started/i.test(group)) return 'unstarted';
@@ -867,6 +893,7 @@ function notionStatus(
   }
 
   return (
+    options.find(s => s.label === label) ??
     options.find(s => s.label.toLowerCase() === label.toLowerCase()) ??
     notionStatusOption(label)
   );
@@ -1131,10 +1158,16 @@ const notionAdapter: TodoAdapter = {
     const reopen = () =>
       options.find(s => s.type === 'unstarted') ?? options.find(s => !done(s));
 
+    // A Complete group can list Approved or Archived ahead of Done.
+    const complete = () =>
+      options.find(
+        s => s.type === 'completed' && NOTION_DONE_LABEL.test(s.label),
+      ) ?? options.find(s => s.type === 'completed');
+
     const opt = patch.statusId
       ? options.find(s => s.id === patch.statusId)
       : patch.completed
-        ? options.find(s => s.type === 'completed')
+        ? complete()
         : reopen();
 
     if (!prop || !opt) {
