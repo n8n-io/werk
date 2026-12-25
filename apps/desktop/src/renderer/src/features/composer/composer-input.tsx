@@ -69,7 +69,11 @@ function chipNode(url: string): HTMLElement {
   label.className = linkChipClass.label;
   label.textContent = linkLabel(url);
   const arrow = document.createElement('span');
-  arrow.className = cn(linkChipClass.arrow, 'group-hover/chip:hidden');
+  arrow.className = cn(
+    linkChipClass.arrow,
+    'group-hover/chip:hidden [@media(hover:none)]:hidden',
+  );
+
   arrow.textContent = '↗';
   const remove = document.createElement('span');
   remove.dataset.chipRemove = '';

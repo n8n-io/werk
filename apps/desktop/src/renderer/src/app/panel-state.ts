@@ -114,6 +114,21 @@ export const fitPanelWidth = (
     Math.min(width, windowWidth - leftWidth - PAGE_MIN_WIDTH),
   );
 
+/**
+ * Raises a right-docked panel's drawn width to `minWidth` (for wider inspectors like todos or mods), capped so the
+ * page beside it still keeps `PAGE_MIN_WIDTH`.
+ */
+export const fitMinPanelWidth = (
+  drawnWidth: number,
+  minWidth: number,
+  windowWidth: number,
+  leftWidth: number,
+): number =>
+  Math.max(
+    drawnWidth,
+    Math.min(minWidth, windowWidth - leftWidth - PAGE_MIN_WIDTH),
+  );
+
 /** The panel's width, kept across launches, with the same limits as the left sidebar. */
 export const usePanelWidth = () => useSidebarWidth({key: 'rokura.panel.width'});
 

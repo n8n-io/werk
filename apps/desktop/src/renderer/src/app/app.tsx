@@ -306,6 +306,7 @@ import {
   type BarPosition,
   BOT_PANEL_TABS,
   type BotPanelTab,
+  fitMinPanelWidth,
   fitPanelDock,
   fitPanelHeight,
   fitPanelWidth,
@@ -561,6 +562,14 @@ export function App() {
 
   const panelDrawnWidth = useWindowWidth(windowWidth =>
     fitPanelWidth(panelWidth.width, windowWidth, leftWidth),
+  );
+
+  const todoPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 320, windowWidth, leftWidth),
+  );
+
+  const modPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 340, windowWidth, leftWidth),
   );
 
   const panelHeight = usePanelHeight();
@@ -2354,7 +2363,7 @@ export function App() {
     panelBadges,
     barPosition,
     setBarPosition,
-    panelDock,
+    panelDock: canMovePanel ? panelDock : undefined,
     setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
@@ -6862,10 +6871,11 @@ export function App() {
                       selectedTodo && (
                         <PanelAside
                           dock={panelDrawnDock}
-                          size={{
-                            ...panelSize,
-                            width: Math.max(panelSize.width, 320),
-                          }}
+                          size={
+                            panelDrawnDock === 'bottom'
+                              ? panelSize
+                              : {...panelSize, width: todoPanelDrawnWidth}
+                          }
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
@@ -6910,10 +6920,11 @@ export function App() {
                     {mods.inspectorOpen && modPanelAllowed && selectedMod && (
                       <PanelAside
                         dock={panelDrawnDock}
-                        size={{
-                          ...panelSize,
-                          width: Math.max(panelSize.width, 340),
-                        }}
+                        size={
+                          panelDrawnDock === 'bottom'
+                            ? panelSize
+                            : {...panelSize, width: modPanelDrawnWidth}
+                        }
                       >
                         <ModRightSidebar
                           mod={selectedMod}

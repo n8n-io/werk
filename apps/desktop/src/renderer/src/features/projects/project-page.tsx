@@ -416,13 +416,14 @@ function ProjectEditor({
                 <SettingsRow
                   title="Name and icon"
                   description="Shown in the sidebar and the title bar."
+                  controlClassName="max-md:w-full"
                 >
-                  <div className="flex max-w-full items-center gap-2">
+                  <div className="flex max-w-full items-center gap-2 max-md:w-full">
                     <ProjectIconPicker value={icon} onChange={setIcon} />
                     <Input
                       id="project-name"
                       aria-label="Workspace name"
-                      className="h-8 w-64 min-w-0"
+                      className="h-8 w-64 min-w-0 max-md:flex-1"
                       value={name}
                       onChange={e => setName(e.target.value)}
                       placeholder={
@@ -511,13 +512,14 @@ function ProjectEditor({
               <SettingsRow
                 title="Name and icon"
                 description="Shown in the sidebar and the title bar."
+                controlClassName="max-md:w-full"
               >
-                <div className="flex max-w-full items-center gap-2">
+                <div className="flex max-w-full items-center gap-2 max-md:w-full">
                   <ProjectIconPicker value={icon} onChange={setIcon} />
                   <Input
                     id="project-name"
                     aria-label="Workspace name"
-                    className="h-8 w-64 min-w-0"
+                    className="h-8 w-64 min-w-0 max-md:flex-1"
                     value={name}
                     onChange={e => setName(e.target.value)}
                     placeholder={drafts[0]?.name ?? 'My workspace'}

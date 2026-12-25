@@ -126,6 +126,7 @@ function SettingsRow({
   description,
   descriptionId,
   icon,
+  controlClassName,
   children,
   className,
   ...props
@@ -135,6 +136,7 @@ function SettingsRow({
   descriptionId?: string;
   /** Shown before the title, e.g. a logo. */
   icon?: ReactNode;
+  controlClassName?: string;
 }) {
   return (
     <div
@@ -157,7 +159,12 @@ function SettingsRow({
         )}
       </div>
       {children && (
-        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
+        <div
+          className={cn(
+            'flex max-w-full min-w-0 flex-wrap items-center gap-2',
+            controlClassName,
+          )}
+        >
           {children}
         </div>
       )}

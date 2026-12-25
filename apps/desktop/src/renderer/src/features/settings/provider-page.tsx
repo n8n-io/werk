@@ -831,9 +831,13 @@ function EditableRow({
   }
 
   return (
-    <SettingsRow title={title} description={description}>
+    <SettingsRow
+      title={title}
+      description={description}
+      controlClassName="max-md:w-full"
+    >
       <form
-        className="flex max-w-full flex-wrap items-center gap-2"
+        className="flex max-w-full flex-wrap items-center gap-2 max-md:w-full"
         onSubmit={submit}
       >
         <Input
@@ -850,7 +854,7 @@ function EditableRow({
           aria-label={title}
           autoComplete="off"
           spellCheck={false}
-          className="h-8 w-60 min-w-0"
+          className="h-8 w-60 min-w-[140px] max-md:flex-1"
         />
         <Button
           type="button"
