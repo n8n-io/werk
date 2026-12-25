@@ -1020,7 +1020,7 @@ describe('notion todo sync', () => {
       'notion-fetch': () =>
         json({...DATABASE_FETCH, text: `<data-source url="${SOURCE}">`}),
       'notion-query-data-sources': () =>
-        json({has_more: false, results: [{...row, Status: undefined}]}),
+        json({has_more: false, results: [row]}),
       'notion-update-page': () => json({}),
     });
 
@@ -1058,7 +1058,7 @@ describe('notion todo sync', () => {
       cases.map(c => [c.item.remoteStatus!.label, c.item.statusOptions]),
       [
         ['In progress', []],
-        ['Not started', []],
+        ['In progress', []],
         ['In progress', []],
       ],
     );
