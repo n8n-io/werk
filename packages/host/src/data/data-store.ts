@@ -108,9 +108,17 @@ export class DataStore {
     specs: readonly CollectionSpec[],
     accountId: string = LOCAL_ACCOUNT,
   ): Promise<DataStore> {
-    const epoch = backend.nextEpoch ? await backend.nextEpoch() : randomUUID();
-    const store = new DataStore(backend, specs, accountId, epoch);
-    await Promise.all(specs.map(spec => store.reload(spec.kind)));
+    const epochPromise = backend.nextEpoch
+      ? backend.nextEpoch()
+      : Promise.resolve(randomUUID());
+
+    const store = new DataStore(backend, specs, accountId, '');
+    const [epoch] = await Promise.all([
+      epochPromise,
+      ...specs.map(spec => store.reload(spec.kind)),
+    ]);
+
+    (store as {epoch: string}).epoch = epoch;
     store.loaded = true;
 
     return store;

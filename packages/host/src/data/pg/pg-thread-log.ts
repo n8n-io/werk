@@ -192,6 +192,143 @@ export class PgThreadLog implements ThreadLog {
     return JSON.parse(events) as CoreEvent[];
   }
 
+  /**
+   * Executes the single-CTE tail query (including thread_logs metadata and thread_journal check) in one SQL round-trip.
+   * Turn alignment starts on a `turn.started` boundary without splitting turns: if walking backward from `first_idx`
+   * would drag an oversized older turn (> 1.5× `limit` total events) and a later `turn.started` exists, start at that
+   * later turn instead so the latest turn(s) stay fast while "Load earlier" fetches the giant older turn on demand.
+   */
+  private async queryEventTailRaw(
+    id: string,
+    limit: number,
+  ): Promise<{
+    bodyJson: string;
+    total: number;
+    omittedFinishedTurns: number;
+    hasJournal: boolean;
+    version: number;
+    size: number;
+  }> {
+    const checkJournal = this.sharedWriter || !this.emptyJournals.has(id);
+    const maxAlignedEvents = Math.max(limit, Math.floor((limit * 3) / 2));
+
+    const rows = await this.sql.query<{
+      body: string;
+      total: number;
+      omitted: number;
+      has_journal: boolean;
+      version: string;
+      size: string;
+    }>(
+      `with meta as (
+         select
+           coalesce((select version from thread_logs where account_id = $1 and thread_id = $2), 0) as version,
+           coalesce((select size from thread_logs where account_id = $1 and thread_id = $2), 0) as size
+       ),
+       tail_bounds as (
+         select
+           coalesce(max(idx) + 1, 0)::int as total,
+           min(idx)::int as first_idx
+         from (
+           select idx
+           from thread_events
+           where account_id = $1 and thread_id = $2
+           order by idx desc
+           limit $3
+         ) sub
+       ),
+       back as (
+         select
+           tb.total,
+           tb.first_idx,
+           case
+             when tb.first_idx is null or tb.first_idx = 0 then 0
+             when exists (
+               select 1 from thread_events
+               where account_id = $1 and thread_id = $2 and idx = tb.first_idx
+                 and (body->>'type') = 'turn.started'
+             ) then tb.first_idx
+             else coalesce((
+               select max(idx)::int
+               from thread_events
+               where account_id = $1 and thread_id = $2 and idx < tb.first_idx
+                 and (body->>'type') = 'turn.started'
+             ), 0)
+           end as back_idx
+         from tail_bounds tb
+       ),
+       aligned as (
+         select
+           b.total,
+           case
+             when b.total - b.back_idx > $4 and b.first_idx is not null then coalesce((
+               select min(idx)::int
+               from thread_events
+               where account_id = $1 and thread_id = $2 and idx > b.first_idx
+                 and (body->>'type') = 'turn.started'
+             ), b.back_idx)
+             else b.back_idx
+           end as start_idx
+         from back b
+       )
+       select
+         case
+           when m.version = 0 then '[]'
+           else '[' || coalesce((
+             select string_agg(body::text, ',' order by idx)
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= a.start_idx
+           ), '') || ']'
+         end as body,
+         case when m.version = 0 then 0 else a.total end as total,
+         case
+           when m.version > 0 and a.start_idx > 0 then (
+             select count(*)::int
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx < a.start_idx
+               and (body->>'type') = 'turn.finished'
+           )
+           else 0
+         end as omitted,
+         case
+           when $5::boolean then exists (
+             select 1 from thread_journal
+             where account_id = $1 and thread_id = $2
+           )
+           else false
+         end as has_journal,
+         m.version::text as version,
+         m.size::text as size
+       from meta m, aligned a`,
+      [this.accountId, id, limit, maxAlignedEvents, checkJournal],
+    );
+
+    const row = rows[0];
+    const hasJournal = row?.has_journal ?? false;
+    if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
+
+    return {
+      bodyJson: row?.body ?? '[]',
+      total: row?.total ?? 0,
+      omittedFinishedTurns: row?.omitted ?? 0,
+      hasJournal,
+      version: Number(row?.version ?? 0),
+      size: Number(row?.size ?? 0),
+    };
+  }
+
+  async readEventTailRaw(id: string, limit: number): Promise<string> {
+    if (!this.sharedWriter) {
+      const parsed = await this.readEventTail(id, limit);
+
+      return JSON.stringify(parsed);
+    }
+
+    const r = await this.queryEventTailRaw(id, limit);
+
+    return `{"events":${r.bodyJson},"total":${r.total},"omittedFinishedTurns":${r.omittedFinishedTurns},"hasJournal":${r.hasJournal},"version":${r.version},"size":${r.size}}`;
+  }
+
   async readEventTail(
     id: string,
     limit: number,
@@ -203,6 +340,19 @@ export class PgThreadLog implements ThreadLog {
     version: number;
     size: number;
   }> {
+    if (this.sharedWriter) {
+      const r = await this.queryEventTailRaw(id, limit);
+
+      return {
+        events: JSON.parse(r.bodyJson) as CoreEvent[],
+        total: r.total,
+        omittedFinishedTurns: r.omittedFinishedTurns,
+        hasJournal: r.hasJournal,
+        version: r.version,
+        size: r.size,
+      };
+    }
+
     const m = await this.meta(id);
     const {version, size} = m;
 
@@ -225,10 +375,23 @@ export class PgThreadLog implements ThreadLog {
 
     if (cached?.events !== undefined) {
       const all = JSON.parse(cached.events) as CoreEvent[];
-      let start = Math.max(0, all.length - limit);
+      const firstIdx = Math.max(0, all.length - limit);
+      let start = firstIdx;
 
       while (start > 0 && all[start]!.type !== 'turn.started') {
         start--;
+      }
+
+      const maxAlignedEvents = Math.max(limit, Math.floor((limit * 3) / 2));
+
+      if (all.length - start > maxAlignedEvents && firstIdx > 0) {
+        let fwd = firstIdx + 1;
+
+        while (fwd < all.length && all[fwd]!.type !== 'turn.started') {
+          fwd++;
+        }
+
+        if (fwd < all.length) start = fwd;
       }
 
       let omittedFinishedTurns = 0;
@@ -251,96 +414,16 @@ export class PgThreadLog implements ThreadLog {
       };
     }
 
-    const runTail = async (q: Sql) => {
-      const [tailRows, journalRows] = await Promise.all([
-        q.query<{body: string; total: number; first_idx: number | null}>(
-          `select
-             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
-             coalesce(max(idx) + 1, 0)::int as total,
-             min(idx)::int as first_idx
-           from (
-             select idx, body
-             from thread_events
-             where account_id = $1 and thread_id = $2
-             order by idx desc
-             limit $3
-           ) sub`,
-          [this.accountId, id, limit],
-        ),
-        !this.sharedWriter && this.emptyJournals.has(id)
-          ? Promise.resolve([{has_journal: false}])
-          : q.query<{has_journal: boolean}>(
-              `select exists (
-                 select 1 from thread_journal
-                 where account_id = $1 and thread_id = $2
-               ) as has_journal`,
-              [this.accountId, id],
-            ),
-      ]);
+    const r = await this.queryEventTailRaw(id, limit);
 
-      const row = tailRows[0];
-      const hasJournal = journalRows[0]?.has_journal ?? false;
-      if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
-      let events = JSON.parse(row?.body ?? '[]') as CoreEvent[];
-      let firstIdx = row?.first_idx ?? 0;
-
-      // Never cut a turn in half: if the window starts mid-turn, extend backward to its turn.started.
-      if (
-        firstIdx > 0 &&
-        events.length > 0 &&
-        events[0]!.type !== 'turn.started'
-      ) {
-        const turnRows = await q.query<{start_idx: number | null}>(
-          `select max(idx)::int as start_idx
-           from thread_events
-           where account_id = $1 and thread_id = $2 and idx < $3
-             and (body->>'type') = 'turn.started'`,
-          [this.accountId, id, firstIdx],
-        );
-
-        const alignedIdx = turnRows[0]?.start_idx ?? 0;
-
-        if (alignedIdx < firstIdx) {
-          const prefixRows = await q.query<{body: string}>(
-            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-             from thread_events
-             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
-            [this.accountId, id, alignedIdx, firstIdx],
-          );
-
-          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
-          if (prefix.length > 0) events = [...prefix, ...events];
-          firstIdx = alignedIdx;
-        }
-      }
-
-      let omittedFinishedTurns = 0;
-
-      if (firstIdx > 0) {
-        const omittedRows = await q.query<{omitted: number}>(
-          `select count(*)::int as omitted
-           from thread_events
-           where account_id = $1 and thread_id = $2 and idx < $3
-             and (body->>'type') = 'turn.finished'`,
-          [this.accountId, id, firstIdx],
-        );
-
-        omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
-      }
-
-      return {
-        events,
-        total: row?.total ?? 0,
-        omittedFinishedTurns,
-        hasJournal,
-        version,
-        size,
-      };
+    return {
+      events: JSON.parse(r.bodyJson) as CoreEvent[],
+      total: r.total,
+      omittedFinishedTurns: r.omittedFinishedTurns,
+      hasJournal: r.hasJournal,
+      version,
+      size,
     };
-
-    return this.sharedWriter
-      ? this.sql.transaction(tx => runTail(tx))
-      : runTail(this.sql);
   }
 
   async readEventsBefore(

@@ -238,7 +238,7 @@ export interface FollowEnd {
   /** Resumes following when a pending restore turns out to be invalid. */
   resume: () => void;
   /** Records the scroller's current position after a programmatic scroll, and refreshes `away`. */
-  sync: () => void;
+  sync: (knownHeight?: number) => void;
   /** Smoothly scrolls back to the bottom and resumes following. */
   jumpToEnd: () => void;
 }
@@ -307,11 +307,25 @@ export function useFollowEnd(
     resume: () => {
       following.current = true;
     },
-    sync: () => {
+    sync: (knownHeight?: number) => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
+      const height = knownHeight ?? scroller.scrollHeight;
+      lastHeight.current = height;
+
+      // When following and untouched, we just pinned to the bottom, so away is guaranteed false without reading clientHeight.
+      if (following.current && !touched.current) {
+        lastTop.current = height;
+
+        if (awayRef.current) {
+          awayRef.current = false;
+          setAway(false);
+        }
+
+        return;
+      }
+
       lastTop.current = scroller.scrollTop;
-      lastHeight.current = scroller.scrollHeight;
       updateAway(scroller);
     },
     jumpToEnd: () => {

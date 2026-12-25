@@ -22,7 +22,7 @@ import {
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  useLayoutEffect,
+  useEffect,
   useRef,
   useState,
 } from 'react';
@@ -191,8 +191,10 @@ export function PlaceHeader({
   const nameRef = useRef<HTMLButtonElement>(null);
   const [truncated, setTruncated] = useState(false);
 
-  // Measure overflow so we know whether the branch tooltip has clipped text to reveal.
-  useLayoutEffect(() => {
+  // Measure overflow asynchronously via ResizeObserver (avoids forced synchronous layout reflow during commit).
+  const hasTitle = Boolean(title);
+
+  useEffect(() => {
     const el = nameRef.current;
 
     if (!el || !branchTooltip) {
@@ -201,13 +203,16 @@ export function PlaceHeader({
       return;
     }
 
-    const measure = () => setTruncated(el.scrollWidth > el.clientWidth + 1);
-    measure();
+    const measure = () => {
+      const next = el.scrollWidth > el.clientWidth + 1;
+      setTruncated(prev => (prev === next ? prev : next));
+    };
+
     const ro = new ResizeObserver(measure);
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [branchTooltip, name, title, shortName, alias, renaming]);
+  }, [branchTooltip, name, hasTitle, shortName, alias, renaming]);
 
   // A shortened name keeps the full branch in its tooltip, truncated or not.
   const showBranchTooltip =

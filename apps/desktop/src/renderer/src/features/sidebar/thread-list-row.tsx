@@ -13,16 +13,6 @@ import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon} from '@/components/icons';
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-  ContextMenuSub,
-  ContextMenuSubTrigger,
-  ContextMenuSubContent,
-} from '@/components/ui/context-menu';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -118,8 +108,13 @@ export const ThreadListRow = memo(function ThreadListRow({
   const mainRef = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [dropdownMounted, setDropdownMounted] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [contextAnchor, setContextAnchor] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+
   const topicHover = useThreadTopicHover(thread, renaming);
   // Its age moves on with nothing else to re-render the row.
   useRelativeTimeTick();
@@ -173,17 +168,12 @@ export const ThreadListRow = memo(function ThreadListRow({
         .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
   };
 
-  const menuItems = (kind: 'context' | 'dropdown') => {
-    const Item = kind === 'context' ? ContextMenuItem : DropdownMenuItem;
-    const Separator =
-      kind === 'context' ? ContextMenuSeparator : DropdownMenuSeparator;
-
-    const Sub = kind === 'context' ? ContextMenuSub : DropdownMenuSub;
-    const SubTrigger =
-      kind === 'context' ? ContextMenuSubTrigger : DropdownMenuSubTrigger;
-
-    const SubContent =
-      kind === 'context' ? ContextMenuSubContent : DropdownMenuSubContent;
+  const menuItems = () => {
+    const Item = DropdownMenuItem;
+    const Separator = DropdownMenuSeparator;
+    const Sub = DropdownMenuSub;
+    const SubTrigger = DropdownMenuSubTrigger;
+    const SubContent = DropdownMenuSubContent;
 
     return (
       <>
@@ -349,26 +339,45 @@ export const ThreadListRow = memo(function ThreadListRow({
         <PinIcon size={11} />
       </button>
       <SidebarRowActions inline>
-        <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
-          <DropdownMenuTrigger
-            render={
-              <SidebarAction
-                title="Thread actions"
-                aria-label={`Actions for ${thread.title}`}
-              />
-            }
+        {dropdownMounted ? (
+          <DropdownMenu
+            open={dropdownOpen}
+            onOpenChange={open => {
+              setDropdownOpen(open);
+              if (!open) setDropdownMounted(false);
+            }}
+          >
+            <DropdownMenuTrigger
+              render={
+                <SidebarAction
+                  title="Thread actions"
+                  aria-label={`Actions for ${thread.title}`}
+                />
+              }
+            >
+              <MoreIcon size={14} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              sideOffset={6}
+              finalFocus={false}
+              className="min-w-48"
+            >
+              {dropdownOpen ? menuItems() : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <SidebarAction
+            title="Thread actions"
+            aria-label={`Actions for ${thread.title}`}
+            onClick={() => {
+              setDropdownMounted(true);
+              setDropdownOpen(true);
+            }}
           >
             <MoreIcon size={14} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            sideOffset={6}
-            finalFocus={false}
-            className="min-w-48"
-          >
-            {dropdownOpen ? menuItems('dropdown') : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </SidebarAction>
+        )}
       </SidebarRowActions>
       {/* After the actions, so the status mark or age stays in view on hover; a click on it opens the thread. A mark
             sits centred in a 16px column, 4px from the actions, like the project rows' dots, so they line up down the
@@ -395,13 +404,42 @@ export const ThreadListRow = memo(function ThreadListRow({
   );
 
   return (
-    <li data-archive-row={thread.id}>
-      <ContextMenu open={contextOpen} onOpenChange={setContextOpen}>
-        <ContextMenuTrigger render={row} />
-        <ContextMenuContent finalFocus={false} className="min-w-48">
-          {contextOpen ? menuItems('context') : null}
-        </ContextMenuContent>
-      </ContextMenu>
+    <li
+      data-archive-row={thread.id}
+      onContextMenu={e => {
+        if (renaming) return;
+        e.preventDefault();
+        setContextAnchor({x: e.clientX, y: e.clientY});
+      }}
+    >
+      {row}
+      {contextAnchor && (
+        <DropdownMenu
+          open
+          onOpenChange={open => {
+            if (!open) setContextAnchor(null);
+          }}
+        >
+          <DropdownMenuContent
+            anchor={{
+              getBoundingClientRect: () =>
+                DOMRect.fromRect({
+                  x: contextAnchor.x,
+                  y: contextAnchor.y,
+                  width: 0,
+                  height: 0,
+                }),
+            }}
+            align="start"
+            side="bottom"
+            sideOffset={0}
+            finalFocus={false}
+            className="min-w-48"
+          >
+            {menuItems()}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {topicHover.open && topicHover.pos && (
         <ThreadTopicHoverCard
           thread={thread}

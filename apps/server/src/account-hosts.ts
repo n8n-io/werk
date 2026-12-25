@@ -754,6 +754,21 @@ export class AccountHosts {
    * `auth.json` is decrypted on read and encrypted on write with the server's `KeyCipher` so desktop (`plainCipher`)
    * and cloud web/mobile hosts (`KeyCipher`) share the same secrets document seamlessly.
    */
+  /** Fast path for pure-JSON read RPCs whose storage backend already holds pre-serialized JSON text. */
+  async storageRpcRaw(
+    accountId: string,
+    op: string,
+    args: unknown[],
+  ): Promise<string | null> {
+    if (op !== 'threadLog.readEventTail') return null;
+    validateAccountId(accountId);
+    await this.prepare();
+    const {target} = this.getLightStorage(accountId);
+    if (!target.threadLog.readEventTailRaw) return null;
+
+    return target.threadLog.readEventTailRaw(String(args[0]), Number(args[1]));
+  }
+
   async storageRpc(
     accountId: string,
     op: string,

@@ -4129,7 +4129,10 @@ export function App() {
 
   const stripItems = new Map(openItems.map(i => [i.id, i]));
 
-  const voiceSnapshot: VoiceAppSnapshot = (() => {
+  let cachedVoiceSnapshot: VoiceAppSnapshot | null = null;
+
+  const getVoiceSnapshot = (): VoiceAppSnapshot => {
+    if (cachedVoiceSnapshot) return cachedVoiceSnapshot;
     const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
     const pendingItem = [...transcript.items]
       .reverse()
@@ -4363,7 +4366,7 @@ export function App() {
           }
         : null;
 
-    return {
+    const snapshot: VoiceAppSnapshot = {
       activeProjectId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
       activeThreadId: session.threadId ?? null,
@@ -4467,10 +4470,14 @@ export function App() {
         efforts: m.reasoning?.levels,
       })),
     };
-  })();
+
+    cachedVoiceSnapshot = snapshot;
+
+    return snapshot;
+  };
 
   const voiceBridge: VoiceAppBridge = {
-    getSnapshot: () => voiceSnapshot,
+    getSnapshot: getVoiceSnapshot,
     openThread: async id => {
       toThread();
       await host.openThread(id);
@@ -4823,7 +4830,7 @@ export function App() {
         running: transcript.running || sending,
         status: thread?.status ?? (transcript.running ? 'running' : 'idle'),
         messages: msgs.slice(-limit),
-        pendingApproval: voiceSnapshot.pendingApproval,
+        pendingApproval: getVoiceSnapshot().pendingApproval,
         changesCount: changes.length + branchChanges.length,
       };
     },
@@ -4835,8 +4842,8 @@ export function App() {
         );
 
       const candidates = [
-        ...(voiceSnapshot.visibleTabs ?? []),
-        ...(voiceSnapshot.openTabs ?? []),
+        ...(getVoiceSnapshot().visibleTabs ?? []),
+        ...(getVoiceSnapshot().openTabs ?? []),
       ];
 
       const targetTab = opts?.tab
@@ -4846,7 +4853,7 @@ export function App() {
             t => t.id,
             t => `${t.title} ${t.kind} ${t.detail ?? ''}`,
           )
-        : voiceSnapshot.activeTab;
+        : getVoiceSnapshot().activeTab;
 
       if (!targetTab) {
         if (showingChanges) {
@@ -4859,7 +4866,7 @@ export function App() {
               view: 'changes',
               files: allChanges.slice(0, 20).map(c => c.path),
               totalFiles: allChanges.length,
-              activeSelection: voiceSnapshot.activeSelection ?? null,
+              activeSelection: getVoiceSnapshot().activeSelection ?? null,
             },
           };
         }
@@ -4877,10 +4884,10 @@ export function App() {
 
         return {
           ok: true,
-          summary: `Currently on ${voiceSnapshot.activeView}`,
+          summary: `Currently on ${getVoiceSnapshot().activeView}`,
           data: {
-            activeView: voiceSnapshot.activeView,
-            activeViewDetail: voiceSnapshot.activeViewDetail ?? null,
+            activeView: getVoiceSnapshot().activeView,
+            activeViewDetail: getVoiceSnapshot().activeViewDetail ?? null,
           },
         };
       }
@@ -4893,8 +4900,8 @@ export function App() {
             kind: 'chat',
             threadId: session.threadId ?? null,
             title: thread?.title ?? null,
-            activeThreadContext: voiceSnapshot.activeThreadContext ?? null,
-            composerState: voiceSnapshot.composerState ?? null,
+            activeThreadContext: getVoiceSnapshot().activeThreadContext ?? null,
+            composerState: getVoiceSnapshot().composerState ?? null,
           },
         };
       }
@@ -5462,7 +5469,7 @@ export function App() {
             return {
               ok: false,
               summary: 'No tab to close',
-              detail: `You are currently on ${voiceSnapshot.activeView}, not a thread tab.`,
+              detail: `You are currently on ${getVoiceSnapshot().activeView}, not a thread tab.`,
             };
           }
 
@@ -6971,7 +6978,7 @@ export function App() {
               <VoiceHud
                 voice={voice}
                 bridge={voiceBridge}
-                snapshot={voiceSnapshot}
+                snapshot={getVoiceSnapshot()}
                 onOpenModelsSettings={() => openSettings('models')}
               />
             )}

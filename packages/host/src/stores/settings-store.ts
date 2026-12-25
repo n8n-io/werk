@@ -312,8 +312,20 @@ export class SettingsStore {
     docs?: DocumentStore,
   ): Promise<SettingsStore> {
     const store = new SettingsStore(env, docs);
-    await store.loadAuth();
-    if ((await store.docs.version(SETTINGS)) !== 0) await store.load();
+    const [authVersion, authText, settingsVersion, settingsText] =
+      await Promise.all([
+        store.docs.version(AUTH),
+        store.docs.read(AUTH),
+        store.docs.version(SETTINGS),
+        store.docs.read(SETTINGS),
+      ]);
+
+    await store.applyAuth(authVersion, authText);
+
+    if (settingsVersion !== 0 || settingsText !== undefined) {
+      await store.applySettings(settingsVersion, settingsText);
+    }
+
     await store.flush();
 
     return store;
@@ -352,13 +364,22 @@ export class SettingsStore {
   }
 
   private async loadAuth(expectedEpoch?: number): Promise<void> {
-    const version = await this.docs.version(AUTH);
-    const text = await this.docs.read(AUTH);
+    const [version, text] = await Promise.all([
+      this.docs.version(AUTH),
+      this.docs.read(AUTH),
+    ]);
 
     if (expectedEpoch !== undefined && this.mutationEpoch !== expectedEpoch) {
       return;
     }
 
+    await this.applyAuth(version, text);
+  }
+
+  private async applyAuth(
+    version: number,
+    text: string | undefined,
+  ): Promise<void> {
     this.available = undefined;
     this.authVersion = version;
 
@@ -378,13 +399,22 @@ export class SettingsStore {
   }
 
   private async load(expectedEpoch?: number): Promise<boolean> {
-    const version = await this.docs.version(SETTINGS);
-    const text = await this.docs.read(SETTINGS);
+    const [version, text] = await Promise.all([
+      this.docs.version(SETTINGS),
+      this.docs.read(SETTINGS),
+    ]);
 
     if (expectedEpoch !== undefined && this.mutationEpoch !== expectedEpoch) {
       return false;
     }
 
+    return this.applySettings(version, text);
+  }
+
+  private async applySettings(
+    version: number,
+    text: string | undefined,
+  ): Promise<boolean> {
     this.available = undefined;
     this.version = version;
     if (text === undefined) return false;

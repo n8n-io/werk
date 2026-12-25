@@ -255,11 +255,13 @@ export async function createHost({
   storage,
 }: HostOptions): Promise<Host> {
   const kept: Storage = {...fileStorage(env.dataDir), ...storage};
-  const settings = await SettingsStore.open(env, kept.documents);
-  const records = await WorkspaceRecords.open(
-    kept.workspace,
-    hostId(env.dataDir),
-  );
+  const [settings, records, prefetchedJournalIds] = await Promise.all([
+    SettingsStore.open(env, kept.documents),
+    WorkspaceRecords.open(kept.workspace, hostId(env.dataDir)),
+    kept.threadLog.journalIds
+      ? kept.threadLog.journalIds()
+      : Promise.resolve(null),
+  ]);
 
   const store = await WorkspaceStore.open(
     settings.takeLegacyWorkspace(),
@@ -268,6 +270,7 @@ export async function createHost({
       records,
       threadLog: kept.threadLog,
       defaultPlacement: env.cloudOnly ? 'cloud' : 'local',
+      prefetchedJournalIds,
     },
   );
 
