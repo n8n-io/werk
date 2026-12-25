@@ -5,12 +5,15 @@ import type {CoreEvent} from '@n8n-werk/protocol';
 import {
   BUNDLE_FORMAT,
   BundleManifest,
+  type BundleRepo,
   BundleRuntime,
   type ImportedFrom,
   type ThreadImportPreview,
 } from '@n8n-werk/protocol/host-api/thread-bundle';
+import type {RepoIdentity} from '@n8n-werk/protocol/host-api/types';
 
 import {ensurePagesIgnored, threadPagesRoot} from '../canvas/preview-files';
+import {exportableRemote} from '../git/repo-identity';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
   ThreadData,
@@ -58,8 +61,17 @@ export function readThreadBundle(
     parse(files.get('context/runtime.json')),
   );
 
+  const repos = manifest.data.repos.map(r => {
+    if (!r.remote) return r;
+    const clean = exportableRemote(r.remote);
+
+    return clean
+      ? {...r, remote: clean}
+      : {folder: r.folder, branch: r.branch, commit: r.commit};
+  });
+
   return {
-    manifest: manifest.data,
+    manifest: {...manifest.data, repos},
     source: source === 'devhub' ? {kind: 'conveyor'} : manifest.data.source,
     runtime: runtime.success ? runtime.data : undefined,
     files,
@@ -78,10 +90,64 @@ function importModel(
   return ours ? {id: ours.id, name: ours.name, theirs: false} : null;
 }
 
+export interface MatchableProject {
+  id: string;
+  botId?: string;
+  sources: readonly (
+    | {
+        kind: 'folder';
+        path: string;
+        problem?: string | null;
+        repo?: RepoIdentity;
+      }
+    | {kind: 'repo'; repo?: RepoIdentity}
+  )[];
+}
+
+/** Local non-bot workspaces whose healthy folder sources cover every network remote recorded in `repos`. */
+export function matchImportProjects(
+  projects: readonly MatchableProject[],
+  repos: readonly BundleRepo[],
+): string[] {
+  const needed = [
+    ...new Set(
+      repos
+        .map(r => (r.remote ? exportableRemote(r.remote)?.toLowerCase() : null))
+        .filter((r): r is string => Boolean(r)),
+    ),
+  ];
+
+  if (needed.length === 0) return [];
+
+  return projects
+    .filter(project => {
+      if (project.botId) return false;
+      const localFolders = project.sources.filter(
+        s => s.kind === 'folder' && s.path && !s.problem,
+      );
+
+      if (localFolders.length === 0) return false;
+
+      const remotes = new Set(
+        localFolders
+          .map(s =>
+            s.repo?.remote
+              ? exportableRemote(s.repo.remote)?.toLowerCase()
+              : null,
+          )
+          .filter((r): r is string => Boolean(r)),
+      );
+
+      return needed.every(r => remotes.has(r));
+    })
+    .map(p => p.id);
+}
+
 export function importPreview(
   settings: SettingsStore,
   bundle: ReadBundle,
   token: string,
+  matchedProjectIds: string[] = [],
 ): ThreadImportPreview {
   const {manifest, runtime} = bundle;
   const model = importModel(settings, runtime);
@@ -98,6 +164,7 @@ export function importPreview(
     theirModel: runtime?.model.name ?? null,
     ourModel: model && {id: model.id, name: model.name},
     runtime: runtime ?? null,
+    matchedProjectIds,
   };
 }
 

@@ -7,6 +7,7 @@ import {test} from 'node:test';
 
 import {
   canonicalRemote,
+  exportableRemote,
   refreshRepoIdentities,
 } from '../src/git/repo-identity.ts';
 import {fromPortable, toPortable} from '../src/stores/portable-paths.ts';
@@ -27,6 +28,29 @@ test('remotes get one name however they were cloned, without credentials', () =>
 
   assert.equal(canonicalRemote('/srv/repos/api'), '/srv/repos/api');
   assert.equal(canonicalRemote('file:///srv/api'), 'file:///srv/api');
+
+  assert.equal(
+    exportableRemote(
+      'https://x-access-token:ghs_123@GitHub.com/n8n-io/n8n.git',
+    ),
+    'github.com/n8n-io/n8n',
+  );
+
+  assert.equal(
+    exportableRemote('git@github.com:n8n-io/n8n.git'),
+    'github.com/n8n-io/n8n',
+  );
+
+  assert.equal(
+    exportableRemote('github.com/n8n-io/n8n.git'),
+    'github.com/n8n-io/n8n',
+  );
+
+  assert.equal(exportableRemote('file:///Users/sam/n8n'), null);
+  assert.equal(exportableRemote('/Users/sam/n8n'), null);
+  assert.equal(exportableRemote('~/code/n8n'), null);
+  assert.equal(exportableRemote('C:\\Users\\sam\\n8n'), null);
+  assert.equal(exportableRemote(''), null);
 });
 
 test('paths in the data folder are saved relative to it; others stay as they are', () => {

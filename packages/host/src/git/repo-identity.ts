@@ -38,6 +38,54 @@ export function canonicalRemote(url: string): string {
   return `${host.toLowerCase()}/${path}`;
 }
 
+/**
+ * Canonical network remote suitable for sharing in a portable bundle (no credentials, no `.git`), or null for empty,
+ * `file://`, or local filesystem remotes that would only be meaningful on this machine.
+ */
+export function exportableRemote(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      if (new URL(trimmed).protocol === 'file:') return null;
+    } catch {
+      return null;
+    }
+
+    return canonicalRemote(trimmed);
+  }
+
+  // Exclude Windows drive paths like C:\repo before matching SCP-style host:path remotes.
+  if (
+    !/^[a-z]:[/\\]/i.test(trimmed) &&
+    /^(?:[^@/]+@)?([^:/]+):(?!\/)(.+)$/.test(trimmed)
+  ) {
+    return canonicalRemote(trimmed);
+  }
+
+  // Already canonical `host/path` (e.g. `github.com/acme/api`), never a local path.
+  if (
+    !trimmed.startsWith('/') &&
+    !trimmed.startsWith('.') &&
+    !trimmed.startsWith('~')
+  ) {
+    const slash = trimmed.indexOf('/');
+
+    if (slash > 0) {
+      const host = trimmed.slice(0, slash);
+      const rest = trimmed
+        .slice(slash + 1)
+        .replace(/^\/+|\/+$/g, '')
+        .replace(/\.git$/i, '');
+
+      if (host.includes('.') && rest) return `${host.toLowerCase()}/${rest}`;
+    }
+  }
+
+  return null;
+}
+
 /** Which repository `dir` is a checkout of, or undefined when it isn't in one. */
 export async function repoIdentity(
   dir: string,
