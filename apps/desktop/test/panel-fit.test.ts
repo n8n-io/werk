@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
+  fitMinPanelWidth,
   fitPanelDock,
   fitPanelWidth,
 } from '../src/renderer/src/app/panel-state.ts';
@@ -43,5 +44,20 @@ describe('fitPanelWidth', () => {
 
   it('never goes below the panel minimum', () => {
     assert.equal(fitPanelWidth(640, 600, LEFT), SIDEBAR_MIN_WIDTH);
+  });
+});
+
+describe('fitMinPanelWidth', () => {
+  it('raises a narrow panel to its inspector minimum when there is room', () => {
+    assert.equal(fitMinPanelWidth(250, 340, 1440, LEFT), 340);
+  });
+
+  it('caps the floor so the page keeps its minimum width', () => {
+    const narrow = LEFT + PAGE_MIN_WIDTH + 280;
+    assert.equal(fitMinPanelWidth(250, 340, narrow, LEFT), 280);
+  });
+
+  it('keeps a wider user-chosen panel width', () => {
+    assert.equal(fitMinPanelWidth(420, 340, 1440, LEFT), 420);
   });
 });
