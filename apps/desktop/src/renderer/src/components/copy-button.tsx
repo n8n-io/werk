@@ -6,7 +6,8 @@ import {cn} from '@/lib/utils';
 
 /**
  * An icon button that copies `text` and shows a tick for a moment. Hidden until hovered or focused: pass the
- * parent group's hover class in `className` (e.g. `group-hover/header:opacity-100`) to reveal it.
+ * parent group's hover class in `className` (e.g. `group-hover/header:opacity-100`) to reveal it. Always shown on
+ * touch screens, which have no hover.
  */
 export function CopyButton({
   text,
@@ -34,7 +35,9 @@ export function CopyButton({
             aria-label={label}
             className={cn(
               'shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100',
-              copied ? 'opacity-100' : 'opacity-0',
+              copied
+                ? 'opacity-100'
+                : 'opacity-0 [@media(hover:none)]:opacity-100',
               className,
             )}
             onClick={() =>

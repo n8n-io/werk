@@ -129,7 +129,7 @@ export function ThreadTopicHoverCard({
                     'flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-faint-ink transition-all hover:bg-floor-hover hover:text-ink',
                     isLatest
                       ? 'opacity-45 group-hover/topic:opacity-100'
-                      : 'opacity-0 group-hover/topic:opacity-100 focus-visible:opacity-100',
+                      : 'opacity-0 group-hover/topic:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-45',
                   )}
                 >
                   <PencilIcon size={11} />

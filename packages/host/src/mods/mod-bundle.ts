@@ -1,526 +1,617 @@
-import {randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import {
-  existsSync,
-  mkdirSync,
+  lstatSync,
   readdirSync,
   readFileSync,
-  renameSync,
-  rmSync,
+  realpathSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
-import {dirname, join, relative, resolve, sep} from 'node:path';
+import {extname, join, posix, relative, sep} from 'node:path';
 
-import {ModManifest, type ModFile} from '@n8n-werk/protocol/host-api/mods';
-import {Unzip, UnzipInflate, zipSync} from 'fflate';
+import {
+  MOD_BUNDLE_MAX_BYTES,
+  type ModFile,
+  ModId,
+  ModManifest,
+  type ModSettingValue,
+} from '@n8n-werk/protocol/host-api/mods';
+import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
+import {z} from 'zod';
 
-const MAX_FILES = 200;
-const MAX_SINGLE_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
-const CACHE_PREFIX = '.n8n-loop-mod-cache-';
+const MAX_BUNDLE_MODS = 100;
+const MAX_FILES_PER_MOD = 200;
+const MAX_TOTAL_ENTRIES = 2_500;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = MOD_BUNDLE_MAX_BYTES;
 
-export interface ModBundleExportResult {
-  filename: string;
-  dataBase64: string;
-  fileCount: number;
-  byteLength: number;
-  warnings: string[];
-}
+const MAX_VIEW_FILES = 12;
+const MAX_VIEW_FILE_BYTES = 64 * 1024;
+const VIEWABLE_EXTS = new Set([
+  '.json',
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.css',
+  '.html',
+  '.md',
+  '.txt',
+]);
 
-export interface ModBundleInspectResult {
-  manifest: ModManifest;
-  files: ModFile[];
-  fileCount: number;
-  warnings: string[];
-  alreadyInstalled: boolean;
-}
+const SKIPPED_NAMES = new Set([
+  'node_modules',
+  '.git',
+  '.DS_Store',
+  'Thumbs.db',
+]);
 
-export interface ExistingModLocation {
-  scope: 'user' | 'workspace';
+const BundleManifestModEntry = z.object({
+  id: ModId,
+  groupName: z.string().min(1).max(60).optional(),
+  settings: z
+    .record(
+      z.string(),
+      z.union([z.string().max(2000), z.number().finite(), z.boolean()]),
+    )
+    .optional(),
+});
+
+const BundleManifest = z.object({
+  version: z.literal(1),
+  exportedAt: z.string().min(1).max(64),
+  mods: z.array(BundleManifestModEntry).min(1).max(MAX_BUNDLE_MODS),
+});
+
+export interface PackModEntry {
+  id: string;
   folderPath: string;
+  groupName: string;
+  settings?: Record<string, ModSettingValue>;
 }
 
-const PORTABILITY_RULES: Array<{pattern: RegExp; message: string}> = [
-  {
-    pattern: new RegExp(
-      '(?:/Users/|/home/|[A-Z]:\\\\Users\\\\)[A-Za-z0-9._-]+',
-    ),
-    message:
-      'Contains an absolute user home path; use ctx.folderPath or os.homedir() instead.',
-  },
-  {
-    pattern: new RegExp('/usr/bin/security\\b'),
-    message:
-      'Calls macOS-only /usr/bin/security; use mod.json secrets or ctx.mcp instead.',
-  },
-  {
-    pattern: new RegExp('/usr/bin/open\\b'),
-    message:
-      'Calls macOS-only /usr/bin/open; use ctx.ui.openExternal(url) for cross-platform URL opening.',
-  },
-];
-
-/** Scans text files in a mod for common portability issues before sharing. */
-export function lintModPortability(
-  files: ReadonlyArray<{name: string; content: string}>,
-  manifest: ModManifest,
-): string[] {
-  const warnings = new Set<string>();
-
-  for (const file of files) {
-    if (!/.(?:ts|mts|js|mjs|cjs|html|css|json)$/i.test(file.name)) continue;
-
-    for (const rule of PORTABILITY_RULES) {
-      if (rule.pattern.test(file.content)) {
-        warnings.add(`${file.name}: ${rule.message}`);
-      }
-    }
-  }
-
-  const mcpKeys = Object.keys(manifest.mcp ?? {}).filter(k => k !== '*');
-
-  if (mcpKeys.length > 0 && !manifest.mcpSlots?.length) {
-    warnings.add(
-      `mod.json declares static MCP server(s) (${mcpKeys.join(', ')}); consider adding "mcpSlots" so recipients can map their own servers.`,
-    );
-  }
-
-  return [...warnings];
+export interface ReadBundleMod {
+  id: string;
+  manifest: z.infer<typeof ModManifest>;
+  groupName: string;
+  settings?: Record<string, ModSettingValue>;
+  /** Relative POSIX path -> raw file bytes (never contains "..", leading "/", dotfiles, or symlinks). */
+  files: Map<string, Uint8Array>;
+  /** Deterministic SHA-256 hash over sorted relative paths + bytes. */
+  contentHash: string;
+  /** Viewable text files for ModCodeViewer inspection. */
+  viewableFiles: ModFile[];
 }
 
-function shouldSkipEntry(name: string): boolean {
-  return (
-    name === 'node_modules' ||
-    name === '.DS_Store' ||
-    name.startsWith('.') ||
-    name.startsWith(CACHE_PREFIX)
-  );
-}
-
-function collectModFiles(
-  rootDir: string,
-  currentDir: string,
-  out: Array<{relPath: string; bytes: Uint8Array}>,
-  totals: {bytes: number},
-): void {
-  const entries = readdirSync(currentDir, {withFileTypes: true});
-
-  for (const entry of entries) {
-    if (shouldSkipEntry(entry.name)) continue;
-    if (entry.isSymbolicLink()) continue;
-
-    const full = join(currentDir, entry.name);
-
-    if (entry.isDirectory()) {
-      collectModFiles(rootDir, full, out, totals);
-      continue;
-    }
-
-    if (!entry.isFile()) continue;
-
-    const st = statSync(full);
-
-    if (st.size > MAX_SINGLE_FILE_BYTES) {
-      throw new Error(
-        `File "${relative(rootDir, full)}" exceeds the 5 MB bundle limit.`,
-      );
-    }
-
-    totals.bytes += st.size;
-
-    if (totals.bytes > MAX_TOTAL_BYTES) {
-      throw new Error('Mod bundle exceeds the 20 MB total size limit.');
-    }
-
-    if (out.length >= MAX_FILES) {
-      throw new Error(`Mod bundle exceeds the ${MAX_FILES}-file limit.`);
-    }
-
-    const relPath = relative(rootDir, full).split(sep).join('/');
-    out.push({relPath, bytes: new Uint8Array(readFileSync(full))});
-  }
-}
-
-/** Packages a mod folder into a portable `.werkmod` zip archive (base64-encoded). */
-export function exportModBundle(
-  folderPath: string,
-  manifest: ModManifest,
-): ModBundleExportResult {
-  const collected: Array<{relPath: string; bytes: Uint8Array}> = [];
-  collectModFiles(folderPath, folderPath, collected, {bytes: 0});
-
-  const zipInput: Record<string, Uint8Array> = {};
-  const textFiles: Array<{name: string; content: string}> = [];
-
-  for (const item of collected) {
-    zipInput[`${manifest.id}/${item.relPath}`] = item.bytes;
-
-    if (/.(?:ts|mts|js|mjs|cjs|html|css|json)$/i.test(item.relPath)) {
-      textFiles.push({
-        name: item.relPath,
-        content: Buffer.from(item.bytes).toString('utf8'),
-      });
-    }
-  }
-
-  const zipped = zipSync(zipInput, {level: 6});
-  const warnings = lintModPortability(textFiles, manifest);
-
-  return {
-    filename: `${manifest.id}.werkmod`,
-    dataBase64: Buffer.from(zipped).toString('base64'),
-    fileCount: collected.length,
-    byteLength: zipped.byteLength,
-    warnings,
-  };
+export interface ReadModBundle {
+  filename: string;
+  exportedAt: string;
+  mods: ReadBundleMod[];
 }
 
 /**
- * Streaming bounded unzip: enforces file-count, per-file uncompressed size, and total
- * uncompressed size limits as chunks decompress, preventing zip-bomb memory exhaustion.
+ * Normalizes a relative POSIX file path inside a mod folder and rejects anything
+ * unsafe (path traversal, absolute paths, drive letters, null bytes, dotfiles, or node_modules).
  */
-function unzipBounded(rawBytes: Uint8Array): Record<string, Uint8Array> {
-  if (rawBytes.byteLength > MAX_TOTAL_BYTES) {
-    throw new Error('Mod archive exceeds the 20 MB size limit.');
+export function validateModRelPath(raw: string): string | null {
+  if (!raw || raw.includes('\0') || raw.includes('\\')) return null;
+  if (raw.startsWith('/') || raw.endsWith('/')) return null;
+  const normalized = posix.normalize(raw);
+
+  if (
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.startsWith('../') ||
+    normalized.startsWith('/') ||
+    /^[a-zA-Z]:/.test(normalized)
+  ) {
+    return null;
   }
 
-  const out: Record<string, Uint8Array> = {};
-  let fileCount = 0;
+  const segments = normalized.split('/');
+
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') return null;
+    if (seg.startsWith('.') || SKIPPED_NAMES.has(seg)) return null;
+  }
+
+  return normalized;
+}
+
+/**
+ * Recursively collects safe, non-symlink files inside a mod folder, excluding dotfiles,
+ * node_modules, and anything resolving outside the folder root.
+ */
+export function collectModFiles(folderPath: string): Map<string, Uint8Array> {
+  const rootReal = realpathSync(folderPath);
+  const files = new Map<string, Uint8Array>();
   let totalBytes = 0;
-  let declaredTotal = 0;
-  let abortError: Error | null = null;
 
-  const uz = new Unzip(file => {
-    if (abortError) return;
-    if (file.name.endsWith('/')) return;
+  const walk = (dir: string) => {
+    const entries = readdirSync(dir, {withFileTypes: true});
+    entries.sort((a, b) => a.name.localeCompare(b.name));
 
-    if (
-      file.name.startsWith('__MACOSX/') ||
-      file.name.split('/').some(seg => shouldSkipEntry(seg))
-    ) {
-      return;
-    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || SKIPPED_NAMES.has(entry.name)) continue;
 
-    fileCount++;
+      const full = join(dir, entry.name);
+      const lst = lstatSync(full);
+      if (lst.isSymbolicLink()) continue;
 
-    if (fileCount > MAX_FILES) {
-      abortError = new Error(
-        `Mod archive contains more than ${MAX_FILES} files.`,
-      );
+      const real = realpathSync(full);
+      if (real !== rootReal && !real.startsWith(rootReal + sep)) continue;
 
-      return;
-    }
-
-    // Reject oversized entries from ZIP headers before starting decompression.
-    if (typeof file.originalSize === 'number') {
-      if (file.originalSize > MAX_SINGLE_FILE_BYTES) {
-        abortError = new Error(`File "${file.name}" exceeds the 5 MB limit.`);
-
-        return;
+      if (lst.isDirectory()) {
+        walk(full);
+        continue;
       }
 
-      declaredTotal += file.originalSize;
+      if (!lst.isFile()) continue;
 
-      if (declaredTotal > MAX_TOTAL_BYTES) {
-        abortError = new Error(
-          'Mod archive exceeds the 20 MB uncompressed limit.',
+      if (files.size >= MAX_FILES_PER_MOD) {
+        throw new Error(
+          `Mod folder has more than ${MAX_FILES_PER_MOD} files and cannot be exported.`,
         );
-
-        return;
       }
+
+      const st = statSync(full);
+
+      if (st.size > MAX_FILE_BYTES) {
+        throw new Error(
+          `File "${entry.name}" exceeds the ${Math.round(MAX_FILE_BYTES / (1024 * 1024))} MB limit.`,
+        );
+      }
+
+      totalBytes += st.size;
+
+      if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+        throw new Error('Selected mods exceed the 25 MB export size limit.');
+      }
+
+      const rel = relative(rootReal, real).split(sep).join('/');
+      const safeRel = validateModRelPath(rel);
+      if (!safeRel) continue;
+
+      files.set(safeRel, new Uint8Array(readFileSync(full)));
+    }
+  };
+
+  walk(rootReal);
+
+  return files;
+}
+
+/** Computes a deterministic SHA-256 content hash over a mod's sorted relative paths and file bytes. */
+export function hashModFiles(files: ReadonlyMap<string, Uint8Array>): string {
+  const hash = createHash('sha256');
+  const keys = [...files.keys()].sort();
+
+  for (const key of keys) {
+    hash.update(key);
+    hash.update('\0');
+    const bytes = files.get(key)!;
+    hash.update(String(bytes.byteLength));
+    hash.update('\0');
+    hash.update(bytes);
+    hash.update('\0');
+  }
+
+  return hash.digest('hex');
+}
+
+/** Counts how many files differ (added, removed, or modified) between an incoming and existing mod. */
+export function countChangedFiles(
+  incoming: ReadonlyMap<string, Uint8Array>,
+  existing: ReadonlyMap<string, Uint8Array>,
+): number {
+  const allKeys = new Set([...incoming.keys(), ...existing.keys()]);
+  let changed = 0;
+
+  for (const key of allKeys) {
+    const a = incoming.get(key);
+    const b = existing.get(key);
+
+    if (!a || !b || a.byteLength !== b.byteLength) {
+      changed++;
+      continue;
     }
 
-    const chunks: Uint8Array[] = [];
-    let fileBytes = 0;
-
-    file.ondata = (err, data, final) => {
-      if (abortError) return;
-
-      if (err) {
-        abortError = err;
-
-        return;
+    for (let i = 0; i < a.byteLength; i++) {
+      if (a[i] !== b[i]) {
+        changed++;
+        break;
       }
+    }
+  }
 
-      if (data && data.byteLength > 0) {
-        fileBytes += data.byteLength;
-        totalBytes += data.byteLength;
+  return changed;
+}
 
-        if (fileBytes > MAX_SINGLE_FILE_BYTES) {
-          abortError = new Error(`File "${file.name}" exceeds the 5 MB limit.`);
+function buildViewableFiles(files: ReadonlyMap<string, Uint8Array>): ModFile[] {
+  const keys = [...files.keys()].sort((a, b) => {
+    if (a === 'mod.json') return -1;
+    if (b === 'mod.json') return 1;
 
-          return;
-        }
-
-        if (totalBytes > MAX_TOTAL_BYTES) {
-          abortError = new Error(
-            'Mod archive exceeds the 20 MB uncompressed limit.',
-          );
-
-          return;
-        }
-
-        chunks.push(data);
-      }
-
-      if (final) {
-        const merged = new Uint8Array(fileBytes);
-        let offset = 0;
-
-        for (const chunk of chunks) {
-          merged.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-
-        out[file.name] = merged;
-      }
-    };
-
-    file.start();
+    return a.localeCompare(b);
   });
 
-  uz.register(UnzipInflate);
+  const out: ModFile[] = [];
 
-  // Feed in 64 KB chunks so any mid-stream size limit aborts before decompressing the rest.
-  const CHUNK_SIZE = 64 * 1024;
-
-  for (let off = 0; off < rawBytes.byteLength; off += CHUNK_SIZE) {
-    const end = Math.min(off + CHUNK_SIZE, rawBytes.byteLength);
-    uz.push(rawBytes.subarray(off, end), end === rawBytes.byteLength);
-    if (abortError) throw abortError;
+  for (const key of keys) {
+    if (out.length >= MAX_VIEW_FILES) break;
+    if (!VIEWABLE_EXTS.has(extname(key).toLowerCase())) continue;
+    const bytes = files.get(key)!;
+    if (bytes.byteLength > MAX_VIEW_FILE_BYTES) continue;
+    out.push({
+      name: key,
+      content: strFromU8(bytes),
+    });
   }
-
-  if (rawBytes.byteLength === 0) {
-    uz.push(rawBytes, true);
-  }
-
-  if (abortError) throw abortError;
 
   return out;
 }
 
-function normalizeArchiveEntries(
-  raw: Record<string, Uint8Array>,
-): Array<{relPath: string; bytes: Uint8Array}> {
-  const rawNames = Object.keys(raw);
-
-  if (rawNames.length === 0) {
-    throw new Error('Mod archive is empty.');
+/** Packs one or more mods into a `.werkmod` ZIP archive (never includes secrets or runtime storage). */
+export function packModBundle(entries: readonly PackModEntry[]): Uint8Array {
+  if (entries.length === 0) {
+    throw new Error('Pick at least one mod to export.');
   }
 
-  // Strip a single shared top-level folder (e.g. "my-mod/mod.json" -> "mod.json").
-  const firstSegments = new Set(rawNames.map(n => n.split('/')[0]));
-  const stripPrefix =
-    firstSegments.size === 1 && rawNames.every(n => n.includes('/'))
-      ? `${[...firstSegments][0]}/`
-      : '';
+  if (entries.length > MAX_BUNDLE_MODS) {
+    throw new Error(`At most ${MAX_BUNDLE_MODS} mods can be exported at once.`);
+  }
 
-  const entries: Array<{relPath: string; bytes: Uint8Array}> = [];
+  const zipInput: Record<string, Uint8Array> = {};
+  const manifestMods: Array<z.infer<typeof BundleManifestModEntry>> = [];
+  let totalBytes = 0;
+  let totalEntries = 1; // manifest.json
 
-  for (const name of rawNames) {
-    const relPath = stripPrefix ? name.slice(stripPrefix.length) : name;
-
-    if (
-      !relPath ||
-      relPath.startsWith('/') ||
-      relPath.includes('\\') ||
-      relPath.split('/').some(seg => seg === '..' || seg === '.' || !seg)
-    ) {
-      throw new Error(`Unsafe file path in mod archive: "${name}".`);
+  for (const entry of entries) {
+    if (!ModId.safeParse(entry.id).success) {
+      throw new Error(`Invalid mod id "${entry.id}".`);
     }
 
-    entries.push({relPath, bytes: raw[name]!});
-  }
+    const files = collectModFiles(entry.folderPath);
 
-  return entries;
-}
-
-function assertNoCrossScopeCollision(
-  modId: string,
-  userDir: string,
-  existingMods?: ReadonlyMap<string, ExistingModLocation>,
-): void {
-  const existing = existingMods?.get(modId);
-  if (!existing) return;
-
-  const expectedDir = resolve(userDir, modId);
-
-  if (resolve(existing.folderPath) !== expectedDir) {
-    throw new Error(
-      `Cannot install mod "${modId}": a ${existing.scope} mod with the same id already exists at "${existing.folderPath}".`,
-    );
-  }
-}
-
-/** Inspects a `.werkmod` / `.zip` archive without writing anything to disk. */
-export function inspectModBundle(
-  dataBase64: string,
-  userDir: string,
-  existingMods?: ReadonlyMap<string, ExistingModLocation>,
-): ModBundleInspectResult {
-  const rawBytes = new Uint8Array(Buffer.from(dataBase64, 'base64'));
-  const unzipped = unzipBounded(rawBytes);
-  const entries = normalizeArchiveEntries(unzipped);
-
-  const manifestEntry = entries.find(e => e.relPath === 'mod.json');
-
-  if (!manifestEntry) {
-    throw new Error('Mod archive does not contain a mod.json manifest.');
-  }
-
-  let parsedJson: unknown;
-
-  try {
-    parsedJson = JSON.parse(Buffer.from(manifestEntry.bytes).toString('utf8'));
-  } catch {
-    throw new Error('mod.json in archive is not valid JSON.');
-  }
-
-  const parsed = ModManifest.safeParse(parsedJson);
-
-  if (!parsed.success) {
-    throw new Error(
-      `Invalid mod.json: ${parsed.error.issues[0]?.message ?? 'schema error'}`,
-    );
-  }
-
-  assertNoCrossScopeCollision(parsed.data.id, userDir, existingMods);
-
-  const previewFiles: ModFile[] = [];
-
-  for (const e of entries) {
-    if (
-      previewFiles.length < 30 &&
-      /.(?:ts|mts|js|mjs|cjs|html|css|json|md)$/i.test(e.relPath) &&
-      e.bytes.byteLength <= 200_000
-    ) {
-      previewFiles.push({
-        name: e.relPath,
-        content: Buffer.from(e.bytes).toString('utf8'),
-      });
+    if (!files.has('mod.json')) {
+      throw new Error(`Mod "${entry.id}" is missing mod.json.`);
     }
-  }
 
-  const warnings = lintModPortability(previewFiles, parsed.data);
-  const alreadyInstalled =
-    existsSync(join(userDir, parsed.data.id)) ||
-    Boolean(existingMods?.has(parsed.data.id));
+    const seenLower = new Set<string>();
 
-  return {
-    manifest: parsed.data,
-    files: previewFiles,
-    fileCount: entries.length,
-    warnings,
-    alreadyInstalled,
-  };
-}
+    for (const [rel, bytes] of files) {
+      const lower = rel.toLowerCase();
 
-/** Extracts and atomically installs a validated `.werkmod` / `.zip` archive into `userDir`. */
-export function installModBundle(
-  dataBase64: string,
-  userDir: string,
-  opts?: {
-    overwrite?: boolean;
-    existingMods?: ReadonlyMap<string, ExistingModLocation>;
-  },
-): {id: string; folderPath: string; warnings: string[]; replaced: boolean} {
-  const rawBytes = new Uint8Array(Buffer.from(dataBase64, 'base64'));
-  const unzipped = unzipBounded(rawBytes);
-  const entries = normalizeArchiveEntries(unzipped);
-  const manifestEntry = entries.find(e => e.relPath === 'mod.json');
-
-  if (!manifestEntry) {
-    throw new Error('Mod archive does not contain a mod.json manifest.');
-  }
-
-  const parsed = ModManifest.safeParse(
-    JSON.parse(Buffer.from(manifestEntry.bytes).toString('utf8')),
-  );
-
-  if (!parsed.success) {
-    throw new Error(
-      `Invalid mod.json: ${parsed.error.issues[0]?.message ?? 'schema error'}`,
-    );
-  }
-
-  assertNoCrossScopeCollision(parsed.data.id, userDir, opts?.existingMods);
-
-  mkdirSync(userDir, {recursive: true});
-  const targetDir = resolve(userDir, parsed.data.id);
-  const targetExists = existsSync(targetDir);
-
-  if (targetExists && !opts?.overwrite) {
-    throw new Error(
-      `Mod "${parsed.data.id}" is already installed. Pass overwrite: true to replace it.`,
-    );
-  }
-
-  const suffix = randomUUID().slice(0, 8);
-  const stagingDir = resolve(userDir, `.staging-${parsed.data.id}-${suffix}`);
-  const backupDir = resolve(userDir, `.backup-${parsed.data.id}-${suffix}`);
-
-  mkdirSync(stagingDir, {recursive: true});
-
-  try {
-    for (const entry of entries) {
-      const dest = resolve(stagingDir, entry.relPath);
-
-      if (!dest.startsWith(`${stagingDir}${sep}`)) {
+      if (seenLower.has(lower)) {
         throw new Error(
-          `Refusing to extract outside mod folder: "${entry.relPath}".`,
+          `Mod "${entry.id}" has duplicate file names differing only by case ("${rel}").`,
         );
       }
 
-      mkdirSync(dirname(dest), {recursive: true});
-      writeFileSync(dest, entry.bytes);
+      seenLower.add(lower);
+      totalEntries++;
+
+      if (totalEntries > MAX_TOTAL_ENTRIES) {
+        throw new Error(
+          `Selected mods exceed the ${MAX_TOTAL_ENTRIES} file export limit.`,
+        );
+      }
+
+      totalBytes += bytes.byteLength;
+
+      if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+        throw new Error('Selected mods exceed the 25 MB export size limit.');
+      }
+
+      zipInput[`mods/${entry.id}/${rel}`] = bytes;
     }
 
-    if (targetExists) {
-      renameSync(targetDir, backupDir);
-    }
+    manifestMods.push({
+      id: entry.id,
+      groupName: entry.groupName,
+      ...(entry.settings && Object.keys(entry.settings).length > 0
+        ? {settings: entry.settings}
+        : {}),
+    });
+  }
 
-    try {
-      renameSync(stagingDir, targetDir);
-    } catch (swapErr) {
-      if (targetExists && existsSync(backupDir) && !existsSync(targetDir)) {
-        try {
-          renameSync(backupDir, targetDir);
-        } catch {
-          // Best-effort rollback.
+  const manifest = {
+    version: 1 as const,
+    exportedAt: new Date().toISOString(),
+    mods: manifestMods,
+  };
+
+  const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
+
+  if (manifestBytes.byteLength > MAX_FILE_BYTES) {
+    throw new Error('Export manifest exceeds the 5 MB file limit.');
+  }
+
+  totalBytes += manifestBytes.byteLength;
+
+  if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+    throw new Error('Selected mods exceed the 25 MB export size limit.');
+  }
+
+  zipInput['manifest.json'] = manifestBytes;
+
+  const archive = zipSync(zipInput, {level: 6});
+
+  if (archive.byteLength > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+    throw new Error('Selected mods exceed the 25 MB export size limit.');
+  }
+
+  return archive;
+}
+
+/**
+ * Safely inspects a `.werkmod` ZIP archive without writing to disk or executing any mod code.
+ * Enforces zip-bomb limits, path traversal checks, and manifest schema validation.
+ */
+export function readModBundle(
+  bytes: Uint8Array,
+  filename: string,
+): ReadModBundle {
+  if (bytes.byteLength === 0) {
+    throw new Error('This file is empty.');
+  }
+
+  if (bytes.byteLength > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+    throw new Error('This mod file is too large (25 MB maximum).');
+  }
+
+  let unzipped: Record<string, Uint8Array>;
+  let entryCount = 0;
+  let totalUncompressed = 0;
+
+  try {
+    unzipped = unzipSync(bytes, {
+      filter(file) {
+        entryCount++;
+
+        if (entryCount > MAX_TOTAL_ENTRIES) {
+          throw new Error('This mod file contains too many entries.');
         }
-      }
 
-      throw swapErr;
+        if (file.originalSize > MAX_FILE_BYTES) {
+          throw new Error('A file inside this archive exceeds the 5 MB limit.');
+        }
+
+        totalUncompressed += file.originalSize;
+
+        if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+          throw new Error('This mod file unpacks to more than 25 MB.');
+        }
+
+        return true;
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+
+    if (
+      msg.includes('too many entries') ||
+      msg.includes('5 MB limit') ||
+      msg.includes('25 MB')
+    ) {
+      throw err;
     }
 
-    if (existsSync(backupDir)) {
-      try {
-        rmSync(backupDir, {recursive: true, force: true});
-      } catch {
-        // Best-effort cleanup; replacement is already atomically installed.
-      }
+    throw new Error('This file is not a valid .werkmod archive.');
+  }
+
+  // Also verify actual decompressed sizes (defends against spoofed ZIP headers).
+  let actualTotal = 0;
+
+  for (const data of Object.values(unzipped)) {
+    if (data.byteLength > MAX_FILE_BYTES) {
+      throw new Error('A file inside this archive exceeds the 5 MB limit.');
     }
-  } finally {
-    if (existsSync(stagingDir)) {
-      rmSync(stagingDir, {recursive: true, force: true});
+
+    actualTotal += data.byteLength;
+
+    if (actualTotal > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+      throw new Error('This mod file unpacks to more than 25 MB.');
     }
   }
 
-  const textFiles = entries
-    .filter(
-      e =>
-        /.(?:ts|mts|js|mjs|cjs|html|css|json)$/i.test(e.relPath) &&
-        e.bytes.byteLength <= 200_000,
-    )
-    .map(e => ({
-      name: e.relPath,
-      content: Buffer.from(e.bytes).toString('utf8'),
-    }));
+  const rawManifest = unzipped['manifest.json'];
+
+  if (!rawManifest) {
+    throw new Error('This .werkmod file is missing manifest.json.');
+  }
+
+  let parsedManifest: z.infer<typeof BundleManifest>;
+
+  try {
+    const json = JSON.parse(strFromU8(rawManifest));
+    const check = BundleManifest.safeParse(json);
+
+    if (!check.success) {
+      throw new Error('Unsupported or invalid mod bundle manifest.');
+    }
+
+    parsedManifest = check.data;
+  } catch (err) {
+    throw err instanceof Error
+      ? err
+      : new Error('Could not read manifest.json in this .werkmod file.');
+  }
+
+  // Group files by mod ID under mods/<id>/<relPath>
+  const filesByMod = new Map<string, Map<string, Uint8Array>>();
+  const lowerByMod = new Map<string, Set<string>>();
+
+  for (const [entryName, data] of Object.entries(unzipped)) {
+    if (entryName === 'manifest.json' || entryName.endsWith('/')) continue;
+
+    if (entryName.includes('\\') || entryName.includes('\0')) {
+      throw new Error(`Unsafe file path in archive: "${entryName}".`);
+    }
+
+    if (!entryName.startsWith('mods/')) {
+      throw new Error(`Unexpected file in archive: "${entryName}".`);
+    }
+
+    const rest = entryName.slice('mods/'.length);
+    const slashIdx = rest.indexOf('/');
+
+    if (slashIdx <= 0) {
+      throw new Error(`Unexpected file in archive: "${entryName}".`);
+    }
+
+    const modId = rest.slice(0, slashIdx);
+    const relRaw = rest.slice(slashIdx + 1);
+
+    if (!ModId.safeParse(modId).success) {
+      throw new Error(`Invalid mod id in archive: "${modId}".`);
+    }
+
+    const safeRel = validateModRelPath(relRaw);
+
+    if (!safeRel) {
+      throw new Error(`Unsafe file path in archive: "${entryName}".`);
+    }
+
+    let modFiles = filesByMod.get(modId);
+
+    if (!modFiles) {
+      modFiles = new Map();
+      filesByMod.set(modId, modFiles);
+    }
+
+    let seenLower = lowerByMod.get(modId);
+
+    if (!seenLower) {
+      seenLower = new Set();
+      lowerByMod.set(modId, seenLower);
+    }
+
+    const lower = safeRel.toLowerCase();
+
+    if (seenLower.has(lower)) {
+      throw new Error(
+        `Duplicate file path in archive for mod "${modId}": "${safeRel}".`,
+      );
+    }
+
+    seenLower.add(lower);
+
+    if (modFiles.size >= MAX_FILES_PER_MOD) {
+      throw new Error(
+        `Mod "${modId}" has more than ${MAX_FILES_PER_MOD} files.`,
+      );
+    }
+
+    modFiles.set(safeRel, data);
+  }
+
+  const mods: ReadBundleMod[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of parsedManifest.mods) {
+    if (seenIds.has(entry.id)) continue;
+    seenIds.add(entry.id);
+
+    const files = filesByMod.get(entry.id);
+    const modJsonBytes = files?.get('mod.json');
+
+    if (!files || !modJsonBytes) {
+      throw new Error(`Mod "${entry.id}" in archive is missing mod.json.`);
+    }
+
+    let manifest: z.infer<typeof ModManifest>;
+
+    try {
+      const parsed = ModManifest.safeParse(JSON.parse(strFromU8(modJsonBytes)));
+
+      if (!parsed.success) {
+        throw new Error(`Mod "${entry.id}" has an invalid mod.json.`);
+      }
+
+      if (parsed.data.id !== entry.id) {
+        throw new Error(
+          `Mod "${entry.id}" manifest id does not match folder id.`,
+        );
+      }
+
+      manifest = parsed.data;
+    } catch (err) {
+      throw err instanceof Error
+        ? err
+        : new Error(`Could not parse mod.json for "${entry.id}".`);
+    }
+
+    // Filter bundled settings to keys declared in the mod's own settings spec.
+    let validSettings: Record<string, ModSettingValue> | undefined;
+
+    if (entry.settings && manifest.settings?.length) {
+      const specByKey = new Map(manifest.settings.map(s => [s.key, s]));
+      const filtered: Record<string, ModSettingValue> = {};
+
+      for (const [k, v] of Object.entries(entry.settings)) {
+        const spec = specByKey.get(k);
+        if (!spec) continue;
+
+        if (
+          spec.type === 'string' &&
+          typeof v === 'string' &&
+          v.length <= 2000
+        ) {
+          filtered[k] = v;
+        } else if (
+          spec.type === 'number' &&
+          typeof v === 'number' &&
+          Number.isFinite(v) &&
+          (spec.min === undefined || v >= spec.min) &&
+          (spec.max === undefined || v <= spec.max)
+        ) {
+          filtered[k] = v;
+        } else if (spec.type === 'boolean' && typeof v === 'boolean') {
+          filtered[k] = v;
+        } else if (
+          spec.type === 'select' &&
+          typeof v === 'string' &&
+          spec.options.some(o => o.value === v)
+        ) {
+          filtered[k] = v;
+        }
+      }
+
+      if (Object.keys(filtered).length > 0) validSettings = filtered;
+    }
+
+    mods.push({
+      id: entry.id,
+      manifest,
+      groupName: entry.groupName ?? manifest.group ?? 'General',
+      settings: validSettings,
+      files,
+      contentHash: hashModFiles(files),
+      viewableFiles: buildViewableFiles(files),
+    });
+  }
 
   return {
-    id: parsed.data.id,
-    folderPath: targetDir,
-    warnings: lintModPortability(textFiles, parsed.data),
-    replaced: targetExists,
+    filename,
+    exportedAt: parsedManifest.exportedAt,
+    mods,
   };
+}
+
+/** Sanitizes a mod or pack name into a safe cross-OS filename stem. */
+export function sanitizeBundleFilename(name: string): string {
+  const safe = [...name]
+    .map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c) ? '-' : c))
+    .join('');
+
+  return (
+    safe
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase()
+      .slice(0, 64) || 'mods'
+  );
 }

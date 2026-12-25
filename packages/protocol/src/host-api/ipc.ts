@@ -136,14 +136,15 @@ import {
   type ProjectMemoryDiscoveryProgress,
 } from './memory-discovery.ts';
 import {
+  ModApplyImportInput,
+  type ModApplyImportResult,
   ModCreateGroupInput,
+  ModExportInput,
+  type ModExportResult,
+  type ModImportPreview,
+  ModOpenImportInput,
   type ModEventPayload,
   type ModPromptRequest,
-  type ModBundleExportResult,
-  type ModBundleInspectResult,
-  type ModBundleInstallResult,
-  ModInspectBundleInput,
-  ModInstallBundleInput,
   ModPromptResponseInput,
   type ModThreadDraft,
   type ModUiEffect,
@@ -1795,16 +1796,18 @@ export const invokes = {
   modsSetGroupEnabled: returns<ModsView>()(z.tuple([ModSetGroupEnabledInput])),
   /** Opens a mod's folder (or the root user mods folder when omitted) in Finder / Explorer. */
   modsOpenFolder: returns()(z.tuple([ModId.optional()])),
-  /** Exports an installed mod as a portable `.werkmod` zip bundle (with portability warnings). */
-  modsExport: returns<ModBundleExportResult>()(z.tuple([ModId])),
-  /** Inspects a `.werkmod` / `.zip` bundle without writing to disk (manifest, files, warnings). */
-  modsInspectBundle: returns<ModBundleInspectResult>()(
-    z.tuple([ModInspectBundleInput]),
+  /** Packs one or more mods into a .werkmod archive and saves it via the native save dialog. */
+  modsExport: returns<ModExportResult>()(z.tuple([ModExportInput])),
+  /** Inspects a .werkmod archive (from native file picker or dropped bytes) without running any mod code. */
+  modsOpenImport: returns<ModImportPreview | null>()(
+    z.tuple([ModOpenImportInput]),
   ),
-  /** Installs a validated `.werkmod` / `.zip` bundle into the user mods folder. */
-  modsInstallBundle: returns<ModBundleInstallResult>()(
-    z.tuple([ModInstallBundleInput]),
+  /** Installs selected mods from a previously inspected .werkmod archive. */
+  modsApplyImport: returns<ModApplyImportResult>()(
+    z.tuple([ModApplyImportInput]),
   ),
+  /** Discards a held .werkmod import preview when the user cancels. */
+  modsDiscardImport: returns()(z.tuple([z.string().min(1).max(120)])),
   /** Calls a custom RPC method registered by an active host mod. */
   modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
   /** Lists UI contributions registered by active mods (panels, rail pages, commands, badges, menus, pills). */

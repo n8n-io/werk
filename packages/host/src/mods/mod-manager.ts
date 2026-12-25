@@ -8,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -27,8 +28,15 @@ import {
 } from '@n8n-werk/core';
 import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
 import {
+  MOD_BUNDLE_EXTENSION,
+  type ModApplyImportResult,
   type ModArtifactContribution,
   type ModCommandContribution,
+  type ModImportConflict,
+  type ModImportMcpPreflight,
+  type ModImportMcpState,
+  type ModImportPreview,
+  type ModImportPreviewItem,
   type ModComposerBannerContribution,
   type ModEventPayload,
   type ModFile,
@@ -63,9 +71,13 @@ import {
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {
-  exportModBundle,
-  inspectModBundle,
-  installModBundle,
+  collectModFiles,
+  countChangedFiles,
+  hashModFiles,
+  packModBundle,
+  type ReadModBundle,
+  readModBundle,
+  sanitizeBundleFilename,
 } from './mod-bundle';
 import {createModMcpApi, type ModMcpBridge} from './mod-mcp';
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
@@ -1264,71 +1276,6 @@ export class ModManager {
     };
   }
 
-  /** Exports a discovered mod as a portable `.werkmod` zip bundle. */
-  exportBundle(id: string) {
-    const item = this.discovered.get(id);
-    if (!item) throw new Error(`Mod "${id}" was not found.`);
-
-    return exportModBundle(item.folderPath, item.manifest);
-  }
-
-  private existingModLocations() {
-    const map = new Map<
-      string,
-      {scope: 'user' | 'workspace'; folderPath: string}
-    >();
-
-    for (const [id, item] of this.discovered) {
-      map.set(id, {scope: item.scope, folderPath: item.folderPath});
-    }
-
-    return map;
-  }
-
-  /** Inspects a `.werkmod` / `.zip` bundle before installation. */
-  inspectBundle(dataBase64: string) {
-    return inspectModBundle(
-      dataBase64,
-      this.deps.userDir,
-      this.existingModLocations(),
-    );
-  }
-
-  /** Installs a validated `.werkmod` / `.zip` bundle into the user mods folder and reloads it. */
-  async installBundle(input: {
-    dataBase64: string;
-    overwrite?: boolean;
-    enable?: boolean;
-  }) {
-    const installed = installModBundle(input.dataBase64, this.deps.userDir, {
-      overwrite: input.overwrite,
-      existingMods: this.existingModLocations(),
-    });
-
-    // Clear any orphaned secrets/storage whenever there was no existing mod folder on disk,
-    // so an imported mod can never silently inherit secrets from a previously deleted folder.
-    if (!installed.replaced) {
-      this.store.removeMod(installed.id);
-    }
-
-    const shouldEnable = input.enable !== false;
-
-    // Save desired enabled state BEFORE refresh so disabled imports never execute startup code
-    // and enabled imports start cleanly once (only pass forceIds when enabling).
-    this.store.updateRecord(installed.id, {
-      enabled: shouldEnable,
-      approved: true,
-    });
-
-    await this.refresh(shouldEnable ? {forceIds: [installed.id]} : undefined);
-
-    return {
-      id: installed.id,
-      warnings: installed.warnings,
-      view: this.view(),
-    };
-  }
-
   folderPath(modId?: string): string {
     if (!modId) {
       mkdirSync(this.deps.userDir, {recursive: true});
@@ -1773,6 +1720,383 @@ export class ModManager {
     }
 
     return sections;
+  }
+
+  /** Packs the requested discovered mods into a .werkmod archive (never includes secrets or runtime storage). */
+  exportBundle(
+    modIds: readonly string[],
+    includeSettings = false,
+  ): {bytes: Uint8Array; defaultFileName: string; count: number} {
+    const uniqueIds = [...new Set(modIds)];
+    const groupById = new Map(this.store.groups.map(g => [g.id, g.name]));
+    const entries: Array<{
+      id: string;
+      folderPath: string;
+      groupName: string;
+      settings?: Record<string, ModSettingValue>;
+    }> = [];
+
+    for (const id of uniqueIds) {
+      const item = this.discovered.get(id);
+      if (!item) throw new Error(`Mod "${id}" not found.`);
+
+      if (item.parseError) {
+        throw new Error(
+          `Mod "${item.manifest.name}" has an invalid mod.json and cannot be exported.`,
+        );
+      }
+
+      const rec = this.store.record(id);
+      const groupId = rec?.groupId ?? DEFAULT_GROUP_ID;
+      const groupName = groupById.get(groupId) ?? 'General';
+
+      let settings: Record<string, ModSettingValue> | undefined;
+
+      if (includeSettings && item.manifest.settings?.length) {
+        const stored = this.store.allSettings(id);
+        const allowedKeys = new Set(item.manifest.settings.map(s => s.key));
+        const filtered: Record<string, ModSettingValue> = {};
+
+        for (const [k, v] of Object.entries(stored)) {
+          if (allowedKeys.has(k)) filtered[k] = v;
+        }
+
+        if (Object.keys(filtered).length > 0) settings = filtered;
+      }
+
+      entries.push({
+        id: item.manifest.id,
+        folderPath: item.folderPath,
+        groupName,
+        settings,
+      });
+    }
+
+    const bytes = packModBundle(entries);
+    const stem =
+      entries.length === 1
+        ? sanitizeBundleFilename(
+            this.discovered.get(entries[0]!.id)?.manifest.name ??
+              entries[0]!.id,
+          )
+        : `mods-${entries.length}`;
+
+    return {
+      bytes,
+      defaultFileName: `${stem}.${MOD_BUNDLE_EXTENSION}`,
+      count: entries.length,
+    };
+  }
+
+  /** Safely inspects a .werkmod archive against installed mods and MCP connections without executing any mod code. */
+  inspectBundle(
+    bytes: Uint8Array,
+    filename: string,
+  ): {bundle: ReadModBundle; preview: Omit<ModImportPreview, 'token'>} {
+    const bundle = readModBundle(bytes, filename);
+    const mods: ModImportPreviewItem[] = [];
+
+    for (const entry of bundle.mods) {
+      const existing = this.discovered.get(entry.id);
+      let conflict: ModImportConflict | undefined;
+      let newPermissions: ModPermission[] | undefined;
+
+      if (existing) {
+        if (existing.scope === 'workspace') {
+          conflict = {
+            kind: 'workspace-shadow',
+            workspaceName: existing.workspaceName ?? 'this workspace',
+          };
+        } else {
+          let existingFiles = new Map<string, Uint8Array>();
+
+          try {
+            existingFiles = collectModFiles(existing.folderPath);
+          } catch {
+            // Fall back to empty map if existing folder cannot be read.
+          }
+
+          const existingHash = hashModFiles(existingFiles);
+
+          if (existingHash === entry.contentHash) {
+            conflict = {kind: 'identical'};
+          } else {
+            conflict = {
+              kind: 'replace',
+              changedFilesCount: countChangedFiles(entry.files, existingFiles),
+              totalFilesCount: entry.files.size,
+            };
+          }
+        }
+
+        const existingPerms = new Set(existing.manifest.permissions ?? []);
+        const added = (entry.manifest.permissions ?? []).filter(
+          p => !existingPerms.has(p),
+        );
+
+        if (added.length > 0) newPermissions = added;
+      }
+
+      let mcp: ModImportMcpPreflight[] | undefined;
+
+      if (entry.manifest.mcp && Object.keys(entry.manifest.mcp).length > 0) {
+        mcp = Object.entries(entry.manifest.mcp).map(([server, tools]) => {
+          const info = this.deps.mcp?.server(server);
+          let state: ModImportMcpState = 'not-configured';
+
+          if (info) {
+            if (
+              info.state === 'connected' ||
+              info.state === 'idle' ||
+              info.state === 'needs-auth' ||
+              info.state === 'not-configured' ||
+              info.state === 'disabled' ||
+              info.state === 'error'
+            ) {
+              state = info.state;
+            } else {
+              state = 'idle';
+            }
+          }
+
+          const label =
+            server.charAt(0).toUpperCase() + server.slice(1).replace(/-/g, ' ');
+
+          return {server, label, tools, state};
+        });
+      }
+
+      mods.push({
+        id: entry.id,
+        name: entry.manifest.name,
+        description: entry.manifest.description,
+        icon: entry.manifest.icon,
+        groupName: entry.groupName,
+        permissions: entry.manifest.permissions ?? [],
+        ...(newPermissions ? {newPermissions} : {}),
+        ...(mcp ? {mcp} : {}),
+        ...(entry.manifest.secrets?.length
+          ? {secrets: entry.manifest.secrets}
+          : {}),
+        ...(entry.settings ? {settings: entry.settings} : {}),
+        ...(conflict ? {conflict} : {}),
+        files: entry.viewableFiles,
+      });
+    }
+
+    return {
+      bundle,
+      preview: {
+        filename: bundle.filename,
+        exportedAt: bundle.exportedAt,
+        mods,
+      },
+    };
+  }
+
+  /** Atomically installs selected mods from a previously inspected .werkmod bundle and refreshes the runtime. */
+  async applyBundle(
+    bundle: ReadModBundle,
+    items: readonly {id: string; enable: boolean}[],
+  ): Promise<ModApplyImportResult> {
+    const byId = new Map(bundle.mods.map(m => [m.id, m]));
+    mkdirSync(this.deps.userDir, {recursive: true});
+
+    interface PlannedInstall {
+      pick: {id: string; enable: boolean};
+      entry: ReadModBundle['mods'][number];
+      isReplace: boolean;
+      targetDir: string;
+      stagingDir: string;
+      backupDir: string;
+      movedOld: boolean;
+      swapped: boolean;
+    }
+
+    const plan: PlannedInstall[] = [];
+    const seenIds = new Set<string>();
+
+    // Phase 1: Validate destinations and stage all selected mods before stopping or replacing anything.
+    try {
+      for (const pick of items) {
+        if (seenIds.has(pick.id)) continue;
+        seenIds.add(pick.id);
+
+        const entry = byId.get(pick.id);
+
+        if (!entry) {
+          throw new Error(`Mod "${pick.id}" is not in this archive.`);
+        }
+
+        const existing = this.discovered.get(entry.id);
+        const isReplace = Boolean(existing && existing.scope === 'user');
+        const targetDir = isReplace
+          ? existing!.folderPath
+          : join(this.deps.userDir, entry.id);
+
+        if (!isReplace && existsSync(targetDir)) {
+          throw new Error(
+            `Cannot install "${entry.id}" because folder "${entry.id}" already exists and belongs to another mod.`,
+          );
+        }
+
+        const stagingDir = join(
+          this.deps.userDir,
+          `.import-${entry.id}-${randomUUID().slice(0, 8)}`,
+        );
+
+        const backupDir = join(
+          this.deps.userDir,
+          `.backup-${entry.id}-${randomUUID().slice(0, 8)}`,
+        );
+
+        mkdirSync(stagingDir, {recursive: true});
+
+        for (const [relPath, fileBytes] of entry.files) {
+          const dest = join(stagingDir, ...relPath.split('/'));
+          mkdirSync(dirname(dest), {recursive: true});
+          writeFileSync(dest, fileBytes, {flag: 'wx'});
+        }
+
+        plan.push({
+          pick,
+          entry,
+          isReplace,
+          targetDir,
+          stagingDir,
+          backupDir,
+          movedOld: false,
+          swapped: false,
+        });
+      }
+
+      // Phase 2: Stop replaced/shadowed mods and swap all directories, keeping backups until all succeed.
+      for (const step of plan) {
+        if (this.discovered.has(step.entry.id)) {
+          await this.stopMod(step.entry.id);
+          this.pruneCacheForMod(step.entry.id);
+        }
+      }
+
+      for (const step of plan) {
+        if (existsSync(step.targetDir)) {
+          renameSync(step.targetDir, step.backupDir);
+          step.movedOld = true;
+        }
+
+        renameSync(step.stagingDir, step.targetDir);
+        step.swapped = true;
+      }
+    } catch (err) {
+      // Roll back every swapped directory and restore runtime state.
+      for (const step of [...plan].reverse()) {
+        if (step.swapped && existsSync(step.targetDir)) {
+          try {
+            rmSync(step.targetDir, {recursive: true, force: true});
+          } catch {
+            // Best-effort rollback.
+          }
+        }
+
+        if (
+          step.movedOld &&
+          existsSync(step.backupDir) &&
+          !existsSync(step.targetDir)
+        ) {
+          try {
+            renameSync(step.backupDir, step.targetDir);
+          } catch {
+            // Best-effort rollback.
+          }
+        }
+
+        if (existsSync(step.stagingDir)) {
+          try {
+            rmSync(step.stagingDir, {recursive: true, force: true});
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
+      }
+
+      await this.refresh().catch(() => {});
+      throw err;
+    }
+
+    // Phase 3: Save activation & settings records for all selected mods first, then best-effort clean up backups.
+    const forceIds: string[] = [];
+    let importedCount = 0;
+    let enabledCount = 0;
+    let needsSetupCount = 0;
+
+    for (const step of plan) {
+      const {entry, pick, isReplace} = step;
+      const existingRec = this.store.record(entry.id);
+      const groupId =
+        isReplace && existingRec?.groupId
+          ? existingRec.groupId
+          : this.store.ensureGroup(entry.groupName);
+
+      // Keep the mod off if a required secret is missing OR a declared MCP server is not ready/connected.
+      const missingRequiredSecret = (entry.manifest.secrets ?? []).some(
+        s => s.required && !this.store.hasSecret(entry.id, s.key),
+      );
+
+      const mcpNeedsSetup = Object.keys(entry.manifest.mcp ?? {}).some(
+        server => {
+          const info = this.deps.mcp?.server(server);
+
+          return !info || (info.state !== 'connected' && info.state !== 'idle');
+        },
+      );
+
+      const needsSetup = missingRequiredSecret || mcpNeedsSetup;
+      const shouldEnable = pick.enable && !needsSetup;
+
+      if (pick.enable && needsSetup) {
+        needsSetupCount++;
+      }
+
+      this.runtimeErrors.delete(entry.id);
+      this.store.updateRecord(entry.id, {
+        approved: true,
+        enabled: shouldEnable,
+        groupId,
+      });
+
+      // Apply bundled non-secret settings without overwriting settings the user already saved.
+      if (entry.settings && Object.keys(entry.settings).length > 0) {
+        const toApply: Record<string, ModSettingValue> = {};
+
+        for (const [k, v] of Object.entries(entry.settings)) {
+          if (!isReplace || !this.store.hasSetting(entry.id, k)) {
+            toApply[k] = v;
+          }
+        }
+
+        if (Object.keys(toApply).length > 0) {
+          this.store.setSettings(entry.id, toApply);
+        }
+      }
+
+      forceIds.push(entry.id);
+      importedCount++;
+      if (shouldEnable) enabledCount++;
+    }
+
+    for (const step of plan) {
+      if (step.movedOld && existsSync(step.backupDir)) {
+        try {
+          rmSync(step.backupDir, {recursive: true, force: true});
+        } catch {
+          // Best-effort cleanup: never interrupt import or skip runtime refresh if a backup file is locked.
+        }
+      }
+    }
+
+    const view = await this.refresh({forceIds});
+
+    return {view, importedCount, enabledCount, needsSetupCount};
   }
 
   async remove(modId: string): Promise<ModsView> {

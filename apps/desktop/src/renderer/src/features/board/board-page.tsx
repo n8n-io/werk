@@ -520,7 +520,7 @@ export function BoardPage({
                     )}
                     <SlidersHorizontalIcon
                       size={12}
-                      className="ml-auto shrink-0 text-muted-soft opacity-0 transition-opacity group-hover:opacity-100"
+                      className="ml-auto shrink-0 text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                     />
                   </button>
 
@@ -603,7 +603,7 @@ export function BoardPage({
                               onClick={() => void handleRemove(card.id)}
                               disabled={isBusy}
                               title="Remove from board"
-                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink group-hover:opacity-100"
+                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                             >
                               <XIcon size={12} />
                             </button>

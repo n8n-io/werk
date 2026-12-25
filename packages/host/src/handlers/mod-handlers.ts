@@ -1,5 +1,16 @@
+import {randomUUID} from 'node:crypto';
+import {open, writeFile} from 'node:fs/promises';
+import {basename, join} from 'node:path';
+
+import {
+  MOD_BUNDLE_EXTENSION,
+  MOD_BUNDLE_MAX_BYTES,
+} from '@n8n-werk/protocol/host-api/mods';
+
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {requireDesktop} from '../env';
+import type {ReadModBundle} from '../mods/mod-bundle';
 
 type ModHandlers = Pick<
   Handlers,
@@ -19,15 +30,23 @@ type ModHandlers = Pick<
   | 'modsDeleteGroup'
   | 'modsSetGroupEnabled'
   | 'modsOpenFolder'
+  | 'modsExport'
+  | 'modsOpenImport'
+  | 'modsApplyImport'
+  | 'modsDiscardImport'
   | 'modsRpc'
   | 'modsUiList'
   | 'modsUiRender'
   | 'modsUiAction'
   | 'modsReportUiError'
-  | 'modsExport'
-  | 'modsInspectBundle'
-  | 'modsInstallBundle'
 >;
+
+const MOD_BUNDLE_FILTER = {
+  name: 'n8n Werk mods',
+  extensions: [MOD_BUNDLE_EXTENSION],
+};
+
+const MAX_HELD_IMPORTS = 4;
 
 function requireMods(ctx: Pick<AppContext, 'settings'>): void {
   if (!ctx.settings.featureFlag('mods')) {
@@ -42,6 +61,20 @@ export function modHandlers(
     telemetry?: AppContext['telemetry'];
   },
 ): ModHandlers {
+  const heldImports = new Map<string, ReadModBundle>();
+
+  const holdImport = (bundle: ReadModBundle): string => {
+    const token = randomUUID();
+    heldImports.set(token, bundle);
+
+    for (const old of heldImports.keys()) {
+      if (heldImports.size <= MAX_HELD_IMPORTS) break;
+      heldImports.delete(old);
+    }
+
+    return token;
+  };
+
   return {
     modsList: () => {
       requireMods(ctx);
@@ -156,6 +189,115 @@ export function modHandlers(
       const target = ctx.mods.folderPath(id);
       await ctx.env.desktop?.openPath(target);
     },
+    modsExport: async ({modIds, includeSettings}) => {
+      requireMods(ctx);
+      const desktop = requireDesktop(ctx.env);
+
+      if (!desktop.pickSaveFile) {
+        throw new Error('Saving files needs the desktop app.');
+      }
+
+      const {bytes, defaultFileName, count} = ctx.mods.exportBundle(
+        modIds,
+        Boolean(includeSettings),
+      );
+
+      const path = await desktop.pickSaveFile(
+        join(ctx.env.homeDir, 'Desktop', defaultFileName),
+        MOD_BUNDLE_FILTER,
+        count === 1 ? 'Export mod' : 'Export mods',
+      );
+
+      if (!path) return {path: null, count: 0};
+      await writeFile(path, bytes);
+      ctx.telemetry?.track('mod_action', {action: 'exported'});
+      desktop.showItemInFolder(path);
+
+      return {path, count};
+    },
+    modsOpenImport: async input => {
+      requireMods(ctx);
+      let bytes: Uint8Array;
+      let filename: string;
+
+      if (input?.base64) {
+        bytes = new Uint8Array(Buffer.from(input.base64, 'base64'));
+        filename = input.filename ?? `mods.${MOD_BUNDLE_EXTENSION}`;
+      } else {
+        const desktop = requireDesktop(ctx.env);
+
+        if (!desktop.pickOpenFile) {
+          throw new Error('Opening files needs the desktop app.');
+        }
+
+        const picked = await desktop.pickOpenFile(
+          MOD_BUNDLE_FILTER,
+          'Import mods',
+        );
+
+        if (!picked) return null;
+        const fh = await open(picked, 'r');
+
+        try {
+          const st = await fh.stat();
+
+          if (st.size > MOD_BUNDLE_MAX_BYTES) {
+            throw new Error('This mod file is too large (25 MB maximum).');
+          }
+
+          const limit = MOD_BUNDLE_MAX_BYTES + 1;
+          const buf = Buffer.allocUnsafe(Math.min(st.size + 1, limit));
+          let offset = 0;
+
+          while (offset < buf.byteLength) {
+            const {bytesRead} = await fh.read(
+              buf,
+              offset,
+              buf.byteLength - offset,
+              offset,
+            );
+
+            if (bytesRead === 0) break;
+            offset += bytesRead;
+          }
+
+          if (offset > MOD_BUNDLE_MAX_BYTES) {
+            throw new Error('This mod file is too large (25 MB maximum).');
+          }
+
+          bytes = new Uint8Array(buf.buffer, buf.byteOffset, offset);
+        } finally {
+          await fh.close();
+        }
+
+        filename = basename(picked);
+      }
+
+      const {bundle, preview} = ctx.mods.inspectBundle(bytes, filename);
+      const token = holdImport(bundle);
+
+      return {token, ...preview};
+    },
+    modsApplyImport: async ({token, items}) => {
+      requireMods(ctx);
+      const bundle = heldImports.get(token);
+
+      if (!bundle) {
+        throw new Error(
+          'This import session has expired. Open the file again.',
+        );
+      }
+
+      const result = await ctx.mods.applyBundle(bundle, items);
+      heldImports.delete(token);
+      ctx.telemetry?.track('mod_action', {action: 'imported'});
+
+      return result;
+    },
+    modsDiscardImport: token => {
+      requireMods(ctx);
+      heldImports.delete(token);
+    },
     modsRpc: ({id, method, payload}) => {
       requireMods(ctx);
 
@@ -189,26 +331,6 @@ export function modHandlers(
     modsReportUiError: ({id, message}) => {
       requireMods(ctx);
       ctx.mods.recordUiError(id, message);
-    },
-    modsExport: id => {
-      requireMods(ctx);
-      ctx.telemetry?.track('mod_action', {action: 'exported'});
-
-      return ctx.mods.exportBundle(id);
-    },
-    modsInspectBundle: ({dataBase64}) => {
-      requireMods(ctx);
-
-      return ctx.mods.inspectBundle(dataBase64);
-    },
-    modsInstallBundle: input => {
-      requireMods(ctx);
-
-      return ctx.mods.installBundle(input).then(result => {
-        ctx.telemetry?.track('mod_action', {action: 'installed'});
-
-        return result;
-      });
     },
   };
 }

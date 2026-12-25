@@ -8,11 +8,11 @@ import type {
 import {
   CheckIcon,
   ChevronRightIcon,
-  DownloadIcon,
   FolderOpenIcon,
   MoreHorizontalIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
 
@@ -34,9 +34,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {host} from '@/lib/host';
-import {ipcErrorMessage} from '@/lib/ipc-error';
-import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
@@ -73,6 +70,7 @@ export function ModRightSidebar({
   onSaveSecrets,
   onSaveSettings,
   onOpenFolder,
+  onExport,
   onRemove,
   onAskLoop,
 }: {
@@ -89,6 +87,7 @@ export function ModRightSidebar({
     settings: Record<string, ModSettingValue | null>,
   ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
+  onExport?: () => Promise<{ok: true} | {ok: false; error: string}>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
 }) {
@@ -108,6 +107,11 @@ export function ModRightSidebar({
 
   const retry = retryState?.modId === mod.id ? retryState.state : null;
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [exportError, setExportError] = useState<{
+    modId: string;
+    message: string;
+  } | null>(null);
+
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
     modId: string;
@@ -322,48 +326,21 @@ export function ModRightSidebar({
                 <SparklesIcon className="size-3.5" />
                 Customize with Werk
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  void host
-                    .modsExport(mod.id)
-                    .then(bundle => {
-                      const raw = atob(bundle.dataBase64);
-                      const bytes = new Uint8Array(raw.length);
+              {onExport && mod.status !== 'error' && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    setExportError(null);
+                    const res = await onExport();
 
-                      for (let i = 0; i < raw.length; i++) {
-                        bytes[i] = raw.charCodeAt(i);
-                      }
-
-                      const blob = new Blob([bytes], {
-                        type: 'application/zip',
-                      });
-
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = bundle.filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      showNotice({
-                        tone: bundle.warnings.length ? 'warning' : 'done',
-                        title: `Exported ${bundle.filename}`,
-                        ...(bundle.warnings.length
-                          ? {lines: bundle.warnings.slice(0, 3)}
-                          : {}),
-                      });
-                    })
-                    .catch(err => {
-                      showNotice({
-                        tone: 'error',
-                        title: 'Could not export mod',
-                        lines: [ipcErrorMessage(err)],
-                      });
-                    });
-                }}
-              >
-                <DownloadIcon className="size-3.5" />
-                Export .werkmod
-              </DropdownMenuItem>
+                    if (!res.ok) {
+                      setExportError({modId: mod.id, message: res.error});
+                    }
+                  }}
+                >
+                  <UploadIcon className="size-3.5" />
+                  Export…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => void onOpenFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open folder
@@ -385,6 +362,12 @@ export function ModRightSidebar({
         <p className="px-4 pt-0.5 pb-2.5 type-caption text-pretty break-words text-muted-ink">
           {mod.description}
         </p>
+
+        {exportError?.modId === mod.id && (
+          <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-caption text-error-ink">
+            {exportError.message}
+          </div>
+        )}
 
         {/* What needs the user: said once, above every tab. */}
         {(broken || needsReview) && (
@@ -417,7 +400,7 @@ export function ModRightSidebar({
                 </p>
               </details>
             )}
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               {broken ? (
                 <>
                   <Button

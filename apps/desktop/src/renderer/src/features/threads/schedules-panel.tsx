@@ -339,7 +339,7 @@ function PanelRow({
         </div>
         <div className="truncate text-[11px] text-muted-soft">{subtitle}</div>
       </div>
-      <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
+      <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex [@media(hover:none)]:flex">
         {!paused && (
           <RowButton
             label={busy ?? 'Run now'}
