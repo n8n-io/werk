@@ -854,4 +854,46 @@ test('matchImportProjects handles legacy bundles without remote, unmatched repos
     ),
     ['internal'],
   );
+
+  // Worktree export records both the worktree ($project) and its source checkout ($project2) with the same remote;
+  // restorePaths maps extra slots back to folder 0, so a single-folder checkout of that repo still matches.
+  assert.deepEqual(
+    matchImportProjects(
+      [project('n8n', ['github.com/n8n-io/n8n'])],
+      [
+        {
+          folder: '$project',
+          branch: 'fix/wt',
+          commit: 'abc1234',
+          remote: 'github.com/n8n-io/n8n',
+        },
+        {
+          folder: '$project2',
+          branch: 'main',
+          commit: 'def5678',
+          remote: 'github.com/n8n-io/n8n',
+        },
+      ],
+    ),
+    ['n8n'],
+  );
+
+  // Multi-digit placeholders such as $project10 are accepted.
+  const tenRemotes = Array.from(
+    {length: 10},
+    (_, i) => `github.com/n8n-io/repo-${i + 1}`,
+  );
+
+  assert.deepEqual(
+    matchImportProjects(
+      [project('ten', tenRemotes)],
+      tenRemotes.map((remote, i) => ({
+        folder: i === 0 ? '$project' : `$project${i + 1}`,
+        branch: 'main',
+        commit: 'abc1234',
+        remote,
+      })),
+    ),
+    ['ten'],
+  );
 });

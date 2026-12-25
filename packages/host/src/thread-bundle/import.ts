@@ -107,7 +107,7 @@ export interface MatchableProject {
 /** Folder slot a bundle placeholder restores to: `$project` -> 0, `$project2` -> 1, etc. */
 function placeholderIndex(folder: string): number | null {
   if (folder === '$project') return 0;
-  const match = /^\$project([2-9]\d*)$/.exec(folder);
+  const match = /^\$project([2-9]|[1-9]\d+)$/.exec(folder);
 
   return match ? Number(match[1]) - 1 : null;
 }
@@ -150,7 +150,8 @@ export function matchImportProjects(
       if (localFolders.length === 0) return false;
 
       return slots.every(({index, remote}) => {
-        const folder = localFolders[index];
+        // Matches `restorePaths`, which falls back to the first folder when a worktree export has extra placeholders.
+        const folder = localFolders[index] ?? localFolders[0];
         if (!folder || folder.problem) return false;
         const candidate = folder.repo?.remote
           ? normalizeRepoIdentity(folder.repo.remote)?.toLowerCase()
