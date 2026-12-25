@@ -69,7 +69,12 @@ export interface FlowAttempt {
   endedAt?: number;
   review?: FlowReview;
   /** Reviews of this attempt that arrived once it was over: kept, never acted on. */
-  lateReviews?: {botId: string; name: string; at: number}[];
+  lateReviews?: {
+    botId: string;
+    name: string;
+    at: number;
+    feedback?: string;
+  }[];
 }
 
 export interface FlowChoice {
@@ -105,6 +110,8 @@ export interface FlowDecision {
   outcome: FlowOutcome;
   from: string;
   to: string | null;
+  /** Where it left the item. */
+  status: FlowItemStatus;
   actor: FlowActor;
   /** A person moved the card outside what the flow asked. */
   override?: true;

@@ -261,6 +261,12 @@ export class Rig {
     this.history.set(threadId, list);
   }
 
+  /** A turn ends and is saved, and the app is gone before anything else happens. */
+  finishAndDie(threadId: string): void {
+    this.log(threadId, {type: 'turn.finished', status: 'completed', usage: {}});
+    this.dead = true;
+  }
+
   /** Ends the turn running in a thread, in the order the app does it. */
   async finish(threadId: string, status: TurnStatus = 'completed') {
     assert.ok(this.running.has(threadId), `${threadId} isn't running`);
@@ -329,14 +335,19 @@ export class Rig {
 
   /** A bot messages the card, as werk_threads does for bots. */
   feedback(
-    bot: {id: string; name: string},
+    bot: {id: string; name: string; threadId: string},
     threadId: string,
     text: string,
   ): void {
     this.ctx.queue.addBotMessage(threadId, {
       text,
       attachments: [],
-      intent: {kind: 'task', fromId: bot.id, fromName: bot.name},
+      intent: {
+        kind: 'task',
+        fromId: bot.id,
+        fromName: bot.name,
+        ...this.ctx.flows.reviewing(bot.threadId, threadId),
+      },
     });
   }
 

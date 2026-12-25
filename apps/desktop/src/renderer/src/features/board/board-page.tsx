@@ -3,7 +3,10 @@ import {
   projectBoardStages,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
-import type {ConfigureFlowInput} from '@n8n-werk/protocol/host-api/flows';
+import type {
+  ConfigureFlowInput,
+  FlowCardState,
+} from '@n8n-werk/protocol/host-api/flows';
 import type {
   Project,
   ThreadSummary,
@@ -54,7 +57,7 @@ import {cn} from '@/lib/utils';
 import {BoardOnboarding} from './board-onboarding';
 import {ExistingThreadPicker} from './existing-thread-picker';
 import {FlowCardNotes} from './flow-card';
-import {moveTracked} from './move-tracked';
+import {approveTracked, moveTracked} from './move-tracked';
 import {NewTaskPopover} from './new-task-popover';
 
 const BOARD_EVENTS = new Set([
@@ -147,6 +150,8 @@ export function BoardPage({
   const [sendBackCard, setSendBackCard] = useState<{
     threadId: string;
     toStageId: string;
+    /** The card as it was when the form opened: it may move while the user writes. */
+    flow?: FlowCardState;
   } | null>(null);
 
   const [sendBackReason, setSendBackReason] = useState('');
@@ -269,11 +274,7 @@ export function BoardPage({
     const board = threads.find(t => t.id === threadId)?.board;
 
     try {
-      if (board?.flow && board.pendingStageId)
-        await moveTracked(board.flow, {
-          toStageId: board.pendingStageId,
-          back: false,
-        });
+      if (board?.flow) await approveTracked(board.flow);
       else await host.approveBoardCard({threadId});
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -311,20 +312,17 @@ export function BoardPage({
   async function handleMove(
     threadId: string,
     toStageId: string,
-    opts?: {reason?: string; force?: boolean},
+    opts?: {reason?: string; force?: boolean; flow?: FlowCardState},
   ) {
     if (busyIds.has(threadId)) return;
     markBusy(threadId, true);
     setError(null);
-    const board = threads.find(t => t.id === threadId)?.board;
 
     try {
-      if (board?.flow) {
-        const order = stages.map(s => s.id);
-        await moveTracked(board.flow, {
+      if (opts?.flow) {
+        await moveTracked(opts.flow, {
           toStageId,
-          back: order.indexOf(toStageId) < order.indexOf(board.stageId),
-          ...(opts?.reason && {reason: opts.reason}),
+          ...(opts.reason && {reason: opts.reason}),
         });
       } else {
         await host.moveBoardCard({
@@ -792,6 +790,7 @@ export function BoardPage({
                                         reason:
                                           sendBackReason.trim() || undefined,
                                         force: true,
+                                        flow: sendBackCard.flow,
                                       },
                                     );
                                   } else if (e.key === 'Escape') {
@@ -825,6 +824,7 @@ export function BoardPage({
                                         reason:
                                           sendBackReason.trim() || undefined,
                                         force: true,
+                                        flow: sendBackCard.flow,
                                       },
                                     )
                                   }
@@ -857,6 +857,7 @@ export function BoardPage({
                                     onClick={() =>
                                       void handleMove(card.id, nextStage.id, {
                                         force: true,
+                                        flow: b.flow,
                                       })
                                     }
                                   >
@@ -877,6 +878,7 @@ export function BoardPage({
                                     setSendBackCard({
                                       threadId: card.id,
                                       toStageId: prevStage.id,
+                                      flow: b.flow,
                                     });
 
                                     setSendBackReason('');

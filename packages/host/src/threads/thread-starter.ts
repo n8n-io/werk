@@ -728,7 +728,12 @@ export function threadStarterHost(
         text: bot ? text : threadMessageText(from, parentId, text),
         attachments: [],
         intent: bot
-          ? {kind: 'task' as const, fromId: bot.id, fromName: bot.name}
+          ? {
+              kind: 'task' as const,
+              fromId: bot.id,
+              fromName: bot.name,
+              ...ctx.flows?.reviewing(parentId, threadId),
+            }
           : {
               kind: 'thread' as const,
               threadId: parentId,

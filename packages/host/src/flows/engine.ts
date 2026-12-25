@@ -213,6 +213,13 @@ function leave(
 ): FlowChange {
   const now = clock.now();
   const {to, outcome} = transition;
+  const target = to === null ? undefined : flowStage(item, to);
+  // A last stage with nothing to do is only a place to end up in.
+  const over =
+    !target ||
+    (!target.prompt.trim() &&
+      target.transitions.some(t => t.outcome === 'continue' && t.to === null));
+
   const decision: FlowDecision = {
     id: clock.id(),
     ...(commandId && {commandId}),
@@ -223,6 +230,7 @@ function leave(
     outcome,
     from: item.stageId,
     to,
+    status: over ? 'done' : 'working',
     actor,
     ...(override && {override}),
     ...(reason && {reason}),
@@ -262,12 +270,7 @@ function leave(
     startedAt: now,
   };
 
-  // A last stage with nothing to do is only a place to end up in.
-  const target = flowStage(item, to);
-  if (
-    !target.prompt.trim() &&
-    target.transitions.some(t => t.outcome === 'continue' && t.to === null)
-  )
+  if (over)
     return {
       item: {...next, stageId: to, status: 'done', attempt, actions: []},
       ended,

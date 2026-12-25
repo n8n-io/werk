@@ -340,6 +340,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     kind: z.literal('task'),
     fromId: z.string().max(200),
     fromName: z.string().max(200),
+    /** The attempt at a board stage it's a review of, for a card a flow tracks. */
+    attemptId: z.string().max(100).optional(),
   }),
   /**
    * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. The text

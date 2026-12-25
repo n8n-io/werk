@@ -703,3 +703,203 @@ test('a log cut short by a crash loses only the cut line, and what is saved next
   await last.open();
   assert.equal(last.get(change.item.id)!.item.revision, 3);
 });
+
+test('the app stops after the agent finished and before the review was asked for: it is asked on the next start', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  rig.finishAndDie(id);
+  await rig.restart();
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  assert.equal(rig.turnsOf(bot.threadId).length, 1);
+  await rig.restart();
+  assert.equal(rig.turnsOf(bot.threadId).length, 1);
+});
+
+test("retrying another computer's card changes nothing", async t => {
+  const rig = await open(t);
+  rig.dead = true;
+  const id = await rig.card();
+  const stream = `flows/${rig.item(id).id}.jsonl`;
+  const entries = await rig.storage.logs.read<any>(stream);
+  await rig.storage.logs.replace(
+    stream,
+    entries.map(e => ({...e, item: {...e.item, hostId: 'elsewhere'}})),
+  );
+
+  await rig.restart();
+  const before = await rig.storage.logs.read(stream);
+  await assert.rejects(
+    rig.ctx.flows.retry({itemId: rig.item(id).id}),
+    /runs on another computer/,
+  );
+
+  assert.deepEqual(await rig.storage.logs.read(stream), before);
+});
+
+test('a card that closed just before the app stopped is put right on the next start', async t => {
+  const rig = await open(t);
+  const [done, gone] = [await rig.card('Done'), await rig.card('Gone')];
+  await rig.toGate(done);
+  await rig.decide(done, 'continue:prepare-pr');
+  const stale = [done, gone].map(id => structuredClone(rig.board(id)));
+  await rig.tool(done, {action: 'move'});
+  await rig.ctx.flows.cancel(rig.item(gone).id);
+  // As the board was before the last save, which never happened.
+  rig.threads.get(done).board = stale[0];
+  rig.threads.get(gone).board = stale[1];
+  await rig.restart();
+  assert.equal(rig.board(done).status, 'done');
+  assert.equal(rig.board(gone), undefined);
+});
+
+test('a start that changes nothing leaves threads as they were', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  const {board} = rig.threads.get(id);
+  await rig.restart();
+  assert.equal(rig.threads.get(id).board, board);
+});
+
+test('a reviewer asked twice before a restart is asked once after it', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.finish(bot.threadId, 'failed');
+  rig.dead = true;
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  assert.equal(rig.turnsOf(bot.threadId).length, 1);
+  await rig.restart();
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  await rig.finish(bot.threadId);
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  assert.equal(rig.board(id).botReview.phase, 'checked');
+});
+
+for (const scope of ['item', 'project'] as const)
+  test(`pausing the ${scope} also holds back what was already waiting in the thread`, async t => {
+    const rig = await open(t);
+    const id = await rig.card();
+    const pause = (paused: boolean) =>
+      scope === 'item'
+        ? rig.ctx.flows.pause({itemId: rig.item(id).id, paused})
+        : rig.ctx.flows.configure({projectId: 'p1', paused});
+
+    await rig.tool(id, {action: 'move'});
+    rig.say(id, 'And a question of mine.');
+    await pause(true);
+    await rig.finish(id);
+    // The user's own message still goes out; the card's doesn't.
+    assert.equal(rig.turnsOf(id).at(-1)!.text, 'And a question of mine.');
+    await rig.finish(id);
+    assert.equal(rig.turnsOf(id).length, 2);
+    await pause(false);
+    await settle();
+    assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
+    assert.equal(rig.turnsOf(id).length, 3);
+  });
+
+test("feedback on an attempt that's over never reaches the next one", async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Build Reviewer', 'build');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.finish(id);
+  const first = rig.item(id).attempt.id;
+  rig.feedback(bot, id, 'About the first build.');
+  await rig.move(id, 'prepare', 'Wrong cause.');
+  await rig.finish(id);
+  await rig.move(id, 'build');
+  await rig.finish(id);
+  // The bot is still on the first build when the second one asks for its review.
+  await rig.finish(bot.threadId);
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  rig.feedback(bot, id, 'About the second build.');
+  await rig.finish(bot.threadId);
+  const {review} = rig.item(id).attempt;
+  assert.equal(review!.reviewers[0]!.feedback, 'About the second build.');
+  assert.doesNotMatch(
+    rig
+      .turnsOf(id)
+      .map(turn => turn.text)
+      .join(),
+    /About the first build/,
+  );
+
+  assert.equal(
+    rig.record(id).attempts.find(a => a.id === first)!.lateReviews![0]!
+      .feedback,
+    'About the first build.',
+  );
+});
+
+test('a command for a card that was taken off cannot bring it back or replace its successor', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  await rig.decide(id, 'continue:prepare-pr');
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  const old = rig.item(id);
+  const svc = boardService(rig.ctx);
+  const move = (commandId: string) =>
+    rig.ctx.flows.move({
+      itemId: old.id,
+      expectedRevision: old.revision,
+      toStageId: 'build',
+      commandId,
+    });
+
+  await svc.removeFromBoard({threadId: id});
+  await assert.rejects(move('late-one'), /isn't on the board anymore/);
+  assert.equal(rig.board(id), undefined);
+  await svc.sendToBoard({threadId: id});
+  await settle();
+  const next = rig.item(id).id;
+  assert.notEqual(next, old.id);
+  await assert.rejects(move('late-two'), /isn't on the board anymore/);
+  assert.equal(rig.item(id).id, next);
+});
+
+test('sending a thread to the board twice at once starts one item', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await boardService(rig.ctx).removeFromBoard({threadId: id});
+  await rig.finish(id);
+  const turns = rig.turnsOf(id).length;
+  const sends = await Promise.allSettled(
+    [1, 2].map(() => boardService(rig.ctx).sendToBoard({threadId: id})),
+  );
+
+  await settle();
+  assert.deepEqual(
+    sends.map(s => s.status),
+    ['fulfilled', 'rejected'],
+  );
+
+  assert.equal(rig.turnsOf(id).length, turns + 1);
+});
+
+test('a move that finishes the work says so, the first time and on a retry', async t => {
+  const stages = [
+    ...DEFAULT_BOARD_STAGES.slice(0, 1),
+    {id: 'end', name: 'End', prompt: '', gate: 'auto' as const},
+  ];
+
+  const rig = await open(t, {board: {stages}});
+  const id = await rig.card();
+  const {id: itemId, revision} = rig.item(id);
+  const input = {
+    itemId,
+    expectedRevision: revision,
+    toStageId: 'end',
+    commandId: 'finish-it',
+  };
+
+  const first = await rig.ctx.flows.move(input);
+  assert.equal(first.status, 'done');
+  assert.equal(rig.board(id).status, 'done');
+  assert.deepEqual(await rig.ctx.flows.move(input), first);
+});

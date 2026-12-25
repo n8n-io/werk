@@ -46,6 +46,8 @@ import {
 } from './engine';
 import {type FlowRecord, FlowStore} from './store';
 
+const GONE = "That card isn't on the board anymore.";
+
 const clock: EngineClock = {id: randomUUID, now: () => Date.now()};
 
 const boardFlow = (intent: MessageIntent | undefined) =>
@@ -135,7 +137,7 @@ const resultOf = (itemId: string, d: FlowDecision): FlowDecisionResult => ({
   itemId,
   revision: d.revision + 1,
   stageId: d.to ?? d.from,
-  status: d.to === null ? 'done' : 'working',
+  status: d.status,
 });
 
 /**
@@ -180,7 +182,21 @@ export class Flows {
     /** The user's task, for a card made on the board. */
     objective?: string;
   }): Promise<FlowItem> {
-    const {thread, project, stageId, objective} = input;
+    // One at a time per thread: two sends at once would both find it off the board.
+    return this.store.exclusive(`thread:${input.thread.id}`, async () => {
+      if (this.ctx.store.thread(input.thread.id)?.board)
+        throw new Error('This thread is already on the board.');
+
+      return this.beginItem(input);
+    });
+  }
+
+  private beginItem({
+    thread,
+    project,
+    stageId,
+    objective,
+  }: Parameters<Flows['begin']>[0]): Promise<FlowItem> {
     const change = startItem(
       {
         projectId: project.id,
@@ -283,8 +299,12 @@ export class Flows {
       if (record.decisions.some(d => d.commandId === input.commandId))
         return {item: record.item};
 
-      if (this.ctx.store.thread(record.item.threadId)?.archivedAt)
+      const thread = this.ctx.store.thread(record.item.threadId);
+      if (thread?.archivedAt)
         throw new Error('Archived threads cannot be moved on the board.');
+
+      if (thread?.board?.flow?.itemId !== record.item.id)
+        throw new FlowRefused('closed', GONE);
 
       return run(record);
     });
@@ -297,19 +317,63 @@ export class Flows {
 
   async pause({itemId, paused}: PauseFlowItemInput): Promise<void> {
     this.requireEnabled();
-    await this.change(itemId, ({item}) => {
-      if (Boolean(item.paused) === paused || !isOpen(item)) return {item};
-      const {paused: _was, ...rest} = item;
+    await this.change(itemId, ({item: now}) => {
+      if (Boolean(now.paused) === paused || !isOpen(now)) return {item: now};
+      const {paused: _was, ...rest} = paused ? this.heldBack(now) : now;
 
       return {
         item: {
           ...rest,
           ...(paused && {paused: true}),
-          revision: item.revision + 1,
+          revision: now.revision + 1,
           updatedAt: clock.now(),
         },
       };
     });
+  }
+
+  /** Takes an item's messages out of the queues they still wait in; they go out again once it's resumed. */
+  private heldBack(item: FlowItem): FlowItem {
+    const {queue, bots} = this.ctx;
+
+    const took = (threadId: string, mine: (i: MessageIntent) => boolean) => {
+      for (const m of queue.list(threadId)) {
+        if (!m.intent || !mine(m.intent)) continue;
+        queue.remove(threadId, m.id);
+        if (!queue.list(threadId).some(x => x.id === m.id)) return true;
+      }
+
+      return false;
+    };
+
+    const actions = item.actions.map((a): FlowAction => {
+      if (a.state !== 'sent') return a;
+
+      if (a.kind !== 'request-review')
+        return took(item.threadId, i => boardFlow(i)?.actionId === a.id)
+          ? {...a, state: 'pending'}
+          : a;
+
+      const botIds = (a.botIds ?? []).filter(id => {
+        const bot = bots.all().find(b => b.id === id);
+
+        return (
+          bot &&
+          took(
+            bot.threadId,
+            // One gathered with other cards' questions stays for those.
+            i =>
+              i.kind === 'trigger' &&
+              i.attemptIds?.length === 1 &&
+              i.attemptIds[0] === a.attemptId,
+          )
+        );
+      });
+
+      return botIds.length ? {...a, state: 'pending', botIds} : a;
+    });
+
+    return {...item, actions};
   }
 
   /** Tries again whatever didn't get through: a message that never reached the thread, a reviewer that failed. */
@@ -318,6 +382,7 @@ export class Flows {
     // Before asking anyone again, so a question on its way isn't taken for one that got lost.
     await this.recover(itemId);
     await this.refresh(itemId, true);
+    await this.reviewIfDone(itemId);
   }
 
   private async refresh(itemId: string, askFailed: boolean): Promise<void> {
@@ -339,7 +404,11 @@ export class Flows {
       isOpen(item) ? cancelItem(item, clock) : {item},
     );
 
-    this.takeDown(this.need(itemId).item);
+    const {threadId} = this.need(itemId).item;
+    const {store} = this.ctx;
+    if (store.thread(threadId)?.board?.flow?.itemId !== itemId) return;
+    store.setThreadBoard(threadId, undefined);
+    this.ctx.broadcastWorkspace();
   }
 
   async cancelProject(projectId: string): Promise<void> {
@@ -379,11 +448,21 @@ export class Flows {
     });
 
     this.ctx.broadcastWorkspace();
-    if (!was || paused) return;
+    if (Boolean(was) === Boolean(paused)) return;
 
     for (const {item} of this.store.all())
-      if (item.projectId === input.projectId && isOpen(item))
-        await this.store.exclusive(item.id, () => this.dispatch(item.id));
+      if (
+        item.projectId === input.projectId &&
+        item.hostId === this.hostId &&
+        isOpen(item)
+      )
+        await this.change(item.id, ({item: now}) => {
+          const held = paused ? this.heldBack(now) : now;
+
+          return held.actions.some((a, i) => a !== now.actions[i])
+            ? {item: held}
+            : {item: now};
+        });
   }
 
   /** A turn ended by itself, in a card's thread or a stage bot's. */
@@ -397,25 +476,35 @@ export class Flows {
     // The session says a turn ended just before it stops running.
     await new Promise(resolve => setImmediate(resolve));
 
-    await this.change(item.id, async record => {
-      const {attempt, status} = record.item;
-      const same = {item: record.item};
-      if (status !== 'working' || attempt.review) return same;
+    await this.reviewIfDone(item.id);
+  }
+
+  /** Asks the stage's bots for their review, if the agent finished a turn on the attempt and nobody was asked yet. */
+  private async reviewIfDone(itemId: string): Promise<void> {
+    await this.change(itemId, async record => {
+      const {item} = record;
+      const {threadId, attempt} = item;
+      if (item.status !== 'working' || attempt.review) return {item};
       const events = await this.ctx.threads.events(threadId);
 
       // A turn that was already running when the card moved says nothing about the attempt that follows it.
-      if (attemptInHand(events, item.id) !== attempt.id) return same;
+      if (attemptInHand(events, item.id) !== attempt.id) return {item};
+      const last = events.findLast(
+        e => e.type === 'turn.started' || e.type === 'turn.finished',
+      );
 
       if (
+        last?.type !== 'turn.finished' ||
+        last.status !== 'completed' ||
         this.ctx.threads.running(threadId) ||
         this.ctx.isStartingTurn(threadId) ||
         this.ctx.queue.list(threadId).some(m => !m.botQueue)
       )
-        return same;
+        return {item};
 
-      const bots = this.reviewers(record.item);
+      const bots = this.reviewers(item);
 
-      return bots.length ? requestReview(record.item, bots, clock) : same;
+      return bots.length ? requestReview(item, bots, clock) : {item};
     });
   }
 
@@ -438,11 +527,12 @@ export class Flows {
         );
 
       if (!found) continue;
+      const {threadId} = found.item;
+      const messages = this.feedbackOn(threadId, attemptId, bot.id);
+      const said = messages.map(m => m.text.trim()).join('\n\n');
 
       await this.change(found.item.id, ({item, attempts: past}) => {
         if (item.attempt.id === attemptId && isOpen(item)) {
-          const said = this.feedbackFrom(item.threadId, bot.id);
-
           return checkInReviewer(
             item,
             {botId: bot.id, ok, ...(said && {feedback: said})},
@@ -464,27 +554,46 @@ export class Flows {
             ...old,
             lateReviews: [
               ...(old.lateReviews ?? []),
-              {botId: bot.id, name: bot.name, at: clock.now()},
+              {
+                botId: bot.id,
+                name: bot.name,
+                at: clock.now(),
+                ...(said && {feedback: said}),
+              },
             ],
           },
         };
       });
 
-      // Saved with the review, so it no longer has to wait in the thread's queue.
-      if (this.store.get(found.item.id)?.item.attempt.id === attemptId)
-        this.ctx.queue.takeBotMessages(found.item.threadId, new Set([bot.id]));
+      // Saved with the attempt it's about, so it no longer waits in the thread's queue, where a later attempt would
+      // take it for its own.
+      if (ok) for (const m of messages) this.ctx.queue.remove(threadId, m.id);
     }
   }
 
-  private feedbackFrom(threadId: string, botId: string): string {
+  /** Which attempt at a card a bot is reviewing in its turn, to go with what it tells the card's thread. */
+  reviewing(botThreadId: string, threadId: string): {attemptId?: string} {
+    const itemId = this.ctx.store.thread(threadId)?.board?.flow?.itemId;
+    const record = itemId ? this.store.get(itemId) : undefined;
+    if (!record) return {};
+    const events = this.ctx.threads.cachedEvents(botThreadId);
+    const attemptId = attemptsReviewed(events).find(id =>
+      [record.item.attempt, ...record.attempts].some(a => a.id === id),
+    );
+
+    return attemptId ? {attemptId} : {};
+  }
+
+  private feedbackOn(threadId: string, attemptId: string, botId: string) {
     return this.ctx.queue
       .list(threadId)
       .filter(
         m =>
-          m.botQueue && m.intent?.kind === 'task' && m.intent.fromId === botId,
-      )
-      .map(m => m.text.trim())
-      .join('\n\n');
+          m.botQueue &&
+          m.intent?.kind === 'task' &&
+          m.intent.fromId === botId &&
+          m.intent.attemptId === attemptId,
+      );
   }
 
   /** A card's message couldn't start a turn: the card says so and keeps the message to send again. */
@@ -517,9 +626,15 @@ export class Flows {
   /** Picks up where the last run of the host stopped. */
   async start(): Promise<void> {
     for (const {item} of this.store.all()) {
-      if (!isOpen(item) || item.hostId !== this.hostId) continue;
+      if (item.hostId !== this.hostId) continue;
 
       try {
+        // Closed, but the app may have stopped before its card said so.
+        if (!isOpen(item)) {
+          this.takeDown(item);
+          continue;
+        }
+
         const thread = this.ctx.store.thread(item.threadId);
         const project = this.ctx.store.project(item.projectId);
 
@@ -532,6 +647,7 @@ export class Flows {
         this.show(item);
         await this.recover(item.id);
         await this.refresh(item.id, false);
+        await this.reviewIfDone(item.id);
       } catch (err) {
         console.error(`[flows] could not pick up "${item.title}":`, err);
       }
@@ -545,6 +661,7 @@ export class Flows {
   private async recover(itemId: string): Promise<void> {
     await this.store.exclusive(itemId, async () => {
       const {item} = this.need(itemId);
+      this.mustOwn(item);
       if (!isOpen(item)) return;
       let actions: FlowAction[];
 
@@ -623,9 +740,12 @@ export class Flows {
 
     const waiting: string[] = [];
 
-    for (const r of item.attempt.review?.reviewers ?? [])
-      if (r.status === 'pending' && !(await this.asked(r.botId, action)))
-        waiting.push(r.botId);
+    for (const r of item.attempt.review?.reviewers ?? []) {
+      // One that was asked again is waited for on its last request only.
+      const last = item.actions.findLast(a => a.botIds?.includes(r.botId));
+      if (r.status !== 'pending' || last?.id !== action.id) continue;
+      if (!(await this.asked(r.botId, action))) waiting.push(r.botId);
+    }
 
     return waiting.length
       ? {...action, state: 'pending', botIds: waiting}
@@ -656,11 +776,13 @@ export class Flows {
     if (!attemptsReviewed(events).includes(attemptId)) return false;
     const last = events.findLast(e => e.type === 'turn.finished');
 
-    // Done, but the answer was never saved: what it said to the thread may be lost, so it has to look again.
+    // Only a turn that was cut off carries on by itself. One that ended without its answer being saved has to be made
+    // again: what it said to the thread may be lost.
     return (
       threads.running(bot.threadId) ||
       last?.type !== 'turn.finished' ||
-      last.status !== 'completed'
+      last.status === 'interrupted' ||
+      last.status === 'context-full'
     );
   }
 
@@ -770,15 +892,15 @@ export class Flows {
   ): Promise<FlowRecord> {
     return this.store.exclusive(itemId, async () => {
       const before = this.need(itemId);
-      // Another computer on the account has the log's latest entries; writing from here would lose them.
-      if (before.item.hostId !== this.hostId)
-        throw new FlowRefused(
-          'not-allowed',
-          'This card runs on another computer. Use n8n Werk there to change it.',
-        );
-
+      this.mustOwn(before.item);
       const change = await run(before);
-      if (change.item === before.item && !change.ended) return before;
+
+      if (change.item === before.item && !change.ended) {
+        await this.dispatch(itemId);
+
+        return this.need(itemId);
+      }
+
       const {item} = await this.store.commit(change);
       this.show(item);
 
@@ -811,13 +933,18 @@ export class Flows {
     const {store} = this.ctx;
     const thread = store.thread(item.threadId);
     if (!thread || item.status === 'cancelled') return;
-    store.setThreadBoard(thread.id, cardState(item, thread.board));
+    const next = cardState(item, thread.board);
+    // Saving it touches the thread, which would move it up in lists on every start.
+    if (JSON.stringify(next) === JSON.stringify(thread.board)) return;
+    store.setThreadBoard(thread.id, next);
     this.ctx.broadcastWorkspace();
   }
 
+  /** Brings the card of a closed item in line: off the board when it was cancelled, done when it's done. */
   private takeDown(item: FlowItem): void {
     const {store} = this.ctx;
     if (store.thread(item.threadId)?.board?.flow?.itemId !== item.id) return;
+    if (item.status === 'done') return this.show(item);
     store.setThreadBoard(item.threadId, undefined);
     this.ctx.broadcastWorkspace();
   }
@@ -876,10 +1003,18 @@ export class Flows {
     );
   }
 
+  /** Another computer on the account has its log's latest entries; writing from here would lose them. */
+  private mustOwn(item: FlowItem): void {
+    if (item.hostId !== this.hostId)
+      throw new FlowRefused(
+        'not-allowed',
+        'This card runs on another computer. Use n8n Werk there to change it.',
+      );
+  }
+
   private need(itemId: string): FlowRecord {
     const record = this.store.get(itemId);
-    if (!record)
-      throw new FlowRefused('invalid', "That card isn't on the board anymore.");
+    if (!record) throw new FlowRefused('invalid', GONE);
 
     return record;
   }
