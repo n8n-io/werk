@@ -1,6 +1,11 @@
-import type {ModView} from '@n8n-werk/protocol/host-api/mods';
+import {
+  MOD_BUNDLE_EXTENSION,
+  type ModImportPreview,
+  type ModView,
+} from '@n8n-werk/protocol/host-api/mods';
 import {
   AlertCircleIcon,
+  DownloadIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   MoreHorizontalIcon,
@@ -8,6 +13,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
+  UploadIcon,
   XIcon,
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -50,6 +56,11 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {cn} from '@/lib/utils';
 
+import {
+  ExportModsDialog,
+  ImportModsDialog,
+  ModDropOverlay,
+} from './mod-share-dialogs';
 import {
   computeModSlotOccupancy,
   MOD_SLOT_BY_ID,
@@ -261,6 +272,17 @@ export function ModsTab({
     null,
   );
 
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportInitialIds, setExportInitialIds] = useState<string[]>([]);
+  const [importBundle, setImportBundle] = useState<ModImportPreview | null>(
+    null,
+  );
+
+  const [draggingBundle, setDraggingBundle] = useState(false);
+  const dragDepthRef = useRef(0);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+
   const searchRef = useRef<HTMLInputElement>(null);
   const groupTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -443,6 +465,120 @@ export function ModsTab({
     setNewModPrompt(slot ? slot.promptHint : '');
     setNewModOpen(true);
   };
+
+  const exportableUserMods = useMemo(
+    () => allMods.filter(m => m.scope === 'user' && m.status !== 'error'),
+    [allMods],
+  );
+
+  const showShareNotice = (message: string) => {
+    setShareNotice(message);
+    setTimeout(() => {
+      setShareNotice(prev => (prev === message ? null : prev));
+    }, 5000);
+  };
+
+  const openExportDialog = (initialIds: string[] = []) => {
+    setExportInitialIds(initialIds);
+    setExportOpen(true);
+  };
+
+  const handleOpenImportPicker = async () => {
+    setShareError(null);
+    const res = await mods.openImport();
+
+    if (!res.ok) {
+      setShareError(res.error);
+
+      return;
+    }
+
+    if (res.preview) {
+      setImportBundle(res.preview);
+    }
+  };
+
+  // Drag-and-drop .werkmod files anywhere while on Settings → Mods.
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current++;
+      setDraggingBundle(true);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDraggingBundle(false);
+    };
+
+    const onDrop = async (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setDraggingBundle(false);
+
+      const file = Array.from(e.dataTransfer?.files ?? []).find(f =>
+        f.name.toLowerCase().endsWith(`.${MOD_BUNDLE_EXTENSION}`),
+      );
+
+      if (!file) {
+        setShareError(`Drop a .${MOD_BUNDLE_EXTENSION} file to import mods.`);
+
+        return;
+      }
+
+      setShareError(null);
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        const chunk = 0x8000;
+
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+
+        const res = await mods.openImport({
+          base64: btoa(binary),
+          filename: file.name,
+        });
+
+        if (!res.ok) {
+          setShareError(res.error);
+
+          return;
+        }
+
+        if (res.preview) setImportBundle(res.preview);
+      } catch (err) {
+        setShareError(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [mods]);
 
   // Keyboard shortcuts: "/" focuses search, ArrowUp/ArrowDown steps through mod rows when focused in the list, Esc closes inspector.
   useEffect(() => {
@@ -680,6 +816,23 @@ export function ModsTab({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={exportableUserMods.length === 0}
+            onClick={() => openExportDialog()}
+          >
+            <UploadIcon className="size-3.5" />
+            Export
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void handleOpenImportPicker()}
+          >
+            <DownloadIcon className="size-3.5" />
+            Import
+          </Button>
           <Button size="sm" onClick={() => openNewModForSlot(selectedSlot)}>
             <PlusIcon className="size-3.5" />
             New mod
@@ -687,11 +840,28 @@ export function ModsTab({
         </div>
       </SettingsHeader>
 
-      {mods.error && (
+      {(mods.error || shareError) && (
         <Alert variant="destructive" className="mb-4">
           <AlertCircleIcon />
-          <AlertDescription>{mods.error}</AlertDescription>
+          <AlertDescription>{shareError ?? mods.error}</AlertDescription>
         </Alert>
+      )}
+
+      {shareNotice && (
+        <div
+          role="status"
+          className="mb-4 flex items-center justify-between gap-3 rounded-(--radius-control) border border-hairline bg-surface-soft px-3.5 py-2"
+        >
+          <span className="type-small text-ink">{shareNotice}</span>
+          <button
+            type="button"
+            onClick={() => setShareNotice(null)}
+            className="cursor-pointer rounded-(--radius-xs) p-0.5 text-muted-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            aria-label="Dismiss notice"
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
       )}
 
       {paused && (
@@ -964,23 +1134,41 @@ export function ModsTab({
               const canToggle =
                 !paused && allInGroup.filter(m => m.approved).length > 1;
 
+              const exportableGroupIds = allInGroup
+                .filter(m => m.scope === 'user' && m.status !== 'error')
+                .map(m => m.id);
+
               return (
                 <SettingsSection
                   key={group.id}
                   className={index === 0 ? 'border-t-0' : undefined}
                   title={group.name}
                   hint={
-                    canToggle && (
-                      <button
-                        type="button"
-                        aria-label={`${anyEnabled ? 'Turn off' : 'Turn on'} all mods in ${group.name}`}
-                        onClick={() =>
-                          void mods.setGroupEnabled(group.id, !anyEnabled)
-                        }
-                        className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-                      >
-                        {anyEnabled ? 'Turn all off' : 'Turn all on'}
-                      </button>
+                    (canToggle || exportableGroupIds.length > 0) && (
+                      <span className="inline-flex items-center gap-3">
+                        {canToggle && (
+                          <button
+                            type="button"
+                            aria-label={`${anyEnabled ? 'Turn off' : 'Turn on'} all mods in ${group.name}`}
+                            onClick={() =>
+                              void mods.setGroupEnabled(group.id, !anyEnabled)
+                            }
+                            className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                          >
+                            {anyEnabled ? 'Turn all off' : 'Turn all on'}
+                          </button>
+                        )}
+                        {exportableGroupIds.length > 0 && (
+                          <button
+                            type="button"
+                            aria-label={`Export mods in ${group.name}`}
+                            onClick={() => openExportDialog(exportableGroupIds)}
+                            className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                          >
+                            Export
+                          </button>
+                        )}
+                      </span>
                     )
                   }
                 >
@@ -1189,6 +1377,60 @@ export function ModsTab({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {exportOpen && (
+        <ExportModsDialog
+          open={exportOpen}
+          onOpenChange={setExportOpen}
+          mods={allMods}
+          groups={groups}
+          initialSelectedIds={exportInitialIds}
+          onExport={async (modIds, includeSettings) => {
+            const res = await mods.exportMods(modIds, includeSettings);
+
+            if (res.ok && !res.cancelled) {
+              showShareNotice(
+                res.count === 1
+                  ? 'Exported 1 mod.'
+                  : `Exported ${res.count} mods.`,
+              );
+            }
+
+            return res;
+          }}
+        />
+      )}
+
+      {importBundle && (
+        <ImportModsDialog
+          key={importBundle.token}
+          open={Boolean(importBundle)}
+          onOpenChange={next => {
+            if (!next) setImportBundle(null);
+          }}
+          bundle={importBundle}
+          onDiscard={() => mods.discardImport(importBundle.token)}
+          onImport={async items => {
+            const res = await mods.applyImport(importBundle.token, items);
+            if (!res.ok) return res;
+            const {importedCount, needsSetupCount} = res.result;
+            const base =
+              importedCount === 1
+                ? 'Added 1 mod.'
+                : `Added ${importedCount} mods.`;
+
+            showShareNotice(
+              needsSetupCount > 0
+                ? `${base} ${needsSetupCount} ${needsSetupCount === 1 ? 'stays' : 'stay'} off until you add its key.`
+                : base,
+            );
+
+            return {ok: true as const};
+          }}
+        />
+      )}
+
+      {draggingBundle && <ModDropOverlay />}
     </>
   );
 }

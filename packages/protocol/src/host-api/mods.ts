@@ -506,3 +506,98 @@ export const ModPromptResponseInput = z.object({
   value: z.union([z.string().max(10_000), z.boolean()]).optional(),
 });
 export type ModPromptResponseInput = z.infer<typeof ModPromptResponseInput>;
+
+/** File extension for exported mod bundles (ZIP archive with manifest + mod files). */
+export const MOD_BUNDLE_EXTENSION = 'werkmod';
+
+export const ModExportInput = z.object({
+  modIds: z.array(ModId).min(1).max(100),
+  includeSettings: z.boolean().optional(),
+});
+export type ModExportInput = z.infer<typeof ModExportInput>;
+
+export interface ModExportResult {
+  /** Saved file path, or null when the user cancelled the save dialog. */
+  path: string | null;
+  count: number;
+}
+
+export type ModImportMcpState =
+  | 'connected'
+  | 'idle'
+  | 'needs-auth'
+  | 'not-configured'
+  | 'disabled'
+  | 'error';
+
+export interface ModImportMcpPreflight {
+  server: string;
+  label: string;
+  tools: string[];
+  state: ModImportMcpState;
+}
+
+export type ModImportConflict =
+  | {kind: 'identical'}
+  | {
+      kind: 'replace';
+      changedFilesCount: number;
+      totalFilesCount: number;
+    }
+  | {
+      kind: 'workspace-shadow';
+      workspaceName: string;
+    };
+
+export interface ModImportPreviewItem {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string;
+  groupName: string;
+  permissions: ModPermission[];
+  newPermissions?: ModPermission[];
+  mcp?: ModImportMcpPreflight[];
+  secrets?: ModSecretSpec[];
+  settings?: Record<string, ModSettingValue>;
+  conflict?: ModImportConflict;
+  files: ModFile[];
+}
+
+export interface ModImportPreview {
+  token: string;
+  filename: string;
+  exportedAt: string;
+  mods: ModImportPreviewItem[];
+}
+
+export const ModOpenImportInput = z
+  .object({
+    /** Optional base64-encoded .werkmod bytes (used for drag-and-drop); when omitted, opens the native file picker. */
+    base64: z.string().min(1).max(36_000_000).optional(),
+    filename: z.string().min(1).max(260).optional(),
+  })
+  .optional();
+export type ModOpenImportInput = z.infer<typeof ModOpenImportInput>;
+
+export const ModApplyImportInput = z.object({
+  token: z.string().min(1).max(120),
+  items: z
+    .array(
+      z.object({
+        id: ModId,
+        enable: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+export type ModApplyImportInput = z.infer<typeof ModApplyImportInput>;
+
+export interface ModApplyImportResult {
+  view: ModsView;
+  importedCount: number;
+  enabledCount: number;
+  /** Number of mods the user asked to enable that stayed off because a required secret is not yet set. */
+  needsSetupCount: number;
+}

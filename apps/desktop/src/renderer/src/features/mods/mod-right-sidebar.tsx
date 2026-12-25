@@ -12,6 +12,7 @@ import {
   MoreHorizontalIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
 
@@ -67,6 +68,7 @@ export function ModRightSidebar({
   onSaveSecrets,
   onSaveSettings,
   onOpenFolder,
+  onExport,
   onRemove,
   onAskLoop,
 }: {
@@ -83,6 +85,7 @@ export function ModRightSidebar({
     settings: Record<string, ModSettingValue | null>,
   ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
+  onExport?: () => Promise<void>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
 }) {
@@ -306,6 +309,12 @@ export function ModRightSidebar({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {onExport && mod.status !== 'error' && (
+                <DropdownMenuItem onClick={() => void onExport()}>
+                  <UploadIcon className="size-3.5" />
+                  Export…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => void onOpenFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open folder
