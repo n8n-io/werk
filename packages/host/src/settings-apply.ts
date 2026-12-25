@@ -278,53 +278,6 @@ export function startCredentialCheck(
       return;
     }
 
-    // Custom OpenAI-compatible credentials have no catalog models yet: try live /models discovery.
-    const oaiBaseURL =
-      target?.baseURL ??
-      (target ? ctx.catalog[target.providerId]?.baseURL : undefined);
-
-    if (
-      target &&
-      target.adapter === 'openai-compatible' &&
-      !target.authKind &&
-      oaiBaseURL &&
-      target.apiKey
-    ) {
-      settings.setCredentialCheck(id, 'checking');
-
-      void (async () => {
-        try {
-          const discovered = await discoverOpenAICompatibleModels(
-            oaiBaseURL,
-            target.apiKey,
-            target.providerId,
-            ctx.catalog,
-            {providerName: target.name},
-          );
-
-          if (!discovered || discovered.length === 0) {
-            settings.clearCredentialCheck(id);
-            ctx.broadcastSettings();
-
-            return;
-          }
-
-          settings.setCredentialCheck(id, {
-            ok: true,
-            fingerprint: target.fingerprint,
-          });
-        } catch (err: unknown) {
-          settings.setCredentialCheck(id, {
-            ok: false,
-            message: err instanceof Error ? err.message : 'The check failed.',
-            fingerprint: target.fingerprint,
-          });
-        }
-
-        ctx.broadcastSettings();
-      })();
-    }
-
     return;
   }
 
