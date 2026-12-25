@@ -26,7 +26,6 @@ export interface ModUiEffectsHandlers {
     modId: string;
     pageId: string;
     threadId: string | null;
-    placement: 'main' | 'right-sidebar';
   }) => void;
   openModArtifact?: (input: {
     modId: string;
@@ -135,7 +134,6 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
           modId: effect.modId,
           pageId: effect.pageId,
           threadId: effect.threadId,
-          placement: effect.placement,
         });
 
         return;

@@ -346,9 +346,10 @@ export function useThreadTabs({
         .catch((err: unknown) => console.error(err));
   };
 
-  /** Hands what was open under one key (a new thread's page) to another (the thread it started): files and terminals. */
+  /** Hands what was open under one key (a new thread's page) to another (the thread it started): files, mod artifacts and terminals. */
   const adopt = (from: string, to: string) => {
     fileTabs.adopt(from, to);
+    modArtifactTabs.adopt(from, to);
     setOrderBy(prev => {
       const moving = prev.get(from);
       if (!moving?.length) return prev;

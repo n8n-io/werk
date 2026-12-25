@@ -117,8 +117,6 @@ export function draftModThread(
         ? 'cloud'
         : (near?.placement ?? 'local'),
     prompt: input.prompt,
-    ...(input.modelId ? {modelId: input.modelId} : {}),
-    ...(input.mcpServers?.length ? {mcpServers: input.mcpServers} : {}),
   });
 }
 

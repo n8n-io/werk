@@ -155,10 +155,6 @@ export interface ModDraftThreadInput {
   projectId?: string;
   /** A command or menu context's threadId: the new thread opens where that one works. */
   threadId?: string;
-  /** Optional hint for the preferred model id when opening the draft. */
-  modelId?: string;
-  /** Optional hint for MCP servers relevant to the drafted thread. */
-  mcpServers?: string[];
 }
 
 export interface ModSaveAttachmentInput {
@@ -462,11 +458,7 @@ export interface HostModContext {
     /** Updates the compact windowbar header actions for a registered rail page. Needs `ui.slots`. */
     setRailHeaderActions(pageId: string, actions: ModRailHeaderAction[]): void;
     /** Binds or clears a native Werk thread to a rail page (keeping the mod's left sidebar active while chatting). Needs `ui.slots`. */
-    setRailThread(
-      pageId: string,
-      threadId: string | null,
-      options?: {placement?: 'main' | 'right-sidebar'},
-    ): void;
+    setRailThread(pageId: string, threadId: string | null): void;
     /** Opens one of this mod's registered right/bottom panels. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openPanel(panelId: string): Promise<void>;
     /** Closes the right/bottom panel. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */

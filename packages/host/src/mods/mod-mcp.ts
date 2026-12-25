@@ -104,7 +104,23 @@ export function createModMcpApi(
   const declared = manifest.mcp ?? {};
   const slots = manifest.mcpSlots ?? [];
 
-  const allConfiguredServers = (): string[] => bridge?.listServers?.() ?? [];
+  const allConfiguredServers = (): string[] => {
+    const names = bridge?.listServers?.() ?? [];
+    if (!bridge) return names;
+
+    // Exclude disabled/not-configured servers and rank connected servers ahead of disconnected ones.
+    const connected: string[] = [];
+    const other: string[] = [];
+
+    for (const name of names) {
+      const st = bridge.server(name);
+      if (st.state === 'not-configured') continue;
+      if (st.state === 'connected') connected.push(name);
+      else other.push(name);
+    }
+
+    return [...connected, ...other];
+  };
 
   const resolveAllowedTools = (
     server: string,
@@ -301,6 +317,18 @@ export function createModMcpApi(
         };
       }
 
+      // Snapshot a validated JSON copy up front so a mod cannot mutate args while the approval dialog is open.
+      let frozenArgs: Record<string, unknown>;
+
+      try {
+        frozenArgs = JSON.parse(JSON.stringify(args ?? {})) as Record<
+          string,
+          unknown
+        >;
+      } catch {
+        throw new Error('mcp.call: args must be JSON-serializable.');
+      }
+
       const rawStatus = bridge.server(server);
       const toolInfo = rawStatus.tools.find(t => t.name === tool);
       const needsWrite = toolInfo ? !toolInfo.readOnly : false;
@@ -316,7 +344,7 @@ export function createModMcpApi(
 
         const approved = await confirmWrite({
           title: `Allow ${modName} to run ${tool}?`,
-          message: `Server: ${server}\nArguments:\n${formatArgsPreview(args ?? {})}`,
+          message: `Server: ${server}\nArguments:\n${formatArgsPreview(frozenArgs)}`,
           confirmLabel: 'Allow',
           cancelLabel: 'Deny',
         });
@@ -331,7 +359,7 @@ export function createModMcpApi(
       }
 
       return withAbort(`call ${server}/${tool}`, options, signal =>
-        bridge.call(server, tool, args ?? {}, signal, {
+        bridge.call(server, tool, frozenArgs, signal, {
           readOnlyOnly: !needsWrite,
         }),
       );

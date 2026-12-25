@@ -2016,9 +2016,11 @@ export function App() {
           setPinnedModRail(null);
           dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
         } else {
-          setPinnedModRail({modId, pageId});
+          setPinnedModRail({modId, pageId, threadId: targetThreadId});
           dispatch({type: 'leave'});
-          void host.openThread(targetThreadId);
+          void host.openThread(targetThreadId).catch(() => {
+            setPinnedModRail(null);
+          });
         }
       },
       openModArtifact: input => {
@@ -2348,6 +2350,7 @@ export function App() {
   const [pinnedModRail, setPinnedModRail] = useState<{
     modId: string;
     pageId: string;
+    threadId: string;
   } | null>(null);
 
   const activeModCover = front?.kind === 'mod' ? front : null;
@@ -3002,7 +3005,9 @@ export function App() {
         : (() => {
             const sidebarPage =
               (showingModPage ? activeModRailPage : null) ??
-              (pinnedModRail && showingThreadArea
+              (pinnedModRail &&
+              showingThreadArea &&
+              threadId === pinnedModRail.threadId
                 ? (modUi.snapshot.railPages.find(
                     p =>
                       p.modId === pinnedModRail.modId &&
@@ -6258,7 +6263,13 @@ export function App() {
                   fork={fork}
                   rewind={rewind}
                   modPanels={openableModPanels}
-                  modArtifacts={modUi.snapshot.artifacts ?? []}
+                  modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                    if (a.when === 'git') return workspaceHasGit;
+                    if (a.when === 'thread')
+                      return scheduleThread !== undefined;
+
+                    return true;
+                  })}
                   nav={mainNav}
                 />
               </div>
@@ -6393,7 +6404,12 @@ export function App() {
               place={where}
               local={Boolean(local)}
               modPanels={openableModPanels}
-              modArtifacts={modUi.snapshot.artifacts ?? []}
+              modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                if (a.when === 'git') return workspaceHasGit;
+                if (a.when === 'thread') return scheduleThread !== undefined;
+
+                return true;
+              })}
               nav={mainNav}
             />
           </div>

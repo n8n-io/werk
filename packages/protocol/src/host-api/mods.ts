@@ -352,7 +352,7 @@ export interface ModRailContribution {
   /** Optional compact actions rendered in the top windowbar beside the page title. */
   headerActions?: ModRailHeaderAction[];
   /** Optional native Werk thread currently bound to this rail page. */
-  activeThread?: {threadId: string; placement: 'main' | 'right-sidebar'};
+  activeThread?: {threadId: string};
   /** Changes when the mod starts or is reloaded, so an open page draws again. */
   version?: number;
 }
@@ -529,8 +529,6 @@ export interface ModThreadDraft {
   worktreeId: string | null;
   placement: 'local' | 'cloud';
   prompt: string;
-  modelId?: string;
-  mcpServers?: string[];
 }
 
 /** Live event pushed by an active host mod via `ctx.emit(event, data)`. */
@@ -592,7 +590,6 @@ export type ModUiEffect =
       modName: string;
       pageId: string;
       threadId: string | null;
-      placement: 'main' | 'right-sidebar';
     }
   | {
       kind: 'open-artifact';

@@ -129,5 +129,24 @@ export function useModArtifactTabs(
     [update],
   );
 
-  return {tabs, open, close, has};
+  const adopt = useCallback(
+    (from: string, to: string) => {
+      setByKey(prev => {
+        const moving = prev.get(from);
+        if (!moving?.length) return prev;
+        const next = new Map(prev);
+        next.delete(from);
+        const keptTarget = prev.get(to) ?? [];
+        const existingIds = new Set(keptTarget.map(t => t.id));
+
+        return next.set(to, [
+          ...moving.filter(t => !existingIds.has(t.id)),
+          ...keptTarget,
+        ]);
+      });
+    },
+    [setByKey],
+  );
+
+  return {tabs, open, close, adopt, has};
 }

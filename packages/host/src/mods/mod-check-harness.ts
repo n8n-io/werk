@@ -381,7 +381,10 @@ export function buildModCheckScript(
     }
     const base = await (${baseCheckScript});
     const uiErrors = (check && Array.isArray(check.uiErrors)) ? check.uiErrors : [];
-    const errors = [...(base?.errors || []), ...uiErrors, ...stepErrors];
+    const pendingErrors = (check && check.inFlight > 0)
+      ? ['Timed out waiting for ' + check.inFlight + ' pending mod RPC call(s).']
+      : [];
+    const errors = [...(base?.errors || []), ...uiErrors, ...stepErrors, ...pendingErrors];
     return {
       ...(base || {}),
       errors,

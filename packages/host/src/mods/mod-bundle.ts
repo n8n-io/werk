@@ -1,8 +1,10 @@
+import {randomUUID} from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -10,7 +12,7 @@ import {
 import {dirname, join, relative, resolve, sep} from 'node:path';
 
 import {ModManifest, type ModFile} from '@n8n-werk/protocol/host-api/mods';
-import {unzipSync, zipSync} from 'fflate';
+import {Unzip, UnzipInflate, zipSync} from 'fflate';
 
 const MAX_FILES = 200;
 const MAX_SINGLE_FILE_BYTES = 5 * 1024 * 1024;
@@ -31,6 +33,11 @@ export interface ModBundleInspectResult {
   fileCount: number;
   warnings: string[];
   alreadyInstalled: boolean;
+}
+
+export interface ExistingModLocation {
+  scope: 'user' | 'workspace';
+  folderPath: string;
 }
 
 const PORTABILITY_RULES: Array<{pattern: RegExp; message: string}> = [
@@ -168,22 +175,105 @@ export function exportModBundle(
   };
 }
 
+/**
+ * Streaming bounded unzip: enforces file-count, per-file uncompressed size, and total
+ * uncompressed size limits as chunks decompress, preventing zip-bomb memory exhaustion.
+ */
+function unzipBounded(rawBytes: Uint8Array): Record<string, Uint8Array> {
+  if (rawBytes.byteLength > MAX_TOTAL_BYTES) {
+    throw new Error('Mod archive exceeds the 20 MB size limit.');
+  }
+
+  const out: Record<string, Uint8Array> = {};
+  let fileCount = 0;
+  let totalBytes = 0;
+  let abortError: Error | null = null;
+
+  const uz = new Unzip(file => {
+    if (abortError) return;
+    if (file.name.endsWith('/')) return;
+
+    if (
+      file.name.startsWith('__MACOSX/') ||
+      file.name.split('/').some(seg => shouldSkipEntry(seg))
+    ) {
+      return;
+    }
+
+    fileCount++;
+
+    if (fileCount > MAX_FILES) {
+      abortError = new Error(
+        `Mod archive contains more than ${MAX_FILES} files.`,
+      );
+
+      return;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let fileBytes = 0;
+
+    file.ondata = (err, data, final) => {
+      if (abortError) return;
+
+      if (err) {
+        abortError = err;
+
+        return;
+      }
+
+      if (data && data.byteLength > 0) {
+        fileBytes += data.byteLength;
+        totalBytes += data.byteLength;
+
+        if (fileBytes > MAX_SINGLE_FILE_BYTES) {
+          abortError = new Error(`File "${file.name}" exceeds the 5 MB limit.`);
+
+          return;
+        }
+
+        if (totalBytes > MAX_TOTAL_BYTES) {
+          abortError = new Error(
+            'Mod archive exceeds the 20 MB uncompressed limit.',
+          );
+
+          return;
+        }
+
+        chunks.push(data);
+      }
+
+      if (final) {
+        const merged = new Uint8Array(fileBytes);
+        let offset = 0;
+
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+
+        out[file.name] = merged;
+      }
+    };
+
+    file.start();
+  });
+
+  uz.register(UnzipInflate);
+  uz.push(rawBytes, true);
+
+  if (abortError) throw abortError;
+
+  return out;
+}
+
 function normalizeArchiveEntries(
   raw: Record<string, Uint8Array>,
 ): Array<{relPath: string; bytes: Uint8Array}> {
-  const rawNames = Object.keys(raw).filter(
-    name =>
-      !name.endsWith('/') &&
-      !name.startsWith('__MACOSX/') &&
-      !name.split('/').some(seg => shouldSkipEntry(seg)),
-  );
+  const rawNames = Object.keys(raw);
 
   if (rawNames.length === 0) {
     throw new Error('Mod archive is empty.');
-  }
-
-  if (rawNames.length > MAX_FILES) {
-    throw new Error(`Mod archive contains more than ${MAX_FILES} files.`);
   }
 
   // Strip a single shared top-level folder (e.g. "my-mod/mod.json" -> "mod.json").
@@ -193,7 +283,6 @@ function normalizeArchiveEntries(
       ? `${[...firstSegments][0]}/`
       : '';
 
-  let totalBytes = 0;
   const entries: Array<{relPath: string; bytes: Uint8Array}> = [];
 
   for (const name of rawNames) {
@@ -208,31 +297,37 @@ function normalizeArchiveEntries(
       throw new Error(`Unsafe file path in mod archive: "${name}".`);
     }
 
-    const bytes = raw[name]!;
-
-    if (bytes.byteLength > MAX_SINGLE_FILE_BYTES) {
-      throw new Error(`File "${relPath}" exceeds the 5 MB limit.`);
-    }
-
-    totalBytes += bytes.byteLength;
-
-    if (totalBytes > MAX_TOTAL_BYTES) {
-      throw new Error('Mod archive exceeds the 20 MB uncompressed limit.');
-    }
-
-    entries.push({relPath, bytes});
+    entries.push({relPath, bytes: raw[name]!});
   }
 
   return entries;
+}
+
+function assertNoCrossScopeCollision(
+  modId: string,
+  userDir: string,
+  existingMods?: ReadonlyMap<string, ExistingModLocation>,
+): void {
+  const existing = existingMods?.get(modId);
+  if (!existing) return;
+
+  const expectedDir = resolve(userDir, modId);
+
+  if (resolve(existing.folderPath) !== expectedDir) {
+    throw new Error(
+      `Cannot install mod "${modId}": a ${existing.scope} mod with the same id already exists at "${existing.folderPath}".`,
+    );
+  }
 }
 
 /** Inspects a `.werkmod` / `.zip` archive without writing anything to disk. */
 export function inspectModBundle(
   dataBase64: string,
   userDir: string,
+  existingMods?: ReadonlyMap<string, ExistingModLocation>,
 ): ModBundleInspectResult {
   const rawBytes = new Uint8Array(Buffer.from(dataBase64, 'base64'));
-  const unzipped = unzipSync(rawBytes);
+  const unzipped = unzipBounded(rawBytes);
   const entries = normalizeArchiveEntries(unzipped);
 
   const manifestEntry = entries.find(e => e.relPath === 'mod.json');
@@ -257,6 +352,8 @@ export function inspectModBundle(
     );
   }
 
+  assertNoCrossScopeCollision(parsed.data.id, userDir, existingMods);
+
   const previewFiles: ModFile[] = [];
 
   for (const e of entries) {
@@ -273,7 +370,9 @@ export function inspectModBundle(
   }
 
   const warnings = lintModPortability(previewFiles, parsed.data);
-  const alreadyInstalled = existsSync(join(userDir, parsed.data.id));
+  const alreadyInstalled =
+    existsSync(join(userDir, parsed.data.id)) ||
+    Boolean(existingMods?.has(parsed.data.id));
 
   return {
     manifest: parsed.data,
@@ -284,14 +383,17 @@ export function inspectModBundle(
   };
 }
 
-/** Extracts and installs a validated `.werkmod` / `.zip` archive into `userDir`. */
+/** Extracts and atomically installs a validated `.werkmod` / `.zip` archive into `userDir`. */
 export function installModBundle(
   dataBase64: string,
   userDir: string,
-  opts?: {overwrite?: boolean},
+  opts?: {
+    overwrite?: boolean;
+    existingMods?: ReadonlyMap<string, ExistingModLocation>;
+  },
 ): {id: string; folderPath: string; warnings: string[]} {
   const rawBytes = new Uint8Array(Buffer.from(dataBase64, 'base64'));
-  const unzipped = unzipSync(rawBytes);
+  const unzipped = unzipBounded(rawBytes);
   const entries = normalizeArchiveEntries(unzipped);
   const manifestEntry = entries.find(e => e.relPath === 'mod.json');
 
@@ -309,31 +411,63 @@ export function installModBundle(
     );
   }
 
+  assertNoCrossScopeCollision(parsed.data.id, userDir, opts?.existingMods);
+
+  mkdirSync(userDir, {recursive: true});
   const targetDir = resolve(userDir, parsed.data.id);
+  const targetExists = existsSync(targetDir);
 
-  if (existsSync(targetDir)) {
-    if (!opts?.overwrite) {
-      throw new Error(
-        `Mod "${parsed.data.id}" is already installed. Pass overwrite: true to replace it.`,
-      );
-    }
-
-    rmSync(targetDir, {recursive: true, force: true});
+  if (targetExists && !opts?.overwrite) {
+    throw new Error(
+      `Mod "${parsed.data.id}" is already installed. Pass overwrite: true to replace it.`,
+    );
   }
 
-  mkdirSync(targetDir, {recursive: true});
+  const suffix = randomUUID().slice(0, 8);
+  const stagingDir = resolve(userDir, `.staging-${parsed.data.id}-${suffix}`);
+  const backupDir = resolve(userDir, `.backup-${parsed.data.id}-${suffix}`);
 
-  for (const entry of entries) {
-    const dest = resolve(targetDir, entry.relPath);
+  mkdirSync(stagingDir, {recursive: true});
 
-    if (!dest.startsWith(`${targetDir}${sep}`)) {
-      throw new Error(
-        `Refusing to extract outside mod folder: "${entry.relPath}".`,
-      );
+  try {
+    for (const entry of entries) {
+      const dest = resolve(stagingDir, entry.relPath);
+
+      if (!dest.startsWith(`${stagingDir}${sep}`)) {
+        throw new Error(
+          `Refusing to extract outside mod folder: "${entry.relPath}".`,
+        );
+      }
+
+      mkdirSync(dirname(dest), {recursive: true});
+      writeFileSync(dest, entry.bytes);
     }
 
-    mkdirSync(dirname(dest), {recursive: true});
-    writeFileSync(dest, entry.bytes);
+    if (targetExists) {
+      renameSync(targetDir, backupDir);
+    }
+
+    try {
+      renameSync(stagingDir, targetDir);
+    } catch (swapErr) {
+      if (targetExists && existsSync(backupDir) && !existsSync(targetDir)) {
+        try {
+          renameSync(backupDir, targetDir);
+        } catch {
+          // Best-effort rollback.
+        }
+      }
+
+      throw swapErr;
+    }
+
+    if (existsSync(backupDir)) {
+      rmSync(backupDir, {recursive: true, force: true});
+    }
+  } finally {
+    if (existsSync(stagingDir)) {
+      rmSync(stagingDir, {recursive: true, force: true});
+    }
   }
 
   const textFiles = entries

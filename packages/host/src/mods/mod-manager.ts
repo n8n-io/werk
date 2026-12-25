@@ -245,10 +245,7 @@ interface ActiveMod {
   artifacts: Map<string, ModArtifactDef>;
   railSidebars: Map<string, ModRailNav>;
   railHeaderActions: Map<string, ModRailHeaderAction[]>;
-  railThreads: Map<
-    string,
-    {threadId: string; placement: 'main' | 'right-sidebar'}
-  >;
+  railThreads: Map<string, {threadId: string}>;
   commands: Map<string, ModCommandDef>;
   threadMenus: Map<string, ModMenuDef>;
   workspaceMenus: Map<string, ModMenuDef>;
@@ -1275,9 +1272,26 @@ export class ModManager {
     return exportModBundle(item.folderPath, item.manifest);
   }
 
+  private existingModLocations() {
+    const map = new Map<
+      string,
+      {scope: 'user' | 'workspace'; folderPath: string}
+    >();
+
+    for (const [id, item] of this.discovered) {
+      map.set(id, {scope: item.scope, folderPath: item.folderPath});
+    }
+
+    return map;
+  }
+
   /** Inspects a `.werkmod` / `.zip` bundle before installation. */
   inspectBundle(dataBase64: string) {
-    return inspectModBundle(dataBase64, this.deps.userDir);
+    return inspectModBundle(
+      dataBase64,
+      this.deps.userDir,
+      this.existingModLocations(),
+    );
   }
 
   /** Installs a validated `.werkmod` / `.zip` bundle into the user mods folder and reloads it. */
@@ -1288,13 +1302,17 @@ export class ModManager {
   }) {
     const installed = installModBundle(input.dataBase64, this.deps.userDir, {
       overwrite: input.overwrite,
+      existingMods: this.existingModLocations(),
+    });
+
+    // Save desired enabled state BEFORE refresh so disabled imports never execute startup code
+    // and enabled imports start cleanly once.
+    this.store.updateRecord(installed.id, {
+      enabled: input.enable !== false,
+      approved: true,
     });
 
     await this.refresh({forceIds: [installed.id]});
-
-    if (input.enable !== false) {
-      await this.setEnabled(installed.id, true);
-    }
 
     return {
       id: installed.id,
@@ -1689,16 +1707,15 @@ export class ModManager {
     for (const [modId, active] of this.active) {
       const modName = this.discovered.get(modId)?.manifest.name ?? modId;
 
-      // Inject per-thread guidance for threads created via ctx.threads.create().
-      const ownedMeta = this.store.getStorageValue(
-        modId,
-        '__mod_threads',
-      ) as Record<
-        string,
-        {groupKey?: string; mcpServers?: string[]; systemPrompt?: string}
-      > | null;
+      // Inject per-thread guidance ONLY for host-tracked threads created via ctx.threads.create()
+      // and only while the mod still holds the threads.create permission.
+      const modPerms = new Set(
+        this.discovered.get(modId)?.manifest.permissions ?? [],
+      );
 
-      const owned = ownedMeta?.[context.threadId];
+      const owned = modPerms.has('threads.create')
+        ? this.store.getOwnedThreads(modId)[context.threadId]
+        : undefined;
 
       if (owned) {
         const parts: string[] = [];
@@ -3208,32 +3225,19 @@ export class ModManager {
           }
 
           const created = this.deps.createThread(input ?? {});
-          const prev =
-            (this.store.getStorageValue(modId, '__mod_threads') as Record<
-              string,
-              {
-                groupKey?: string;
-                mcpServers?: string[];
-                systemPrompt?: string;
-              }
-            > | null) ?? {};
-
-          this.store.setStorageValue(modId, '__mod_threads', {
-            ...prev,
-            [created.id]: {
-              ...(input?.groupKey ? {groupKey: input.groupKey} : {}),
-              ...(input?.mcpServers?.length
-                ? {mcpServers: input.mcpServers.slice(0, 20)}
-                : {}),
-              ...(input?.systemPrompt
-                ? {
-                    systemPrompt: input.systemPrompt.slice(
-                      0,
-                      MAX_THREAD_PROMPT_CHARS,
-                    ),
-                  }
-                : {}),
-            },
+          this.store.setOwnedThread(modId, created.id, {
+            ...(input?.groupKey ? {groupKey: input.groupKey} : {}),
+            ...(input?.mcpServers?.length
+              ? {mcpServers: input.mcpServers.slice(0, 20)}
+              : {}),
+            ...(input?.systemPrompt
+              ? {
+                  systemPrompt: input.systemPrompt.slice(
+                    0,
+                    MAX_THREAD_PROMPT_CHARS,
+                  ),
+                }
+              : {}),
           });
 
           return created;
@@ -3243,11 +3247,7 @@ export class ModManager {
             requirePerm('threads.create');
           }
 
-          const raw =
-            (this.store.getStorageValue(modId, '__mod_threads') as Record<
-              string,
-              {groupKey?: string}
-            > | null) ?? {};
+          const raw = this.store.getOwnedThreads(modId);
 
           const out: ModCreatedThreadInfo[] = [];
 
@@ -3350,7 +3350,7 @@ export class ModManager {
 
           notifyUi();
         },
-        setRailThread: (pageId, threadId, options) => {
+        setRailThread: (pageId, threadId) => {
           requirePerm('ui.slots');
           const cleanId = modUiId(pageId, 'pageId');
 
@@ -3359,8 +3359,6 @@ export class ModManager {
               `Mod "${modId}" has no registered rail page "${cleanId}".`,
             );
           }
-
-          const placement = options?.placement ?? 'main';
 
           if (threadId === null) {
             active.railThreads.delete(cleanId);
@@ -3372,10 +3370,7 @@ export class ModManager {
               true,
             )!;
 
-            active.railThreads.set(cleanId, {
-              threadId: cleanThreadId,
-              placement,
-            });
+            active.railThreads.set(cleanId, {threadId: cleanThreadId});
           }
 
           notifyUi();
@@ -3385,7 +3380,6 @@ export class ModManager {
             modName: item.manifest.name,
             pageId: cleanId,
             threadId,
-            placement,
           });
         },
         registerCommand: def => {

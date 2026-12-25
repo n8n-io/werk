@@ -350,9 +350,11 @@ export class McpService {
     };
   }
 
-  /** Names of all configured MCP servers. */
+  /** Names of all enabled MCP servers. */
   listServerNames(project: McpProject | null = null): string[] {
-    return this.view(project).servers.map(s => s.name);
+    return this.view(project)
+      .servers.filter(s => s.config.disabled !== true && s.state !== 'disabled')
+      .map(s => s.name);
   }
 
   /** One server as `view` shows it, or undefined when there's none of that name. */
@@ -771,13 +773,33 @@ export class McpService {
     }
 
     try {
-      const res = await conn.client.listResources(undefined, {signal});
-      const resources = (res.resources ?? []).map(r => ({
-        uri: r.uri,
-        name: r.name,
-        ...(r.description ? {description: r.description} : {}),
-        ...(r.mimeType ? {mimeType: r.mimeType} : {}),
-      }));
+      const resources: Array<{
+        uri: string;
+        name: string;
+        description?: string;
+        mimeType?: string;
+      }> = [];
+
+      let cursor: string | undefined;
+
+      for (let page = 0; page < 20; page++) {
+        const res = await conn.client.listResources(
+          cursor ? {cursor} : undefined,
+          {signal},
+        );
+
+        for (const r of res.resources ?? []) {
+          resources.push({
+            uri: r.uri,
+            name: r.name,
+            ...(r.description ? {description: r.description} : {}),
+            ...(r.mimeType ? {mimeType: r.mimeType} : {}),
+          });
+        }
+
+        if (!res.nextCursor) break;
+        cursor = res.nextCursor;
+      }
 
       return {ok: true, resources};
     } catch (err) {

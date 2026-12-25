@@ -259,6 +259,7 @@ export function ModsTab({
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importState, setImportState] = useState<{
+    key: number;
     inspected: ModBundleInspectResult;
     dataBase64: string;
   } | null>(null);
@@ -274,7 +275,7 @@ export function ModsTab({
 
       const dataBase64 = btoa(binary);
       const inspected = await host.modsInspectBundle({dataBase64});
-      setImportState({inspected, dataBase64});
+      setImportState({key: Date.now(), inspected, dataBase64});
     } catch (err) {
       showNotice({
         tone: 'error',
@@ -1079,16 +1080,19 @@ export function ModsTab({
         </TabsContent>
       </Tabs>
 
-      <ModImportDialog
-        open={Boolean(importState)}
-        inspected={importState?.inspected ?? null}
-        dataBase64={importState?.dataBase64 ?? null}
-        onClose={() => setImportState(null)}
-        onInstalled={id => {
-          void mods.refresh();
-          mods.selectMod(id);
-        }}
-      />
+      {importState && (
+        <ModImportDialog
+          key={importState.key}
+          open
+          inspected={importState.inspected}
+          dataBase64={importState.dataBase64}
+          onClose={() => setImportState(null)}
+          onInstalled={id => {
+            void mods.refresh();
+            mods.selectMod(id);
+          }}
+        />
+      )}
 
       <Dialog
         open={newModOpen}

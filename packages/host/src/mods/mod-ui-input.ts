@@ -164,7 +164,8 @@ function cleanNavItem(input: unknown, depth = 0): ModRailNavItem {
         : optionalText(badge, 12),
     tone: def.tone !== undefined ? tone(def.tone) : undefined,
     active: def.active === true ? true : undefined,
-    collapsible: def.collapsible === true ? true : undefined,
+    collapsible:
+      typeof def.collapsible === 'boolean' ? def.collapsible : undefined,
     collapsed: def.collapsed === true ? true : undefined,
     ...(children?.length ? {children} : {}),
     ...(typeof def.rpcMethod === 'string' && def.rpcMethod

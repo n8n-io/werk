@@ -68,15 +68,9 @@ test('a cloud-only host opens it in the cloud checkout', () => {
 
 test('a draft without projectId or threadId defaults to the most recent non-bot workspace', () => {
   const {ctx, pushed} = setup();
-  draftModThread(ctx, {prompt: 'p', modelId: 'm1', mcpServers: ['n8n']}, 'M');
+  draftModThread(ctx, {prompt: 'p'}, 'M');
 
-  assert.deepEqual(pushed, [
-    {
-      ...at('app', null, 'local'),
-      modelId: 'm1',
-      mcpServers: ['n8n'],
-    },
-  ]);
+  assert.deepEqual(pushed, [at('app', null, 'local')]);
 });
 
 test('a draft is refused without a workspace a thread can start in', () => {

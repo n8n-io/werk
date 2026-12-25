@@ -69,7 +69,7 @@ function NavItemRow({
   depth: number;
   query: string;
   collapsedMap: Record<string, boolean>;
-  toggleCollapse: (id: string) => void;
+  toggleCollapse: (id: string, currentlyCollapsed: boolean) => void;
 }) {
   const hasChildren = Boolean(item.children?.length);
   const isCollapsed =
@@ -94,7 +94,7 @@ function NavItemRow({
           if (item.rpcMethod) {
             invokeItemRpc(modId, modName, item.rpcMethod, item.rpcPayload);
           } else if (hasChildren && item.collapsible !== false) {
-            toggleCollapse(item.id);
+            toggleCollapse(item.id, isCollapsed);
           }
         }}
         style={{paddingLeft: `${8 + depth * 14}px`}}
@@ -110,7 +110,7 @@ function NavItemRow({
             role="presentation"
             onClick={e => {
               e.stopPropagation();
-              toggleCollapse(item.id);
+              toggleCollapse(item.id, isCollapsed);
             }}
             className="flex size-4 shrink-0 items-center justify-center rounded text-muted hover:text-ink"
           >
@@ -290,8 +290,11 @@ function DeclarativeRailNav({
                       depth={0}
                       query={normalizedQuery}
                       collapsedMap={collapsedItems}
-                      toggleCollapse={id =>
-                        setCollapsedItems(prev => ({...prev, [id]: !prev[id]}))
+                      toggleCollapse={(id, currentlyCollapsed) =>
+                        setCollapsedItems(prev => ({
+                          ...prev,
+                          [id]: !currentlyCollapsed,
+                        }))
                       }
                     />
                   ))}

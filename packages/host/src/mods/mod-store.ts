@@ -25,6 +25,11 @@ export interface StoredModRecord {
   groupId?: string;
   storage?: Record<string, unknown>;
   settings?: Record<string, ModSettingValue>;
+  /** Host-controlled thread ownership metadata (never writable through ctx.storage). */
+  ownedThreads?: Record<
+    string,
+    {groupKey?: string; mcpServers?: string[]; systemPrompt?: string}
+  >;
 }
 
 interface StoredModsDoc {
@@ -272,6 +277,26 @@ export class ModStore {
     if (!rec?.storage || !(key in rec.storage)) return;
     delete rec.storage[key];
     this.scheduleSave();
+  }
+
+  getOwnedThreads(
+    modId: string,
+  ): Record<
+    string,
+    {groupKey?: string; mcpServers?: string[]; systemPrompt?: string}
+  > {
+    return {...this.doc.mods[modId]?.ownedThreads};
+  }
+
+  setOwnedThread(
+    modId: string,
+    threadId: string,
+    meta: {groupKey?: string; mcpServers?: string[]; systemPrompt?: string},
+  ): void {
+    const current = this.doc.mods[modId]?.ownedThreads;
+    this.updateRecord(modId, {
+      ownedThreads: {...current, [threadId]: meta},
+    });
   }
 
   allStorage(modId: string): Record<string, unknown> {

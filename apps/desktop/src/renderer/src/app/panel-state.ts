@@ -44,10 +44,19 @@ export const visiblePanelTabs = (
 ): readonly PanelTab[] => {
   if (activeRailPage) {
     return modPanels
-      .filter(
-        p =>
-          p.railPage === activeRailPage.id && p.modId === activeRailPage.modId,
-      )
+      .filter(p => {
+        if (
+          p.railPage !== activeRailPage.id ||
+          p.modId !== activeRailPage.modId
+        ) {
+          return false;
+        }
+
+        if (p.when === 'git') return hasGit;
+        if (p.when === 'thread') return schedules;
+
+        return true;
+      })
       .map(p => modPanelTabId(p.modId, p.id));
   }
 

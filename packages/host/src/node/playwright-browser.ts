@@ -320,6 +320,7 @@ export class PlaywrightBrowser {
     width,
     script,
     capture,
+    modRpcBridge,
   }) => {
     const preview = this.options.preview;
     if (!preview || this.closed) return null;
@@ -353,6 +354,77 @@ export class PlaywrightBrowser {
             throw new Error('Timed out.');
           }
 
+          if (modRpcBridge) {
+            const MOD_CHECK_RPC_PREFIX = '__WERK_CHECK_RPC__';
+            page.on('console', msg => {
+              const text = msg.text();
+              if (!text.startsWith(MOD_CHECK_RPC_PREFIX)) return;
+
+              void (async () => {
+                let req: {
+                  nonce?: string;
+                  reqId?: number;
+                  method?: string;
+                  payload?: unknown;
+                };
+
+                try {
+                  req = JSON.parse(text.slice(MOD_CHECK_RPC_PREFIX.length));
+                } catch {
+                  return;
+                }
+
+                let reply: {ok: boolean; value?: unknown; error?: string};
+
+                try {
+                  const res = await fetch(modRpcBridge.url, {
+                    method: 'POST',
+                    headers: {
+                      'content-type': 'application/json',
+                      authorization: `Bearer ${modRpcBridge.token}`,
+                    },
+                    body: JSON.stringify({
+                      method: req.method,
+                      payload: req.payload,
+                    }),
+                  });
+
+                  reply = (await res.json()) as {
+                    ok: boolean;
+                    value?: unknown;
+                    error?: string;
+                  };
+                } catch (err) {
+                  reply = {
+                    ok: false,
+                    error: err instanceof Error ? err.message : String(err),
+                  };
+                }
+
+                if (!page || page.isClosed()) return;
+
+                await page
+                  .evaluate(
+                    data =>
+                      (
+                        globalThis as unknown as {
+                          postMessage?: (d: unknown, o: string) => void;
+                        }
+                      ).postMessage?.(data, '*'),
+                    {
+                      __loopModNonce: req.nonce ?? '',
+                      type: 'rpc-res',
+                      reqId: req.reqId,
+                      ok: Boolean(reply.ok),
+                      value: reply.value,
+                      error: reply.error,
+                    },
+                  )
+                  .catch(() => {});
+              })();
+            });
+          }
+
           // No network: only the preview's own files load.
           await page.route('**/*', route => route.abort());
           await page.route(`${PREVIEW_ORIGIN}/**`, async route => {
@@ -384,6 +456,7 @@ export class PlaywrightBrowser {
             errors?: unknown;
             issues?: unknown;
             text?: unknown;
+            stepResults?: unknown;
           };
 
           let screenshot: Uint8Array | undefined;
@@ -412,6 +485,9 @@ export class PlaywrightBrowser {
             errors: list(result?.errors),
             issues: list(result?.issues),
             ...(typeof result?.text === 'string' && {text: result.text}),
+            ...(Array.isArray(result?.stepResults) && result.stepResults.length
+              ? {stepResults: result.stepResults.map(String).slice(0, 20)}
+              : {}),
             ...(screenshot && {screenshot}),
           };
         })(),
