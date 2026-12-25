@@ -631,7 +631,11 @@ export function MainPage(props: Props): ReactNode {
           <BotHello
             bot={bot}
             waiting={
-              <ThreadsProvider threads={workspace.threads} shown={null}>
+              <ThreadsProvider
+                threads={workspace.threads}
+                projects={workspace.projects}
+                shown={null}
+              >
                 <StartedThreadsWaiting
                   sources={props.botWaitingMap.get(bot.id)?.delegatedWaiting}
                 />
@@ -877,7 +881,11 @@ function Transcript({
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>
-      <ThreadsProvider threads={workspace.threads} shown={session.threadId}>
+      <ThreadsProvider
+        threads={workspace.threads}
+        projects={workspace.projects}
+        shown={session.threadId}
+      >
         <LiveTranscriptView
           store={transcriptStore}
           threadId={session.threadId}

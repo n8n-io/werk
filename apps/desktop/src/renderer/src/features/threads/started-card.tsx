@@ -21,7 +21,12 @@ import {revealIn, useRevealTarget} from '@/features/transcript/reveal';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {ShownThreadContext, ThreadsContext} from './threads-context';
+import {projectNameOf} from './started-project';
+import {
+  ProjectsContext,
+  ShownThreadContext,
+  ThreadsContext,
+} from './threads-context';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
@@ -161,13 +166,6 @@ function chosenPlace(p: ThreadProposal): ThreadPlace | undefined {
   );
 }
 
-function projectOf(p: ThreadProposal): string | undefined {
-  return (
-    chosenPlace(p)?.projectName ??
-    p.places.find(x => x.projectId === p.projectId)?.projectName
-  );
-}
-
 /**
  * Threads this one started, together in one card as the subagent card holds subagents started together: a row each,
  * following the thread live from the sidebar's threads. The project is named once in the header when they share one,
@@ -186,6 +184,7 @@ export function StartedThreadsCard({
 }) {
   const threads = useContext(ThreadsContext);
   const shown = useContext(ShownThreadContext);
+  const projects = useContext(ProjectsContext);
   const rows = started.map(s => {
     const thread = threads.find(t => t.id === s.proposal.threadId);
     // A message this thread sent, still waiting for that thread's turn to end.
@@ -197,6 +196,7 @@ export function StartedThreadsCard({
     return {
       ...s,
       thread,
+      project: projectNameOf(s.proposal, projects),
       state: (s.starting
         ? 'running'
         : queued
@@ -215,8 +215,8 @@ export function StartedThreadsCard({
     return [rows.length === 1 ? word : `${n} ${word}`];
   }).join(', ');
 
-  const projects = new Set(rows.map(r => projectOf(r.proposal)));
-  const shared = projects.size === 1 ? [...projects][0] : undefined;
+  const named = new Set(rows.map(r => r.project));
+  const shared = named.size === 1 ? [...named][0] : undefined;
 
   const card = (
     <RunCard
@@ -244,7 +244,7 @@ export function StartedThreadsCard({
               thread={r.thread}
               state={r.state}
               starting={r.starting}
-              project={shared ? undefined : projectOf(r.proposal)}
+              project={shared ? undefined : r.project}
             />
           </li>
         ))}
