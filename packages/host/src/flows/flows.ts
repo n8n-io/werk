@@ -11,8 +11,11 @@ import type {
   DecideFlowInput,
   FlowAction,
   FlowDecision,
+  FlowComparisons,
   FlowDecisionResult,
+  FlowEvidence,
   FlowItem,
+  FlowItemView,
   MoveFlowItemInput,
   PauseFlowItemInput,
   RetryFlowItemInput,
@@ -28,6 +31,7 @@ import {
   stageTurnMessage,
 } from '../board/stages';
 import type {StoredProject, ThreadMeta} from '../stores/workspace-store';
+import {comparisonsOf, summarize} from './comparisons';
 import {
   cancelItem,
   checkInReviewer,
@@ -39,11 +43,14 @@ import {
   flowStage,
   isOpen,
   moveByHand,
+  presentEvidence,
   refreshReview,
   reportOutcome,
   requestReview,
   startItem,
 } from './engine';
+import {captureEvidence, saidThen} from './evidence';
+import {type Evaluate, Shadow} from './shadow';
 import {type FlowRecord, FlowStore} from './store';
 
 const GONE = "That card isn't on the board anymore.";
@@ -125,7 +132,12 @@ function cardState(
       revision: item.revision,
       attempt: attempt.number,
       ...(request && {
-        request: {id: request.id, kind: request.kind, choices: request.choices},
+        request: {
+          id: request.id,
+          kind: request.kind,
+          choices: request.choices,
+          ...(request.evidenceId && {evidenceId: request.evidenceId}),
+        },
       }),
       ...(item.paused && {paused: true}),
       ...(item.problem && {problem: item.problem}),
@@ -163,14 +175,20 @@ export class Flows {
   private constructor(
     private readonly ctx: AppContext,
     private readonly store: FlowStore,
+    private readonly shadow: Shadow,
     private readonly hostId: string,
   ) {}
 
-  static async open(ctx: AppContext, hostId: string): Promise<Flows> {
+  static async open(
+    ctx: AppContext,
+    hostId: string,
+    /** Stands in for the evaluator's model in tests. */
+    evaluate?: Evaluate,
+  ): Promise<Flows> {
     const store = new FlowStore(ctx.storage.logs);
     await store.open();
 
-    return new Flows(ctx, store, hostId);
+    return new Flows(ctx, store, new Shadow(ctx, store, evaluate), hostId);
   }
 
   /** Whether a card sent to the board now is tracked by a flow. Cloud threads aren't yet: only this computer runs them. */
@@ -290,11 +308,128 @@ export class Flows {
     };
   }
 
+  /** What a person sees of a card: its question, what there is to decide on, and what happened so far. */
+  async view(itemId: string): Promise<FlowItemView> {
+    const record = this.need(itemId);
+    const {item, attempts, decisions} = record;
+    const evidence = this.evidenceAsked(record);
+
+    return {
+      item: {
+        id: item.id,
+        threadId: item.threadId,
+        title: item.title,
+        ...(item.objective !== undefined && {objective: item.objective}),
+        stageId: item.stageId,
+        status: item.status,
+        revision: item.revision,
+        attempt: item.attempt,
+        ...(item.request && {request: item.request}),
+      },
+      stages: item.flow.stages.map(({id, name}) => ({id, name})),
+      ...(evidence && {
+        evidence: {
+          ...evidence,
+          said: saidThen(
+            await this.ctx.threads.events(item.threadId),
+            evidence,
+          ),
+        },
+      }),
+      evaluated: this.shadow.watches(record),
+      attempts,
+      decisions,
+      comparisons: comparisonsOf(record),
+    };
+  }
+
+  comparisons(projectId: string): FlowComparisons {
+    return summarize(
+      this.store.all().filter(r => r.item.projectId === projectId),
+    );
+  }
+
+  private evidenceAsked({item, evidence}: FlowRecord) {
+    return evidence.find(e => e.id === item.request?.evidenceId);
+  }
+
   /** A person answers a card's question. Sending the same command again gives the same answer. */
   decide(input: DecideFlowInput): Promise<FlowDecisionResult> {
-    return this.command(input, record =>
-      decideRequest(record.item, input, record.attempts, clock),
+    return this.command(input, async record => {
+      const {item} = record;
+      const choice = item.request?.choices.find(c => c.id === input.choiceId);
+
+      // Moving on vouches for the work as it is now. Sending it back doesn't, so that never has to wait.
+      if (
+        item.request?.id === input.requestId &&
+        item.request.kind === 'gate' &&
+        choice?.outcome === 'continue'
+      )
+        await this.mustBeWhatTheySaw(record);
+
+      return decideRequest(item, input, record.attempts, clock);
+    });
+  }
+
+  private busy(threadId: string): boolean {
+    return (
+      this.ctx.threads.running(threadId) || this.ctx.isStartingTurn(threadId)
     );
+  }
+
+  private async mustBeWhatTheySaw(record: FlowRecord): Promise<void> {
+    if (this.busy(record.item.threadId))
+      throw new FlowRefused(
+        'stale',
+        'The agent is working on this again. Wait until it is done, then decide.',
+      );
+
+    const seen = this.evidenceAsked(record);
+    const now = await this.refreeze(record);
+    if (!now) return;
+    const files = now.changed ?? [];
+    const named = files.slice(0, 3).join(', ');
+
+    throw new FlowRefused(
+      'stale',
+      !seen
+        ? 'The evidence was still being collected. Look at it, then decide.'
+        : files.length
+          ? `The work changed since you looked at it: ${named}${files.length > 3 ? ` and ${files.length - 3} more` : ''}. Check it again before you decide.`
+          : 'The work changed since you looked at it. Check it again before you decide.',
+    );
+  }
+
+  /** Takes a gate's evidence again and shows it if it's different. Runs inside the item's lock. */
+  private async refreeze(
+    record: FlowRecord,
+  ): Promise<FlowEvidence | undefined> {
+    const {item, evidence, decisions} = record;
+    const seen = this.evidenceAsked(record);
+    const lastDecided = decisions.findLast(d => d.evidenceId)?.evidenceId;
+    const now = await captureEvidence(
+      this.ctx,
+      item,
+      seen ?? evidence.find(e => e.id === lastDecided),
+    );
+
+    if (now.fingerprint === seen?.fingerprint) return undefined;
+    const saved = await this.store.commit(presentEvidence(item, now, clock));
+    this.show(saved.item);
+    await this.shadow.consider(saved);
+
+    return now;
+  }
+
+  /** Freezes what there is to decide on, once the agent has stopped touching it. */
+  private async present(itemId: string): Promise<void> {
+    await this.store.exclusive(itemId, async () => {
+      const record = this.need(itemId);
+      const {request, threadId, hostId} = record.item;
+      if (request?.kind !== 'gate' || hostId !== this.hostId) return;
+      if (this.busy(threadId)) return;
+      await this.refreeze(record);
+    });
   }
 
   /** A person moves a card by hand. */
@@ -306,7 +441,7 @@ export class Flows {
 
   private async command(
     input: {itemId: string; commandId: string},
-    run: (record: FlowRecord) => FlowChange,
+    run: (record: FlowRecord) => FlowChange | Promise<FlowChange>,
   ): Promise<FlowDecisionResult> {
     this.requireEnabled();
 
@@ -452,6 +587,7 @@ export class Flows {
     if (!board) throw new Error('Set up the board first.');
     const {paused: was, ...flow} = board.flow ?? {enabled: false, version: 1};
     const paused = input.paused ?? was;
+    const evaluator = input.evaluator ?? flow.evaluator;
 
     store.updateBoard(input.projectId, {
       ...board,
@@ -459,9 +595,11 @@ export class Flows {
         ...flow,
         enabled: input.enabled ?? flow.enabled,
         ...(paused && {paused: true}),
+        ...(evaluator && {evaluator}),
       },
     });
 
+    if (!evaluator?.enabled) this.shadow.stopProject(input.projectId);
     this.ctx.broadcastWorkspace();
     if (Boolean(was) === Boolean(paused)) return;
 
@@ -487,9 +625,11 @@ export class Flows {
     const bot = this.ctx.bots.ofThread(threadId);
     if (bot) return this.reviewed(bot, threadId, ok);
     const item = this.itemOf(threadId);
-    if (!ok || !item) return;
+    if (!item) return;
     // The session says a turn ended just before it stops running.
     await new Promise(resolve => setImmediate(resolve));
+    await this.present(item.id);
+    if (!ok) return;
 
     await this.reviewIfDone(item.id);
   }
@@ -642,10 +782,13 @@ export class Flows {
 
   /** Picks up where the last run of the host stopped. */
   async start(): Promise<void> {
-    for (const {item} of this.store.all()) {
+    for (const record of this.store.all()) {
+      const {item} = record;
       if (item.hostId !== this.hostId) continue;
 
       try {
+        await this.shadow.closeInterrupted(record);
+
         // Closed, but the app may have stopped before its card said so.
         if (!isOpen(item)) {
           this.takeDown(item);
@@ -665,6 +808,8 @@ export class Flows {
         await this.recover(item.id);
         await this.refresh(item.id, false);
         await this.reviewIfDone(item.id);
+        if (item.request && !item.request.evidenceId)
+          await this.present(item.id);
       } catch (err) {
         console.error(`[flows] could not pick up "${item.title}":`, err);
       }

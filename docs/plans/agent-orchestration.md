@@ -1,6 +1,6 @@
 # RFC: Agent orchestration and progressive delegation in n8n Werk
 
-- **Status:** Draft for discussion · 25 December 2026 · step 1 of the delivery plan is built, behind an opt-in
+- **Status:** Draft for discussion · 25 December 2026 · steps 1 and 2 of the delivery plan are built, behind an opt-in
 - **First surface:** Desktop Board, opt-in per project, one local host
 - **Decision requested:** Build a versioned flow engine in the host and test it at one existing human decision before delegating any new action.
 
@@ -106,7 +106,8 @@ Keep policies and routing in the host, not in prompts, the renderer or the core 
 - `packages/host/src/flows/engine.ts`: deterministic transition validation. Given a pinned definition, the current state, applicable restrictions and a command, it returns the decision and any pending actions, or refuses. No model calls or writes here.
 - `packages/host/src/flows/store.ts`: one append-only log per item. Everything a command changes is a single entry, so a crash keeps all of it or none.
 - `packages/host/src/flows/flows.ts`: commits decisions, sends pending actions, recovers after interruption, and projects the item onto its Board card. The card is a picture of the item, never a second source.
-- An evaluator beside them assembles the allowed evidence, requests a structured recommendation and validates its references. Add insights only once there is history to analyze.
+- `packages/host/src/flows/evidence.ts`: freezes what a question is about once the agent's turn ends, as git trees, hashes and a turn's number. Code, proof and conversation are never copied into the record.
+- `packages/host/src/flows/shadow.ts` and `comparisons.ts`: put the same evidence to an evaluator and compare its answer once the person has decided. An evaluation is written beside the item, with no way to change it. Add insights only once there is history to analyze.
 
 The opt-in and the flow version live with the project's board settings. A message or trigger names its attempt in its intent, which only the host sets, so a result can be tied to an attempt without trusting its text.
 
@@ -150,6 +151,7 @@ A proposed policy change must show the rule, scope, affected historical cases, c
 1. **Foundation, behind an opt-in.** Implement one fixed flow matching the current Board preset, one primary worker and a durable item history. Leave existing projects and in-flight legacy cards on the old path. A flow card has one routing authority; legacy move and remove commands cannot bypass it. Prove parity for stage prompts, bot feedback, approval, send-back and completion. Cloud threads and other computers on the account stay out: an item is run by the computer that started it.
 2. **First user release: Proof in shadow.** Add the decision card, evidence snapshot, optional blind evaluator and comparison history. Existing publication permissions and gates stay intact. Verify that a disabled evaluator costs nothing and a slow or failed evaluator cannot hold up a person.
 3. **First delegated rule.** Offer one bounded request for missing evidence, only after explicit opt-in. A repeated gap escalates. Compare unnecessary requests and corrections with the human baseline. Revoke the rule without losing history.
+   - _As built, for this step to start from:_ reasons are optional; the evaluator is off by default and limited to 20 questions a day; it runs on the card's own model unless another is picked; it reads text proof but can't open images or recordings, and is told so.
 4. **Reference flow.** Add Check / Decide / Triage, named terminal outcomes, conditional second review and bounded rework. Demonstrate that Fix and Dismiss can be delegated independently. Add new intake sources only after deduplication and pause behavior are proven.
 5. **Later, if justified.** Conversational authoring, richer historical comparisons, reusable templates, parallel workers, non-code stages and remote execution. No general workflow editor, distributed scheduler, automatic policy promotion or autonomous merge in the first release.
 

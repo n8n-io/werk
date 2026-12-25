@@ -14,6 +14,8 @@ import {boardToolProvider} from '../src/board/board-tool.ts';
 import {Bots} from '../src/bots/bots.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {Flows} from '../src/flows/flows.ts';
+import type {Evaluate} from '../src/flows/shadow.ts';
+import {localGit} from '../src/git/git-host.ts';
 import {
   MessageQueue,
   type OutgoingMessage,
@@ -25,6 +27,16 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 /** Lets everything a call set off finish: saves, triggers, and the turns they start. */
 export async function settle(): Promise<void> {
   for (let i = 0; i < 12; i++) await tick();
+}
+
+/** Waits for something that takes real time, such as git. */
+export async function until(done: () => unknown, what = 'it'): Promise<void> {
+  for (let i = 0; i < 500; i++) {
+    if (done()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+
+  assert.fail(`${what} never happened`);
 }
 
 export interface Turn {
@@ -50,6 +62,11 @@ export class Rig {
   startError: string | undefined;
   /** The app is gone: whatever is sent now never arrives. */
   dead = false;
+  /** The checkout every thread works in; none, as in a project without git, unless the test sets it. */
+  repo: string | undefined;
+  /** The evaluator's model. */
+  evaluate: Evaluate = () => assert.fail('the evaluator is off');
+  readonly pushed: {name: string; value: unknown}[] = [];
   ctx!: AppContext;
   private readonly running = new Set<string>();
   private readonly status = new Map<string, TurnStatus>();
@@ -203,7 +220,15 @@ export class Rig {
         modelFor: () => model,
         model: () => model,
         featureFlag: (id: string) => id === 'board' && this.boardOn,
+        secretValues: () => ['a-saved-credential'],
       },
+      events: {
+        push: (name: string, value: unknown) => this.pushed.push({name, value}),
+      },
+      threadRepos: async () =>
+        this.repo
+          ? [{key: 'app', remote: null, dir: this.repo, host: localGit}]
+          : [],
       effectivePlacement: (p: string) => p ?? 'local',
       placements: () => ['local'],
       broadcastWorkspace: () => {},
@@ -227,7 +252,10 @@ export class Rig {
     } as unknown as AppContext;
 
     this.ctx = ctx;
-    (ctx as {flows: Flows}).flows = await Flows.open(ctx, 'host-1');
+    (ctx as {flows: Flows}).flows = await Flows.open(ctx, 'host-1', (...args) =>
+      this.evaluate(...args),
+    );
+
     await ctx.flows.start();
   }
 

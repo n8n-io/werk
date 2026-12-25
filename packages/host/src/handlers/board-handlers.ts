@@ -16,6 +16,8 @@ type BoardHandlers = Pick<
   | 'moveFlowItem'
   | 'pauseFlowItem'
   | 'retryFlowItem'
+  | 'getFlowItem'
+  | 'getFlowComparisons'
 >;
 
 export function boardHandlers(ctx: AppContext): BoardHandlers {
@@ -71,5 +73,7 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     },
     pauseFlowItem: input => ctx.flows.pause(input),
     retryFlowItem: input => ctx.flows.retry(input),
+    getFlowItem: itemId => ctx.flows.view(itemId),
+    getFlowComparisons: projectId => ctx.flows.comparisons(projectId),
   };
 }

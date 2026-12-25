@@ -1,6 +1,8 @@
 import type {
   FlowAttempt,
   FlowDecision,
+  FlowEvaluation,
+  FlowEvidence,
   FlowItem,
 } from '@n8n-werk/protocol/host-api/flows';
 
@@ -18,6 +20,8 @@ interface Entry {
   item: FlowItem;
   ended?: FlowAttempt;
   decision?: FlowDecision;
+  evidence?: FlowEvidence;
+  evaluation?: FlowEvaluation;
 }
 
 /** An item with everything that happened to it. */
@@ -26,22 +30,29 @@ export interface FlowRecord {
   /** Attempts that are over, oldest first. */
   attempts: FlowAttempt[];
   decisions: FlowDecision[];
+  evidence: FlowEvidence[];
+  /** Kept beside the item, never part of it: see `addEvaluation`. */
+  evaluations: FlowEvaluation[];
 }
 
-function fold(record: FlowRecord | undefined, entry: Entry): FlowRecord {
-  const {ended} = entry;
-  const attempts = record?.attempts ?? [];
+/** The list with `entry` in it, in the place of the one with its id if there is one. */
+const upsert = <T extends {id: string}>(
+  list: readonly T[] = [],
+  entry: T | undefined,
+): T[] =>
+  !entry
+    ? [...list]
+    : list.some(x => x.id === entry.id)
+      ? list.map(x => (x.id === entry.id ? entry : x))
+      : [...list, entry];
 
+function fold(record: FlowRecord | undefined, entry: Entry): FlowRecord {
   return {
     item: entry.item,
-    attempts: !ended
-      ? attempts
-      : attempts.some(a => a.id === ended.id)
-        ? attempts.map(a => (a.id === ended.id ? ended : a))
-        : [...attempts, ended],
-    decisions: entry.decision
-      ? [...(record?.decisions ?? []), entry.decision]
-      : (record?.decisions ?? []),
+    attempts: upsert(record?.attempts, entry.ended),
+    decisions: upsert(record?.decisions, entry.decision),
+    evidence: upsert(record?.evidence, entry.evidence),
+    evaluations: upsert(record?.evaluations, entry.evaluation),
   };
 }
 
@@ -91,10 +102,26 @@ export class FlowStore {
   }
 
   /** Saves a change. It's on disk before this resolves, and nothing changed when it throws. */
-  async commit(change: FlowChange): Promise<FlowRecord> {
-    const {id} = change.item;
+  commit(change: FlowChange): Promise<FlowRecord> {
+    return this.write({v: 1, ...change});
+  }
+
+  /**
+   * Adds an evaluator's answer to an item's history. The item is written as it stands, so whatever the answer is and
+   * whenever it comes, it can't move the card, answer its question or change its revision.
+   */
+  async addEvaluation(
+    itemId: string,
+    evaluation: FlowEvaluation,
+  ): Promise<FlowRecord | undefined> {
+    const item = this.records.get(itemId)?.item;
+
+    return item && this.write({v: 1, item, evaluation});
+  }
+
+  private async write(entry: Entry): Promise<FlowRecord> {
+    const {id} = entry.item;
     const stream = `${FLOW_LOGS}${id}.jsonl`;
-    const entry: Entry = {v: 1, ...change};
 
     if (this.clean.delete(id) || !this.records.has(id)) {
       await this.logs.append(stream, [entry]);

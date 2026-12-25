@@ -1,0 +1,135 @@
+import type {
+  FlowAttempt,
+  FlowChoice,
+  FlowDecision,
+  FlowItemView,
+} from '@n8n-werk/protocol/host-api/flows';
+
+type Stages = FlowItemView['stages'];
+
+const nameOf = (stages: Stages, id: string | null | undefined) =>
+  stages.find(s => s.id === id)?.name ?? id ?? 'Done';
+
+/** The question a person is asked, naming what a yes leads to. */
+export function questionOf({item, stages}: FlowItemView): string {
+  if (!item.request) return item.title;
+  if (item.request.kind === 'limit') return 'Where should this go next?';
+  const next = item.request.choices.find(c => c.outcome === 'continue');
+
+  return next?.to
+    ? `Is this ready for ${nameOf(stages, next.to)}?`
+    : 'Is this done?';
+}
+
+/** What a choice does, on its button. */
+export function choiceLabel(
+  {outcome, to}: Pick<FlowChoice, 'outcome' | 'to'>,
+  stages: Stages,
+): string {
+  if (outcome === 'more-evidence') return 'Ask for more evidence';
+  if (outcome === 'send-back') return `Send back to ${nameOf(stages, to)}`;
+
+  return to ? `Continue to ${nameOf(stages, to)}` : 'Mark as done';
+}
+
+/** The choice with this id, as its button says it, for one that was made earlier. */
+export function answerLabel(
+  choiceId: string | undefined,
+  stages: Stages,
+): string {
+  const [outcome, to] = (choiceId ?? '').split(/:(.*)/);
+
+  return choiceLabel(
+    {
+      outcome: outcome as FlowChoice['outcome'],
+      to: !to || to === 'done' ? null : to,
+    },
+    stages,
+  );
+}
+
+export interface TimelineEntry {
+  key: string;
+  at: number;
+  text: string;
+  detail?: string;
+  /** Didn't go as it should have. */
+  problem?: boolean;
+}
+
+function decisionText(d: FlowDecision, stages: Stages): string {
+  const you = d.actor.kind === 'person';
+  const to = nameOf(stages, d.to);
+  if (d.outcome === 'more-evidence') return 'You asked for more evidence';
+  if (d.override) return `You moved it to ${to} by hand`;
+  if (d.outcome === 'send-back')
+    return `${you ? 'You' : 'The agent'} sent it back to ${to}`;
+  if (d.to === null) return `${you ? 'You' : 'The agent'} marked it as done`;
+
+  return `${you ? 'You' : 'The agent'} moved it on to ${to}`;
+}
+
+function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
+  const stage = nameOf(stages, a.stageId);
+
+  return [
+    // Every other attempt starts with a decision, which is told as one.
+    ...(a.fromStageId === undefined
+      ? [{key: a.id, at: a.startedAt, text: `Started in ${stage}`}]
+      : []),
+    ...(a.review?.reviewers ?? []).flatMap((r): TimelineEntry[] => {
+      if (r.status === 'pending' || !r.at) return [];
+      const entry = {key: `${a.id}:${r.botId}`, at: r.at};
+
+      if (r.status === 'checked')
+        return [
+          {
+            ...entry,
+            text: `${r.name} checked it`,
+            ...(r.feedback && {detail: r.feedback}),
+          },
+        ];
+
+      return [
+        {
+          ...entry,
+          problem: true,
+          text:
+            r.status === 'failed'
+              ? `${r.name} couldn't finish its review`
+              : `${r.name} stopped reviewing this stage, so it never answered`,
+        },
+      ];
+    }),
+    ...(a.lateReviews ?? []).map(r => ({
+      key: `${a.id}:${r.botId}:late`,
+      at: r.at,
+      text: `${r.name} answered about attempt ${a.number} at ${stage} after the card had moved on. It didn't count`,
+      ...(r.feedback && {detail: r.feedback}),
+    })),
+  ];
+}
+
+/** What happened to a card, oldest first. */
+export function timelineOf(view: FlowItemView): TimelineEntry[] {
+  const {item, stages, attempts, decisions} = view;
+  const all = [
+    ...new Map([...attempts, item.attempt].map(a => [a.id, a])).values(),
+  ];
+
+  const attemptText = (d: FlowDecision) => {
+    const started = all.find(a => a.startedAt === d.at && a.stageId === d.to);
+
+    return started && started.number > 1 ? ` (attempt ${started.number})` : '';
+  };
+
+  return [
+    ...all.flatMap(a => attemptEntries(a, stages)),
+    ...decisions.map(d => ({
+      key: d.id,
+      at: d.at,
+      text: decisionText(d, stages) + attemptText(d),
+      ...(d.reason && {detail: d.reason}),
+    })),
+  ].sort((a, b) => a.at - b.at);
+}

@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {
+  FlowAttempt,
+  FlowDecision,
+  FlowItemView,
+} from '@n8n-werk/protocol/host-api/flows';
+
+import {
+  answerLabel,
+  questionOf,
+  timelineOf,
+} from '../src/renderer/src/features/board/flow-text.ts';
+
+const stages = [
+  {id: 'build', name: 'Build'},
+  {id: 'proof', name: 'Proof'},
+  {id: 'pr', name: 'Prepare PR'},
+];
+
+const attempt = (over: Partial<FlowAttempt>): FlowAttempt => ({
+  id: 'a',
+  stageId: 'build',
+  number: 1,
+  cause: 'entered',
+  startedAt: 1,
+  ...over,
+});
+
+const view = (over: Partial<FlowItemView> = {}): FlowItemView => ({
+  item: {
+    id: 'i',
+    threadId: 't',
+    title: 'Fix export',
+    stageId: 'proof',
+    status: 'waiting',
+    revision: 3,
+    attempt: attempt({
+      id: 'c',
+      stageId: 'proof',
+      number: 2,
+      fromStageId: 'build',
+      startedAt: 30,
+    }),
+    request: {
+      id: 'q',
+      attemptId: 'c',
+      stageId: 'proof',
+      kind: 'gate',
+      openedAt: 31,
+      choices: [
+        {id: 'continue:pr', outcome: 'continue', to: 'pr'},
+        {id: 'send-back:build', outcome: 'send-back', to: 'build'},
+      ],
+    },
+  },
+  stages,
+  evaluated: false,
+  attempts: [],
+  decisions: [],
+  comparisons: [],
+  ...over,
+});
+
+const decision = (over: Partial<FlowDecision>): FlowDecision => ({
+  id: 'd',
+  revision: 1,
+  flowVersion: 1,
+  attemptId: 'a',
+  outcome: 'continue',
+  from: 'build',
+  to: 'proof',
+  status: 'working',
+  actor: {kind: 'worker', threadId: 't'},
+  at: 20,
+  ...over,
+});
+
+test('the question names what a yes leads to', () => {
+  assert.equal(questionOf(view()), 'Is this ready for Prepare PR?');
+  const v = view();
+  v.item.request!.choices[0]!.to = null;
+  assert.equal(questionOf(v), 'Is this done?');
+  v.item.request!.kind = 'limit';
+  assert.equal(questionOf(v), 'Where should this go next?');
+});
+
+test("an earlier answer reads as its button did, also for a stage that's gone", () => {
+  assert.equal(answerLabel('send-back:build', stages), 'Send back to Build');
+  assert.equal(
+    answerLabel('more-evidence:proof', stages),
+    'Ask for more evidence',
+  );
+
+  assert.equal(answerLabel('continue:done', stages), 'Mark as done');
+  assert.equal(answerLabel('continue:old:one', stages), 'Continue to old:one');
+});
+
+test('the history tells checked, failed, gone and late reviews apart', () => {
+  const entries = timelineOf(
+    view({
+      attempts: [
+        attempt({
+          review: {
+            phase: 'checked',
+            reviewers: [
+              {
+                botId: '1',
+                name: 'A',
+                status: 'checked',
+                at: 10,
+                feedback: 'Add a test.',
+              },
+              {botId: '2', name: 'B', status: 'failed', at: 11},
+              {botId: '3', name: 'C', status: 'removed', at: 12},
+              {botId: '4', name: 'D', status: 'pending'},
+            ],
+          },
+          lateReviews: [{botId: '2', name: 'B', at: 25, feedback: 'Too late.'}],
+        }),
+      ],
+      decisions: [
+        decision({at: 30}),
+        decision({
+          id: 'e',
+          at: 40,
+          actor: {kind: 'person'},
+          outcome: 'send-back',
+          to: 'build',
+          reason: 'Not yet.',
+        }),
+      ],
+    }),
+  );
+
+  assert.deepEqual(
+    entries.map(e => [e.text, e.detail, Boolean(e.problem)]),
+    [
+      ['Started in Build', undefined, false],
+      ['A checked it', 'Add a test.', false],
+      ["B couldn't finish its review", undefined, true],
+      ['C stopped reviewing this stage, so it never answered', undefined, true],
+      [
+        "B answered about attempt 1 at Build after the card had moved on. It didn't count",
+        'Too late.',
+        false,
+      ],
+      ['The agent moved it on to Proof (attempt 2)', undefined, false],
+      ['You sent it back to Build', 'Not yet.', false],
+    ],
+  );
+});
+
+test('a finished attempt that is also the current one is told once', () => {
+  const v = view();
+  v.item.attempt = attempt({endedAt: 50});
+  v.attempts = [v.item.attempt];
+  assert.deepEqual(
+    timelineOf(v).map(e => e.text),
+    ['Started in Build'],
+  );
+});

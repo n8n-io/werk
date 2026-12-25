@@ -93,7 +93,9 @@ import {
 import {
   ConfigureFlowInput,
   DecideFlowInput,
+  type FlowComparisons,
   type FlowDecisionResult,
+  type FlowItemView,
   MoveFlowItemInput,
   PauseFlowItemInput,
   RetryFlowItemInput,
@@ -1705,6 +1707,10 @@ export const invokes = {
   pauseFlowItem: returns()(z.tuple([PauseFlowItemInput])),
   /** Sends again what didn't reach a tracked card's thread or reviewers. */
   retryFlowItem: returns()(z.tuple([RetryFlowItemInput])),
+  /** A tracked card's question, evidence and history. */
+  getFlowItem: returns<FlowItemView>()(z.tuple([Id])),
+  /** How a project's evaluator compares with the people who decided. */
+  getFlowComparisons: returns<FlowComparisons>()(z.tuple([Id])),
   listScratchpadPads: returns<ScratchpadPad[]>()(none),
   getScratchpadPad: returns<ScratchpadPad | null>()(z.tuple([ScratchpadPadId])),
   upsertScratchpadPad: returns<ScratchpadPad>()(
@@ -1956,6 +1962,8 @@ export interface Pushes {
   scriptsChanged: {projectId: string};
   /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
   todosChanged: null;
+  /** An evaluator answered a question that was decided already: a view of the item should fetch it again. */
+  flowChanged: {itemId: string};
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
   threadImportRequested: null;
   /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */

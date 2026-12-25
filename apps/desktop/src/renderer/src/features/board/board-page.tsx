@@ -20,9 +20,11 @@ import {
   CornerUpLeftIcon,
   EllipsisIcon,
   GitBranchIcon,
+  HistoryIcon,
   MessageSquareIcon,
   PauseIcon,
   PlusIcon,
+  ScaleIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
@@ -57,7 +59,8 @@ import {cn} from '@/lib/utils';
 import {BoardOnboarding} from './board-onboarding';
 import {ExistingThreadPicker} from './existing-thread-picker';
 import {FlowCardNotes} from './flow-card';
-import {approveTracked, moveTracked} from './move-tracked';
+import {FlowDecision} from './flow-decision';
+import {FlowSettings} from './flow-settings';
 import {NewTaskPopover} from './new-task-popover';
 
 const BOARD_EVENTS = new Set([
@@ -155,6 +158,8 @@ export function BoardPage({
   } | null>(null);
 
   const [sendBackReason, setSendBackReason] = useState('');
+  const [openItemId, setOpenItemId] = useState<string | null>(null);
+  const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingBoard, setDeletingBoard] = useState(false);
 
@@ -271,11 +276,9 @@ export function BoardPage({
     if (busyIds.has(threadId)) return;
     markBusy(threadId, true);
     setError(null);
-    const board = threads.find(t => t.id === threadId)?.board;
 
     try {
-      if (board?.flow) await approveTracked(board.flow);
-      else await host.approveBoardCard({threadId});
+      await host.approveBoardCard({threadId});
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -320,9 +323,14 @@ export function BoardPage({
 
     try {
       if (opts?.flow) {
-        await moveTracked(opts.flow, {
+        const {itemId, revision} = opts.flow;
+        await host.moveFlowItem({
+          itemId,
+          expectedRevision: revision,
           toStageId,
           ...(opts.reason && {reason: opts.reason}),
+          // Named after what they saw and chose, so trying again after a lost answer gets that answer.
+          commandId: `${itemId}:${revision}:move:${toStageId}`,
         });
       } else {
         await host.moveBoardCard({
@@ -529,6 +537,12 @@ export function BoardPage({
                   Pause tracked tasks
                 </DropdownMenuCheckboxItem>
               )}
+              {flow && (
+                <DropdownMenuItem onClick={() => setFlowSettingsOpen(true)}>
+                  <ScaleIcon size={13} />
+                  Evaluator…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
@@ -646,7 +660,10 @@ export function BoardPage({
                       );
 
                       const isBusy = busyIds.has(card.id);
-                      const isSendingBack = sendBackCard?.threadId === card.id;
+                      // A question that came up while the form was open is answered in its own panel.
+                      const isSendingBack =
+                        sendBackCard?.threadId === card.id &&
+                        !(b.flow && b.status === 'waiting');
 
                       return (
                         <div
@@ -668,6 +685,17 @@ export function BoardPage({
                             >
                               {card.title}
                             </button>
+                            {b.flow && (
+                              <button
+                                type="button"
+                                onClick={() => setOpenItemId(b.flow!.itemId)}
+                                title="What happened to this task"
+                                aria-label="Task history"
+                                className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                              >
+                                <HistoryIcon size={12} />
+                              </button>
+                            )}
                             {b.flow &&
                               !b.flow.paused &&
                               b.status !== 'done' && (
@@ -835,7 +863,16 @@ export function BoardPage({
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5 pt-0.5">
-                              {b.status === 'waiting' ? (
+                              {b.flow && b.status === 'waiting' ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => setOpenItemId(b.flow!.itemId)}
+                                >
+                                  Review
+                                </Button>
+                              ) : b.status === 'waiting' ? (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -867,27 +904,28 @@ export function BoardPage({
                                 )
                               )}
 
-                              {prevStage && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-6 gap-1 px-2 text-[11px] text-muted-ink hover:text-ink"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setSendBackCard({
-                                      threadId: card.id,
-                                      toStageId: prevStage.id,
-                                      flow: b.flow,
-                                    });
+                              {prevStage &&
+                                !(b.flow && b.status === 'waiting') && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 gap-1 px-2 text-[11px] text-muted-ink hover:text-ink"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setSendBackCard({
+                                        threadId: card.id,
+                                        toStageId: prevStage.id,
+                                        flow: b.flow,
+                                      });
 
-                                    setSendBackReason('');
-                                  }}
-                                >
-                                  <CornerUpLeftIcon size={11} />
-                                  Back
-                                </Button>
-                              )}
+                                      setSendBackReason('');
+                                    }}
+                                  >
+                                    <CornerUpLeftIcon size={11} />
+                                    Back
+                                  </Button>
+                                )}
                             </div>
                           )}
                         </div>
@@ -911,6 +949,30 @@ export function BoardPage({
           onSave={handleSaveStage}
           onAddBot={(name, job) => handleAddStageBot(editingStage, name, job)}
           onOpenBotThread={onOpenThread}
+        />
+      )}
+
+      {flowSettingsOpen && (
+        <FlowSettings
+          project={project}
+          onClose={() => setFlowSettingsOpen(false)}
+          onOpenItem={itemId => {
+            setFlowSettingsOpen(false);
+            setOpenItemId(itemId);
+          }}
+        />
+      )}
+
+      {openItemId && (
+        <FlowDecision
+          key={openItemId}
+          itemId={openItemId}
+          revision={
+            boardThreads.find(t => t.board?.flow?.itemId === openItemId)?.board
+              ?.flow?.revision ?? 0
+          }
+          onClose={() => setOpenItemId(null)}
+          onOpenThread={onOpenThread}
         />
       )}
 

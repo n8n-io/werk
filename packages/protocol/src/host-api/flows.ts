@@ -2,6 +2,16 @@ import {z} from 'zod';
 
 import {Id} from './inputs.ts';
 
+/** A model that answers a gate's question too, so its judgement can be compared with the person's. */
+export const FlowEvaluatorSettings = z.object({
+  enabled: z.boolean(),
+  /** The model it runs on; the card's own when left out. */
+  modelId: z.string().min(1).max(200).optional(),
+  /** Evaluations it may make in a day. Past it, questions go without one. */
+  dailyLimit: z.number().int().min(1).max(500),
+});
+export type FlowEvaluatorSettings = z.infer<typeof FlowEvaluatorSettings>;
+
 /**
  * A project's opt-in to flows, kept with its board. Cards sent to the board while it's on are tracked by a durable
  * work item; ones already on the board stay on the legacy path, and tracked ones stay tracked once it's off.
@@ -12,6 +22,7 @@ export const ProjectFlowSettings = z.object({
   paused: z.boolean().optional(),
   /** Goes up whenever the stages change. Items keep the version they started with. */
   version: z.number().int().min(1),
+  evaluator: FlowEvaluatorSettings.optional(),
 });
 export type ProjectFlowSettings = z.infer<typeof ProjectFlowSettings>;
 
@@ -94,6 +105,55 @@ export interface FlowRequest {
   /** Why the agent wants to send the work back, for a `limit`. */
   reason?: string;
   openedAt: number;
+  /** What there is to decide a `gate` on; missing until the agent's turn is over. */
+  evidenceId?: string;
+}
+
+/**
+ * What a gate's question was about, frozen when the agent's turn ended. It says where everything is and what it was
+ * (git trees, hashes, a turn's number), and keeps no copy of the code, the files or the conversation.
+ */
+export interface FlowEvidence {
+  id: string;
+  attemptId: string;
+  at: number;
+  /** Changes when anything it stands for does, committed or not. */
+  fingerprint: string;
+  /** The turn that ended with it: the seq of its last event. */
+  turn: number;
+  repos: {key: string; head: string; base: string; tree: string}[];
+  /** Changed files, with their lines; null for a binary one. */
+  files: {path: string; added: number | null; removed: number | null}[];
+  /** How many files changed, when `files` leaves some out. */
+  fileCount: number;
+  /** What the agent saved as proof in the thread's pages folder. */
+  proof: {path: string; size: number; hash: string}[];
+  /** Files that differ from what the person last looked at; missing when there's nothing to compare with. */
+  changed?: string[];
+  /** What isn't there or couldn't be read, in plain words. */
+  missing: string[];
+}
+
+/** The evaluator's answer to a question. It never changes the item, and nobody sees it before the person decides. */
+export interface FlowEvaluation {
+  id: string;
+  evidenceId: string;
+  flowVersion: number;
+  modelId: string;
+  modelName: string;
+  /** Goes up when the evaluator's instructions change: answers under different ones aren't counted together. */
+  promptVersion: number;
+  /** `skipped`: over the day's limit. `stopped`: turned off, or the work changed under it. */
+  status: 'running' | 'done' | 'failed' | 'stopped' | 'skipped';
+  startedAt: number;
+  finishedAt?: number;
+  choiceId?: string;
+  rationale?: string;
+  /** What it says is missing. */
+  gaps?: string[];
+  /** The files and proof it says it relied on, each one that's really in the evidence. */
+  reliedOn?: string[];
+  error?: string;
 }
 
 export type FlowActor = {kind: 'person'} | {kind: 'worker'; threadId: string};
@@ -107,6 +167,8 @@ export interface FlowDecision {
   flowVersion: number;
   attemptId: string;
   requestId?: string;
+  /** What the person had in front of them. */
+  evidenceId?: string;
   outcome: FlowOutcome;
   from: string;
   to: string | null;
@@ -165,7 +227,7 @@ export interface FlowCardState {
   itemId: string;
   revision: number;
   attempt: number;
-  request?: Pick<FlowRequest, 'id' | 'kind' | 'choices'>;
+  request?: Pick<FlowRequest, 'id' | 'kind' | 'choices' | 'evidenceId'>;
   paused?: boolean;
   problem?: string;
 }
@@ -178,6 +240,7 @@ export const ConfigureFlowInput = z.object({
   projectId: Id,
   enabled: z.boolean().optional(),
   paused: z.boolean().optional(),
+  evaluator: FlowEvaluatorSettings.optional(),
 });
 export type ConfigureFlowInput = z.infer<typeof ConfigureFlowInput>;
 
@@ -213,4 +276,65 @@ export interface FlowDecisionResult {
   revision: number;
   stageId: string;
   status: FlowItemStatus;
+}
+
+/** A decision a person made at a gate, next to what the evaluator said on the same evidence. */
+export interface FlowComparison {
+  itemId: string;
+  threadId: string;
+  title: string;
+  decision: FlowDecision;
+  /** The stages as the item knows them, for naming where each answer led. */
+  stages: {id: string; name: string}[];
+  /** `none`: there's no answer to compare with; `evaluation` says why when one was asked for. */
+  result: 'agreed' | 'differed' | 'pending' | 'none';
+  evaluation?: FlowEvaluation;
+}
+
+/** Comparisons that can be counted together: the same flow, model and instructions. */
+export interface FlowCohort {
+  modelName: string;
+  promptVersion: number;
+  flowVersion: number;
+  compared: number;
+  agreed: number;
+  /** The person held the work back and the evaluator would have moved it on: the ones to look at. */
+  wouldHaveMovedOn: number;
+  /** The other way round. */
+  wouldHaveHeld: number;
+}
+
+export interface FlowComparisons {
+  /** Decisions people made at gates, with evidence. */
+  decided: number;
+  /** Those with no answer to compare: the evaluator was off, failed, was stopped, or over its limit. */
+  without: number;
+  cohorts: FlowCohort[];
+  /** Newest first. */
+  rows: FlowComparison[];
+}
+
+/** Everything a person needs to decide on a card, and what happened to it so far. */
+export interface FlowItemView {
+  item: Pick<
+    FlowItem,
+    | 'id'
+    | 'threadId'
+    | 'title'
+    | 'objective'
+    | 'stageId'
+    | 'status'
+    | 'revision'
+    | 'attempt'
+    | 'request'
+  >;
+  stages: {id: string; name: string}[];
+  /** What the open question is about. `said` is the agent's last message, read from the thread. */
+  evidence?: FlowEvidence & {said: string};
+  /** An evaluator answers this question too. Whether it's done, or what it said, isn't told until it's decided. */
+  evaluated: boolean;
+  /** Attempts that are over, oldest first. */
+  attempts: FlowAttempt[];
+  decisions: FlowDecision[];
+  comparisons: FlowComparison[];
 }

@@ -30,6 +30,7 @@ const ALLOWED: Record<string, string> = {
     'blobs: purging expired thread files and worktrees',
   'threads/turn-history.ts': 'blobs',
   'threads/review.ts': 'blobs',
+  'flows/evidence.ts': 'blobs: the proof files a thread saved with its pages',
   'stores/workspace/thread-files.ts': 'blobs',
   'stores/skill-store.ts': "blobs: skills' folders the agent runs scripts from",
   'skills/skill-sources.ts':
