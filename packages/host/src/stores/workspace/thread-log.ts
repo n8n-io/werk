@@ -14,6 +14,16 @@ import type {
   ThreadSearchHit,
   ThreadSearchOptions,
 } from '../../data/pg/search-text';
+import {
+  type LocalRun,
+  type LocalRunStore,
+  LocalThreadRuns,
+} from '../../data/runs/local-thread-runs';
+import type {
+  RunStep,
+  ThreadRuns,
+  ThreadWriter,
+} from '../../data/runs/thread-runs';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {
   appendLinesDurableAsync,
@@ -67,6 +77,8 @@ export interface ThreadLogRecoverResult {
  * since. Attachments, subagent records and turn history are files beside it (see ThreadFiles), not part of the log.
  */
 export interface ThreadLog {
+  /** Who runs each thread and what waits for it; a run's steps go into the thread's journal through here. */
+  runs: ThreadRuns;
   /** The thread as last saved; empty when it has nothing saved. */
   read(id: string): Promise<ThreadData>;
   /** Only the saved events, without reading or unpacking history. */
@@ -96,13 +108,20 @@ export interface ThreadLog {
   }>;
   /** Only the saved history, without reading events. */
   readHistory?(id: string): Promise<History>;
-  /** Saves the whole thread; backends that can keep only what's new do. */
-  write(id: string, data: ThreadData): Promise<void>;
+  /**
+   * Saves the whole thread, which then holds what its journal did; backends that can keep only what's new do. Refused with `ThreadMovedError` unless `writer`
+   * may, and always while somebody else runs the thread.
+   */
+  write(id: string, data: ThreadData, writer?: ThreadWriter): Promise<void>;
   /**
    * Applies an incremental prefix-preserving patch to a thread's packed messages and compacted events.
    * When `baseVersion` doesn't match the stored version, makes no changes and returns `{applied: false}`.
    */
-  writePatch?(id: string, patch: ThreadLogPatch): Promise<ThreadLogPatchResult>;
+  writePatch?(
+    id: string,
+    patch: ThreadLogPatch,
+    writer?: ThreadWriter,
+  ): Promise<ThreadLogPatchResult>;
   /** Saves multiple threads in a single bulk transaction when supported by the backend. */
   writeBatch?(
     entries: readonly {id: string; data: ThreadData}[],
@@ -113,7 +132,7 @@ export interface ThreadLog {
    */
   recover?(
     id: string,
-    options?: {eventsOnly?: boolean},
+    options?: {eventsOnly?: boolean; owner?: string},
   ): Promise<ThreadLogRecoverResult>;
   /** A running turn's steps so far, in order. */
   journal(id: string): Promise<JournalEntry[]>;
@@ -184,8 +203,11 @@ export interface ThreadLog {
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
 export class FileThreadLog implements ThreadLog {
   private readonly lastJournalSync = new Map<string, number>();
+  readonly runs: LocalThreadRuns;
 
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string) {
+    this.runs = new LocalThreadRuns(new FileRunStore(join(dir, 'runs'), this));
+  }
 
   async read(id: string): Promise<ThreadData> {
     const path = this.threadFile(id);
@@ -218,7 +240,12 @@ export class FileThreadLog implements ThreadLog {
     }
   }
 
-  async write(id: string, data: ThreadData): Promise<void> {
+  async write(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    await this.runs.check(id, writer, await this.version(id));
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
@@ -226,6 +253,8 @@ export class FileThreadLog implements ThreadLog {
         events: compactEvents(data.events),
       }),
     );
+
+    await this.clearJournal(id);
   }
 
   async journalIds(): Promise<string[]> {
@@ -283,6 +312,7 @@ export class FileThreadLog implements ThreadLog {
     id: string,
     journal: JournalEntry[],
   ): Promise<boolean> {
+    if (await this.runs.live(id)) return true;
     const writer = journal.at(-1)?.pid;
     // A recent write is required too, as a process id may have been reused by now.
     const recent =
@@ -338,6 +368,7 @@ export class FileThreadLog implements ThreadLog {
     await Promise.all([waitForPath(threadPath), waitForPath(journalPath)]);
     rmSync(threadPath, {force: true});
     rmSync(journalPath, {force: true});
+    await this.runs.forget(id);
   }
 
   private threadFile(id: string): string {
@@ -347,6 +378,77 @@ export class FileThreadLog implements ThreadLog {
   /** A running turn's steps, one line each, until the turn finishes and the thread's file takes them in. */
   private journalFile(id: string): string {
     return join(this.dir, `${id}.journal.jsonl`);
+  }
+}
+
+/**
+ * Runs as `<id>.json` files. A step's part of the conversation goes into the thread's journal first and the run's file
+ * after; a crash in between leaves the journal one step ahead, which the next load catches up with.
+ */
+class FileRunStore implements LocalRunStore {
+  private readonly loaded = new Map<string, LocalRun>();
+
+  constructor(
+    private readonly dir: string,
+    private readonly log: FileThreadLog,
+  ) {}
+
+  async load(id: string): Promise<LocalRun | undefined> {
+    const known = this.loaded.get(id);
+    if (known) return known;
+    let kept: LocalRun;
+
+    try {
+      kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as LocalRun;
+    } catch {
+      return undefined;
+    }
+
+    for (const {step} of await this.log.journal(id)) {
+      if (!step || step.seq < kept.run.nextSeq) continue;
+      kept.run.nextSeq = step.seq + 1;
+      const {took = [], ...entry} = step;
+      kept.log.push(entry);
+      kept.taken.push(...took);
+      kept.inbox = kept.inbox.filter(i => !took.includes(i.messageId));
+    }
+
+    this.loaded.set(id, kept);
+
+    return kept;
+  }
+
+  async save(id: string, kept: LocalRun, step?: RunStep): Promise<void> {
+    const last = kept.log.at(-1);
+    if (step?.journal && last)
+      await this.log.appendJournal(id, {
+        ...step.journal,
+        step: {...last, ...(step.took?.length && {took: step.took})},
+      });
+
+    // Only this process writes here, and sends no step again once the next one is saved.
+    const next = {...kept, log: last ? [last] : []};
+    await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
+    this.loaded.set(id, next);
+  }
+
+  async ids(): Promise<string[]> {
+    try {
+      return readdirSync(this.dir).flatMap(n =>
+        n.endsWith('.json') ? [n.slice(0, -'.json'.length)] : [],
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  async remove(id: string): Promise<void> {
+    this.loaded.delete(id);
+    rmSync(this.file(id), {force: true});
+  }
+
+  private file(id: string): string {
+    return join(this.dir, `${id}.json`);
   }
 }
 

@@ -1,0 +1,412 @@
+import type {JournalEntry} from '../../threads/thread-recovery';
+import {
+  isLive,
+  MAX_TRIES,
+  needsPickup,
+  newRun,
+  onAppend,
+  onPut,
+  onQuit,
+  onRenew,
+  onTake,
+  type Refusal,
+  type RunState,
+  type ThreadRun,
+} from '../runs/run-rules';
+import {
+  type InboxItem,
+  inboxEmpty,
+  type RunStep,
+  ThreadMovedError,
+  type ThreadRuns,
+  type ThreadWriter,
+} from '../runs/thread-runs';
+import {bodyJson, LOCAL_ACCOUNT_ID, pgTextArray} from './pg-helpers';
+import type {Sql} from './sql';
+
+const NOW = 'floor(extract(epoch from clock_timestamp()) * 1000)::bigint';
+const COLUMNS =
+  'owner, owner_until::text, state, tries, place, next_seq::text, last_at::text';
+
+interface RunRow {
+  owner: string | null;
+  owner_until: string;
+  state: RunState;
+  tries: number;
+  place: string;
+  next_seq: string;
+  last_at: string;
+}
+
+const toRun = (r: RunRow): ThreadRun => ({
+  owner: r.owner,
+  ownerUntil: Number(r.owner_until),
+  state: r.state,
+  tries: r.tries,
+  place: r.place,
+  nextSeq: Number(r.next_seq),
+  lastAt: Number(r.last_at),
+});
+
+/** Accounts with threads at `place` that somebody should pick up, across everyone sharing the database. */
+export function accountsWithWork(
+  sql: Sql,
+  place: string,
+  maxAgeMs: number,
+): Promise<string[]> {
+  return sql.transaction(async tx => {
+    await tx.query("select set_config('app.find_work', 'on', true)");
+    const rows = await tx.query<{account_id: string}>(
+      `select r.account_id from thread_runs r
+       where r.place = $1 and r.tries < $2 and (r.owner is null or r.owner_until <= ${NOW}) and (
+         (r.state = 'running' and r.last_at > ${NOW} - $3::bigint) or exists (
+           select 1 from thread_inbox i
+           where i.account_id = r.account_id and i.thread_id = r.thread_id and not i.held and i.taken_by is null
+         )
+       )
+       group by r.account_id
+       order by min(r.last_at)`,
+      [place, MAX_TRIES, maxAgeMs],
+    );
+
+    return rows.map(r => r.account_id);
+  });
+}
+
+/** Runs in Postgres: each call locks the thread's row, applies the shared rules to it and saves, in one transaction. */
+export class PgThreadRuns implements ThreadRuns {
+  constructor(
+    private readonly sql: Sql,
+    private readonly accountId: string = LOCAL_ACCOUNT_ID,
+    /** Saves a step's part of the conversation, in the transaction that saves the step. */
+    private readonly saveJournal: (
+      tx: Sql,
+      id: string,
+      entry: JournalEntry,
+    ) => Promise<() => void | Promise<void>>,
+  ) {}
+
+  put(id: string, item: InboxItem, place: string): Promise<boolean> {
+    return this.sql.transaction(async tx => {
+      const fresh = newRun(place);
+      await tx.query(
+        `insert into thread_runs (account_id, thread_id, place, state) values ($1, $2, $3, $4)
+         on conflict do nothing`,
+        [this.accountId, id, fresh.place, fresh.state],
+      );
+
+      const {run, now} = (await this.lock(tx, id))!;
+      const known = await tx.query(
+        'select 1 from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 and not (held and taken_by is null)',
+        [this.accountId, id, item.messageId],
+      );
+
+      if (known.length > 0) return false;
+
+      if (!item.held) {
+        const next = onPut(
+          run,
+          {
+            place,
+            stops: item.stops ?? false,
+            inboxEmpty: inboxEmpty(await this.items(tx, id)),
+          },
+          now,
+        );
+
+        if (!next) return false;
+        await this.save(tx, id, next);
+      }
+
+      await tx.query(
+        `insert into thread_inbox (account_id, thread_id, message_id, message, held, stops, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (account_id, thread_id, message_id) do update
+           set message = excluded.message, held = excluded.held, stops = excluded.stops`,
+        [
+          this.accountId,
+          id,
+          item.messageId,
+          bodyJson(item.body ?? null),
+          item.held ?? false,
+          item.stops ?? false,
+          now,
+        ],
+      );
+
+      return true;
+    });
+  }
+
+  take(
+    id: string,
+    owner: string,
+    place: string,
+  ): Promise<{seq: number; inbox: InboxItem[]} | null> {
+    return this.sql.transaction(async tx => {
+      const locked = await this.lock(tx, id);
+      if (!locked) return null;
+      const inbox = await this.items(tx, id);
+      const claim = {owner, place, inboxEmpty: inboxEmpty(inbox)};
+      const next = onTake(locked.run, claim, locked.now);
+      if (!next || (await this.leasedByOlderApp(tx, id, owner))) return null;
+      await this.save(tx, id, next);
+
+      return {seq: next.nextSeq, inbox};
+    });
+  }
+
+  renew(id: string, owner: string): Promise<{waiting: boolean} | null> {
+    return this.sql.transaction(async tx => {
+      const locked = await this.lock(tx, id);
+      const next = locked && onRenew(locked.run, owner, locked.now);
+      if (!next) return null;
+      await this.save(tx, id, next);
+
+      return {waiting: !inboxEmpty(await this.items(tx, id))};
+    });
+  }
+
+  async append(
+    id: string,
+    owner: string,
+    seq: number,
+    step: RunStep,
+  ): Promise<'saved' | Refusal> {
+    let kept: (() => void | Promise<void>) | undefined;
+
+    const result = await this.sql.transaction(async tx => {
+      const locked = await this.lock(tx, id);
+      if (!locked) return 'not-owner';
+      const before = await tx.query<{owner: string}>(
+        'select owner from thread_log_entries where account_id = $1 and thread_id = $2 and seq = $3',
+        [this.accountId, id, seq],
+      );
+
+      const took = step.took ?? [];
+      const left = step.finish
+        ? (await this.items(tx, id)).filter(i => !took.includes(i.messageId))
+        : [];
+
+      const next = onAppend(
+        locked.run,
+        {
+          owner,
+          seq,
+          savedBy: before[0]?.owner ?? null,
+          asking: step.asking ?? false,
+          finish: step.finish ?? false,
+          inboxEmpty: inboxEmpty(left),
+        },
+        locked.now,
+      );
+
+      if (next === 'saved-before') return 'saved';
+      if (typeof next === 'string') return next;
+      await this.save(tx, id, next);
+      await tx.query(
+        `insert into thread_log_entries (account_id, thread_id, seq, owner, kind, created_at)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [
+          this.accountId,
+          id,
+          seq,
+          owner,
+          step.finish ? 'end' : 'step',
+          locked.now,
+        ],
+      );
+
+      if (took.length > 0)
+        await tx.query(
+          `update thread_inbox set taken_by = $4, message = 'null'
+           where account_id = $1 and thread_id = $2 and message_id = any($3::text[])`,
+          [this.accountId, id, pgTextArray(took), seq],
+        );
+
+      if (step.journal) kept = await this.saveJournal(tx, id, step.journal);
+
+      return 'saved';
+    });
+
+    await kept?.();
+
+    return result;
+  }
+
+  async quit(id: string, owner: string): Promise<void> {
+    await this.sql.transaction(async tx => {
+      const locked = await this.lock(tx, id);
+      const next = locked && onQuit(locked.run, owner);
+      if (next) await this.save(tx, id, next);
+    });
+  }
+
+  inbox(id: string): Promise<InboxItem[]> {
+    return this.items(this.sql, id);
+  }
+
+  withdraw(id: string, messageId: string): Promise<boolean> {
+    return this.sql.transaction(async tx => {
+      await this.lock(tx, id);
+      const gone = await tx.query(
+        'delete from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 and taken_by is null returning pos',
+        [this.accountId, id, messageId],
+      );
+
+      return gone.length > 0;
+    });
+  }
+
+  async run(id: string): Promise<ThreadRun | null> {
+    const rows = await this.sql.query<RunRow>(
+      `select ${COLUMNS} from thread_runs where account_id = $1 and thread_id = $2`,
+      [this.accountId, id],
+    );
+
+    return rows[0] ? toRun(rows[0]) : null;
+  }
+
+  async work(place: string, maxAgeMs: number): Promise<string[]> {
+    const rows = await this.sql.query<
+      RunRow & {thread_id: string; now: string; waiting: boolean}
+    >(
+      `select * from (
+         select r.thread_id, ${COLUMNS}, ${NOW}::text as now,
+           exists (
+             select 1 from thread_inbox i
+             where i.account_id = r.account_id and i.thread_id = r.thread_id and not i.held and i.taken_by is null
+           ) as waiting
+         from thread_runs r
+         where r.account_id = $1 and r.place = $2 and r.tries < $3
+       ) found
+       where waiting or state = 'running'`,
+      [this.accountId, place, MAX_TRIES],
+    );
+
+    return rows
+      .filter(r =>
+        needsPickup(
+          toRun(r),
+          {place, inboxEmpty: !r.waiting, maxAgeMs},
+          Number(r.now),
+        ),
+      )
+      .map(r => r.thread_id);
+  }
+
+  async heldIds(place: string): Promise<string[]> {
+    const rows = await this.sql.query<{thread_id: string}>(
+      `select distinct i.thread_id from thread_inbox i
+       join thread_runs r on r.account_id = i.account_id and r.thread_id = i.thread_id
+       where i.account_id = $1 and r.place = $2 and i.held and i.taken_by is null`,
+      [this.accountId, place],
+    );
+
+    return rows.map(r => r.thread_id);
+  }
+
+  async disown(host: string): Promise<void> {
+    await this.sql.query(
+      `update thread_runs set owner = null, owner_until = 0
+       where account_id = $1 and starts_with(owner, $2)`,
+      [this.accountId, `${host}/`],
+    );
+  }
+
+  /** Throws unless `writer` may replace the conversation, and keeps it so until `tx` ends. */
+  async check(
+    tx: Sql,
+    id: string,
+    writer: ThreadWriter | undefined,
+  ): Promise<void> {
+    const locked = await this.lock(tx, id);
+
+    if (writer && 'owner' in writer) {
+      if (locked?.run.owner !== writer.owner) throw new ThreadMovedError(id);
+
+      return;
+    }
+
+    if (locked && isLive(locked.run, locked.now))
+      throw new ThreadMovedError(id);
+
+    if (!writer) return;
+    const rows = await tx.query<{version: string}>(
+      'select version::text as version from thread_logs where account_id = $1 and thread_id = $2 for update',
+      [this.accountId, id],
+    );
+
+    if (Number(rows[0]?.version ?? 0) !== writer.version)
+      throw new ThreadMovedError(id);
+  }
+
+  private async lock(
+    tx: Sql,
+    id: string,
+  ): Promise<{run: ThreadRun; now: number} | null> {
+    const rows = await tx.query<RunRow>(
+      `select ${COLUMNS} from thread_runs where account_id = $1 and thread_id = $2 for update`,
+      [this.accountId, id],
+    );
+
+    if (!rows[0]) return null;
+    // Read once the row is ours: waiting for it can take longer than an owner's time.
+    const [clock] = await tx.query<{now: string}>(`select ${NOW}::text as now`);
+
+    return {run: toRun(rows[0]), now: Number(clock!.now)};
+  }
+
+  private async save(tx: Sql, id: string, run: ThreadRun): Promise<void> {
+    await tx.query(
+      `update thread_runs
+       set owner = $3, owner_until = $4, state = $5, tries = $6, place = $7, next_seq = $8, last_at = $9
+       where account_id = $1 and thread_id = $2`,
+      [
+        this.accountId,
+        id,
+        run.owner,
+        run.ownerUntil,
+        run.state,
+        run.tries,
+        run.place,
+        run.nextSeq,
+        run.lastAt,
+      ],
+    );
+  }
+
+  private async items(sql: Sql, id: string): Promise<InboxItem[]> {
+    const rows = await sql.query<{
+      message_id: string;
+      message: unknown;
+      held: boolean;
+      stops: boolean;
+    }>(
+      `select message_id, message, held, stops from thread_inbox
+       where account_id = $1 and thread_id = $2 and taken_by is null order by pos`,
+      [this.accountId, id],
+    );
+
+    return rows.map(r => ({
+      messageId: r.message_id,
+      body: r.message,
+      ...(r.held && {held: true}),
+      ...(r.stops && {stops: true}),
+    }));
+  }
+
+  /** Apps from before runs hold a thread with a lease instead. */
+  private async leasedByOlderApp(
+    tx: Sql,
+    id: string,
+    owner: string,
+  ): Promise<boolean> {
+    const rows = await tx.query<{owner: string}>(
+      `select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > ${NOW}`,
+      [this.accountId, id],
+    );
+
+    return rows[0] !== undefined && !owner.startsWith(`${rows[0].owner}/`);
+  }
+}

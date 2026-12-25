@@ -2,6 +2,9 @@ import type {ThreadLog} from '../stores/workspace/thread-log';
 import type {ThreadData} from '../stores/workspace/types';
 import type {JournalEntry} from '../threads/thread-recovery';
 import {MemoryBackend} from './memory-backend';
+import {type LocalRun, LocalThreadRuns} from './runs/local-thread-runs';
+import {hostOf, isLive} from './runs/run-rules';
+import type {ThreadWriter} from './runs/thread-runs';
 import {MemoryScratchpadStorage} from './scratchpad-storage';
 import type {DocumentStore, EntryLog, Storage} from './storage';
 
@@ -70,6 +73,17 @@ class MemoryThreadLog implements ThreadLog {
     {lines: string[]; version: number}
   >();
   private next = 1;
+  private readonly kept = new Map<string, LocalRun>();
+
+  readonly runs = new LocalThreadRuns({
+    load: async id => this.kept.get(id),
+    save: async (id, kept, step) => {
+      this.kept.set(id, structuredClone(kept));
+      if (step?.journal) await this.appendJournal(id, step.journal);
+    },
+    ids: async () => [...this.kept.keys()],
+    remove: async id => void this.kept.delete(id),
+  });
 
   async read(id: string): Promise<ThreadData> {
     const saved = this.threads.get(id);
@@ -79,8 +93,14 @@ class MemoryThreadLog implements ThreadLog {
       : {history: [], events: []};
   }
 
-  async write(id: string, data: ThreadData): Promise<void> {
+  async write(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    await this.runs.check(id, writer, await this.version(id));
     this.threads.set(id, {data: JSON.stringify(data), version: this.next++});
+    if (this.journals.has(id)) await this.clearJournal(id);
   }
 
   async journal(id: string): Promise<JournalEntry[]> {
@@ -123,6 +143,8 @@ class MemoryThreadLog implements ThreadLog {
   }
 
   async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
+    const run = await this.runs.run(id);
+    if (run && isLive(run, now)) return hostOf(run.owner!);
     const existing = this.leases.get(id);
     if (!existing || existing.expiresAt <= now) return null;
 
@@ -154,6 +176,7 @@ class MemoryThreadLog implements ThreadLog {
   async remove(id: string): Promise<void> {
     this.threads.delete(id);
     this.journals.delete(id);
+    await this.runs.forget(id);
   }
 }
 

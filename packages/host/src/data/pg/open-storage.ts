@@ -502,7 +502,7 @@ async function maybeRecoverSetAside(dataDir: string): Promise<void> {
 
 async function clearDatabase(db: PgStorage, sql = db.sql): Promise<void> {
   await sql.exec(
-    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, memories, memory_proposals, scratchpad_pads, scratchpad_entries',
+    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, thread_runs, thread_log_entries, thread_inbox, memories, memory_proposals, scratchpad_pads, scratchpad_entries',
   );
 
   await sql.query(

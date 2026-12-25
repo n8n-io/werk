@@ -74,8 +74,8 @@ export function pgStorage(
     async compact(mode = 'standard') {
       const cmd =
         mode === 'full' && options.canFullVacuum
-          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries'
-          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries';
+          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, thread_runs, thread_log_entries, thread_inbox, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries'
+          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, thread_runs, thread_log_entries, thread_inbox, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries';
 
       try {
         await sql.query(cmd);

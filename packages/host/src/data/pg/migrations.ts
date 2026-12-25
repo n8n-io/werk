@@ -2010,6 +2010,78 @@ const MIGRATIONS: readonly Migration[] = [
         );
     `,
   },
+  {
+    id: 19,
+    name: 'durable_threads',
+    sql: `
+      create table if not exists thread_runs (
+        account_id text not null default 'local',
+        thread_id text not null,
+        owner text,
+        owner_until bigint not null default 0,
+        state text not null default 'idle' check (state in ('idle', 'running', 'waiting')),
+        tries int not null default 0,
+        place text not null,
+        next_seq bigint not null default 0,
+        last_at bigint not null default 0,
+        primary key (account_id, thread_id)
+      );
+
+      create index if not exists thread_runs_cut_off_idx on thread_runs (place, account_id) where state = 'running';
+
+      create table if not exists thread_log_entries (
+        account_id text not null default 'local',
+        thread_id text not null,
+        seq bigint not null,
+        owner text not null,
+        kind text not null check (kind in ('step', 'end')),
+        created_at bigint not null,
+        primary key (account_id, thread_id, seq)
+      );
+
+      create table if not exists thread_inbox (
+        account_id text not null default 'local',
+        thread_id text not null,
+        pos bigserial not null,
+        message_id text not null,
+        message json not null,
+        held boolean not null default false,
+        stops boolean not null default false,
+        taken_by bigint,
+        created_at bigint not null,
+        primary key (account_id, thread_id, message_id)
+      );
+
+      create index if not exists thread_inbox_waiting_idx on thread_inbox (account_id, thread_id, pos) where taken_by is null;
+
+      alter table thread_runs enable row level security;
+      alter table thread_runs force row level security;
+      drop policy if exists tenant_isolation on thread_runs;
+      create policy tenant_isolation on thread_runs
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_log_entries enable row level security;
+      alter table thread_log_entries force row level security;
+      drop policy if exists tenant_isolation on thread_log_entries;
+      create policy tenant_isolation on thread_log_entries
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_inbox enable row level security;
+      alter table thread_inbox force row level security;
+      drop policy if exists tenant_isolation on thread_inbox;
+      create policy tenant_isolation on thread_inbox
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      -- The server looks across accounts for runs that were cut off; it sets this only for that one query.
+      drop policy if exists find_work on thread_runs;
+      create policy find_work on thread_runs for select using (current_setting('app.find_work', true) = 'on');
+      drop policy if exists find_work on thread_inbox;
+      create policy find_work on thread_inbox for select using (current_setting('app.find_work', true) = 'on');
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

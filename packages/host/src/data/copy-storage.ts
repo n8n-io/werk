@@ -131,6 +131,12 @@ export async function copyStorage(
     await to.threadLog.clearJournal(id);
     for (const entry of journal) await to.threadLog.appendJournal(id, entry);
     count.journalEntries += journal.length;
+
+    // Messages that wait, such as queued ones, go along.
+    const run = await from.threadLog.runs.run(id);
+    if (run)
+      for (const item of await from.threadLog.runs.inbox(id))
+        await to.threadLog.runs.put(id, item, run.place);
   }
 
   if (from.scratchpad && to.scratchpad) {

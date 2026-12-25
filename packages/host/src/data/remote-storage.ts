@@ -33,6 +33,13 @@ import {
   type ThreadSearchOptions,
 } from './pg/search-text';
 import {RevConflict} from './record';
+import {remoteRuns} from './runs/remote-thread-runs';
+import {
+  type InboxItem,
+  type RunStep,
+  ThreadMovedError,
+  type ThreadWriter,
+} from './runs/thread-runs';
 import {
   ScratchpadConflictError,
   type ScratchpadStorage,
@@ -79,7 +86,7 @@ export type StorageRpcResponse =
   | {
       ok: false;
       error: string;
-      code?: 'REV_CONFLICT' | 'SCRATCHPAD_VERSION_CONFLICT';
+      code?: 'REV_CONFLICT' | 'SCRATCHPAD_VERSION_CONFLICT' | 'THREAD_MOVED';
       padId?: string;
       key?: string;
       kind?: string;
@@ -102,6 +109,10 @@ export function serializeStorageRpcError(err: unknown): StorageRpcResponse {
     };
   }
 
+  if (err instanceof ThreadMovedError) {
+    return {ok: false, error: err.message, code: err.code, id: err.threadId};
+  }
+
   if (err instanceof RevConflict) {
     return {
       ok: false,
@@ -119,6 +130,13 @@ export function serializeStorageRpcError(err: unknown): StorageRpcResponse {
     error: err instanceof Error ? err.message : String(err),
   };
 }
+
+/** An argument left out arrives as null, which `Number` would read as 0. */
+const optionalNumber = (value: unknown): number | undefined =>
+  value === undefined || value === null ? undefined : Number(value);
+
+const writerArg = (value: unknown): ThreadWriter | undefined =>
+  (value as ThreadWriter | null | undefined) ?? undefined;
 
 /**
  * Executes a single `Storage` RPC operation against a local/Postgres `Storage` instance.
@@ -183,6 +201,49 @@ export async function dispatchStorageRpc(
 
       return null;
 
+    // --- runs: ThreadRuns ---
+    case 'runs.put': {
+      const item = args[1] as InboxItem;
+      if (typeof item?.messageId !== 'string' || !item.messageId)
+        throw new Error('Invalid runs.put payload');
+
+      return storage.threadLog.runs.put(String(args[0]), item, String(args[2]));
+    }
+
+    case 'runs.take':
+      return storage.threadLog.runs.take(
+        String(args[0]),
+        String(args[1]),
+        String(args[2]),
+      );
+    case 'runs.renew':
+      return storage.threadLog.runs.renew(String(args[0]), String(args[1]));
+    case 'runs.append':
+      return storage.threadLog.runs.append(
+        String(args[0]),
+        String(args[1]),
+        Number(args[2]),
+        args[3] as RunStep,
+      );
+    case 'runs.quit':
+      await storage.threadLog.runs.quit(String(args[0]), String(args[1]));
+
+      return null;
+    case 'runs.inbox':
+      return storage.threadLog.runs.inbox(String(args[0]));
+    case 'runs.withdraw':
+      return storage.threadLog.runs.withdraw(String(args[0]), String(args[1]));
+    case 'runs.run':
+      return storage.threadLog.runs.run(String(args[0]));
+    case 'runs.work':
+      return storage.threadLog.runs.work(String(args[0]), Number(args[1]));
+    case 'runs.heldIds':
+      return storage.threadLog.runs.heldIds(String(args[0]));
+    case 'runs.disown':
+      await storage.threadLog.runs.disown(String(args[0]));
+
+      return null;
+
     // --- threadLog: ThreadLog ---
     case 'threadLog.read':
       return storage.threadLog.read(String(args[0]));
@@ -195,7 +256,11 @@ export async function dispatchStorageRpc(
         ? storage.threadLog.readHistory(String(args[0]))
         : (await storage.threadLog.read(String(args[0]))).history;
     case 'threadLog.write':
-      await storage.threadLog.write(String(args[0]), args[1] as ThreadData);
+      await storage.threadLog.write(
+        String(args[0]),
+        args[1] as ThreadData,
+        writerArg(args[2]),
+      );
 
       return null;
 
@@ -207,6 +272,7 @@ export async function dispatchStorageRpc(
       return storage.threadLog.writePatch(
         String(args[0]),
         args[1] as ThreadLogPatch,
+        writerArg(args[2]),
       );
     }
 
@@ -217,7 +283,7 @@ export async function dispatchStorageRpc(
 
       return storage.threadLog.recover(
         String(args[0]),
-        args[1] as {eventsOnly?: boolean} | undefined,
+        args[1] as {eventsOnly?: boolean; owner?: string} | undefined,
       );
     }
 
@@ -309,7 +375,7 @@ export async function dispatchStorageRpc(
             String(args[0]),
             String(args[1]),
             Number(args[2]),
-            args[3] !== undefined ? Number(args[3]) : undefined,
+            optionalNumber(args[3]),
           )
         : true;
     case 'threadLog.releaseLease':
@@ -320,10 +386,7 @@ export async function dispatchStorageRpc(
       return null;
     case 'threadLog.leaseOwner':
       return storage.threadLog.leaseOwner
-        ? storage.threadLog.leaseOwner(
-            String(args[0]),
-            args[1] !== undefined ? Number(args[1]) : undefined,
-          )
+        ? storage.threadLog.leaseOwner(String(args[0]), optionalNumber(args[1]))
         : null;
     case 'threadLog.search':
       return storage.threadLog.search
@@ -670,6 +733,9 @@ export function createRemoteStorage(
         );
       }
 
+      if (body.code === 'THREAD_MOVED' && typeof body.id === 'string')
+        throw new ThreadMovedError(body.id);
+
       if (
         body.code === 'REV_CONFLICT' &&
         typeof body.kind === 'string' &&
@@ -779,7 +845,7 @@ export function createRemoteStorage(
           },
         };
 
-  const writeThread: ThreadLog['write'] = async (id, data) => {
+  const writeThread: ThreadLog['write'] = async (id, data, writer) => {
     const prev = writtenState.get(id);
     invalidateCache({threadId: id});
     invalidateByPrefix(['threadLog.ids:']);
@@ -836,6 +902,7 @@ export function createRemoteStorage(
             'threadLog.writePatch',
             id,
             buildPatch(msgFrom, evtFrom, prev.version),
+            writer,
           );
 
           if (res.applied) {
@@ -853,6 +920,7 @@ export function createRemoteStorage(
           'threadLog.writePatch',
           id,
           buildPatch(0, 0),
+          writer,
         );
 
         if (fullRes.applied) {
@@ -870,8 +938,10 @@ export function createRemoteStorage(
       }
     }
 
-    await call('threadLog.write', id, data);
+    await call('threadLog.write', id, data, writer);
   };
+
+  const runs = remoteRuns(call, id => invalidateCache({threadId: id}));
 
   return {
     origin,
@@ -891,15 +961,21 @@ export function createRemoteStorage(
       },
     },
     threadLog: {
+      runs,
       read: id => readCall<ThreadData>('threadLog.read', true, id),
       readEvents: id => readCall('threadLog.readEvents', true, id),
       readHistory: id => readCall('threadLog.readHistory', true, id),
       write: writeThread,
-      writePatch: async (id, patch) => {
+      writePatch: async (id, patch, writer) => {
         invalidateCache({threadId: id});
         invalidateByPrefix(['threadLog.ids:']);
 
-        return call<ThreadLogPatchResult>('threadLog.writePatch', id, patch);
+        return call<ThreadLogPatchResult>(
+          'threadLog.writePatch',
+          id,
+          patch,
+          writer,
+        );
       },
       writeBatch: async entries => {
         if (entries.length === 0) return;

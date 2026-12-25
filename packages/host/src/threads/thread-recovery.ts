@@ -17,6 +17,8 @@ export interface JournalEntry {
   events: CoreEvent[];
   /** The process that wrote it, so another running copy of the app doesn't take over a turn that's still going. */
   pid?: number;
+  /** The run's step this is, for storage that can't save the two together. */
+  step?: {seq: number; owner: string; took?: string[]};
 }
 
 /** Whether a journal's events are already folded into a saved, finished turn (e.g. the app stopped before removing it). */

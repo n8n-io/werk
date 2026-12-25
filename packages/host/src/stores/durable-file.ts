@@ -1,10 +1,20 @@
-import {closeSync, fsyncSync, openSync, readFileSync, writeSync} from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  fsyncSync,
+  ftruncateSync,
+  openSync,
+  readFileSync,
+  readSync,
+  writeSync,
+} from 'node:fs';
 import {mkdir, open, rename, rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
 // Lives in core so @n8n-werk/mcp, which can't import host, writes its files the same way.
 export {writeFileAtomic} from '@n8n-werk/core/durable-file';
 
+const NEWLINE = 10;
 const pathQueues = new Map<string, Promise<unknown>>();
 let tmpSeq = 0;
 
@@ -75,15 +85,39 @@ export function appendLinesDurableAsync(
 
   return enqueuePath(path, async () => {
     await mkdir(dirname(path), {recursive: true, mode: 0o700});
-    const fh = await open(path, 'a', 0o600);
+    const fh = await open(path, 'a+', 0o600);
 
     try {
+      mendLastLine(fh.fd);
       await fh.writeFile(payload);
       if (sync) await fh.datasync();
     } finally {
       await fh.close();
     }
   });
+}
+
+/**
+ * Makes sure what is added next starts on a line of its own. A crash can leave a line without its end: half a line is
+ * cut off, as `readLines` would drop it and everything after it.
+ */
+function mendLastLine(fd: number): void {
+  const {size} = fstatSync(fd);
+  if (size === 0) return;
+  const last = Buffer.alloc(1);
+  readSync(fd, last, 0, 1, size - 1);
+  if (last[0] === NEWLINE) return;
+
+  const text = Buffer.alloc(size);
+  readSync(fd, text, 0, size, 0);
+  const start = text.lastIndexOf(NEWLINE) + 1;
+
+  try {
+    JSON.parse(text.toString('utf8', start));
+    writeSync(fd, '\n');
+  } catch {
+    ftruncateSync(fd, start);
+  }
 }
 
 /** Adds a line to a log file and flushes it to disk before returning. */
@@ -97,9 +131,10 @@ export function appendLineDurable(path: string, line: string): void {
  */
 export function appendLinesDurable(path: string, lines: string[]): void {
   if (!lines.length) return;
-  const fd = openSync(path, 'a', 0o600);
+  const fd = openSync(path, 'a+', 0o600);
 
   try {
+    mendLastLine(fd);
     writeSync(fd, lines.map(l => `${l}\n`).join(''));
     fsyncSync(fd);
   } finally {

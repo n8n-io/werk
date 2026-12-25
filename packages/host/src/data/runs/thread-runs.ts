@@ -1,0 +1,78 @@
+import type {JournalEntry} from '../../threads/thread-recovery';
+import type {Refusal, ThreadRun} from './run-rules';
+
+/** Something for a thread's owner: a message, an answer or a stop, from any device. */
+export interface InboxItem {
+  messageId: string;
+  body: unknown;
+  /** Kept for later, such as a queued message: it doesn't start a run or hold up the end of one. */
+  held?: boolean;
+  /** Only stops what is running; dropped when nothing is. */
+  stops?: boolean;
+}
+
+/** One step of a run, saved whole or not at all. */
+export interface RunStep {
+  /** What happened, for the conversation. */
+  journal?: JournalEntry;
+  /** The inbox items this step took in, which leave the inbox with it. */
+  took?: string[];
+  /** The step leaves a question open for the user. */
+  asking?: boolean;
+  /** The run ends here and lets the thread go. */
+  finish?: boolean;
+}
+
+/** Who may replace a saved conversation: the thread's owner, or anyone who saw its latest version while nobody has it. */
+export type ThreadWriter = {owner: string} | {version: number};
+
+/** Somebody else runs the thread or saved it since: what this process has of it is out of date. */
+export class ThreadMovedError extends Error {
+  readonly code = 'THREAD_MOVED';
+
+  constructor(readonly threadId: string) {
+    super('This thread was continued somewhere else.');
+  }
+}
+
+/**
+ * A thread's runs: one owner at a time saves its steps in order, and everyone else leaves things in its inbox. Each call
+ * is one transaction.
+ */
+export interface ThreadRuns {
+  /**
+   * Leaves an item for the thread; whether that changed anything. The same `messageId` is taken in once, however often
+   * it's sent. Until then, sending an item kept for later again replaces it, and sends it for real without `held`.
+   */
+  put(id: string, item: InboxItem, place: string): Promise<boolean>;
+  /** Takes the thread for `owner`; null when somebody has it or there's nothing to do. */
+  take(
+    id: string,
+    owner: string,
+    place: string,
+  ): Promise<{seq: number; inbox: InboxItem[]} | null>;
+  /** Keeps the thread, and says whether something waits in its inbox; null when it was lost. */
+  renew(id: string, owner: string): Promise<{waiting: boolean} | null>;
+  append(
+    id: string,
+    owner: string,
+    seq: number,
+    step: RunStep,
+  ): Promise<'saved' | Refusal>;
+  /** Leaves the thread in the middle of a run, for the next start to pick up. */
+  quit(id: string, owner: string): Promise<void>;
+  /** The items waiting, in order. */
+  inbox(id: string): Promise<InboxItem[]>;
+  /** Takes back an item nobody took in yet; whether it was still there. */
+  withdraw(id: string, messageId: string): Promise<boolean>;
+  run(id: string): Promise<ThreadRun | null>;
+  /** Threads at `place` that somebody should pick up. */
+  work(place: string, maxAgeMs: number): Promise<string[]>;
+  /** Threads at `place` with items kept for later. */
+  heldIds(place: string): Promise<string[]>;
+  /** Lets go of what `host`'s earlier processes had; only for a starting host that knows they are gone. */
+  disown(host: string): Promise<void>;
+}
+
+export const inboxEmpty = (items: readonly InboxItem[]): boolean =>
+  items.every(i => i.held);
