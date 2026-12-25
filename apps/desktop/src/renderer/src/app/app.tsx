@@ -2009,6 +2009,7 @@ export function App() {
       },
       openModRail: (modId, pageId) => {
         const seq = ++modRailOpenSeqRef.current;
+        const startThreadId = modRailNavRef.current.threadId;
         const page = modUi.snapshot.railPages.find(
           p => p.modId === modId && p.id === pageId,
         );
@@ -2018,7 +2019,14 @@ export function App() {
           setPinnedModRail({modId, pageId, threadId: tid});
           dispatch({type: 'leave'});
           void host.openThread(tid).catch(() => {
-            if (modRailOpenSeqRef.current !== seq) return;
+            if (
+              modRailOpenSeqRef.current !== seq ||
+              frontCover(modRailNavRef.current.view) !== null ||
+              modRailNavRef.current.threadId !== startThreadId
+            ) {
+              return;
+            }
+
             setPinnedModRail(null);
             dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
           });
@@ -2031,6 +2039,7 @@ export function App() {
       },
       openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
         const seq = ++modRailOpenSeqRef.current;
+        const startThreadId = modRailNavRef.current.threadId;
 
         if (targetThreadId === null) {
           setPinnedModRail(null);
@@ -2039,7 +2048,14 @@ export function App() {
           setPinnedModRail({modId, pageId, threadId: targetThreadId});
           dispatch({type: 'leave'});
           void host.openThread(targetThreadId).catch(() => {
-            if (modRailOpenSeqRef.current !== seq) return;
+            if (
+              modRailOpenSeqRef.current !== seq ||
+              frontCover(modRailNavRef.current.view) !== null ||
+              modRailNavRef.current.threadId !== startThreadId
+            ) {
+              return;
+            }
+
             setPinnedModRail(null);
             dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
           });
@@ -2376,6 +2392,8 @@ export function App() {
   } | null>(null);
 
   const modRailOpenSeqRef = useRef(0);
+  const modRailNavRef = useRef({view, threadId});
+  modRailNavRef.current = {view, threadId};
 
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
@@ -2771,6 +2789,7 @@ export function App() {
 
   const openModRail = (modId: string, pageId: string) => {
     const seq = ++modRailOpenSeqRef.current;
+    const startThreadId = modRailNavRef.current.threadId;
     const page = modUi.snapshot.railPages.find(
       p => p.modId === modId && p.id === pageId,
     );
@@ -2780,7 +2799,14 @@ export function App() {
       setPinnedModRail({modId, pageId, threadId: tid});
       dispatch({type: 'leave'});
       void host.openThread(tid).catch(() => {
-        if (modRailOpenSeqRef.current !== seq) return;
+        if (
+          modRailOpenSeqRef.current !== seq ||
+          frontCover(modRailNavRef.current.view) !== null ||
+          modRailNavRef.current.threadId !== startThreadId
+        ) {
+          return;
+        }
+
         setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
       });
