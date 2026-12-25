@@ -554,6 +554,11 @@ export function App() {
     fitPanelDock(panelDock, windowWidth, leftWidth),
   );
 
+  // With room only at the bottom, there's nowhere to move it to.
+  const canMovePanel = useWindowWidth(
+    windowWidth => fitPanelDock('right', windowWidth, leftWidth) === 'right',
+  );
+
   const panelDrawnWidth = useWindowWidth(windowWidth =>
     fitPanelWidth(panelWidth.width, windowWidth, leftWidth),
   );
@@ -3800,7 +3805,9 @@ export function App() {
       toggleSidebar,
       // The mobile layout has no docked panel to move.
       panelDock:
-        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
+        !isMobile && canMovePanel && (panelAllowed || requestsAllowed)
+          ? panelDock
+          : undefined,
       setPanelDock: dock => {
         setPanelDock(dock);
         // Moving it shows it, so the user sees where it went.
@@ -4391,7 +4398,7 @@ export function App() {
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
       panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
-      panelDock,
+      panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,
       effort:
@@ -6476,7 +6483,7 @@ export function App() {
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
-                  panelDock={panelDock}
+                  panelDock={panelDrawnDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={

@@ -277,7 +277,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         )}
         <ChevronRightIcon
           size={12}
-          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
+          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100 [@media(hover:none)]:opacity-100"
         />
       </summary>
       {!(renderBody || open) ? null : item.tool === 'run_script' ? (

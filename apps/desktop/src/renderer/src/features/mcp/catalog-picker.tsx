@@ -128,7 +128,7 @@ function CatalogItem({
           {e.description || e.config.url || e.config.command}
         </ItemDetail>
       </ItemText>
-      <span className="flex shrink-0 items-center gap-1.5 type-caption text-muted-ink group-hover:hidden group-focus-visible:hidden">
+      <span className="flex shrink-0 items-center gap-1.5 type-caption text-muted-ink group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:hidden">
         {e.config.command
           ? 'Runs locally'
           : e.auth === 'secret'
@@ -140,7 +140,7 @@ function CatalogItem({
       <span
         className={cn(
           buttonVariants({size: 'xs'}),
-          'hidden group-hover:inline-flex group-focus-visible:inline-flex',
+          'hidden group-hover:inline-flex group-focus-visible:inline-flex [@media(hover:none)]:inline-flex',
         )}
       >
         {e.auth === 'secret' ? 'Add key' : 'Connect'}
