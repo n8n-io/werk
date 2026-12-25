@@ -151,47 +151,55 @@ test('a throwing edit does not block the next one on the same file', async () =>
   assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'uno\n');
 });
 
-test('edits to different files do not wait for each other', async () => {
-  const {dir, sandbox} = slowSandbox();
-  writeFileSync(path.join(dir, 'a.txt'), 'a\n');
-  writeFileSync(path.join(dir, 'b.txt'), 'b\n');
-  let open!: () => void;
-  sandbox.held.set('a.txt', new Promise<void>(resolve => (open = resolve)));
+test(
+  'edits to different files do not wait for each other',
+  {timeout: 5000},
+  async () => {
+    const {dir, sandbox} = slowSandbox();
+    writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+    writeFileSync(path.join(dir, 'b.txt'), 'b\n');
+    let open!: () => void;
+    sandbox.held.set('a.txt', new Promise<void>(resolve => (open = resolve)));
 
-  const a = edit(sandbox, 'a.txt', 'a', 'A');
-  // b.txt finishes while a.txt's read is still held; if it waited behind a.txt this would never resolve.
-  const b = await edit(sandbox, 'b.txt', 'b', 'B');
-  assert.equal(b.ok, true, b.output);
-  assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a\n');
+    const a = edit(sandbox, 'a.txt', 'a', 'A');
+    // b.txt finishes while a.txt's read is still held; if it waited behind a.txt this would never resolve.
+    const b = await edit(sandbox, 'b.txt', 'b', 'B');
+    assert.equal(b.ok, true, b.output);
+    assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a\n');
 
-  open();
-  assert.equal((await a).ok, true);
-  assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'A\n');
-});
+    open();
+    assert.equal((await a).ok, true);
+    assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'A\n');
+  },
+);
 
-test('an edit waiting for a file stops when its call is aborted', async () => {
-  const {dir, sandbox} = slowSandbox();
-  writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n');
-  let open!: () => void;
-  sandbox.held.set('a.txt', new Promise<void>(resolve => (open = resolve)));
-  const abort = new AbortController();
+test(
+  'an edit waiting for a file stops when its call is aborted',
+  {timeout: 5000},
+  async () => {
+    const {dir, sandbox} = slowSandbox();
+    writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n');
+    let open!: () => void;
+    sandbox.held.set('a.txt', new Promise<void>(resolve => (open = resolve)));
+    const abort = new AbortController();
 
-  const first = edit(sandbox, 'a.txt', 'one', 'ONE');
-  const waiting = edit(sandbox, 'a.txt', 'two', 'TWO', abort.signal);
-  const third = edit(sandbox, 'a.txt', 'one', 'uno');
+    const first = edit(sandbox, 'a.txt', 'one', 'ONE');
+    const waiting = edit(sandbox, 'a.txt', 'two', 'TWO', abort.signal);
+    const third = edit(sandbox, 'a.txt', 'one', 'uno');
 
-  abort.abort();
-  await assert.rejects(waiting);
-  assert.deepEqual(sandbox.reads, ['a.txt'], 'the aborted edit never read');
+    abort.abort();
+    await assert.rejects(waiting);
+    assert.deepEqual(sandbox.reads, ['a.txt'], 'the aborted edit never read');
 
-  sandbox.held.delete('a.txt');
-  open();
-  assert.equal((await first).ok, true);
-  // The edit behind the aborted one still waited for the first, so it saw ONE and found no "one".
-  const last = await third;
-  assert.equal(last.ok, false);
-  assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'ONE\ntwo\n');
-});
+    sandbox.held.delete('a.txt');
+    open();
+    assert.equal((await first).ok, true);
+    // The edit behind the aborted one still waited for the first, so it saw ONE and found no "one".
+    const last = await third;
+    assert.equal(last.ok, false);
+    assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'ONE\ntwo\n');
+  },
+);
 
 test('run_script: parallel fs.edit calls on one file with Promise.all all land', async () => {
   const {dir, sandbox} = slowSandbox();
@@ -295,5 +303,24 @@ test('remote (cloud) sandboxes preserve case on Linux and never resolve host sym
   assert.equal(
     overlapKey(path.join(link, 'file.txt'), {os: 'linux', remote: true}),
     path.join(link, 'file.txt'),
+  );
+});
+
+test('mixed Windows/WSL paths fold case per path rather than from the first mount OS', () => {
+  // Windows path folds case on win32.
+  assert.equal(
+    overlapKey('C:\\repo\\New.txt', {os: 'win32'}),
+    overlapKey('C:\\repo\\new.txt', {os: 'win32'}),
+  );
+
+  // WSL UNC path keeps its Linux portion case-sensitive while folding the UNC host/distro prefix.
+  assert.notEqual(
+    overlapKey('\\\\wsl.localhost\\Ubuntu\\repo\\New.txt', {os: 'win32'}),
+    overlapKey('\\\\wsl.localhost\\Ubuntu\\repo\\new.txt', {os: 'win32'}),
+  );
+
+  assert.equal(
+    overlapKey('\\\\WSL.LOCALHOST\\UBUNTU\\repo\\New.txt', {os: 'win32'}),
+    overlapKey('\\\\wsl.localhost\\Ubuntu\\repo\\New.txt', {os: 'win32'}),
   );
 });
