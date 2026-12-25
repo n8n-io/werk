@@ -477,6 +477,13 @@ export class AppContext {
       this.commitTrackers.delete(id);
     };
 
+    // A thread whose cut-off turn startup left to a writer that has since gone shows as interrupted.
+    store.onInterrupted = () => this.broadcastWorkspace();
+    store.busyHere = id =>
+      this.startingTurns.has(id) ||
+      this.threads.running(id) ||
+      this.threads.status(id) !== 'idle';
+
     store.onCreated = (thread, source) =>
       this.telemetry.track('thread_created', {
         source,

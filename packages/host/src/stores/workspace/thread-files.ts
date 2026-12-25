@@ -104,11 +104,17 @@ export class ThreadFiles {
     return this.log.listTurnSummaries(id, offset, limit);
   }
 
-  /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
-  async interrupted(id: string): Promise<boolean> {
+  /**
+   * Whether a turn was running when the app last stopped, in this copy of the app, by its journal: `none` when there's
+   * nothing to recover (a stale journal is cleared), `elsewhere` while another writer is still on it (by the log's own
+   * rule: a live process, or an unexpired lease), and `interrupted` when a turn that was cut off left it.
+   */
+  async journalState(
+    id: string,
+  ): Promise<'none' | 'elsewhere' | 'interrupted'> {
     const journal = await this.log.journal(id);
-    if (journal.length === 0 || (await this.log.writtenElsewhere(id, journal)))
-      return false;
+    if (journal.length === 0) return 'none';
+    if (await this.log.writtenElsewhere(id, journal)) return 'elsewhere';
 
     const savedEvents = this.log.readEvents
       ? await this.log.readEvents(id)
@@ -117,10 +123,10 @@ export class ThreadFiles {
     if (isStaleJournal(savedEvents, journal)) {
       await this.clearJournal(id);
 
-      return false;
+      return 'none';
     }
 
-    return true;
+    return 'interrupted';
   }
 
   /** Whether the thread's last saved turn was cut off (unclosed or finished with status `interrupted`). */

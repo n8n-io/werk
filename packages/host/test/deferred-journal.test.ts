@@ -153,7 +153,7 @@ describe('journals left to a lease at startup', () => {
     const {dir, storage, thread} = await cutOffTurn(null, 100);
     const host = await createHost({
       env: testEnv(dir),
-      storage: {...storage, close: async () => {}},
+      storage: {threadLog: storage.threadLog},
       loadCatalog: false,
     });
 
