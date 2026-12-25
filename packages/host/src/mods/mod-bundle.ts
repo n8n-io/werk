@@ -323,6 +323,11 @@ export function packModBundle(entries: readonly PackModEntry[]): Uint8Array {
   };
 
   const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
+
+  if (manifestBytes.byteLength > MAX_FILE_BYTES) {
+    throw new Error('Export manifest exceeds the 5 MB file limit.');
+  }
+
   totalBytes += manifestBytes.byteLength;
 
   if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {

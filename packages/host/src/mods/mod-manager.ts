@@ -1949,17 +1949,13 @@ export class ModManager {
       throw err;
     }
 
-    // Phase 3: Clean up backups, update store metadata, and refresh runtime.
+    // Phase 3: Save activation & settings records for all selected mods first, then best-effort clean up backups.
     const forceIds: string[] = [];
     let importedCount = 0;
     let enabledCount = 0;
     let needsSetupCount = 0;
 
     for (const step of plan) {
-      if (step.movedOld && existsSync(step.backupDir)) {
-        rmSync(step.backupDir, {recursive: true, force: true});
-      }
-
       const {entry, pick, isReplace} = step;
       const existingRec = this.store.record(entry.id);
       const groupId =
@@ -2012,6 +2008,16 @@ export class ModManager {
       forceIds.push(entry.id);
       importedCount++;
       if (shouldEnable) enabledCount++;
+    }
+
+    for (const step of plan) {
+      if (step.movedOld && existsSync(step.backupDir)) {
+        try {
+          rmSync(step.backupDir, {recursive: true, force: true});
+        } catch {
+          // Best-effort cleanup: never interrupt import or skip runtime refresh if a backup file is locked.
+        }
+      }
     }
 
     const view = await this.refresh({forceIds});
