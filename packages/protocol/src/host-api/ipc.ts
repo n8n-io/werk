@@ -498,6 +498,8 @@ export const invokes = {
   moveWorktreesToGroup: returns()(
     z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
   ),
+  /** Orders a workspace's named projects as listed, as the sidebar shows them. */
+  reorderWorkspaceGroups: returns()(z.tuple([Id, z.array(GroupId).max(1000)])),
   workspaceGroupImpact: returns<{
     name: string;
     worktrees: number;

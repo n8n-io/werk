@@ -36,6 +36,7 @@ export const invokeChannels = {
   moveProject: 'project:move',
   moveThreadToGroup: 'project:move-thread',
   moveWorktreesToGroup: 'project:move-worktrees',
+  reorderWorkspaceGroups: 'project:reorder-groups',
   workspaceGroupImpact: 'project:group-impact',
   deleteWorkspaceGroup: 'project:delete-group',
   saveWorkspaceGroup: 'project:save-group',

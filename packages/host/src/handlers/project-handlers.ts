@@ -54,6 +54,7 @@ type ProjectHandlers = Pick<
   | 'moveProject'
   | 'moveThreadToGroup'
   | 'moveWorktreesToGroup'
+  | 'reorderWorkspaceGroups'
   | 'workspaceGroupImpact'
   | 'deleteWorkspaceGroup'
   | 'saveWorkspaceGroup'
@@ -384,6 +385,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       requireProjects(ctx);
       if (deleting.has(id)) throw new Error('A project is being deleted.');
       store.moveWorktreesToGroup(id, groupId, worktreeIds);
+      ctx.broadcastWorkspace();
+    },
+    reorderWorkspaceGroups(id, groupIds) {
+      requireProjects(ctx);
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      store.reorderWorkspaceGroups(id, groupIds);
       ctx.broadcastWorkspace();
     },
     workspaceGroupImpact: impact,
