@@ -2008,6 +2008,7 @@ export function App() {
         setPanelOpen(false);
       },
       openModRail: (modId, pageId) => {
+        const seq = ++modRailOpenSeqRef.current;
         const page = modUi.snapshot.railPages.find(
           p => p.modId === modId && p.id === pageId,
         );
@@ -2017,6 +2018,7 @@ export function App() {
           setPinnedModRail({modId, pageId, threadId: tid});
           dispatch({type: 'leave'});
           void host.openThread(tid).catch(() => {
+            if (modRailOpenSeqRef.current !== seq) return;
             setPinnedModRail(null);
             dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
           });
@@ -2028,6 +2030,8 @@ export function App() {
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
       },
       openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+        const seq = ++modRailOpenSeqRef.current;
+
         if (targetThreadId === null) {
           setPinnedModRail(null);
           dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
@@ -2035,7 +2039,9 @@ export function App() {
           setPinnedModRail({modId, pageId, threadId: targetThreadId});
           dispatch({type: 'leave'});
           void host.openThread(targetThreadId).catch(() => {
+            if (modRailOpenSeqRef.current !== seq) return;
             setPinnedModRail(null);
+            dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
           });
         }
       },
@@ -2368,6 +2374,8 @@ export function App() {
     pageId: string;
     threadId: string;
   } | null>(null);
+
+  const modRailOpenSeqRef = useRef(0);
 
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
@@ -2762,6 +2770,7 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
+    const seq = ++modRailOpenSeqRef.current;
     const page = modUi.snapshot.railPages.find(
       p => p.modId === modId && p.id === pageId,
     );
@@ -2771,6 +2780,7 @@ export function App() {
       setPinnedModRail({modId, pageId, threadId: tid});
       dispatch({type: 'leave'});
       void host.openThread(tid).catch(() => {
+        if (modRailOpenSeqRef.current !== seq) return;
         setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
       });
