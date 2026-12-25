@@ -84,11 +84,20 @@
 
 /* Threads: titles on the place's label column, sub-threads a step in. */
 .project-tree [data-thread-row] {
-  padding-inline: 36px 4px;
+  padding-inline: 8px 4px;
 }
 
 .project-tree [data-sub-threads] [data-thread-row] {
-  padding-left: 48px;
+  padding-left: 4px;
+}
+
+/* A thread row's fill starts just right of its guide, 8px before the title, and leaves the guide in view. */
+.project-tree li > .group\/row:has(> [data-thread-row]) {
+  margin-left: 28px;
+}
+
+.project-tree [data-sub-threads] li > .group\/row:has(> [data-thread-row]) {
+  margin-left: 44px;
 }
 
 /* "Show 5 more", "No threads" and a plain project's own lines: rows like the others, their words at 40. */
@@ -132,10 +141,9 @@
     var(--color-canvas) padding-box;
 }
 
-/* The open thread's fill is the selected colour twice over, clearly stronger than the pointer's. */
+/* The open thread's fill is the app's selected colour, over the sidebar's own so no guide shows through. */
 .project-tree li > .group\/row[data-active] {
   background:
-    linear-gradient(var(--color-selected), var(--color-selected)) padding-box,
     linear-gradient(var(--color-selected), var(--color-selected)) padding-box,
     var(--color-canvas) padding-box;
 }
