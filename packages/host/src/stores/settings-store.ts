@@ -13,6 +13,7 @@ import {
   chatgptRefresh,
   claudeCliAuthSchema,
   configFromBifrostModel,
+  configFromOpenAICompatibleModel,
   isBifrostChatModel,
   configFromCatalog,
   configFromCustom,
@@ -1821,22 +1822,52 @@ export class SettingsStore {
             )?.id;
         } else {
           config = configFromCatalog(catalog, input.providerId, input.modelId);
-          if (!config)
-            throw new Error(
-              `${input.providerId}/${input.modelId} is not in the model catalog.`,
-            );
-          const adapter = config.adapter;
-          config.credentialId =
-            this.checkedCredential(input.credentialId, adapter) ??
-            this.data.credentials.find(
-              c =>
-                c.providerId === config!.providerId &&
-                c.adapter === adapter &&
-                !this.isSubscriptionCredential(c),
-            )?.id ??
-            this.data.credentials.find(
-              c => c.providerId === config!.providerId && c.adapter === adapter,
-            )?.id;
+
+          if (!config) {
+            const explicit = input.credentialId
+              ? this.data.credentials.find(c => c.id === input.credentialId)
+              : undefined;
+
+            const fallbackCred =
+              explicit ??
+              this.data.credentials.find(
+                c =>
+                  c.providerId === input.providerId &&
+                  c.adapter === 'openai-compatible' &&
+                  !this.isSubscriptionCredential(c),
+              );
+
+            if (fallbackCred?.adapter === 'openai-compatible') {
+              config = configFromOpenAICompatibleModel(
+                input.providerId,
+                fallbackCred.name,
+                input.modelId,
+                catalog,
+                undefined,
+                fallbackCred.baseURL,
+              );
+
+              config.credentialId = fallbackCred.id;
+            } else {
+              throw new Error(
+                `${input.providerId}/${input.modelId} is not in the model catalog.`,
+              );
+            }
+          } else {
+            const adapter = config.adapter;
+            config.credentialId =
+              this.checkedCredential(input.credentialId, adapter) ??
+              this.data.credentials.find(
+                c =>
+                  c.providerId === config!.providerId &&
+                  c.adapter === adapter &&
+                  !this.isSubscriptionCredential(c),
+              )?.id ??
+              this.data.credentials.find(
+                c =>
+                  c.providerId === config!.providerId && c.adapter === adapter,
+              )?.id;
+          }
         }
       } else {
         const name = input.name.trim();
@@ -2340,10 +2371,12 @@ export class SettingsStore {
     return null;
   }
 
-  /** Returns the decrypted target for live model discovery (e.g. Bifrost or Claude subscription). */
+  /** Returns the decrypted target for live model discovery (e.g. Bifrost, OpenAI-compatible, or subscription). */
   credentialDiscoveryTarget(id: string):
     | {
         providerId: string;
+        name: string;
+        adapter: AdapterId;
         authKind?: CredentialAuthKind;
         baseURL?: string;
         apiKey?: string;
@@ -2356,12 +2389,19 @@ export class SettingsStore {
 
     return {
       providerId: credential.providerId,
+      name: credential.name,
+      adapter: credential.adapter,
       authKind: credential.authKind,
       baseURL: credential.baseURL,
       apiKey: this.decrypt(this.auth.credentials?.[id]),
       fingerprint: this.credentialFingerprint(credential),
       usable: this.isLocalSubscriptionUsable(credential),
     };
+  }
+
+  /** Clears an in-flight checking state without recording a failure (e.g. when a custom endpoint has no models yet). */
+  clearCredentialCheck(id: string): void {
+    this.checking.delete(id);
   }
 
   /** Marks a check as running, or records how it ended unless the key or endpoint changed meanwhile. */

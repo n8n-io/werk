@@ -73,6 +73,11 @@ export {
   isBifrostAdapterSupported,
   normalizeBifrostGatewayURL,
 } from './intelligence/models/bifrost.ts';
+export {withOpenAICompatibleDialect} from './intelligence/models/adapters/openai-compatible.ts';
+export {
+  configFromOpenAICompatibleModel,
+  discoverOpenAICompatibleModels,
+} from './intelligence/models/openai-compatible-discovery.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,

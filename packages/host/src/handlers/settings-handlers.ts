@@ -10,6 +10,7 @@ import {
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  discoverOpenAICompatibleModels,
   inspectClaudeCliSession,
   listProviders,
   minimalReasoning,
@@ -570,11 +571,43 @@ export function settingsHandlers(
         );
       }
 
-      if (target.providerId !== BIFROST_PROVIDER_ID) return [];
-      if (!target.baseURL)
-        throw new Error('Set a Bifrost gateway URL to discover models.');
-      if (!target.apiKey)
-        throw new Error('Set a Bifrost virtual key to discover models.');
+      if (target.providerId === BIFROST_PROVIDER_ID) {
+        if (!target.baseURL)
+          throw new Error('Set a Bifrost gateway URL to discover models.');
+        if (!target.apiKey)
+          throw new Error('Set a Bifrost virtual key to discover models.');
+      } else if (target.adapter === 'openai-compatible') {
+        const baseURL =
+          target.baseURL ?? ctx.catalog[target.providerId]?.baseURL;
+
+        const catalogModels = ctx.catalog[target.providerId]?.models ?? [];
+
+        const discovered = baseURL
+          ? await discoverOpenAICompatibleModels(
+              baseURL,
+              target.apiKey,
+              target.providerId,
+              ctx.catalog,
+              {providerName: target.name},
+            )
+          : null;
+
+        const models = discovered ?? catalogModels;
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      } else {
+        return [];
+      }
 
       await ctx.refreshCatalog();
       const models = await discoverBifrostModels(

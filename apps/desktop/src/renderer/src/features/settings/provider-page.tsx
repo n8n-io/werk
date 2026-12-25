@@ -97,8 +97,13 @@ export function ProviderPage({
   const canDiscoverSubscription =
     c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
 
+  const canDiscoverOpenAICompatible =
+    !isBifrost && c.adapter === 'openai-compatible' && c.hasKey;
+
   const [discovering, setDiscovering] = useState(
-    (isBifrost && c.hasKey && !!c.baseURL) || canDiscoverSubscription,
+    (isBifrost && c.hasKey && !!c.baseURL) ||
+      canDiscoverSubscription ||
+      canDiscoverOpenAICompatible,
   );
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -110,7 +115,7 @@ export function ProviderPage({
   useEffect(() => {
     let cancelled = false;
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
       void (async () => {
@@ -124,7 +129,16 @@ export function ProviderPage({
           if (!cancelled) setCatalog(models);
         } catch (err) {
           if (!cancelled) {
-            setCatalog([]);
+            if (canDiscoverOpenAICompatible) {
+              const all = await host.getCatalog().catch(() => []);
+
+              if (!cancelled) {
+                setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
+              }
+            } else {
+              setCatalog([]);
+            }
+
             setDiscoveryError(ipcErrorMessage(err));
           }
         } finally {
@@ -152,13 +166,14 @@ export function ProviderPage({
     c.hasKey,
     isBifrost,
     canDiscoverSubscription,
+    canDiscoverOpenAICompatible,
   ]);
 
   const refresh = () => {
     if (refreshing || discovering) return;
     setRefreshing(true);
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)
