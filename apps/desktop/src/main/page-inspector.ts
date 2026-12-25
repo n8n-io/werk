@@ -69,7 +69,20 @@ const runInspectPage: PageInspector = async ({
         };
 
         try {
-          req = JSON.parse(message.slice(MOD_CHECK_RPC_PREFIX.length));
+          const parsed = JSON.parse(
+            message.slice(MOD_CHECK_RPC_PREFIX.length),
+          ) as unknown;
+
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return;
+          }
+
+          req = parsed as {
+            nonce?: string;
+            reqId?: number;
+            method?: string;
+            payload?: unknown;
+          };
         } catch {
           return;
         }

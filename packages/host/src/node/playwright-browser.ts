@@ -369,7 +369,24 @@ export class PlaywrightBrowser {
                 };
 
                 try {
-                  req = JSON.parse(text.slice(MOD_CHECK_RPC_PREFIX.length));
+                  const parsed = JSON.parse(
+                    text.slice(MOD_CHECK_RPC_PREFIX.length),
+                  ) as unknown;
+
+                  if (
+                    !parsed ||
+                    typeof parsed !== 'object' ||
+                    Array.isArray(parsed)
+                  ) {
+                    return;
+                  }
+
+                  req = parsed as {
+                    nonce?: string;
+                    reqId?: number;
+                    method?: string;
+                    payload?: unknown;
+                  };
                 } catch {
                   return;
                 }

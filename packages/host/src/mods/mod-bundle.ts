@@ -187,6 +187,7 @@ function unzipBounded(rawBytes: Uint8Array): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
   let fileCount = 0;
   let totalBytes = 0;
+  let declaredTotal = 0;
   let abortError: Error | null = null;
 
   const uz = new Unzip(file => {
@@ -208,6 +209,25 @@ function unzipBounded(rawBytes: Uint8Array): Record<string, Uint8Array> {
       );
 
       return;
+    }
+
+    // Reject oversized entries from ZIP headers before starting decompression.
+    if (typeof file.originalSize === 'number') {
+      if (file.originalSize > MAX_SINGLE_FILE_BYTES) {
+        abortError = new Error(`File "${file.name}" exceeds the 5 MB limit.`);
+
+        return;
+      }
+
+      declaredTotal += file.originalSize;
+
+      if (declaredTotal > MAX_TOTAL_BYTES) {
+        abortError = new Error(
+          'Mod archive exceeds the 20 MB uncompressed limit.',
+        );
+
+        return;
+      }
     }
 
     const chunks: Uint8Array[] = [];
@@ -260,7 +280,19 @@ function unzipBounded(rawBytes: Uint8Array): Record<string, Uint8Array> {
   });
 
   uz.register(UnzipInflate);
-  uz.push(rawBytes, true);
+
+  // Feed in 64 KB chunks so any mid-stream size limit aborts before decompressing the rest.
+  const CHUNK_SIZE = 64 * 1024;
+
+  for (let off = 0; off < rawBytes.byteLength; off += CHUNK_SIZE) {
+    const end = Math.min(off + CHUNK_SIZE, rawBytes.byteLength);
+    uz.push(rawBytes.subarray(off, end), end === rawBytes.byteLength);
+    if (abortError) throw abortError;
+  }
+
+  if (rawBytes.byteLength === 0) {
+    uz.push(rawBytes, true);
+  }
 
   if (abortError) throw abortError;
 
@@ -462,7 +494,11 @@ export function installModBundle(
     }
 
     if (existsSync(backupDir)) {
-      rmSync(backupDir, {recursive: true, force: true});
+      try {
+        rmSync(backupDir, {recursive: true, force: true});
+      } catch {
+        // Best-effort cleanup; replacement is already atomically installed.
+      }
     }
   } finally {
     if (existsSync(stagingDir)) {

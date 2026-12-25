@@ -1305,14 +1305,22 @@ export class ModManager {
       existingMods: this.existingModLocations(),
     });
 
+    // Clear any orphaned secrets/storage if this is a fresh install (not an explicit overwrite)
+    // so an imported mod can never silently inherit secrets from a previously deleted folder.
+    if (!input.overwrite && !this.discovered.has(installed.id)) {
+      this.store.removeMod(installed.id);
+    }
+
+    const shouldEnable = input.enable !== false;
+
     // Save desired enabled state BEFORE refresh so disabled imports never execute startup code
-    // and enabled imports start cleanly once.
+    // and enabled imports start cleanly once (only pass forceIds when enabling).
     this.store.updateRecord(installed.id, {
-      enabled: input.enable !== false,
+      enabled: shouldEnable,
       approved: true,
     });
 
-    await this.refresh({forceIds: [installed.id]});
+    await this.refresh(shouldEnable ? {forceIds: [installed.id]} : undefined);
 
     return {
       id: installed.id,
