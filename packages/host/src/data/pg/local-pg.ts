@@ -12,6 +12,7 @@ import {
 import {
   access,
   chmod,
+  chown,
   readFile,
   stat,
   unlink,
@@ -671,6 +672,10 @@ export async function startEmbeddedPostgres(options: {
       await writeFile(passwordFile, `${PG_PASSWORD}\n`, {mode: 0o600});
 
       try {
+        if (permissionIds) {
+          await chown(passwordFile, permissionIds.uid, permissionIds.gid);
+        }
+
         await new Promise<void>((resolveInit, rejectInit) => {
           // Always initialize clusters with UTF8 so Finder-launched apps (LC_CTYPE=C) never default to SQL_ASCII,
           // where json ->> rejects any \u escape above \u007f.
