@@ -512,3 +512,737 @@ test('reload picks up edited imported helper modules, check never disables a wor
 
   await h.manager.stop();
 });
+
+test('Phase 1: werk_mods check wires live RPC bridge, themes, steps, and ctx.ui.openExternal', async () => {
+  const h = await createDxHarness();
+  const modDir = join(h.userDir, 'live-check-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'live-check-mod',
+      name: 'Live Check Mod',
+      description: 'Tests live RPC check bridge and openExternal.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'page.html'),
+    '<!doctype html><html><body><div id="out">loading</div><button id="go">Go</button></body></html>',
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('load', async (p) => ({ greeting: 'hello ' + (p?.name ?? 'world') }));
+        ctx.rpc.handle('openUrl', async (p) => {
+          await ctx.ui.openExternal(p.url);
+          return { opened: true };
+        });
+        ctx.ui.registerRailPage({ id: 'main', title: 'Live', htmlFile: 'page.html' });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  // Verify openExternal rejects non-http(s) and credentialed URLs
+  await assert.rejects(
+    () =>
+      h.manager.callRpc('live-check-mod', 'openUrl', {
+        url: 'file:///etc/passwd',
+      }),
+    /http\(s\)/,
+  );
+
+  await assert.rejects(
+    () =>
+      h.manager.callRpc('live-check-mod', 'openUrl', {
+        url: 'https://user:pass@example.com',
+      }),
+    /credentials/,
+  );
+
+  const openRes = await h.manager.callRpc('live-check-mod', 'openUrl', {
+    url: 'https://n8n.io/workflows',
+  });
+
+  assert.deepEqual(openRes, {opened: true});
+
+  // Verify werk_mods check starts a real loopback RPC bridge and passes it to inspect
+  const inspectCalls: Array<{
+    url: string;
+    script: string;
+    modRpcBridge?: {url: string; token: string};
+  }> = [];
+
+  const tool = modAppTool(h.manager, {
+    inspect: async opts => {
+      inspectCalls.push({
+        url: opts.url,
+        script: opts.script,
+        modRpcBridge: opts.modRpcBridge,
+      });
+
+      // Call the live loopback RPC bridge as Electron main would!
+      assert.ok(opts.modRpcBridge?.url);
+      const rpcRes = await fetch(opts.modRpcBridge.url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${opts.modRpcBridge.token}`,
+        },
+        body: JSON.stringify({method: 'load', payload: {name: 'werk'}}),
+      });
+
+      assert.equal(rpcRes.status, 200);
+      const body = (await rpcRes.json()) as {
+        ok: boolean;
+        value: {greeting: string};
+      };
+
+      assert.equal(body.ok, true);
+      assert.equal(body.value.greeting, 'hello werk');
+
+      // Unauthorized request must be rejected
+      const unauth = await fetch(opts.modRpcBridge.url, {method: 'POST'});
+      assert.equal(unauth.status, 403);
+
+      return {
+        errors: [],
+        issues: [],
+        text: 'hello werk',
+        stepResults: ['step 1: click #go ok'],
+        screenshot: new Uint8Array([137, 80, 78, 71]),
+      };
+    },
+  });
+
+  const res = await tool.run(
+    {
+      action: 'check',
+      id: 'live-check-mod',
+      theme: 'both',
+      steps: [{click: '#go'}],
+    },
+    {} as never,
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(inspectCalls.length, 2);
+  assert.match(res.output, /\[dark\] Status: OK/);
+  assert.match(res.output, /\[light\] Status: OK/);
+  assert.match(res.output, /live RPC calls: 2/);
+  assert.match(res.output, /step 1: click #go ok/);
+  assert.equal(res.images?.length, 2);
+
+  // Verify the diagnostic preamble was injected into the staged HTML
+  const stagedRes = await h.handler(new Request(inspectCalls[0]!.url));
+  const stagedHtml = await stagedRes.text();
+  assert.match(stagedHtml, /data-werk-check-bridge/);
+  assert.match(stagedHtml, /__WERK_CHECK_RPC__/);
+
+  assert.ok(
+    h.effects.some(
+      e => e.kind === 'open-external' && e.url === 'https://n8n.io/workflows',
+    ),
+  );
+
+  await h.manager.stop();
+});
+
+test('Phase 2: mod artifacts, rail-page leftSidebar/headerActions, and rail-scoped right panels', async () => {
+  const h = await createDxHarness();
+  const modDir = join(h.userDir, 'surface-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'surface-mod',
+      name: 'Surface Mod',
+      description:
+        'Tests artifacts, rail leftSidebar, headerActions, and rail-scoped panels.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        ctx.ui.registerRailPage({
+          id: 'overview',
+          title: 'Overview',
+          icon: 'workflow',
+          renderHtml: () => '<div>Main overview</div>',
+          leftSidebar: {
+            mode: 'nav',
+            nav: {
+              title: 'Explorer',
+              searchPlaceholder: 'Filter items...',
+              sections: [
+                {
+                  id: 'sec1',
+                  label: 'Views',
+                  items: [
+                    { id: 'wf', label: 'Workflows', badge: 3, active: true, rpcMethod: 'select', rpcPayload: { view: 'wf' } },
+                  ],
+                },
+              ],
+            },
+          },
+          headerActions: [
+            { id: 'refresh', label: 'Refresh', icon: 'refresh-cw', rpcMethod: 'refresh' },
+          ],
+        });
+
+        ctx.ui.registerPanel({
+          id: 'inspector',
+          title: 'Inspector',
+          railPage: 'overview',
+          renderHtml: () => '<div>Inspector panel</div>',
+        });
+
+        ctx.ui.registerArtifact({
+          id: 'exec-view',
+          title: 'Execution Viewer',
+          description: 'Inspect a workflow run side-by-side with chat.',
+          icon: 'activity',
+          renderHtml: (c) => '<div>Exec #' + (c.params?.executionId ?? 'none') + '</div>',
+        });
+
+        ctx.rpc.handle('select', async (p) => {
+          ctx.ui.setRailSidebar('overview', {
+            title: 'Explorer Updated',
+            sections: [{ id: 's', items: [{ id: 'ag', label: 'Agents', active: true }] }],
+          });
+          await ctx.ui.openPanel('inspector');
+          return { selected: p };
+        });
+
+        ctx.rpc.handle('close', async () => {
+          await ctx.ui.closePanel();
+          return { closed: true };
+        });
+
+        ctx.rpc.handle('openExec', async (p) => {
+          await ctx.ui.openArtifact('exec-view', {
+            title: 'Run #' + p.executionId,
+            instanceKey: String(p.executionId),
+            params: { executionId: p.executionId },
+            split: true,
+          });
+          return { opened: true };
+        });
+
+        ctx.rpc.handle('refresh', async () => ({ ok: true }));
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  const snap = h.manager.uiSnapshot();
+  assert.equal(snap.railPages.length, 1);
+  assert.equal(snap.railPages[0]?.leftSidebar?.mode, 'nav');
+  assert.equal(snap.railPages[0]?.headerActions?.length, 1);
+  assert.equal(snap.panels[0]?.railPage, 'overview');
+  assert.equal(snap.artifacts?.length, 1);
+  assert.equal(snap.artifacts?.[0]?.id, 'exec-view');
+
+  // Render artifact with params
+  const artRender = await h.manager.renderUi({
+    modId: 'surface-mod',
+    kind: 'artifact',
+    slotId: 'exec-view',
+    context: {threadId: 't1', params: {executionId: '77'}},
+  });
+
+  assert.equal(artRender.kind, 'html');
+  assert.match(artRender.html, /Exec #77/);
+
+  // Update sidebar dynamically and open rail-scoped panel + closePanel + openArtifact
+  await h.manager.callRpc('surface-mod', 'select', {view: 'ag'});
+  const snap2 = h.manager.uiSnapshot();
+  assert.equal(
+    snap2.railPages[0]?.leftSidebar?.mode === 'nav'
+      ? snap2.railPages[0].leftSidebar.nav.title
+      : null,
+    'Explorer Updated',
+  );
+
+  assert.ok(
+    h.effects.some(e => e.kind === 'open-panel' && e.panelId === 'inspector'),
+  );
+
+  await h.manager.callRpc('surface-mod', 'close', undefined);
+  assert.ok(h.effects.some(e => e.kind === 'close-panel'));
+
+  await h.manager.callRpc('surface-mod', 'openExec', {executionId: '99'});
+  assert.ok(
+    h.effects.some(
+      e =>
+        e.kind === 'open-artifact' &&
+        e.artifactId === 'exec-view' &&
+        e.instanceKey === '99' &&
+        e.split === true,
+    ),
+  );
+
+  // werk_mods check supports kind: 'artifact'
+  const tool = modAppTool(h.manager);
+  const checkRes = await tool.run(
+    {action: 'check', id: 'surface-mod', kind: 'artifact', slotId: 'exec-view'},
+    {} as never,
+  );
+
+  assert.equal(checkRes.ok, true);
+  assert.match(checkRes.output, /Checked artifact "Execution Viewer"/);
+
+  await h.manager.stop();
+});
+
+test('Phase 3: portable mcpSlots, wildcard discovery, approval-gated mcp.write, and MCP resources', async () => {
+  const root = makeTempDir();
+  const dataDir = join(root, 'data');
+  const userDir = join(dataDir, 'mods');
+  mkdirSync(userDir, {recursive: true});
+
+  const storage = fileStorage(dataDir);
+  const cipher = new KeyCipher(randomBytes(32));
+  const store = await ModStore.open(storage.documents, cipher);
+
+  const prompts: Array<{requestId: string; title: string}> = [];
+  let approveNext = true;
+  const calls: Array<{
+    server: string;
+    tool: string;
+    args: Record<string, unknown>;
+    readOnlyOnly?: boolean;
+  }> = [];
+
+  const manager: ModManager = new ModManager(store, {
+    userDir,
+    workspaceRoots: () => [],
+    changed: () => {},
+    uiChanged: () => {},
+    emitEvent: () => {},
+    allBots: () => [],
+    getBot: () => undefined,
+    botOfThread: () => undefined,
+    deliver: () => null,
+    events: () => [],
+    running: () => false,
+    threadOwner: () => undefined,
+    respondApproval: async () => {},
+    saveAttachment: async () => {
+      throw new Error('unused');
+    },
+    workspaceDirs: () => [],
+    draftThread: () => {},
+    promptRequest: req => {
+      prompts.push({requestId: req.requestId, title: req.title});
+      queueMicrotask(() => {
+        manager.respondPrompt({
+          requestId: req.requestId,
+          cancelled: !approveNext,
+          value: approveNext,
+        });
+      });
+    },
+    mcp: {
+      listServers: () => ['n8n-internal', 'slack'],
+      server: name => ({
+        name,
+        state: 'connected' as const,
+        signedIn: true,
+        tools:
+          name === 'n8n-internal'
+            ? [
+                {name: 'list_workflows', readOnly: true},
+                {name: 'execute_workflow', readOnly: false},
+              ]
+            : [{name: 'slack_read_channel', readOnly: true}],
+      }),
+      call: async (server, tool, args, _signal, opts) => {
+        calls.push({server, tool, args, readOnlyOnly: opts?.readOnlyOnly});
+
+        return {ok: true, text: `ran ${server}/${tool}`};
+      },
+      listResources: async server => ({
+        ok: true,
+        resources: [{uri: `${server}://context`, name: 'Context'}],
+      }),
+      readResource: async (_server, uri) => ({
+        ok: true,
+        uri,
+        mimeType: 'application/json',
+        text: '{"version":1}',
+      }),
+    },
+  });
+
+  const modDir = join(userDir, 'portable-mcp-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'portable-mcp-mod',
+      name: 'Portable MCP Mod',
+      description: 'Uses mcpSlots, mcp.write, and MCP resources.',
+      host: 'host.ts',
+      permissions: ['mcp.read', 'mcp.write'],
+      mcpSlots: [
+        {
+          id: 'workflow-engine',
+          label: 'n8n',
+          match: ['n8n'],
+          tools: ['*'],
+          write: true,
+        },
+      ],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('slots', () => ({
+          bound: ctx.mcp.slot('workflow-engine'),
+          servers: ctx.mcp.servers().map(s => ({ name: s.name, tools: s.tools.map(t => t.name) })),
+        }));
+        ctx.rpc.handle('exec', async (p) => {
+          const [srv] = ctx.mcp.slot('workflow-engine');
+          return ctx.mcp.call(srv, 'execute_workflow', { id: p.id });
+        });
+        ctx.rpc.handle('resources', async () => {
+          const [srv] = ctx.mcp.slot('workflow-engine');
+          const list = await ctx.mcp.listResources(srv);
+          const item = await ctx.mcp.readResource(srv, list.resources[0].uri);
+          return { list, item };
+        });
+      },
+    };`,
+  );
+
+  await manager.start();
+
+  // 1. Portable slot auto-matches 'n8n-internal' and exposes both read & write tools
+  const slotInfo = (await manager.callRpc(
+    'portable-mcp-mod',
+    'slots',
+    undefined,
+  )) as {bound: string[]; servers: Array<{name: string; tools: string[]}>};
+
+  assert.deepEqual(slotInfo.bound, ['n8n-internal']);
+  assert.deepEqual(slotInfo.servers[0]?.tools, [
+    'list_workflows',
+    'execute_workflow',
+  ]);
+
+  // 2. Approved mutating MCP call triggers native confirm and passes readOnlyOnly: false
+  approveNext = true;
+  const okExec = (await manager.callRpc('portable-mcp-mod', 'exec', {
+    id: '42',
+  })) as {ok: boolean; text: string};
+
+  assert.equal(okExec.ok, true);
+  assert.equal(okExec.text, 'ran n8n-internal/execute_workflow');
+  assert.equal(prompts.length, 1);
+  assert.equal(calls[0]?.readOnlyOnly, false);
+
+  // 3. Denied mutating MCP call is blocked without invoking the MCP server
+  approveNext = false;
+  const deniedExec = (await manager.callRpc('portable-mcp-mod', 'exec', {
+    id: '43',
+  })) as {ok: boolean; error?: string};
+
+  assert.equal(deniedExec.ok, false);
+  assert.match(deniedExec.error ?? '', /User denied/);
+  assert.equal(calls.length, 1);
+
+  // 4. MCP resources list + read work cleanly
+  const resInfo = (await manager.callRpc(
+    'portable-mcp-mod',
+    'resources',
+    undefined,
+  )) as {
+    list: {ok: boolean; resources: unknown[]};
+    item: {ok: boolean; text?: string};
+  };
+
+  assert.equal(resInfo.list.ok, true);
+  assert.equal(resInfo.item.ok, true);
+  assert.equal(resInfo.item.text, '{"version":1}');
+
+  await manager.stop();
+});
+
+test('Phase 4: ctx.threads.create, listMine, per-thread prompt injection, and setRailThread', async () => {
+  const root = makeTempDir();
+  const dataDir = join(root, 'data');
+  const userDir = join(dataDir, 'mods');
+  mkdirSync(userDir, {recursive: true});
+
+  const storage = fileStorage(dataDir);
+  const cipher = new KeyCipher(randomBytes(32));
+  const store = await ModStore.open(storage.documents, cipher);
+
+  const createdThreads = new Map<
+    string,
+    {id: string; title: string; projectId: string; updatedAt: number}
+  >();
+
+  let seq = 0;
+  const effects: ModUiEffect[] = [];
+
+  const manager = new ModManager(store, {
+    userDir,
+    workspaceRoots: () => [],
+    changed: () => {},
+    uiChanged: () => {},
+    emitEvent: () => {},
+    uiEffect: e => effects.push(e),
+    allBots: () => [],
+    getBot: () => undefined,
+    botOfThread: () => undefined,
+    deliver: () => null,
+    events: () => [],
+    running: () => false,
+    threadOwner: () => undefined,
+    respondApproval: async () => {},
+    saveAttachment: async () => {
+      throw new Error('unused');
+    },
+    workspaceDirs: () => [],
+    draftThread: () => {},
+    createThread: input => {
+      const id = `mod-thread-${++seq}`;
+      const meta = {
+        id,
+        title: input.title ?? 'Untitled',
+        projectId: input.projectId ?? 'default-proj',
+        updatedAt: Date.now() + seq,
+      };
+
+      createdThreads.set(id, meta);
+
+      return {...meta, ...(input.groupKey ? {groupKey: input.groupKey} : {})};
+    },
+    threadMeta: id => createdThreads.get(id),
+  });
+
+  const modDir = join(userDir, 'chat-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'chat-mod',
+      name: 'Chat Mod',
+      description: 'Creates and embeds native Werk threads.',
+      host: 'host.ts',
+      permissions: ['ui.slots', 'threads.create'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        ctx.ui.registerRailPage({
+          id: 'hub',
+          title: 'Hub',
+          renderHtml: () => '<div>Hub</div>',
+        });
+        ctx.rpc.handle('newChat', async (p) => {
+          const t = await ctx.threads.create({
+            title: p.title,
+            groupKey: p.groupKey,
+            mcpServers: ['n8n'],
+            systemPrompt: 'Act as a workflow debugger.',
+          });
+          ctx.ui.setRailThread('hub', t.id, { placement: 'main' });
+          return t;
+        });
+        ctx.rpc.handle('list', (p) => ctx.threads.listMine(p?.groupKey));
+        ctx.rpc.handle('back', () => {
+          ctx.ui.setRailThread('hub', null);
+          return { ok: true };
+        });
+      },
+    };`,
+  );
+
+  await manager.start();
+
+  const t1 = (await manager.callRpc('chat-mod', 'newChat', {
+    title: 'Debug Rosie',
+    groupKey: 'agents',
+  })) as {id: string; groupKey?: string};
+
+  assert.equal(t1.id, 'mod-thread-1');
+  assert.equal(t1.groupKey, 'agents');
+
+  // Verify open-rail-thread effect and activeThread in uiSnapshot
+  assert.ok(
+    effects.some(
+      e =>
+        e.kind === 'open-rail-thread' &&
+        e.pageId === 'hub' &&
+        e.threadId === 'mod-thread-1',
+    ),
+  );
+
+  assert.equal(
+    manager.uiSnapshot().railPages[0]?.activeThread?.threadId,
+    'mod-thread-1',
+  );
+
+  // Verify listMine filters by groupKey
+  const agentsList = (await manager.callRpc('chat-mod', 'list', {
+    groupKey: 'agents',
+  })) as Array<{id: string}>;
+
+  assert.equal(agentsList.length, 1);
+  assert.equal(agentsList[0]?.id, 'mod-thread-1');
+
+  const otherList = (await manager.callRpc('chat-mod', 'list', {
+    groupKey: 'other',
+  })) as Array<{id: string}>;
+
+  assert.equal(otherList.length, 0);
+
+  // Verify per-thread systemPrompt and mcpServers are injected into threadPromptAdditions
+  const prompts = manager.threadPromptAdditions({
+    threadId: 'mod-thread-1',
+    projectId: 'default-proj',
+    workspaceDirs: [],
+    isBot: false,
+  });
+
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Act as a workflow debugger/);
+  assert.match(prompts[0]!, /n8n/);
+
+  // Clear active thread
+  await manager.callRpc('chat-mod', 'back', undefined);
+  assert.equal(manager.uiSnapshot().railPages[0]?.activeThread, undefined);
+
+  await manager.stop();
+});
+
+test('Phase 5: HTML mod slots automatically receive Werk UI kit CSS and Lucide icon helpers', async () => {
+  const h = await createDxHarness();
+  const modDir = join(h.userDir, 'uikit-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'uikit-mod',
+      name: 'UI Kit Mod',
+      description: 'Verifies injected Werk UI kit CSS and icons.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        ctx.ui.registerPanel({
+          id: 'main',
+          title: 'Kit',
+          renderHtml: () => '<button class="werk-btn werk-btn-primary"><werk-icon name="workflow"></werk-icon> Run</button>',
+        });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  const rendered = await h.manager.renderUi({
+    modId: 'uikit-mod',
+    kind: 'panel',
+    slotId: 'main',
+  });
+
+  assert.equal(rendered.kind, 'html');
+  assert.match(rendered.html, /\.werk-btn-primary/);
+  assert.match(rendered.html, /window\.n8nWerkMod\.icon = renderIcon/);
+  assert.match(rendered.html, /customElements\.define\('werk-icon'/);
+
+  await h.manager.stop();
+});
+
+test('Phase 6: .werkmod export, portability lint, inspect, and round-trip install', async () => {
+  const h = await createDxHarness();
+  const modDir = join(h.userDir, 'shareable-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'shareable-mod',
+      name: 'Shareable Mod',
+      description: 'Round-trip bundle test.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        // Intentional macOS-only binary reference to trigger portability lint
+        const cmd = '/usr/bin/open';
+        ctx.rpc.handle('ping', () => ({ ok: true, cmd }));
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  const exported = h.manager.exportBundle('shareable-mod');
+  assert.equal(exported.filename, 'shareable-mod.werkmod');
+  assert.equal(exported.fileCount, 2);
+  assert.ok(exported.warnings.some(w => w.includes('/usr/bin/open')));
+
+  // Inspect on same harness shows alreadyInstalled = true
+  const inspected = h.manager.inspectBundle(exported.dataBase64);
+  assert.equal(inspected.manifest.id, 'shareable-mod');
+  assert.equal(inspected.alreadyInstalled, true);
+
+  // Refuses overwrite when overwrite is not set
+  await assert.rejects(
+    () => h.manager.installBundle({dataBase64: exported.dataBase64}),
+    /already installed/,
+  );
+
+  // Install cleanly into a brand-new userDir harness
+  const h2 = await createDxHarness();
+  await h2.manager.start();
+  const inspected2 = h2.manager.inspectBundle(exported.dataBase64);
+  assert.equal(inspected2.alreadyInstalled, false);
+
+  const installed = await h2.manager.installBundle({
+    dataBase64: exported.dataBase64,
+    enable: true,
+  });
+
+  assert.equal(installed.id, 'shareable-mod');
+  assert.equal(
+    installed.view.mods.find(m => m.id === 'shareable-mod')?.status,
+    'active',
+  );
+
+  const ping = await h2.manager.callRpc('shareable-mod', 'ping', undefined);
+  assert.deepEqual(ping, {ok: true, cmd: '/usr/bin/open'});
+
+  await h.manager.stop();
+  await h2.manager.stop();
+});

@@ -8,6 +8,7 @@ import type {
 import {
   CheckIcon,
   ChevronRightIcon,
+  DownloadIcon,
   FolderOpenIcon,
   MoreHorizontalIcon,
   SparklesIcon,
@@ -33,6 +34,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
@@ -41,6 +45,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
   'threads.deliver': 'Send messages into bot threads',
   'threads.draft': 'Open a new thread with a prompt filled in',
+  'threads.create': 'Create and embed native Werk threads owned by this mod',
   'threads.prompt': 'Add dynamic context to threads',
   'threads.approvals': 'Answer approval prompts',
   'threads.attachments': 'Save and read thread attachments',
@@ -53,6 +58,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
   'mcp.read': 'Read data from connected MCP apps',
+  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
   network: 'Connect to the internet',
 };
 
@@ -306,6 +312,58 @@ export function ModRightSidebar({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() =>
+                  onAskLoop(
+                    `Customize the installed mod "${mod.id}" (${mod.name}) in ${mod.folderPath}. First inspect its files and ask me what I'd like to change.`,
+                  )
+                }
+              >
+                <SparklesIcon className="size-3.5" />
+                Customize with Werk
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  void host
+                    .modsExport(mod.id)
+                    .then(bundle => {
+                      const raw = atob(bundle.dataBase64);
+                      const bytes = new Uint8Array(raw.length);
+
+                      for (let i = 0; i < raw.length; i++) {
+                        bytes[i] = raw.charCodeAt(i);
+                      }
+
+                      const blob = new Blob([bytes], {
+                        type: 'application/zip',
+                      });
+
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = bundle.filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      showNotice({
+                        tone: bundle.warnings.length ? 'warning' : 'done',
+                        title: `Exported ${bundle.filename}`,
+                        ...(bundle.warnings.length
+                          ? {lines: bundle.warnings.slice(0, 3)}
+                          : {}),
+                      });
+                    })
+                    .catch(err => {
+                      showNotice({
+                        tone: 'error',
+                        title: 'Could not export mod',
+                        lines: [ipcErrorMessage(err)],
+                      });
+                    });
+                }}
+              >
+                <DownloadIcon className="size-3.5" />
+                Export .werkmod
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => void onOpenFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open folder

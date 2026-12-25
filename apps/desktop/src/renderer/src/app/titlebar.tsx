@@ -1,3 +1,4 @@
+import type {ModRailHeaderAction} from '@n8n-werk/protocol/host-api/mods';
 import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {
   BotIcon,
@@ -8,7 +9,7 @@ import {
   GitForkIcon,
   NotebookTextIcon,
 } from 'lucide-react';
-import type {ComponentProps, ReactNode} from 'react';
+import {createElement, type ComponentProps, type ReactNode} from 'react';
 
 import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {useFeatureFlag} from '@/features/feature-flags';
@@ -21,6 +22,8 @@ import {
 } from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {useGroupPage} from '@/features/workspace-groups/state';
+import {host} from '@/lib/host';
+import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
@@ -99,7 +102,13 @@ export function Titlebar({
   /** The Scratchpad page is open, at this pad; the breadcrumb names it. */
   scratchpad?: string | null;
   /** A mod-contributed rail page is open; the breadcrumb names it. */
-  modPage?: {title: string; icon?: string} | null;
+  modPage?: {
+    modId: string;
+    modName: string;
+    title: string;
+    icon?: string;
+    headerActions?: ModRailHeaderAction[];
+  } | null;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
@@ -161,16 +170,56 @@ export function Titlebar({
           <BreadcrumbCurrent>{scratchpad}</BreadcrumbCurrent>
         </Breadcrumb>
       ) : modPage ? (
-        <Breadcrumb>
-          <span className={BREADCRUMB_ITEM}>
-            {(() => {
-              const Icon = modIcon(modPage.icon);
+        <div className="flex items-center gap-2">
+          <Breadcrumb>
+            <span className={BREADCRUMB_ITEM}>
+              {(() => {
+                const Icon = modIcon(modPage.icon);
 
-              return <Icon size={14} />;
-            })()}
-            <BreadcrumbCurrent>{modPage.title}</BreadcrumbCurrent>
-          </span>
-        </Breadcrumb>
+                return <Icon size={14} />;
+              })()}
+              <BreadcrumbCurrent>{modPage.title}</BreadcrumbCurrent>
+            </span>
+          </Breadcrumb>
+          {modPage.headerActions?.length ? (
+            <div className="no-drag flex items-center gap-1">
+              {modPage.headerActions.map(action => {
+                const actionIconEl = action.icon
+                  ? createElement(modIcon(action.icon), {size: 12})
+                  : null;
+
+                return (
+                  <button
+                    key={action.id}
+                    type="button"
+                    title={action.detail ?? action.label}
+                    onClick={() => {
+                      void host
+                        .modsRpc({
+                          id: modPage.modId,
+                          method: action.rpcMethod,
+                          payload: action.rpcPayload,
+                        })
+                        .catch((err: unknown) => {
+                          showNotice({
+                            tone: 'error',
+                            title: `${modPage.modName}: action failed`,
+                            lines: [
+                              err instanceof Error ? err.message : String(err),
+                            ],
+                          });
+                        });
+                    }}
+                    className="flex h-6 items-center gap-1 rounded-md border border-hairline bg-surface px-2 text-xs text-ink/85 hover:bg-muted-soft hover:text-ink"
+                  >
+                    {actionIconEl}
+                    <span>{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
       ) : hub ? (
         <Breadcrumb>
           {hub.page ? (

@@ -1,4 +1,7 @@
-import type {ModView} from '@n8n-werk/protocol/host-api/mods';
+import type {
+  ModBundleInspectResult,
+  ModView,
+} from '@n8n-werk/protocol/host-api/mods';
 import {
   AlertCircleIcon,
   FolderOpenIcon,
@@ -8,6 +11,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
+  UploadIcon,
   XIcon,
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -48,8 +52,12 @@ import {Label} from '@/components/ui/label';
 import {Switch} from '@/components/ui/switch';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
+import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
+import {ModImportDialog} from './mod-import-dialog';
 import {
   computeModSlotOccupancy,
   MOD_SLOT_BY_ID,
@@ -249,6 +257,32 @@ export function ModsTab({
   const [slotQuery, setSlotQuery] = useState('');
   const [hoveredSlotId, setHoveredSlotId] = useState<string | null>(null);
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importState, setImportState] = useState<{
+    inspected: ModBundleInspectResult;
+    dataBase64: string;
+  } | null>(null);
+
+  async function handleBundleFile(file: File) {
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        binary += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      }
+
+      const dataBase64 = btoa(binary);
+      const inspected = await host.modsInspectBundle({dataBase64});
+      setImportState({inspected, dataBase64});
+    } catch (err) {
+      showNotice({
+        tone: 'error',
+        title: 'Could not read mod bundle',
+        lines: [ipcErrorMessage(err)],
+      });
+    }
+  }
 
   // Dialogs
   const [newModOpen, setNewModOpen] = useState(false);
@@ -673,12 +707,28 @@ export function ModsTab({
                 <RefreshCwIcon className="size-3.5" />
                 Rescan folders
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+                <UploadIcon className="size-3.5" />
+                Import .werkmod…
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => void mods.openFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open mods folder
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".werkmod,.zip"
+            className="hidden"
+            onChange={e => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void handleBundleFile(file);
+            }}
+          />
 
           <Button size="sm" onClick={() => openNewModForSlot(selectedSlot)}>
             <PlusIcon className="size-3.5" />
@@ -1028,6 +1078,17 @@ export function ModsTab({
           />
         </TabsContent>
       </Tabs>
+
+      <ModImportDialog
+        open={Boolean(importState)}
+        inspected={importState?.inspected ?? null}
+        dataBase64={importState?.dataBase64 ?? null}
+        onClose={() => setImportState(null)}
+        onInstalled={id => {
+          void mods.refresh();
+          mods.selectMod(id);
+        }}
+      />
 
       <Dialog
         open={newModOpen}

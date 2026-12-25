@@ -24,6 +24,9 @@ type ModHandlers = Pick<
   | 'modsUiRender'
   | 'modsUiAction'
   | 'modsReportUiError'
+  | 'modsExport'
+  | 'modsInspectBundle'
+  | 'modsInstallBundle'
 >;
 
 function requireMods(ctx: Pick<AppContext, 'settings'>): void {
@@ -186,6 +189,26 @@ export function modHandlers(
     modsReportUiError: ({id, message}) => {
       requireMods(ctx);
       ctx.mods.recordUiError(id, message);
+    },
+    modsExport: id => {
+      requireMods(ctx);
+      ctx.telemetry?.track('mod_action', {action: 'exported'});
+
+      return ctx.mods.exportBundle(id);
+    },
+    modsInspectBundle: ({dataBase64}) => {
+      requireMods(ctx);
+
+      return ctx.mods.inspectBundle(dataBase64);
+    },
+    modsInstallBundle: input => {
+      requireMods(ctx);
+
+      return ctx.mods.installBundle(input).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'installed'});
+
+        return result;
+      });
     },
   };
 }

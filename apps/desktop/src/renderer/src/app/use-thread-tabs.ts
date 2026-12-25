@@ -1,3 +1,4 @@
+import type {ModArtifactContribution} from '@n8n-werk/protocol/host-api/mods';
 import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
@@ -13,6 +14,10 @@ import {
 } from '@/features/artifacts';
 import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
+import {
+  isModArtifactTabId,
+  useModArtifactTabs,
+} from '@/features/mods/use-mod-artifact-tabs';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
 import {terminals} from '@/lib/host';
@@ -54,6 +59,7 @@ interface Options {
   projectId: string | null;
   worktreeId: string | null;
   artifacts: Artifacts;
+  modArtifacts?: readonly ModArtifactContribution[];
   items: Item[];
   running: boolean;
   /** Brings a tab to the front, or the thread's page with null. */
@@ -73,11 +79,13 @@ export function useThreadTabs({
   projectId,
   worktreeId,
   artifacts,
+  modArtifacts = [],
   items,
   running,
   setActiveTabId,
 }: Options) {
   const artifactTabs = useArtifactTabs(threadId, artifacts);
+  const modArtifactTabs = useModArtifactTabs(explorerKey, modArtifacts);
   // Project files the user opened, from the transcript, the file tree or the palette.
   const fileTabs = useFileTabs(explorerKey);
   const openFileTab = fileTabs.open;
@@ -192,6 +200,7 @@ export function useThreadTabs({
   const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
   const ids = [
     ...artifactTabs.tabs,
+    ...modArtifactTabs.tabs,
     ...fileTabs.tabs,
     ...commandTabs.tabs,
     ...browserTabs.tabs,
@@ -237,6 +246,7 @@ export function useThreadTabs({
   };
 
   const hasArtifactTab = artifactTabs.has;
+  const hasModArtifactTab = modArtifactTabs.has;
   const browserLoaded = browserTabs.loaded;
 
   /**
@@ -250,17 +260,26 @@ export function useThreadTabs({
     (id: string) => {
       if (isFileTabId(id) || isCommandTabId(id)) return true;
       if (isArtifactTabId(id)) return !hasArtifactTab(id);
+      if (isModArtifactTabId(id)) return !hasModArtifactTab(id);
       if (isBrowserTabId(id)) return browserLoaded;
 
       return placeKnown && placeLoaded && !placeTabs.some(t => t.id === id);
     },
-    [hasArtifactTab, browserLoaded, placeKnown, placeLoaded, placeTabs],
+    [
+      hasArtifactTab,
+      hasModArtifactTab,
+      browserLoaded,
+      placeKnown,
+      placeLoaded,
+      placeTabs,
+    ],
   );
 
   /** Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown. */
   const tabOpen = (tab: string) =>
     browserTabs.tabs.some(t => t.id === tab) ||
     artifactTabs.tabs.some(t => t.id === tab) ||
+    modArtifactTabs.tabs.some(t => t.id === tab) ||
     fileTabs.tabs.some(t => t.id === tab) ||
     commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
@@ -318,6 +337,7 @@ export function useThreadTabs({
 
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
+    else if (isModArtifactTabId(id)) modArtifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
     else if (isCommandTabId(id)) commandTabs.close(id);
     else if (place && shells)
@@ -351,6 +371,7 @@ export function useThreadTabs({
   return {
     adopt,
     artifactTabs,
+    modArtifactTabs,
     fileTabs,
     commandTabs,
     browserTabs,
@@ -374,6 +395,7 @@ export function useThreadTabs({
     tabOf: (id: string | null) => ({
       tool: toolTabs.find(t => t.id === id),
       artifact: artifactTabs.tabs.find(t => t.id === id),
+      modArtifact: modArtifactTabs.tabs.find(t => t.id === id),
       file: fileTabs.tabs.find(t => t.id === id),
       command: commandTabs.tabs.find(t => t.id === id),
       browser: browserTabs.tabs.find(t => t.id === id),

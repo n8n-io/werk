@@ -1,4 +1,5 @@
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {ModRenderContext} from '@n8n-werk/protocol/host-api/mods';
 import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {type CSSProperties, type ReactNode, useMemo, useState} from 'react';
 
@@ -15,6 +16,7 @@ import {
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserView} from '@/features/browser/browser-view';
 import type {ReviewMenuProps} from '@/features/changes/changes-page';
+import {ModSlotRenderer} from '@/features/mods/mod-slot-renderer';
 import {ToolView} from '@/features/tabs';
 import {cn} from '@/lib/utils';
 
@@ -63,6 +65,7 @@ export interface ThreadTabDeckProps {
   } | null;
   tabs: ThreadTabsState;
   artifacts: Artifacts;
+  modContext?: ModRenderContext;
   slotOf: (id: string) => TabSlot;
   /** A tab was pressed or took the keyboard: its pane has the focus now. */
   onFocusTab: (id: string) => void;
@@ -96,6 +99,7 @@ export function ThreadTabDeck({
   place,
   tabs,
   artifacts,
+  modContext,
   slotOf,
   onFocusTab,
   artifactSidebarHost,
@@ -116,7 +120,15 @@ export function ThreadTabDeck({
   onFileCreated,
   onShowFolder,
 }: ThreadTabDeckProps) {
-  const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
+  const {
+    artifactTabs,
+    modArtifactTabs,
+    fileTabs,
+    commandTabs,
+    browserTabs,
+    toolTabs,
+  } = tabs;
+
   const dirtyPaths = useDirtyPaths(explorerKey);
   const [recentFileTabIds, setRecentFileTabIds] = useState<string[]>([]);
 
@@ -229,6 +241,22 @@ export function ThreadTabDeck({
               onClose={() => onCloseTabNow(t.id)}
             />,
           )
+        );
+      })}
+      {modArtifactTabs.tabs.map(t => {
+        const at = slotOf(t.id);
+
+        return slot(
+          t.id,
+          at,
+          <ModSlotRenderer
+            modId={t.modId}
+            kind="artifact"
+            slotId={t.artifactId}
+            title={t.title}
+            context={{...modContext, ...(t.params ? {params: t.params} : {})}}
+            className="h-full"
+          />,
         );
       })}
       {fileTabs.tabs.map(t => {

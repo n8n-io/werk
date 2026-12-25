@@ -85,6 +85,7 @@ export const ModPermission = z.enum([
   'threads.events',
   'threads.deliver',
   'threads.draft',
+  'threads.create',
   'threads.prompt',
   'threads.approvals',
   'threads.attachments',
@@ -96,18 +97,35 @@ export const ModPermission = z.enum([
   'browser.open',
   'workspace.read',
   'mcp.read',
+  'mcp.write',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
 
-/** Per-server allowlist of read-only MCP tool names a mod may call (or `["*"]` for all read-only tools on that server). */
+const ModMcpServerKey = z.union([z.literal('*'), McpServerName]);
+
+/** Per-server allowlist of MCP tool names a mod may call (or `"*"` as server/tool wildcard). */
 export const ModMcpPermissions = z
-  .record(McpServerName, z.array(z.string().min(1).max(120)).min(1).max(50))
+  .record(ModMcpServerKey, z.array(z.string().min(1).max(120)).min(1).max(50))
   .refine(
     record => Object.keys(record).length <= 20,
     'At most 20 MCP servers may be declared.',
   );
 export type ModMcpPermissions = z.infer<typeof ModMcpPermissions>;
+
+/** Portable logical MCP dependency declared in `mod.json` and bound to the user's connected servers. */
+export const ModMcpSlotSpec = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  label: z.string().min(1).max(80),
+  description: z.string().max(240).optional(),
+  /** Substrings or exact server names used to auto-match connected MCP servers. */
+  match: z.array(z.string().min(1).max(80)).max(10).optional(),
+  required: z.boolean().optional(),
+  multiple: z.boolean().optional(),
+  tools: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
+  write: z.boolean().optional(),
+});
+export type ModMcpSlotSpec = z.infer<typeof ModMcpSlotSpec>;
 
 /** Shape of a mod's `mod.json` manifest on disk. */
 export const ModManifest = z.object({
@@ -121,6 +139,7 @@ export const ModManifest = z.object({
   secrets: z.array(ModSecretSpec).max(20).optional(),
   permissions: z.array(ModPermission).max(20).optional(),
   mcp: ModMcpPermissions.optional(),
+  mcpSlots: z.array(ModMcpSlotSpec).max(10).optional(),
 });
 export type ModManifest = z.infer<typeof ModManifest>;
 
@@ -263,9 +282,60 @@ export interface ModPanelContribution {
   order?: number;
   mode: 'view' | 'html';
   when?: ModPanelWhen;
+  /** When set, this right-sidebar panel scopes to this mod's named rail page. */
+  railPage?: string;
   /** Changes when the mod starts or is reloaded, so an open panel draws again. */
   version?: number;
 }
+
+/** One compact action button rendered in the window bar beside a mod rail page's title. */
+export interface ModRailHeaderAction {
+  id: string;
+  label: string;
+  icon?: string;
+  detail?: string;
+  tone?: ModUiTone;
+  rpcMethod: string;
+  rpcPayload?: unknown;
+}
+
+/** One navigation item in a mod rail page's native left sidebar. */
+export interface ModRailNavItem {
+  id: string;
+  label: string;
+  subtitle?: string;
+  icon?: string;
+  badge?: string | number;
+  tone?: ModUiTone;
+  active?: boolean;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  children?: ModRailNavItem[];
+  rpcMethod?: string;
+  rpcPayload?: unknown;
+}
+
+/** One section in a mod rail page's native left sidebar. */
+export interface ModRailNavSection {
+  id: string;
+  label?: string;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  items: ModRailNavItem[];
+}
+
+/** Declarative native left sidebar for a mod rail page. */
+export interface ModRailNav {
+  title?: string;
+  searchPlaceholder?: string;
+  headerActions?: ModRailHeaderAction[];
+  sections: ModRailNavSection[];
+}
+
+/** Left sidebar configuration for a full-page mod rail view. */
+export type ModRailSidebar =
+  | {mode: 'nav'; nav: ModRailNav}
+  | {mode: 'view' | 'html'; title?: string};
 
 /** A full page contributed by an active mod to the left App Rail. */
 export interface ModRailContribution {
@@ -277,7 +347,28 @@ export interface ModRailContribution {
   badge?: string | number;
   order?: number;
   mode: 'view' | 'html';
+  /** Optional left sidebar shown in Werk's native sidebar column while this rail page is active. */
+  leftSidebar?: ModRailSidebar;
+  /** Optional compact actions rendered in the top windowbar beside the page title. */
+  headerActions?: ModRailHeaderAction[];
+  /** Optional native Werk thread currently bound to this rail page. */
+  activeThread?: {threadId: string; placement: 'main' | 'right-sidebar'};
   /** Changes when the mod starts or is reloaded, so an open page draws again. */
+  version?: number;
+}
+
+/** A thread-scoped artefact tab contributed by an active mod (New artefact page + center tab strip + split with chat). */
+export interface ModArtifactContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  order?: number;
+  mode: 'view' | 'html';
+  when?: ModPanelWhen;
+  /** Changes when the mod starts or is reloaded, so an open artefact tab draws again. */
   version?: number;
 }
 
@@ -346,6 +437,7 @@ export interface ModUiSnapshot {
   browserOpenModIds?: string[];
   panels: ModPanelContribution[];
   railPages: ModRailContribution[];
+  artifacts?: ModArtifactContribution[];
   commands: ModCommandContribution[];
   threadBadges: ModThreadBadgeContribution[];
   threadMenus: ModMenuContribution[];
@@ -361,12 +453,13 @@ export const ModRenderContext = z.object({
   projectId: z.string().optional(),
   workspacePath: z.string().optional(),
   branch: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
 export type ModRenderContext = z.infer<typeof ModRenderContext>;
 
 export const ModUiRenderInput = z.object({
   modId: ModId,
-  kind: z.enum(['panel', 'rail']),
+  kind: z.enum(['panel', 'rail', 'artifact', 'rail-sidebar']),
   slotId: z.string().min(1).max(80),
   context: ModRenderContext.optional(),
 });
@@ -395,6 +488,40 @@ export const ModUiErrorInput = z.object({
 });
 export type ModUiErrorInput = z.infer<typeof ModUiErrorInput>;
 
+export const ModInspectBundleInput = z.object({
+  dataBase64: z.string().min(1).max(30_000_000),
+});
+export type ModInspectBundleInput = z.infer<typeof ModInspectBundleInput>;
+
+export const ModInstallBundleInput = z.object({
+  dataBase64: z.string().min(1).max(30_000_000),
+  overwrite: z.boolean().optional(),
+  enable: z.boolean().optional(),
+});
+export type ModInstallBundleInput = z.infer<typeof ModInstallBundleInput>;
+
+export interface ModBundleExportResult {
+  filename: string;
+  dataBase64: string;
+  fileCount: number;
+  byteLength: number;
+  warnings: string[];
+}
+
+export interface ModBundleInspectResult {
+  manifest: ModManifest;
+  files: ModFile[];
+  fileCount: number;
+  warnings: string[];
+  alreadyInstalled: boolean;
+}
+
+export interface ModBundleInstallResult {
+  id: string;
+  warnings: string[];
+  view: ModsView;
+}
+
 /** A new thread a mod asked to have written for the user: the place whose new-thread page opens, and its text. */
 export interface ModThreadDraft {
   modName: string;
@@ -402,6 +529,8 @@ export interface ModThreadDraft {
   worktreeId: string | null;
   placement: 'local' | 'cloud';
   prompt: string;
+  modelId?: string;
+  mcpServers?: string[];
 }
 
 /** Live event pushed by an active host mod via `ctx.emit(event, data)`. */
@@ -447,10 +576,39 @@ export type ModUiEffect =
       panelId: string;
     }
   | {
+      kind: 'close-panel';
+      modId: string;
+      modName: string;
+    }
+  | {
       kind: 'open-rail';
       modId: string;
       modName: string;
       pageId: string;
+    }
+  | {
+      kind: 'open-rail-thread';
+      modId: string;
+      modName: string;
+      pageId: string;
+      threadId: string | null;
+      placement: 'main' | 'right-sidebar';
+    }
+  | {
+      kind: 'open-artifact';
+      modId: string;
+      modName: string;
+      artifactId: string;
+      title?: string;
+      instanceKey?: string;
+      params?: Record<string, unknown>;
+      split?: boolean;
+    }
+  | {
+      kind: 'open-external';
+      modId: string;
+      modName: string;
+      url: string;
     }
   | {
       kind: 'dismiss-prompt';

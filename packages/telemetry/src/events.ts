@@ -366,7 +366,9 @@ export interface TelemetryEventMap {
       | 'group_toggled'
       | 'group_deleted'
       | 'ui_action'
-      | 'rpc';
+      | 'rpc'
+      | 'exported'
+      | 'installed';
   };
   comment_created: {
     kind: 'page' | 'quote' | 'diff';

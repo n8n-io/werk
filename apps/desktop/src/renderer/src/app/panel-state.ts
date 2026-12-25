@@ -40,8 +40,19 @@ export const visiblePanelTabs = (
   issue = false,
   modPanels: readonly ModPanelContribution[] = [],
   pulls = false,
+  activeRailPage?: {modId: string; id: string} | null,
 ): readonly PanelTab[] => {
+  if (activeRailPage) {
+    return modPanels
+      .filter(
+        p =>
+          p.railPage === activeRailPage.id && p.modId === activeRailPage.modId,
+      )
+      .map(p => modPanelTabId(p.modId, p.id));
+  }
+
   const matchingMods = modPanels.filter(p => {
+    if (p.railPage) return false;
     if (p.when === 'git') return hasGit;
     if (p.when === 'thread') return schedules;
 
@@ -72,7 +83,7 @@ export const visiblePanelTabs = (
 export const resolvePanelTab = (
   tab: PanelTab,
   tabs: readonly PanelTab[],
-): PanelTab => (tabs.includes(tab) ? tab : 'files');
+): PanelTab => (tabs.includes(tab) ? tab : (tabs[0] ?? 'files'));
 
 /** The right panel's tabs in a bot's conversation. */
 export const BOT_PANEL_TABS = ['requests', 'folders'] as const;

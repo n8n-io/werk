@@ -5,7 +5,10 @@ import type {
   BotRoutine,
   BotsView,
 } from '@n8n-werk/protocol/host-api/bots';
-import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
+import type {
+  ModArtifactContribution,
+  ModPanelContribution,
+} from '@n8n-werk/protocol/host-api/mods';
 import type {
   AppSettings,
   Project,
@@ -151,6 +154,7 @@ interface Props {
   modPage?: {modId: string; pageId: string; title: string} | null;
   /** The mod panels that can be opened now. */
   modPanels: readonly ModPanelContribution[];
+  modArtifacts?: readonly ModArtifactContribution[];
   modContext?: {
     threadId?: string;
     projectId?: string;
@@ -716,6 +720,7 @@ export function NewArtifact({
   local,
   nav,
   modPanels,
+  modArtifacts = [],
 }: Pick<
   Props,
   | 'tabs'
@@ -726,6 +731,7 @@ export function NewArtifact({
   | 'local'
   | 'nav'
   | 'modPanels'
+  | 'modArtifacts'
 >) {
   const threadId = session.threadId ?? null;
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
@@ -819,6 +825,30 @@ export function NewArtifact({
         const open = artifactTabs.tabs.find(t => t.group === group);
         if (open) showTab(open.id);
         else showNew(artifactTabs.open({group, n: null, page: 0}));
+      })}
+      modArtifacts={modArtifacts.map(a => {
+        const Icon = modIcon(a.icon);
+
+        return {
+          id: `${a.modId}:${a.id}`,
+          title: a.title,
+          modName: a.modName,
+          icon: <Icon size={16} />,
+        };
+      })}
+      onOpenModArtifact={leaving((id: string) => {
+        const artifact = modArtifacts.find(a => `${a.modId}:${a.id}` === id);
+
+        if (artifact) {
+          showNew(
+            tabs.modArtifactTabs.open({
+              modId: artifact.modId,
+              artifactId: artifact.id,
+              title: artifact.title,
+              icon: artifact.icon,
+            }),
+          );
+        }
       })}
       modPanels={modPanels.map(p => {
         const Icon = modIcon(p.icon);

@@ -20,7 +20,22 @@ export interface ModUiEffectsHandlers {
   openThread: (threadId: string) => void;
   openFile: (path: string, line?: number) => void;
   openModPanel: (modId: string, panelId: string) => void;
+  closePanel?: () => void;
   openModRail: (modId: string, pageId: string) => void;
+  openModRailThread?: (input: {
+    modId: string;
+    pageId: string;
+    threadId: string | null;
+    placement: 'main' | 'right-sidebar';
+  }) => void;
+  openModArtifact?: (input: {
+    modId: string;
+    artifactId: string;
+    title?: string;
+    instanceKey?: string;
+    params?: Record<string, unknown>;
+    split?: boolean;
+  }) => void;
 }
 
 /**
@@ -103,8 +118,46 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
         return;
       }
 
+      if (effect.kind === 'close-panel') {
+        handlersRef.current.closePanel?.();
+
+        return;
+      }
+
       if (effect.kind === 'open-rail') {
         handlersRef.current.openModRail(effect.modId, effect.pageId);
+
+        return;
+      }
+
+      if (effect.kind === 'open-rail-thread') {
+        handlersRef.current.openModRailThread?.({
+          modId: effect.modId,
+          pageId: effect.pageId,
+          threadId: effect.threadId,
+          placement: effect.placement,
+        });
+
+        return;
+      }
+
+      if (effect.kind === 'open-artifact') {
+        handlersRef.current.openModArtifact?.({
+          modId: effect.modId,
+          artifactId: effect.artifactId,
+          title: effect.title,
+          instanceKey: effect.instanceKey,
+          params: effect.params,
+          split: effect.split,
+        });
+
+        return;
+      }
+
+      if (effect.kind === 'open-external') {
+        // Electron's setWindowOpenHandler routes http(s) window.open calls to shell.openExternal
+        // across macOS, Linux, and Windows; in web/cloud it opens a new browser tab.
+        window.open(effect.url, '_blank', 'noopener,noreferrer');
 
         return;
       }

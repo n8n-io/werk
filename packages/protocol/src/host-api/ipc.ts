@@ -139,6 +139,11 @@ import {
   ModCreateGroupInput,
   type ModEventPayload,
   type ModPromptRequest,
+  type ModBundleExportResult,
+  type ModBundleInspectResult,
+  type ModBundleInstallResult,
+  ModInspectBundleInput,
+  ModInstallBundleInput,
   ModPromptResponseInput,
   type ModThreadDraft,
   type ModUiEffect,
@@ -1790,6 +1795,16 @@ export const invokes = {
   modsSetGroupEnabled: returns<ModsView>()(z.tuple([ModSetGroupEnabledInput])),
   /** Opens a mod's folder (or the root user mods folder when omitted) in Finder / Explorer. */
   modsOpenFolder: returns()(z.tuple([ModId.optional()])),
+  /** Exports an installed mod as a portable `.werkmod` zip bundle (with portability warnings). */
+  modsExport: returns<ModBundleExportResult>()(z.tuple([ModId])),
+  /** Inspects a `.werkmod` / `.zip` bundle without writing to disk (manifest, files, warnings). */
+  modsInspectBundle: returns<ModBundleInspectResult>()(
+    z.tuple([ModInspectBundleInput]),
+  ),
+  /** Installs a validated `.werkmod` / `.zip` bundle into the user mods folder. */
+  modsInstallBundle: returns<ModBundleInstallResult>()(
+    z.tuple([ModInstallBundleInput]),
+  ),
   /** Calls a custom RPC method registered by an active host mod. */
   modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
   /** Lists UI contributions registered by active mods (panels, rail pages, commands, badges, menus, pills). */

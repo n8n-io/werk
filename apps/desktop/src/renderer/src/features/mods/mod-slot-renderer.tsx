@@ -259,7 +259,7 @@ export function ModSlotRenderer({
   className,
 }: {
   modId: string;
-  kind: 'panel' | 'rail';
+  kind: 'panel' | 'rail' | 'artifact' | 'rail-sidebar';
   slotId: string;
   title: string;
   context?: ModRenderContext;
@@ -275,18 +275,26 @@ export function ModSlotRenderer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const paramsKey = useMemo(
+    () => (context?.params ? JSON.stringify(context.params) : ''),
+    [context?.params],
+  );
+
   const stableContext = useMemo<ModRenderContext>(
     () => ({
       threadId: context?.threadId,
       projectId: context?.projectId,
       workspacePath: context?.workspacePath,
       branch: context?.branch,
+      ...(context?.params ? {params: context.params} : {}),
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       context?.threadId,
       context?.projectId,
       context?.workspacePath,
       context?.branch,
+      paramsKey,
     ],
   );
 
