@@ -685,3 +685,103 @@ test('openai-compatible ensures json is in the prompt when sending response_form
     ),
   );
 });
+
+test('deepseek harness maps reasoning effort and toggle to providerOptions.deepseek', async t => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (_input, init) => {
+    if (typeof init?.body === 'string') {
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    }
+
+    return new Response(
+      JSON.stringify({
+        id: 'chatcmpl-ds',
+        object: 'chat.completion',
+        created: 1,
+        model: 'deepseek-flash',
+        choices: [
+          {
+            index: 0,
+            message: {role: 'assistant', content: 'ok'},
+            finish_reason: 'stop',
+          },
+        ],
+        usage: {prompt_tokens: 5, completion_tokens: 2, total_tokens: 7},
+      }),
+      {status: 200, headers: {'content-type': 'application/json'}},
+    );
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const base = {
+    ...configFromCustom('deepseek/deepseek-flash', {
+      name: 'DeepSeek Flash',
+      modelId: 'deepseek-flash',
+      adapter: 'openai-compatible',
+      baseURL: 'https://api.deepseek.com/v1',
+      contextWindow: 128_000,
+      reasoning: ['off', 'low', 'medium', 'high', 'max'],
+    }),
+    providerId: 'deepseek',
+    providerName: 'DeepSeek',
+  };
+
+  const low = resolveModel({...base, effort: 'low'}, {model: 'sk-test'}, {});
+  assert.deepEqual(low.providerOptions?.deepseek, {
+    thinking: {type: 'enabled'},
+    reasoningEffort: 'low',
+  });
+
+  await generateText({
+    model: low.model,
+    prompt: 'hi',
+    providerOptions: low.providerOptions,
+  });
+
+  assert.deepEqual(bodies[0]?.thinking, {type: 'enabled'});
+  assert.equal(bodies[0]?.reasoning_effort, 'low');
+
+  const off = resolveModel({...base, effort: 'off'}, {model: 'sk-test'}, {});
+  assert.deepEqual(off.providerOptions?.deepseek, {
+    thinking: {type: 'disabled'},
+  });
+
+  await generateText({
+    model: off.model,
+    prompt: 'hi',
+    providerOptions: off.providerOptions,
+  });
+
+  assert.deepEqual(bodies[1]?.thinking, {type: 'disabled'});
+  assert.equal(bodies[1]?.reasoning_effort, undefined);
+
+  const medium = resolveModel(
+    {...base, effort: 'medium'},
+    {model: 'sk-test'},
+    {},
+  );
+
+  assert.deepEqual(medium.providerOptions?.deepseek, {
+    thinking: {type: 'enabled'},
+    reasoningEffort: 'high',
+  });
+
+  const toggleOff = resolveModel(
+    {
+      ...base,
+      reasoning: {via: 'toggle', levels: ['off', 'on']},
+      effort: 'off',
+    },
+    {model: 'sk-test'},
+    {},
+  );
+
+  assert.deepEqual(toggleOff.providerOptions?.deepseek, {
+    thinking: {type: 'disabled'},
+  });
+});
