@@ -1699,7 +1699,7 @@ export function App() {
     [effectiveChangesScope, branchLog?.base, branchLog?.head],
   );
 
-  const diffs = useFileDiffs(
+  const {diffs, ready: diffsReady} = useFileDiffs(
     readOnlyLocal
       ? null
       : (session?.threadId ?? (activeDiffScope ? gitAt : null)),
@@ -1720,6 +1720,7 @@ export function App() {
       [effectiveChangesScope, branchChanges, changes],
     ),
     activeDiffScope,
+    diffsReady,
   );
 
   const review = reviewState.comments;

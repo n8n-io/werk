@@ -992,9 +992,9 @@ async function runSuite() {
 
     if (osStart.cpuByPid && osEnd.cpuByPid) {
       for (const [pid, endCpu] of osEnd.cpuByPid) {
-        const startCpu = osStart.cpuByPid.get(pid);
+        const startCpu = osStart.cpuByPid.get(pid) ?? 0;
 
-        if (startCpu !== undefined && endCpu >= startCpu) {
+        if (endCpu >= startCpu) {
           deltaCpuSec += endCpu - startCpu;
         }
       }

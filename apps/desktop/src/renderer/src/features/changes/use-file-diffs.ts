@@ -96,7 +96,7 @@ export function useFileDiffs(
   enabled = true,
   /** Absent for uncommitted changes; {stage: 'branch', base, head} for branch-vs-base diffs at that head. */
   scope?: DiffScope,
-): Map<string, LoadedDiff> {
+): {diffs: Map<string, LoadedDiff>; ready: boolean} {
   const atKey =
     typeof at === 'string'
       ? at
@@ -113,9 +113,15 @@ export function useFileDiffs(
 
   const [entry, setEntry] = useState<{
     cacheKey: string | null;
+    version: number;
+    signature: string;
+    complete: boolean;
     diffs: Map<string, LoadedDiff>;
   }>(() => ({
     cacheKey,
+    version,
+    signature: '',
+    complete: false,
     diffs: (cacheKey && getCachedDiffs(cacheKey)) || EMPTY_DIFFS,
   }));
 
@@ -132,6 +138,13 @@ export function useFileDiffs(
       : entry.cacheKey === cacheKey
         ? entry.diffs
         : getCachedDiffs(cacheKey) || EMPTY_DIFFS;
+
+  const ready =
+    Boolean(cacheKey && signature) &&
+    entry.cacheKey === cacheKey &&
+    entry.version === version &&
+    entry.signature === signature &&
+    entry.complete;
 
   /** What the last load covered, so the next one fetches only the files edited since. */
   const loaded = useRef<{
@@ -163,7 +176,27 @@ export function useFileDiffs(
       fresh || prev.edits.get(path) !== edits ? [path] : [],
     );
 
-    if (stale.length === 0) return;
+    if (stale.length === 0) {
+      const timer = setTimeout(() => {
+        const existing = getCachedDiffs(cacheKey);
+        if (!existing) return;
+        const next = new Map(existing);
+        let pruned = false;
+
+        for (const path of next.keys()) {
+          if (!current.has(path)) {
+            next.delete(path);
+            pruned = true;
+          }
+        }
+
+        if (pruned) setCachedDiffs(cacheKey, next);
+        setEntry({cacheKey, version, signature, complete: true, diffs: next});
+      }, 0);
+
+      return () => clearTimeout(timer);
+    }
+
     let live = true;
 
     // Fetch in progressive chunks so large PRs/checkouts (100+ files) paint visible diffs immediately
@@ -202,17 +235,15 @@ export function useFileDiffs(
           if (!current.has(path)) doneEdits.delete(path);
         }
 
+        const complete = offset + DIFF_CHUNK_SIZE >= stale.length;
         setCachedDiffs(cacheKey, next);
         loaded.current = {
           cacheKey,
           version,
-          edits:
-            offset + DIFF_CHUNK_SIZE >= stale.length
-              ? current
-              : new Map(doneEdits),
+          edits: complete ? current : new Map(doneEdits),
         };
 
-        setEntry({cacheKey, diffs: next});
+        setEntry({cacheKey, version, signature, complete, diffs: next});
       }
     };
 
@@ -230,7 +261,7 @@ export function useFileDiffs(
     };
   }, [at, cacheKey, scope, signature, version, enabled]);
 
-  return diffs;
+  return {diffs, ready};
 }
 
 /** Lines added and removed in a file: git's count once its diff has loaded, the agent's edits until then. */

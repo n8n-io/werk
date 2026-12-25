@@ -138,6 +138,7 @@ export function useReview(
   diffs: Map<string, LoadedDiff>,
   paths: string[],
   scope?: DiffScope,
+  diffsReady = true,
 ): ReviewApi {
   // All mounted tabs share the same drafts. Typing stays local to the editor.
   const [, refreshDrafts] = useState(0);
@@ -218,7 +219,8 @@ export function useReview(
     return () => (hash ??= diffFingerprint(diffs, scope));
   }, [diffs, scope]);
 
-  const loaded = paths.length > 0 && paths.every(p => diffs.has(p));
+  const loaded =
+    diffsReady && paths.length > 0 && paths.every(p => diffs.has(p));
 
   const generateGuide = () => {
     if (!threadId || generating || !loaded) return;
