@@ -645,7 +645,19 @@ export class ApprovalFlow {
           resolve({approved, action});
         };
 
-        const flushed = this.host.onApprovalResolved?.();
+        if (signal?.aborted) {
+          resolve({approved: false, note: 'Cancelled'});
+
+          return;
+        }
+
+        let flushed: void | Promise<void>;
+
+        try {
+          flushed = this.host.onApprovalResolved?.();
+        } catch {
+          flushed = undefined;
+        }
 
         if (flushed) {
           const onAbortWhileFlushing = () => {

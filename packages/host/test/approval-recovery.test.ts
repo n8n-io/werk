@@ -15,7 +15,10 @@ import {
 } from '../src/threads/thread-recovery.ts';
 import {testEnv} from './host-env.ts';
 
-function toolCallCheckpoint(callId: string): Checkpoint {
+function toolCallCheckpoint(
+  callId: string,
+  toolName = 'run_command',
+): Checkpoint {
   return {
     at: 0,
     messages: [
@@ -26,7 +29,7 @@ function toolCallCheckpoint(callId: string): Checkpoint {
           {
             type: 'tool-call',
             toolCallId: callId,
-            toolName: 'run_command',
+            toolName,
             input: {command: 'echo append >> data.log'},
           },
         ],
@@ -105,6 +108,78 @@ describe('Approval resolution journaling and crash recovery', () => {
     );
   });
 
+  it('marks a multi-step call as interrupted if an earlier approval ran or output was produced before a later pending approval', () => {
+    const callId = 'script-call-1';
+
+    // Case A: req-1 was approved and ran, then req-2 was still awaiting approval at crash time.
+    const multiApprovalRecovered = recoverThread({history: [], events: []}, [
+      {
+        checkpoint: toolCallCheckpoint(callId, 'run_script'),
+        events: [
+          {type: 'turn.started', sessionId: 's1', seq: 1, text: 'run script'},
+          {
+            type: 'approval.request',
+            sessionId: 's1',
+            seq: 2,
+            requestId: 'req-1',
+            callId,
+            action: {kind: 'exec', command: 'echo step1 >> data.log'},
+          },
+          {
+            type: 'approval.resolved',
+            sessionId: 's1',
+            seq: 3,
+            requestId: 'req-1',
+            approved: true,
+          },
+          {
+            type: 'approval.request',
+            sessionId: 's1',
+            seq: 4,
+            requestId: 'req-2',
+            callId,
+            action: {kind: 'exec', command: 'echo step2 >> data.log'},
+          },
+        ],
+      },
+    ]);
+
+    assert.match(
+      recoveredToolText(multiApprovalRecovered, callId),
+      /^Interrupted:/,
+    );
+
+    // Case B: tool already emitted output before requesting a mid-run approval.
+    const outputBeforeApproval = recoverThread({history: [], events: []}, [
+      {
+        checkpoint: toolCallCheckpoint(callId, 'run_script'),
+        events: [
+          {type: 'turn.started', sessionId: 's1', seq: 1, text: 'run script'},
+          {
+            type: 'tool.output',
+            sessionId: 's1',
+            seq: 2,
+            callId,
+            chunk: 'wrote row 1\n',
+          },
+          {
+            type: 'approval.request',
+            sessionId: 's1',
+            seq: 3,
+            requestId: 'req-3',
+            callId,
+            action: {kind: 'exec', command: 'echo step2 >> data.log'},
+          },
+        ],
+      },
+    ]);
+
+    assert.match(
+      recoveredToolText(outputBeforeApproval, callId),
+      /^Interrupted:/,
+    );
+  });
+
   it('journals approval.resolved and awaits the journal write before resolving flushJournal', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'werk-approval-recovery-'));
     const repoDir = mkdtempSync(join(tmpdir(), 'werk-approval-repo-'));
@@ -136,11 +211,9 @@ describe('Approval resolution journaling and crash recovery', () => {
       await origAppendJournal(id, entry);
     };
 
-    const storage = base;
-
     const host = await createHost({
       env: testEnv(dataDir),
-      storage,
+      storage: base,
       loadCatalog: false,
     });
 
@@ -157,7 +230,6 @@ describe('Approval resolution journaling and crash recovery', () => {
 
       await host.context.store.flush();
 
-      // Load thread into ThreadRegistry's live map.
       await host.context.threads.events(thread.id);
 
       const registry = host.context.threads as unknown as {
@@ -184,10 +256,8 @@ describe('Approval resolution journaling and crash recovery', () => {
         action: {kind: 'exec', command: 'echo append >> data.log'},
       });
 
-      // Wait for the approval.request journal write to land first.
       await new Promise(resolve => setTimeout(resolve, 25));
 
-      // Now simulate approval.resolved arriving and Session awaiting onApprovalResolved().
       registry.onSessionEvent(thread.id, {
         type: 'approval.resolved',
         sessionId: thread.id,
@@ -206,13 +276,11 @@ describe('Approval resolution journaling and crash recovery', () => {
       assert.equal(resolvedWriteCompleted, false);
       assert.equal(flushSettled, false);
 
-      // Complete the journal write; only now should flushJournal settle.
       releaseResolvedWrite?.();
       await flushPromise;
       assert.equal(resolvedWriteCompleted, true);
       assert.equal(flushSettled, true);
 
-      // Simulate a crash right after the approved command starts (no tool.finished yet).
       const journal = await base.threadLog.journal(thread.id);
       const recovered = recoverThread({history: [], events: []}, journal);
       assert.equal(recovered.recovered, true);
