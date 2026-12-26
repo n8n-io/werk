@@ -165,9 +165,30 @@ export async function page(state = requireState()) {
       targets: list.map(x => `${x.type} ${x.url}`),
     });
   const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
-  await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: true});
+
+  try {
+    await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: true});
+  } catch (err) {
+    cdp.close();
+    throw err;
+  }
 
   return cdp;
+}
+
+const windowCrashes = () =>
+  logTail(Infinity).filter(l => l.includes('Renderer process crashed')).length;
+
+/** Opens a crashed window again, as the user would; the app behind it went on. */
+async function reviveWindow(state) {
+  const t = appTarget(
+    await targets(state.app.debugPort),
+    state.app.rendererUrl,
+  );
+  if (!t) return;
+  const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
+  await cdp.send('Page.reload', {}, 5000).catch(() => {});
+  cdp.close();
 }
 
 const READY = `(() => typeof window.n8nWerk === 'object' && (document.querySelector('#root')?.childElementCount ?? 0) > 0)()`;
@@ -176,8 +197,15 @@ const READY = `(() => typeof window.n8nWerk === 'object' && (document.querySelec
 export async function waitReady(state, timeoutMs = LAUNCH_TIMEOUT, since = 0) {
   const end = Date.now() + timeoutMs;
   let last = 'no window yet';
+  let revived = 0;
 
   while (Date.now() < end) {
+    // Chromium itself now and then crashes as a window opens.
+    if (windowCrashes() > revived) {
+      revived++;
+      await reviveWindow(state).catch(() => {});
+    }
+
     if (state.app.pid && !alive(state.app.pid))
       throw new WerkctlError('the dev build exited', {log: logTail()});
     state.app.rendererUrl ??= rendererUrl();
