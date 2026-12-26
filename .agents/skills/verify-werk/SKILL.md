@@ -117,6 +117,16 @@ pnpm werkctl requests --last 3     # what the app sent: model, last message, too
 - When the script runs out the model says `(fake model: no scripted turn left)` and `requests` flags it.
 - Ready-made scripts are in `scripts/`; the feature files say which one each path needs.
 
+To see what a crash leaves behind, `pnpm werkctl force-quit` kills the app and everything it started, without warning.
+Open it again without `--fresh`, on the same data, with the turns it will ask for as it goes on by itself:
+
+```sh
+pnpm werkctl force-quit
+pnpm werkctl launch --model after-crash.json
+```
+
+`pnpm --filter @n8n-werk/desktop test:e2e` does this for the cases in `docs/design/durable-threads.md`.
+
 ## 5. Evidence and cleanup
 
 ```sh

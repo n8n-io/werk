@@ -122,7 +122,8 @@ async function device(
       mcp: 'disabled',
       globalSkills: false,
       featureFlags: {scriptMode},
-      runTiming: {renewMs: 20, patienceMs: 300},
+      // On files every renewal waits for the disk: too many, and the tests next to this one stand still.
+      runTiming: {renewMs: own ? 250 : 20, patienceMs: 300},
     },
     storage: own
       ? shared

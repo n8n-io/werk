@@ -29,7 +29,7 @@ Three additive Postgres tables (scoped by `account_id` with Row-Level Security, 
 - `tries`: how many times the thread was taken since a new message arrived or a run cleanly paused/ended.
 - `place`: which computer has its files (`host`), or `cloud`. Moving a thread between a laptop and the cloud updates `place` when unowned.
 
-An entry is one of: `seed` (baseline pointer for pre-existing threads), `message`, `reply`, `tool_result`, `question`, `answer`, `stop`, `summary`, `rewind`, `end`. Entries taken from the inbox keep their `message_id` (enforced unique per thread via `PRIMARY KEY (account_id, thread_id, message_id)` on `thread_inbox` and a partial unique index on `thread_log_entries (account_id, thread_id, message_id) WHERE message_id IS NOT NULL`).
+An entry is one of: `seed` (baseline pointer for pre-existing threads), `message`, `reply`, `tool_result`, `question`, `answer`, `stop`, `summary`, `rewind`, `notice`, `end`. Entries taken from the inbox keep their `message_id` (enforced unique per thread via `PRIMARY KEY (account_id, thread_id, message_id)` on `thread_inbox` and a partial unique index on `thread_log_entries (account_id, thread_id, message_id) WHERE message_id IS NOT NULL`).
 
 The conversation is what you get by reading the log in order:
 
@@ -37,7 +37,7 @@ The conversation is what you get by reading the log in order:
 - **Reading fast:** UI pages backward by `(account_id, thread_id, seq DESC)`; the model reads forward from the latest active `summary` (ignoring any inside a rewound range), keeping long threads `O(recent turns)`.
 - **Streaming:** Text deltas and live tool output stream ephemerally while a step runs, and the completed step is appended to `thread_log_entries`. Catching up after a disconnect is just `seq > last_seen`.
 
-### Schema (Migration 19 — purely additive)
+### Schema (Migration 20 — purely additive)
 
 ```sql
 create table thread_runs (
@@ -49,6 +49,7 @@ create table thread_runs (
   tries       int    not null default 0,
   place       text   not null,
   next_seq    bigint not null default 0,
+  folded_seq  bigint not null default 0,
   last_at     bigint not null default 0,
   primary key (account_id, thread_id)
 );
@@ -63,7 +64,7 @@ create table thread_log_entries (
   seq        bigint not null,
   owner      text   not null,
   message_id text,
-  entry      jsonb  not null,
+  entry      json   not null,
   created_at bigint not null,
   primary key (account_id, thread_id, seq)
 );
@@ -77,7 +78,9 @@ create table thread_inbox (
   thread_id  text   not null,
   pos        bigserial not null,
   message_id text   not null,
-  message    jsonb  not null,
+  message    json   not null,
+  held       boolean not null default false,
+  stops      boolean not null default false,
   created_at bigint not null,
   primary key (account_id, thread_id, message_id)
 );
@@ -85,6 +88,11 @@ create table thread_inbox (
 create index thread_inbox_fifo_idx
   on thread_inbox (account_id, thread_id, pos);
 ```
+
+- `folded_seq`: the entries before it are in the older tables too, so opening a thread reads only what is new.
+- `held`: a message the user keeps for later; it isn't work until it is sent.
+- `stops`: an answer or a stop, which only means something to a turn that is open.
+- `json`, not `jsonb`: a message is kept exactly as it was sent.
 
 All three tables enable and force the standard `tenant_isolation` RLS policy (`account_id = current_setting('app.account_id', true)`).
 
@@ -179,6 +187,8 @@ In the cloud, one small sweeper runs this across all accounts (seeing only threa
 
 - **Bounds:** Auto-pickup stops and shows **Continue** once `tries` reaches `5`, or when `last_at` is older than **1 hour** on desktop (**24 hours** in the cloud). `tries` increments in `take` _before_ reading the log — and progress mid-run does not reset it — so even a thread that crashes the app on load or on a repeated tool call halts after 5 attempts. Clicking **Continue** is a new `put`, which resets `tries` to `0`.
 
+**A question from inside a script or a subagent** is the exception: the half-run script lives in memory and can't be saved. If the process dies there, the script counts as cut off, its question is closed, and the agent asks again.
+
 ## Losing the thread vs losing the connection
 
 Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error codes (matching `REV_CONFLICT`), cleanly separated from transient 5xx/network failures:
@@ -199,7 +209,7 @@ Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error co
 
 Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolling deploys keep working without downtime or destructive migrations:
 
-- **Purely additive Migration 19:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) stay untouched, so upgrades and Cloud Run rollbacks never break existing schemas or data.
+- **Purely additive Migration 20:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) stay untouched, so upgrades and Cloud Run rollbacks never break existing schemas or data.
 - **Desktop local storage:** Desktop already runs embedded Postgres by default (`serverFlag` defaults to `true`); any legacy `files` install auto-copies into embedded Postgres on boot via existing `openStorage`.
 - **Lazy per-thread cutover (no startup migration stall):** Existing threads are **not** bulk-rewritten at boot. They stay readable as-is; the first `put` or `take` on a legacy thread folds any leftover `thread_journal` once and seeds its `thread_runs` row with a `seed` entry (`next_seq = last_seq + 1`).
 - **Keep existing read/search features working during transition:** On `append(..., finish)` (and `summary`/`rewind`), project the newly appended messages/events into `thread_messages`, `thread_events`, and `thread_logs` inside the same transaction. That keeps `memory_api` Postgres FTS (`search_tsv`, `turn_num`, `occurred_at`), `readTurnWindow`, `listTurnSummaries`, `manifestSummary()` cloud sync, and thread bundle export/import working with **zero** breakage until legacy tables are retired in a later cleanup.
@@ -207,10 +217,12 @@ Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolli
   - New RPC names (`durable.put`, `durable.take`, `durable.renew`, `durable.append`, `durable.release`, `durable.read`, `durable.idleAppend`, `durable.work`): a new desktop hitting an older server detects `Unknown storage RPC operation` and falls back cleanly.
   - A new server refuses legacy `threadLog.write*` / `threadLog.appendJournal` / `threadLog.clearJournal` RPCs from old desktop clients whenever a `thread_runs` owner is live, preventing old clients from clobbering active durable runs.
 
+- **An older app on the same data:** it reads everything that finished. A turn cut off in this app is unknown to it; if the user goes on with that thread there, what it saves becomes the conversation and the open turn's steps are set aside, not mixed in.
+
 ## Implementation order
 
 1. **Model retries & `claude-cli` alignment** (`packages/core/src/control/loop/model-retry.ts`, `model-step.ts`, `errors.ts`, `claude-cli.ts`): independent quick vs silence/stall retry budgets, ±25% jitter, slow 503/529, 240s `startTimeoutMs`, queue-wait exclusion, `modelId` on all timeout/stall errors.
-2. **Migration 19 + `DurableThreadStore`** (`packages/host/src/data/pg/migrations.ts`, `pg-durable-threads.ts`, `memory-durable-threads.ts`, `remote-storage.ts`): the 3 RLS tables, the 5 atomic SQL transactions + `read`/`idleAppend`/`work`, typed `NOT_OWNER`/`INBOX_NOT_EMPTY` RPC errors, and the kill-at-every-`append` test suite.
+2. **Migration 20 + `DurableThreadStore`** (`packages/host/src/data/pg/migrations.ts`, `pg-durable-threads.ts`, `memory-durable-threads.ts`, `remote-storage.ts`): the 3 RLS tables, the 5 atomic SQL transactions + `read`/`idleAppend`/`work`, typed `NOT_OWNER`/`INBOX_NOT_EMPTY` RPC errors, and the kill-at-every-`append` test suite.
 3. **Runner loop, projection, local socket, & sweeper** (`packages/host/src/threads/thread-registry.ts`, `packages/core/src/control/loop/session.ts`, `packages/host/src/app-context.ts`, `boot.ts`): drive turns through `inbox` + `log` + atomic `append(..., finish|wait)`, project to `thread_messages`/`thread_events` on commit, add `<dataDir>/procs/<process>.sock` + startup/30s sweeper, SSE instant fencing, and remove duplicate lease code from `app-context.ts` and `thread-handlers.ts`.
 4. **Cloud sweeper & later cleanup** (`apps/server`): cross-account cloud sweeper; once all desktop clients have upgraded, move `memory_api` FTS onto `thread_log_entries` and retire `thread_journal` / `thread_leases`.
 
@@ -266,6 +278,22 @@ Then:
 12. Existing legacy threads (with and without leftover `thread_journal`) upgrade lazily on first `put`/`take`, stay searchable in `memory_api` FTS, and reject legacy writes from old clients while a durable run is active.
 
 All on embedded Postgres, real Postgres, and over RemoteStorage HTTP RPC.
+
+### What stops it from breaking later
+
+All of these run in CI on every change. Take any one rule out, such as checking who owns the thread on a save, and at least one of them fails.
+
+| Guards                                                        | Test                                                                          | Run it                                              |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- |
+| The design: every order of crashes, sleeps and repeats        | [`DurableThreads.tla`](durable-threads/DurableThreads.tla)                    | `node scripts/check-durable-threads.mjs`            |
+| The rules that ship, in every order                           | `packages/host/test/run-rules-exhaustive.test.ts`                             | `pnpm --filter @n8n-werk/host test`                 |
+| Every storage type giving the same answers                    | `packages/host/test/thread-runs.test.ts`                                      | the same, with `LOOP_TEST_PG_URL` for real Postgres |
+| No step lost or run twice, killed at every save               | `packages/host/test/crash.test.ts`                                            | the same                                            |
+| Questions, steering, stops and takeovers between devices      | `packages/host/test/durable-runs.test.ts`, `apps/server/test/devices.test.ts` | the same, and `pnpm --filter @n8n-werk/server test` |
+| Existing installs: release 0.1.104 and this app, taking turns | `apps/server/compat/older-app.test.ts`                                        | `pnpm --filter @n8n-werk/server test:older-app`     |
+| The real desktop app, force-quit in the middle of its work    | `apps/desktop/e2e/force-quit.e2e.ts`                                          | `pnpm --filter @n8n-werk/desktop test:e2e`          |
+
+The Postgres tests run as a user that isn't a superuser, so a query that reaches into another account fails there too.
 
 In production, measure: runs cut off, picked up, and given up on (`tries = 5` / stale), `NOT_OWNER` fences, model retries by reason, and `append` p95/p99 latency.
 

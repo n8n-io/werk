@@ -242,6 +242,14 @@ function check(before: World, after: World): void {
     assert.equal(waiting.length, 0, 'nothing waits when a run stops to ask');
 
   if (run.state !== 'running') assert.equal(run.owner, null);
+
+  const had = before.kept?.run;
+  if (had?.owner && run.owner && had.owner !== run.owner)
+    assert.ok(
+      had.ownerUntil <= before.now,
+      'nobody takes a thread whose owner still has it',
+    );
+
   assert.ok(run.tries <= MAX_TRIES);
 }
 
