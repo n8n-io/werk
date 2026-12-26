@@ -226,9 +226,9 @@ export class LocalThreadRuns implements ThreadRuns {
     );
   }
 
-  async disown(host: string): Promise<void> {
+  async disown(process: string): Promise<void> {
     const earlier = ({run}: LocalRun) =>
-      Boolean(run.owner?.startsWith(`${host}/`));
+      Boolean(run.owner?.startsWith(`${process}/`));
 
     for (const id of await this.idsWhere(earlier))
       await this.change(id, kept =>

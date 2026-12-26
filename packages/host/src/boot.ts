@@ -179,7 +179,14 @@ function followAccount(
 
       void built.context
         .syncFromDisk()
-        .then(() => built.context.broadcastWorkspace())
+        .then(() => {
+          built.context.broadcastWorkspace();
+          if (scope !== 'all') return;
+          // Several changes at once, or some missed while disconnected: any thread may be among them.
+          built.context.threads.changedElsewhere();
+
+          return built.context.pickUp();
+        })
         .catch(() => {});
     },
   });

@@ -44,11 +44,24 @@ test(
         await runs(id).put('t', item, 'cloud');
       await runs(onLaptop).put('t', item, 'laptop');
 
-      for (const id of [cutOff, running, done])
-        assert.ok(await runs(id).take('t', 'h/p/1', 'cloud'));
-      await runs(cutOff).append('t', 'h/p/1', 0, {took: ['m']});
+      const message = {kind: 'message', messageId: 'm'} as const;
+      const seq: Record<string, number> = {};
+
+      for (const id of [cutOff, running, done]) {
+        const taken = await runs(id).take('t', 'h/p/1', 'cloud');
+        assert.ok(taken);
+        seq[id] = taken.seq;
+      }
+
+      await runs(cutOff).append('t', 'h/p/1', seq[cutOff]!, {
+        entries: [message],
+      });
+
       await runs(cutOff).quit('t', 'h/p/1');
-      await runs(done).append('t', 'h/p/1', 0, {took: ['m'], finish: true});
+      await runs(done).append('t', 'h/p/1', seq[done]!, {
+        entries: [message, {kind: 'end'}],
+        release: 'finish',
+      });
 
       assert.deepEqual((await hosts.wakeCutOff()).toSorted(), [cutOff, unread]);
       assert.ok(hosts.has(cutOff) && hosts.has(unread));

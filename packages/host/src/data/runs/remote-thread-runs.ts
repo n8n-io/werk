@@ -68,8 +68,8 @@ export function remoteRuns(
       ask('work', [place, maxAgeMs], r => r.work(place, maxAgeMs)),
     open: () => ask('open', [], r => r.open()),
     heldIds: place => ask('heldIds', [place], r => r.heldIds(place)),
-    disown: async host => {
-      await ask('disown', [host], r => r.disown(host));
+    disown: async process => {
+      await ask('disown', [process], r => r.disown(process));
     },
   };
 }

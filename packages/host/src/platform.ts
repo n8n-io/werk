@@ -51,6 +51,8 @@ export interface PlatformAdapter {
     prepare(endpoint: string): void;
     secure(endpoint: string): void;
     cleanup(endpoint: string): void;
+    /** Where process `id` shows in `dir` that it runs, and the file that stays behind when it dies. */
+    process(dir: string, id: string): {path: string; marker: string};
   };
   /** Command line for `pid`, `null` if exited, or `undefined` if inspection failed. */
   processCommand(pid: number): string | null | undefined;
@@ -88,6 +90,11 @@ function makePosixAdapter(openCmd: 'open' | 'xdg-open'): PlatformAdapter {
       prepare: endpoint => rmSync(endpoint, {force: true}),
       secure: endpoint => chmodSync(endpoint, 0o600),
       cleanup: endpoint => rmSync(endpoint, {force: true}),
+      process: (dir, id) => {
+        const path = join(dir, `${id}.sock`);
+
+        return {path, marker: path};
+      },
     },
     processCommand(pid) {
       if (process.platform === 'linux') {
@@ -188,6 +195,10 @@ const win32Adapter: PlatformAdapter = {
     prepare() {},
     secure() {},
     cleanup() {},
+    process: (dir, id) => ({
+      path: `\\\\.\\pipe\\n8n-werk-process-${id}`,
+      marker: join(dir, `${id}.sock`),
+    }),
   },
   processCommand(pid) {
     // Query Win32_Process for the full CommandLine so callers can independently verify the executable and

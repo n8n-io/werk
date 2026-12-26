@@ -71,8 +71,8 @@ export interface ThreadRuns {
   open(): Promise<{id: string; run: ThreadRun}[]>;
   /** Threads at `place` with items kept for later. */
   heldIds(place: string): Promise<string[]>;
-  /** Lets go of what `host`'s earlier processes had; only for a starting host that knows they are gone. */
-  disown(host: string): Promise<void>;
+  /** Lets go of what `process`, named as in an owner, was running; only for a host that knows it is gone. */
+  disown(process: string): Promise<void>;
 }
 
 export const tookIn = (entries: readonly LogEntry[]): string[] =>

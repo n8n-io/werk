@@ -53,6 +53,7 @@ import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {ArchivePurger} from './threads/archive-purge';
+import {ProcessSocket} from './threads/process-socket';
 import {reviewHandlers} from './threads/review';
 import {worktreeService} from './worktrees/worktree-service';
 
@@ -269,7 +270,6 @@ export async function createHost({
       records,
       threadLog: kept.threadLog,
       defaultPlacement: env.cloudOnly ? 'cloud' : 'local',
-      soleHost: env.soleHost,
     },
   );
 
@@ -280,7 +280,20 @@ export async function createHost({
         ? 'background'
         : fetchCatalog;
 
-  const context = await AppContext.open(settings, store, env, events, kept);
+  // A server's folder isn't kept, and nobody else on its machine uses it.
+  const processSocket = env.cloudOnly
+    ? undefined
+    : await ProcessSocket.open(env.dataDir);
+
+  const context = await AppContext.open(
+    settings,
+    store,
+    env,
+    events,
+    kept,
+    processSocket,
+  );
+
   context.catalogPolicy = catalogPolicy;
   if (catalogPolicy === 'on-demand') await context.loadCachedCatalog();
   // Cloud may have been turned off since the app last ran with a thread open there.
@@ -503,6 +516,7 @@ export async function createHost({
           1_000,
         );
       } finally {
+        await processSocket?.close();
         await kept.close();
       }
     },

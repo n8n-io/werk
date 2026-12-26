@@ -233,8 +233,6 @@ export class HostRuntime {
         ...this.deps.buildInProcessEnv(threadId =>
           this.host?.context.notificationClicked(threadId),
         ),
-        // The app only starts a host once it holds the data folder's lock.
-        soleHost: true,
         mcpEvents: true,
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
       },

@@ -1,0 +1,95 @@
+import {randomBytes} from 'node:crypto';
+import {mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {connect, createServer} from 'node:net';
+import {join} from 'node:path';
+
+import {osPlatform} from '../platform';
+
+const PROBE_MS = 1_000;
+
+/**
+ * Proof that a process on this computer still runs: a socket in the data folder that nobody talks to. The system closes
+ * it however the process ends, so once connecting is refused, what that process was running can be taken over at once.
+ */
+export class ProcessSocket {
+  private constructor(
+    readonly id: string,
+    private readonly dir: string,
+    readonly close: () => Promise<void>,
+  ) {}
+
+  static async open(dataDir: string): Promise<ProcessSocket> {
+    const id = randomBytes(6).toString('hex');
+    const dir = join(dataDir, 'procs');
+    const {path, marker} = osPlatform.ipc.process(dir, id);
+    const server = createServer(socket => socket.destroy());
+
+    try {
+      mkdirSync(dir, {recursive: true, mode: 0o700});
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(path, resolve);
+      });
+
+      server.unref();
+      if (marker !== path) writeFileSync(marker, '');
+    } catch (err) {
+      // Its threads are then taken over once their time runs out.
+      console.error("Couldn't show that this process runs:", err);
+
+      return new ProcessSocket(id, dir, async () => {});
+    }
+
+    return new ProcessSocket(
+      id,
+      dir,
+      () =>
+        new Promise(resolve => {
+          server.close(() => {
+            rmSync(marker, {force: true});
+            resolve();
+          });
+        }),
+    );
+  }
+
+  /** Hands over the processes that ended without closing, each until `release` is done with it. */
+  async releaseDead(release: (id: string) => Promise<void>): Promise<void> {
+    let names: string[];
+
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return;
+    }
+
+    for (const name of names) {
+      const id = /^([0-9a-f]{12})\.sock$/.exec(name)?.[1];
+      if (!id || id === this.id) continue;
+      const {path, marker} = osPlatform.ipc.process(this.dir, id);
+      if (!(await isDead(path))) continue;
+      await release(id);
+      rmSync(marker, {force: true});
+    }
+  }
+}
+
+function isDead(path: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = connect(path);
+    const done = (dead: boolean) => {
+      socket.destroy();
+      resolve(dead);
+    };
+
+    socket.setTimeout(PROBE_MS, () => done(false));
+    socket.once('connect', () => done(false));
+    socket.once('error', (err: NodeJS.ErrnoException) =>
+      done(
+        err.code === 'ECONNREFUSED' ||
+          // A pipe goes away with its process, and leaves only the marker.
+          (process.platform === 'win32' && err.code === 'ENOENT'),
+      ),
+    );
+  });
+}

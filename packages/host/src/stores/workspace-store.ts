@@ -114,8 +114,6 @@ export class WorkspaceStore {
       records?: WorkspaceRecords;
       threadLog?: ThreadLog;
       defaultPlacement?: 'local' | 'cloud';
-      /** No other process uses `dataDir`, so whatever an earlier one was running has stopped. */
-      soleHost?: boolean;
     } = {},
   ): Promise<WorkspaceStore> {
     const file = backends.records ?? (await WorkspaceRecords.inFolder(dataDir));
@@ -127,8 +125,6 @@ export class WorkspaceStore {
       files,
       backends.defaultPlacement,
     );
-
-    if (backends.soleHost) await files.log.runs.disown(file.hostId);
 
     // Cut off in an app from before logs: a turn that finished there left no journal.
     const interruptedIds = new Set<string>();

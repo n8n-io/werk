@@ -115,6 +115,7 @@ import {
   messageOf,
 } from './threads/inbox-items';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import type {ProcessSocket} from './threads/process-socket';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
@@ -378,6 +379,7 @@ export class AppContext {
     /** Where everything the host saves is kept, apart from blobs. */
     readonly storage: Storage,
     mcpStore: McpConfigStore | undefined,
+    private readonly processSocket?: ProcessSocket,
   ) {
     settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
@@ -679,6 +681,7 @@ export class AppContext {
       reviewProfile: this.env.reviewProfile,
       store,
       place: this.place,
+      ...(processSocket && {process: processSocket.id}),
       ...(this.env.runTiming && {timing: this.env.runTiming}),
       onWaiting: threadId => this.goOn(threadId),
       onTaken: (threadId, messageId) => this.queue.taken(threadId, messageId),
@@ -1206,13 +1209,22 @@ export class AppContext {
     env: HostEnv,
     events: HostEvents,
     storage: Storage = fileStorage(env.dataDir),
+    processSocket?: ProcessSocket,
   ): Promise<AppContext> {
     // Empty storage normally triggers legacy file migration. Hosts that override MCP never open or migrate it.
     const mcpStore = env.mcp
       ? undefined
       : await openMcpConfig(storage, Boolean(env.cloudOnly));
 
-    const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
+    const ctx = new AppContext(
+      settings,
+      store,
+      env,
+      events,
+      storage,
+      mcpStore,
+      processSocket,
+    );
 
     const mem = await composeMemory({
       env,
@@ -1413,6 +1425,10 @@ export class AppContext {
   async pickUp(): Promise<void> {
     if (this.env.ephemeral) return;
     const maxAge = this.env.cloudOnly ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
+    await this.processSocket?.releaseDead(id =>
+      this.store.runs.disown(`${this.store.hostId}/${id}`),
+    );
+
     await this.threads.noteOpen(await this.store.runs.open());
 
     for (const id of await this.store.runs.work(this.place, maxAge)) {

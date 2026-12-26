@@ -150,7 +150,7 @@ AppContext.prototype.runtime = () =>
   }) as never;
 
 const host = await createHost({
-  env: {...testEnv(dir), soleHost: true, mcp: 'disabled', globalSkills: false},
+  env: {...testEnv(dir), mcp: 'disabled', globalSkills: false},
   storage,
   loadCatalog: false,
 });

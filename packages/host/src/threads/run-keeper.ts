@@ -26,7 +26,7 @@ interface HeldRun {
 
 /** The threads this process runs: takes them, keeps them while it works, and finds out when one is lost. */
 export class RunKeeper {
-  private readonly process = randomUUID();
+  private readonly process: string;
   private readonly held = new Map<string, HeldRun>();
   private readonly timing: RunTiming;
 
@@ -34,6 +34,7 @@ export class RunKeeper {
     private readonly deps: {
       runs: ThreadRuns;
       host: string;
+      process?: string;
       /** Where this host's threads run: its own id, or `cloud`. */
       place: string;
       /** Somebody else has the thread now; nothing this process does to it counts any more. */
@@ -44,6 +45,7 @@ export class RunKeeper {
     },
   ) {
     this.timing = {...TIMING, ...deps.timing};
+    this.process = deps.process ?? randomUUID();
   }
 
   owner(id: string): string | undefined {

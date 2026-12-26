@@ -452,12 +452,12 @@ export class PgThreadRuns implements ThreadRuns {
     return rows.map(r => r.thread_id);
   }
 
-  async disown(host: string): Promise<void> {
+  async disown(process: string): Promise<void> {
     this.known.clear();
     await this.sql.query(
       `update thread_runs set owner = null, owner_until = 0
        where account_id = $1 and starts_with(owner, $2)`,
-      [this.accountId, `${host}/`],
+      [this.accountId, `${process}/`],
     );
   }
 

@@ -64,6 +64,7 @@ import {
 
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
+import {announced, changedBy} from './storage-changes';
 
 /** Default time an inactive account host stays warm in memory before eviction. */
 const DEFAULT_IDLE_MS = 30 * 60 * 1000;
@@ -352,7 +353,13 @@ export class AccountHosts {
         accountTelemetry,
       ),
       loadCatalog: this.options.loadCatalog,
-      storage: blobs ? {...storage, blobs} : storage,
+      storage: {
+        ...storage,
+        ...(blobs && {blobs}),
+        threadLog: announced(storage.threadLog, change =>
+          this.publishChange(accountId, change),
+        ),
+      },
     });
 
     // Forward warm web/mobile host mutations to lightweight `/api/sync/events` subscribers (e.g. desktop).
@@ -813,93 +820,28 @@ export class AccountHosts {
     const {target} = this.getLightStorage(accountId);
     const result = await dispatchStorageRpc(target, op, args);
 
-    const patchSkipped =
-      op === 'threadLog.writePatch' &&
-      !(result as {applied?: boolean} | null)?.applied;
-
-    const recoverSkipped =
-      op === 'threadLog.recover' &&
-      !(result as {recovered?: boolean} | null)?.recovered;
-
+    const changed = changedBy(op, args, result);
+    if (!changed) return result;
     // Refresh any warm web/mobile host in place on mutating writes instead of evicting it:
     // evicting kills active cloud turns, stops Daytona sandboxes, and strands open SSE streams.
-    if (
-      !patchSkipped &&
-      !recoverSkipped &&
-      (op === 'workspace.write' ||
-        op === 'documents.write' ||
-        op === 'documents.setAside' ||
-        op === 'runs.put' ||
-        op === 'threadLog.write' ||
-        op === 'threadLog.writePatch' ||
-        op === 'threadLog.recover' ||
-        op === 'threadLog.writeBatch' ||
-        op === 'threadLog.remove' ||
-        op === 'logs.append' ||
-        op === 'logs.replace' ||
-        op === 'blobs.put' ||
-        op === 'blobs.delete' ||
-        op === 'blobs.deletePrefix')
-    ) {
-      const warm = this.hosts.get(accountId);
+    const ctx = this.hosts.get(accountId)?.account.host.context;
 
-      if (warm) {
-        const ctx = warm.account.host.context;
+    if (ctx && (changed.scope === 'workspace' || changed.scope === 'documents'))
+      await ctx.syncFromDisk().catch(() => {});
 
-        if (
-          op === 'workspace.write' ||
-          op === 'documents.write' ||
-          op === 'documents.setAside'
-        ) {
-          await ctx.syncFromDisk().catch(() => {});
-          ctx.broadcastWorkspace();
-        } else if (
-          op === 'runs.put' ||
-          op === 'threadLog.write' ||
-          op === 'threadLog.writePatch' ||
-          op === 'threadLog.recover' ||
-          op === 'threadLog.remove'
-        ) {
-          const threadId = typeof args[0] === 'string' ? args[0] : undefined;
-
-          if (threadId) {
-            ctx.threads.savedElsewhere(threadId);
-            if (
-              !ctx.threads.running(threadId) &&
-              ctx.store.activeThreadId === threadId
-            )
-              ctx.broadcastSession();
-          }
-
-          ctx.broadcastWorkspace();
-        } else if (op === 'threadLog.writeBatch') {
-          ctx.broadcastWorkspace();
-        }
-      }
-
-      // Broadcast scoped lightweight change notification (tagging `origin` so the writer ignores its own echo).
-      if (op === 'workspace.write') {
-        this.publishChange(accountId, {scope: 'workspace', origin});
-      } else if (op === 'documents.write' || op === 'documents.setAside') {
-        this.publishChange(accountId, {scope: 'documents', origin});
-      } else if (
-        op === 'runs.put' ||
-        op === 'threadLog.write' ||
-        op === 'threadLog.writePatch' ||
-        op === 'threadLog.recover' ||
-        op === 'threadLog.remove'
-      ) {
-        const threadId = typeof args[0] === 'string' ? args[0] : undefined;
-        this.publishChange(
-          accountId,
-          threadId
-            ? {scope: 'thread', threadId, origin}
-            : {scope: 'all', origin},
-        );
-      } else if (op === 'threadLog.writeBatch') {
-        this.publishChange(accountId, {scope: 'all', origin});
-      }
+    if (ctx && changed.scope === 'thread') {
+      const {threadId} = changed;
+      ctx.threads.savedElsewhere(threadId);
+      if (
+        !ctx.threads.running(threadId) &&
+        ctx.store.activeThreadId === threadId
+      )
+        ctx.broadcastSession();
     }
+
+    ctx?.broadcastWorkspace();
+    // Tagging `origin` lets the writer ignore its own echo.
+    this.publishChange(accountId, {...changed, origin});
 
     return result;
   }

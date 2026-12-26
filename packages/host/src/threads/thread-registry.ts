@@ -171,6 +171,8 @@ export interface ThreadRegistryDeps {
   store: WorkspaceStore;
   /** Where this host's threads run, `cloud` for a server's; the host itself by default. */
   place?: string;
+  /** This process among those of the host. */
+  process?: string;
   /** Something waits in the inbox of a thread that no turn is running in, for this host to go on with. */
   onWaiting?(threadId: string): void;
   /** The conversation took in the message with this id. */
@@ -285,6 +287,7 @@ export class ThreadRegistry {
       runs: store.runs,
       host: store.hostId,
       place: deps.place ?? store.hostId,
+      ...(deps.process && {process: deps.process}),
       onLost: id => this.lose(id),
       onArrived: id => void this.receive(id),
       ...(deps.timing && {timing: deps.timing}),
@@ -401,6 +404,13 @@ export class ThreadRegistry {
     const t = this.live.get(threadId);
     if (t) this.revalidateInBackground(threadId, t.version, t.nextSeq);
     else this.tailCache.delete(threadId);
+  }
+
+  /** As `savedElsewhere`, when it isn't known which threads: what's open here, and what runs here. */
+  changedElsewhere(): void {
+    this.runs.checkAll();
+    for (const id of this.live.keys())
+      if (!this.runs.owner(id)) this.savedElsewhere(id);
   }
 
   /** Lets the thread go after a turn couldn't start, taking back the message that was to start it. */
