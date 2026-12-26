@@ -663,16 +663,6 @@ export function ImportPicker({
               primaryLabel
             )}
           </button>
-          {onSkip && totalSelected > 0 && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void run(onSkip)}
-              className="cursor-pointer text-[13px] text-muted-soft transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Skip this step
-            </button>
-          )}
         </div>
       </div>
     </McpIconsContext.Provider>

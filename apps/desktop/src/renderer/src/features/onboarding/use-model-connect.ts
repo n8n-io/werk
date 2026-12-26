@@ -828,13 +828,7 @@ export function useModelConnect({
     [settings.credentials],
   );
 
-  /** Drops any connection still in flight, e.g. when leaving the screen. */
-  const abandon = useCallback(() => {
-    attemptRef.current += 1;
-  }, []);
-
   return {
-    abandon,
     provider,
     providerInfo,
     authMode,
