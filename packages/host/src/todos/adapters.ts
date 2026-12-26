@@ -31,6 +31,8 @@ export interface RemoteTodoRecord {
   team?: string | null;
   labels?: string[];
   statusOptions?: TodoStatusOption[];
+  /** The property status is read from and written to, where the source names one (Notion). */
+  statusProperty?: {name: string; checkbox: boolean};
   updatedAt: number;
 }
 
@@ -527,47 +529,682 @@ const todoistAdapter: TodoAdapter = {
   },
 };
 
+/**
+ * The workspace search that finds candidate task databases for the default scope. Only databases
+ * are kept from it; their rows are read whole, so a row needn't mention the word.
+ */
+const NOTION_TASK_DATABASE_QUERY = 'task';
+const NOTION_MAX_DATABASES = 5;
+/** Rows mode is metered per workspace on most plans, and sync runs every few minutes. */
+const NOTION_MAX_SOURCES = 3;
+const NOTION_ROW_LIMIT = 100;
+/** Pages of rows read per source, so a shared database's later rows are seen too. */
+const NOTION_MAX_ROW_PAGES = 5;
+const NOTION_MAX_ITEMS = 50;
+const NOTION_PEOPLE_TYPES = new Set(['person', 'people']);
+/** Columns that name who a task is for outright. */
+const NOTION_ASSIGNEE_NAME =
+  /^(?:assignees?|assigned(?: to)?|owners?|responsible|dri)$/i;
+/** Columns that may name who a task is for, such as Task owner. */
+const NOTION_ASSIGNEE_LIKE = /assign|owner|responsible|person|people/i;
+/** Columns that name someone else, such as Assigned by, Previous owner or Contact person. */
+const NOTION_NOT_ASSIGNEE = /\bby\b|\b(?:previous|former|contact)\b/i;
+const NOTION_STATUS_NAME = /^(?:status|stage|state)$/i;
+/** A checkbox with one of these names, and no other, marks a task done when ticked. */
+const NOTION_DONE_NAME =
+  /^(?:done|completed?|finished|closed|resolved|status)$/i;
+
+/** Words that say a task is done, shared so a negated one is never read as done. */
+const NOTION_DONE_WORDS = 'done|completed?|finished|closed|resolved|shipped';
+
+/** Labels that say a task isn't done, such as Not done, Incomplete or Not shipped. */
+const NOTION_NOT_DONE = new RegExp(
+  `\\b(?:not|un|in)[\\s_-]*(?:yet[\\s_-]*)?(?:${NOTION_DONE_WORDS})`,
+  'i',
+);
+
+/** Labels that say a task is done, such as Resolved or Shipped. */
+const NOTION_DONE_LABEL = new RegExp(`\\b(?:${NOTION_DONE_WORDS})\\b`, 'i');
+
+/**
+ * Labels that say a task was dropped, such as Canceled, Abandoned or Won't do. Only the final
+ * word counts, so Cancellation requested stays open.
+ */
+const NOTION_CANCELED =
+  /\b(?:cancell?ed|abandoned|duplicate|wontfix)\b|\bwon[’']?t[\s_-]*(?:do|fix)\b/i;
+
+/** A checkbox is ticked or not, so it holds no in-between status. */
+const NOTION_CHECKBOX_STATUSES = NOTION_DEFAULT_STATUSES.filter(
+  s => s.type !== 'started',
+);
+
+/** A people value, as ["user://…"] or the API's user objects, rather than a text column's words. */
+const NOTION_PERSON_REF = /user:\/\/|\bobject\W+user\b/i;
+
+const NOTION_DATABASE_TYPE = /database|data_source|data-source/i;
+const NOTION_DATA_SOURCE_TAG =
+  /<data-source\s+url="(collection:\/\/[0-9a-z-]+)"/gi;
+
+const NOTION_TITLE_NAMES = ['name', 'title', 'task', 'task name'];
+
+interface NotionProperty {
+  type: string;
+  /** A status or select property's options, where the schema lists them. */
+  options: TodoStatusOption[];
+}
+
+type NotionSchema = Map<string, NotionProperty>;
+
+interface NotionDataSource {
+  url: string;
+  schema: NotionSchema | null;
+}
+
+function notionFailure(res: {
+  needsAuth?: boolean;
+  error?: string;
+}): AdapterSyncResult {
+  return {
+    items: [],
+    connectionState: res.needsAuth ? 'needs-auth' : 'error',
+    error: res.error,
+  };
+}
+
+/** No items, so stale results leave the cache, and a message saying why. */
+function notionEmpty(error: string): AdapterSyncResult {
+  return {items: [], connectionState: 'connected', error};
+}
+
+/** Assigned_by, Assigned-to and CANCELED_BY_USER read as words. */
+function notionWords(name: string): string {
+  return name.trim().replace(/[\s_-]+/g, ' ');
+}
+
+/** Lowercase hex without dashes, so ids match however Notion formats them. */
+function notionIdKey(id: string): string {
+  return id.toLowerCase().replace(/-/g, '');
+}
+
+function notionPageId(r: Record<string, unknown>): string | undefined {
+  const id = asString(r.id) ?? asString(r.page_id);
+  if (id) return id;
+  const path = asString(r.url)?.split(/[?#]/)[0];
+
+  return path?.match(/[0-9a-f]{32}/gi)?.at(-1);
+}
+
+/** The connected person's id, or null when the connection is a bot or the tools are missing. */
+async function notionSelfId(
+  mcp: McpService,
+  server: string,
+): Promise<{id: string | null} | AdapterSyncResult> {
+  const lookups: Array<[string | null, Record<string, unknown>]> = [
+    [pickTool(mcp, server, ['notion-get-self']), {}],
+    [pickTool(mcp, server, ['notion-get-users']), {user_id: 'self'}],
+  ];
+
+  let failure: AdapterSyncResult | null = null;
+
+  for (const [tool, args] of lookups) {
+    if (!tool) continue;
+    const res = await mcp.callToolRaw(server, tool, args);
+    if (res.needsAuth) return notionFailure(res);
+
+    if (!res.ok) {
+      failure ??= notionFailure(res);
+      continue;
+    }
+
+    const parsed = asRecord(parseJsonLoose(res.text, res.structuredContent));
+    const list = extractArray(parsed, ['results', 'users']);
+    // A list is only the user when it holds one person; a workspace listing isn't.
+    const listed = list.length === 1 ? asRecord(list[0]) : null;
+    const user = asRecord(parsed?.user) ?? (list.length > 0 ? listed : parsed);
+
+    const id = asString(user?.id);
+    if (id && asString(user?.type) !== 'bot') return {id};
+  }
+
+  // Any failed lookup could have named the user, so it must not read as "no user".
+  return failure ?? {id: null};
+}
+
+/** Property name → type from every schema in a notion-fetch result, JSON or Notion-flavoured text. */
+function notionSchema(
+  value: unknown,
+  out: NotionSchema = new Map(),
+  depth = 0,
+) {
+  if (depth > 6) return out;
+
+  if (typeof value === 'string') {
+    // Split rather than match, so a long page body stays a linear scan.
+    for (const part of value.split('<data-source-state>').slice(1)) {
+      const body = part.split('</data-source-state>')[0] ?? '';
+      notionSchema(parseJsonLoose(body.trim()), out, depth + 1);
+    }
+
+    return out;
+  }
+
+  if (Array.isArray(value)) {
+    for (const v of value) notionSchema(v, out, depth + 1);
+
+    return out;
+  }
+
+  const obj = asRecord(value);
+  if (!obj) return out;
+  const own = ['schema', 'properties'].filter(key => asRecord(obj[key]));
+
+  for (const key of own) {
+    for (const [name, value] of Object.entries(asRecord(obj[key]) ?? {})) {
+      const prop = asRecord(value);
+      const type = asString(prop?.type)?.toLowerCase();
+      if (prop && type)
+        out.set(name, {type, options: notionOptions(prop, type)});
+    }
+  }
+
+  // Schemas nested in this one, such as a relation's target, belong to other databases.
+  if (own.length > 0) return out;
+  for (const v of Object.values(obj)) notionSchema(v, out, depth + 1);
+
+  return out;
+}
+
+/** A status or select property's options, each typed by the status group it sits in. */
+function notionOptions(
+  prop: Record<string, unknown>,
+  type: string,
+): TodoStatusOption[] {
+  // The API nests options under the type's key; the MCP's schema lists them on the property.
+  const body = asRecord(prop[type]) ?? prop;
+  const list = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : []);
+  const name = (v: unknown) => asString(v) ?? asString(asRecord(v)?.name);
+
+  const options = list(body.options).map(o => ({
+    id: asString(asRecord(o)?.id),
+    label: name(o),
+  }));
+
+  const groups = new Map<string, string>();
+
+  for (const g of list(body.groups).map(asRecord)) {
+    const group = asString(g?.name);
+    if (!g || !group) continue;
+
+    for (const member of [
+      ...list(g.optionNames),
+      ...list(g.option_names),
+      ...list(g.options),
+      ...list(g.optionIds),
+      ...list(g.option_ids),
+    ]) {
+      // A member names its option, or gives its id.
+      const label =
+        options.find(o => o.id && o.id === member)?.label ?? name(member);
+
+      if (label) groups.set(label.toLowerCase(), group);
+    }
+  }
+
+  const used = new Set<string>();
+
+  return options.flatMap(({id, label}) => {
+    if (!label) return [];
+    const opt = notionStatusOption(label, groups.get(label.toLowerCase()));
+    // Notion's own id where the schema gives one; labels like To do and To-do slug alike.
+    const base = id ?? opt.id;
+    let unique = base;
+    for (let n = 2; used.has(unique); n++) unique = `${base}-${n}`;
+    used.add(unique);
+
+    return [{...opt, id: unique}];
+  });
+}
+
+function notionSource(url: string, value: unknown): NotionDataSource {
+  const schema = notionSchema(value);
+
+  return {url, schema: schema.size > 0 ? schema : null};
+}
+
+/**
+ * The data sources a notion-fetch result lists, each with the schema in its own `<data-source>`
+ * tag or object. Collection URLs elsewhere, such as a relation's target, aren't sources of this
+ * database.
+ */
+function notionDataSources(text: string, structured: unknown) {
+  const out = new Map<string, NotionDataSource>();
+
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 6) return;
+
+    if (typeof value === 'string') {
+      const tags = [...value.matchAll(NOTION_DATA_SOURCE_TAG)];
+
+      tags.forEach(([, url = ''], i) => {
+        const block = value.slice(tags[i]?.index, tags[i + 1]?.index);
+        out.set(url, notionSource(url, block));
+      });
+
+      return;
+    }
+
+    if (Array.isArray(value)) {
+      for (const v of value) visit(v, depth + 1);
+
+      return;
+    }
+
+    const obj = asRecord(value);
+    if (!obj) return;
+    const url = asString(obj.url);
+
+    if (url?.startsWith('collection://')) {
+      out.set(url, notionSource(url, obj));
+
+      return;
+    }
+
+    for (const v of Object.values(obj)) visit(v, depth + 1);
+  };
+
+  visit(parseJsonLoose(text) ?? text, 0);
+  visit(structured, 0);
+
+  return [...out.values()];
+}
+
+/**
+ * The properties that say who a row is assigned to: those named Assignee or Owner, else those
+ * named like one, else, where the schema shows them, every person property. So a Reviewer column
+ * doesn't count beside an Assignee, and an Assigned by column never does.
+ */
+function notionPeopleProps(
+  row: Record<string, unknown>,
+  schema: NotionSchema | null,
+) {
+  const people = (
+    schema
+      ? [...schema]
+          .filter(([, prop]) => NOTION_PEOPLE_TYPES.has(prop.type))
+          .map(([name]) => name)
+      : Object.keys(row)
+  ).filter(name => !NOTION_NOT_ASSIGNEE.test(notionWords(name)));
+
+  const named = (pattern: RegExp) =>
+    people.filter(name => pattern.test(notionWords(name)));
+
+  const exact = named(NOTION_ASSIGNEE_NAME);
+  // Without a schema, a text column named Owner mustn't hide the one that holds the person.
+  const sure = schema
+    ? exact
+    : exact.filter(name =>
+        NOTION_PERSON_REF.test(JSON.stringify(row[name] ?? '')),
+      );
+
+  if (sure.length > 0) return sure;
+  const like = people.filter(
+    name =>
+      exact.includes(name) || NOTION_ASSIGNEE_LIKE.test(notionWords(name)),
+  );
+
+  return like.length > 0 || !schema ? like : people;
+}
+
+/** The property that holds status: a status, a select named like one, or a done checkbox. */
+function notionStatusProp(
+  names: string[],
+  schema: NotionSchema | null,
+): string | undefined {
+  const typed = (n: string) => schema?.get(n)?.type;
+
+  if (!schema) {
+    return (
+      names.find(n => n.trim().toLowerCase() === 'status') ??
+      names.find(n => NOTION_STATUS_NAME.test(n.trim()))
+    );
+  }
+
+  return (
+    names.find(n => typed(n) === 'status') ??
+    names.find(
+      n => typed(n) === 'select' && NOTION_STATUS_NAME.test(n.trim()),
+    ) ??
+    names.find(n => typed(n) === 'checkbox' && NOTION_DONE_NAME.test(n.trim()))
+  );
+}
+
+/** Notion's status groups (To-do, In progress, Complete) say more than a label's words. */
+function notionStatusType(raw: string, group = ''): TodoStatusType {
+  const label = notionWords(raw);
+  if (NOTION_NOT_DONE.test(label)) return 'unstarted';
+  // Before the group, as Notion's Complete group often holds Canceled beside Done.
+  if (NOTION_CANCELED.test(label)) return 'canceled';
+  if (/complete|done/i.test(group)) return 'completed';
+  if (/progress/i.test(group)) return 'started';
+  if (/to-?do|not started/i.test(group)) return 'unstarted';
+  if (NOTION_DONE_LABEL.test(label)) return 'completed';
+  // Not mapLinearStatusType: its substring checks read Abandoned as done and
+  // Cancellation requested as canceled.
+  if (/backlog|triage/i.test(label)) return 'backlog';
+
+  return /progress|review|^started$/i.test(label) ? 'started' : 'unstarted';
+}
+
+function notionStatusOption(label: string, group?: string): TodoStatusOption {
+  const known = NOTION_DEFAULT_STATUSES.find(
+    s => s.label.toLowerCase() === label.toLowerCase(),
+  );
+
+  return {
+    id: known?.id ?? label.toLowerCase().replace(/\s+/g, '-'),
+    label,
+    type: notionStatusType(label, group),
+  };
+}
+
+/** A row's status, as the option of its property where the schema lists that. */
+function notionStatus(
+  raw: unknown,
+  checkbox: boolean,
+  options: TodoStatusOption[] = [],
+): TodoStatusOption | undefined {
+  if (checkbox) {
+    const done = raw === true || raw === '__YES__' || raw === 'true';
+
+    return NOTION_DEFAULT_STATUSES[done ? 2 : 0];
+  }
+
+  const label = asString(raw) ?? asString(asRecord(raw)?.name);
+
+  if (!label) {
+    return (
+      options.find(s => s.type === 'unstarted') ?? NOTION_DEFAULT_STATUSES[0]
+    );
+  }
+
+  return (
+    options.find(s => s.label === label) ??
+    options.find(s => s.label.toLowerCase() === label.toLowerCase()) ??
+    notionStatusOption(label)
+  );
+}
+
+function notionTitle(
+  row: Record<string, unknown>,
+  schema: NotionSchema | null,
+) {
+  const titleProp = schema
+    ? [...schema].find(([, prop]) => prop.type === 'title')?.[0]
+    : undefined;
+
+  const name =
+    titleProp ??
+    Object.keys(row).find(n => NOTION_TITLE_NAMES.includes(n.toLowerCase()));
+
+  return name ? asString(row[name]) : undefined;
+}
+
+/** A row as a todo when one of its people properties holds the user; null otherwise. */
+function notionRowRecord(
+  row: Record<string, unknown>,
+  source: NotionDataSource,
+  me: string,
+  now: number,
+): RemoteTodoRecord | null {
+  const assigned = notionPeopleProps(row, source.schema).some(name =>
+    notionIdKey(JSON.stringify(row[name] ?? '')).includes(me),
+  );
+
+  if (!assigned) return null;
+  const externalId = notionPageId(row);
+  const title = notionTitle(row, source.schema);
+  if (!externalId || !title) return null;
+
+  const statusProp = notionStatusProp(
+    source.schema ? [...source.schema.keys()] : Object.keys(row),
+    source.schema,
+  );
+
+  const prop = statusProp ? source.schema?.get(statusProp) : undefined;
+  const checkbox = prop?.type === 'checkbox';
+  // Status is offered for change only where the schema confirms the property and its options.
+  const options = checkbox ? NOTION_CHECKBOX_STATUSES : (prop?.options ?? []);
+  const remoteStatus = notionStatus(
+    statusProp ? row[statusProp] : undefined,
+    checkbox,
+    options,
+  );
+
+  return {
+    externalId,
+    url: asString(row.url),
+    title,
+    remoteStatus,
+    completed:
+      remoteStatus?.type === 'completed' || remoteStatus?.type === 'canceled',
+    statusOptions: options,
+    statusProperty:
+      statusProp && options.length > 0
+        ? {name: statusProp, checkbox}
+        : undefined,
+    updatedAt: now,
+  };
+}
+
+/** What each limit a sync hit left out, so a list cut short never reads as whole. */
+function notionMissing(found: {
+  databases: number;
+  sources: number;
+  truncated: boolean;
+  items: number;
+}): string | undefined {
+  const missing = [
+    found.databases > NOTION_MAX_DATABASES &&
+      `only the first ${NOTION_MAX_DATABASES} databases the search found were read`,
+    found.sources > NOTION_MAX_SOURCES &&
+      `only ${NOTION_MAX_SOURCES} of the ${found.sources} task data sources were read`,
+    found.truncated &&
+      `only the first ${NOTION_ROW_LIMIT * NOTION_MAX_ROW_PAGES} rows of each task data source were read`,
+    found.items > NOTION_MAX_ITEMS &&
+      `only ${NOTION_MAX_ITEMS} of your ${found.items} assigned tasks are shown`,
+  ].filter(reason => typeof reason === 'string');
+
+  return missing.length > 0
+    ? `Some assigned Notion tasks may be missing: ${missing.join('; ')}.`
+    : undefined;
+}
+
+/** Rows assigned to the connected user from the task databases the workspace search finds. */
+async function syncNotionAssigned(
+  mcp: McpService,
+  server: string,
+): Promise<AdapterSyncResult> {
+  // A call starts an idle server, which lists no tools until then, so tools are picked after it.
+  const search = await mcp.callToolRaw(server, 'notion-search', {
+    query: NOTION_TASK_DATABASE_QUERY,
+    query_type: 'internal',
+  });
+
+  if (!search.ok) return notionFailure(search);
+  const rowsTool = pickTool(mcp, server, ['notion-query-data-sources']);
+
+  if (!rowsTool) {
+    return notionEmpty(
+      "This Notion connection can't list database rows, so tasks assigned to you can't be shown. Enter a search filter in the Notion source's settings to list matching pages instead.",
+    );
+  }
+
+  const self = await notionSelfId(mcp, server);
+  if (!('id' in self)) return self;
+
+  if (!self.id) {
+    return notionEmpty(
+      "Couldn't find your Notion user, so assigned tasks can't be shown.",
+    );
+  }
+
+  const me = notionIdKey(self.id);
+
+  const found = extractArray(
+    parseJsonLoose(search.text, search.structuredContent),
+    ['results', 'pages', 'items'],
+  )
+    .map(asRecord)
+    .filter((r): r is Record<string, unknown> => r !== null)
+    // Databases first; untyped results may still be or hold one, typed pages never are.
+    .map(r => ({r, type: asString(r.type) ?? asString(r.object) ?? ''}))
+    .filter(({type}) => !type || NOTION_DATABASE_TYPE.test(type))
+    .sort((a, b) => Number(!a.type) - Number(!b.type))
+    .map(({r}) => r);
+
+  const candidates = found.slice(0, NOTION_MAX_DATABASES);
+
+  const fetched = await Promise.all(
+    candidates.map(async r => {
+      const id = asString(r.url) ?? asString(r.id);
+
+      return id ? mcp.callToolRaw(server, 'notion-fetch', {id}) : null;
+    }),
+  ).then(all => all.filter(res => res !== null));
+
+  // A database that couldn't be read may hold the user's tasks, so keep the cached list.
+  const failedFetch =
+    fetched.find(res => res.needsAuth) ?? fetched.find(res => !res.ok);
+
+  if (failedFetch) return notionFailure(failedFetch);
+
+  const taskSources = [
+    ...new Map(
+      fetched
+        .flatMap(res => notionDataSources(res.text, res.structuredContent))
+        .map(s => [s.url, s]),
+    ).values(),
+  ]
+    .filter(
+      s =>
+        !s.schema ||
+        (notionPeopleProps({}, s.schema).length > 0 &&
+          notionStatusProp([...s.schema.keys()], s.schema) !== undefined),
+    )
+    // Sources whose schema shows they hold tasks go first.
+    .sort((a, b) => Number(!a.schema) - Number(!b.schema));
+
+  if (taskSources.length === 0) {
+    return notionEmpty(
+      found.length > candidates.length
+        ? `No Notion tasks database with a person and a status property was among the first ${NOTION_MAX_DATABASES} databases the search found, so some assigned tasks may be missing.`
+        : 'No Notion tasks database with a person and a status property was found.',
+    );
+  }
+
+  const sources = taskSources.slice(0, NOTION_MAX_SOURCES);
+
+  const now = Date.now();
+  const items = new Map<string, RemoteTodoRecord>();
+  let truncated = false;
+
+  for (const source of sources) {
+    let cursor: string | undefined;
+
+    for (let page = 0; page < NOTION_MAX_ROW_PAGES; page++) {
+      const res = await mcp.callToolRaw(server, rowsTool, {
+        mode: 'rows',
+        data_source_url: source.url,
+        limit: NOTION_ROW_LIMIT,
+        ...(cursor ? {start_cursor: cursor} : {}),
+      });
+
+      // A partial list would drop the failed source's tasks from the cache.
+      if (!res.ok) return notionFailure(res);
+
+      const parsed = parseJsonLoose(res.text, res.structuredContent);
+
+      for (const row of extractArray(parsed, ['results', 'rows', 'items'])) {
+        const r = asRecord(row);
+        const rec = r && notionRowRecord(r, source, me, now);
+        if (rec && !items.has(rec.externalId)) items.set(rec.externalId, rec);
+      }
+
+      const more = asRecord(parsed)?.has_more === true;
+      cursor = more ? asString(asRecord(parsed)?.next_cursor) : undefined;
+
+      if (!cursor) {
+        truncated ||= more;
+        break;
+      }
+
+      if (page === NOTION_MAX_ROW_PAGES - 1) truncated = true;
+    }
+  }
+
+  return {
+    // Open tasks first, so done ones are what the cap leaves out.
+    items: [...items.values()]
+      .sort((a, b) => Number(a.completed) - Number(b.completed))
+      .slice(0, NOTION_MAX_ITEMS),
+    connectionState: 'connected',
+    error: notionMissing({
+      databases: found.length,
+      sources: taskSources.length,
+      truncated,
+      items: items.size,
+    }),
+  };
+}
+
 const notionAdapter: TodoAdapter = {
   id: 'notion',
   connectionState: mcp => mcpConnectionState(mcp, 'notion'),
   async sync(mcp, config) {
     const server = config.mcpServer ?? 'notion';
+
+    if (!config.scope || config.scope === 'assigned-to-me') {
+      return syncNotionAssigned(mcp, server);
+    }
+
+    // A custom scope is an explicit workspace search: keep its pages, drop databases.
     const res = await mcp.callToolRaw(server, 'notion-search', {
-      query:
-        config.scope && config.scope !== 'assigned-to-me'
-          ? config.scope
-          : 'task',
+      query: config.scope,
       query_type: 'internal',
     });
 
-    if (!res.ok) {
-      return {
-        items: [],
-        connectionState: res.needsAuth ? 'needs-auth' : 'error',
-        error: res.error,
-      };
-    }
+    if (!res.ok) return notionFailure(res);
 
     const parsed = parseJsonLoose(res.text, res.structuredContent);
     const rows = extractArray(parsed, ['results', 'pages', 'items']);
     const now = Date.now();
     const items: RemoteTodoRecord[] = [];
 
-    for (const row of rows.slice(0, 30)) {
+    for (const row of rows) {
+      if (items.length >= 30) break;
       const r = asRecord(row);
       if (!r) continue;
+      const type = asString(r.type) ?? asString(r.object) ?? '';
+      if (NOTION_DATABASE_TYPE.test(type)) continue;
       const externalId = asString(r.id);
       const title = asString(r.title);
       if (!externalId || !title) continue;
+      const remoteStatus = notionStatus(
+        r.status ?? asRecord(r.properties)?.Status,
+        false,
+      );
 
       items.push({
         externalId,
         url: asString(r.url),
         title,
         notes: asString(r.highlight),
-        remoteStatus: NOTION_DEFAULT_STATUSES[0],
-        completed: false,
-        statusOptions: NOTION_DEFAULT_STATUSES,
+        remoteStatus,
+        completed:
+          remoteStatus?.type === 'completed' ||
+          remoteStatus?.type === 'canceled',
+        // A search result carries no schema to confirm a status property, so none is written.
+        statusOptions: [],
         updatedAt: now,
       });
     }
@@ -577,28 +1214,50 @@ const notionAdapter: TodoAdapter = {
   async update(mcp, config, item, patch) {
     if (!patch.statusId && patch.completed === undefined) return;
     const server = config.mcpServer ?? 'notion';
-    const opt = patch.statusId
-      ? NOTION_DEFAULT_STATUSES.find(s => s.id === patch.statusId)
-      : patch.completed
-        ? NOTION_DEFAULT_STATUSES[2]
-        : NOTION_DEFAULT_STATUSES[0];
+    // Only a property the database schema confirmed is written, and only with one of its options.
+    const prop = item.statusProperty;
+    const options = prop ? (item.statusOptions ?? []) : [];
+    const done = (s: TodoStatusOption) =>
+      s.type === 'completed' || s.type === 'canceled';
 
-    if (!opt) return;
+    const reopen = () =>
+      options.find(s => s.type === 'unstarted') ?? options.find(s => !done(s));
+
+    // A Complete group can list Approved or Archived ahead of Done.
+    const complete = () =>
+      options.find(
+        s =>
+          s.type === 'completed' &&
+          NOTION_DONE_LABEL.test(notionWords(s.label)),
+      ) ?? options.find(s => s.type === 'completed');
+
+    const opt = patch.statusId
+      ? options.find(s => s.id === patch.statusId)
+      : patch.completed
+        ? complete()
+        : reopen();
+
+    if (!prop || !opt) {
+      throw new Error("This Notion task's status can't be changed here.");
+    }
+
+    const value = !prop.checkbox
+      ? opt.label
+      : opt.type === 'completed'
+        ? '__YES__'
+        : '__NO__';
 
     const res = await mcp.callToolRaw(server, 'notion-update-page', {
       data: {
         page_id: item.externalId,
         command: 'update_properties',
-        properties: {Status: opt.label},
+        properties: {[prop.name]: value},
       },
     });
 
     if (!res.ok) throw new Error(res.error ?? 'Failed to update Notion page.');
 
-    return {
-      remoteStatus: opt,
-      completed: opt.type === 'completed',
-    };
+    return {remoteStatus: opt, completed: done(opt)};
   },
 };
 

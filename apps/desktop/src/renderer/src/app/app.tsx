@@ -7515,11 +7515,7 @@ export function App() {
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
-                            capabilities={
-                              todos.snapshot?.sources.find(
-                                s => s.id === selectedTodo.source,
-                              )?.capabilities
-                            }
+                            capabilities={selectedTodo.capabilities}
                             projects={listedWorkspace.projects}
                             onUpdate={async patch => {
                               await todos.update({

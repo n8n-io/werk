@@ -278,8 +278,12 @@ export class TodoService {
     const id = remoteTaskId(source, rec.externalId);
     const overlay = this.data.overlays[id] ?? {};
     const baseCaps = SOURCE_META[source].capabilities;
-    const capabilities = rec.statusOptions
-      ? {...baseCaps, statusOptions: rec.statusOptions}
+    // A Notion status is written only to the property its task names; older caches name none.
+    const statusOptions =
+      source === 'notion' && !rec.statusProperty ? [] : rec.statusOptions;
+
+    const capabilities = statusOptions
+      ? {...baseCaps, statusOptions}
       : baseCaps;
 
     const thread = this.hydrateThread(overlay.linkedThreadId);
