@@ -36,6 +36,7 @@ export const MOD_UI_LIMITS = {
 } as const;
 
 const MAX_ID = 80;
+const MAX_ICON = 256;
 const MAX_PAYLOAD_CHARS = 16_000;
 
 type Raw = Record<string, unknown>;
@@ -107,7 +108,7 @@ function page(def: Raw): ModRailPageDef {
   return {
     id: modUiId(def.id),
     title: text(def.title, 'title', 40),
-    icon: optionalText(def.icon, 64),
+    icon: optionalText(def.icon, MAX_ICON),
     badge:
       typeof badge === 'number' && Number.isFinite(badge)
         ? badge
@@ -129,7 +130,7 @@ function cleanHeaderAction(input: unknown): ModRailHeaderAction {
   return {
     id: modUiId(def.id),
     label: text(def.label, 'label', 32),
-    icon: optionalText(def.icon, 64),
+    icon: optionalText(def.icon, MAX_ICON),
     detail: optionalText(def.detail, 120),
     tone: tone(def.tone),
     rpcMethod,
@@ -159,7 +160,7 @@ function cleanNavItem(input: unknown, depth = 0): ModRailNavItem {
     id: modUiId(def.id),
     label: text(def.label, 'label', 64),
     subtitle: optionalText(def.subtitle, 80),
-    icon: optionalText(def.icon, 64),
+    icon: optionalText(def.icon, MAX_ICON),
     badge:
       typeof badge === 'number' && Number.isFinite(badge)
         ? badge
@@ -293,7 +294,7 @@ export function cleanCommand(input: unknown): ModCommandDef {
     id: modUiId(def.id),
     title: text(def.title, 'title', 80),
     subtitle: optionalText(def.subtitle, 120),
-    icon: optionalText(def.icon, 64),
+    icon: optionalText(def.icon, MAX_ICON),
     group: optionalText(def.group, 40),
     run,
   };
@@ -307,7 +308,7 @@ export function cleanMenu(input: unknown): ModMenuDef {
   return {
     id: modUiId(def.id),
     label: text(def.label, 'label', 60),
-    icon: optionalText(def.icon, 64),
+    icon: optionalText(def.icon, MAX_ICON),
     run,
   };
 }
@@ -317,7 +318,7 @@ export function cleanThreadBadge(input: unknown): ModThreadBadgeInput {
 
   return {
     label: text(badge.label, 'label', 24),
-    icon: optionalText(badge.icon, 64),
+    icon: optionalText(badge.icon, MAX_ICON),
     tone: tone(badge.tone),
     tooltip: optionalText(badge.tooltip, 200),
   };
@@ -337,7 +338,7 @@ export function cleanStatusPill(input: unknown): ModStatusPillInput {
     slot: slot.data,
     label: text(pill.label, 'label', 40),
     detail: optionalText(pill.detail, 120),
-    icon: optionalText(pill.icon, 64),
+    icon: optionalText(pill.icon, MAX_ICON),
     tone: tone(pill.tone),
     ...(pill.rpcMethod === undefined
       ? {}
@@ -356,7 +357,7 @@ export function cleanComposerBanner(input: unknown): ModComposerBannerInput {
   return {
     text: text(banner.text, 'text', 80),
     detail: optionalText(banner.detail, 120),
-    icon: optionalText(banner.icon, 64),
+    icon: optionalText(banner.icon, MAX_ICON),
     tone: tone(banner.tone),
     // Refused when wrong, not ignored: a banner for one thread mustn't end up in all of them.
     threadId:

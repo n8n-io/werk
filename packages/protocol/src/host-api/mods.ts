@@ -132,7 +132,7 @@ export const ModManifest = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
   name: z.string().min(1).max(80),
   description: z.string().min(1).max(240),
-  icon: z.string().max(64).optional(),
+  icon: z.string().max(256).optional(),
   group: z.string().min(1).max(60).optional(),
   host: z.string().min(1).max(120).optional(),
   settings: z.array(ModSettingSpec).max(30).optional(),
