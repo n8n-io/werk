@@ -59,8 +59,7 @@ function exactRow(q: Question, rows: Row[], typed: string): Row | undefined {
 
 /**
  * The row to pick when the user moves on (Send, Next, ⌘↵) with text still in the field, so it isn't dropped: the
- * current one, as Enter would. A pick-any question only takes text that can't be a filter, as its options are ticked
- * one by one.
+ * current one, as Enter would. A pick-any question only takes the "Add …" row, as its options are ticked one by one.
  */
 export function typedRow(
   q: Question,
@@ -70,7 +69,7 @@ export function typedRow(
 ): Row | undefined {
   if (!query.trim()) return undefined;
   if (q.type === 'choice' && q.multiple)
-    return rows[0]?.kind === 'own' ? rows[0] : undefined;
+    return rows[at]?.kind === 'own' ? rows[at] : undefined;
 
   return rows[at]?.selected ? undefined : rows[at];
 }

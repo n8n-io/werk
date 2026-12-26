@@ -87,6 +87,7 @@ test('moving on with text in the field picks the current row, but never ticks a 
   assert.equal(pick(pickAny, 'Pinned')?.value, 'Pinned');
   assert.equal(pick(pickAny, 'Everywhere'), undefined);
   assert.equal(pick(pickAny, 'every'), undefined);
+  assert.equal(pick(pickAny, 'every', 1)?.value, 'every');
 });
 
 test('your own answer to a pick-one question stays in view, picked, once the field clears', () => {

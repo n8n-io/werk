@@ -108,7 +108,10 @@ function Pending({
   );
 
   const [step, setStep] = useState(0);
+  // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
+  // on the way to Send, or leaving it, gives back the row the keyboard chose.
   const [cursor, setCursor] = useState(0);
+  const [hovered, setHovered] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -129,10 +132,15 @@ function Pending({
     focusArrived(field ?? el, el);
   }, [step]);
 
+  const selectRow = (n: number) => {
+    setCursor(n);
+    setHovered(null);
+  };
+
   const go = (i: number) => {
     clearTimeout(timer.current);
     setQuery('');
-    setCursor(0);
+    selectRow(0);
     setStep(Math.max(0, Math.min(questions.length - 1, i)));
   };
 
@@ -155,7 +163,7 @@ function Pending({
   };
 
   const rows = rowsOf(q, d, query);
-  const at = Math.min(cursor, Math.max(0, rows.length - 1));
+  const at = Math.min(hovered ?? cursor, Math.max(0, rows.length - 1));
 
   const typed = typedRow(q, rows, at, query);
 
@@ -226,7 +234,7 @@ function Pending({
   const nextLabel = last ? submitLabel : 'Next';
 
   const moveCursor = (nextAt: number, fieldset: HTMLElement | null) => {
-    setCursor(nextAt);
+    selectRow(nextAt);
     fieldset?.querySelectorAll<HTMLButtonElement>('button')[nextAt]?.focus();
   };
 
@@ -314,7 +322,7 @@ function Pending({
           if (q.type === 'text') update(step, {text: value});
           else {
             setQuery(value);
-            setCursor(0);
+            selectRow(0);
           }
         }}
       />
@@ -322,8 +330,7 @@ function Pending({
       {rows.length > 0 && (
         <fieldset
           disabled={busy}
-          // Crossing the rows on the way to Send must not change what the typed text picks.
-          onMouseLeave={() => query && setCursor(0)}
+          onMouseLeave={() => setHovered(null)}
           className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-2"
         >
           <legend className="sr-only">{q.prompt}</legend>
@@ -333,7 +340,8 @@ function Pending({
               row={row}
               round={!many}
               current={n === at}
-              onHover={() => setCursor(n)}
+              onFocus={() => selectRow(n)}
+              onHover={() => setHovered(n)}
               onPick={() => choose(row)}
             />
           ))}
@@ -450,12 +458,14 @@ function MenuRow({
   row,
   round,
   current,
+  onFocus,
   onHover,
   onPick,
 }: {
   row: Row;
   round: boolean;
   current: boolean;
+  onFocus: () => void;
   onHover: () => void;
   onPick: () => void;
 }) {
@@ -466,7 +476,7 @@ function MenuRow({
       type="button"
       aria-pressed={own ? undefined : row.selected}
       title={row.description}
-      onFocus={onHover}
+      onFocus={onFocus}
       onMouseMove={onHover}
       onClick={onPick}
       className={cn(
