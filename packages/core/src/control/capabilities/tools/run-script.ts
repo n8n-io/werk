@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
 import {stripTypeScriptTypes} from 'node:module';
@@ -14,6 +15,7 @@ import type {
   ToolResultMeta,
   ToolSpillHint,
 } from '../../../shared/tool-result.ts';
+import type {Refusal} from '../../policy/approval-flow.ts';
 import {createHistoryApi} from '../history-tool.ts';
 import {
   type RunContext,
@@ -27,7 +29,11 @@ import {editFile} from './edit-file.ts';
 import {listFiles} from './list-files.ts';
 import {multiEdit} from './multi-edit.ts';
 import {readFile} from './read-file.ts';
-import {runCommandTool, settleStopped} from './run-command.ts';
+import {
+  MAX_COMMAND_TIMEOUT_MS,
+  runCommandTool,
+  settleStopped,
+} from './run-command.ts';
 import {search as searchTool} from './search.ts';
 import type {ToolNamespace} from './tool-catalog.ts';
 import {writeFile} from './write-file.ts';
@@ -43,6 +49,74 @@ const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
+
+/** The step the running helper call is traced as, so an approval card can be tied to the step it holds up. */
+const currentStep = new AsyncLocalStorage<ScriptStep>();
+
+/** A script's timeout, which stands still while one of its approval cards is open for the user. */
+interface ScriptClock {
+  /** Time left before the timeout. */
+  left(): number;
+  /** Stops the clock until the returned function is called. */
+  pause(): () => void;
+  /** How long the clock stood still. */
+  paused(): number;
+}
+
+function scriptClock(
+  timeoutMs: number,
+  onTimeout: () => void,
+): ScriptClock & {stop(): void} {
+  let deadline = Date.now() + timeoutMs;
+  let pauses = 0;
+  let pausedAt = 0;
+  let pausedMs = 0;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const arm = () => {
+    clearTimeout(timer);
+    if (stopped || pauses) return;
+    timer = setTimeout(
+      () => {
+        stopped = true;
+        onTimeout();
+      },
+      Math.max(0, deadline - Date.now()),
+    );
+
+    timer.unref();
+  };
+
+  arm();
+
+  return {
+    left: () => (pauses ? deadline - pausedAt : deadline - Date.now()),
+    pause() {
+      if (pauses++ === 0) {
+        pausedAt = Date.now();
+        clearTimeout(timer);
+      }
+
+      let resumed = false;
+
+      return () => {
+        if (resumed) return;
+        resumed = true;
+        if (--pauses) return;
+        const waited = Date.now() - pausedAt;
+        deadline += waited;
+        pausedMs += waited;
+        arm();
+      };
+    },
+    paused: () => pausedMs + (pauses ? Date.now() - pausedAt : 0),
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}
 
 function clip(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
@@ -303,6 +377,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       ctx,
     ) {
       const scriptSteps: ScriptStep[] = [];
+      /** Steps whose approval card is open, or still was when the script ended: they never ran. */
+      const awaitingCard = new Set<ScriptStep>();
       let callCount = 0;
       let singleRead:
         | {path: string; startLine: number; text: string}
@@ -361,6 +437,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       };
 
       class StepDeniedError extends Error {}
+      /** The call waited for approval until its card was skipped because nobody answered. */
+      class StepUnansweredError extends Error {}
+
+      const refusalError = (
+        refused: Refusal,
+        Denied: new (message: string) => Error = StepDeniedError,
+      ) =>
+        refused.expired
+          ? new StepUnansweredError(refused.reason)
+          : new Denied(refused.reason);
 
       // Reserve slots before validation/approval so parallel calls retain start order.
       // Only shell commands opt into output capture, never files or catalog payloads.
@@ -387,13 +473,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           scriptSteps.push(step);
 
           try {
-            const result = await fn(...args);
+            const result = await currentStep.run(step, () => fn(...args));
             step.status = 'ok';
             finish?.(step, result);
 
             return result;
           } catch (err) {
-            step.status = err instanceof StepDeniedError ? 'denied' : 'error';
+            step.status =
+              err instanceof StepUnansweredError
+                ? 'unanswered'
+                : err instanceof StepDeniedError
+                  ? 'denied'
+                  : 'error';
+
             throw err;
           }
         });
@@ -408,8 +500,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         inFlight?: Set<string>,
         onOutput?: (chunk: string) => void,
         failedEdits: Array<{path: string; error: string}> = [],
-        /** When the script's timeout ends it; background scripts have none. */
-        deadline?: number,
+        /** The script's timeout; background scripts have none. */
+        clock?: ScriptClock,
         /** Jobs detached by `sh()` during this script, so timeouts/returns/errors never hide them. */
         detachedJobs: Job[] = [],
       ): Promise<unknown> => {
@@ -445,7 +537,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           steered: undefined,
         };
 
-        const isBackground = deadline === undefined;
+        const isBackground = clock === undefined;
         // Scale the deadline reserve for short scripts (timeout_ms down to 1s) so they can still start a command,
         // while normal scripts keep the full DEADLINE_MARGIN_MS buffer.
         const deadlineMargin = Math.min(
@@ -457,9 +549,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         /** Raw time left before the script's timeout, less a margin; Infinity for background scripts. */
         const rawTimeLeft = () =>
-          deadline === undefined
-            ? Infinity
-            : deadline - Date.now() - deadlineMargin;
+          clock ? clock.left() - deadlineMargin : Infinity;
 
         /** Time left before the script's timeout, less a margin, clamped to 1s for waits; Infinity for background scripts. */
         const timeLeft = () => Math.max(1000, rawTimeLeft());
@@ -470,8 +560,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const yieldMacrotask = () =>
           new Promise<void>(resolve => setTimeout(resolve, 0));
 
-        const checkAborted = () => {
-          if (scriptSignal.aborted) {
+        // Approvals end with the script's own code, also when a background script returns without waiting for one. The
+        // commands it started aren't tied to this.
+        const ended = new AbortController();
+        const approvalSignal = AbortSignal.any([scriptSignal, ended.signal]);
+
+        const checkAborted = (signal = scriptSignal) => {
+          if (signal.aborted) {
             throw new Error('run_script aborted');
           }
         };
@@ -481,14 +576,67 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           onCall();
         };
 
+        // Asks about a nested call. The script's timeout stands still only while a card is open for the user to decide;
+        // the automatic checks before it count. The card closes unanswered when the script ends first, so a late
+        // answer never starts the call. Once a card has gone unanswered nobody is watching, so the clock runs again
+        // for every card, open or later, and expiries can't add up: it stands still for one expiry period at most.
+        const authorizeTool = ctx.authorizeTool;
+        let unanswered = false;
+        const waits = new Set<() => void>();
+        const authorize =
+          authorizeTool &&
+          (async (tool: Tool, input: unknown, name: string) => {
+            const step = currentStep.getStore();
+            const opened: Array<() => void> = [];
+
+            const onCard = () => {
+              if (step) awaitingCard.add(step);
+              const resume = unanswered ? undefined : clock?.pause();
+              if (resume) waits.add(resume);
+
+              const closed = () => {
+                // A card withdrawn with the script was never answered.
+                if (step && !approvalSignal.aborted) awaitingCard.delete(step);
+                if (!resume) return;
+                waits.delete(resume);
+                resume();
+              };
+
+              opened.push(closed);
+
+              return closed;
+            };
+
+            try {
+              const auth = await authorizeTool(tool, input, name, {
+                signal: approvalSignal,
+                onCard,
+              });
+
+              if ('refused' in auth && auth.refused.expired) {
+                unanswered = true;
+                for (const wait of waits) wait();
+                waits.clear();
+              }
+
+              return auth;
+            } finally {
+              // Its cards closed before the answer came back; this only covers one that wasn't reported closed.
+              for (const closed of opened) closed();
+              checkAborted(approvalSignal);
+            }
+          });
+
         const authorizeAndRun = async (
           tool: Tool,
           name: string,
           rawInput: Record<string, unknown>,
           requireWriteAuth = false,
           baseCtx: RunContext = scriptCtx,
+          /** Input settled only once the call may run, such as a timeout that mustn't include the wait for approval. */
+          lateInput?: () => Record<string, unknown>,
         ) => {
-          const parsed = tool.spec.parse(rawInput);
+          let parsed = tool.spec.parse(rawInput);
 
           if (!parsed.ok) {
             throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
@@ -496,11 +644,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           let nestedCtx = baseCtx;
 
-          if (baseCtx.authorizeTool) {
-            const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
+          if (authorize) {
+            const auth = await authorize(tool, parsed.input, name);
 
             if ('refused' in auth) {
-              throw new StepDeniedError(auth.refused.reason);
+              throw refusalError(auth.refused);
             }
 
             if (auth.approved) {
@@ -516,6 +664,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             throw new StepDeniedError(
               `Tool ${name} requires approval and cannot run without session authorization`,
             );
+          }
+
+          if (lateInput) {
+            parsed = tool.spec.parse({...rawInput, ...lateInput()});
+
+            if (!parsed.ok) {
+              throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
+            }
           }
 
           return tool.run(parsed.input, nestedCtx);
@@ -563,15 +719,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           let nestedCtx = scriptCtx;
 
-          if (scriptCtx.authorizeTool) {
-            const auth = await scriptCtx.authorizeTool(
+          if (authorize) {
+            const auth = await authorize(
               tool,
               parsed.input,
               ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
             );
 
             if ('refused' in auth) {
-              throw new Error(auth.refused.reason);
+              throw refusalError(auth.refused, Error);
             }
 
             if (auth.approved) {
@@ -668,15 +824,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
+              if (authorize) {
+                const auth = await authorize(
                   readFile,
                   parsed.input,
                   'read_file',
                 );
 
                 if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
+                  throw refusalError(auth.refused, Error);
                 }
               }
 
@@ -778,15 +934,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
+              if (authorize) {
+                const auth = await authorize(
                   searchTool,
                   parsed.input,
                   'search',
                 );
 
                 if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
+                  throw refusalError(auth.refused, Error);
                 }
               }
 
@@ -1136,26 +1292,30 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           bumpCalls();
           const cmd = normalizeShellCommand(command);
           const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
+
           // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
-          // would immediately detach as an accidental background job), and honor the script's remaining budget when
-          // the caller didn't pass a shorter per-command timeoutMs.
-          let timeoutMs = opts?.timeoutMs;
+          // would immediately detach as an accidental background job).
+          if (ctx.jobs && rawTimeLeft() < minShRemaining) {
+            throw new Error(
+              'Not enough time left before run_script timeout_ms to start another command; return what you have and continue in the next step.',
+            );
+          }
 
-          if (ctx.jobs) {
+          // With jobs, a command moves to the background before the script's own timeout would kill it: honor the
+          // script's remaining budget when the caller didn't pass a shorter per-command timeoutMs.
+          const jobTimeout = () => {
             const remaining = rawTimeLeft();
-
-            if (remaining < minShRemaining) {
-              throw new Error(
-                'Not enough time left before run_script timeout_ms to start another command; return what you have and continue in the next step.',
-              );
-            }
-
             const requested =
               opts?.timeoutMs ??
               (Number.isFinite(remaining) ? remaining : DEFAULT_TIMEOUT_MS);
 
-            timeoutMs = Math.max(1000, Math.min(requested, remaining));
-          }
+            return {
+              timeout_ms: Math.max(
+                1000,
+                Math.min(requested, MAX_COMMAND_TIMEOUT_MS, remaining),
+              ),
+            };
+          };
 
           const res = await track(label, () =>
             authorizeAndRun(
@@ -1164,10 +1324,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               {
                 command: cmd,
                 ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
-                ...(timeoutMs !== undefined ? {timeout_ms: timeoutMs} : {}),
+                ...(ctx.jobs
+                  ? jobTimeout()
+                  : opts?.timeoutMs !== undefined
+                    ? {timeout_ms: opts.timeoutMs}
+                    : {}),
               },
               true,
               shCtx,
+              // Measured again once it may run: automatic checks took from the script's timeout, an open card didn't.
+              ctx.jobs ? jobTimeout : undefined,
             ),
           );
 
@@ -1634,9 +1800,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         checkAborted();
         const script = compileScript(wrapped);
 
-        return script.runInContext(vmContext, {
-          timeout: Math.min(timeout_ms, 5_000),
-        }) as Promise<unknown>;
+        try {
+          return await (script.runInContext(vmContext, {
+            timeout: Math.min(timeout_ms, 5_000),
+          }) as Promise<unknown>);
+        } finally {
+          ended.abort();
+        }
       };
 
       if (background) {
@@ -1762,7 +1932,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
         if (scriptSteps.length)
-          meta.scriptSteps = scriptSteps.map(step => ({...step}));
+          meta.scriptSteps = scriptSteps.map(step => ({
+            ...step,
+            ...(awaitingCard.has(step) && {status: 'unanswered' as const}),
+          }));
 
         // Only compare reads when the script returns the file text unchanged.
         if (
@@ -1798,9 +1971,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const onParentAbort = () => runAbort.abort();
       ctx.signal.addEventListener('abort', onParentAbort, {once: true});
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
       let settled = false;
+
+      let onTimeout = () => {};
+
+      const clock = scriptClock(timeout_ms, () => {
+        timedOut = true;
+        runAbort.abort();
+        onTimeout();
+      });
+
       const forwardOutput = ctx.onOutput
         ? (chunk: string) => {
             if (!settled && !runAbort.signal.aborted) {
@@ -1829,20 +2010,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           inFlight,
           forwardOutput,
           failedEdits,
-          startedAt + timeout_ms,
+          clock,
           detachedJobs,
         );
 
         const value = await Promise.race([
           promise,
           new Promise<undefined>((resolve, reject) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              runAbort.abort();
-              resolve(undefined);
-            }, timeout_ms);
-
-            timer.unref();
+            onTimeout = () => resolve(undefined);
             ctx.signal.addEventListener(
               'abort',
               () => reject(new Error('run_script aborted')),
@@ -1855,6 +2030,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         runAbort.abort();
 
         const durationMs = Date.now() - startedAt;
+        // Time on approval cards doesn't count against the timeout, so durationMs can exceed it.
+        const approvalWaitMs = clock.paused();
+        const meta = {
+          calls: callCount,
+          durationMs,
+          ...(approvalWaitMs >= 1000 ? {approvalWaitMs} : {}),
+        };
 
         const backgroundJobs = runningDetachedJobs();
 
@@ -1865,12 +2047,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             ...(inFlight.size > 0 ? {inFlight: [...inFlight]} : {}),
             ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
             logs,
-            meta: {calls: callCount, durationMs},
+            meta,
           };
 
           const res = ok(
             formatScriptOutput(payload),
-            `${title} (timed out after ${durationMs}ms, ${callCount} calls)`,
+            `${title} (timed out after ${timeout_ms}ms${approvalWaitMs >= 1000 ? ` plus ${approvalWaitMs}ms waiting for approval` : ''}, ${callCount} calls)`,
           );
 
           return {
@@ -1885,7 +2067,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
           ...(failedEdits.length > 0 ? {failedEdits} : {}),
           ...(logs.length > 0 ? {logs} : {}),
-          meta: {calls: callCount, durationMs},
+          meta,
         };
 
         const res = ok(
@@ -1923,7 +2105,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       } finally {
         settled = true;
         runAbort.abort();
-        if (timer) clearTimeout(timer);
+        clock.stop();
         ctx.signal.removeEventListener('abort', onParentAbort);
       }
     },

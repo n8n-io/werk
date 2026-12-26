@@ -49,11 +49,15 @@ export interface ApprovalDecision {
   remember?: PermissionRule[];
 }
 
+/** Told when a card opens for a call; the function it returns is called when the card closes. */
+export type OnCard = () => () => void;
+
 /** Asks about a gated call on a session's behalf, e.g. a subagent's parent. */
 export type AskApproval = (
   gate: Gate,
   callId: string,
   signal?: AbortSignal,
+  onCard?: OnCard,
 ) => Promise<ApprovalOutcome>;
 
 /** How far each policy lets the agent go, so a child run never gets more than its parent. */
@@ -99,6 +103,8 @@ export interface ApprovalHost {
 export interface Refusal {
   summary: string;
   reason: string;
+  /** Nobody answered the card in time, so the call was skipped rather than refused. */
+  expired?: boolean;
 }
 
 /** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
@@ -121,6 +127,7 @@ function rejection(
     return {
       summary: 'Skipped, nobody answered',
       reason: `${decision.note ?? 'Nobody answered in time'}; skipped. Say in your reply that this needs the user, and what was left undone because of it. Don't ask for it again in this turn.`,
+      expired: true,
     };
   }
 
@@ -187,12 +194,14 @@ export class ApprovalFlow {
 
   /**
    * Decides whether a parsed call may run: reaching outside the workspace, then the tool's own gate, then middleware,
-   * then the saved rules, asking the user where one says to.
+   * then the saved rules, asking the user where one says to. A card it shows closes unanswered when `info.signal` aborts,
+   * and is reported to `onCard` while it is open.
    */
   async authorize(
     def: Tool,
     input: unknown,
     info: ToolCallInfo,
+    onCard?: OnCard,
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
@@ -203,7 +212,7 @@ export class ApprovalFlow {
       signal: info.signal,
     };
 
-    const refused = await this.allowOutside(def, input, info.callId);
+    const refused = await this.allowOutside(def, input, info, onCard);
     if (refused) return {refused};
 
     const middleware = opts.middleware ?? [];
@@ -293,7 +302,13 @@ export class ApprovalFlow {
     }
 
     if (gate?.decision === 'ask') {
-      const decision = await this.request(gate, info.callId, undefined, true);
+      const decision = await this.request(
+        gate,
+        info.callId,
+        info.signal,
+        true,
+        onCard,
+      );
 
       return decision.approved
         ? {approved: decision.action}
@@ -349,7 +364,8 @@ export class ApprovalFlow {
   private async allowOutside(
     def: Tool,
     input: unknown,
-    callId: string,
+    {callId, signal}: ToolCallInfo,
+    onCard?: OnCard,
   ): Promise<Refusal | null> {
     const {opts} = this.host;
 
@@ -381,7 +397,13 @@ export class ApprovalFlow {
         };
 
       if ((ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask') {
-        const decision = await this.request({decision: 'ask', action}, callId);
+        const decision = await this.request(
+          {decision: 'ask', action},
+          callId,
+          signal,
+          false,
+          onCard,
+        );
 
         if (!decision.approved) {
           if (decision.expired) return rejection(decision);
@@ -402,16 +424,18 @@ export class ApprovalFlow {
 
   /**
    * Asks the client about a gated call. Resolves with the action to run, which the user may have changed. `own`: the
-   * call is this session's, so a message the user sends the turn can stand in for answering its questions.
+   * call is this session's, so a message the user sends the turn can stand in for answering its questions. `onCard` is
+   * told when the card opens, and its return value is called when it closes.
    */
   request(
     gate: Gate,
     callId: string,
     signal: AbortSignal | undefined = this.host.signal(),
     own = false,
+    onCard?: OnCard,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
-    if (opts.askApproval) return opts.askApproval(gate, callId, signal);
+    if (opts.askApproval) return opts.askApproval(gate, callId, signal, onCard);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
     const question = own && gate.action.kind === 'question';
@@ -428,16 +452,32 @@ export class ApprovalFlow {
     const emit = (event: CoreEventInput) => this.host.emit(event);
 
     const expireAfter = this.host.expireAfterMs?.();
+    const turn = this.host.signal();
 
-    return new Promise(resolve => {
+    return new Promise(done => {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const closed = onCard?.();
+
+      const resolve = (outcome: ApprovalOutcome) => {
+        closed?.();
+        done(outcome);
+      };
 
       // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
       const onAbort = () => {
         clearTimeout(timer);
         this.questions.delete(requestId);
         if (!this.waiting.delete(requestId)) return;
-        emit({type: 'approval.resolved', requestId, approved: false});
+
+        // Only a card withdrawn because what asked (a script or subagent) ended while its turn went on is marked: a stopped
+        // turn closes its cards as before.
+        emit({
+          type: 'approval.resolved',
+          requestId,
+          approved: false,
+          ...(!turn?.aborted && {cancelled: true as const}),
+        });
+
         resolve({approved: false, note: 'Cancelled'});
       };
 

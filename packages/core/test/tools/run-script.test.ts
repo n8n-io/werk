@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
@@ -15,6 +24,7 @@ import {
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
+import type {Middleware} from '../../src/control/loop/middleware.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
@@ -1225,6 +1235,810 @@ test('run_script aborts in-flight sh() calls and stops streaming onOutput after 
     await new Promise(resolve => setTimeout(resolve, 150));
     assert.deepEqual(chunksAfterReturn, []);
     assert.equal(jobs.running().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+/** A session that asks about every command, running one run_script call whose events the test reads. */
+function approvalSession(
+  sandbox: LocalSandbox,
+  script: {title: string; code: string; timeout_ms?: number},
+  onEvent: (ev: CoreEvent, session: Session) => void,
+  {
+    approvalTimeout,
+    middleware,
+  }: {approvalTimeout?: number; middleware?: Middleware[]} = {},
+) {
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () =>
+      step++ === 0 ? callsStep(['run_script', script, 'c1']) : textStep('done'),
+  });
+
+  const session: Session = new Session({
+    model,
+    sandbox,
+    policy: 'ask',
+    watchWorkspace: false,
+    ...(approvalTimeout !== undefined && {
+      approvalTimeout: () => approvalTimeout,
+    }),
+    ...(middleware && {middleware}),
+    loadTools: async () => ({tools: {run_script: runScriptTool()}}),
+    onEvent: ev => onEvent(ev, session),
+  });
+
+  return session;
+}
+
+test('run_script does not count the wait for approval against its timeout', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let finished: Extract<CoreEvent, {type: 'tool.finished'}> | undefined;
+  let asked = 0;
+
+  const session = approvalSession(
+    sandbox,
+    {
+      title: 'push',
+      timeout_ms: 1000,
+      code: `const r = await sh('echo pushed > pushed.txt && cat pushed.txt'); return r.output.trim();`,
+    },
+    (ev, s) => {
+      if (ev.type === 'approval.request') {
+        asked++;
+        // The user answers after longer than the script's whole timeout.
+        setTimeout(
+          () =>
+            void s.handle({
+              type: 'approval.respond',
+              requestId: ev.requestId,
+              decision: 'approve',
+            }),
+          1500,
+        );
+      } else if (ev.type === 'tool.finished' && ev.callId === 'c1') {
+        finished = ev;
+      }
+    },
+  );
+
+  try {
+    await session.run('Push it');
+    assert.equal(asked, 1);
+    assert.equal(finished?.ok, true, finished?.output);
+    const parsed = JSON.parse(finished?.output ?? '{}') as {
+      result?: unknown;
+      timedOut?: boolean;
+    };
+
+    assert.equal(parsed.timedOut, undefined);
+    assert.equal(parsed.result, 'pushed');
+    assert.deepEqual(
+      finished?.scriptSteps?.map(s => s.status),
+      ['ok'],
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script does not count the wait to reach a folder outside the workspace against its timeout', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'outside-')));
+  const file = path.join(outside, 'notes.txt');
+  writeFileSync(file, 'from outside');
+  const asked: string[] = [];
+  let finished: Extract<CoreEvent, {type: 'tool.finished'}> | undefined;
+
+  const session = approvalSession(
+    sandbox,
+    {
+      title: 'read outside',
+      timeout_ms: 1000,
+      code: `return await fs.read(${JSON.stringify(file)});`,
+    },
+    (ev, s) => {
+      if (ev.type === 'approval.request') {
+        asked.push(ev.action.kind);
+        setTimeout(
+          () =>
+            void s.handle({
+              type: 'approval.respond',
+              requestId: ev.requestId,
+              decision: 'approve',
+            }),
+          1500,
+        );
+      } else if (ev.type === 'tool.finished' && ev.callId === 'c1') {
+        finished = ev;
+      }
+    },
+  );
+
+  try {
+    await session.run('Read it');
+    assert.deepEqual(asked, ['external']);
+    const parsed = JSON.parse(finished?.output ?? '{}') as {
+      result?: unknown;
+      timedOut?: boolean;
+    };
+
+    assert.equal(parsed.timedOut, undefined, finished?.output);
+    assert.equal(parsed.result, 'from outside');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+    rmSync(outside, {recursive: true, force: true});
+  }
+});
+
+/** An automatic approval check, like the auto policy's classifier, that takes `ms` and lets the call through or asks. */
+function slowCheck(ms: number, decision: 'allow' | 'ask'): Middleware {
+  return {
+    name: 'slow-check',
+    async gate(_call, gate) {
+      await new Promise(resolve => setTimeout(resolve, ms));
+
+      return gate && {...gate, decision};
+    },
+  };
+}
+
+test('run_script counts automatic approval checks without a card against its timeout', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let finished: Extract<CoreEvent, {type: 'tool.finished'}> | undefined;
+  let asked = 0;
+
+  const session = approvalSession(
+    sandbox,
+    {
+      title: 'push',
+      timeout_ms: 1000,
+      code: `await sh('echo a > a.txt'); await sh('echo b > b.txt'); return 'done';`,
+    },
+    ev => {
+      if (ev.type === 'approval.request') asked++;
+      if (ev.type === 'tool.finished' && ev.callId === 'c1') finished = ev;
+    },
+    {middleware: [slowCheck(700, 'allow')]},
+  );
+
+  try {
+    await session.run('Push it');
+    assert.equal(asked, 0, 'no card was shown');
+    const parsed = JSON.parse(finished?.output ?? '{}') as {
+      timedOut?: boolean;
+      meta?: {approvalWaitMs?: number};
+    };
+
+    assert.equal(parsed.timedOut, true, finished?.output);
+    assert.equal(parsed.meta?.approvalWaitMs, undefined);
+    assert.match(finished?.summary ?? '', /timed out after 1000ms, /);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script counts only the time a card is open as waiting for approval', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let finished: Extract<CoreEvent, {type: 'tool.finished'}> | undefined;
+  let asked = 0;
+
+  const session = approvalSession(
+    sandbox,
+    {
+      title: 'push',
+      timeout_ms: 1000,
+      code: `await sh('echo a > a.txt'); await sh('echo b > b.txt'); return 'done';`,
+    },
+    (ev, s) => {
+      if (ev.type === 'approval.request') {
+        asked++;
+        setTimeout(
+          () =>
+            void s.handle({
+              type: 'approval.respond',
+              requestId: ev.requestId,
+              decision: 'approve',
+            }),
+          1500,
+        );
+      } else if (ev.type === 'tool.finished' && ev.callId === 'c1') {
+        finished = ev;
+      }
+    },
+    // Each call is checked for 600ms before its card opens: two checks use up the timeout, the card doesn't.
+    {middleware: [slowCheck(600, 'ask')]},
+  );
+
+  try {
+    await session.run('Push it');
+    assert.equal(asked, 1, 'the second call timed out before its card');
+    assert.equal(existsSync(path.join(dir, 'a.txt')), true);
+    assert.equal(existsSync(path.join(dir, 'b.txt')), false);
+    const parsed = JSON.parse(finished?.output ?? '{}') as {
+      timedOut?: boolean;
+      meta?: {approvalWaitMs?: number};
+    };
+
+    assert.equal(parsed.timedOut, true, finished?.output);
+    const waited = parsed.meta?.approvalWaitMs ?? 0;
+    assert.ok(waited >= 1500 && waited < 2000, `waited ${waited}ms`);
+    assert.match(
+      finished?.summary ?? '',
+      /timed out after 1000ms plus \d+ms waiting for approval/,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script says an approval nobody answered was skipped, not denied', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let finished: Extract<CoreEvent, {type: 'tool.finished'}> | undefined;
+
+  const session = approvalSession(
+    sandbox,
+    {title: 'push', code: `await sh('echo pushed > pushed.txt');`},
+    ev => {
+      if (ev.type === 'tool.finished' && ev.callId === 'c1') finished = ev;
+    },
+    {approvalTimeout: 50},
+  );
+
+  try {
+    await session.run('Push it');
+    assert.equal(finished?.ok, false);
+    assert.match(finished?.output ?? '', /Nobody answered/);
+    assert.deepEqual(
+      finished?.scriptSteps?.map(s => s.status),
+      ['unanswered'],
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script withdraws an open approval card when the script ends, so a late Allow runs nothing', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const events: CoreEvent[] = [];
+
+  const session = approvalSession(
+    sandbox,
+    {
+      title: 'push',
+      code: `
+        const push = sh('echo pushed > pushed.txt');
+        await new Promise((_, reject) => setTimeout(() => reject(new Error('boom')), 100));
+        await push;
+      `,
+    },
+    ev => events.push(ev),
+  );
+
+  try {
+    await session.run('Push it');
+    const request = events.find(e => e.type === 'approval.request');
+    assert.ok(request?.type === 'approval.request');
+    const resolvedAt = events.findIndex(
+      e => e.type === 'approval.resolved' && e.requestId === request.requestId,
+    );
+
+    const finishedAt = events.findIndex(
+      e => e.type === 'tool.finished' && e.callId === 'c1',
+    );
+
+    assert.ok(resolvedAt !== -1, 'the card was closed');
+    assert.ok(resolvedAt < finishedAt, 'the card closed when the script ended');
+    assert.equal(
+      (events[resolvedAt] as {cancelled?: boolean}).cancelled,
+      true,
+      'the card reads as cancelled, not rejected',
+    );
+
+    const finished = events[finishedAt];
+    assert.ok(finished?.type === 'tool.finished');
+    assert.deepEqual(
+      finished.scriptSteps?.map(s => s.status),
+      ['unanswered'],
+      'the command never started, so it is not left as running',
+    );
+
+    await session.handle({
+      type: 'approval.respond',
+      requestId: request.requestId,
+      decision: 'approve',
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(existsSync(path.join(dir, 'pushed.txt')), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('a card closed because the user stopped the turn is not marked as withdrawn by its script', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const events: CoreEvent[] = [];
+
+  const session = approvalSession(
+    sandbox,
+    {title: 'push', code: `await sh('echo pushed > pushed.txt');`},
+    (ev, s) => {
+      events.push(ev);
+      if (ev.type === 'approval.request') void s.cancel();
+    },
+  );
+
+  try {
+    await session.run('Push it');
+    const request = events.find(e => e.type === 'approval.request');
+    assert.ok(request?.type === 'approval.request');
+
+    const resolved = events.find(
+      e => e.type === 'approval.resolved' && e.requestId === request.requestId,
+    );
+
+    assert.ok(resolved?.type === 'approval.resolved', 'the card was closed');
+    assert.equal(resolved.approved, false);
+    assert.equal(resolved.cancelled, undefined);
+    assert.equal(existsSync(path.join(dir, 'pushed.txt')), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script does not count the wait for approval of a catalog call against its timeout', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const ns = makeNamespace(() => {});
+
+  try {
+    const res = await runScriptTool({namespaces: [ns]}).run(
+      {
+        title: 'read',
+        timeout_ms: 1000,
+        code: `return await demo.read_item({id: "7"});`,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        // A card the user answers after longer than the script's whole timeout.
+        authorizeTool: async (_def, _input, _name, nested) => {
+          const closed = nested?.onCard?.();
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          closed?.();
+
+          return {};
+        },
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    assert.deepEqual((JSON.parse(res.output) as {result: unknown}).result, {
+      id: '7',
+      ok: true,
+    });
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script never starts a command whose approval arrives after the script ended', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  let started = 0;
+  const start = jobs.start.bind(jobs);
+
+  jobs.start = (...args) => {
+    started++;
+
+    return start(...args);
+  };
+
+  let askedWith: AbortSignal | undefined;
+
+  let approve = () => {};
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'push',
+        code: `
+          const push = sh('echo pushed > pushed.txt');
+          await new Promise((_, reject) => setTimeout(() => reject(new Error('boom')), 50));
+          await push;
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        // Answers Allow even though the script already ended, as a click racing the script's end would.
+        authorizeTool: (_def, _input, _name, nested) => {
+          askedWith = nested?.signal;
+
+          return new Promise(resolve => {
+            approve = () => resolve({});
+          });
+        },
+      },
+    );
+
+    assert.equal(res.ok, false);
+    assert.match(res.output, /boom/);
+    assert.equal(askedWith?.aborted, true);
+
+    approve();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(started, 0, 'the command was never started');
+    assert.equal(existsSync(path.join(dir, 'pushed.txt')), false);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script counts approval waits against its timeout once a card has gone unanswered', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let asked = 0;
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'push all',
+        timeout_ms: 1000,
+        code: `
+          for (let i = 0; i < 6; i++) {
+            try { await sh('echo pushed'); } catch {}
+          }
+          return 'done';
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        // Each card expires unanswered, as in a routine nobody is watching.
+        authorizeTool: async (_def, _input, _name, nested) => {
+          asked++;
+          const closed = nested?.onCard?.();
+          await new Promise(resolve => setTimeout(resolve, 400));
+          closed?.();
+
+          return {
+            refused: {
+              summary: 'Skipped, nobody answered',
+              reason: 'Nobody answered in time; skipped.',
+              expired: true,
+            },
+          };
+        },
+      },
+    );
+
+    const parsed = JSON.parse(res.output) as {
+      timedOut?: boolean;
+      meta: {approvalWaitMs?: number};
+    };
+
+    // It timed out with a card open, and finishes ok with what it did so far.
+    assert.equal(res.ok, true, res.output);
+    assert.equal(parsed.timedOut, true, res.output);
+    assert.ok(asked < 6, `asked ${asked} times`);
+    assert.ok((parsed.meta.approvalWaitMs ?? 0) < 1000);
+    assert.match(res.summary, /timed out after 1000ms/);
+    // The last card was still open at the timeout: its command never started either.
+    assert.deepEqual(
+      res.meta?.scriptSteps?.map(s => s.status),
+      Array<string>(asked).fill('unanswered'),
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script stops its clock for one expiry period at most when cards overlap', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'push both',
+        timeout_ms: 1000,
+        code: `
+          const a = sh('echo a').catch(() => {});
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          const b = sh('echo b').catch(() => {});
+          await a;
+          await b;
+          await new Promise(resolve => setTimeout(resolve, 600));
+          return 'done';
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        // The second card opens while the first is still waiting; each expires unanswered.
+        authorizeTool: async (_def, _input, _name, nested) => {
+          const closed = nested?.onCard?.();
+          await new Promise(resolve => setTimeout(resolve, 1200));
+          closed?.();
+
+          return {
+            refused: {
+              summary: 'Skipped, nobody answered',
+              reason: 'Nobody answered in time; skipped.',
+              expired: true,
+            },
+          };
+        },
+      },
+    );
+
+    const parsed = JSON.parse(res.output) as {
+      timedOut?: boolean;
+      meta: {approvalWaitMs?: number};
+    };
+
+    assert.equal(parsed.timedOut, true, res.output);
+    const waited = parsed.meta.approvalWaitMs ?? 0;
+    assert.ok(waited >= 1000 && waited < 1800, `waited ${waited}ms`);
+    assert.match(
+      res.summary,
+      /timed out after 1000ms plus \d+ms waiting for approval/,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script sh() with jobs clamps a timeout longer than run_command allows', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const ctx = {
+    sandbox,
+    jobs,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  const code = `const r = await sh('echo hi', {timeoutMs: 900000}); return r.output.trim();`;
+
+  try {
+    const res = await runScriptTool().run({title: 'long timeout', code}, ctx);
+    assert.equal(res.ok, true, res.output);
+    assert.equal((JSON.parse(res.output) as {result: unknown}).result, 'hi');
+
+    // A background script has no timeout of its own to clamp to.
+    const ended = await runInBackground(code, ctx);
+    assert.deepEqual(ended, {status: 'completed', result: 'hi'});
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+/** Runs `code` as a background script and waits for it to end. */
+async function runInBackground(
+  code: string,
+  ctx: Parameters<ReturnType<typeof runScriptTool>['run']>[1],
+): Promise<{status: string; result?: unknown; error?: string}> {
+  const tool = runScriptTool();
+  const started = await tool.run(
+    {title: 'in background', background: true, code},
+    ctx,
+  );
+
+  const {scriptId} = JSON.parse(started.output) as {scriptId: string};
+  const waited = await tool.run(
+    {
+      title: 'wait',
+      code: `const {status, result, error} = await bg.wait('${scriptId}', 5000); return {status, result, error};`,
+    },
+    ctx,
+  );
+
+  return (
+    JSON.parse(waited.output) as {
+      result: {status: string; result?: unknown; error?: string};
+    }
+  ).result;
+}
+
+test('run_script sh() with jobs waits only for the time a slow automatic check left', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const limits: number[] = [];
+  const start = jobs.start.bind(jobs);
+
+  jobs.start = (...args) => {
+    const job = start(...args);
+    const wait = job.wait.bind(job);
+
+    job.wait = (ms, ...rest) => {
+      limits.push(ms);
+
+      return wait(ms, ...rest);
+    };
+
+    return job;
+  };
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'slow check',
+        timeout_ms: 6000,
+        code: `return (await sh('echo hi')).output.trim();`,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        // No card opens, so the check's 1.5 s come off the script's timeout.
+        authorizeTool: async () => {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+
+          return {};
+        },
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    // 6 s, less the check and the 2.5 s kept to move the command to the background before the script times out.
+    assert.equal(limits.length, 1);
+    assert.ok(limits[0]! >= 1000 && limits[0]! <= 2010, `${limits[0]}ms`);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script sh() with jobs still starts commands after a card stayed open past the timeout', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  let asked = 0;
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'slow answer',
+        timeout_ms: 2000,
+        code: `
+          const a = await sh(['echo', 'first one']);
+          const b = await sh('echo second');
+          return [a.output.trim(), b.output.trim()];
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        // Only the first call shows a card, answered after longer than the script's whole timeout.
+        authorizeTool: async (_def, _input, _name, nested) => {
+          if (asked++) return {};
+          const closed = nested?.onCard?.();
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          closed?.();
+
+          return {};
+        },
+      },
+    );
+
+    // The time left is the script's clock, not the time since it started: neither call is too close to the timeout.
+    assert.equal(res.ok, true, res.output);
+    assert.deepEqual((JSON.parse(res.output) as {result: unknown}).result, [
+      'first one',
+      'second',
+    ]);
+
+    assert.equal(jobs.runningBackground().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bg.stop() on a background script withdraws its open approval, so a late Allow runs nothing', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+  let askedWith: AbortSignal | undefined;
+
+  let approve = () => {};
+
+  const ctx = {
+    sandbox,
+    jobs,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: (
+      _def: unknown,
+      _input: unknown,
+      _name: string,
+      nested?: {signal?: AbortSignal},
+    ) => {
+      askedWith = nested?.signal;
+
+      return new Promise<Record<string, never>>(resolve => {
+        approve = () => resolve({});
+      });
+    },
+  };
+
+  try {
+    const started = await tool.run(
+      {
+        title: 'push in background',
+        background: true,
+        code: `await sh('echo pushed > pushed.txt');`,
+      },
+      ctx,
+    );
+
+    const {scriptId} = JSON.parse(started.output) as {scriptId: string};
+    const stopped = await tool.run(
+      {title: 'stop it', code: `return await bg.stop('${scriptId}');`},
+      ctx,
+    );
+
+    assert.equal(stopped.ok, true, stopped.output);
+    assert.equal(askedWith?.aborted, true, 'the card was withdrawn');
+    approve();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(existsSync(path.join(dir, 'pushed.txt')), false);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('a background script that ends withdraws its open approvals but keeps the commands it started', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  let askedWith: AbortSignal | undefined;
+
+  let approve = () => {};
+
+  try {
+    const ended = await runInBackground(
+      `
+        sh('sleep 0.5 && echo kept > kept.txt');
+        sh('echo pushed > pushed.txt');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        return 'done';
+      `,
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: (_def, input, _name, nested) => {
+          if ((input as {command: string}).command.includes('kept'))
+            return Promise.resolve({});
+          askedWith = nested?.signal;
+
+          return new Promise(resolve => {
+            approve = () => resolve({});
+          });
+        },
+      },
+    );
+
+    assert.deepEqual(ended, {status: 'completed', result: 'done'});
+    assert.equal(askedWith?.aborted, true, 'the card was withdrawn');
+    approve();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    assert.equal(existsSync(path.join(dir, 'pushed.txt')), false);
+    assert.equal(existsSync(path.join(dir, 'kept.txt')), true);
   } finally {
     jobs.stopAll();
     rmSync(dir, {recursive: true, force: true});

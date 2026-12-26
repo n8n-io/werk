@@ -516,7 +516,8 @@ export const ScriptStep = z.object({
   tool: z.string(),
   subject: z.string(),
   count: z.number().optional(),
-  status: z.enum(['ok', 'error', 'running', 'denied']),
+  /** `unanswered`: it never ran, because its approval card expired or its script ended before anyone answered. */
+  status: z.enum(['ok', 'error', 'running', 'denied', 'unanswered']),
   output: z.string().optional(),
   exitCode: z.number().optional(),
 });
@@ -727,6 +728,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     action: PendingAction.optional(),
     /** Nobody answered in time while nobody was watching the run (a bot's routine): the call was skipped, not refused. */
     expired: z.literal(true).optional(),
+    /** The card closed unanswered because what asked (a script or subagent) ended first, while its turn went on. */
+    cancelled: z.literal(true).optional(),
   }),
   /**
    * A change to n8n Werk's own setup ran without a card, because the user lets it (an auto-approve setting or a saved

@@ -485,8 +485,8 @@ export class Session {
       // The top thread's policy, so nested subagents ask exactly when the thread the user sees would.
       parentPolicy: this.opts.parentPolicy ?? this.opts.policy,
       approvalScope: this.opts.approvalScope ?? this.id,
-      askApproval: (gate, callId, signal) =>
-        this.approvals.request(gate, callId, signal),
+      askApproval: (gate, callId, signal, onCard) =>
+        this.approvals.request(gate, callId, signal, false, onCard),
     });
 
     return {
