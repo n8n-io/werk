@@ -597,7 +597,33 @@ export function useVoiceControl(
         onInputItemCommitted: itemId => {
           if (!isCurrent() || !itemId) return;
 
+          // If a cancelled previous reply fired onTurnEnd while the user was speaking,
+          // this turn's placeholder may already have been saved in voiceTurnsRef under
+          // the same itemId. Resume it instead of splitting request and results across
+          // two entries.
           if (!currentTurnRef.current) {
+            const existingIdx = voiceTurnsRef.current.findIndex(
+              t => t.itemId === itemId,
+            );
+
+            if (existingIdx !== -1) {
+              const nextTurns = [...voiceTurnsRef.current];
+              const [resumed] = nextTurns.splice(existingIdx, 1);
+              voiceTurnsRef.current = nextTurns;
+
+              if (resumed) {
+                currentTurnRef.current = {
+                  ...resumed,
+                  userRequest:
+                    resumed.userRequest === '(voice request)'
+                      ? ''
+                      : resumed.userRequest,
+                };
+
+                return;
+              }
+            }
+
             currentTurnRef.current = {userRequest: '', actions: [], itemId};
           } else if (!currentTurnRef.current.itemId) {
             currentTurnRef.current.itemId = itemId;
