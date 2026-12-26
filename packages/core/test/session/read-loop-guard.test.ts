@@ -11,7 +11,11 @@ import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {ReadLoopGuard} from '../../src/control/loop/read-loop-guard.ts';
-import {scriptModeProvider, Session} from '../../src/index.ts';
+import {
+  scriptModeProvider,
+  Session,
+  tools as builtinTools,
+} from '../../src/index.ts';
 import {tempSandbox} from '../helpers.ts';
 
 const usage = {
@@ -198,6 +202,7 @@ test('Session injects a warning reminder and pauses a read-only loop before maxS
 
   const session = new Session({
     model,
+    tools: builtinTools,
     maxSteps: 50,
     readLoopGuard: {
       warnAfterSteps: 20,
@@ -336,6 +341,7 @@ test('Session resets the read-loop streak after an edit and completes normally',
 
   const session = new Session({
     model,
+    tools: builtinTools,
     policy: 'yolo',
     maxSteps: 50,
     readLoopGuard: {
@@ -452,6 +458,7 @@ test('Session fails no-op edit_file calls and pauses if the model keeps repeatin
 
   const session = new Session({
     model,
+    tools: builtinTools,
     policy: 'yolo',
     maxSteps: 50,
     readLoopGuard: {
@@ -525,6 +532,7 @@ test('Session paginating a dense >40k file with read_file does not trigger a fal
 
   const session = new Session({
     model,
+    tools: builtinTools,
     maxSteps: 20,
     readLoopGuard: {
       warnAfterSteps: 20,
@@ -599,4 +607,68 @@ test('ReadLoopGuard catches alternating read_file and non-read tool loops, list_
     listGuard.record([{tool: 'list_files', input: {path: 'src'}}]).kind,
     'stop',
   );
+});
+
+test('ReadLoopGuard tracks consecutive read-only run_script steps and repeated scriptSteps reads/searches', () => {
+  const guard = new ReadLoopGuard({
+    warnAfterSteps: 3,
+    stopAfterSteps: 5,
+    warnAfterRepeats: 2,
+    stopAfterRepeats: 3,
+    warnAfterCallRepeats: 10,
+    stopAfterCallRepeats: 20,
+  });
+
+  const roList = (i: number) => ({
+    tool: 'run_script',
+    input: {title: `list ${i}`, code: `return await fs.list('d${i}')`},
+    meta: {
+      readOnly: true,
+      scriptSteps: [
+        {tool: 'list_files', subject: `d${i}`, status: 'ok' as const},
+      ],
+    },
+  });
+
+  assert.equal(guard.record([roList(1)]).kind, 'ok');
+  assert.equal(guard.record([roList(2)]).kind, 'ok');
+  const warn = guard.record([roList(3)]);
+  assert.equal(warn.kind, 'warn');
+  if (warn.kind === 'warn') assert.match(warn.message, /3 consecutive steps/);
+
+  // Non-read-only run_script resets the streak
+  assert.equal(
+    guard.record([
+      {
+        tool: 'run_script',
+        input: {title: 'edit', code: 'await fs.edit("a.ts", "1", "2")'},
+        meta: {
+          scriptSteps: [{tool: 'edit_file', subject: 'a.ts', status: 'ok'}],
+        },
+      },
+    ]).kind,
+    'ok',
+  );
+
+  // Repeated searches inside read-only run_script trigger repeat warn/stop
+  const roSearch = (i: number) => ({
+    tool: 'run_script',
+    input: {title: `s${i}`, code: `return await fs.search('needle') // ${i}`},
+    meta: {
+      readOnly: true,
+      scriptSteps: [{tool: 'search', subject: 'needle', status: 'ok' as const}],
+    },
+  });
+
+  assert.equal(guard.record([roSearch(1)]).kind, 'ok');
+  assert.equal(guard.record([roSearch(2)]).kind, 'ok');
+  const searchWarn = guard.record([roSearch(3)]);
+  assert.equal(searchWarn.kind, 'warn');
+  if (searchWarn.kind === 'warn')
+    assert.match(searchWarn.message, /same search 3 times/);
+
+  const searchStop = guard.record([roSearch(4)]);
+  assert.equal(searchStop.kind, 'stop');
+  if (searchStop.kind === 'stop')
+    assert.match(searchStop.reason, /same search 4 times/);
 });

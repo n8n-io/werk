@@ -395,7 +395,7 @@ async function repeat(name, code, n = 3, opts) {
 }
 
 // --- Fake model ----------------------------------------------------------------------------------------------------
-// An OpenAI-compatible server. A turn calls read_file TOOL_STEPS times, then streams a long markdown answer.
+// An OpenAI-compatible server. A turn calls run_script TOOL_STEPS times, then streams a long markdown answer.
 const TOOL_STEPS = Number(process.env.BENCH_TOOL_STEPS || 8);
 const ANSWER_CHARS = Number(process.env.BENCH_ANSWER_CHARS || 40000);
 const CHUNK = 12;
@@ -436,14 +436,14 @@ async function streamTurn(body, res) {
     .slice(lastUser + 1)
     .filter(m => m.role === 'tool').length;
 
-  const hasReadFile = (body.tools || []).some(
-    t => t.function?.name === 'read_file',
+  const hasTools = (body.tools || []).some(
+    t => t.function?.name === 'run_script',
   );
 
   const start = performance.now();
   sse(res, {role: 'assistant', content: ''});
 
-  if (hasReadFile && toolResults < TOOL_STEPS) {
+  if (hasTools && toolResults < TOOL_STEPS) {
     for (const w of `Reading file ${toolResults + 1} of ${TOOL_STEPS}. `.match(
       /.{1,12}/g,
     )) {
@@ -458,11 +458,10 @@ async function streamTurn(body, res) {
           id: `call_${crypto.randomUUID().slice(0, 8)}`,
           type: 'function',
           function: {
-            name: 'read_file',
+            name: 'run_script',
             arguments: JSON.stringify({
-              path: 'apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx',
-              offset: 1 + toolResults * 200,
-              limit: 200,
+              title: `Read transcript-view.tsx chunk ${toolResults + 1}`,
+              code: `return await fs.read('apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx', {offset: ${1 + toolResults * 200}, limit: 200});`,
             }),
           },
         },

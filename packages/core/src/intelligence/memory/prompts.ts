@@ -132,7 +132,7 @@ It is not a log: nothing about what happened or what was learned, which belongs 
 
 function guidelines(canReadHistory: boolean): string {
   const toolDetails = canReadHistory
-    ? 'When a tool input or result is clipped (`[clipped, N chars total]`) or holds large raw details you summarize, preserve its `(turn N, toolCallId <id>)` reference so the agent can fetch the full output with `read_history`'
+    ? 'When a tool input or result is clipped (`[clipped, N chars total]`) or holds large raw details you summarize, preserve its `(turn N, toolCallId <id>)` reference so the agent can fetch the full output with `history.read` inside `run_script`'
     : 'The agent cannot retrieve earlier tool calls. Keep the key details of tool inputs and results inline, and note when a result was clipped';
 
   const source = canReadHistory

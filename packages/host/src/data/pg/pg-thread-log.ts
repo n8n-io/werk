@@ -2012,7 +2012,7 @@ export class PgThreadLog implements ThreadLog {
    * Full-text search over `thread_messages` using strict `websearch_to_tsquery` first, falling back to ranked OR
    * matching (requiring >= 2 matching terms for multi-term queries so single stop/generic words don't return junk).
    * Deduplicates to the highest-ranked hit per thread inside Postgres and returns `turn_num` so callers can jump
-   * straight to `read_history(thread_id, turn)`. Scoped by `account_id` (and RLS).
+   * straight to `mem.read_history({ thread_id, turn })`. Scoped by `account_id` (and RLS).
    */
   async search(options: ThreadSearchOptions): Promise<ThreadSearchHit[]> {
     const limit = Math.max(1, Math.min(options.limit ?? 20, 50));

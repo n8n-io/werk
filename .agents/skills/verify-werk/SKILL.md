@@ -101,7 +101,13 @@ pnpm werkctl requests --last 3     # what the app sent: model, last message, too
       "expect": "write a hello file",
       "say": "I'll create it.",
       "tools": [
-        {"name": "write_file", "args": {"path": "hello.txt", "content": "hi\n"}}
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Write hello.txt",
+            "code": "await fs.write(\"hello.txt\", \"hi\\n\");\nreturn \"ok\";"
+          }
+        }
       ]
     },
     {"say": "Created `hello.txt`."}

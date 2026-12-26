@@ -151,7 +151,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
   });
 
   // Dreamer is invoked only on demand via `dreamer.tidy()` (the Memory → Tidy Up button);
-  // background dreaming and passive MemoryWatch mining are retired in favor of `query_memory` + lean L0 memory.
+  // background dreaming and passive MemoryWatch mining are retired in favor of `mem.query` + lean L0 memory.
   const dreamer = new Dreamer({
     env,
     storage: deps.storage,

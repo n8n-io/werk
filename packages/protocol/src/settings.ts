@@ -207,7 +207,6 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
 export const FeatureFlagId = z.enum([
   'cloud',
   'board',
-  'scriptMode',
   'todos',
   'voiceControl',
   'mods',
@@ -228,11 +227,6 @@ export const FEATURE_FLAGS: Record<
     label: 'Board',
     description:
       'Track threads moving through stages (Plan, Build, Review, Ship) in their own worktrees, with optional approval gates and bot triggers.',
-  },
-  scriptMode: {
-    label: 'Script mode',
-    description:
-      'Let the agent run multi-step file reads, searches, edits, shell commands, and MCP tool calls inside a single JavaScript script so large payloads stay out of context.',
   },
   todos: {
     label: 'Tasks',

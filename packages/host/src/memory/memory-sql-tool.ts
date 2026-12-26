@@ -4,7 +4,6 @@ import {
   ok,
   toolFromDef,
   type ThreadHistoryReader,
-  type Tool,
   type ToolNamespace,
 } from '@n8n-werk/core';
 import {z} from 'zod';
@@ -12,8 +11,6 @@ import {z} from 'zod';
 import type {Sql} from '../data/pg/sql';
 
 const MAX_ROWS = 100;
-const MAX_OUTPUT_CHARS = 20_000;
-const MAX_CELL_CHARS = 4_000;
 const STATEMENT_TIMEOUT_MS = 3_000;
 
 /**
@@ -327,71 +324,6 @@ export async function runMemorySql(
   };
 }
 
-function formatRows(
-  rows: Record<string, unknown>[],
-  truncated: boolean,
-): string {
-  if (rows.length === 0) return '(0 rows)';
-  const lines: string[] = [];
-  let totalChars = 0;
-  let clippedRows = false;
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!;
-    const compact: Record<string, unknown> = {};
-
-    for (const [k, v] of Object.entries(row)) {
-      if (typeof v === 'string' && v.length > MAX_CELL_CHARS) {
-        compact[k] = `${v.slice(0, MAX_CELL_CHARS)}…`;
-      } else {
-        compact[k] = v;
-      }
-    }
-
-    const line = JSON.stringify(compact);
-
-    if (totalChars + line.length + 1 > MAX_OUTPUT_CHARS) {
-      if (lines.length === 0) {
-        // Always emit at least the first row (truncated) rather than silently returning 0 rows.
-        const budget = Math.max(200, MAX_OUTPUT_CHARS - 80);
-        lines.push(`${line.slice(0, budget)}…`);
-      }
-
-      clippedRows = true;
-      break;
-    }
-
-    lines.push(line);
-    totalChars += line.length + 1;
-  }
-
-  const suffix =
-    truncated || clippedRows
-      ? `\n... (truncated at ${lines.length} row${lines.length === 1 ? '' : 's'}; add stricter WHERE / LIMIT / projections)`
-      : `\n(${rows.length} row${rows.length === 1 ? '' : 's'})`;
-
-  return lines.join('\n') + suffix;
-}
-
-const MEMORY_SQL_SCHEMA_DOC = `Read-only PostgreSQL query tool over org memories and events (RLS + ACL enforced, 3s timeout, max 100 rows, 20k chars).
-
-Available views & functions (SELECT / WITH only):
-1. memories(id text, scope_key text, topic text, text text, visibility text, author_id text, source_url text, occurred_at bigint, occurred_iso text, superseded_by text, updated_at bigint, search_tsv tsvector)
-   Curated durable facts and preferences.
-2. events(id text, source_type text, container_id text, turn_num int, seq int, role text, title text, body text, author_id text, project_id text, team text, visibility text, source_url text, occurred_at bigint, occurred_iso text, search_tsv tsvector)
-   Unified event log: n8n Werk thread messages (source_type = 'thread', container_id = thread_id, turn_num = 1-based user turn), per-session chronological summaries (source_type = 'session_summary', container_id = thread_id), and any other recorded events.
-3. search_events(p_query text, p_source_type text default null, p_since_ms bigint default null, p_until_ms bigint default null, p_limit int default 20)
-   Fast indexed FTS function returning matching events (same columns as \`events\` minus \`search_tsv\`), ordered by relevance first and recency (\`occurred_at DESC\`) second. Prefer \`SELECT id, source_type, container_id, turn_num, left(body, 200), occurred_iso FROM search_events('...')\` for full-text searches over \`events\`; add \`ORDER BY occurred_at DESC, turn_num DESC\` when you need the latest value.
-
-Tips:
-- Use \`events WHERE source_type = 'session_summary' ORDER BY occurred_at\` as a compact index to find relevant sessions, then inspect the underlying \`events\` rows before reporting timelines, ordering, or specifics.
-- Search both views in a single query with UNION ALL when you aren't sure whether a fact is in \`memories\` or \`events\`.
-- Use \`search_tsv @@ websearch_to_tsquery('english', '...')\` for fast GIN full-text search, or \`title ILIKE '%...%'\` for thread/doc title scans.
-- Never stop at the first match for mutable facts (dates, counts, decisions): sort by \`occurred_at DESC, turn_num DESC\` and check broader/synonym terms to ensure a later message didn't update or reverse it.
-- To read surrounding context in a long thread, query \`events WHERE source_type = 'thread' AND container_id = '...' AND turn_num BETWEEN 180 AND 195 ORDER BY seq\`.
-- Only assert facts, causes, or rationales explicitly present in returned rows; if no row states them, say the history doesn't contain that information.
-- Project compact columns (e.g. \`left(body, 400)\`) and use \`LIMIT 20\` to scan cheaply.`;
-
 export const SCRIPT_MEMORY_GUIDANCE = [
   'Query org memory inside `run_script` using the `mem` namespace:',
   '- `await mem.query({ sql })` -> returns `{ rows, truncated, elapsedMs }` (parsed JS object). Read-only PostgreSQL SELECT / WITH over:',
@@ -408,7 +340,7 @@ export const SCRIPT_MEMORY_GUIDANCE = [
 
 /**
  * Creates the read-only mem namespace for run_script: mem.query({ sql }) returning parsed JSON rows
- * and mem.read_history(...) backed by the same ACL-checked thread history reader as direct read_history.
+ * and mem.read_history(...) backed by the ACL-checked thread history reader.
  */
 export function memoryScriptNamespace(
   opts: MemorySqlOptions,
@@ -465,60 +397,10 @@ export function memoryScriptNamespace(
   return {
     name: 'mem',
     summary:
-      'Org memory SQL queries (mem.query) and full thread history reads (mem.read_history) for script mode',
+      'Org memory SQL queries (mem.query) and full thread history reads (mem.read_history)',
     tools: {
       query: queryTool,
       read_history: historyTool(() => [], historyReader),
     },
   };
-}
-
-export const MEMORY_SQL_GUIDANCE =
-  "When recalling decisions, timelines, reversals, or cross-thread/org history, prefer `query_memory` over `memories` and `events` (supports `search_events(...)` FTS, title scans, `source_type = 'session_summary'` chronological scans, date/turn ordering, and joins in one call). Because `events` stores search excerpts, inspect candidate turns in full with `read_history(thread_id, turn)` whenever exact code, wording, numbers, dates, preferences, or contradictions matter. Always check for later updates (`ORDER BY occurred_at DESC, turn_num DESC`), and if no returned evidence directly supports an answer, state that clearly rather than guessing or extrapolating. Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.";
-
-/** Creates the read-only `query_memory` SQL tool for an agent session. */
-export function memorySqlTool(opts: MemorySqlOptions): Tool {
-  return toolFromDef({
-    description: MEMORY_SQL_SCHEMA_DOC,
-    concurrent: true,
-    schema: z.object({
-      sql: z
-        .string()
-        .min(1)
-        .describe(
-          'A single read-only PostgreSQL SELECT or WITH query over the `memories` and/or `events` views.',
-        ),
-    }),
-    async run({sql}) {
-      const start = performance.now();
-
-      try {
-        const res = await runMemorySql(opts, sql);
-        opts.onQuery?.({
-          elapsedMs: res.elapsedMs,
-          rows: res.rows.length,
-          truncated: res.truncated,
-          ok: true,
-        });
-
-        const text = formatRows(res.rows, res.truncated);
-
-        return ok(
-          text,
-          `${res.rows.length} rows (${Math.round(res.elapsedMs)}ms)`,
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        opts.onQuery?.({
-          elapsedMs: performance.now() - start,
-          rows: 0,
-          truncated: false,
-          ok: false,
-          error: msg,
-        });
-
-        return fail(`SQL error: ${msg}`);
-      }
-    },
-  });
 }

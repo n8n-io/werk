@@ -1,6 +1,8 @@
+import {SCRIPT_MODE_SECTION} from '../harness/script-mode.ts';
 import {buildSystemPrompt} from '../intelligence/context/system-prompt.ts';
 import {assembleTools, type ToolProvider} from './capabilities/providers.ts';
-import {builtinTools} from './capabilities/tools/registry.ts';
+import type {Tools} from './capabilities/tools/registry.ts';
+import {runScriptTool} from './capabilities/tools/run-script.ts';
 import {catalogTools} from './capabilities/tools/tool-catalog.ts';
 
 /** Where a tool sent with every request comes from. */
@@ -43,16 +45,30 @@ export function requestPreamble(extra: ToolProvider): RequestPreamble {
   });
 
   const group = (name: string): ToolGroup =>
-    Object.hasOwn(builtinTools, name)
+    name === 'run_script'
       ? 'built-in'
       : Object.hasOwn(catalog, name)
         ? 'catalog'
         : 'loop';
 
-  const tools = assembleTools(extra, builtinTools, true);
+  const defaultBuiltins: Tools = extra.tools.run_script
+    ? {}
+    : {
+        run_script: runScriptTool({
+          namespaces: extra.deferred ?? [],
+          ...(extra.liveDeferred && {liveNamespaces: extra.liveDeferred}),
+        }),
+      };
+
+  const tools = assembleTools(extra, defaultBuiltins, true);
+  const sections = extra.sections?.some(
+    s => s.title === SCRIPT_MODE_SECTION.title,
+  )
+    ? extra.sections
+    : [...(extra.sections ?? []), SCRIPT_MODE_SECTION];
 
   return {
-    system: buildSystemPrompt(extra.sections, undefined, {catalog: true}),
+    system: buildSystemPrompt(sections, undefined, {catalog: true}),
     tools: Object.entries(tools).map(([name, t]) => ({
       ...info(name, t.spec),
       group: group(name),

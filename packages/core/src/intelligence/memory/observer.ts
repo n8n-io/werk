@@ -68,7 +68,7 @@ export interface ObserveInput {
   previous?: Memory;
   /** The messages since `previous`, to observe. */
   messages: readonly ModelMessage[];
-  /** Number of user turns in the conversation before `messages[0]`, so transcript turn numbers match `read_history`. */
+  /** Number of user turns in the conversation before `messages[0]`, so transcript turn numbers match `history.*`. */
   priorTurns?: number;
   /** Above this many tokens, the log is reflected: rewritten shorter. Never, when absent. */
   reflectAboveTokens?: number;

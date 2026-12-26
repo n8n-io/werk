@@ -4,7 +4,7 @@ import {OUTPUT, PART, ROLE} from '../../shared/constants.ts';
 import {safeSlice} from '../../shared/text.ts';
 import {marksOf, turnStarts} from './marks.ts';
 
-/** Most characters of one tool input or result in the Observer's transcript; read_history has the rest. */
+/** Most characters of one tool input or result in the Observer's transcript; `history.*` has the rest. */
 const MAX_PART = 4_000;
 
 /** Host-injected context and system-reminder blocks stripped from user messages before the Observer reads them. */
@@ -19,7 +19,7 @@ const ROLE_LABEL: Record<ModelMessage['role'], string> = {
 };
 
 /**
- * Messages as the Observer reads them: grouped by date, each user turn numbered (1-based, matching `read_history`),
+ * Messages as the Observer reads them: grouped by date, each user turn numbered (1-based, matching `history.*`),
  * each user message with the time it was sent, host-injected `<context>` / `<system_reminder>` blocks stripped, long
  * tool inputs and results clipped with their original character length (head+tail for results so errors and exit codes
  * at the end survive), and the agent's reasoning left out.

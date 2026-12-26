@@ -1807,7 +1807,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
       {},
     );
 
-    await ctx.settings.update({featureFlags: {mods: true, scriptMode: true}});
+    await ctx.settings.update({featureFlags: {mods: true}});
 
     const modDir = join(ctx.mods.view().userDir, 'dashboard');
     mkdirSync(modDir, {recursive: true});

@@ -34,9 +34,7 @@ import {
   threadMemoryScopes,
 } from '../memory/long-term-memory';
 import {
-  MEMORY_SQL_GUIDANCE,
   memoryScriptNamespace,
-  memorySqlTool,
   SCRIPT_MEMORY_GUIDANCE,
 } from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
@@ -186,7 +184,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
     const sandbox = sessionSandbox ?? runtime.sandbox;
-    const scriptMode = settings.featureFlag('scriptMode');
 
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
@@ -200,7 +197,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? memoryTools({
             store: ctx.memory,
             threadId,
-            scriptMode,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
@@ -370,13 +366,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           }
         : undefined;
 
-    const memNamespace =
-      orgMemorySqlOpts && scriptMode
-        ? memoryScriptNamespace(
-            orgMemorySqlOpts,
-            ctx.threads.threadHistoryReader(),
-          )
-        : undefined;
+    const memNamespace = orgMemorySqlOpts
+      ? memoryScriptNamespace(
+          orgMemorySqlOpts,
+          ctx.threads.threadHistoryReader(),
+        )
+      : undefined;
 
     const appProvider: ToolProvider =
       headless || env.appTools === false || !ctx.mcpService
@@ -466,7 +461,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       ...(appProvider.deferred?.length
         ? {scriptNamespaces: appProvider.deferred}
         : {}),
-      scriptMode,
     });
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
@@ -645,35 +639,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? [projectBriefTools(ctx, projectId, threadId)]
         : []),
       ...(memory ? [memory] : []),
-      ...(orgMemorySqlOpts
-        ? memNamespace
-          ? [
-              {
-                tools: {},
-                deferred: [memNamespace],
-                sections: [
-                  {
-                    slot: 'memory' as const,
-                    title: 'Querying org memory',
-                    body: SCRIPT_MEMORY_GUIDANCE,
-                  },
-                ],
-              },
-            ]
-          : [
-              {
-                tools: {
-                  query_memory: memorySqlTool(orgMemorySqlOpts),
+      ...(memNamespace
+        ? [
+            {
+              tools: {},
+              deferred: [memNamespace],
+              sections: [
+                {
+                  slot: 'memory' as const,
+                  title: 'Querying org memory',
+                  body: SCRIPT_MEMORY_GUIDANCE,
                 },
-                sections: [
-                  {
-                    slot: 'memory' as const,
-                    title: 'Querying org memory',
-                    body: MEMORY_SQL_GUIDANCE,
-                  },
-                ],
-              },
-            ]
+              ],
+            },
+          ]
         : []),
     );
 

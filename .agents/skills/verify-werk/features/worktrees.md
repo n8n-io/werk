@@ -33,7 +33,7 @@ End state: sidebar `button "feature-x"` with `button "Fold feature-x" (expanded)
 
 ## Moving a thread into a worktree (agent tool `werk_worktree`)
 
-Script: `.n8n-loop/verify/worktree-move.json` (write_file, then create `feat/move-test`; then "go back" switches to main) and `.n8n-loop/verify/worktree-stay.json` (create, user picks Stay here).
+Script: `.n8n-loop/verify/worktree-move.json` (`run_script` writing a file, then create `feat/move-test`; then "go back" switches to main) and `.n8n-loop/verify/worktree-stay.json` (create, user picks Stay here).
 
 ```sh
 pnpm werkctl model .n8n-loop/verify/worktree-move.json --task t

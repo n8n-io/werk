@@ -383,8 +383,13 @@ export class MemoryWatch {
         break;
 
       case 'tool.finished': {
-        const from = t.calls?.get(event.callId);
+        const startedFrom = t.calls?.get(event.callId);
         t.calls?.delete(event.callId);
+        const from =
+          (startedFrom === 'run_script' && event.scriptSteps?.length
+            ? toolSource('run_script', undefined, event.scriptSteps)
+            : undefined) ?? startedFrom;
+
         const body = (event.output ?? event.summary).replace(/\s+/g, ' ');
         this.push(
           t,

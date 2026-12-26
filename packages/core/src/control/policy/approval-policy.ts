@@ -208,7 +208,7 @@ export function execRefusal(command: string): string {
   const cmd = command.trim();
 
   if (chainParts(cmd).some(part => LOOP.test(part))) {
-    return 'The "read-only" policy runs no shell loops (for, while, until). Run the commands one at a time instead; rg, grep, find and search take many files in one call.';
+    return 'The "read-only" policy runs no shell loops (for, while, until). Run the commands one at a time instead; rg, grep, find and fs.search inside run_script take many files in one call.';
   }
 
   const parts = commandParts(cmd);
@@ -219,7 +219,7 @@ export function execRefusal(command: string): string {
 
   const refused = parts.filter(part => part && !isSafeOne(part));
 
-  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find (without -exec or -delete), jq, sort, sed (without -i or w), xargs wc/ls/cat/grep, git status/diff/log/show/grep, curl (GET/HEAD only, without writing files or sending data) and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use read_file, list_files and search for anything else.`;
+  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find (without -exec or -delete), jq, sort, sed (without -i or w), xargs wc/ls/cat/grep, git status/diff/log/show/grep, curl (GET/HEAD only, without writing files or sending data) and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use fs.read, fs.list and fs.search inside run_script for anything else.`;
 }
 
 /**
