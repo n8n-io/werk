@@ -36,7 +36,7 @@ const initialDraft = (q: Question): Draft => ({
 });
 
 function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
-  if (q.type === 'confirm') return d.yes === undefined ? null : {yes: d.yes};
+  if (q.type === 'confirm' && d.yes !== undefined) return {yes: d.yes};
   if (q.type === 'text') return d.text.trim() ? {text: d.text} : null;
   const text = d.text.trim();
   if (d.choices.length === 0 && !text) return null;
@@ -154,7 +154,25 @@ function Pending({
     );
   };
 
-  const next = () => (last ? void respond(false) : go(step + 1));
+  const rows = rowsOf(q, d, query);
+  const at = Math.min(cursor, Math.max(0, rows.length - 1));
+
+  /** The row what's typed would pick with Enter, so moving on with the button or ⌘↵ doesn't drop it. */
+  const typed =
+    query.trim() && rows[at] && !rows[at].selected ? rows[at] : undefined;
+
+  /** The answers with a change to the open question, whose draft only lands on the next render. */
+  const answersWith = (change: Partial<Draft>) =>
+    questions.map((x, i) =>
+      toAnswer(x, i === step ? {...d, ...change} : drafts[i]!),
+    );
+
+  const next = () => {
+    const change = typed ? changeOf(typed) : {};
+    update(step, change);
+    if (last) void respond(false, answersWith(change));
+    else go(step + 1);
+  };
 
   /** Leave the open question blank and move on; after the last, send what was answered, or skip if nothing was. */
   const skipOne = () => {
@@ -171,10 +189,7 @@ function Pending({
     update(step, change);
     clearTimeout(timer.current);
     const from = step;
-    // The draft above lands on the next render, so the send works from its own copy.
-    const given = questions.map((x, i) =>
-      toAnswer(x, i === from ? {...drafts[i]!, ...change} : drafts[i]!),
-    );
+    const given = answersWith(change);
 
     timer.current = setTimeout(
       () =>
@@ -185,27 +200,29 @@ function Pending({
     );
   };
 
-  const choose = (row: Row) => {
+  /** What picking a row does to the open question's draft. */
+  function changeOf(row: Row): Partial<Draft> {
     if (row.kind === 'yes' || row.kind === 'no')
-      return picked({yes: row.kind === 'yes'});
-    if (row.kind === 'added' && many) return update(step, {text: ''});
-    setQuery('');
-    if (row.kind === 'added') return picked({text: row.value, choices: []});
-    if (row.kind === 'own')
-      return many
-        ? update(step, {text: row.value})
-        : picked({text: row.value, choices: []});
-    if (!many) return picked({choices: [row.value], text: ''});
-    update(step, {
+      return {yes: row.kind === 'yes', text: ''};
+    if (row.kind === 'added' && many) return {text: ''};
+    if (row.kind === 'own' && many) return {text: row.value};
+    if (row.kind === 'own' || row.kind === 'added')
+      return {text: row.value, choices: [], yes: undefined};
+    if (!many) return {choices: [row.value], text: ''};
+
+    return {
       choices: row.selected
         ? d.choices.filter(c => c !== row.value)
         : [...d.choices, row.value],
-    });
+    };
+  }
+
+  const choose = (row: Row) => {
+    if (row.kind !== 'added' || !many) setQuery('');
+    if (many) update(step, changeOf(row));
+    else picked(changeOf(row));
   };
 
-  const rows = rowsOf(q, d, query);
-
-  const at = Math.min(cursor, Math.max(0, rows.length - 1));
   const count = d.choices.length + (d.text.trim() ? 1 : 0);
   const submitLabel = multi ? 'Send' : 'Answer';
   const nextLabel = last ? submitLabel : 'Next';
@@ -348,7 +365,7 @@ function Pending({
               // Same light fill as a ticked checkbox, so finishing reads as part of picking.
               className="bg-ink text-canvas hover:bg-ink/85"
               onClick={next}
-              disabled={busy || (last && answered === 0)}
+              disabled={busy || (last && answered === 0 && !typed)}
             >
               {busy && <SpinnerIcon size={12} />}
               {nextLabel}
@@ -386,11 +403,10 @@ function QuestionInput({
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
-  if (q.type === 'confirm') return null;
   const bare =
     'bg-transparent type-small text-ink outline-none placeholder:text-muted-soft';
 
-  if (q.type === 'choice')
+  if (q.type !== 'text')
     return (
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-hairline-soft px-4 text-muted-soft">
         <SearchIcon className="size-3.5 shrink-0" aria-hidden />

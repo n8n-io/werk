@@ -853,6 +853,58 @@ test('loop answers ask_user questions at its prompt', async () => {
   assert.match(shown, /Going with SQLite\./);
 });
 
+test('loop takes a yes, a no or your own answer to a yes/no question at its prompt', async () => {
+  const question = {
+    type: 'confirm',
+    prompt: 'Cancel the 10 issues?',
+    labels: ['Cancel them', 'Leave them'],
+  };
+
+  await script([
+    {
+      expect: 'clean up',
+      tools: [
+        {
+          name: 'ask_user',
+          args: {questions: [question, question, question]},
+        },
+      ],
+    },
+    {expect: 'their own answer', say: 'Understood.'},
+  ]);
+
+  const lines = ['clean up', 'y', 'leave them', 'yes, but only one', '/exit'];
+  const input = new PassThrough();
+  let shown = '';
+  const output = new Writable({
+    write(chunk, _enc, done) {
+      shown += String(chunk);
+      if (/(› |\) )$/.test(String(chunk)) && lines.length)
+        setImmediate(() => input.write(`${lines.shift()}\n`));
+      done();
+    },
+  });
+
+  const code = await chat(booted.client, parseCliArgs([], env, work), {
+    input,
+    output,
+  });
+
+  assert.equal(code, 0);
+  assert.match(shown, /\[n\] Leave them, or your own answer/);
+  assert.match(shown, /Understood\./);
+
+  const answered = (await fakeRequests()).find(q =>
+    q.last.text.includes('Cancel the 10 issues?'),
+  );
+
+  assert.deepEqual(answered?.last.text.match(/(?<=Answer: ).*/g), [
+    'Cancel them',
+    'Leave them',
+    'their own answer: yes, but only one',
+  ]);
+});
+
 test('local one-shot uses bundled Bifrost rates, keeps cached prices and looks up an unknown route once', async t => {
   const local = globalThis.fetch;
   let attempts = 0;

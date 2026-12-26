@@ -22,34 +22,38 @@ export interface Row {
   selected: boolean;
 }
 
+function confirmRows(q: Question, d: Draft): Row[] {
+  return [true, false].map(yes => {
+    const label = q.labels?.[yes ? 0 : 1] ?? (yes ? 'Yes' : 'No');
+
+    return {
+      kind: yes ? 'yes' : 'no',
+      value: label,
+      label,
+      selected: d.yes === yes,
+    };
+  });
+}
+
+function optionRows(q: Question, d: Draft): Row[] {
+  return (q.options ?? []).map(o => ({
+    kind: 'option',
+    value: o.label,
+    label: o.label,
+    description: o.description,
+    recommended: o.label === q.recommended,
+    selected: d.choices.includes(o.label),
+  }));
+}
+
 /** A question's rows: its options narrowed by the filter, then the user's own answer, added or to add. */
 export function rowsOf(q: Question, d: Draft, query: string): Row[] {
-  if (q.type === 'confirm')
-    return [true, false].map(yes => {
-      const label = q.labels?.[yes ? 0 : 1] ?? (yes ? 'Yes' : 'No');
-
-      return {
-        kind: yes ? 'yes' : 'no',
-        value: label,
-        label,
-        selected: d.yes === yes,
-      };
-    });
-  if (q.type !== 'choice') return [];
+  if (q.type === 'text') return [];
 
   const typed = query.trim();
   const lower = typed.toLowerCase();
-  const options = q.options ?? [];
-  const rows: Row[] = options
-    .filter(o => o.label.toLowerCase().includes(lower))
-    .map(o => ({
-      kind: 'option',
-      value: o.label,
-      label: o.label,
-      description: o.description,
-      recommended: o.label === q.recommended,
-      selected: d.choices.includes(o.label),
-    }));
+  const options = q.type === 'confirm' ? confirmRows(q, d) : optionRows(q, d);
+  const rows = options.filter(o => o.label.toLowerCase().includes(lower));
 
   const added = d.text.trim();
   if (

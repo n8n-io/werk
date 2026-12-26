@@ -13,7 +13,45 @@ const pickOne: Question = {
 
 const pickAny: Question = {...pickOne, multiple: true};
 
+const confirm: Question = {
+  type: 'confirm',
+  prompt: 'Should I cancel the 10 issues?',
+  labels: ['Cancel them', 'Leave them'],
+};
+
 const blank = {choices: [], text: ''};
+
+test('a yes/no question takes your own answer too', () => {
+  assert.deepEqual(
+    rowsOf(confirm, {...blank, yes: false}, '').map(r => [r.kind, r.selected]),
+    [
+      ['yes', false],
+      ['no', true],
+    ],
+  );
+
+  assert.deepEqual(
+    rowsOf(confirm, blank, 'All but WERK-23').map(r => [r.kind, r.label]),
+    [['own', 'Add “All but WERK-23”']],
+  );
+
+  assert.deepEqual(
+    rowsOf(confirm, blank, 'leave them').map(r => r.kind),
+    ['no'],
+  );
+
+  assert.deepEqual(
+    rowsOf(confirm, {choices: [], text: 'All but WERK-23'}, '').map(r => [
+      r.kind,
+      r.selected,
+    ]),
+    [
+      ['yes', false],
+      ['no', false],
+      ['added', true],
+    ],
+  );
+});
 
 test('your own answer to a pick-one question stays in view, picked, once the field clears', () => {
   // Picking "Add …" clears the filter and keeps the card up for a beat: the answer must not vanish meanwhile.
