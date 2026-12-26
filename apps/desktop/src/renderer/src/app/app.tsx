@@ -3314,7 +3314,13 @@ export function App() {
     if (!project) return false;
 
     if (id !== null) {
-      void host.newThread(project.id, id, placement);
+      void host.newThread(project.id, id, placement).catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't switch place",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
 
       return true;
     }
@@ -3339,7 +3345,15 @@ export function App() {
       return false;
     }
 
-    void host.newThread(project.id, null, placement, null, placeGroupId);
+    void host
+      .newThread(project.id, null, placement, null, placeGroupId)
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't switch place",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
 
     return true;
   };

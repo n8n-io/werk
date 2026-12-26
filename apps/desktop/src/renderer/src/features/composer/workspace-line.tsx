@@ -14,7 +14,7 @@ import {
 import {type ReactNode, useCallback, useEffect, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
-import {PlusIcon, TerminalIcon} from '@/components/icons';
+import {TerminalIcon} from '@/components/icons';
 import {PlaceMenu} from '@/components/place-menu';
 import {Button} from '@/components/ui/button';
 import {
@@ -38,7 +38,6 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {parseWslUncDisplay} from '@/lib/paths';
 import {shortcutHint} from '@/lib/shortcuts';
-import {cn} from '@/lib/utils';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
 
@@ -55,7 +54,6 @@ export function WorkspaceLine({
   onPlacement,
   onPlace,
   groupId,
-  freshSwitch = false,
   onNewWorktree,
   onGoToWorktree,
   onOpenTerminal,
@@ -80,8 +78,6 @@ export function WorkspaceLine({
   onPlace?: (worktreeId: string | null, fresh?: boolean) => boolean;
   /** The named project a blank thread is in, which a new worktree made for it joins; absent in none. */
   groupId?: string;
-  /** Offers a new worktree as a button beside the place, not only in its menu. */
-  freshSwitch?: boolean;
   /** Opens the new worktree dialog from the place or branch picker; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** Goes to a worktree by id when picking a branch already held by one in the active-thread branch picker. */
@@ -619,34 +615,6 @@ export function WorkspaceLine({
               )}
             </TooltipContent>
           </Tooltip>
-        )}
-        {freshSwitch && fresh && onPlace && (
-          <button
-            type="button"
-            className={cn(branchTriggerClass, '-ml-1.5')}
-            title={
-              freshNow
-                ? `Start this thread in the main checkout instead, on ${mainLabel}`
-                : 'Start this thread in a worktree of its own, made when you send the first message'
-            }
-            // A click leaves the caret in the message, so Enter sends it rather than pressing this again.
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => {
-              // Picked only once the draft has moved: one it couldn't join there keeps its own pick.
-              if (!worktreeId || onPlace(null, true)) fresh.onPick(!freshNow);
-            }}
-          >
-            {freshNow ? (
-              <GitBranchIcon size={11} className="shrink-0" />
-            ) : (
-              <PlusIcon size={11} className="shrink-0" />
-            )}
-            <span className="min-w-0 truncate">
-              {freshNow
-                ? `Use ${mainLabel} instead`
-                : `New worktree${defaultBranch ? ` from ${defaultBranch}` : ''}`}
-            </span>
-          </button>
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>

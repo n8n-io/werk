@@ -690,10 +690,9 @@ export function MainPage(props: Props): ReactNode {
               )?.name
             }
             groupId={props.placeGroupId}
-            onPlace={id => {
-              if (botProjectIds.has(project.id)) return;
-              nav.placeThread(id);
-            }}
+            onPlace={(id, fresh) =>
+              botProjectIds.has(project.id) ? false : nav.placeThread(id, fresh)
+            }
             onNewWorktree={
               canNewWorktree(project.id)
                 ? () => requestNewWorktree(project.id)
