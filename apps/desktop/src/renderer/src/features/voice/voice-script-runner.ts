@@ -100,13 +100,25 @@ export async function runVoiceAppScript(
       typeof res.data === 'object' &&
       !Array.isArray(res.data)
     ) {
-      return {
-        ...res.data,
+      const out: Record<string, unknown> = {
         ok: res.ok,
         summary: res.summary,
         ...(res.detail !== undefined ? {detail: res.detail} : {}),
         data: res.data,
       };
+
+      for (const [key, value] of Object.entries(res.data)) {
+        if (!(key in out)) {
+          Object.defineProperty(out, key, {
+            value,
+            enumerable: false,
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
+
+      return out as VoiceToolResult & Record<string, unknown>;
     }
 
     return res as VoiceToolResult & Record<string, unknown>;

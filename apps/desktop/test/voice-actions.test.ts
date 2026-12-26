@@ -1633,4 +1633,41 @@ test('run_app_script exposes data fields directly on read results while keeping 
     branch: 'main',
     ok: true,
   });
+
+  // Returning a full read result with 6 x 300-char messages must not duplicate
+  // data during JSON serialization and hit the 3,500-char truncation cap.
+  const largeBridge: VoiceAppBridge = {
+    ...base.bridge,
+    readThread: () => ({
+      threadId: 't2',
+      title: 'Auth middleware',
+      running: false,
+      status: 'idle',
+      messages: Array.from({length: 6}, (_, i) => ({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        text: `msg-${i}-${'x'.repeat(290)}`,
+      })),
+      pendingApproval: null,
+      changesCount: 1,
+    }),
+  };
+
+  const fullRes = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Return full read',
+      code: "return await app.threads.read('t2');",
+    },
+    largeBridge,
+  );
+
+  assert.equal(fullRes.ok, true);
+  const returned = fullRes.data?.result as Record<string, unknown>;
+  assert.equal(returned.truncated, undefined);
+  assert.equal(
+    ((returned.data as {messages?: unknown[]})?.messages ?? []).length,
+    6,
+  );
+
+  assert.equal('messages' in returned, false);
 });
