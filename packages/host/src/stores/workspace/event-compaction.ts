@@ -15,14 +15,27 @@ export const INLINE_DETAIL_BYTES = 1024;
 /** Hard byte budget for an initial projected tail response, aligned to `turn.started` boundaries (always keeps the latest turn). */
 export const MAX_TAIL_BYTES = 512 * 1024;
 
+/**
+ * Tools whose saved artifacts on disk are keyed by `previewKey(rawCallId)`.
+ * Their `callId` must never be rewritten so saved pages and code guides remain addressable.
+ */
+export const ARTIFACT_CALL_TOOLS = new Set([
+  'show_page',
+  'show_preview',
+  'show_canvas',
+  'show_code_guide',
+]);
+
 /** Tools rendered directly (uncollapsed) in the transcript whose payloads must stay inline. */
 const INLINE_RENDERED_TOOLS = new Set([
-  'show_page',
+  ...ARTIFACT_CALL_TOOLS,
   'show_view',
-  'show_code_guide',
   'ask_user',
   'approval',
 ]);
+
+/** Direct file-editing tools whose `old_string`/`new_string`/`edits` inputs are read by Changes when `fileEdits` is absent. */
+const DIRECT_EDIT_TOOLS = new Set(['edit_file', 'multi_edit']);
 
 /** Small display keys preserved in summarized `tool.started.input` so collapsed rows render identically. */
 const SUMMARY_INPUT_KEYS = [
@@ -61,7 +74,13 @@ export function normalizeCallId(id: string): string {
   return `c_${createHash('sha256').update(id).digest('hex').slice(0, 16)}`;
 }
 
-function normalizeEventCallIds(e: CoreEvent): CoreEvent {
+export function normalizeEventCallIds(
+  e: CoreEvent,
+  preserveCallIds?: ReadonlySet<string>,
+): CoreEvent {
+  const norm = (id: string) =>
+    preserveCallIds?.has(id) ? id : normalizeCallId(id);
+
   switch (e.type) {
     case 'tool.started':
     case 'tool.output':
@@ -72,21 +91,21 @@ function normalizeEventCallIds(e: CoreEvent): CoreEvent {
     case 'agent.step':
 
     case 'agent.finished': {
-      const next = normalizeCallId(e.callId);
+      const next = norm(e.callId);
 
       return next === e.callId ? e : {...e, callId: next};
     }
 
     case 'approval.request': {
       if (!e.callId) return e;
-      const next = normalizeCallId(e.callId);
+      const next = norm(e.callId);
 
       return next === e.callId ? e : {...e, callId: next};
     }
 
     case 'agent.tool': {
-      const nextCallId = normalizeCallId(e.callId);
-      const nextToolCallId = normalizeCallId(e.toolCallId);
+      const nextCallId = norm(e.callId);
+      const nextToolCallId = norm(e.toolCallId);
 
       return nextCallId === e.callId && nextToolCallId === e.toolCallId
         ? e
@@ -115,6 +134,21 @@ function boundToolOutputChunk(chunk: string): string {
  * 4. Merges consecutive `assistant.delta` events.
  */
 export function compactEvents(events: readonly CoreEvent[]): CoreEvent[] {
+  const artifactCallIds = new Set<string>();
+
+  for (const e of events) {
+    if (
+      e.type === 'tool.started' &&
+      ARTIFACT_CALL_TOOLS.has(e.tool) &&
+      typeof e.callId === 'string'
+    ) {
+      artifactCallIds.add(e.callId);
+    }
+  }
+
+  const normId = (id: string) =>
+    artifactCallIds.has(id) ? id : normalizeCallId(id);
+
   const finishedWithOutput = new Set<string>();
   const startedWithInput = new Set<string>();
 
@@ -124,29 +158,28 @@ export function compactEvents(events: readonly CoreEvent[]): CoreEvent[] {
       e.output !== undefined &&
       typeof e.callId === 'string'
     ) {
-      finishedWithOutput.add(normalizeCallId(e.callId));
+      finishedWithOutput.add(normId(e.callId));
     } else if (
       e.type === 'job.updated' &&
       e.state !== 'running' &&
       e.output !== undefined &&
       typeof e.callId === 'string'
     ) {
-      finishedWithOutput.add(normalizeCallId(e.callId));
+      finishedWithOutput.add(normId(e.callId));
     } else if (
       e.type === 'tool.started' &&
       e.input !== undefined &&
       typeof e.callId === 'string'
     ) {
-      startedWithInput.add(normalizeCallId(e.callId));
+      startedWithInput.add(normId(e.callId));
     }
   }
 
   const out: CoreEvent[] = [];
   const placeholderAt = new Map<string, number>();
-  const toolOutputIdx = new Map<string, number>();
 
   for (const raw of events) {
-    const e = normalizeEventCallIds(raw);
+    const e = normalizeEventCallIds(raw, artifactCallIds);
 
     if (e.type === 'tool.started') {
       if (e.input === undefined && startedWithInput.has(e.callId)) {
@@ -157,10 +190,10 @@ export function compactEvents(events: readonly CoreEvent[]): CoreEvent[] {
         continue;
       }
 
-      if (e.input !== undefined && e.at === undefined) {
+      if (e.input !== undefined) {
         const at = placeholderAt.get(e.callId);
 
-        if (at !== undefined) {
+        if (at !== undefined && (e.at === undefined || at < e.at)) {
           out.push({...e, at});
           continue;
         }
@@ -172,17 +205,13 @@ export function compactEvents(events: readonly CoreEvent[]): CoreEvent[] {
 
     if (e.type === 'tool.output') {
       if (finishedWithOutput.has(e.callId)) continue;
-      const existingIdx = toolOutputIdx.get(e.callId);
+      const last = out.at(-1);
 
-      if (existingIdx !== undefined) {
-        const prev = out[existingIdx] as Extract<
-          CoreEvent,
-          {type: 'tool.output'}
-        >;
-
-        out[existingIdx] = {
-          ...prev,
-          chunk: boundToolOutputChunk(prev.chunk + e.chunk),
+      // Merge only consecutive tool.output chunks for the same call so monotonic seq order is preserved.
+      if (last?.type === 'tool.output' && last.callId === e.callId) {
+        out[out.length - 1] = {
+          ...last,
+          chunk: boundToolOutputChunk(last.chunk + e.chunk),
           seq: e.seq,
         };
 
@@ -190,7 +219,6 @@ export function compactEvents(events: readonly CoreEvent[]): CoreEvent[] {
       }
 
       const bounded = boundToolOutputChunk(e.chunk);
-      toolOutputIdx.set(e.callId, out.length);
       out.push(bounded === e.chunk ? e : {...e, chunk: bounded});
       continue;
     }
@@ -244,20 +272,52 @@ function stripScriptStepOutputs(steps: readonly ScriptStep[]): ScriptStep[] {
  * - Omits oversized collapsed tool `input`, `output`, and `scriptSteps[].output` (> `INLINE_DETAIL_BYTES`),
  *   stamping `detailsOmitted: true` and `detailSeqs` so the renderer can hydrate any expanded row on demand.
  */
+function countLines(content: string): number {
+  return content === '' ? 0 : content.replace(/\n$/, '').split('\n').length;
+}
+
 export function projectEventsForView(
   events: readonly CoreEvent[],
 ): CoreEvent[] {
   const compacted = compactEvents(events);
   const toolNameByCallId = new Map<string, string>();
   const startedSeqByCallId = new Map<string, number>();
+  const gitOutcomeCallIds = new Set<string>();
+  const writeFileMeta = new Map<string, {path: string; lines: number}>();
+  let inGitIntentTurn = false;
 
   return compacted.map(e => {
+    if (e.type === 'turn.started') {
+      inGitIntentTurn =
+        e.intent?.kind === 'commit' || e.intent?.kind === 'resolve';
+
+      return e;
+    }
+
     if (e.type === 'tool.started') {
       toolNameByCallId.set(e.callId, e.tool);
       startedSeqByCallId.set(e.callId, e.seq);
 
       if (
+        inGitIntentTurn &&
+        (e.tool === 'run_command' || e.tool === 'run_script')
+      ) {
+        gitOutcomeCallIds.add(e.callId);
+
+        return e;
+      }
+
+      if (e.tool === 'write_file' && e.input && typeof e.input === 'object') {
+        const {path, content} = e.input as Record<string, unknown>;
+
+        if (typeof path === 'string' && typeof content === 'string') {
+          writeFileMeta.set(e.callId, {path, lines: countLines(content)});
+        }
+      }
+
+      if (
         !INLINE_RENDERED_TOOLS.has(e.tool) &&
+        !DIRECT_EDIT_TOOLS.has(e.tool) &&
         e.input !== undefined &&
         JSON.stringify(e.input).length > INLINE_DETAIL_BYTES
       ) {
@@ -277,7 +337,29 @@ export function projectEventsForView(
 
     if (e.type === 'tool.finished') {
       const toolName = toolNameByCallId.get(e.callId);
-      if (toolName && INLINE_RENDERED_TOOLS.has(toolName)) return e;
+
+      if (
+        (toolName && INLINE_RENDERED_TOOLS.has(toolName)) ||
+        gitOutcomeCallIds.has(e.callId)
+      ) {
+        return e;
+      }
+
+      // Preserve write_file Changes metadata when input.content was omitted on tool.started.
+      const writeMeta =
+        toolName === 'write_file' && e.ok && !e.fileEdits?.length
+          ? writeFileMeta.get(e.callId)
+          : undefined;
+
+      const synthesizedFileEdits = writeMeta
+        ? [
+            {
+              kind: 'write' as const,
+              path: writeMeta.path,
+              lines: writeMeta.lines,
+            },
+          ]
+        : undefined;
 
       const omitOutput =
         typeof e.output === 'string' && e.output.length > INLINE_DETAIL_BYTES;
@@ -286,7 +368,11 @@ export function projectEventsForView(
         Boolean(e.scriptSteps?.some(s => s.output !== undefined)) &&
         JSON.stringify(e.scriptSteps).length > INLINE_DETAIL_BYTES;
 
-      if (!omitOutput && !omitSteps) return e;
+      if (!omitOutput && !omitSteps) {
+        return synthesizedFileEdits
+          ? {...e, fileEdits: synthesizedFileEdits}
+          : e;
+      }
 
       const startedSeq = startedSeqByCallId.get(e.callId);
       const detailSeqs =
@@ -298,6 +384,7 @@ export function projectEventsForView(
 
       return {
         ...rest,
+        ...(synthesizedFileEdits ? {fileEdits: synthesizedFileEdits} : {}),
         ...(!omitOutput && e.output !== undefined ? {output: e.output} : {}),
         ...(omitSteps
           ? {scriptSteps: stripScriptStepOutputs(e.scriptSteps!)}

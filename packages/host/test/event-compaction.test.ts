@@ -295,4 +295,170 @@ describe('event-compaction', () => {
     assert.equal(untrimmed.events.length, singleGiant.length);
     assert.equal(untrimmed.omittedFinishedTurns, 0);
   });
+
+  it('preserves monotonic seq order for interleaved tool.output, artifact callIds, and earliest placeholder timestamps', () => {
+    const longArtifactId = 'page_' + 'p'.repeat(120);
+    const events: CoreEvent[] = [
+      {
+        sessionId: SID,
+        seq: 0,
+        type: 'tool.started',
+        callId: 'c1',
+        tool: 'run_command',
+        at: 1000,
+      },
+      {
+        sessionId: SID,
+        seq: 1,
+        type: 'tool.started',
+        callId: 'c1',
+        tool: 'run_command',
+        input: {command: 'echo hi'},
+        at: 2000,
+      },
+      {sessionId: SID, seq: 2, type: 'tool.output', callId: 'c1', chunk: 'a1'},
+      {sessionId: SID, seq: 3, type: 'tool.output', callId: 'c2', chunk: 'b2'},
+      {sessionId: SID, seq: 4, type: 'tool.output', callId: 'c1', chunk: 'a3'},
+      {
+        sessionId: SID,
+        seq: 5,
+        type: 'tool.started',
+        callId: longArtifactId,
+        tool: 'show_page',
+        input: {title: 'Preview', html: '<p>hi</p>'},
+      },
+      {
+        sessionId: SID,
+        seq: 6,
+        type: 'tool.finished',
+        callId: longArtifactId,
+        ok: true,
+        summary: 'shown',
+      },
+    ];
+
+    const compacted = compactEvents(events);
+    // Earliest timestamp preserved.
+    const started = compacted.find(
+      e => e.type === 'tool.started' && e.callId === 'c1',
+    );
+
+    assert.equal(
+      started?.type === 'tool.started' ? started.at : undefined,
+      1000,
+    );
+
+    // Strictly monotonic seq order across interleaved tool.output chunks.
+    for (let i = 1; i < compacted.length; i++) {
+      assert.ok(compacted[i]!.seq > compacted[i - 1]!.seq);
+    }
+
+    // Artifact tool keeps its raw callId so previewKey(callId) continues to resolve.
+    const pageStart = compacted.find(
+      e => e.type === 'tool.started' && e.tool === 'show_page',
+    );
+
+    assert.equal(
+      pageStart?.type === 'tool.started' ? pageStart.callId : undefined,
+      longArtifactId,
+    );
+  });
+
+  it('preserves write_file Changes metadata, edit_file inputs, and git commit/resolve outcome details', () => {
+    const bigFile = 'line\n'.repeat(500);
+    const bigOutput =
+      '[main a3f9c1e] ship it\n' + 'x'.repeat(INLINE_DETAIL_BYTES + 500);
+
+    const events: CoreEvent[] = [
+      {sessionId: SID, seq: 0, type: 'turn.started', text: 'write files'},
+      {
+        sessionId: SID,
+        seq: 1,
+        type: 'tool.started',
+        callId: 'w1',
+        tool: 'write_file',
+        input: {path: 'src/new.ts', content: bigFile},
+      },
+      {
+        sessionId: SID,
+        seq: 2,
+        type: 'tool.finished',
+        callId: 'w1',
+        ok: true,
+        summary: 'wrote src/new.ts',
+      },
+      {
+        sessionId: SID,
+        seq: 3,
+        type: 'tool.started',
+        callId: 'e1',
+        tool: 'edit_file',
+        input: {
+          path: 'src/a.ts',
+          old_string: bigFile,
+          new_string: bigFile + '1',
+        },
+      },
+      {
+        sessionId: SID,
+        seq: 4,
+        type: 'tool.finished',
+        callId: 'e1',
+        ok: true,
+        summary: 'edited src/a.ts',
+      },
+      {
+        sessionId: SID,
+        seq: 5,
+        type: 'turn.started',
+        text: 'commit',
+        intent: {kind: 'commit', paths: ['src/new.ts']},
+      },
+      {
+        sessionId: SID,
+        seq: 6,
+        type: 'tool.started',
+        callId: 'g1',
+        tool: 'run_command',
+        input: {command: 'git commit -m "ship it"'},
+      },
+      {
+        sessionId: SID,
+        seq: 7,
+        type: 'tool.finished',
+        callId: 'g1',
+        ok: true,
+        summary: 'committed',
+        output: bigOutput,
+      },
+    ];
+
+    const projected = projectEventsForView(events);
+    const writeFinish = projected.find(
+      e => e.type === 'tool.finished' && e.callId === 'w1',
+    );
+
+    assert.deepEqual(
+      writeFinish?.type === 'tool.finished' ? writeFinish.fileEdits : undefined,
+      [{kind: 'write', path: 'src/new.ts', lines: 500}],
+    );
+
+    const editStart = projected.find(
+      e => e.type === 'tool.started' && e.callId === 'e1',
+    );
+
+    assert.equal(
+      editStart?.type === 'tool.started' ? editStart.detailsOmitted : undefined,
+      undefined,
+    );
+
+    const gitFinish = projected.find(
+      e => e.type === 'tool.finished' && e.callId === 'g1',
+    );
+
+    assert.equal(
+      gitFinish?.type === 'tool.finished' ? gitFinish.output : undefined,
+      bigOutput,
+    );
+  });
 });

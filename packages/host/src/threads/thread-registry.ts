@@ -40,8 +40,10 @@ import type {
   WorkspaceStore,
 } from '../stores/workspace-store';
 import {
+  ARTIFACT_CALL_TOOLS,
   extractToolCallDetail,
   hasOmittedDetails,
+  normalizeEventCallIds,
   projectEventsForView,
   trimTailToByteBudget,
 } from '../stores/workspace/event-compaction';
@@ -106,6 +108,8 @@ interface LiveThread {
   status: ThreadStatus;
   /** Cards (questions, approvals) the running turn is waiting on the user to answer, by request id. */
   asking: Set<string>;
+  /** Raw callIds for artifact tools (show_page, show_code_guide) whose previewKey depends on the original ID. */
+  artifactCallIds?: Set<string>;
   /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
@@ -323,10 +327,11 @@ export class ThreadRegistry {
         }
 
         if (!this.loading.has(id)) {
-          // Small thread with no omitted details: we got every raw event, so populate `live` directly for instant warm hits & sends.
-          // Projected tails (detailsOmitted) must stay in `tailCache` so `live` never persists truncated tool details.
+          // Complete thread with no trimmed turns and no omitted details: populate `live` directly for instant warm hits & sends.
+          // Byte-trimmed or projected tails must stay in `tailCache` so `live` never overwrites full history on save.
           if (
-            tail.total <= limit &&
+            tail.total === tail.events.length &&
+            tail.omittedFinishedTurns === 0 &&
             tail.version !== undefined &&
             !hasOmittedDetails(tail.events)
           ) {
@@ -1416,10 +1421,20 @@ export class ThreadRegistry {
     }
   }
 
-  private onSessionEvent(threadId: string, event: CoreEvent): void {
+  private onSessionEvent(threadId: string, rawEvent: CoreEvent): void {
     if (this.quitting) return;
     const t = this.live.get(threadId);
     if (!t) return;
+
+    if (
+      rawEvent.type === 'tool.started' &&
+      ARTIFACT_CALL_TOOLS.has(rawEvent.tool) &&
+      typeof rawEvent.callId === 'string'
+    ) {
+      (t.artifactCallIds ??= new Set()).add(rawEvent.callId);
+    }
+
+    const event = normalizeEventCallIds(rawEvent, t.artifactCallIds);
     t.events.push(event);
     this.deps.onEvent(event);
     this.deps.onThreadEvent?.(threadId, event);

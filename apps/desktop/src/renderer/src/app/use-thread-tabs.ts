@@ -131,12 +131,15 @@ export function useThreadTabs({
           ...(streamed !== undefined && {streamed}),
           status,
           ...(job?.state === 'running' && {jobId: job.id}),
+          ...(threadId && {threadId}),
+          ...(item.detailsOmitted && {detailsOmitted: true}),
+          ...(item.detailSeqs?.length && {detailSeqs: item.detailSeqs}),
         });
       }
     }
 
     return calls;
-  }, [commandTabs.tabs, items]);
+  }, [commandTabs.tabs, items, threadId]);
 
   // A file or folder the file tree was asked to show, for the tree it was asked in; a folder shown open, with `open`.
   const [reveal, setReveal] = useState<{

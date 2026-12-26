@@ -614,7 +614,11 @@ export class PgThreadLog implements ThreadLog {
     const rows = await this.sql.query<{body: CoreEvent}>(
       `select body
        from thread_events
-       where account_id = $1 and thread_id = $2 and seq in (${placeholders})
+       where account_id = $1 and thread_id = $2
+         and (
+           (seq is not null and seq in (${placeholders}))
+           or (seq is null and (body->>'seq')::bigint in (${placeholders}))
+         )
        order by idx`,
       [this.accountId, id, ...valid],
     );
