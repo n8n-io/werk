@@ -2,6 +2,7 @@ import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import type {
   Placement,
   Project,
+  RepoBranchStatus,
   ThreadSummary,
   Workspace,
   WorkspaceGroup,
@@ -100,14 +101,21 @@ export function groupThreadWorktree(
 }
 
 /**
- * What says a project's places changed: a turn finishing, a worktree added or removed. Running threads only count once
- * they settle, so a burst of agents starting doesn't ask git again for every one of them.
+ * What says a project's places changed: a turn finishing, a source or worktree added or removed. Running threads only
+ * count once they settle, so a burst of agents starting doesn't ask git again for every one of them.
  */
 export const placesSignature = (
   project: Project,
   threads: readonly ThreadSummary[],
 ): string =>
   [
+    project.sources
+      .map(s =>
+        s.kind === 'folder'
+          ? `${s.id}:${s.kind}:${s.name}:${s.path}:${s.problem ?? ''}`
+          : `${s.id}:${s.kind}:${s.name}:${s.url}:${s.branch ?? ''}:${s.problem ?? ''}`,
+      )
+      .join(),
     project.worktrees
       .map(w => w.id)
       .sort()
@@ -116,6 +124,43 @@ export const placesSignature = (
       .filter(t => t.status !== 'running')
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
   ].join('|');
+
+/** Persistent fold key for whether a multi-repo main checkout's per-repo list is expanded. */
+export const reposOpenKey = (placement: Placement): string =>
+  `${placement}:repos-open`;
+
+interface MainRepoView {
+  /** More than one git repository is in the checkout. */
+  multiRepo: boolean;
+  /** Repositories are checked out on different branches. */
+  split: boolean;
+  /** Whether the user can toggle the per-repo list (multi-repo on a shared branch). */
+  canToggleRepos: boolean;
+  /** Whether the per-repo list is currently visible under the main checkout header. */
+  showRepos: boolean;
+  /** Whether the branch tooltip should include the per-repo breakdown. */
+  showRepoTooltip: boolean;
+}
+
+/**
+ * Decides how a multi-repo main checkout header displays its repositories:
+ * - When repos are on different branches (`split`), the per-repo list is always shown.
+ * - When all repos share one branch (`!split`), the user can expand/collapse the per-repo list via `reposOpen`.
+ * - Whenever there are multiple repos, the hover tooltip lists every repo and its branch.
+ */
+export function mainRepoView(
+  hasGit: boolean,
+  repos: readonly Pick<RepoBranchStatus, 'branch'>[],
+  reposOpen: boolean,
+): MainRepoView {
+  const multiRepo = hasGit && repos.length > 1;
+  const split = multiRepo && new Set(repos.map(r => r.branch)).size > 1;
+  const canToggleRepos = multiRepo && !split;
+  const showRepos = multiRepo && (split || reposOpen);
+  const showRepoTooltip = multiRepo;
+
+  return {multiRepo, split, canToggleRepos, showRepos, showRepoTooltip};
+}
 
 /**
  * The machine holding a project's own checkout, whose git decides whether the project has places and names its

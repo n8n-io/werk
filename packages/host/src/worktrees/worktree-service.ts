@@ -688,7 +688,7 @@ export function worktreeService(ctx: AppContext) {
     return {git: roots.length > 0, ...main, worktrees};
   };
 
-  /** In-flight status reads, by project, placement and cloud boxId, so concurrent callers share one git sweep. */
+  /** In-flight status reads, by project, placement, cloud boxId and workspace sources, so concurrent callers share one git sweep. */
   const inFlightStatus = new Map<
     string,
     {locks: number; result: Promise<WorktreeStatus>}
@@ -702,12 +702,17 @@ export function worktreeService(ctx: AppContext) {
    */
   const status: Handlers['getWorktreeStatus'] = (projectId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const boxId =
-      effective === 'cloud'
-        ? (store.project(projectId)?.cloud?.boxId ?? '')
-        : '';
+    const stored = store.project(projectId);
+    const boxId = effective === 'cloud' ? (stored?.cloud?.boxId ?? '') : '';
+    const sourcesKey = (stored?.sources ?? [])
+      .map(s =>
+        s.kind === 'folder'
+          ? `f:${s.id}:${s.name}:${s.path ?? ''}`
+          : `r:${s.id}:${s.name}:${s.url}:${s.branch ?? ''}`,
+      )
+      .join('\0');
 
-    const key = `${effective}:${projectId}:${boxId}`;
+    const key = `${effective}:${projectId}:${boxId}:${sourcesKey}`;
     const existing = inFlightStatus.get(key);
 
     if (

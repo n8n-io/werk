@@ -276,7 +276,7 @@ export function BranchPicker({
         </PopoverTrigger>
       ) : (
         <PopoverTrigger
-          title={repo ? `${repo}'s branches` : 'Branches'}
+          title={triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')}
           className={cn(
             BRANCH_LINE,
             '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-floor-hover hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
@@ -285,6 +285,12 @@ export function BranchPicker({
           <GitBranchIcon size={10} className="shrink-0" />
           {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
           <span className="truncate">{current ?? 'detached HEAD'}</span>
+          {repo && dirty > 0 && (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-attention-ink"
+              aria-label={`${dirty} uncommitted ${dirty === 1 ? 'change' : 'changes'}`}
+            />
+          )}
           {repoCount > 1 && (
             <span className="shrink-0 text-muted-soft">
               · {repoCount} repos
