@@ -184,7 +184,8 @@ export function useVoiceControl(
 
     const req = turn.userRequest.trim();
     const reply = turn.assistantReply?.trim();
-    if (!req && turn.actions.length === 0 && !reply) return false;
+    if (!req && turn.actions.length === 0 && !reply && !turn.itemId)
+      return false;
     const clippedReply =
       reply && reply.length > 180 ? `${reply.slice(0, 179)}…` : reply;
 
@@ -581,6 +582,7 @@ export function useVoiceControl(
         },
         onSpeechStart: itemId => {
           if (!isCurrent()) return;
+          commitCurrentVoiceTurn();
           turnActiveRef.current = true;
           currentTurnRef.current = {
             userRequest: '',
@@ -838,6 +840,8 @@ export function useVoiceControl(
       snapshotTimerRef.current = null;
     }
 
+    commitCurrentVoiceTurn();
+
     if (snapshotRef.current) {
       turnAnchorRef.current = snapshotRef.current;
       turnActiveRef.current = true;
@@ -848,7 +852,7 @@ export function useVoiceControl(
 
     setPttHeld(true);
     clientRef.current.pttStart();
-  }, [withVoiceTurns]);
+  }, [commitCurrentVoiceTurn, withVoiceTurns]);
 
   const pttEnd = useCallback(() => {
     if (modeRef.current !== 'ptt' || !clientRef.current) return;
