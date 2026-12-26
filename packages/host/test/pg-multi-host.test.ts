@@ -257,6 +257,53 @@ function suite(
         await close();
       }
     });
+
+    it('reclaims owner leases with releaseOwnerLeases and reports deferredRecovery + leaseInfo in Postgres', async () => {
+      const {sql, close} = await openSql();
+
+      try {
+        await migrate(sql);
+        const a = pgStorage(sql);
+
+        await a.threadLog.appendJournal('t-recover', {
+          pid: 12345,
+          events: [
+            {type: 'turn.started', seq: 1, sessionId: 's1', text: 'crash test'},
+          ],
+        });
+
+        await a.threadLog.acquireLease!('t-recover', 'host-a', 30_000);
+        const info = await a.threadLog.leaseInfo!('t-recover');
+        assert.equal(info?.owner, 'host-a');
+        assert.ok((info?.remainingMs ?? 0) > 0);
+
+        // Recover while lease is active (without excludeLeaseOwner) defers recovery.
+        const deferred = await a.threadLog.recover!('t-recover', {
+          eventsOnly: true,
+        });
+
+        assert.equal(deferred.recovered, false);
+        assert.equal(deferred.deferredRecovery, true);
+
+        // Reclaiming host-a's leases at boot clears the lease and allows immediate recovery.
+        await a.threadLog.releaseOwnerLeases!('host-a');
+        assert.equal(await a.threadLog.leaseOwner!('t-recover'), null);
+
+        const recovered = await a.threadLog.recover!('t-recover', {
+          eventsOnly: true,
+        });
+
+        assert.equal(recovered.recovered, true);
+        assert.equal(recovered.deferredRecovery, undefined);
+        assert.ok(
+          recovered.events.some(
+            e => e.type === 'turn.finished' && e.status === 'interrupted',
+          ),
+        );
+      } finally {
+        await close();
+      }
+    });
   });
 }
 

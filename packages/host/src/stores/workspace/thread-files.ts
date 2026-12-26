@@ -104,11 +104,23 @@ export class ThreadFiles {
     return this.log.listTurnSummaries(id, offset, limit);
   }
 
-  /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
-  async interrupted(id: string): Promise<boolean> {
+  /**
+   * Inspects a thread's running-turn journal:
+   * - `'interrupted'`: unrecovered journal with no active foreign lease (ready to mark interrupted / recover).
+   * - `{status: 'leased', remainingMs}`: journal exists, but an active lease currently protects it; re-check after `remainingMs`.
+   * - `'none'`: no journal, or a stale journal that was already folded into the saved thread and has been cleared.
+   */
+  async checkInterrupted(
+    id: string,
+  ): Promise<'none' | 'interrupted' | {status: 'leased'; remainingMs: number}> {
     const journal = await this.log.journal(id);
-    if (journal.length === 0 || (await this.log.writtenElsewhere(id, journal)))
-      return false;
+    if (journal.length === 0) return 'none';
+
+    if (await this.log.writtenElsewhere(id, journal)) {
+      const info = await this.leaseInfo(id);
+
+      return {status: 'leased', remainingMs: info?.remainingMs ?? 5_000};
+    }
 
     const savedEvents = this.log.readEvents
       ? await this.log.readEvents(id)
@@ -117,10 +129,15 @@ export class ThreadFiles {
     if (isStaleJournal(savedEvents, journal)) {
       await this.clearJournal(id);
 
-      return false;
+      return 'none';
     }
 
-    return true;
+    return 'interrupted';
+  }
+
+  /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
+  async interrupted(id: string): Promise<boolean> {
+    return (await this.checkInterrupted(id)) === 'interrupted';
   }
 
   /** Whether the thread's last saved turn was cut off (unclosed or finished with status `interrupted`). */
@@ -154,16 +171,20 @@ export class ThreadFiles {
     save: (data: ThreadData) => Promise<void> | void = data =>
       this.write(id, data),
     beforeRecover?: () => boolean,
+    excludeLeaseOwner?: string,
   ): Promise<ThreadData> {
     if (this.log.recover) {
       const journal = await this.log.journal(id);
 
       if (
         journal.length > 0 &&
-        !(await this.log.writtenElsewhere(id, journal)) &&
+        !(await this.log.writtenElsewhere(id, journal, excludeLeaseOwner)) &&
         (!beforeRecover || beforeRecover())
       ) {
-        const res = await this.log.recover(id, {eventsOnly: false});
+        const res = await this.log.recover(id, {
+          eventsOnly: false,
+          excludeLeaseOwner,
+        });
 
         return {events: res.events, history: res.history ?? []};
       }
@@ -171,7 +192,7 @@ export class ThreadFiles {
       const saved = await this.log.read(id);
       if (
         journal.length === 0 ||
-        (await this.log.writtenElsewhere(id, journal))
+        (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner))
       )
         return saved;
       const {recovered, ...data} = recoverThread(saved, journal);
@@ -187,7 +208,8 @@ export class ThreadFiles {
     ]);
 
     // Another running copy of the app is writing this turn right now; show what's saved without closing it.
-    if (await this.log.writtenElsewhere(id, journal)) return saved;
+    if (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner))
+      return saved;
     const {recovered, ...data} = recoverThread(saved, journal);
     if (recovered) await save(data);
     if (journal.length) await this.clearJournal(id);
@@ -205,10 +227,12 @@ export class ThreadFiles {
     save: (data: ThreadData) => void | Promise<void> = data =>
       this.write(id, data),
     beforeRecover?: () => boolean,
+    excludeLeaseOwner?: string,
   ): Promise<{
     events: CoreEvent[];
     history: History | null;
     recovered: boolean;
+    deferredRecovery?: boolean;
     version?: number;
     size?: number;
   }> {
@@ -216,26 +240,38 @@ export class ThreadFiles {
       const {events, journal, version, size} =
         await this.log.readEventsWithMeta(id);
 
-      if (
-        journal.length === 0 ||
-        (await this.log.writtenElsewhere(id, journal))
-      ) {
-        return {events, history: null, recovered: false, version, size};
+      const leasedElsewhere =
+        journal.length > 0 &&
+        (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner));
+
+      if (journal.length === 0 || leasedElsewhere) {
+        return {
+          events,
+          history: null,
+          recovered: false,
+          ...(leasedElsewhere ? {deferredRecovery: true} : {}),
+          version,
+          size,
+        };
       }
 
       if (this.log.recover && (!beforeRecover || beforeRecover())) {
-        const res = await this.log.recover(id, {eventsOnly: true});
+        const res = await this.log.recover(id, {
+          eventsOnly: true,
+          excludeLeaseOwner,
+        });
 
         return {
           events: res.events,
           history: res.history,
           recovered: res.recovered,
+          ...(res.deferredRecovery ? {deferredRecovery: true} : {}),
           version: res.version,
           size: res.size,
         };
       }
 
-      const data = await this.load(id, save, beforeRecover);
+      const data = await this.load(id, save, beforeRecover, excludeLeaseOwner);
 
       return {events: data.events, history: data.history, recovered: true};
     }
@@ -249,30 +285,36 @@ export class ThreadFiles {
             .then(saved => ({events: saved.events, history: saved.history})),
     ]);
 
-    if (
-      journal.length === 0 ||
-      (await this.log.writtenElsewhere(id, journal))
-    ) {
+    const leasedElsewhere =
+      journal.length > 0 &&
+      (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner));
+
+    if (journal.length === 0 || leasedElsewhere) {
       return {
         events: readResult.events,
         history: readResult.history,
         recovered: false,
+        ...(leasedElsewhere ? {deferredRecovery: true} : {}),
       };
     }
 
     if (this.log.recover && (!beforeRecover || beforeRecover())) {
-      const res = await this.log.recover(id, {eventsOnly: true});
+      const res = await this.log.recover(id, {
+        eventsOnly: true,
+        excludeLeaseOwner,
+      });
 
       return {
         events: res.events,
         history: res.history,
         recovered: res.recovered,
+        ...(res.deferredRecovery ? {deferredRecovery: true} : {}),
         version: res.version,
         size: res.size,
       };
     }
 
-    const data = await this.load(id, save, beforeRecover);
+    const data = await this.load(id, save, beforeRecover, excludeLeaseOwner);
 
     return {events: data.events, history: data.history, recovered: true};
   }
@@ -387,9 +429,24 @@ export class ThreadFiles {
     await this.log.releaseLease?.(id, owner);
   }
 
+  /** Releases all write leases held by `owner` (used at boot on single-writer hosts to reclaim stale leases). */
+  async releaseOwnerLeases(owner: string): Promise<void> {
+    await this.log.releaseOwnerLeases?.(owner);
+  }
+
   /** Current unexpired lease holder for `id`, or `null`. */
   async leaseOwner(id: string): Promise<string | null> {
     return (await this.log.leaseOwner?.(id)) ?? null;
+  }
+
+  /** Current unexpired lease holder and remaining TTL in ms for `id`, or `null`. */
+  async leaseInfo(
+    id: string,
+  ): Promise<{owner: string; remainingMs: number} | null> {
+    if (this.log.leaseInfo) return this.log.leaseInfo(id);
+    const owner = await this.leaseOwner(id);
+
+    return owner ? {owner, remainingMs: 5_000} : null;
   }
 
   async clearJournal(id: string): Promise<void> {

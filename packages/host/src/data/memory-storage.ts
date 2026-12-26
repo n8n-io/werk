@@ -122,6 +122,12 @@ class MemoryThreadLog implements ThreadLog {
     if (this.leases.get(id)?.owner === owner) this.leases.delete(id);
   }
 
+  async releaseOwnerLeases(owner: string): Promise<void> {
+    for (const [id, lease] of this.leases) {
+      if (lease.owner === owner) this.leases.delete(id);
+    }
+  }
+
   async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
     const existing = this.leases.get(id);
     if (!existing || existing.expiresAt <= now) return null;
@@ -129,8 +135,27 @@ class MemoryThreadLog implements ThreadLog {
     return existing.owner;
   }
 
-  async writtenElsewhere(id: string): Promise<boolean> {
-    return (await this.leaseOwner(id)) !== null;
+  async leaseInfo(
+    id: string,
+    now = Date.now(),
+  ): Promise<{owner: string; remainingMs: number} | null> {
+    const existing = this.leases.get(id);
+    if (!existing || existing.expiresAt <= now) return null;
+
+    return {
+      owner: existing.owner,
+      remainingMs: Math.max(0, existing.expiresAt - now),
+    };
+  }
+
+  async writtenElsewhere(
+    id: string,
+    _journal?: JournalEntry[],
+    excludeOwner?: string,
+  ): Promise<boolean> {
+    const owner = await this.leaseOwner(id);
+
+    return owner !== null && owner !== excludeOwner;
   }
 
   async version(id: string): Promise<number> {
