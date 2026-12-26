@@ -593,8 +593,7 @@ export function useModelConnect({
           providerId: 'custom',
           adapter: 'openai-compatible',
           baseURL: baseURL.trim(),
-          // Local servers rarely check the key, but a credential needs one.
-          apiKey: apiKey.trim() || 'local',
+          apiKey: apiKey.trim() || undefined,
         };
       } else if (provider === BIFROST) {
         credentialInput = {

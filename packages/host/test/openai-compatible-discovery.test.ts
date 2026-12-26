@@ -148,10 +148,10 @@ async function startMockOaiServer(opts: {
   };
 }
 
-async function createTestHandlers() {
+async function createTestHandlers(opts: {ephemeral?: boolean} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'werk-oai-disc-'));
   dirs.push(dir);
-  const env = {...testEnv(dir), ephemeral: true};
+  const env = {...testEnv(dir), ephemeral: opts.ephemeral ?? true};
   const settings = await SettingsStore.open(env);
   const catalog = snapshotCatalog();
   const ctx = {
@@ -160,12 +160,35 @@ async function createTestHandlers() {
     env,
     store: {thread: () => undefined, updateThread: () => {}},
     threads: {invalidateAll: () => {}, applyPolicy: () => {}},
+    syncFromDisk: async () => {},
     broadcastSession: () => {},
     broadcastSettings: () => {},
     refreshCatalog: async () => {},
   } as unknown as AppContext;
 
   return {handlers: settingsHandlers(ctx), settings};
+}
+
+async function waitForCredentialStatus(
+  handlers: ReturnType<typeof settingsHandlers>,
+  credentialId: string,
+  predicate: (status: string) => boolean,
+  timeoutMs = 3000,
+) {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const cred = (await handlers.getSettings()).credentials.find(
+      c => c.id === credentialId,
+    );
+
+    if (cred && predicate(cred.status)) return cred;
+    await new Promise(r => setTimeout(r, 20));
+  }
+
+  return (await handlers.getSettings()).credentials.find(
+    c => c.id === credentialId,
+  );
 }
 
 test('OpenAI-compatible credential discovers live /models, enables non-catalog slug, and handles strict json_object dialect', async () => {
@@ -278,6 +301,165 @@ test('OpenAI-compatible discovery rejects 401 and falls back cleanly on 404', as
       async () => handlers.discoverCredentialModels(credBad.id),
       /rejected the API key \(HTTP 401\)/,
     );
+  } finally {
+    await mock404.close();
+  }
+});
+
+test('custom OpenAI-compatible credential runs background /models discovery and live probe immediately on creation', async () => {
+  const mock = await startMockOaiServer({
+    models: [{id: 'qwen-3-coder', context_length: 65536}],
+  });
+
+  const {handlers, settings} = await createTestHandlers({ephemeral: false});
+
+  try {
+    const added = await handlers.addCredential({
+      name: 'Local Server',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: mock.baseURL,
+      apiKey: 'sk-custom-ok',
+    });
+
+    const cred = added.credentials.find(c => c.name === 'Local Server');
+    assert.ok(cred);
+    assert.equal(cred.status, 'checking');
+
+    const settled = await waitForCredentialStatus(
+      handlers,
+      cred.id,
+      s => s !== 'checking',
+    );
+
+    assert.ok(settled);
+    assert.equal(settled.status, 'connected');
+    assert.equal(settled.modelCount, 1);
+
+    // Background check populates discovered models in the store without needing an explicit discoverCredentialModels call.
+    const indexed = settings.models.find(
+      m => m.id === `custom/${cred.id}/custom/qwen-3-coder`,
+    );
+
+    assert.ok(indexed);
+    assert.equal(indexed.contextWindow, 65536);
+    assert.ok(
+      mock.requests.some(r => r.method === 'GET' && r.url === '/v1/models'),
+    );
+
+    assert.ok(
+      mock.requests.some(
+        r =>
+          r.method === 'POST' &&
+          r.url === '/v1/chat/completions' &&
+          r.model === 'qwen-3-coder',
+      ),
+    );
+  } finally {
+    await mock.close();
+  }
+});
+
+test('keyless custom OpenAI-compatible server discovers, probes, and resolves models without an Authorization header', async () => {
+  const mock = await startMockOaiServer({
+    models: [{id: 'llama-3.3-local', context_length: 32768}],
+  });
+
+  const {handlers, settings} = await createTestHandlers({ephemeral: false});
+
+  try {
+    const added = await handlers.addCredential({
+      name: 'Ollama',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: mock.baseURL,
+    });
+
+    const cred = added.credentials.find(c => c.name === 'Ollama');
+    assert.ok(cred);
+    assert.equal(cred.hasKey, false);
+    assert.equal(cred.status, 'checking');
+
+    const settled = await waitForCredentialStatus(
+      handlers,
+      cred.id,
+      s => s !== 'checking',
+    );
+
+    assert.ok(settled);
+    assert.equal(settled.status, 'connected');
+    assert.equal(settled.modelCount, 1);
+
+    const withModel = await handlers.addModels([
+      {
+        kind: 'catalog',
+        providerId: 'custom',
+        modelId: 'llama-3.3-local',
+        credentialId: cred.id,
+      },
+    ]);
+
+    const enabled = withModel.models.find(m => m.modelId === 'llama-3.3-local');
+    assert.ok(enabled);
+    assert.equal(enabled.keySource, 'credential');
+
+    const conn = settings.connection(enabled.id);
+    assert.ok(conn);
+    const {model} = resolveModel(conn.config, conn.keys, {});
+    const res = await generateText({model, prompt: 'ping'});
+    assert.equal(res.text, 'ok');
+
+    // Neither /models nor /chat/completions should have received an Authorization header.
+    assert.ok(mock.requests.every(r => r.auth === ''));
+  } finally {
+    await mock.close();
+  }
+});
+
+test('brand-new custom OpenAI-compatible credential stays untested on /models 404 and fails fast on 401', async () => {
+  const mock404 = await startMockOaiServer({modelsStatus: 404});
+  const {handlers} = await createTestHandlers({ephemeral: false});
+
+  try {
+    const added404 = await handlers.addCredential({
+      name: 'No Models List',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: mock404.baseURL,
+    });
+
+    const cred404 = added404.credentials.find(c => c.name === 'No Models List');
+    assert.ok(cred404);
+
+    const settled404 = await waitForCredentialStatus(
+      handlers,
+      cred404.id,
+      s => s !== 'checking',
+    );
+
+    assert.ok(settled404);
+    assert.equal(settled404.status, 'untested');
+
+    const addedBad = await handlers.addCredential({
+      name: 'Rejected Key',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: mock404.baseURL,
+      apiKey: 'bad-key',
+    });
+
+    const credBad = addedBad.credentials.find(c => c.name === 'Rejected Key');
+    assert.ok(credBad);
+
+    const settledBad = await waitForCredentialStatus(
+      handlers,
+      credBad.id,
+      s => s !== 'checking',
+    );
+
+    assert.ok(settledBad);
+    assert.equal(settledBad.status, 'error');
+    assert.match(settledBad.statusMessage ?? '', /rejected the API key/i);
   } finally {
     await mock404.close();
   }

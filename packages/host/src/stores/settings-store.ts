@@ -1248,7 +1248,10 @@ export class SettingsStore {
           'Enter an Express Mode API key, or both a Google Cloud project and location for ADC.',
         );
       }
-    } else if (!apiKey) {
+    } else if (
+      !apiKey &&
+      !(input.providerId === 'custom' && adapter === 'openai-compatible')
+    ) {
       throw new Error('Enter an API key.');
     }
 
@@ -1657,7 +1660,12 @@ export class SettingsStore {
 
     if (this.decrypt(this.auth.credentials?.[id])) return true;
 
-    return Boolean(c?.adapter === 'google-vertex' && c.project && c.location);
+    return Boolean(
+      (c?.adapter === 'google-vertex' && c.project && c.location) ||
+      (c?.providerId === 'custom' &&
+        c.adapter === 'openai-compatible' &&
+        c.baseURL),
+    );
   }
 
   private credentialFingerprint(c: StoredCredential): string {
@@ -1734,6 +1742,9 @@ export class SettingsStore {
     if (baseURLChanged) {
       credential.baseURL = nextBaseURL;
       delete credential.check;
+      delete credential.discoveredModelIds;
+      this.discoveredByCredential.delete(id);
+      this.available = undefined;
     }
 
     if (credential.adapter === 'google-vertex') {
@@ -1760,13 +1771,22 @@ export class SettingsStore {
       if (trimmedApiKey) {
         this.setCredentialKey(id, this.encrypt(trimmedApiKey));
         delete credential.check;
+        delete credential.discoveredModelIds;
+        this.discoveredByCredential.delete(id);
+        this.available = undefined;
       } else if (
-        credential.adapter === 'google-vertex' &&
-        credential.project &&
-        credential.location
+        (credential.adapter === 'google-vertex' &&
+          credential.project &&
+          credential.location) ||
+        (credential.providerId === 'custom' &&
+          credential.adapter === 'openai-compatible' &&
+          Boolean(credential.baseURL))
       ) {
         this.setCredentialKey(id, undefined);
         delete credential.check;
+        delete credential.discoveredModelIds;
+        this.discoveredByCredential.delete(id);
+        this.available = undefined;
       }
     }
 
@@ -1780,6 +1800,7 @@ export class SettingsStore {
     const removed = this.providerModelIds(credential);
     this.checking.delete(id);
     this.chatgptRefreshes.delete(id);
+    this.discoveredByCredential.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
 
@@ -2223,7 +2244,10 @@ export class SettingsStore {
         ? credential.hasKey ||
           (credential.adapter === 'google-vertex' &&
             credential.project &&
-            credential.location)
+            credential.location) ||
+          (credential.providerId === 'custom' &&
+            credential.adapter === 'openai-compatible' &&
+            Boolean(credential.baseURL))
         : findApiKey(config);
 
       return {
@@ -2347,7 +2371,13 @@ export class SettingsStore {
       credential.adapter === 'google-vertex' &&
       Boolean(credential.project && credential.location);
 
-    if (!subscription && !apiKey && !hasAdc) return undefined;
+    const isKeylessCustom =
+      credential.providerId === 'custom' &&
+      credential.adapter === 'openai-compatible' &&
+      Boolean(credential.baseURL);
+
+    if (!subscription && !apiKey && !hasAdc && !isKeylessCustom)
+      return undefined;
     const provider = catalog[credential.providerId];
 
     const model =
@@ -2372,7 +2402,9 @@ export class SettingsStore {
         ? {subscription}
         : apiKey
           ? {model: apiKey}
-          : {project: credential.project, location: credential.location},
+          : hasAdc
+            ? {project: credential.project, location: credential.location}
+            : {},
       fingerprint: this.credentialFingerprint(credential),
     };
   }
@@ -2540,6 +2572,7 @@ export class SettingsStore {
       );
 
       credential.discoveredModelIds = result.models.map(m => m.id);
+      this.available = undefined;
     }
 
     if (

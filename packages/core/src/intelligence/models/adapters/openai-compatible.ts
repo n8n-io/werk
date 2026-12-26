@@ -96,6 +96,55 @@ export function withOpenAICompatibleDialect(
   };
 }
 
+/**
+ * Newer OpenAI and reasoning models served over OpenAI-compatible gateways reject
+ * `max_tokens` with HTTP 400 and ask for `max_completion_tokens` instead.
+ * Retry once with the renamed field when a 400 explicitly requests it.
+ */
+export function withMaxCompletionTokensFallback(
+  fetchFn: typeof fetch,
+): typeof fetch {
+  return async (input, init) => {
+    const res = await fetchFn(input, init);
+    const body = init?.body;
+
+    if (
+      res.status !== 400 ||
+      typeof body !== 'string' ||
+      !body.includes('"max_tokens"')
+    ) {
+      return res;
+    }
+
+    const detail = await res
+      .clone()
+      .text()
+      .catch(() => '');
+
+    if (!/max_completion_tokens/i.test(detail)) return res;
+
+    try {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+
+      if (
+        typeof parsed.max_tokens === 'number' &&
+        parsed.max_completion_tokens === undefined
+      ) {
+        const {max_tokens, ...rest} = parsed;
+
+        return fetchFn(input, {
+          ...init,
+          body: JSON.stringify({...rest, max_completion_tokens: max_tokens}),
+        });
+      }
+    } catch {
+      // Non-JSON body: return original response.
+    }
+
+    return res;
+  };
+}
+
 export const openaiCompatible: Adapter = {
   create(id, {apiKey, baseURL, headers, providerName}) {
     if (!baseURL) throw new Error(`${providerName} needs a base URL.`);
@@ -106,7 +155,7 @@ export const openaiCompatible: Adapter = {
       baseURL,
       headers,
       transformRequestBody: ensureJsonInPrompt,
-      fetch: guardedFetch,
+      fetch: withMaxCompletionTokensFallback(guardedFetch),
     })(id);
   },
 };
