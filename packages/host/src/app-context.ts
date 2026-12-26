@@ -1105,16 +1105,14 @@ export class AppContext {
       // Completed turns can always refresh a stale deferred cache (read-only); interrupted
       // journals require ownership to recover, so keep the readable cached view if another host owns it.
       const canReload = outcome === 'completed' || store.ownsThread(threadId);
-      const invalidated = canReload
-        ? this.threads.invalidateDeferred(threadId)
-        : false;
+
+      if (canReload) {
+        this.threads.invalidateDeferred(threadId);
+      }
 
       this.broadcastWorkspace();
 
-      if (
-        store.activeThreadId === threadId &&
-        (invalidated || (outcome === 'interrupted' && canReload))
-      ) {
+      if (store.activeThreadId === threadId && canReload) {
         this.broadcastSession();
       }
     });
