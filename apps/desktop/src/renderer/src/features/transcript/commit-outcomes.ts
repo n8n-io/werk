@@ -35,7 +35,10 @@ export function commitOutcomes(items: Item[]): Map<string, CommitOutcome> {
 
         if (run.status === 'ok') {
           current.status = 'committed';
-          current.hash = extractCommitHash(item.output) ?? current.hash;
+          current.hash =
+            extractCommitHash(run.output ?? '') ??
+            extractCommitHash(item.output) ??
+            current.hash;
         } else if (run.status === 'error' && current.status !== 'committed') {
           current.status = 'failed';
         }
@@ -51,6 +54,7 @@ export function commitOutcomes(items: Item[]): Map<string, CommitOutcome> {
 interface GitRun {
   command: string;
   status: 'running' | 'ok' | 'error';
+  output?: string;
 }
 
 function gitCommandsOf(item: Extract<Item, {kind: 'tool'}>): GitRun[] {
@@ -61,7 +65,7 @@ function gitCommandsOf(item: Extract<Item, {kind: 'tool'}>): GitRun[] {
         : undefined;
 
     return typeof c === 'string' && c
-      ? [{command: c, status: item.status}]
+      ? [{command: c, status: item.status, output: item.output}]
       : [];
   }
 
@@ -71,22 +75,27 @@ function gitCommandsOf(item: Extract<Item, {kind: 'tool'}>): GitRun[] {
         .filter(s => s.tool === 'run_command' && s.subject)
         .map(s => ({
           command: s.subject,
+          output: s.output,
+          // A detached command has status 'ok' without an exitCode; keep it pending until exitCode === 0.
           status:
             s.status === 'ok'
-              ? 'ok'
+              ? s.exitCode === 0
+                ? 'ok'
+                : 'running'
               : s.status === 'running'
                 ? 'running'
                 : 'error',
         }));
     }
 
+    // Without executed scriptSteps, source text is provisional only: never claim a commit or push succeeded.
     const code =
       item.input && typeof item.input === 'object'
         ? (item.input as {code?: unknown}).code
         : undefined;
 
     return typeof code === 'string' && code
-      ? [{command: code, status: item.status}]
+      ? [{command: code, status: item.status === 'error' ? 'error' : 'running'}]
       : [];
   }
 

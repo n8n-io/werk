@@ -263,6 +263,15 @@ export class ReadLoopGuard {
   private track(call: StepCall): void {
     if (call.tool === 'run_script') {
       const scriptRead = call.meta?.scriptRead;
+      const scriptSearches = call.meta?.scriptSearches;
+
+      if (scriptSearches?.length) {
+        for (const searchKey of scriptSearches) {
+          const key = `search ${searchKey}`;
+          if (this.searches.has(key)) this.bump(key);
+          this.searches.add(key);
+        }
+      }
 
       for (const step of call.meta?.scriptSteps ?? []) {
         if (!step.subject) continue;
@@ -280,7 +289,7 @@ export class ReadLoopGuard {
             [start, start + count - 1],
             scriptRead.hash,
           );
-        } else if (step.tool === SEARCH) {
+        } else if (step.tool === SEARCH && !scriptSearches?.length) {
           const key = `search ${step.subject}`;
           if (this.searches.has(key)) this.bump(key);
           this.searches.add(key);

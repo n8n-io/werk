@@ -257,7 +257,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
       'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
       '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
-      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
+      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
       '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
       '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)` -> Promise<{ok, path, output?, error?}> (never throws on mismatch; any failed edits are also returned in `failedEdits`), ' +
@@ -307,6 +307,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       ctx,
     ) {
       const scriptSteps: ScriptStep[] = [];
+      const scriptSearches: string[] = [];
       let callCount = 0;
       let singleRead:
         | {path: string; startLine: number; text: string}
@@ -720,6 +721,22 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   : {}),
               });
 
+              if (
+                opts?.limit === undefined &&
+                scriptCtx.reviewProfile?.readLines !== undefined &&
+                normalizedLimit !== undefined
+              ) {
+                const totalLines = text.split('\n').length;
+                const startLine = normalizedOffset ?? 1;
+                const endLine = startLine + normalizedLimit - 1;
+
+                if (totalLines > endLine && logs.length < 200) {
+                  logs.push(
+                    `[reviewProfile] fs.read(${JSON.stringify(filePath)}): returned lines ${startLine}-${endLine} of ${totalLines}; pass {offset: ${endLine + 1}, limit} to read more.`,
+                  );
+                }
+              }
+
               if (!background && callCount === 1) {
                 singleRead = {
                   path: filePath,
@@ -777,6 +794,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               bumpCalls();
               const effectiveMaxResults =
                 opts?.maxResults ?? scriptCtx.reviewProfile?.searchMatches;
+
+              const reviewCappedSearch =
+                opts?.maxResults === undefined &&
+                scriptCtx.reviewProfile?.searchMatches !== undefined;
+
+              if (!background && scriptSearches.length < MAX_SCRIPT_STEPS) {
+                scriptSearches.push(
+                  JSON.stringify([
+                    pattern,
+                    dir,
+                    opts?.glob ?? '',
+                    Boolean(opts?.ignoreCase),
+                    Boolean(opts?.literal),
+                    Boolean(opts?.filesOnly),
+                  ]),
+                );
+              }
 
               const parsed = searchTool.spec.parse({
                 pattern,
@@ -870,9 +904,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
                     if (
                       effectiveMaxResults !== undefined &&
-                      files.length >= effectiveMaxResults
+                      files.length > effectiveMaxResults
                     ) {
-                      return files;
+                      if (reviewCappedSearch && logs.length < 200) {
+                        logs.push(
+                          `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${effectiveMaxResults} files; pass {maxResults} or narrow the directory/glob for more.`,
+                        );
+                      }
+
+                      return files.slice(0, effectiveMaxResults);
                     }
                   }
                 }
@@ -910,9 +950,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
                   if (
                     effectiveMaxResults !== undefined &&
-                    matches.length >= effectiveMaxResults
+                    matches.length > effectiveMaxResults
                   ) {
-                    return matches;
+                    if (reviewCappedSearch && logs.length < 200) {
+                      logs.push(
+                        `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${effectiveMaxResults} matches; pass {maxResults} or narrow the directory/glob for more.`,
+                      );
+                    }
+
+                    return matches.slice(0, effectiveMaxResults);
                   }
                 }
               }
@@ -1779,6 +1825,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const meta: ToolResultMeta = {};
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
+
+        if (scriptSearches.length) {
+          meta.scriptSearches = [...scriptSearches];
+        }
 
         if (scriptSteps.length) {
           meta.scriptSteps = scriptSteps.map(step => ({...step}));

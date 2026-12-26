@@ -42,6 +42,7 @@ const script = (
   code: string,
   status: 'running' | 'ok' | 'error',
   output = '',
+  scriptSteps?: Extract<Item, {kind: 'tool'}>['scriptSteps'],
 ): Item => ({
   id,
   kind: 'tool',
@@ -49,6 +50,7 @@ const script = (
   input: {title: 'Commit and push', code},
   status,
   output,
+  ...(scriptSteps ? {scriptSteps} : {}),
 });
 
 test('tracks committed and pushed outcomes for historical run_command calls', () => {
@@ -66,14 +68,30 @@ test('tracks committed and pushed outcomes for historical run_command calls', ()
   });
 });
 
-test('tracks committed and pushed outcomes for run_script calls', () => {
+test('tracks committed and pushed outcomes for executed run_script steps', () => {
   const outcomes = commitOutcomes([
     userCommit('u1'),
     script(
       't1',
-      'await sh(\'git commit -m "Add feature"\'); await sh("git push");',
+      'await sh(\'git commit -m "Add feature"\'); await sh("git push"); return "done";',
       'ok',
-      '[main 7b2d4e1] Add feature',
+      '"done"',
+      [
+        {
+          tool: 'run_command',
+          subject: 'git commit -m "Add feature"',
+          status: 'ok',
+          exitCode: 0,
+          output: '[main 7b2d4e1] Add feature',
+        },
+        {
+          tool: 'run_command',
+          subject: 'git push',
+          status: 'ok',
+          exitCode: 0,
+          output: 'Everything up-to-date',
+        },
+      ],
     ),
   ]);
 
@@ -83,6 +101,28 @@ test('tracks committed and pushed outcomes for run_script calls', () => {
     hash: '7b2d4e1',
     pushed: true,
   });
+});
+
+test('keeps detached git push and unexecuted script text pending', () => {
+  const detached = commitOutcomes([
+    userCommit('u1'),
+    script('t1', 'await sh("git push");', 'ok', '', [
+      {
+        tool: 'run_command',
+        subject: 'git push',
+        status: 'ok',
+      },
+    ]),
+  ]);
+
+  assert.deepEqual(detached.get('u1'), {status: 'pending'});
+
+  const unexecuted = commitOutcomes([
+    userCommit('u2'),
+    script('t2', 'if (false) await sh(\'git commit -m "Nope"\');', 'ok', ''),
+  ]);
+
+  assert.deepEqual(unexecuted.get('u2'), {status: 'pending', message: 'Nope'});
 });
 
 test('marks commits snapshot dirty when run_script tool starts, finishes, or is interrupted by turn.finished', () => {

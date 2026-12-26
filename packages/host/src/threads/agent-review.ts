@@ -72,6 +72,7 @@ const refuse: AskApproval = async () => ({
 /** What a reviewer's session gets in place of a chat thread's: its role and no one to ask. */
 export const reviewerSession = {
   role: REVIEWER_ROLE,
+  policy: 'read-only',
   askApproval: refuse,
   memory: false,
 } as const;

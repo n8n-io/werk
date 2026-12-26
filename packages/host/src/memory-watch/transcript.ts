@@ -23,21 +23,26 @@ export function toolSource(
     typeof i[k] === 'string' ? (i[k] as string) : undefined;
 
   if (tool === 'run_script' && scriptSteps?.length) {
+    const sources = new Set<string>();
+
     for (const step of scriptSteps) {
-      if (!step.subject || step.status === 'denied') continue;
+      if (!step.subject || step.status !== 'ok') continue;
 
       if (step.tool === 'call_tool') {
         const dot = step.subject.indexOf('.');
-
-        return dot > 0
-          ? `mcp:${step.subject.slice(0, dot)}/${step.subject.slice(dot + 1)}`
-          : `mcp:${step.subject}`;
+        sources.add(
+          dot > 0
+            ? `mcp:${step.subject.slice(0, dot)}/${step.subject.slice(dot + 1)}`
+            : `mcp:${step.subject}`,
+        );
+      } else if (step.tool === 'read_file') {
+        sources.add(`file:${step.subject}`);
+      } else if (step.tool === 'run_command') {
+        sources.add(`command:${step.subject.slice(0, 200)}`);
       }
-
-      if (step.tool === 'read_file') return `file:${step.subject}`;
-      if (step.tool === 'run_command')
-        return `command:${step.subject.slice(0, 200)}`;
     }
+
+    if (sources.size === 1) return [...sources][0];
   }
 
   if (tool === 'call_tool' && str('namespace'))
