@@ -100,7 +100,7 @@ XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 DESKTOP_DIR="$XDG_DATA_HOME/applications"
 ICON_DIR="$XDG_DATA_HOME/icons/hicolor/512x512/apps"
 mkdir -p "$INSTALL_DIR" "$DESKTOP_DIR" "$ICON_DIR"
-INSTALL_DIR=$(cd "$INSTALL_DIR" && pwd)
+INSTALL_DIR=$(unset CDPATH; cd -- "$INSTALL_DIR" && pwd -P)
 TARGET="$INSTALL_DIR/n8n-werk"
 
 TMP_FILE="$(mktemp "$INSTALL_DIR/.n8n-werk.XXXXXX")"
@@ -120,11 +120,12 @@ chmod 755 "$TMP_FILE"
 mv -f "$TMP_FILE" "$TARGET"
 trap - EXIT INT TERM
 
-TMP_ICON="$(mktemp "$ICON_DIR/.n8n-werk.png.XXXXXX")"
-if download "$ICON_URL" "$TMP_ICON" 2>/dev/null && [ -s "$TMP_ICON" ]; then
-  mv -f "$TMP_ICON" "$ICON_DIR/n8n-werk.png"
-else
-  rm -f "$TMP_ICON"
+if TMP_ICON="$(mktemp "$ICON_DIR/.n8n-werk.png.XXXXXX" 2>/dev/null)"; then
+  if download "$ICON_URL" "$TMP_ICON" 2>/dev/null && [ -s "$TMP_ICON" ]; then
+    mv -f "$TMP_ICON" "$ICON_DIR/n8n-werk.png" 2>/dev/null || rm -f "$TMP_ICON"
+  else
+    rm -f "$TMP_ICON"
+  fi
 fi
 
 cat > "$DESKTOP_DIR/n8n-werk.desktop" <<EOF
