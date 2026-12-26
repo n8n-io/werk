@@ -590,6 +590,9 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
               parts: [{text: instructions}],
             },
             tools: [{functionDeclarations}],
+            contextWindowCompression: {
+              slidingWindow: {},
+            },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
           },
@@ -1124,7 +1127,10 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
 
     switch (type) {
       case 'input_audio_buffer.speech_started':
-        this.cb.onSpeechStart?.();
+        this.cb.onSpeechStart?.(
+          typeof event.item_id === 'string' ? event.item_id : undefined,
+        );
+
         this.clearDrainTimer();
         this.audio.clearPlayback();
 
@@ -1140,6 +1146,13 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
         this.cb.onStatus('thinking');
         break;
 
+      case 'input_audio_buffer.committed':
+        if (typeof event.item_id === 'string' && event.item_id) {
+          this.cb.onInputItemCommitted?.(event.item_id);
+        }
+
+        break;
+
       case 'response.created':
         this.responseInFlight = true;
         this.currentAssistantText = '';
@@ -1148,7 +1161,11 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
       case 'conversation.item.input_audio_transcription.delta':
         if (typeof event.delta === 'string') {
           this.currentTranscript += event.delta;
-          this.cb.onTranscript(this.currentTranscript, false);
+          this.cb.onTranscript(
+            this.currentTranscript,
+            false,
+            typeof event.item_id === 'string' ? event.item_id : undefined,
+          );
         }
 
         break;
@@ -1156,7 +1173,11 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
       case 'conversation.item.input_audio_transcription.completed':
         if (typeof event.transcript === 'string') {
           this.currentTranscript = event.transcript.trim();
-          this.cb.onTranscript(this.currentTranscript, true);
+          this.cb.onTranscript(
+            this.currentTranscript,
+            true,
+            typeof event.item_id === 'string' ? event.item_id : undefined,
+          );
         }
 
         break;

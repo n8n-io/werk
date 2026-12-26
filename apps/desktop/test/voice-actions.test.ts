@@ -12,6 +12,7 @@ import {
   resolveSettingsTab,
 } from '../src/renderer/src/features/voice/voice-actions.ts';
 import {
+  VOICE_TOOLS,
   buildVoiceContextUpdate,
   buildVoiceInstructions,
   describeVoiceToolCall,
@@ -1194,4 +1195,479 @@ test('utterance turn anchor routes implicit voice actions to the thread/project 
 
   await executeVoiceTool('new_worktree', {}, bridge);
   assert.equal(calls.find(c => c.fn === 'newWorktree')?.args, 'p1');
+});
+
+test('run_terminal_command executes or types directly in terminal and guards unavailable/empty cases', async () => {
+  const snap = makeSnapshot();
+  const {bridge} = makeBridge(snap);
+  const termCalls: Array<Record<string, unknown>> = [];
+
+  bridge.runTerminalCommand = async opts => {
+    termCalls.push(opts as unknown as Record<string, unknown>);
+  };
+
+  // Default submit=true runs the command and strips trailing newline
+  const runRes = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'pnpm test\n'},
+    bridge,
+  );
+
+  assert.equal(runRes.ok, true);
+  assert.match(runRes.summary, /Ran in terminal: "pnpm test"/);
+  assert.deepEqual(termCalls[0], {
+    command: 'pnpm test',
+    submit: true,
+    tab: undefined,
+    newTab: false,
+    projectId: 'p1',
+    threadId: 't1',
+    checkoutKey: undefined,
+  });
+
+  // submit=false types without pressing Enter, and passes tab/new_tab
+  const typeRes = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'git status', submit: false, tab: 'Terminal 2', new_tab: true},
+    bridge,
+  );
+
+  assert.equal(typeRes.ok, true);
+  assert.match(typeRes.summary, /Typed in terminal: "git status"/);
+  assert.deepEqual(termCalls[1], {
+    command: 'git status',
+    submit: false,
+    tab: 'Terminal 2',
+    newTab: true,
+    projectId: 'p1',
+    threadId: 't1',
+    checkoutKey: undefined,
+  });
+
+  // Empty command fails cleanly
+  const emptyRes = await executeVoiceTool(
+    'run_terminal_command',
+    {command: '   '},
+    bridge,
+  );
+
+  assert.equal(emptyRes.ok, false);
+  assert.match(emptyRes.summary, /Empty command/);
+
+  // Unavailable terminal capability fails cleanly
+  const noTermSnap = makeSnapshot({
+    capabilities: {...snap.capabilities!, canOpenTerminal: false},
+  });
+
+  const {bridge: noTermBridge} = makeBridge(noTermSnap);
+
+  noTermBridge.runTerminalCommand = async () => {};
+
+  const blocked = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'ls'},
+    noTermBridge,
+  );
+
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.summary, /Terminal unavailable/);
+
+  assert.equal(
+    describeVoiceToolCall('run_terminal_command', {command: 'ls'}),
+    'Running in terminal...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('run_terminal_command', {
+      command: 'ls',
+      submit: false,
+    }),
+    'Typing in terminal...',
+  );
+});
+
+test('send_message distinguishes queued/steered chat messages when thread is running', async () => {
+  const runningSnap = makeSnapshot({activeThreadRunning: true});
+  const {bridge} = makeBridge(runningSnap);
+
+  const queued = await executeVoiceTool(
+    'send_message',
+    {text: 'Run tests next'},
+    bridge,
+  );
+
+  assert.equal(queued.ok, true);
+  assert.match(queued.summary, /^Queued in Chat:/);
+  assert.equal(queued.data?.sentToChatThread, true);
+  assert.equal(queued.data?.queued, true);
+
+  const steered = await executeVoiceTool(
+    'send_message',
+    {text: 'Switch approach', mode: 'steer'},
+    bridge,
+  );
+
+  assert.equal(steered.ok, true);
+  assert.match(steered.summary, /^Steered Chat:/);
+  assert.equal(steered.data?.steered, true);
+});
+
+test('buildVoiceInstructions separates voice session requests from Chat thread context and enforces terminal/honesty rules', () => {
+  const snap = makeSnapshot({
+    activeThreadContext: {
+      messageCount: 4,
+      lastUserMessage: 'Fix the flaky test in CI',
+      lastAssistantMessage: 'I updated the retry logic.',
+      changesCount: 1,
+    },
+    recentVoiceTurns: [
+      {
+        userRequest: 'Run git status in the terminal',
+        actions: [
+          {
+            tool: 'run_terminal_command',
+            summary: 'Ran in Terminal: "git status"',
+            ok: true,
+          },
+        ],
+      },
+    ],
+  });
+
+  const instructions = buildVoiceInstructions(snap, false);
+  assert.match(instructions, /run_terminal_command/);
+  assert.match(instructions, /never silently queue a Chat message/i);
+  assert.match(instructions, /do NOT call read_thread/i);
+  assert.ok(
+    instructions.includes(
+      'Recent voice requests in this session (what the user asked YOU, separate from the Chat thread):',
+    ),
+  );
+
+  assert.ok(
+    instructions.includes(
+      '- User asked: "Run git status in the terminal" -> run_terminal_command (Ran in Terminal: "git status")',
+    ),
+  );
+
+  assert.ok(
+    instructions.includes(
+      'Active Chat thread context (coding agent conversation, NOT your voice session):',
+    ),
+  );
+});
+
+test('VOICE_TOOLS uses the lean hybrid tool set with run_app_script', () => {
+  const names = VOICE_TOOLS.map(t => t.name).sort();
+  assert.deepEqual(names, [
+    'answer_question',
+    'end_voice_session',
+    'respond_to_approval',
+    'run_app_script',
+    'run_terminal_command',
+    'send_message',
+    'stop_turn',
+    'switch_thread',
+  ]);
+
+  assert.equal(
+    describeVoiceToolCall('run_app_script', {title: 'Stage and commit'}),
+    'Stage and commit...',
+  );
+});
+
+test('run_app_script executes multi-step chains, composer drafts, git actions, and tracks navigation', async () => {
+  const calls: string[] = [];
+  const drafts: Array<{text: string; mode?: string}> = [];
+  const gitOps: Array<{action: string; message?: string}> = [];
+  const base = makeBridge(makeSnapshot());
+  const bridge: VoiceAppBridge = {
+    ...base.bridge,
+    openThread: id => {
+      calls.push(`openThread:${id}`);
+    },
+    runTerminalCommand: opts => {
+      calls.push(`term:${opts.command}`);
+
+      return {ok: true, summary: `Ran in Terminal: "${opts.command}"`};
+    },
+    setComposerDraft: opts => {
+      drafts.push(opts);
+
+      return {ok: true, summary: 'Updated composer draft'};
+    },
+    gitAction: opts => {
+      gitOps.push(opts);
+
+      return {ok: true, summary: `git:${opts.action}`};
+    },
+    readCurrentView: () => ({
+      ok: true,
+      summary: 'Changes view (2 files)',
+      data: {view: 'changes', totalFiles: 2},
+    }),
+  };
+
+  const multi = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Switch and run tests',
+      code: `
+        await app.threads.switch('Fix auth');
+        await app.terminal.run('pnpm test');
+        const view = await app.view.read();
+        return {view: view.summary};
+      `,
+    },
+    bridge,
+  );
+
+  assert.equal(multi.ok, true);
+  assert.deepEqual(calls, ['openThread:t2', 'term:pnpm test']);
+  assert.equal(multi.data?.navigated, true);
+  assert.deepEqual(multi.data?.result, {view: 'Changes view (2 files)'});
+
+  // Also handles models wrapping scripts in `async () => { ... }`
+  const wrapped = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Draft and stage',
+      code: `async () => {
+        await app.composer.setDraft('Please add unit tests');
+        await app.git.stageAll();
+        await app.git.commit('fix voice');
+        return {done: true};
+      }`,
+    },
+    bridge,
+  );
+
+  assert.equal(wrapped.ok, true);
+  assert.deepEqual(drafts, [{text: 'Please add unit tests', mode: 'replace'}]);
+  assert.deepEqual(gitOps, [
+    {action: 'stage_all'},
+    {action: 'commit', message: 'fix voice'},
+  ]);
+
+  assert.deepEqual(wrapped.data?.result, {done: true});
+});
+
+test('run_app_script returns structured errors on syntax or runtime failure', async () => {
+  const {bridge} = makeBridge(makeSnapshot());
+  const bad = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Broken script',
+      code: 'throw new Error("boom");',
+    },
+    bridge,
+  );
+
+  assert.equal(bad.ok, false);
+  assert.equal(bad.summary, 'Script error: Broken script');
+  assert.equal(bad.detail, 'boom');
+});
+
+test('buildVoiceInstructions includes assistantReply in recent voice turns and run_app_script API docs', () => {
+  const snap = makeSnapshot({
+    recentVoiceTurns: [
+      {
+        userRequest: 'Stage all changes',
+        actions: [
+          {tool: 'run_app_script', summary: 'Staged 2 files', ok: true},
+        ],
+        assistantReply: 'Staged 2 files.',
+      },
+    ],
+  });
+
+  const instructions = buildVoiceInstructions(snap, false);
+  assert.ok(instructions.includes('run_app_script `app` API'));
+  assert.ok(
+    instructions.includes(
+      '- User asked: "Stage all changes" -> run_app_script (Staged 2 files) | You replied: "Staged 2 files."',
+    ),
+  );
+
+  const ctxUpdate = buildVoiceContextUpdate(snap);
+  assert.ok(ctxUpdate.includes('recentVoiceRequests=["Stage all changes"'));
+
+  const keyBefore = getVoiceActiveContextKey(makeSnapshot());
+  const keyAfter = getVoiceActiveContextKey(snap);
+  assert.notEqual(keyBefore, keyAfter);
+});
+
+test('run_app_script interpreter is isolated from renderer globals and prototype escapes', async () => {
+  const {bridge} = makeBridge(makeSnapshot());
+
+  const winAccess = await executeVoiceTool(
+    'run_app_script',
+    {title: 'Check window', code: 'return window.location;'},
+    bridge,
+  );
+
+  assert.equal(winAccess.ok, false);
+  assert.match(winAccess.detail ?? '', /window is not defined/);
+
+  const protoEscape = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Check constructor',
+      code: 'return ({}).constructor.constructor("return 1")();',
+    },
+    bridge,
+  );
+
+  assert.equal(protoEscape.ok, false);
+  assert.match(protoEscape.detail ?? '', /not allowed/);
+
+  // Conditional statements inside sync array callbacks (e.g. filter) must execute, not be skipped.
+  const filtered = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Filter with if',
+      code: `
+        const list = app.threads.list();
+        return list.filter(t => {
+          if (t.id === 't1') return false;
+          return true;
+        }).map(t => t.id);
+      `,
+    },
+    bridge,
+  );
+
+  assert.equal(filtered.ok, true);
+  assert.deepEqual(filtered.data?.result, ['t2', 't3']);
+});
+
+test('run_terminal_command rejects embedded line breaks when submit is false and passes anchored checkout ids', async () => {
+  const received: Array<Record<string, unknown>> = [];
+  const base = makeBridge(
+    makeSnapshot({activeProjectId: 'p1', activeThreadId: 't1'}),
+  );
+
+  const bridge: VoiceAppBridge = {
+    ...base.bridge,
+    runTerminalCommand: opts => {
+      received.push(opts as unknown as Record<string, unknown>);
+
+      return {ok: true, summary: 'ok'};
+    },
+  };
+
+  const multiline = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'echo first\necho second', submit: false},
+    bridge,
+  );
+
+  assert.equal(multiline.ok, false);
+  assert.match(multiline.summary, /multi-line/i);
+  assert.equal(received.length, 0);
+
+  const single = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'git status', submit: true},
+    bridge,
+  );
+
+  assert.equal(single.ok, true);
+  assert.equal(received[0]?.projectId, 'p1');
+  assert.equal(received[0]?.threadId, 't1');
+});
+
+test('run_app_script exposes data fields directly on read results while keeping data wrapper', async () => {
+  const base = makeBridge(makeSnapshot());
+  const bridge: VoiceAppBridge = {
+    ...base.bridge,
+    readThread: () => ({
+      threadId: 't2',
+      title: 'Auth middleware',
+      running: false,
+      status: 'idle',
+      messages: [
+        {role: 'user', text: 'Check token refresh'},
+        {role: 'assistant', text: 'Increased clock skew leeway to 60s.'},
+      ],
+      pendingApproval: null,
+      changesCount: 1,
+    }),
+    readCurrentView: () => ({
+      ok: true,
+      summary: 'Conversation view',
+      data: {view: 'conversation', activeThread: 't2'},
+    }),
+    gitAction: () => ({
+      ok: true,
+      summary: '1 modified',
+      data: {branch: 'main', modified: ['a.ts']},
+    }),
+  };
+
+  const res = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Read unwrapped data',
+      code: `
+        const t = await app.threads.read('t2');
+        const v = await app.view.read();
+        const g = await app.git.status();
+        return {
+          directLast: t.messages[t.messages.length - 1].text,
+          nestedLast: t.data.messages[t.data.messages.length - 1].text,
+          view: v.view,
+          branch: g.branch,
+          ok: t.ok && v.ok && g.ok,
+        };
+      `,
+    },
+    bridge,
+  );
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.data?.result, {
+    directLast: 'Increased clock skew leeway to 60s.',
+    nestedLast: 'Increased clock skew leeway to 60s.',
+    view: 'conversation',
+    branch: 'main',
+    ok: true,
+  });
+
+  // Returning a full read result with 6 x 300-char messages must not duplicate
+  // data during JSON serialization and hit the 3,500-char truncation cap.
+  const largeBridge: VoiceAppBridge = {
+    ...base.bridge,
+    readThread: () => ({
+      threadId: 't2',
+      title: 'Auth middleware',
+      running: false,
+      status: 'idle',
+      messages: Array.from({length: 6}, (_, i) => ({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        text: `msg-${i}-${'x'.repeat(290)}`,
+      })),
+      pendingApproval: null,
+      changesCount: 1,
+    }),
+  };
+
+  const fullRes = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Return full read',
+      code: "return await app.threads.read('t2');",
+    },
+    largeBridge,
+  );
+
+  assert.equal(fullRes.ok, true);
+  const returned = fullRes.data?.result as Record<string, unknown>;
+  assert.equal(returned.truncated, undefined);
+  assert.equal(
+    ((returned.data as {messages?: unknown[]})?.messages ?? []).length,
+    6,
+  );
+
+  assert.equal('messages' in returned, false);
 });
