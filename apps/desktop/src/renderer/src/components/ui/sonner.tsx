@@ -8,6 +8,8 @@ import {
   setNoticesPaused,
   useNotices,
 } from '@/lib/notify';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
+import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 import {cn} from '@/lib/utils';
 
 const GAP = 8;
@@ -42,6 +44,31 @@ export function Toaster() {
   const nodeMap = useRef(new Map<string, HTMLDivElement>());
 
   const expanded = paused && items.length > 1;
+
+  // Newest first. A collapsed deck exposes only its front card, never the ones behind it.
+  const visible = expanded ? items : items.slice(0, 1);
+  const active = visible
+    .flatMap(item => item.props.actions ?? [])
+    .find(action => action.shortcut);
+
+  useLayoutEffect(() => {
+    const shortcut = active?.shortcut;
+    if (!active || !shortcut) return;
+
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        isShortcutsCaptureActive() ||
+        !isShortcut(shortcut, event)
+      ) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) active.onClick();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [active]);
 
   const cancelLeave = () => {
     if (leaveTimer.current !== null) {
@@ -242,6 +269,20 @@ export function Toaster() {
                 >
                   <Notice
                     {...item.props}
+                    actions={item.props.actions?.map(action => {
+                      if (action !== active || !action.shortcut) return action;
+                      return {
+                        ...action,
+                        label: (
+                          <>
+                            {action.label}
+                            <kbd aria-hidden="true" className="font-sans text-muted-soft">
+                              {shortcutHint(action.shortcut)}
+                            </kbd>
+                          </>
+                        ),
+                      };
+                    })}
                     paused={paused}
                     revision={item.revision}
                     onDismiss={() => dismissNotice(item.id)}

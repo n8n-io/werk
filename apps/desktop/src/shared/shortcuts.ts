@@ -295,6 +295,13 @@ const SHORTCUT_DEFS = {
     icon: 'archive',
     keys: cmd(letter('a'), ['shift']),
   },
+  'undo-archive': {
+    category: 'navigation',
+    label: 'Undo archive',
+    description: 'Undo the most recent visible thread archive notification.',
+    icon: 'undo',
+    keys: cmd(at('KeyZ'), ['alt']),
+  },
   settings: {
     category: 'navigation',
     label: 'Open settings',

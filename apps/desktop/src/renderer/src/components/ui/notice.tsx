@@ -1,6 +1,7 @@
 import {CheckIcon, CopyIcon, LoaderCircleIcon, XIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
+import type {ShortcutId} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 /** What a notice is about: its indicator. `busy` spins, for work still running. */
@@ -8,6 +9,7 @@ export type NoticeTone = 'done' | 'info' | 'warning' | 'error' | 'busy';
 
 export interface NoticeAction {
   label: ReactNode;
+  shortcut?: ShortcutId;
   onClick: () => void;
   /** The one thing the notice asks for, in ink fill. Others are outlined. */
   primary?: boolean;
