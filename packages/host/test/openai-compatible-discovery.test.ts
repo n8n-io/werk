@@ -306,7 +306,7 @@ test('OpenAI-compatible discovery rejects 401 and falls back cleanly on 404', as
   }
 });
 
-test('custom OpenAI-compatible credential runs background /models discovery and live probe immediately on creation', async () => {
+test('custom OpenAI-compatible credential discovers /models on creation without speculative chat probe, and probes once a model is enabled', async () => {
   const mock = await startMockOaiServer({
     models: [{id: 'qwen-3-coder', context_length: 65536}],
   });
@@ -336,7 +336,7 @@ test('custom OpenAI-compatible credential runs background /models discovery and 
     assert.equal(settled.status, 'connected');
     assert.equal(settled.modelCount, 1);
 
-    // Background check populates discovered models in the store without needing an explicit discoverCredentialModels call.
+    // Background check populates discovered models via GET /models without speculatively calling chat/completions.
     const indexed = settings.models.find(
       m => m.id === `custom/${cred.id}/custom/qwen-3-coder`,
     );
@@ -347,6 +347,31 @@ test('custom OpenAI-compatible credential runs background /models discovery and 
       mock.requests.some(r => r.method === 'GET' && r.url === '/v1/models'),
     );
 
+    assert.equal(
+      mock.requests.some(r => r.url === '/v1/chat/completions'),
+      false,
+    );
+
+    // Once a model is enabled, testCredential runs a live chat/completions probe against it.
+    await handlers.addModels([
+      {
+        kind: 'catalog',
+        providerId: 'custom',
+        modelId: 'qwen-3-coder',
+        credentialId: cred.id,
+      },
+    ]);
+
+    await handlers.testCredential(cred.id);
+
+    const probed = await waitForCredentialStatus(
+      handlers,
+      cred.id,
+      s => s !== 'checking',
+    );
+
+    assert.ok(probed);
+    assert.equal(probed.status, 'connected');
     assert.ok(
       mock.requests.some(
         r =>
@@ -408,6 +433,46 @@ test('keyless custom OpenAI-compatible server discovers, probes, and resolves mo
     const {model} = resolveModel(conn.config, conn.keys, {});
     const res = await generateText({model, prompt: 'ping'});
     assert.equal(res.text, 'ok');
+
+    // Binding a catalog OpenAI-compatible model (non-'custom' providerId) to the keyless credential must also resolve.
+    const catalogOaiProvider = Object.values(snapshotCatalog()).find(
+      p => p.adapter === 'openai-compatible' && p.models.length > 0,
+    );
+
+    assert.ok(catalogOaiProvider);
+    const catalogModelId = catalogOaiProvider.models[0]!.id;
+
+    const withCatalogModel = await handlers.addModels([
+      {
+        kind: 'catalog',
+        providerId: catalogOaiProvider.id,
+        modelId: catalogModelId,
+        credentialId: cred.id,
+      },
+    ]);
+
+    const boundCatalog = withCatalogModel.models.find(
+      m =>
+        m.providerId === catalogOaiProvider.id && m.modelId === catalogModelId,
+    );
+
+    assert.ok(boundCatalog);
+    assert.equal(boundCatalog.keySource, 'credential');
+    const catalogConn = settings.connection(boundCatalog.id);
+    assert.ok(catalogConn);
+    assert.equal(catalogConn.keys.keyless, true);
+    const {model: catalogModel} = resolveModel(
+      catalogConn.config,
+      catalogConn.keys,
+      {},
+    );
+
+    const catalogRes = await generateText({
+      model: catalogModel,
+      prompt: 'ping',
+    });
+
+    assert.equal(catalogRes.text, 'ok');
 
     // Neither /models nor /chat/completions should have received an Authorization header.
     assert.ok(mock.requests.every(r => r.auth === ''));

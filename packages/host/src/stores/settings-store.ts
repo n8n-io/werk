@@ -1069,6 +1069,12 @@ export class SettingsStore {
         ...(credential.adapter === 'google-vertex' && !apiKey
           ? {project: credential.project, location: credential.location}
           : {}),
+        ...(!apiKey &&
+        credential.providerId === 'custom' &&
+        credential.adapter === 'openai-compatible' &&
+        Boolean(credential.baseURL)
+          ? {keyless: true}
+          : {}),
       },
       env: {},
     };
@@ -2404,7 +2410,9 @@ export class SettingsStore {
           ? {model: apiKey}
           : hasAdc
             ? {project: credential.project, location: credential.location}
-            : {},
+            : isKeylessCustom
+              ? {keyless: true}
+              : {},
       fingerprint: this.credentialFingerprint(credential),
     };
   }

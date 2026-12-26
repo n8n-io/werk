@@ -122,6 +122,8 @@ export interface ModelKeys {
   location?: string;
   /** Subscription transport (Claude Code CLI or ChatGPT OAuth). */
   subscription?: ModelSubscription;
+  /** Explicit opt-in for keyless custom OpenAI-compatible endpoints (e.g. local Ollama/LM Studio). */
+  keyless?: boolean;
 }
 
 export interface ResolvedModel {
@@ -207,7 +209,7 @@ export function findApiKey(
   }
 
   if (
-    config.providerId === 'custom' &&
+    keys.keyless &&
     config.adapter === 'openai-compatible' &&
     (keys.baseURL || config.baseURL)
   ) {

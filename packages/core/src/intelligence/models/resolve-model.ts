@@ -55,7 +55,11 @@ export function resolveModel(
       ? config
       : {...config, adapter: effectiveAdapter};
 
-  const adapter = adapterFor(effectiveAdapter, effectiveConfig.providerId);
+  const adapter = adapterFor(
+    effectiveAdapter,
+    'keyless' in found ? undefined : effectiveConfig.providerId,
+  );
+
   const effort = validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
   const rawBaseURL = keys.baseURL || effectiveConfig.baseURL;
   const baseURL =

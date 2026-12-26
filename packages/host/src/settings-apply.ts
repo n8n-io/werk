@@ -255,7 +255,13 @@ function startOpenAICompatibleCredentialCheck(
 ): void {
   const {settings} = ctx;
   const fingerprint = probe?.fingerprint ?? target.fingerprint;
-  const keys = probe?.keys ?? (target.apiKey ? {model: target.apiKey} : {});
+  const keys =
+    probe?.keys ??
+    (target.apiKey
+      ? {model: target.apiKey}
+      : target.providerId === 'custom'
+        ? {keyless: true}
+        : {});
 
   settings.setCredentialCheck(id, 'checking');
 
@@ -269,13 +275,32 @@ function startOpenAICompatibleCredentialCheck(
         {providerName: target.name},
       );
 
+      // Before any model is selected for a custom endpoint, /models discovery validates
+      // reachability and auth without speculatively probing an unchosen model (which may
+      // be unloaded or return 500 on a multi-model local server).
+      if (!probe) {
+        if (discovered && discovered.length > 0) {
+          settings.setCredentialCheck(id, {
+            ok: true,
+            fingerprint,
+            models: discovered,
+          });
+        } else {
+          settings.clearCredentialCheck(id);
+        }
+
+        ctx.broadcastSettings();
+
+        return;
+      }
+
       const candidates: ModelConfig[] = [];
 
       if (discovered && discovered.length > 0) {
         settings.setDiscoveredModels(id, discovered, fingerprint);
         const seen = new Set<string>();
 
-        if (probe && discovered.some(m => m.id === probe.config.modelId)) {
+        if (discovered.some(m => m.id === probe.config.modelId)) {
           candidates.push(probe.config);
           seen.add(probe.config.modelId);
         }
@@ -297,14 +322,8 @@ function startOpenAICompatibleCredentialCheck(
 
           candidates.push({...cfg, baseURL: oaiBaseURL});
         }
-      } else if (probe) {
-        candidates.push(probe.config);
       } else {
-        // Endpoint does not expose /models and has no enabled models to probe yet.
-        settings.clearCredentialCheck(id);
-        ctx.broadcastSettings();
-
-        return;
+        candidates.push(probe.config);
       }
 
       let lastError: unknown;

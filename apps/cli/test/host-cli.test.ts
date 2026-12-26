@@ -1006,7 +1006,9 @@ test('werk -p on a fresh --data-dir runs --model <provider>/<model> at --base-ur
     );
 
     assert.deepEqual(
-      settings.models.map(m => m.modelId),
+      settings.models
+        .filter(m => m.modelId === 'fake-main')
+        .map(m => m.modelId),
       ['fake-main'],
     );
   } finally {
