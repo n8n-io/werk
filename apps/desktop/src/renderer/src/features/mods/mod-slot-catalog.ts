@@ -63,11 +63,27 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     primaryView: 'window',
     views: ['window', 'palette'],
     description:
-      'Full-screen page in the left icon rail and searchable in Cmd+K.',
+      'Full-screen page in the left icon rail with optional native sidebar, header actions, scoped right panels, and embedded thread.',
     locationHint: 'Left rail',
-    apiBadge: 'registerRailPage',
-    meta: 'Up to 5 per mod',
-    promptHint: 'Add a full-screen App Rail page that shows…',
+    apiBadge: 'registerRailPage · leftSidebar · headerActions',
+    meta: 'Up to 5 per mod · ViewSpec, UI kit or HTML',
+    promptHint:
+      'Add a full-screen App Rail page with a native sidebar that shows…',
+  },
+  {
+    id: 'artifact-tab',
+    label: 'Thread artefact tab',
+    shortLabel: 'Artefact',
+    category: 'surfaces',
+    kind: 'ui',
+    primaryView: 'window',
+    views: ['window', 'board'],
+    description:
+      'Thread-scoped tab in the center strip that splits beside chat and appears in New artefact (Cmd+T).',
+    locationHint: 'Thread tab · Cmd+T',
+    apiBadge: 'registerArtifact',
+    meta: 'Up to 10 per mod · Splits with chat',
+    promptHint: 'Add a thread artefact tab that opens beside chat to inspect…',
   },
   {
     id: 'panel-tab',
@@ -78,10 +94,10 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     primaryView: 'window',
     views: ['window', 'palette', 'board'],
     description:
-      'Tab beside Changes & Terminal, dockable right or bottom, also in Cmd+T.',
-    locationHint: 'Right · Bottom',
+      'Tab beside Changes & Terminal, dockable right, bottom, or scoped to a rail page; also in Cmd+T.',
+    locationHint: 'Right · Bottom · Rail',
     apiBadge: 'registerPanel',
-    meta: 'Up to 10 per mod',
+    meta: 'Up to 10 per mod · ViewSpec, UI kit or HTML',
     promptHint: 'Add a dockable panel tab that displays…',
   },
   {
@@ -174,6 +190,21 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     promptHint: 'Show a composer banner above the message box when…',
   },
   {
+    id: 'ui-prompts',
+    label: 'Prompts, pickers & toasts',
+    shortLabel: 'Prompts & toasts',
+    category: 'thread',
+    kind: 'ui',
+    primaryView: 'window',
+    views: ['window'],
+    description:
+      'Ask the user with native confirm, text, or picker dialogs, show toast notices, or navigate.',
+    locationHint: 'Dialog · Toast',
+    apiBadge: 'ctx.ui.confirm · input · pick · notify',
+    meta: 'Permission: ui.slots',
+    promptHint: 'Ask the user to pick an option in a native dialog before…',
+  },
+  {
     id: 'thread-badge',
     label: 'Thread badge',
     shortLabel: 'Badge',
@@ -246,35 +277,49 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
   },
   {
     id: 'thread-hooks',
-    label: 'Thread & turn hooks',
+    label: 'Thread hooks & prompt context',
     shortLabel: 'Thread hooks',
     category: 'runtime',
     kind: 'runtime',
     primaryView: 'runtime',
     views: ['runtime'],
     description:
-      'React to live thread events and completed turns in the background.',
+      'React to live thread events and completed turns, and inject dynamic context into threads.',
     locationHint: 'host.ts',
-    apiBadge: 'onThreadEvent · onTurnFinished',
-    meta: 'Permission: threads.events',
-    promptHint: 'Listen for finished turns and automatically…',
+    apiBadge: 'onThreadEvent · onTurnFinished · extendThreadPrompt',
+    meta: 'Permissions: threads.events · threads.prompt',
+    promptHint: 'Listen for finished turns or inject thread context to…',
   },
   {
     id: 'thread-actions',
-    label: 'Approvals, messages & files',
+    label: 'Threads, drafts & approvals',
     shortLabel: 'Thread I/O',
     category: 'runtime',
     kind: 'runtime',
     primaryView: 'runtime',
     views: ['runtime'],
     description:
-      'Deliver messages into threads, answer approvals, and handle attachments.',
+      'Create threads, pre-fill composer drafts, deliver messages, answer approvals, and save attachments.',
     locationHint: 'host.ts',
-    apiBadge:
-      'ctx.bots.deliver() · ctx.threads.respondApproval() · ctx.threads.saveAttachment()',
+    apiBadge: 'threads.create · draft · deliver · approve',
     meta: 'Permissions: threads.*',
     promptHint:
-      'Create a mod that delivers messages or handles approvals when…',
+      'Create a mod that starts threads, drafts messages, or handles approvals when…',
+  },
+  {
+    id: 'agent-tools',
+    label: 'Mod agent tools',
+    shortLabel: 'Agent tools',
+    category: 'runtime',
+    kind: 'runtime',
+    primaryView: 'runtime',
+    views: ['runtime', 'bots'],
+    description:
+      'Register typed tools (namespace mod:<id>) that agents and bots can call directly during runs.',
+    locationHint: 'Threads · Bots · host.ts',
+    apiBadge: 'registerTool · mod:<id>',
+    meta: 'Permission: agent.tools',
+    promptHint: 'Register an agent tool that threads and bots can call to…',
   },
   {
     id: 'bot-hooks',
@@ -285,11 +330,26 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     primaryView: 'bots',
     views: ['bots', 'runtime'],
     description:
-      'Watch bot activity and inject instructions so bots can call your mod.',
+      'Watch bot activity and inject instructions so bots know how to work with your mod.',
     locationHint: 'Bots · host.ts',
     apiBadge: 'onBotEvent · extendBotPrompt',
     meta: 'Permissions: bots.*',
-    promptHint: 'Extend bots with instructions and RPC tools so they can…',
+    promptHint: 'Extend bots with instructions and event hooks so they can…',
+  },
+  {
+    id: 'mcp-access',
+    label: 'Connected MCP & portable slots',
+    shortLabel: 'MCP & slots',
+    category: 'runtime',
+    kind: 'runtime',
+    primaryView: 'runtime',
+    views: ['runtime'],
+    description:
+      'Call connected MCP servers directly (read-only or user-approved writes) and declare portable mcpSlots for sharing.',
+    locationHint: 'host.ts · mod.json',
+    apiBadge: 'ctx.mcp.call · mcpSlots',
+    meta: 'Permissions: mcp.read · mcp.write',
+    promptHint: 'Connect my mod to Linear or Slack via portable MCP slots to…',
   },
   {
     id: 'rpc-events',
@@ -300,7 +360,7 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     primaryView: 'runtime',
     views: ['runtime', 'bots'],
     description:
-      'Expose typed methods to panels, threads, and bots, and push live updates.',
+      'Expose typed methods to panels, rail pages, threads, and bots, and push live updates.',
     locationHint: 'host.ts',
     apiBadge: 'rpc.handle · emit',
     meta: 'Always available',
@@ -323,18 +383,19 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
   },
   {
     id: 'storage-secrets',
-    label: 'Storage, secrets & network',
-    shortLabel: 'Storage & secrets',
+    label: 'Settings, storage, secrets & network',
+    shortLabel: 'Settings & secrets',
     category: 'runtime',
     kind: 'runtime',
     primaryView: 'runtime',
     views: ['runtime'],
     description:
-      'Persist state on disk, store encrypted API keys in Settings, and call APIs.',
-    locationHint: 'host.ts',
-    apiBadge: 'storage · secrets · network',
-    meta: 'Permission: network · Encrypted secrets',
-    promptHint: 'Store configuration and an encrypted API token to sync with…',
+      'Declare typed settings in Settings → Mods, persist disk state, store encrypted API keys, and call HTTP APIs.',
+    locationHint: 'host.ts · mod.json',
+    apiBadge: 'settings · storage · secrets · network',
+    meta: 'Declarative settings · Encrypted secrets · network',
+    promptHint:
+      'Add declarative settings and an encrypted API token to sync with…',
   },
 ];
 
@@ -352,7 +413,7 @@ export interface ModSlotOccupancy {
 }
 
 /**
- * Maps currently active mods and live UI contributions onto the 19 mod slots
+ * Maps currently active mods and live UI contributions onto the 23 mod slots
  * and host runtime capabilities.
  */
 const PILL_SLOT_IDS: Record<string, string> = {
@@ -367,6 +428,7 @@ function addSnapshotSlots(
   add: (slotId: string, modId: string) => void,
 ): void {
   for (const p of snapshot.railPages) add('rail-page', p.modId);
+  for (const a of snapshot.artifacts ?? []) add('artifact-tab', a.modId);
   for (const p of snapshot.panels) add('panel-tab', p.modId);
 
   for (const modId of snapshot.browserOpenModIds ?? []) {
@@ -396,14 +458,24 @@ function addModPermissionSlots(
   const perms = new Set(mod.permissions);
 
   if (perms.has('browser.open')) add('browser-tab', mod.id);
-  if (perms.has('threads.events')) add('thread-hooks', mod.id);
+  if (perms.has('ui.slots')) add('ui-prompts', mod.id);
+
+  if (perms.has('threads.events') || perms.has('threads.prompt')) {
+    add('thread-hooks', mod.id);
+  }
 
   if (
+    perms.has('threads.create') ||
+    perms.has('threads.draft') ||
     perms.has('threads.deliver') ||
     perms.has('threads.approvals') ||
     perms.has('threads.attachments')
   ) {
     add('thread-actions', mod.id);
+  }
+
+  if (perms.has('agent.tools') || mod.tools.length > 0) {
+    add('agent-tools', mod.id);
   }
 
   if (
@@ -414,10 +486,23 @@ function addModPermissionSlots(
     add('bot-hooks', mod.id);
   }
 
+  if (
+    perms.has('mcp.read') ||
+    perms.has('mcp.write') ||
+    (mod.mcp && Object.keys(mod.mcp).length > 0) ||
+    (mod.mcpSlots && mod.mcpSlots.length > 0)
+  ) {
+    add('mcp-access', mod.id);
+  }
+
   if (perms.has('workspace.read')) add('workspace-read', mod.id);
   if (mod.rpcMethods.length > 0) add('rpc-events', mod.id);
 
-  if (mod.secrets.length > 0 || perms.has('network')) {
+  if (
+    mod.settings.length > 0 ||
+    mod.secrets.length > 0 ||
+    perms.has('network')
+  ) {
     add('storage-secrets', mod.id);
   }
 }

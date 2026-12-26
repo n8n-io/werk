@@ -172,6 +172,11 @@ export type ModSettingView = ModSettingSpec & {
   isSet: boolean;
 };
 
+export interface ModMcpSlotBindingView {
+  spec: ModMcpSlotSpec;
+  boundServers: string[];
+}
+
 export interface ModView {
   id: string;
   name: string;
@@ -189,6 +194,7 @@ export interface ModView {
   errorCount: number;
   permissions: ModPermission[];
   mcp?: Record<string, string[]>;
+  mcpSlots?: ModMcpSlotBindingView[];
   settings: ModSettingView[];
   secrets: ModSecretView[];
   hasHost: boolean;

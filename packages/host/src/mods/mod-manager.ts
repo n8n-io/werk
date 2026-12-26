@@ -79,7 +79,11 @@ import {
   readModBundle,
   sanitizeBundleFilename,
 } from './mod-bundle';
-import {createModMcpApi, type ModMcpBridge} from './mod-mcp';
+import {
+  createModMcpApi,
+  type ModMcpBridge,
+  resolveModMcpSlotBindings,
+} from './mod-mcp';
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
 import {
   cleanArtifact,
@@ -1248,6 +1252,14 @@ export class ModManager {
         errorCount,
         permissions: item.manifest.permissions ?? [],
         ...(item.manifest.mcp ? {mcp: item.manifest.mcp} : {}),
+        ...(item.manifest.mcpSlots?.length
+          ? {
+              mcpSlots: resolveModMcpSlotBindings(
+                item.manifest.mcpSlots,
+                this.deps.mcp,
+              ),
+            }
+          : {}),
         settings: resolveModSettings(
           item.manifest.settings,
           this.store.allSettings(item.id),
@@ -2792,6 +2804,14 @@ export class ModManager {
 
   /** Notifies active mods when any MCP server's connection or sign-in status changes. */
   onMcpChanged(): void {
+    // Refresh Settings → Mods when any discovered mod declares portable mcpSlots so bindings stay live.
+    for (const item of this.discovered.values()) {
+      if (item.manifest.mcpSlots?.length) {
+        this.deps.changed();
+        break;
+      }
+    }
+
     if (this.store.paused) return;
 
     for (const [modId, active] of this.active) {

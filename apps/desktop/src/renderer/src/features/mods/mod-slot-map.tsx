@@ -7,14 +7,17 @@ import {
   GlobeIcon,
   KanbanIcon,
   KeyRoundIcon,
+  LayersIcon,
   LayoutGridIcon,
   MessageSquareIcon,
   PanelRightIcon,
+  PlugIcon,
   PlusIcon,
   RadioIcon,
   SearchIcon,
   TerminalIcon,
   WebhookIcon,
+  WrenchIcon,
   XIcon,
   ZapIcon,
 } from 'lucide-react';
@@ -88,7 +91,6 @@ function SlotKeycap({
   className?: string;
 }) {
   const entry = SLOT_BY_ID.get(slotId);
-
   if (!entry) return null;
 
   const isVisible = visibleIds.has(slotId);
@@ -140,7 +142,6 @@ function SlotKeycap({
   );
 }
 
-/** Full clickable row inside a realistic mockup (Command Palette, New artefact, Host runtime) */
 function InteractiveMockRow({
   slotId,
   icon,
@@ -161,7 +162,6 @@ function InteractiveMockRow({
   rightTag: string;
 }) {
   const entry = SLOT_BY_ID.get(slotId);
-
   if (!entry) return null;
 
   const isVisible = visibleIds.has(slotId);
@@ -338,6 +338,7 @@ function AppWindowCanvas(keyProps: KeyProps) {
               <span className="rounded-[4px] bg-surface/75 px-1.5 py-0.5 text-[10px] font-medium text-ink/80">
                 Chat
               </span>
+              <SlotKeycap slotId="artifact-tab" compact {...keyProps} />
               <SlotKeycap slotId="browser-tab" compact {...keyProps} />
               <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-muted-ink/70">
                 <GlobeIcon className="size-2.5" />
@@ -346,10 +347,19 @@ function AppWindowCanvas(keyProps: KeyProps) {
             </div>
 
             <div className="flex flex-1 flex-col justify-end gap-2 p-3">
-              <div className="mb-auto flex flex-col gap-2 pt-1">
-                <div className="h-2 w-2/3 rounded-full bg-hairline-soft" />
-                <div className="h-2 w-4/5 rounded-full bg-hairline-soft" />
-                <div className="h-2 w-1/2 rounded-full bg-hairline-soft" />
+              <div className="mb-auto flex items-start justify-between gap-2 pt-1">
+                <div className="flex flex-1 flex-col gap-2">
+                  <div className="h-2 w-2/3 rounded-full bg-hairline-soft" />
+                  <div className="h-2 w-4/5 rounded-full bg-hairline-soft" />
+                  <div className="h-2 w-1/2 rounded-full bg-hairline-soft" />
+                </div>
+                <SlotKeycap
+                  slotId="ui-prompts"
+                  label="Prompt / Toast"
+                  compact
+                  subtle
+                  {...keyProps}
+                />
               </div>
 
               <SlotKeycap
@@ -371,7 +381,7 @@ function AppWindowCanvas(keyProps: KeyProps) {
             </div>
           </div>
 
-          {/* Right panel (also dockable bottom) */}
+          {/* Right panel (also dockable bottom or scoped to rail page) */}
           <div className="flex flex-col bg-surface/35">
             <div className="flex items-center gap-1 border-b border-hairline-soft px-2.5 py-1.5">
               <span className="inline-flex items-center gap-1 text-[10.5px] text-muted-ink">
@@ -387,13 +397,13 @@ function AppWindowCanvas(keyProps: KeyProps) {
             </div>
             <div className="flex flex-1 flex-col gap-2 p-2.5">
               <div className="flex items-center justify-between gap-1 rounded-[5px] border border-hairline-soft bg-surface/50 px-2 py-1.5">
-                <span className="text-[10.5px] text-muted-ink">Commit</span>
+                <span className="text-[10px] text-muted-ink">Commit</span>
                 <SlotKeycap slotId="sc-menu" compact {...keyProps} />
               </div>
               <div className="flex flex-1 flex-col items-center justify-center gap-1 rounded-[5px] border border-dashed border-hairline-soft px-2 text-center text-[10.5px] text-muted-ink/80">
-                <span>ViewSpec or HTML</span>
+                <span>ViewSpec, UI kit or HTML</span>
                 <span className="text-[9.5px] text-muted-ink/60">
-                  Dock right or bottom
+                  Dock right, bottom, or rail page
                 </span>
               </div>
             </div>
@@ -407,9 +417,7 @@ function AppWindowCanvas(keyProps: KeyProps) {
 function CommandPaletteCanvas(keyProps: KeyProps) {
   return (
     <div className="flex min-h-[276px] items-center justify-center rounded-[7px] border border-hairline bg-surface/25 p-3">
-      {/* Realistic miniature Cmd+K dialog */}
       <div className="w-full max-w-[520px] overflow-hidden rounded-[9px] border border-hairline-strong bg-surface shadow-lg">
-        {/* Search input header */}
         <div className="flex items-center gap-2 border-b border-hairline-soft px-3 py-2">
           <SearchIcon className="size-3.5 text-muted-ink" />
           <span className="flex-1 text-[11.5px] text-muted-ink/80">
@@ -420,7 +428,6 @@ function CommandPaletteCanvas(keyProps: KeyProps) {
           </kbd>
         </div>
 
-        {/* Built-in quiet group */}
         <div className="border-b border-hairline-soft px-2.5 py-1.5">
           <div className="flex items-center justify-between rounded-[5px] px-2 py-0.5 text-[11px] text-muted-ink/75">
             <span className="inline-flex items-center gap-2">
@@ -433,7 +440,6 @@ function CommandPaletteCanvas(keyProps: KeyProps) {
           </div>
         </div>
 
-        {/* Mods group — where all 3 mod contributions appear */}
         <div className="flex flex-col gap-1.5 bg-floor/40 px-2.5 py-2">
           <div className="flex items-center justify-between px-1.5">
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-ink">
@@ -464,7 +470,7 @@ function CommandPaletteCanvas(keyProps: KeyProps) {
             slotId="rail-page"
             icon={<AppWindowIcon className="size-3" />}
             title="Open rail page"
-            subtitle="Auto-added for every app rail page"
+            subtitle="Full page with optional sidebar & embedded thread"
             rightTag="Rail page"
             {...keyProps}
           />
@@ -488,7 +494,6 @@ function BoardAndArtifactCanvas(keyProps: KeyProps) {
         </div>
 
         <div className="grid flex-1 grid-cols-2 gap-2 p-2.5">
-          {/* Column 1 */}
           <div className="flex flex-col gap-2 rounded-[6px] border border-hairline-soft bg-floor/50 p-2">
             <span className="text-[10px] font-medium text-muted-ink">
               In progress
@@ -513,7 +518,6 @@ function BoardAndArtifactCanvas(keyProps: KeyProps) {
             </div>
           </div>
 
-          {/* Column 2 */}
           <div className="flex flex-col gap-2 rounded-[6px] border border-hairline-soft bg-floor/50 p-2">
             <span className="text-[10px] font-medium text-muted-ink">
               Review
@@ -549,31 +553,29 @@ function BoardAndArtifactCanvas(keyProps: KeyProps) {
           </kbd>
         </div>
 
-        <div className="flex flex-1 flex-col gap-2.5 p-3">
+        <div className="flex flex-1 flex-col gap-2 p-2.5">
           <div>
             <div className="mb-1 text-[10px] font-medium text-muted-ink/75">
-              New
+              Built-in
             </div>
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between rounded-[5px] border border-hairline-soft bg-surface/35 px-2.5 py-1.5 text-[11px] text-muted-ink">
-                <span className="inline-flex items-center gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex items-center justify-between rounded-[5px] border border-hairline-soft bg-surface/35 px-2 py-1 text-[10.5px] text-muted-ink">
+                <span className="inline-flex items-center gap-1.5">
                   <TerminalIcon className="size-3" />
                   Terminal
                 </span>
-                <span className="text-[10px] text-muted-ink/60">Shell</span>
               </div>
-              <div className="flex items-center justify-between rounded-[5px] border border-hairline-soft bg-surface/35 px-2.5 py-1.5 text-[11px] text-muted-ink">
-                <span className="inline-flex items-center gap-2">
+              <div className="flex items-center justify-between rounded-[5px] border border-hairline-soft bg-surface/35 px-2 py-1 text-[10.5px] text-muted-ink">
+                <span className="inline-flex items-center gap-1.5">
                   <GlobeIcon className="size-3" />
                   Browser
                 </span>
-                <span className="text-[10px] text-muted-ink/60">Built-in</span>
               </div>
             </div>
           </div>
 
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-ink/85">
                 From mods
               </span>
@@ -582,10 +584,18 @@ function BoardAndArtifactCanvas(keyProps: KeyProps) {
               </span>
             </div>
             <InteractiveMockRow
+              slotId="artifact-tab"
+              icon={<LayersIcon className="size-3" />}
+              title="Thread artefact tab"
+              subtitle="Opens in center tab strip & splits with chat"
+              rightTag="Artefact"
+              {...keyProps}
+            />
+            <InteractiveMockRow
               slotId="panel-tab"
               icon={<PanelRightIcon className="size-3" />}
-              title="Custom mod panel"
-              subtitle="Opens as a dockable tab"
+              title="Dockable mod panel"
+              subtitle="Opens as a right or bottom panel tab"
               rightTag="Panel"
               {...keyProps}
             />
@@ -599,7 +609,6 @@ function BoardAndArtifactCanvas(keyProps: KeyProps) {
 function BotsOverviewCanvas(keyProps: KeyProps) {
   return (
     <div className="flex min-h-[276px] flex-col overflow-hidden rounded-[7px] border border-hairline bg-surface/45">
-      {/* Bots page header (matches bots-overview-page.tsx) */}
       <div className="flex items-center justify-between bg-surface/60 px-3.5 pt-2.5 pb-1.5">
         <div className="flex items-center gap-2">
           <BotIcon className="size-4 text-muted-ink" />
@@ -611,7 +620,6 @@ function BotsOverviewCanvas(keyProps: KeyProps) {
         </span>
       </div>
 
-      {/* ModStatusPills slot="bots" sits directly under header, above the tabs */}
       <div className="flex items-center gap-2 border-b border-hairline-soft bg-surface/40 px-3.5 py-1.5">
         <SlotKeycap
           slotId="bots-pill"
@@ -621,9 +629,7 @@ function BotsOverviewCanvas(keyProps: KeyProps) {
         />
       </div>
 
-      {/* Bots content showing cards + mod prompt/event/RPC hooks */}
-      <div className="grid flex-1 grid-cols-[1fr_1.15fr] gap-3 p-3.5 max-md:grid-cols-1">
-        {/* Bot cards column */}
+      <div className="grid flex-1 grid-cols-[1fr_1.2fr] gap-3 p-3.5 max-md:grid-cols-1">
         <div className="flex flex-col gap-2">
           <div className="rounded-[6px] border border-hairline bg-surface/75 p-2.5">
             <div className="flex items-center justify-between">
@@ -655,30 +661,37 @@ function BotsOverviewCanvas(keyProps: KeyProps) {
               </span>
               <span className="text-[9.5px] text-muted-ink/70">Trigger</span>
             </div>
-            <p className="mt-1 text-[10.5px] text-muted-ink/80">
+            <p className="mt-1 text-[10px] text-muted-ink/80">
               Watches incoming issues and labels priority.
             </p>
           </div>
         </div>
 
-        {/* How mods wire into bots */}
-        <div className="flex flex-col justify-center gap-2 rounded-[6px] border border-dashed border-hairline bg-floor/45 p-3">
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-ink">
+        <div className="flex flex-col justify-center gap-1.5 rounded-[6px] border border-dashed border-hairline bg-floor/45 p-2.5">
+          <span className="px-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-ink">
             How mods connect to Bots
           </span>
           <InteractiveMockRow
             slotId="bot-hooks"
             icon={<BotIcon className="size-3" />}
             title="Watch runs & teach bots"
-            subtitle="onBotEvent + inject RPC usage into bot prompts"
+            subtitle="onBotEvent + extendBotPrompt"
             rightTag="bots.*"
+            {...keyProps}
+          />
+          <InteractiveMockRow
+            slotId="agent-tools"
+            icon={<WrenchIcon className="size-3" />}
+            title="Mod agent tools"
+            subtitle="Direct mod:<id> tools for threads & bots"
+            rightTag="agent.tools"
             {...keyProps}
           />
           <InteractiveMockRow
             slotId="rpc-events"
             icon={<RadioIcon className="size-3" />}
             title="Callable via werk_mods RPC"
-            subtitle="Bots call your mod’s backend methods directly"
+            subtitle="Bots invoke your mod’s backend methods"
             rightTag="rpc.handle"
             {...keyProps}
           />
@@ -690,13 +703,13 @@ function BotsOverviewCanvas(keyProps: KeyProps) {
 
 function HostRuntimeCanvas(keyProps: KeyProps) {
   return (
-    <div className="grid min-h-[276px] grid-cols-2 gap-3 rounded-[7px] border border-hairline bg-surface/30 p-3.5 max-md:grid-cols-1">
-      {/* Left column: Lifecycle & thread/bot hooks */}
-      <div className="flex flex-col gap-2 rounded-[6px] border border-hairline-soft bg-floor/55 p-2.5">
-        <div className="flex items-center justify-between px-1">
+    <div className="grid min-h-[276px] grid-cols-2 gap-3 rounded-[7px] border border-hairline bg-surface/30 p-3 max-md:grid-cols-1">
+      {/* Left column: Threads, agents & bots */}
+      <div className="flex flex-col gap-1.5 rounded-[6px] border border-hairline-soft bg-floor/55 p-2.5">
+        <div className="flex items-center justify-between px-1 pb-0.5">
           <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-ink/90">
             <WebhookIcon className="size-3 text-muted-ink" />
-            Events &amp; lifecycle hooks
+            Threads, agents &amp; bots
           </span>
           <span className="text-[10px] text-muted-ink">host.ts</span>
         </div>
@@ -704,17 +717,25 @@ function HostRuntimeCanvas(keyProps: KeyProps) {
         <InteractiveMockRow
           slotId="thread-hooks"
           icon={<ZapIcon className="size-3" />}
-          title="Thread & turn hooks"
-          subtitle="React to live events & completed turns"
+          title="Thread hooks & prompt context"
+          subtitle="React to events, turns & inject context"
           rightTag="onTurnFinished"
           {...keyProps}
         />
         <InteractiveMockRow
           slotId="thread-actions"
           icon={<MessageSquareIcon className="size-3" />}
-          title="Approvals, messages & files"
-          subtitle="Deliver messages, answer prompts, save files"
+          title="Threads, drafts & approvals"
+          subtitle="Create threads, draft, deliver, approve & files"
           rightTag="threads.*"
+          {...keyProps}
+        />
+        <InteractiveMockRow
+          slotId="agent-tools"
+          icon={<WrenchIcon className="size-3" />}
+          title="Mod agent tools"
+          subtitle="Expose mod:<id> tools to threads & bots"
+          rightTag="agent.tools"
           {...keyProps}
         />
         <InteractiveMockRow
@@ -727,16 +748,24 @@ function HostRuntimeCanvas(keyProps: KeyProps) {
         />
       </div>
 
-      {/* Right column: RPC, live events, storage & secrets */}
-      <div className="flex flex-col gap-2 rounded-[6px] border border-hairline-soft bg-floor/55 p-2.5">
-        <div className="flex items-center justify-between px-1">
+      {/* Right column: MCP, bridge & state */}
+      <div className="flex flex-col gap-1.5 rounded-[6px] border border-hairline-soft bg-floor/55 p-2.5">
+        <div className="flex items-center justify-between px-1 pb-0.5">
           <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-ink/90">
             <CpuIcon className="size-3 text-muted-ink" />
-            Bridge, state &amp; credentials
+            MCP, bridge &amp; state
           </span>
           <span className="text-[10px] text-muted-ink">Node worker</span>
         </div>
 
+        <InteractiveMockRow
+          slotId="mcp-access"
+          icon={<PlugIcon className="size-3" />}
+          title="Connected MCP & portable slots"
+          subtitle="Read MCP apps, approved writes & mcpSlots"
+          rightTag="mcp.*"
+          {...keyProps}
+        />
         <InteractiveMockRow
           slotId="rpc-events"
           icon={<RadioIcon className="size-3" />}
@@ -756,9 +785,9 @@ function HostRuntimeCanvas(keyProps: KeyProps) {
         <InteractiveMockRow
           slotId="storage-secrets"
           icon={<KeyRoundIcon className="size-3" />}
-          title="Storage, secrets & network"
-          subtitle="Disk state, encrypted keys & HTTP"
-          rightTag="storage · secrets"
+          title="Settings, storage, secrets & network"
+          subtitle="Declarative settings, disk state, keys & HTTP"
+          rightTag="settings · secrets"
           {...keyProps}
         />
       </div>
@@ -885,7 +914,6 @@ export function ModSlotMap({
           })}
         </TabsList>
 
-        {/* Fixed height so switching surfaces never shifts content below */}
         <div className="flex min-h-[276px] flex-col justify-center">
           <TabsContent value="window">
             <AppWindowCanvas {...keyProps} />

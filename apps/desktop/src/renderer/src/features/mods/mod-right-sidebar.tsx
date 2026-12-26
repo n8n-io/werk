@@ -527,7 +527,8 @@ export function ModRightSidebar({
 
               {/* Permissions */}
               {(mod.permissions.length > 0 ||
-                (mod.mcp && Object.keys(mod.mcp).length > 0)) && (
+                (mod.mcp && Object.keys(mod.mcp).length > 0) ||
+                (mod.mcpSlots && mod.mcpSlots.length > 0)) && (
                 <div className="border-t border-hairline-soft pt-3.5">
                   <p className="mb-2 type-caption font-semibold text-ink">
                     What it can do
@@ -553,7 +554,9 @@ export function ModRightSidebar({
                   {mod.mcp && Object.keys(mod.mcp).length > 0 && (
                     <div className="mt-2.5 flex flex-col gap-1">
                       <p className="type-caption font-medium text-ink">
-                        Connected MCP tools (read-only)
+                        {mod.permissions.includes('mcp.write')
+                          ? 'Connected MCP tools (read & approved writes)'
+                          : 'Connected MCP tools (read-only)'}
                       </p>
                       <ul className="flex flex-col gap-1">
                         {Object.entries(mod.mcp).map(([server, tools]) => (
@@ -564,10 +567,61 @@ export function ModRightSidebar({
                             <span className="font-mono text-ink">{server}</span>
                             {': '}
                             {tools.includes('*')
-                              ? 'all read-only tools'
+                              ? mod.permissions.includes('mcp.write')
+                                ? 'all tools (writes ask first)'
+                                : 'all read-only tools'
                               : tools.join(', ')}
                           </li>
                         ))}
+                      </ul>
+                    </div>
+                  )}
+                  {mod.mcpSlots && mod.mcpSlots.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-1.5">
+                      <p className="type-caption font-medium text-ink">
+                        Portable MCP slots
+                      </p>
+                      <ul className="flex flex-col gap-1.5">
+                        {mod.mcpSlots.map(slot => {
+                          const bound = slot.boundServers.length > 0;
+
+                          return (
+                            <li
+                              key={slot.spec.id}
+                              className="flex items-start justify-between gap-2 rounded-[5px] border border-hairline-soft bg-surface/50 px-2 py-1.5 type-caption"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-medium text-ink">
+                                    {slot.spec.label}
+                                  </span>
+                                  {slot.spec.write && (
+                                    <span className="rounded-[4px] border border-hairline bg-surface-soft px-1 py-0.25 text-[10px] text-muted-ink">
+                                      writes ask
+                                    </span>
+                                  )}
+                                </div>
+                                {slot.spec.description && (
+                                  <p className="mt-0.5 text-[11px] text-muted-ink">
+                                    {slot.spec.description}
+                                  </p>
+                                )}
+                              </div>
+                              <span
+                                className={cn(
+                                  'shrink-0 font-mono text-[10.5px]',
+                                  bound ? 'text-ink' : 'text-warning-ink',
+                                )}
+                              >
+                                {bound
+                                  ? slot.boundServers.join(', ')
+                                  : slot.spec.required
+                                    ? 'Unbound'
+                                    : 'Optional'}
+                              </span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   )}

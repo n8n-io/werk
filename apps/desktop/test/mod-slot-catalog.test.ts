@@ -142,9 +142,70 @@ describe('computeModSlotOccupancy', () => {
     assert.equal(occ.byMod.size, 0);
   });
 
-  it('keeps all 19 slot ids unique', () => {
+  it('maps artefact tabs, MCP slots, agent tools, drafts, settings, and prompts', () => {
+    const triage = makeMod({
+      id: 'linear-triage',
+      name: 'Linear Triage',
+      permissions: [
+        'ui.slots',
+        'mcp.read',
+        'mcp.write',
+        'agent.tools',
+        'threads.create',
+        'threads.prompt',
+      ],
+      mcpSlots: [
+        {
+          spec: {
+            id: 'issue-tracker',
+            label: 'Issue tracker',
+            match: ['linear'],
+            required: true,
+            write: true,
+          },
+          boundServers: ['linear'],
+        },
+      ],
+      settings: [
+        {
+          key: 'team',
+          type: 'string',
+          label: 'Team',
+          default: 'WERK',
+          value: 'WERK',
+          isSet: false,
+        },
+      ],
+      tools: ['triage_issue'],
+    });
+
+    const snapshot: ModUiSnapshot = {
+      ...EMPTY_SNAPSHOT,
+      artifacts: [
+        {
+          id: 'issue-tab',
+          modId: 'linear-triage',
+          modName: 'Linear Triage',
+          title: 'Linked issue',
+          mode: 'view',
+        },
+      ],
+    };
+
+    const occ = computeModSlotOccupancy([triage], snapshot, false);
+
+    assert.equal(occ.counts.get('artifact-tab'), 1);
+    assert.equal(occ.counts.get('ui-prompts'), 1);
+    assert.equal(occ.counts.get('thread-hooks'), 1);
+    assert.equal(occ.counts.get('thread-actions'), 1);
+    assert.equal(occ.counts.get('agent-tools'), 1);
+    assert.equal(occ.counts.get('mcp-access'), 1);
+    assert.equal(occ.counts.get('storage-secrets'), 1);
+  });
+
+  it('keeps all 23 slot ids unique', () => {
     const ids = new Set(MOD_SLOT_ENTRIES.map(s => s.id));
     assert.equal(ids.size, MOD_SLOT_ENTRIES.length);
-    assert.equal(MOD_SLOT_ENTRIES.length, 19);
+    assert.equal(MOD_SLOT_ENTRIES.length, 23);
   });
 });

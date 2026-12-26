@@ -932,6 +932,12 @@ test('Phase 3: portable mcpSlots, wildcard discovery, approval-gated mcp.write, 
 
   await manager.start();
 
+  // 0. Settings view exposes resolved portable mcpSlots bindings
+  const modView = manager.view().mods.find(m => m.id === 'portable-mcp-mod');
+  assert.equal(modView?.mcpSlots?.length, 1);
+  assert.equal(modView?.mcpSlots?.[0]?.spec.id, 'workflow-engine');
+  assert.deepEqual(modView?.mcpSlots?.[0]?.boundServers, ['n8n-internal']);
+
   // 1. Portable slot auto-matches 'n8n-internal' and exposes both read & write tools
   const slotInfo = (await manager.callRpc(
     'portable-mcp-mod',
