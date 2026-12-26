@@ -364,6 +364,7 @@ export class OpenAIRealtimeClient {
           instructions,
           tools: VOICE_TOOLS,
           tool_choice: 'auto',
+          truncation: {type: 'retention_ratio', retention_ratio: 0.8},
           output_modalities: this.spokenReplies ? ['audio'] : ['text'],
           audio: {
             input: {

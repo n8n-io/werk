@@ -190,6 +190,15 @@ export interface VoicePendingApproval {
   }>;
 }
 
+export interface VoiceSessionTurn {
+  /** What the user asked the voice controller in this turn. */
+  userRequest: string;
+  /** Tool calls the voice controller executed for that request, with actual outcomes. */
+  actions: Array<{tool: string; summary: string; ok: boolean}>;
+  /** What the voice assistant replied in this turn (clipped for prompt compactness). */
+  assistantReply?: string;
+}
+
 export interface VoiceAppSnapshot {
   activeProjectId: string | null;
   activeProjectName: string | null;
@@ -218,6 +227,8 @@ export interface VoiceAppSnapshot {
   changesCount?: number;
   openTabs?: VoiceTabInfo[];
   activeThreadContext?: VoiceThreadContext | null;
+  /** Recent user requests and executed actions from this voice session (separate from the Chat thread). */
+  recentVoiceTurns?: VoiceSessionTurn[];
   capabilities?: VoiceCapabilities;
   pendingApproval: VoicePendingApproval | null;
   projects: VoiceProjectInfo[];
@@ -259,6 +270,12 @@ export interface VoiceAppBridge {
     includePendingComments?: boolean;
     includeDraft?: boolean;
   }) => Promise<void> | void;
+  runTerminalCommand?: (opts: {
+    command: string;
+    submit: boolean;
+    tab?: string;
+    newTab?: boolean;
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   stopTurn: (threadId?: string) => void;
   readThread?: (opts?: number | {limit?: number; threadId?: string}) =>
     | Promise<{
@@ -281,6 +298,15 @@ export interface VoiceAppBridge {
       };
   readActiveTab?: (opts?: {
     tab?: string;
+  }) => Promise<VoiceToolResult> | VoiceToolResult;
+  readCurrentView?: () => Promise<VoiceToolResult> | VoiceToolResult;
+  setComposerDraft?: (opts: {
+    text: string;
+    mode?: 'replace' | 'append' | 'clear';
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
+  gitAction?: (opts: {
+    action: 'status' | 'stage_all' | 'commit' | 'push' | 'pull';
+    message?: string;
   }) => Promise<VoiceToolResult> | VoiceToolResult;
   respondToApproval: (opts: {
     requestId: string;

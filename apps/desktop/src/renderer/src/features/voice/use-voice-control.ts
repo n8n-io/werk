@@ -22,6 +22,7 @@ import type {
   VoiceAppBridge,
   VoiceAppSnapshot,
   VoiceMode,
+  VoiceSessionTurn,
   VoiceStatus,
 } from './voice-types';
 import {
@@ -31,6 +32,7 @@ import {
 } from './ws-realtime-clients';
 
 const MAX_ACTION_LOGS = 4;
+const MAX_VOICE_TURNS = 8;
 
 /** Tools that intentionally move the user's active thread/project focus within a turn. */
 const NAVIGATION_ANCHOR_RESET_TOOLS = new Set([
@@ -158,6 +160,41 @@ export function useVoiceControl(
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
   const turnActiveRef = useRef(false);
+  const voiceTurnsRef = useRef<VoiceSessionTurn[]>([]);
+  const currentTurnRef = useRef<VoiceSessionTurn | null>(null);
+
+  const withVoiceTurns = useCallback(
+    (snapshot: VoiceAppSnapshot): VoiceAppSnapshot =>
+      voiceTurnsRef.current.length > 0
+        ? {...snapshot, recentVoiceTurns: [...voiceTurnsRef.current]}
+        : snapshot,
+    [],
+  );
+
+  const commitCurrentVoiceTurn = useCallback((): boolean => {
+    const turn = currentTurnRef.current;
+    currentTurnRef.current = null;
+    if (!turn) return false;
+
+    const req = turn.userRequest.trim();
+    if (!req && turn.actions.length === 0) return false;
+
+    const reply = turn.assistantReply?.trim();
+    const clippedReply =
+      reply && reply.length > 180 ? `${reply.slice(0, 179)}…` : reply;
+
+    voiceTurnsRef.current = [
+      ...voiceTurnsRef.current,
+      {
+        userRequest: req || '(voice request)',
+        actions: turn.actions,
+        ...(clippedReply ? {assistantReply: clippedReply} : {}),
+      },
+    ].slice(-MAX_VOICE_TURNS);
+
+    return true;
+  }, []);
+
   const snapshotTimerRef = useRef<number | null>(null);
   const lastContextKeyRef = useRef<string | null>(null);
   const modeRef = useRef(mode);
@@ -221,7 +258,7 @@ export function useVoiceControl(
       // so the voice agent stays aligned when the user speaks right after switching focus.
       if (contextChanged) {
         lastContextKeyRef.current = contextKey;
-        clientRef.current.updateSnapshot(snapshot);
+        clientRef.current.updateSnapshot(withVoiceTurns(snapshot));
 
         return;
       }
@@ -234,11 +271,13 @@ export function useVoiceControl(
             snapshotRef.current,
           );
 
-          clientRef.current?.updateSnapshot(snapshotRef.current);
+          clientRef.current?.updateSnapshot(
+            withVoiceTurns(snapshotRef.current),
+          );
         }
       }, 350);
     },
-    [],
+    [withVoiceTurns],
   );
 
   const stop = useCallback(() => {
@@ -253,6 +292,8 @@ export function useVoiceControl(
 
     turnActiveRef.current = false;
     turnAnchorRef.current = null;
+    voiceTurnsRef.current = [];
+    currentTurnRef.current = null;
     const c = clientRef.current;
     clientRef.current = null;
     if (c) c.disconnect();
@@ -286,6 +327,7 @@ export function useVoiceControl(
     setAssistantText('');
     setActiveTool(null);
     setActions([]);
+    currentTurnRef.current = null;
     statusRef.current = 'connecting';
     setStatus('connecting');
 
@@ -395,7 +437,7 @@ export function useVoiceControl(
 
               if (latestKey !== lastContextKeyRef.current) {
                 lastContextKeyRef.current = latestKey;
-                client.updateSnapshot(snapshotRef.current);
+                client.updateSnapshot(withVoiceTurns(snapshotRef.current));
               }
             }
           }
@@ -404,13 +446,56 @@ export function useVoiceControl(
           if (!isCurrent()) return;
           emitLevel(next);
         },
-        onTranscript: text => {
+        onTranscript: (text, final) => {
           if (!isCurrent()) return;
           setTranscript(text);
+          const trimmed = text.trim();
+          if (!trimmed) return;
+
+          if (currentTurnRef.current) {
+            currentTurnRef.current.userRequest = trimmed;
+          } else if (final && voiceTurnsRef.current.length > 0) {
+            const last =
+              voiceTurnsRef.current[voiceTurnsRef.current.length - 1]!;
+
+            if (last.userRequest === '(voice request)') {
+              voiceTurnsRef.current = [
+                ...voiceTurnsRef.current.slice(0, -1),
+                {...last, userRequest: trimmed},
+              ];
+
+              if (
+                !turnActiveRef.current &&
+                snapshotRef.current &&
+                clientRef.current === client
+              ) {
+                client.updateSnapshot(withVoiceTurns(snapshotRef.current));
+              }
+            }
+          }
         },
         onAssistantText: text => {
           if (!isCurrent()) return;
           setAssistantText(text);
+          const trimmed = text.trim();
+          if (!trimmed) return;
+
+          if (currentTurnRef.current) {
+            currentTurnRef.current.assistantReply = trimmed;
+          } else if (voiceTurnsRef.current.length > 0) {
+            const last =
+              voiceTurnsRef.current[voiceTurnsRef.current.length - 1]!;
+
+            if (!last.assistantReply) {
+              const clipped =
+                trimmed.length > 180 ? `${trimmed.slice(0, 179)}…` : trimmed;
+
+              voiceTurnsRef.current = [
+                ...voiceTurnsRef.current.slice(0, -1),
+                {...last, assistantReply: clipped},
+              ];
+            }
+          }
         },
         onModel: m => {
           if (!isCurrent()) return;
@@ -437,6 +522,7 @@ export function useVoiceControl(
         onSpeechStart: () => {
           if (!isCurrent()) return;
           turnActiveRef.current = true;
+          currentTurnRef.current = {userRequest: '', actions: []};
 
           if (snapshotRef.current) {
             turnAnchorRef.current = snapshotRef.current;
@@ -451,13 +537,14 @@ export function useVoiceControl(
 
           turnActiveRef.current = false;
           turnAnchorRef.current = null;
+          const committed = commitCurrentVoiceTurn();
 
           if (snapshotRef.current && clientRef.current === client) {
             const latestKey = getVoiceActiveContextKey(snapshotRef.current);
 
-            if (latestKey !== lastContextKeyRef.current) {
+            if (committed || latestKey !== lastContextKeyRef.current) {
               lastContextKeyRef.current = latestKey;
-              client.updateSnapshot(snapshotRef.current);
+              client.updateSnapshot(withVoiceTurns(snapshotRef.current));
             }
           }
         },
@@ -517,12 +604,26 @@ export function useVoiceControl(
           if (
             isCurrent() &&
             result.ok &&
-            NAVIGATION_ANCHOR_RESET_TOOLS.has(name)
+            (NAVIGATION_ANCHOR_RESET_TOOLS.has(name) ||
+              (name === 'run_app_script' &&
+                Boolean(
+                  (result.data as {navigated?: boolean} | undefined)?.navigated,
+                )))
           ) {
             turnAnchorRef.current = null;
           }
 
           if (isCurrent()) {
+            if (!currentTurnRef.current) {
+              currentTurnRef.current = {userRequest: '', actions: []};
+            }
+
+            currentTurnRef.current.actions.push({
+              tool: name,
+              summary: result.summary,
+              ok: result.ok,
+            });
+
             setActions(prev => [
               {
                 id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -562,7 +663,7 @@ export function useVoiceControl(
         );
 
         await client.connect({
-          snapshot: snapshotRef.current,
+          snapshot: withVoiceTurns(snapshotRef.current),
           mode: modeRef.current,
           spokenReplies: spokenRef.current,
           model: connectModel,
@@ -577,7 +678,13 @@ export function useVoiceControl(
         startingRef.current = false;
       }
     }
-  }, [emitLevel, finishSessionTelemetry, stop]);
+  }, [
+    commitCurrentVoiceTurn,
+    emitLevel,
+    finishSessionTelemetry,
+    stop,
+    withVoiceTurns,
+  ]);
 
   const toggle = useCallback(() => {
     if (!enabledRef.current) return;
@@ -589,15 +696,18 @@ export function useVoiceControl(
     }
   }, [start, stop]);
 
-  const setMode = useCallback((next: VoiceMode) => {
-    modeRef.current = next;
-    setModeState(next);
-    setPttHeld(false);
+  const setMode = useCallback(
+    (next: VoiceMode) => {
+      modeRef.current = next;
+      setModeState(next);
+      setPttHeld(false);
 
-    if (snapshotRef.current) {
-      clientRef.current?.setMode(next, snapshotRef.current);
-    }
-  }, []);
+      if (snapshotRef.current) {
+        clientRef.current?.setMode(next, withVoiceTurns(snapshotRef.current));
+      }
+    },
+    [withVoiceTurns],
+  );
 
   const toggleMute = useCallback(() => {
     setMuted(prev => {
@@ -616,12 +726,15 @@ export function useVoiceControl(
       spokenRef.current = next;
 
       if (snapshotRef.current) {
-        clientRef.current?.setSpokenReplies(next, snapshotRef.current);
+        clientRef.current?.setSpokenReplies(
+          next,
+          withVoiceTurns(snapshotRef.current),
+        );
       }
 
       return next;
     });
-  }, []);
+  }, [withVoiceTurns]);
 
   const requestMicPermission = useCallback(async () => {
     const desktop = local();
@@ -655,13 +768,14 @@ export function useVoiceControl(
     if (snapshotRef.current) {
       turnAnchorRef.current = snapshotRef.current;
       turnActiveRef.current = true;
+      currentTurnRef.current = {userRequest: '', actions: []};
       lastContextKeyRef.current = getVoiceActiveContextKey(snapshotRef.current);
-      clientRef.current.updateSnapshot(snapshotRef.current);
+      clientRef.current.updateSnapshot(withVoiceTurns(snapshotRef.current));
     }
 
     setPttHeld(true);
     clientRef.current.pttStart();
-  }, []);
+  }, [withVoiceTurns]);
 
   const pttEnd = useCallback(() => {
     if (modeRef.current !== 'ptt' || !clientRef.current) return;

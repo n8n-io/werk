@@ -1,3 +1,4 @@
+import {runVoiceAppScript} from './voice-script-runner';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -974,12 +975,24 @@ export async function executeVoiceTool(
         ...(includeDraft !== undefined && {includeDraft}),
       });
 
+      const targetRunning = targetThreadId
+        ? snap.threads.find(t => t.id === targetThreadId)?.status === 'running'
+        : anchor.activeThreadRunning;
+
       const preview = text.length > 42 ? `${text.slice(0, 42)}...` : text;
+      const actionVerb = targetRunning
+        ? mode === 'steer'
+          ? 'Steered Chat'
+          : 'Queued in Chat'
+        : 'Sent';
 
       return {
         ok: true,
-        summary: `Sent${targetLabel}: "${preview}"`,
+        summary: `${actionVerb}${targetLabel}: "${preview}"`,
         data: {
+          sentToChatThread: true,
+          queued: Boolean(targetRunning && mode !== 'steer'),
+          steered: Boolean(targetRunning && mode === 'steer'),
           threadId: targetThreadId ?? anchor.activeThreadId,
           threadTitle:
             targetLabel.replace(/^ to /, '') ||
@@ -987,6 +1000,71 @@ export async function executeVoiceTool(
             'active thread',
           activeView: snap.activeView,
           activeTab: snap.activeTab?.title ?? null,
+        },
+      };
+    }
+
+    case 'run_terminal_command': {
+      if (!bridge.runTerminalCommand) {
+        return {
+          ok: false,
+          summary: 'Terminal unavailable',
+          detail: 'Terminal command execution is not available in this view.',
+        };
+      }
+
+      if (anchor.capabilities?.canOpenTerminal === false) {
+        return {
+          ok: false,
+          summary: 'Terminal unavailable',
+          detail: 'Open a local project thread to use the terminal.',
+        };
+      }
+
+      const command =
+        typeof rawArgs.command === 'string'
+          ? rawArgs.command.replace(/[\r\n]+$/, '')
+          : '';
+
+      if (!command.trim()) {
+        return {
+          ok: false,
+          summary: 'Empty command',
+          detail: 'Tell me what command to type in the terminal.',
+        };
+      }
+
+      const submit =
+        rawArgs.submit === undefined ? true : parseBoolArg(rawArgs.submit);
+
+      const tab =
+        typeof rawArgs.tab === 'string' && rawArgs.tab.trim()
+          ? rawArgs.tab.trim()
+          : undefined;
+
+      const newTab = parseBoolArg(rawArgs.new_tab);
+
+      const res = await bridge.runTerminalCommand({
+        command,
+        submit,
+        tab,
+        newTab,
+      });
+
+      if (res) return res;
+
+      const preview =
+        command.length > 42 ? `${command.slice(0, 42)}...` : command;
+
+      return {
+        ok: true,
+        summary: submit
+          ? `Ran in terminal: "${preview}"`
+          : `Typed in terminal: "${preview}"`,
+        data: {
+          command,
+          submitted: submit,
+          tab: tab ?? null,
         },
       };
     }
@@ -1470,6 +1548,19 @@ export async function executeVoiceTool(
       if (theme) parts.push(`theme to ${theme}`);
 
       return {ok: true, summary: `Set ${parts.join(', ')}`};
+    }
+
+    case 'run_app_script': {
+      const code = typeof rawArgs.code === 'string' ? rawArgs.code : '';
+      const title =
+        typeof rawArgs.title === 'string' ? rawArgs.title : undefined;
+
+      return runVoiceAppScript({
+        title,
+        code,
+        bridge,
+        executeTool: executeVoiceTool,
+      });
     }
 
     case 'end_voice_session': {

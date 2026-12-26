@@ -226,6 +226,12 @@ export function fillDraft(key: string, text: string): void {
   window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
 }
 
+/** Replaces (or clears when empty) the draft text for `key` and refreshes any open composer box. */
+export function replaceDraft(key: string, text: string): void {
+  keptDrafts.set(key, text ? [text] : []);
+  window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
+}
+
 /** Runs `fn` with the key of each box filled from outside. */
 export function onFillDraft(fn: (key: string) => void): () => void {
   const listener = (e: Event) => fn((e as CustomEvent<string>).detail);

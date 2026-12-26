@@ -590,6 +590,9 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
               parts: [{text: instructions}],
             },
             tools: [{functionDeclarations}],
+            contextWindowCompression: {
+              slidingWindow: {},
+            },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
           },

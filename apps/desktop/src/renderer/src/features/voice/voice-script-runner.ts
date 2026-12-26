@@ -1,0 +1,596 @@
+import type {
+  VoiceAppBridge,
+  VoiceApprovalPolicy,
+  VoiceNetworkAccess,
+  VoicePanelTab,
+  VoiceSettingsTab,
+  VoiceThemePreference,
+  VoiceToolResult,
+  VoiceUiAction,
+  VoiceView,
+} from './voice-types';
+
+const DEFAULT_SCRIPT_TIMEOUT_MS = 10_000;
+const MAX_SERIALIZED_RESULT_CHARS = 3500;
+
+const NAVIGATION_TOOLS = new Set([
+  'switch_thread',
+  'switch_project',
+  'new_thread',
+  'open_bot',
+]);
+
+type ToolExecutor = (
+  name: string,
+  args: Record<string, unknown>,
+  bridge: VoiceAppBridge,
+) => Promise<VoiceToolResult>;
+
+const AsyncFunction = Object.getPrototypeOf(async function () {})
+  .constructor as new (
+  ...args: string[]
+) => (...fnArgs: unknown[]) => Promise<unknown>;
+
+function sanitizeResult(value: unknown): unknown {
+  if (value === undefined) return {ok: true};
+
+  try {
+    const text = JSON.stringify(value);
+
+    if (typeof text !== 'string') return {ok: true};
+
+    if (text.length <= MAX_SERIALIZED_RESULT_CHARS) {
+      return JSON.parse(text) as unknown;
+    }
+
+    return {
+      ok: true,
+      truncated: true,
+      preview: `${text.slice(0, MAX_SERIALIZED_RESULT_CHARS)}…`,
+    };
+  } catch {
+    return {
+      ok: true,
+      value: String(value).slice(0, MAX_SERIALIZED_RESULT_CHARS),
+    };
+  }
+}
+
+function summarizeSubActions(
+  title: string,
+  subActions: Array<{tool: string; summary: string; ok: boolean}>,
+): string {
+  if (subActions.length === 0) return title || 'Ran app script';
+  if (subActions.length === 1) return subActions[0]?.summary ?? title;
+
+  const okCount = subActions.filter(a => a.ok).length;
+
+  return title
+    ? `${title} (${okCount}/${subActions.length} steps)`
+    : `Ran ${subActions.length} app actions`;
+}
+
+export interface RunVoiceAppScriptOptions {
+  title?: string;
+  code: string;
+  bridge: VoiceAppBridge;
+  executeTool: ToolExecutor;
+  timeoutMs?: number;
+}
+
+export async function runVoiceAppScript(
+  opts: RunVoiceAppScriptOptions,
+): Promise<VoiceToolResult> {
+  const title = (opts.title ?? '').trim() || 'App script';
+  const rawCode = opts.code.trim();
+
+  if (!rawCode) {
+    return {
+      ok: false,
+      summary: 'Missing script code',
+      detail: 'Provide JavaScript code using the `app` API.',
+    };
+  }
+
+  const subActions: Array<{tool: string; summary: string; ok: boolean}> = [];
+  let navigated = false;
+
+  const callTool = async (
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<VoiceToolResult> => {
+    const res = await opts.executeTool(name, args, opts.bridge);
+    subActions.push({tool: name, summary: res.summary, ok: res.ok});
+
+    if (res.ok && NAVIGATION_TOOLS.has(name)) {
+      navigated = true;
+    }
+
+    return res;
+  };
+
+  const app = {
+    state: () => {
+      const s = opts.bridge.getSnapshot();
+
+      return {
+        activeProjectId: s.activeProjectId,
+        activeProjectName: s.activeProjectName,
+        activeThreadId: s.activeThreadId,
+        activeThreadTitle: s.activeThreadTitle,
+        activeThreadRunning: s.activeThreadRunning,
+        activeView: s.activeView,
+        activeViewDetail: s.activeViewDetail ?? null,
+        activeTab: s.activeTab ?? null,
+        visibleTabs: s.visibleTabs ?? [],
+        openTabs: s.openTabs ?? [],
+        composerState: s.composerState ?? null,
+        activeSelection: s.activeSelection ?? null,
+        sidebarOpen: s.sidebarOpen,
+        panelOpen: s.panelOpen,
+        panelTab: s.panelTab,
+        changesCount: s.changesCount ?? 0,
+        modelId: s.modelId,
+        modelName: s.modelName,
+        effort: s.effort,
+        policy: s.policy ?? null,
+        network: s.network ?? null,
+        pendingApproval: s.pendingApproval,
+        recentVoiceTurns: s.recentVoiceTurns ?? [],
+        projects: s.projects,
+        threads: s.threads,
+        bots: s.bots,
+        models: s.models,
+      };
+    },
+    view: {
+      read: async () => {
+        if (opts.bridge.readCurrentView) {
+          const res = await opts.bridge.readCurrentView();
+          subActions.push({
+            tool: 'read_current_view',
+            summary: res.summary,
+            ok: res.ok,
+          });
+
+          return res;
+        }
+
+        return callTool('read_active_tab', {});
+      },
+      navigate: (
+        view: VoiceView,
+        navOpts?: {settingsTab?: VoiceSettingsTab; project?: string},
+      ) =>
+        callTool('navigate_view', {
+          view,
+          ...(navOpts?.settingsTab ? {settings_tab: navOpts.settingsTab} : {}),
+          ...(navOpts?.project ? {project: navOpts.project} : {}),
+        }),
+    },
+    threads: {
+      list: () => opts.bridge.getSnapshot().threads,
+      search: async (
+        query?: string,
+        status?: 'running' | 'waiting' | 'unread' | 'failed',
+      ) => {
+        const res = await callTool('search_threads', {
+          ...(query ? {query} : {}),
+          ...(status ? {status} : {}),
+        });
+
+        const found = (res.data as {matches?: unknown[]} | undefined)?.matches;
+
+        return Array.isArray(found) ? found : [];
+      },
+      switch: (
+        threadOrOpts:
+          | string
+          | {
+              thread?: string;
+              threadId?: string;
+              query?: string;
+              waiting?: boolean;
+              unread?: boolean;
+              failed?: boolean;
+              direction?: 'next' | 'previous';
+            },
+      ) => {
+        if (typeof threadOrOpts === 'string') {
+          const exact = opts.bridge
+            .getSnapshot()
+            .threads.some(t => t.id === threadOrOpts);
+
+          return callTool(
+            'switch_thread',
+            exact ? {thread_id: threadOrOpts} : {query: threadOrOpts},
+          );
+        }
+
+        const q = threadOrOpts.query ?? threadOrOpts.thread;
+        const tid = threadOrOpts.threadId;
+
+        return callTool('switch_thread', {
+          ...(tid ? {thread_id: tid} : {}),
+          ...(q ? {query: q} : {}),
+          ...(threadOrOpts.waiting ? {waiting: true} : {}),
+          ...(threadOrOpts.unread ? {unread: true} : {}),
+          ...(threadOrOpts.failed ? {failed: true} : {}),
+          ...(threadOrOpts.direction
+            ? {direction: threadOrOpts.direction}
+            : {}),
+        });
+      },
+      read: (
+        threadOrOpts?:
+          | string
+          | {thread?: string; threadId?: string; limit?: number},
+      ) => {
+        if (typeof threadOrOpts === 'string') {
+          return callTool('read_thread', {thread_id: threadOrOpts});
+        }
+
+        const tid = threadOrOpts?.threadId ?? threadOrOpts?.thread;
+
+        return callTool('read_thread', {
+          ...(tid ? {thread_id: tid} : {}),
+          ...(threadOrOpts?.limit ? {limit: threadOrOpts.limit} : {}),
+        });
+      },
+      create: (createOpts?: {
+        project?: string;
+        freshWorktree?: boolean;
+        prompt?: string;
+      }) =>
+        callTool('new_thread', {
+          ...(createOpts?.project ? {project: createOpts.project} : {}),
+          ...(createOpts?.freshWorktree ? {fresh_worktree: true} : {}),
+          ...(createOpts?.prompt ? {prompt: createOpts.prompt} : {}),
+        }),
+      send: (
+        text: string,
+        sendOpts?: {
+          thread?: string;
+          mode?: 'steer' | 'queue';
+          includeDraft?: boolean;
+          includePendingComments?: boolean;
+        },
+      ) =>
+        callTool('send_message', {
+          text,
+          ...(sendOpts?.thread ? {thread: sendOpts.thread} : {}),
+          ...(sendOpts?.mode ? {mode: sendOpts.mode} : {}),
+          ...(sendOpts?.includeDraft ? {include_draft: true} : {}),
+          ...(sendOpts?.includePendingComments
+            ? {include_pending_comments: true}
+            : {}),
+        }),
+      stop: (thread?: string) => callTool('stop_turn', thread ? {thread} : {}),
+      rename: (titleArg: string, thread?: string) =>
+        callTool('manage_thread', {
+          action: 'rename',
+          title: titleArg,
+          ...(thread ? {thread} : {}),
+        }),
+      archive: (thread?: string) =>
+        callTool('manage_thread', {
+          action: 'archive',
+          ...(thread ? {thread} : {}),
+        }),
+      unarchive: (thread: string) =>
+        callTool('manage_thread', {action: 'unarchive', thread}),
+      delete: (thread?: string, confirmed = false) =>
+        callTool('manage_thread', {
+          action: 'delete',
+          ...(thread ? {thread} : {}),
+          confirmed,
+        }),
+      fork: (thread?: string) =>
+        callTool('manage_thread', {
+          action: 'fork',
+          ...(thread ? {thread} : {}),
+        }),
+      export: (thread?: string) =>
+        callTool('manage_thread', {
+          action: 'export',
+          ...(thread ? {thread} : {}),
+        }),
+      import: () => callTool('manage_thread', {action: 'import'}),
+    },
+    terminal: {
+      open: () => callTool('control_ui', {action: 'open_terminal'}),
+      run: (
+        command: string,
+        termOpts?: {submit?: boolean; tab?: string; newTab?: boolean},
+      ) =>
+        callTool('run_terminal_command', {
+          command,
+          ...(termOpts?.submit !== undefined ? {submit: termOpts.submit} : {}),
+          ...(termOpts?.tab ? {tab: termOpts.tab} : {}),
+          ...(termOpts?.newTab ? {new_tab: true} : {}),
+        }),
+      read: (tab?: string) =>
+        callTool('read_active_tab', {tab: tab ?? 'terminal'}),
+    },
+    composer: {
+      get: () => opts.bridge.getSnapshot().composerState ?? null,
+      setDraft: async (text: string) => {
+        if (!opts.bridge.setComposerDraft) {
+          return {
+            ok: false,
+            summary: 'Composer draft control is unavailable',
+          };
+        }
+
+        const res = (await opts.bridge.setComposerDraft({
+          text,
+          mode: 'replace',
+        })) ?? {ok: true, summary: 'Updated composer draft'};
+
+        subActions.push({
+          tool: 'composer.setDraft',
+          summary: res.summary,
+          ok: res.ok,
+        });
+
+        return res;
+      },
+      appendDraft: async (text: string) => {
+        if (!opts.bridge.setComposerDraft) {
+          return {
+            ok: false,
+            summary: 'Composer draft control is unavailable',
+          };
+        }
+
+        const res = (await opts.bridge.setComposerDraft({
+          text,
+          mode: 'append',
+        })) ?? {ok: true, summary: 'Appended to composer draft'};
+
+        subActions.push({
+          tool: 'composer.appendDraft',
+          summary: res.summary,
+          ok: res.ok,
+        });
+
+        return res;
+      },
+      clearDraft: async () => {
+        if (!opts.bridge.setComposerDraft) {
+          return {
+            ok: false,
+            summary: 'Composer draft control is unavailable',
+          };
+        }
+
+        const res = (await opts.bridge.setComposerDraft({
+          text: '',
+          mode: 'clear',
+        })) ?? {ok: true, summary: 'Cleared composer draft'};
+
+        subActions.push({
+          tool: 'composer.clearDraft',
+          summary: res.summary,
+          ok: res.ok,
+        });
+
+        return res;
+      },
+    },
+    approval: {
+      respond: (
+        decision: boolean | 'approve' | 'deny',
+        respOpts?: {note?: string; remember?: boolean},
+      ) =>
+        callTool('respond_to_approval', {
+          approved:
+            typeof decision === 'boolean' ? decision : decision === 'approve',
+          ...(respOpts?.note ? {note: respOpts.note} : {}),
+          ...(respOpts?.remember ? {remember: true} : {}),
+        }),
+      answerQuestion: (
+        answers?: unknown[],
+        ansOpts?: {skip?: boolean; skipped?: boolean},
+      ) =>
+        callTool('answer_question', {
+          ...(answers ? {answers} : {}),
+          ...(ansOpts?.skip || ansOpts?.skipped ? {skip: true} : {}),
+        }),
+    },
+    ui: {
+      navigate: (
+        view: VoiceView,
+        navOpts?: {settingsTab?: VoiceSettingsTab; project?: string},
+      ) =>
+        callTool('navigate_view', {
+          view,
+          ...(navOpts?.settingsTab ? {settings_tab: navOpts.settingsTab} : {}),
+          ...(navOpts?.project ? {project: navOpts.project} : {}),
+        }),
+      control: (
+        action: VoiceUiAction,
+        ctrlOpts?: {
+          url?: string;
+          path?: string;
+          tab?: string;
+          panelTab?: VoicePanelTab;
+        },
+      ) =>
+        callTool('control_ui', {
+          action,
+          ...(ctrlOpts?.url ? {url: ctrlOpts.url} : {}),
+          ...(ctrlOpts?.path ? {path: ctrlOpts.path} : {}),
+          ...(ctrlOpts?.tab ? {tab: ctrlOpts.tab} : {}),
+          ...(ctrlOpts?.panelTab ? {panel_tab: ctrlOpts.panelTab} : {}),
+        }),
+      readTab: (tab?: string) => callTool('read_active_tab', tab ? {tab} : {}),
+      openBot: (bot: string, message?: string) =>
+        callTool('open_bot', {bot, ...(message ? {message} : {})}),
+      switchProject: (project: string) => callTool('switch_project', {project}),
+    },
+    worktrees: {
+      create: (project?: string) =>
+        callTool('new_worktree', project ? {project} : {}),
+      manage: (project?: string) =>
+        callTool('manage_worktrees', project ? {project} : {}),
+    },
+    settings: {
+      setModel: (modelOpts: {
+        model?: string;
+        effort?: string;
+        subagentModel?: string;
+        subagentEffort?: string;
+      }) =>
+        callTool('set_model', {
+          ...(modelOpts.model ? {model: modelOpts.model} : {}),
+          ...(modelOpts.effort ? {effort: modelOpts.effort} : {}),
+          ...(modelOpts.subagentModel
+            ? {subagent_model: modelOpts.subagentModel}
+            : {}),
+          ...(modelOpts.subagentEffort
+            ? {subagent_effort: modelOpts.subagentEffort}
+            : {}),
+        }),
+      update: (updOpts: {
+        policy?: VoiceApprovalPolicy;
+        network?: VoiceNetworkAccess;
+        theme?: VoiceThemePreference;
+      }) => callTool('update_settings', updOpts),
+    },
+    git: {
+      status: async () => {
+        if (!opts.bridge.gitAction) {
+          return {ok: false, summary: 'Git actions are unavailable here'};
+        }
+
+        const res = await opts.bridge.gitAction({action: 'status'});
+        subActions.push({tool: 'git.status', summary: res.summary, ok: res.ok});
+
+        return res;
+      },
+      stageAll: async () => {
+        if (!opts.bridge.gitAction) {
+          return {ok: false, summary: 'Git actions are unavailable here'};
+        }
+
+        const res = await opts.bridge.gitAction({action: 'stage_all'});
+        subActions.push({
+          tool: 'git.stageAll',
+          summary: res.summary,
+          ok: res.ok,
+        });
+
+        return res;
+      },
+      commit: async (message: string | {message?: string}) => {
+        if (!opts.bridge.gitAction) {
+          return {ok: false, summary: 'Git actions are unavailable here'};
+        }
+
+        let msg = '';
+
+        if (typeof message === 'string') {
+          msg = message;
+        } else if (typeof message?.message === 'string') {
+          msg = message.message;
+        }
+
+        const res = await opts.bridge.gitAction({
+          action: 'commit',
+          message: msg,
+        });
+
+        subActions.push({tool: 'git.commit', summary: res.summary, ok: res.ok});
+
+        return res;
+      },
+      push: async () => {
+        if (!opts.bridge.gitAction) {
+          return {ok: false, summary: 'Git actions are unavailable here'};
+        }
+
+        const res = await opts.bridge.gitAction({action: 'push'});
+        subActions.push({tool: 'git.push', summary: res.summary, ok: res.ok});
+
+        return res;
+      },
+      pull: async () => {
+        if (!opts.bridge.gitAction) {
+          return {ok: false, summary: 'Git actions are unavailable here'};
+        }
+
+        const res = await opts.bridge.gitAction({action: 'pull'});
+        subActions.push({tool: 'git.pull', summary: res.summary, ok: res.ok});
+
+        return res;
+      },
+    },
+  };
+
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  try {
+    const runPromise = (async () => {
+      const fn = new AsyncFunction('app', rawCode);
+      let output = await fn(app);
+
+      // Realtime models occasionally wrap scripts in an uninvoked arrow/function
+      // expression like `async () => { ... }` instead of a bare function body.
+      if (typeof output === 'function') {
+        output = await (output as (a: typeof app) => unknown)(app);
+      } else if (
+        output === undefined &&
+        subActions.length === 0 &&
+        /^(async\s+)?(\(.*?\)|\w+)\s*=>/.test(rawCode)
+      ) {
+        const invokeFn = new AsyncFunction('app', `return (${rawCode})(app);`);
+        output = await invokeFn(app);
+      }
+
+      return output;
+    })();
+
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`Script timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+
+    const output = await Promise.race([runPromise, timeoutPromise]);
+    const sanitized = sanitizeResult(output);
+    const failedSub = subActions.filter(a => !a.ok);
+    const allFailed =
+      subActions.length > 0 && failedSub.length === subActions.length;
+
+    return {
+      ok: !allFailed,
+      summary: summarizeSubActions(title, subActions),
+      ...(allFailed && failedSub[0] ? {detail: failedSub[0].summary} : {}),
+      data: {
+        result: sanitized,
+        steps: subActions,
+        ...(navigated ? {navigated: true} : {}),
+      },
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+
+    return {
+      ok: false,
+      summary: `Script error: ${title}`,
+      detail: message,
+      ...(subActions.length > 0 || navigated
+        ? {
+            data: {
+              steps: subActions,
+              ...(navigated ? {navigated: true} : {}),
+            },
+          }
+        : {}),
+    };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}

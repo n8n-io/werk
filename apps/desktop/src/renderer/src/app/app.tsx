@@ -114,7 +114,9 @@ import {
 } from '@/features/composer';
 import {clearFreshWorktree} from '@/features/composer/fresh-worktree';
 import {
+  fillDraft,
   keptDrafts,
+  replaceDraft,
   resetNewThread,
   useHasDraft,
 } from '@/features/composer/kept-drafts';
@@ -5364,6 +5366,141 @@ export function App() {
         },
       };
     },
+    readCurrentView: async () => {
+      const snap = getVoiceSnapshot();
+      const openDialog = document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [data-slot="dialog-content"]',
+      );
+
+      const modalTitle =
+        openDialog
+          ?.querySelector('h1, h2, h3, [data-slot="dialog-title"]')
+          ?.textContent?.trim() ?? null;
+
+      if (snap.activeView === 'changes') {
+        const allDiffChanges = [...changes, ...branchChanges];
+
+        return {
+          ok: true,
+          summary: `Changes view (${allDiffChanges.length} files)`,
+          data: {
+            view: 'changes',
+            totalFiles: allDiffChanges.length,
+            files: allDiffChanges.slice(0, 25).map(c => c.path),
+            modalTitle,
+          },
+        };
+      }
+
+      if (snap.activeTab && voiceBridge.readActiveTab) {
+        const tabRes = await voiceBridge.readActiveTab({});
+
+        return {
+          ...tabRes,
+          data: {
+            view: snap.activeView,
+            ...tabRes.data,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        summary: `Active view: ${snap.activeView}${snap.activeViewDetail ? ` (${snap.activeViewDetail})` : ''}`,
+        data: {
+          view: snap.activeView,
+          detail: snap.activeViewDetail ?? null,
+          panelOpen: snap.panelOpen,
+          panelTab: snap.panelTab,
+          modalTitle,
+        },
+      };
+    },
+    setComposerDraft: ({text, mode = 'replace'}) => {
+      if (mode === 'clear' || !text.trim()) {
+        replaceDraft(draftKey, '');
+
+        return {ok: true, summary: 'Cleared composer draft'};
+      }
+
+      if (mode === 'append') {
+        fillDraft(draftKey, text);
+
+        return {ok: true, summary: 'Appended to composer draft', data: {text}};
+      }
+
+      replaceDraft(draftKey, text);
+
+      return {ok: true, summary: 'Updated composer draft', data: {text}};
+    },
+    gitAction: async ({action, message}) => {
+      if (!git.state) {
+        return {
+          ok: false,
+          summary: 'No git repository for the active thread',
+        };
+      }
+
+      if (action === 'status') {
+        return {
+          ok: true,
+          summary: `${git.state.uncommitted} uncommitted, ${git.state.unpushed} unpushed`,
+          data: {
+            uncommitted: git.state.uncommitted,
+            uncommittedPaths: git.state.uncommittedPaths.slice(0, 25),
+            unpushed: git.state.unpushed,
+            canPush: git.state.canPush,
+            hasRemote: git.state.hasRemote,
+          },
+        };
+      }
+
+      if (action === 'stage_all') {
+        const paths = git.state.uncommittedPaths;
+
+        if (paths.length === 0) {
+          return {ok: true, summary: 'Nothing to stage'};
+        }
+
+        await git.stage(paths);
+
+        return {
+          ok: true,
+          summary: `Staged ${paths.length} file${paths.length === 1 ? '' : 's'}`,
+          data: {staged: paths.length},
+        };
+      }
+
+      if (action === 'commit') {
+        const msg = message?.trim();
+
+        if (!msg) {
+          return {
+            ok: false,
+            summary: 'Missing commit message',
+          };
+        }
+
+        await git.commitStaged(msg);
+
+        return {ok: true, summary: `Committed: ${msg}`};
+      }
+
+      if (action === 'push') {
+        await git.push();
+
+        return {ok: true, summary: 'Pushed commits'};
+      }
+
+      if (action === 'pull') {
+        await git.pull();
+
+        return {ok: true, summary: 'Pulled latest changes'};
+      }
+
+      return {ok: false, summary: `Unsupported git action: ${String(action)}`};
+    },
     respondToApproval: ({requestId, approved, note, remember, threadId}) => {
       const pending =
         transcript.items.find(
@@ -6038,6 +6175,87 @@ export function App() {
       if (theme) {
         setThemePreference(theme);
       }
+    },
+    runTerminalCommand: async ({command, submit, tab, newTab}) => {
+      if (!place || !shells || !explorerKey) {
+        return {
+          ok: false,
+          summary: 'Terminal unavailable',
+          detail: 'Open a local project thread to use the terminal.',
+        };
+      }
+
+      let target = undefined as (typeof tabs.toolTabs)[number] | undefined;
+
+      if (newTab) {
+        target = await shells.openTerminalTab(place, explorerKey);
+      } else if (tab) {
+        const liveTabs = tabs.toolTabs.filter(t => !t.exited);
+        target =
+          findBestByName(
+            liveTabs,
+            tab,
+            t => t.id,
+            t => t.title,
+          ) ??
+          findBestByName(
+            tabs.toolTabs,
+            tab,
+            t => t.id,
+            t => t.title,
+          );
+
+        if (!target) {
+          const names = tabs.toolTabs.map(t => t.title);
+
+          return {
+            ok: false,
+            summary: `Terminal not found: ${tab}`,
+            detail: names.length
+              ? `Open terminals: ${names.join(', ')}`
+              : 'No terminal tabs are open.',
+          };
+        }
+
+        if (target.exited) {
+          return {
+            ok: false,
+            summary: `Terminal "${target.title}" has exited`,
+            detail: 'Open a new terminal tab to run commands.',
+          };
+        }
+      } else {
+        target =
+          tabs.toolTabs.find(t => t.id === activeTabId && !t.exited) ??
+          [...tabs.toolTabs].reverse().find(t => !t.exited);
+
+        if (!target) {
+          target = await shells.openTerminalTab(place, explorerKey);
+        }
+      }
+
+      toThread();
+      selectTab(target.id);
+      await shells.terminalWrite(
+        target.terminalId,
+        submit ? `${command}\r` : command,
+      );
+
+      const preview =
+        command.length > 42 ? `${command.slice(0, 42)}...` : command;
+
+      return {
+        ok: true,
+        summary: submit
+          ? `Ran in ${target.title}: "${preview}"`
+          : `Typed in ${target.title}: "${preview}"`,
+        data: {
+          tabId: target.id,
+          title: target.title,
+          command,
+          submitted: submit,
+        },
+      };
     },
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
