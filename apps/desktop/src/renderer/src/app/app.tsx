@@ -134,7 +134,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {useFeatureFlag} from '@/features/feature-flags';
+import {FEATURE_FLAGS, useFeatureFlag} from '@/features/feature-flags';
 import {
   FeedbackDialog,
   openFeedback,
@@ -464,10 +464,11 @@ export function App() {
   const voiceControlOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
+  const availableSettingsTabs = useSettingsTabs();
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
-    useSettingsTabs(),
+    availableSettingsTabs,
     'flags',
   );
 
@@ -483,6 +484,8 @@ export function App() {
     null,
     isNullableString,
   );
+
+  const [settingsSection, setSettingsSection] = useState<string | null>(null);
 
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
     'rokura.memoryView',
@@ -2085,8 +2088,13 @@ export function App() {
   );
 
   // Settings overlays the current view, so closing it returns to where the user was.
-  const openSettings = (tab?: SettingsTabId) => {
+  const openSettings = (
+    tab?: SettingsTabId,
+    opts?: {provider?: string | null; section?: string | null},
+  ) => {
     if (tab) setSettingsTab(tab);
+    setSettingsProvider(opts?.provider ?? null);
+    setSettingsSection(opts?.section ?? null);
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
@@ -2615,6 +2623,19 @@ export function App() {
     inputMode: settings?.voiceInputMode,
     credentials: settings?.credentials,
     availableProviders: settings?.voiceAvailableProviders,
+    onPrefsChange: patch => {
+      void host
+        .updateSettings({
+          ...(patch.inputMode !== undefined
+            ? {voiceInputMode: patch.inputMode}
+            : {}),
+          ...(patch.spokenReplies !== undefined
+            ? {voiceSpokenReplies: patch.spokenReplies}
+            : {}),
+        })
+        .then(setSettings)
+        .catch(() => {});
+    },
   });
 
   const voicePendingApprovalsRef = useRef(
@@ -3098,9 +3119,13 @@ export function App() {
                     s => `source:${s.id}` === todos.view,
                   )?.label ?? 'Tasks');
 
-  const openMemory = () => {
-    if (!showingMemory)
+  const openMemory = (scope?: MemoryView) => {
+    if (scope !== undefined) {
+      setMemoryView(scope);
+    } else if (!showingMemory) {
       setMemoryView(memory.pending.length ? 'pending' : memoryView);
+    }
+
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
@@ -4575,26 +4600,39 @@ export function App() {
               ? 'conversation'
               : mainKind;
 
-    const activeViewDetail =
-      showingTodos && selectedTodo
-        ? `selected task: "${selectedTodo.title}"`
-        : showingConflicts
-          ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
-          : showingModPage && activeModRailPage
-            ? activeModRailPage.title
-            : editingProject
-              ? editingProject.name
-              : editingProject === null
-                ? 'new workspace'
-                : showingChanges
-                  ? `${changes.length + branchChanges.length} files`
-                  : openBotOf
-                    ? `bot: ${openBotOf.name}`
-                    : rightOpen &&
-                        panelTab === 'issue' &&
-                        issueThread?.issue?.id
-                      ? `issue: ${issueThread.issue.id}`
-                      : null;
+    const activeSettingsProviderName =
+      mainKind === 'settings' && settingsTab === 'models' && settingsProvider
+        ? (settings?.credentials.find(c => c.id === settingsProvider)?.name ??
+          settingsProvider)
+        : null;
+
+    const activeViewDetail = activeSettingsProviderName
+      ? `provider: ${activeSettingsProviderName}`
+      : mainKind === 'memory'
+        ? memoryView === 'pending'
+          ? 'pending proposals'
+          : memoryView.replace(/^scope:/, '')
+        : showingScratchpad
+          ? scratchpad.selectedPad.title
+          : showingTodos && selectedTodo
+            ? `selected task: "${selectedTodo.title}"`
+            : showingConflicts
+              ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
+              : showingModPage && activeModRailPage
+                ? activeModRailPage.title
+                : editingProject
+                  ? editingProject.name
+                  : editingProject === null
+                    ? 'new workspace'
+                    : showingChanges
+                      ? `${changes.length + branchChanges.length} files`
+                      : openBotOf
+                        ? `bot: ${openBotOf.name}`
+                        : rightOpen &&
+                            panelTab === 'issue' &&
+                            issueThread?.issue?.id
+                          ? `issue: ${issueThread.issue.id}`
+                          : null;
 
     const clip = (s: string, max = 220) => {
       const clean = s.replace(/\s+/g, ' ').trim();
@@ -4802,10 +4840,12 @@ export function App() {
             ).length,
           }
         : null,
+      availableSettingsTabs: availableSettingsTabs.map(t => t.id),
       capabilities: {
         canNewWorktree: Boolean(project && canNewWorktree(project.id)),
         canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
         canOpenChanges: Boolean(session.threadId && changesTotal > 0),
+        canOpenConflicts: Boolean(conflicts.active),
         canOpenTodos: Boolean(todosOn),
         canOpenMods: Boolean(modsOn),
         canOpenTerminal: Boolean(project && shells && explorerKey),
@@ -4815,6 +4855,7 @@ export function App() {
         ),
         hasActiveThread: Boolean(session.threadId),
         isArchived,
+        hasOverlay: view.covers.length > 0,
         canGoBack: Boolean(navHistoryRef.current?.canGoBack),
         canGoForward: Boolean(navHistoryRef.current?.canGoForward),
       },
@@ -5505,6 +5546,205 @@ export function App() {
         };
       }
 
+      if (snap.activeView === 'conflicts') {
+        return {
+          ok: true,
+          summary: `Merge conflicts (${conflicts.count} remaining)`,
+          data: {
+            view: 'conflicts',
+            count: conflicts.count,
+            modalTitle,
+          },
+        };
+      }
+
+      if (snap.activeView.startsWith('settings:')) {
+        const tabMeta = availableSettingsTabs.find(t => t.id === settingsTab);
+        const sections = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-settings-section]'),
+        )
+          .map(el => el.dataset.settingsSection)
+          .filter((s): s is string => Boolean(s));
+
+        const activeCred = settingsProvider
+          ? settings.credentials.find(c => c.id === settingsProvider)
+          : undefined;
+
+        const tabData: Record<string, unknown> = {};
+
+        if (settingsTab === 'models') {
+          tabData.activeModel = snap.modelName ?? snap.modelId;
+          tabData.voiceInputMode = settings.voiceInputMode ?? 'live';
+          tabData.voiceSpokenReplies = Boolean(settings.voiceSpokenReplies);
+          tabData.voiceModelId = settings.voiceModelId ?? null;
+          tabData.voiceName = settings.voiceName ?? null;
+          tabData.providers = settings.credentials.map(c => ({
+            name: c.name,
+            provider: c.providerName,
+            connected: c.status === 'connected',
+          }));
+        } else if (settingsTab === 'agent') {
+          tabData.policy = settings.policy;
+          tabData.network = settings.network;
+        } else if (settingsTab === 'flags') {
+          const flagEntries = Object.entries(FEATURE_FLAGS) as Array<
+            [
+              keyof typeof FEATURE_FLAGS,
+              (typeof FEATURE_FLAGS)[keyof typeof FEATURE_FLAGS],
+            ]
+          >;
+
+          tabData.flags = flagEntries.map(([id, meta]) => ({
+            id,
+            label: meta.label,
+            enabled: Boolean(settings.featureFlags?.[id]),
+          }));
+        }
+
+        return {
+          ok: true,
+          summary: activeCred
+            ? `Settings · ${tabMeta?.label ?? settingsTab} · ${activeCred.name}`
+            : `Settings · ${tabMeta?.label ?? settingsTab}`,
+          data: {
+            view: snap.activeView,
+            tab: settingsTab,
+            tabLabel: tabMeta?.label ?? settingsTab,
+            provider: activeCred?.name ?? null,
+            availableTabs: availableSettingsTabs.map(t => t.id),
+            sections,
+            ...tabData,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'bots') {
+        return {
+          ok: true,
+          summary: `Bots (${snap.bots.length})`,
+          data: {
+            view: 'bots',
+            bots: snap.bots.map(b => ({name: b.name, status: b.status})),
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'todos') {
+        return {
+          ok: true,
+          summary: selectedTodo ? `Tasks · ${selectedTodo.title}` : 'Tasks',
+          data: {
+            view: 'todos',
+            selectedTask: selectedTodo?.title ?? null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'memory') {
+        return {
+          ok: true,
+          summary: `Memory (${snap.activeViewDetail ?? memoryView})`,
+          data: {
+            view: 'memory',
+            scope: memoryView,
+            scopes: [
+              'pending',
+              ...memory.places.map(p => ({key: p.key, name: p.name})),
+            ],
+            pendingCount: memory.pending.length,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'scratchpad') {
+        return {
+          ok: true,
+          summary: `Scratchpad · ${scratchpad.selectedPad.title}`,
+          data: {
+            view: 'scratchpad',
+            selectedPad: {
+              id: scratchpad.selectedPad.id,
+              title: scratchpad.selectedPad.title,
+              kind: scratchpad.selectedPad.kind,
+            },
+            pads: [...scratchpad.wellKnownPads, ...scratchpad.customPads].map(
+              p => ({
+                id: p.id,
+                title: p.title,
+                kind: p.kind,
+              }),
+            ),
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'usage') {
+        return {
+          ok: true,
+          summary: 'Usage',
+          data: {
+            view: 'usage',
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'context') {
+        return {
+          ok: true,
+          summary: snap.activeThreadTitle
+            ? `Context · ${snap.activeThreadTitle}`
+            : 'Context',
+          data: {
+            view: 'context',
+            threadTitle: snap.activeThreadTitle,
+            model: snap.modelName ?? snap.modelId,
+            effort: snap.effort,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView.startsWith('project:')) {
+        return {
+          ok: true,
+          summary: editingProject
+            ? `Workspace settings · ${editingProject.name}`
+            : 'New workspace',
+          data: {
+            view: snap.activeView,
+            tab: projectTab,
+            project: editingProject
+              ? {id: editingProject.id, name: editingProject.name}
+              : null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (
+        snap.activeView === 'board' ||
+        snap.activeView === 'overview' ||
+        snap.activeView.startsWith('hub:')
+      ) {
+        return {
+          ok: true,
+          summary: project
+            ? `${snap.activeView} · ${project.name}`
+            : snap.activeView,
+          data: {
+            view: snap.activeView,
+            project: project ? {id: project.id, name: project.name} : null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
       if (snap.activeTab && voiceBridge.readActiveTab) {
         const tabRes = await voiceBridge.readActiveTab({});
 
@@ -5750,7 +5990,13 @@ export function App() {
         answers: normalized as never[],
       });
     },
-    navigateView: async ({view: targetView, settingsTab: sTab, projectId}) => {
+    navigateView: async ({
+      view: targetView,
+      settingsTab: sTab,
+      provider: providerQuery,
+      section: sectionQuery,
+      projectId,
+    }) => {
       switch (targetView) {
         case 'conversation':
           toThread();
@@ -5759,6 +6005,17 @@ export function App() {
         case 'changes':
           toThread();
           openChanges();
+          break;
+        case 'conflicts':
+          if (!conflicts.active || !place) {
+            return {
+              ok: false,
+              summary: 'No merge conflicts',
+              detail: 'There are no unresolved merge conflicts right now.',
+            };
+          }
+
+          openConflicts(place);
           break;
         case 'context':
           toThread();
@@ -5796,15 +6053,93 @@ export function App() {
             throw new Error('Tasks is not enabled in Feature flags.');
           openTodos();
           break;
-        case 'memory':
-          openMemory();
+
+        case 'memory': {
+          let requestedScope: MemoryView | undefined;
+
+          if (sectionQuery) {
+            const q = sectionQuery.trim().toLowerCase();
+
+            if (q === 'pending' || q === 'proposals' || q === 'review') {
+              requestedScope = 'pending';
+            } else {
+              const matchedPlace = findBestByName(
+                memory.places,
+                sectionQuery,
+                p => p.key,
+                p => `${p.name} ${p.key}`,
+              );
+
+              if (matchedPlace) {
+                requestedScope = `scope:${matchedPlace.key}`;
+              }
+            }
+          }
+
+          openMemory(requestedScope);
           break;
+        }
+
         case 'scratchpad':
           openScratchpad();
           break;
-        case 'settings':
-          openSettings(sTab as SettingsTabId | undefined);
+
+        case 'settings': {
+          const targetTab = sTab as SettingsTabId | undefined;
+          let matchedProviderId: string | null = null;
+
+          if (providerQuery) {
+            const matched = findBestByName(
+              settings.credentials,
+              providerQuery,
+              c => c.id,
+              c => `${c.name} ${c.providerName} ${c.providerId}`,
+            );
+
+            if (!matched) {
+              const available = settings.credentials.map(c => c.name);
+
+              return {
+                ok: false,
+                summary: `Provider not found: ${providerQuery}`,
+                detail: available.length
+                  ? `Configured providers: ${available.join(', ')}`
+                  : 'No model providers are configured yet.',
+                data: {available},
+              };
+            }
+
+            matchedProviderId = matched.id;
+          }
+
+          openSettings(
+            targetTab ?? (matchedProviderId ? 'models' : undefined),
+            {
+              provider: matchedProviderId,
+              section: sectionQuery ?? null,
+            },
+          );
+
           break;
+        }
+
+        case 'project': {
+          const targetProject = projectId
+            ? workspace.projects.find(p => p.id === projectId)
+            : project;
+
+          if (!targetProject) {
+            return {
+              ok: false,
+              summary: 'No workspace selected',
+              detail: 'Select a workspace first to open its settings.',
+            };
+          }
+
+          openProject(targetProject, 'general');
+          break;
+        }
+
         case 'usage':
           dispatch({type: 'cover', cover: {kind: 'usage'}});
           break;
@@ -6190,6 +6525,22 @@ export function App() {
         case 'open_command_palette':
           palette.current?.open();
           break;
+
+        case 'close_overlay': {
+          const topCover = view.covers.at(-1);
+
+          if (!topCover) {
+            return {
+              ok: false,
+              summary: 'No overlay is open',
+              detail: 'You are already on the main view.',
+            };
+          }
+
+          dispatch({type: 'uncover', kind: topCover.kind});
+
+          return {ok: true, summary: 'Closed overlay'};
+        }
       }
     },
     openBot: async (botId, message) => {
@@ -6255,9 +6606,54 @@ export function App() {
         setSettings(updated);
       }
     },
-    updateSettings: async ({policy, network, theme}) => {
+    updateSettings: async ({
+      policy,
+      network,
+      theme,
+      voiceInputMode,
+      voiceSpokenReplies,
+      featureFlag,
+    }) => {
+      // Validate all requested settings up front so a failed request never leaves partial writes behind.
       if (network && !openThreadId) {
         throw new Error('Open a thread to change its network access.');
+      }
+
+      type FlagId = keyof typeof FEATURE_FLAGS;
+      let matchedFlagId: FlagId | undefined;
+
+      if (featureFlag) {
+        const normalizeFlagKey = (s: string) =>
+          s
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_-]+/g, '');
+
+        const queryKey = normalizeFlagKey(featureFlag.id);
+        const flagList = (
+          Object.entries(FEATURE_FLAGS) as Array<
+            [FlagId, (typeof FEATURE_FLAGS)[FlagId]]
+          >
+        ).map(([id, meta]) => ({id, label: meta.label}));
+
+        const matched = flagList.find(
+          f =>
+            normalizeFlagKey(f.id) === queryKey ||
+            normalizeFlagKey(f.label) === queryKey,
+        );
+
+        if (!matched) {
+          const available = flagList.map(f => f.label);
+
+          return {
+            ok: false,
+            summary: `Unknown feature flag: ${featureFlag.id}`,
+            detail: `Available flags: ${available.join(', ')}`,
+            data: {available},
+          };
+        }
+
+        matchedFlagId = matched.id;
       }
 
       if (policy) {
@@ -6284,6 +6680,22 @@ export function App() {
 
       if (theme) {
         setThemePreference(theme);
+      }
+
+      if (
+        voiceInputMode !== undefined ||
+        voiceSpokenReplies !== undefined ||
+        matchedFlagId
+      ) {
+        const updated = await host.updateSettings({
+          ...(voiceInputMode !== undefined ? {voiceInputMode} : {}),
+          ...(voiceSpokenReplies !== undefined ? {voiceSpokenReplies} : {}),
+          ...(matchedFlagId && featureFlag
+            ? {featureFlags: {[matchedFlagId]: featureFlag.enabled}}
+            : {}),
+        });
+
+        setSettings(updated);
       }
     },
     runTerminalCommand: async ({
@@ -6699,6 +7111,8 @@ export function App() {
                   projectTab={projectTab}
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
+                  settingsSection={settingsSection}
+                  onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}

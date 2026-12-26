@@ -4,6 +4,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {PUSH_TO_TALK} from '@/features/vim/nav-targets';
 import {local} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
+import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 import {telemetry} from '@/lib/telemetry';
 
 import {
@@ -11,6 +12,10 @@ import {
   type RealtimeClientCallbacks,
 } from './realtime-client';
 import {executeVoiceTool} from './voice-actions';
+import {
+  shouldHandleVoiceEscape,
+  shouldHandleVoicePttDown,
+} from './voice-keyboard';
 import {
   resolveVoiceModel,
   resolveVoiceName,
@@ -40,6 +45,7 @@ const NAVIGATION_ANCHOR_RESET_TOOLS = new Set([
   'switch_project',
   'new_thread',
   'open_bot',
+  'navigate_view',
 ]);
 
 export interface VoiceControlState {
@@ -60,9 +66,11 @@ export interface VoiceControlState {
   actions: VoiceActionLog[];
   error: string | null;
   micDenied: boolean;
+  needsRestart: boolean;
   sync: (bridge: VoiceAppBridge, snapshot: VoiceAppSnapshot) => void;
   start: () => Promise<void>;
   stop: () => void;
+  restart: () => void;
   toggle: () => void;
   setMode: (mode: VoiceMode) => void;
   toggleMute: () => void;
@@ -70,14 +78,6 @@ export interface VoiceControlState {
   requestMicPermission: () => Promise<void>;
   pttStart: () => void;
   pttEnd: () => void;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 function hasOpenModal(): boolean {
@@ -95,6 +95,10 @@ export interface VoiceControlPrefs {
   inputMode?: 'live' | 'ptt';
   credentials?: readonly CredentialSummary[];
   availableProviders?: readonly VoiceProviderId[];
+  onPrefsChange?: (patch: {
+    inputMode?: 'live' | 'ptt';
+    spokenReplies?: boolean;
+  }) => void;
 }
 
 export function useVoiceControl(
@@ -119,8 +123,10 @@ export function useVoiceControl(
   const [actions, setActions] = useState<VoiceActionLog[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [micDenied, setMicDenied] = useState(false);
+  const [sessionVoiceKey, setSessionVoiceKey] = useState<string | null>(null);
 
   const clientRef = useRef<VoiceRealtimeClient | null>(null);
+  const pttEngagedRef = useRef(false);
   const startingRef = useRef(false);
   const sessionGenRef = useRef(0);
   const sessionTelemetryRef = useRef<{
@@ -158,6 +164,7 @@ export function useVoiceControl(
   const prefsRef = useRef(prefs);
   const bridgeRef = useRef<VoiceAppBridge | null>(null);
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
+  const syncWaitersRef = useRef<Array<() => void>>([]);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
   const turnActiveRef = useRef(false);
   type TrackedVoiceTurn = VoiceSessionTurn & {itemId?: string};
@@ -239,6 +246,12 @@ export function useVoiceControl(
       bridgeRef.current = bridge;
       snapshotRef.current = snapshot;
 
+      if (syncWaitersRef.current.length > 0) {
+        const waiters = syncWaitersRef.current;
+        syncWaitersRef.current = [];
+        for (const resolve of waiters) resolve();
+      }
+
       const contextKey = getVoiceActiveContextKey(snapshot);
       const contextChanged = contextKey !== lastContextKeyRef.current;
 
@@ -311,6 +324,8 @@ export function useVoiceControl(
     setMuted(false);
     emitLevel(0);
     setActiveTool(null);
+    pttEngagedRef.current = false;
+    setSessionVoiceKey(null);
     setError(null);
     setMicDenied(false);
   }, [emitLevel, finishSessionTelemetry]);
@@ -656,12 +671,24 @@ export function useVoiceControl(
 
           turnActiveRef.current = false;
           turnAnchorRef.current = null;
+          pttEngagedRef.current = false;
 
           if (!isCurrent()) return;
-          finishSessionTelemetry('completed');
+          const unexpectedDrop =
+            statusRef.current !== 'idle' && statusRef.current !== 'error';
+
           setPttHeld(false);
           emitLevel(0);
           setActiveTool(null);
+
+          if (unexpectedDrop) {
+            finishSessionTelemetry('error');
+            setError('Voice connection closed unexpectedly.');
+            statusRef.current = 'error';
+            setStatus('error');
+          } else {
+            finishSessionTelemetry('completed');
+          }
         },
         onToolStart: (name, args) => {
           if (!isCurrent()) return;
@@ -686,21 +713,57 @@ export function useVoiceControl(
             sessionTelemetryRef.current.toolCalls += 1;
           }
 
-          const result = await executeVoiceTool(name, args, {
-            ...activeBridge,
-            getTurnSnapshot: () => turnAnchorRef.current,
-            endVoiceSession: () => {
-              if (!isCurrent()) return;
+          const endVoiceSession = () => {
+            if (!isCurrent()) return;
 
-              if (clientRef.current === client) {
-                client.disconnectAfterResponse(spokenRef.current ? 2400 : 400);
-              } else {
-                setTimeout(() => {
-                  if (isCurrent()) stop();
-                }, 150);
+            if (clientRef.current === client) {
+              client.disconnectAfterResponse(spokenRef.current ? 2400 : 400);
+            } else {
+              setTimeout(() => {
+                if (isCurrent()) stop();
+              }, 150);
+            }
+          };
+
+          const waitForSync = () =>
+            new Promise<void>(resolve => {
+              let settled = false;
+
+              const done = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve();
+              };
+
+              const timer = setTimeout(done, 50);
+              syncWaitersRef.current.push(done);
+            });
+
+          // Delegate dynamically to bridgeRef.current so multi-step scripts always see
+          // freshly committed navigation/overlay state after earlier steps run.
+          const liveBridge = new Proxy(activeBridge, {
+            get(_target, prop, receiver) {
+              if (prop === 'getTurnSnapshot') {
+                return () => turnAnchorRef.current;
               }
+
+              if (prop === 'endVoiceSession') {
+                return endVoiceSession;
+              }
+
+              if (prop === 'waitForSync') {
+                return waitForSync;
+              }
+
+              const current = bridgeRef.current ?? activeBridge;
+              const value = Reflect.get(current, prop, receiver);
+
+              return typeof value === 'function' ? value.bind(current) : value;
             },
           });
+
+          const result = await executeVoiceTool(name, args, liveBridge);
 
           if (
             isCurrent() &&
@@ -763,6 +826,7 @@ export function useVoiceControl(
           snapshotRef.current,
         );
 
+        setSessionVoiceKey(`${resolvedModel.id}:${resolvedVoice.value}`);
         await client.connect({
           snapshot: withVoiceTurns(snapshotRef.current),
           mode: modeRef.current,
@@ -797,15 +861,25 @@ export function useVoiceControl(
     }
   }, [start, stop]);
 
+  const restart = useCallback(() => {
+    stop();
+    void start();
+  }, [start, stop]);
+
   const setMode = useCallback(
     (next: VoiceMode) => {
       modeRef.current = next;
       setModeState(next);
+      pttEngagedRef.current = false;
       setPttHeld(false);
 
       if (snapshotRef.current) {
         clientRef.current?.setMode(next, withVoiceTurns(snapshotRef.current));
       }
+
+      prefsRef.current?.onPrefsChange?.({
+        inputMode: next === 'ptt' ? 'ptt' : 'live',
+      });
     },
     [withVoiceTurns],
   );
@@ -832,6 +906,8 @@ export function useVoiceControl(
           withVoiceTurns(snapshotRef.current),
         );
       }
+
+      prefsRef.current?.onPrefsChange?.({spokenReplies: next});
 
       return next;
     });
@@ -896,10 +972,25 @@ export function useVoiceControl(
     if (snapshotRef.current) {
       clientRef.current?.setSpokenReplies(
         prefs.spokenReplies,
-        snapshotRef.current,
+        withVoiceTurns(snapshotRef.current),
       );
     }
-  }, [prefs?.spokenReplies]);
+  }, [prefs?.spokenReplies, withVoiceTurns]);
+
+  // Keep active voice sessions in sync when Input mode (Live vs PTT) changes in Settings.
+  useEffect(() => {
+    if (prefs?.inputMode === undefined) return;
+    const next: VoiceMode = prefs.inputMode === 'ptt' ? 'ptt' : 'vad';
+    if (modeRef.current === next) return;
+    modeRef.current = next;
+    setModeState(next);
+    pttEngagedRef.current = false;
+    setPttHeld(false);
+
+    if (snapshotRef.current) {
+      clientRef.current?.setMode(next, withVoiceTurns(snapshotRef.current));
+    }
+  }, [prefs?.inputMode, withVoiceTurns]);
 
   // Stop any active session immediately when the feature flag is turned off.
   useEffect(() => {
@@ -937,7 +1028,10 @@ export function useVoiceControl(
     if (!enabled) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const capturingShortcut = isShortcutsCaptureActive();
+
       if (isShortcut('voice-toggle', e)) {
+        if (capturingShortcut) return;
         e.preventDefault();
         toggle();
 
@@ -946,11 +1040,14 @@ export function useVoiceControl(
 
       if (statusRef.current === 'idle') return;
 
-      if (
-        e.key === 'Escape' &&
-        !isEditableTarget(e.target) &&
-        !hasOpenModal()
-      ) {
+      const guardCtx = {
+        target: e.target,
+        defaultPrevented: e.defaultPrevented,
+        hasModal: hasOpenModal(),
+        capturingShortcut,
+      };
+
+      if (e.key === 'Escape' && shouldHandleVoiceEscape(guardCtx)) {
         e.preventDefault();
         stop();
 
@@ -960,11 +1057,10 @@ export function useVoiceControl(
       if (
         isShortcut('voice-ptt', e) &&
         modeRef.current === 'ptt' &&
-        !e.repeat &&
-        !isEditableTarget(e.target) &&
-        !hasOpenModal()
+        shouldHandleVoicePttDown({...guardCtx, repeat: e.repeat})
       ) {
         e.preventDefault();
+        pttEngagedRef.current = true;
         pttStart();
       }
     };
@@ -972,15 +1068,18 @@ export function useVoiceControl(
     const onKeyUp = (e: KeyboardEvent) => {
       if (
         isShortcut('voice-ptt', e) &&
+        pttEngagedRef.current &&
         modeRef.current === 'ptt' &&
         statusRef.current !== 'idle'
       ) {
+        pttEngagedRef.current = false;
         pttEnd();
       }
     };
 
     const onBlur = () => {
-      if (modeRef.current === 'ptt' && statusRef.current !== 'idle') {
+      if (pttEngagedRef.current && statusRef.current !== 'idle') {
+        pttEngagedRef.current = false;
         pttEnd();
       }
     };
@@ -1017,6 +1116,18 @@ export function useVoiceControl(
     prefs?.availableProviders,
   );
 
+  const resolvedVoice = resolveVoiceName(
+    resolvedModel.providerId,
+    prefs?.voiceName,
+  );
+
+  const currentVoiceKey = `${resolvedModel.id}:${resolvedVoice.value}`;
+  const needsRestart =
+    status !== 'idle' &&
+    status !== 'error' &&
+    sessionVoiceKey !== null &&
+    sessionVoiceKey !== currentVoiceKey;
+
   return {
     active: status !== 'idle',
     status,
@@ -1034,9 +1145,11 @@ export function useVoiceControl(
     actions,
     error,
     micDenied,
+    needsRestart,
     sync,
     start,
     stop,
+    restart,
     toggle,
     setMode,
     toggleMute,

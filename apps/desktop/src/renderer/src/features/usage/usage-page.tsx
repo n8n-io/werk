@@ -166,7 +166,7 @@ export function UsagePage({entries, error, onClose, ...props}: UsageProps) {
       <Page
         wide
         className="max-md:px-3.5 max-md:pt-3.5 max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
-        onKeyDown={e => e.key === 'Escape' && onClose?.()}
+        onEscape={onClose}
       >
         <PageHeader>
           <PageTitle>Usage</PageTitle>
@@ -577,7 +577,12 @@ function Explorer({
   return (
     <div
       className="h-full w-full overflow-y-auto"
-      onKeyDown={e => e.key === 'Escape' && onClose?.()}
+      onKeyDown={e => {
+        if (!e.defaultPrevented && e.key === 'Escape' && onClose) {
+          e.preventDefault();
+          onClose();
+        }
+      }}
     >
       <div className="mx-auto flex w-full max-w-[920px] min-w-0 flex-col gap-6 px-6 pt-8 pb-12 max-md:px-3.5 max-md:pt-4 max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
         {/* Page Header — mirrors OverviewPage's crisp single-column header */}

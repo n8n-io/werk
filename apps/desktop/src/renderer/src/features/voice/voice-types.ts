@@ -20,11 +20,13 @@ export type VoiceSettingsTab =
   | 'mods'
   | 'cloud'
   | 'updates'
-  | 'flags';
+  | 'flags'
+  | 'advanced';
 
 export type VoiceView =
   | 'conversation'
   | 'changes'
+  | 'conflicts'
   | 'context'
   | 'board'
   | 'overview'
@@ -33,6 +35,7 @@ export type VoiceView =
   | 'memory'
   | 'scratchpad'
   | 'settings'
+  | 'project'
   | 'usage'
   | 'new_artifact';
 
@@ -61,7 +64,8 @@ export type VoiceUiAction =
   | 'open_file'
   | 'create_file'
   | 'search_files'
-  | 'open_command_palette';
+  | 'open_command_palette'
+  | 'close_overlay';
 
 export type VoiceThreadAction =
   | 'rename'
@@ -75,6 +79,7 @@ export type VoiceThreadAction =
 export type VoiceApprovalPolicy = 'read-only' | 'ask' | 'auto' | 'yolo';
 export type VoiceNetworkAccess = 'off' | 'git' | 'full';
 export type VoiceThemePreference = 'light' | 'dark' | 'system';
+export type VoiceInputModePreference = 'live' | 'ptt';
 
 export type VoiceStatus =
   | 'idle'
@@ -152,8 +157,10 @@ interface VoiceCapabilities {
   canNewWorktree: boolean;
   canManageWorktrees: boolean;
   canOpenChanges: boolean;
+  canOpenConflicts?: boolean;
   canOpenTodos: boolean;
   canOpenMods?: boolean;
+  hasOverlay?: boolean;
   canOpenTerminal: boolean;
   canExport: boolean;
   canFork: boolean;
@@ -231,6 +238,7 @@ export interface VoiceAppSnapshot {
   activeThreadContext?: VoiceThreadContext | null;
   /** Recent user requests and executed actions from this voice session (separate from the Chat thread). */
   recentVoiceTurns?: VoiceSessionTurn[];
+  availableSettingsTabs?: VoiceSettingsTab[];
   capabilities?: VoiceCapabilities;
   pendingApproval: VoicePendingApproval | null;
   projects: VoiceProjectInfo[];
@@ -329,8 +337,10 @@ export interface VoiceAppBridge {
   navigateView: (opts: {
     view: VoiceView;
     settingsTab?: VoiceSettingsTab;
+    provider?: string;
+    section?: string;
     projectId?: string;
-  }) => Promise<void> | void;
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   controlUi: (opts: {
     action: VoiceUiAction;
     url?: string;
@@ -349,6 +359,11 @@ export interface VoiceAppBridge {
     policy?: VoiceApprovalPolicy;
     network?: VoiceNetworkAccess;
     theme?: VoiceThemePreference;
-  }) => Promise<void> | void;
+    voiceInputMode?: VoiceInputModePreference;
+    voiceSpokenReplies?: boolean;
+    featureFlag?: {id: string; enabled: boolean};
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   endVoiceSession: () => void;
+  /** Wait for React to commit and sync the updated bridge after a navigation action. */
+  waitForSync?: () => Promise<void>;
 }

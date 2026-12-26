@@ -2,6 +2,7 @@ import {evalIsolatedVoiceScript} from './voice-script-interpreter';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
+  VoiceInputModePreference,
   VoiceNetworkAccess,
   VoicePanelTab,
   VoiceSettingsTab,
@@ -19,6 +20,7 @@ const NAVIGATION_TOOLS = new Set([
   'switch_project',
   'new_thread',
   'open_bot',
+  'navigate_view',
 ]);
 
 type ToolExecutor = (
@@ -133,6 +135,14 @@ export async function runVoiceAppScript(
 
     if (res.ok && NAVIGATION_TOOLS.has(name)) {
       navigated = true;
+
+      if (opts.bridge.waitForSync) {
+        await opts.bridge.waitForSync();
+      } else {
+        await new Promise<void>(resolve => {
+          setTimeout(resolve, 0);
+        });
+      }
     }
 
     return unwrapToolResult(res);
@@ -164,6 +174,7 @@ export async function runVoiceAppScript(
         effort: s.effort,
         policy: s.policy ?? null,
         network: s.network ?? null,
+        availableSettingsTabs: s.availableSettingsTabs ?? [],
         pendingApproval: s.pendingApproval,
         recentVoiceTurns: s.recentVoiceTurns ?? [],
         projects: s.projects,
@@ -189,13 +200,21 @@ export async function runVoiceAppScript(
       },
       navigate: (
         view: VoiceView,
-        navOpts?: {settingsTab?: VoiceSettingsTab; project?: string},
+        navOpts?: {
+          settingsTab?: VoiceSettingsTab;
+          provider?: string;
+          section?: string;
+          project?: string;
+        },
       ) =>
         callTool('navigate_view', {
           view,
           ...(navOpts?.settingsTab ? {settings_tab: navOpts.settingsTab} : {}),
+          ...(navOpts?.provider ? {provider: navOpts.provider} : {}),
+          ...(navOpts?.section ? {section: navOpts.section} : {}),
           ...(navOpts?.project ? {project: navOpts.project} : {}),
         }),
+      closeOverlay: () => callTool('control_ui', {action: 'close_overlay'}),
     },
     threads: {
       list: () => opts.bridge.getSnapshot().threads,
@@ -430,11 +449,18 @@ export async function runVoiceAppScript(
     ui: {
       navigate: (
         view: VoiceView,
-        navOpts?: {settingsTab?: VoiceSettingsTab; project?: string},
+        navOpts?: {
+          settingsTab?: VoiceSettingsTab;
+          provider?: string;
+          section?: string;
+          project?: string;
+        },
       ) =>
         callTool('navigate_view', {
           view,
           ...(navOpts?.settingsTab ? {settings_tab: navOpts.settingsTab} : {}),
+          ...(navOpts?.provider ? {provider: navOpts.provider} : {}),
+          ...(navOpts?.section ? {section: navOpts.section} : {}),
           ...(navOpts?.project ? {project: navOpts.project} : {}),
         }),
       control: (
@@ -485,6 +511,9 @@ export async function runVoiceAppScript(
         policy?: VoiceApprovalPolicy;
         network?: VoiceNetworkAccess;
         theme?: VoiceThemePreference;
+        voiceInputMode?: VoiceInputModePreference;
+        voiceSpokenReplies?: boolean;
+        featureFlag?: {id: string; enabled: boolean};
       }) => callTool('update_settings', updOpts),
     },
     git: {

@@ -143,6 +143,8 @@ interface Props {
   projectTab: ProjectTabId;
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
+  settingsSection: string | null;
+  onSettingsSectionScrolled(): void;
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Project[];
@@ -360,6 +362,8 @@ export function MainPage(props: Props): ReactNode {
           settings={settings}
           tab={props.settingsTab}
           provider={props.settingsProvider}
+          section={props.settingsSection}
+          onSectionScrolled={props.onSettingsSectionScrolled}
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
