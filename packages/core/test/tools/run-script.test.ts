@@ -292,6 +292,63 @@ test('run_script denies mutating catalog tool under read-only policy without ask
   }
 });
 
+test('run_script asks once for a folder outside the workspace it reads several files of at the same time', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const outside = tempSandbox().dir;
+  t.after(() => {
+    rmSync(dir, {recursive: true, force: true});
+    rmSync(outside, {recursive: true, force: true});
+  });
+
+  const files = ['a.txt', 'b.txt', 'c.txt'].map(f => path.join(outside, f));
+  for (const f of files) writeFileSync(f, `notes in ${path.basename(f)}`);
+
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () =>
+      step++ === 0
+        ? callsStep([
+            'run_script',
+            {
+              title: 'read notes',
+              code: `return await Promise.all(${JSON.stringify(files)}.map(f => fs.read(f)));`,
+            },
+            'c1',
+          ])
+        : textStep('done'),
+  });
+
+  const asked: string[] = [];
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'auto',
+    watchWorkspace: false,
+    loadTools: async () => ({tools: {run_script: runScriptTool()}}),
+    onEvent: ev => {
+      if (ev.type !== 'approval.request') return;
+      asked.push(ev.requestId);
+
+      // Answered late, as a user would, so every read is waiting by then.
+      setTimeout(
+        () =>
+          void session.handle({
+            type: 'approval.respond',
+            requestId: ev.requestId,
+            decision: 'approve',
+          }),
+        50,
+      );
+    },
+  });
+
+  await session.run('Read the notes');
+  assert.equal(asked.length, 1);
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  for (const f of files)
+    assert.ok(prompt.includes(`notes in ${path.basename(f)}`));
+});
+
 test('run_script enforces outside-workspace approval on fs.read', async () => {
   const {dir, sandbox} = tempSandbox();
   let step = 0;
