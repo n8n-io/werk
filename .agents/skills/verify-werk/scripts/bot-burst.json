@@ -3,17 +3,41 @@
     {
       "expect": "what did I do on friday",
       "say": "Checking your notes for Friday, 20 Nov.",
-      "tools": [{"name": "list_files", "args": {}}]
+      "tools": [
+        {
+          "name": "run_script",
+          "args": {
+            "title": "List files",
+            "code": "return await fs.list();"
+          }
+        }
+      ]
     },
     {
       "say": "Found the folder, reading it.",
       "firstTokenDelayMs": 10000,
-      "tools": [{"name": "list_files", "args": {}}]
+      "tools": [
+        {
+          "name": "run_script",
+          "args": {
+            "title": "List files",
+            "code": "return await fs.list();"
+          }
+        }
+      ]
     },
     {
       "expect": "and monday?",
       "firstTokenDelayMs": 8000,
-      "tools": [{"name": "list_files", "args": {}}]
+      "tools": [
+        {
+          "name": "run_script",
+          "args": {
+            "title": "List files",
+            "code": "return await fs.list();"
+          }
+        }
+      ]
     },
     {
       "expect": "tuesday too",

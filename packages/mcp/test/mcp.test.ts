@@ -511,7 +511,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   assert.ok(
     offered.includes('find_tools') &&
       offered.includes('call_tool') &&
-      offered.includes('read_file'),
+      offered.includes('run_script'),
   );
 
   assert.ok(!offered.some(n => n.startsWith('mcp__')));
@@ -519,7 +519,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   assert.doesNotMatch(JSON.stringify(system), /echo/);
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nNote: When a tool's full parameter signature is shown above, call it directly with call_tool without calling find_tools first; still call find_tools when parameters are truncated/,
+    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nIf a tool's full parameter signature is shown above, you can skip find_tools; still call find_tools when parameters are truncated/,
   );
 
   const approvals = events.flatMap(e =>

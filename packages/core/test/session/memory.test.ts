@@ -315,9 +315,20 @@ test('the Observer turns each turn into observations, and a turn after the cache
 
   const model = new MockLanguageModelV4({
     doStream: [
-      callsStep(['read_file', {path: 'a.txt'}, 'c1']),
+      callsStep([
+        'run_script',
+        {title: 'read a.txt', code: "return await fs.read('a.txt');"},
+        'c1',
+      ]),
       textStep('Read it.'),
-      callsStep(['read_history', {toolCallId: 'c1'}, 'c2']),
+      callsStep([
+        'run_script',
+        {
+          title: 'read history c1',
+          code: "return await history.read({toolCallId: 'c1'});",
+        },
+        'c2',
+      ]),
       textStep('Still alpha.'),
     ],
   });
@@ -347,7 +358,7 @@ test('the Observer turns each turn into observations, and a turn after the cache
   assert.match(userOf(first), /New Message History to Observe/);
   assert.match(userOf(first), /Date: /);
   assert.match(userOf(first), /read a\.txt/);
-  assert.match(userOf(first), /Result of read_file \(c1\)[^"]*alpha/);
+  assert.match(userOf(first), /Result of run_script \(c1\).*alpha/);
   assert.doesNotMatch(userOf(first), /Previous Observations/);
   const found = latestObservation(session.history);
   assert.equal(found?.observation.covers, session.history.length);
@@ -374,10 +385,7 @@ test('the Observer turns each turn into observations, and a turn after the cache
   assert.doesNotMatch(textOf(resumed), /"toolCallId":"c1"/);
   // The history itself is whole, and read_history gives back what the observations left out.
   assert.match(JSON.stringify(session.history), /"toolCallId":"c1"/);
-  assert.match(
-    textOf(model.doStreamCalls[3]!.prompt),
-    /Result of read_file \(c1\)[^"]*alpha/,
-  );
+  assert.match(textOf(model.doStreamCalls[3]!.prompt), /toolCallId.*c1.*alpha/);
 
   // Later calls in the resumed turn keep the same prefix, so it stays cached.
   assert.deepEqual(
@@ -1331,8 +1339,9 @@ test("short threads aren't observed", async () => {
   await session.handle({type: 'session.message', text: 'hello'});
   await session.settled();
   assert.equal(memory.calls.length, 0);
+  assert.ok(model.doStreamCalls[0]!.tools?.some(t => t.name === 'run_script'));
   assert.ok(
-    model.doStreamCalls[0]!.tools?.some(t => t.name === 'read_history'),
+    !model.doStreamCalls[0]!.tools?.some(t => t.name === 'read_history'),
   );
 });
 
@@ -3477,7 +3486,11 @@ test('files modified while the observer is in flight are detected as changed on 
 
   const model = new MockLanguageModelV4({
     doStream: [
-      callsStep(['read_file', {path: 'live.txt'}, 'c1']),
+      callsStep([
+        'run_script',
+        {title: 'read live.txt', code: "return await fs.read('live.txt');"},
+        'c1',
+      ]),
       textStep('Read it.'),
       textStep('Checked after edit.'),
     ],

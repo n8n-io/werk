@@ -294,7 +294,11 @@ test('steering leaves an approval for an action waiting for the user', async () 
   let approvalId = '';
   const {events, session, root} = steerable(
     [
-      callsStep(['write_file', {path: 'a.txt', content: 'hi'}, 'w1']),
+      callsStep([
+        'run_script',
+        {title: 'write a.txt', code: "await fs.write('a.txt', 'hi');"},
+        'w1',
+      ]),
       textStep('Written.'),
     ],
     (e, s) => {

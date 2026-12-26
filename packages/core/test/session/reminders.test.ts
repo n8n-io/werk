@@ -10,7 +10,7 @@ import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {Session} from '../../src/index.ts';
+import {Session, tools as builtinTools} from '../../src/index.ts';
 
 const usage = (input: number) => ({
   inputTokens: {total: input, noCache: input, cacheRead: 0, cacheWrite: 0},
@@ -64,6 +64,7 @@ const firstText = (m: ModelMessage | undefined) =>
 test('a message step limit and its reminder expire before the next turn', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         listCall('a'),
@@ -89,6 +90,7 @@ test('the agent is told when the turn is about to run out of model calls', async
   const steps = Array.from({length: 9}, (_, i) => listCall(`c${i}`));
   const model = new MockLanguageModelV4({doStream: [...steps, reply('Done.')]});
   const session = new Session({
+    tools: builtinTools,
     model,
     maxSteps: 10,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
@@ -125,6 +127,7 @@ test("the agent is warned once as the conversation nears the context window, and
   });
 
   const session = new Session({
+    tools: builtinTools,
     model,
     contextWindow: 100_000,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
@@ -159,6 +162,7 @@ test('a session that compacts on its own is told compaction is coming, not to wr
   });
 
   const session = new Session({
+    tools: builtinTools,
     model,
     contextWindow: 100_000,
     // Memory on, compacting at 97% so this turn never reaches it: the notice comes from 87%.
@@ -211,6 +215,7 @@ test('contextWindowNotes counts a large pending tool result live on step 0', asy
 
   writeFileSync(path.join(dir, 'big.txt'), bigOutput);
   const session = new Session({
+    tools: builtinTools,
     model,
     contextWindow: 8_000,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
@@ -268,6 +273,7 @@ test("files the user changes while the agent works are named with the next step'
   });
 
   const session = new Session({
+    tools: builtinTools,
     model,
     policy: 'yolo',
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
@@ -295,6 +301,7 @@ test('a session resumed from saved history remembers which warnings it gave', as
   };
 
   const first = new Session({
+    tools: builtinTools,
     ...opts,
     model: new MockLanguageModelV4({
       doStream: [listCall('a', 85_000), reply('Done.', 86_000)],
@@ -306,6 +313,7 @@ test('a session resumed from saved history remembers which warnings it gave', as
 
   // The same share again, after a restart: already said, so not said again.
   const resumed = new Session({
+    tools: builtinTools,
     ...opts,
     history: [...first.history],
     model: new MockLanguageModelV4({
@@ -360,6 +368,7 @@ test("files the user changed between turns are named at the start of the next on
   });
 
   const session = new Session({
+    tools: builtinTools,
     model,
     policy: 'yolo',
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),

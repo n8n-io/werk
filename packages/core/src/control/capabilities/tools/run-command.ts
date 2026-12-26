@@ -33,12 +33,8 @@ export async function settleStopped(job: Job): Promise<void> {
 /** How long a background start waits before returning, to report a command that fails right away. */
 const START_GRACE_MS = 1500;
 
-/** Told to the model when it detaches a command itself, where it could have run it as a job. */
+/** Told to the model when it detaches a command itself, where sh() would have kept it as a job. */
 const DETACH_HINT =
-  '[Next time, run long commands with background: true instead of nohup or &: the app keeps them, streams their ' +
-  'output to the user and can stop them, and command_output waits for them without sleep.]';
-
-const SCRIPT_DETACH_HINT =
   '[Next time, avoid detaching with nohup or &: sh() automatically keeps long commands running as background jobs, ' +
   'streams their output to the user, and bg.wait(job) / bg.stop(job) manage them without sleep.]';
 
@@ -55,21 +51,12 @@ const BASE_DESCRIPTION =
   'Use for builds, tests, linters, git and package managers. Commands are non-interactive. ' +
   "Don't change the workspace's files with it: no sed -i, no scripts that rewrite files, no redirects or heredocs.";
 
-const BACKGROUND_DESCRIPTION =
-  '\nLong-running commands (dev servers, releases, long builds or test runs): pass background: true. The command keeps ' +
-  'running after the call returns its job id, the user sees its output live, and command_output waits for it or ' +
-  'reads what it printed. Never detach commands yourself with nohup or & and poll a log with sleep. A foreground ' +
-  'command still running at timeout_ms becomes a background job instead of being killed.';
-
-const commonFields = (background: boolean) => ({
+const SCHEMA = z.object({
   command: z.string().min(1),
   description: displayText(80)
     .optional()
     .describe(
-      background
-        ? 'A few plain words, shown to the user while it runs and on approval prompts, on what the command does, e.g. "Preview server on port 8000" ' +
-            'or "Running the desktop tests". Give one with background: true.'
-        : 'A few plain words, shown to the user while it runs and on approval prompts, on what the command does, e.g. "Running the desktop tests".',
+      'A few plain words, shown to the user while it runs and on approval prompts, on what the command does, e.g. "Running the desktop tests".',
     ),
   cwd: z
     .string()
@@ -83,11 +70,7 @@ const commonFields = (background: boolean) => ({
     .min(1000)
     .max(600_000)
     .optional()
-    .describe(
-      background
-        ? 'How long to wait for it (default 120000). A command still running then keeps running as a job.'
-        : 'How long to wait for it (default 120000).',
-    ),
+    .describe('How long to wait for it (default 120000).'),
   outside_sandbox: z
     .boolean()
     .optional()
@@ -102,39 +85,17 @@ const commonFields = (background: boolean) => ({
     ),
 });
 
-/**
- * Creates the `run_command` tool with a schema and description that match whether background jobs are available.
- * When `background` is false, the `background` parameter and job-control instructions are omitted.
- */
+/** Creates the shell-command runner used by `run_script`'s `sh()`. */
 export function runCommandTool({
-  background,
-  scriptMode = false,
   waitHint = id =>
-    ` The user watches its output live. Wait for it once with command_output (job: "${id}"); stop it with command_stop when you're done with it.`,
+    ` The user watches its output live. Wait for it with bg.wait("${id}", ms) in this or a later run_script; stop it with bg.stop("${id}") when you're done with it.`,
 }: {
-  background: boolean;
-  /** True when invoked via `run_script`'s `sh()`, so hints and cap errors reference `bg.*` instead of `command_*`. */
-  scriptMode?: boolean;
   /** Told to the model when a command keeps running as a job: how to wait for it and stop it where this tool runs. */
   waitHint?: (jobId: string) => string;
-}) {
-  const schema = background
-    ? z.object({
-        ...commonFields(true),
-        background: z
-          .boolean()
-          .optional()
-          .describe(
-            'Start it and return its job id right away, leaving it running. Check on it with command_output; stop it with command_stop.',
-          ),
-      })
-    : z.object(commonFields(false));
-
+} = {}) {
   return toolFromDef({
-    description: background
-      ? `${BASE_DESCRIPTION}${BACKGROUND_DESCRIPTION}`
-      : BASE_DESCRIPTION,
-    schema,
+    description: BASE_DESCRIPTION,
+    schema: SCHEMA,
     async approval(
       {command, description, outside_sandbox, justification},
       {policy, workspace},
@@ -172,9 +133,6 @@ export function runCommandTool({
       {sandbox, signal, onOutput, callId, jobs, steered, approved},
     ) {
       const {command, cwd, timeout_ms, outside_sandbox} = input;
-      const runInBackground =
-        'background' in input ? input.background : undefined;
-
       const promoted =
         approved?.kind === 'exec' && Boolean(approved.outsideSandbox);
 
@@ -182,10 +140,7 @@ export function runCommandTool({
         (outside_sandbox || promoted) && sandbox.canEscalate,
       );
 
-      const hint =
-        DETACHES.test(command) && jobs
-          ? `\n${scriptMode ? SCRIPT_DETACH_HINT : DETACH_HINT}`
-          : '';
+      const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
 
       if (jobs) {
         const job = jobs.start(sandbox, {
@@ -193,8 +148,7 @@ export function runCommandTool({
           command,
           cwd,
           unsandboxed,
-          background: Boolean(runInBackground),
-          scriptMode,
+          background: false,
           onOutput,
         });
 
@@ -202,33 +156,14 @@ export function runCommandTool({
         // to the background, like at its timeout, so the agent reads the message now — unless no background slot is
         // free, in which case we keep waiting until it finishes or hits its real timeout instead of killing it early.
         const baseLimit = timeout_ms ?? DEFAULT_TIMEOUT_MS;
-        const canDetachOnWake = !runInBackground && !jobs.atBackgroundLimit();
-        const unread = canDetachOnWake && Boolean(steered?.());
-        const startedAt = Date.now();
-        let limit = runInBackground || unread ? START_GRACE_MS : baseLimit;
+        const unread = !jobs.atBackgroundLimit() && Boolean(steered?.());
+        const limit = unread ? START_GRACE_MS : baseLimit;
 
-        // The user steering while it runs wakes classic run_command, as it does command_output; run_script's sh()
-        // opts out so a mid-turn message doesn't detach a command mid-script while the script carries on without it.
-        let ended = await job.wait(limit, signal, {
+        // sh() opts out of mid-wait wake so a mid-turn message doesn't detach a command mid-script while the script carries on without it.
+        const ended = await job.wait(limit, signal, {
           quiet: false,
-          wake: !scriptMode && canDetachOnWake,
+          wake: false,
         });
-
-        // If a user message woke the wait after background slots filled up, continue waiting for the remaining
-        // budget without further wakes instead of stopping the foreground command at the limit.
-        if (ended === 'woken' && !runInBackground && jobs.atBackgroundLimit()) {
-          const remaining = baseLimit - (Date.now() - startedAt);
-
-          if (remaining > 0) {
-            limit = baseLimit;
-            ended = await job.wait(remaining, signal, {
-              quiet: false,
-              wake: false,
-            });
-          }
-        }
-
-        const woken = !runInBackground && (unread || ended === 'woken');
 
         if (ended === 'aborted') {
           // Stopping the turn stops a command the turn is waiting on; one already in the background keeps running.
@@ -246,14 +181,14 @@ export function runCommandTool({
         if (job.running) {
           // Don't exceed the thread's background-job cap when a foreground command times out: stop it cleanly and
           // tell the model which background jobs are holding the slots.
-          if (!runInBackground && jobs.atBackgroundLimit()) {
+          if (jobs.atBackgroundLimit()) {
             job.stop();
             await settleStopped(job);
             const so = job.read();
 
             return {
               ok: false,
-              output: `Timed out after ${clock(limit)} and could not move to the background because ${jobs.backgroundLimitMessage(scriptMode)}${
+              output: `Timed out after ${clock(limit)} and could not move to the background because ${jobs.backgroundLimitMessage()}${
                 so.trim() ? `\n\nOutput so far:\n${so}` : ''
               }`,
               summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → timed out`,
@@ -262,13 +197,11 @@ export function runCommandTool({
 
           job.detach();
           const so = job.read();
-          const why = runInBackground
-            ? `Started as job ${job.id}.`
-            : woken
-              ? `The user sent a message while it ran, so it keeps running as job ${job.id} (output goes to ${job.logFile}). Address and reply to their message first instead of immediately waiting on this job again.`
-              : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
+          const why = unread
+            ? `The user sent a message while it ran, so it keeps running as job ${job.id} (output goes to ${job.logFile}). Address and reply to their message first instead of immediately waiting on this job again.`
+            : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
 
-          const followUp = woken
+          const followUp = unread
             ? ''
             : `${waitHint(job.id)} All of its output goes to ${job.logFile}.`;
 
@@ -301,11 +234,6 @@ export function runCommandTool({
           },
         };
       }
-
-      if (runInBackground)
-        throw new Error(
-          "Commands can't run in the background here; run it in the foreground with a timeout_ms that fits it.",
-        );
 
       // The sandbox keeps only the start and end of a long output; keep all of it here, so it can be saved whole.
       let full = '';
@@ -346,4 +274,4 @@ export function runCommandTool({
   });
 }
 
-export const runCommand = runCommandTool({background: true});
+export const runCommand = runCommandTool();

@@ -22,10 +22,10 @@
       "say": "Checking the fares.",
       "tools": [
         {
-          "name": "run_command",
+          "name": "run_script",
           "args": {
-            "command": "touch fares.txt",
-            "description": "Save the fares"
+            "title": "Save the fares",
+            "code": "const res = await sh(\"touch fares.txt\");\nreturn {file: \"fares.txt\", ok: res.ok};"
           }
         }
       ]

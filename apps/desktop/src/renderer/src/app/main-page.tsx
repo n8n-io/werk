@@ -110,7 +110,7 @@ export type MainPageKind =
 
 /** What the model is told when the user continues a turn that filled the context window. */
 const CONDENSE_MESSAGE =
-  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).';
+  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs).';
 
 /** What the model is told when the user continues a turn they stopped; the transcript shows a divider instead. */
 const CONTINUE_MESSAGE =

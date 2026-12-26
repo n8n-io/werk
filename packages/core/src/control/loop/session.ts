@@ -16,6 +16,7 @@ import {
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
+import {SCRIPT_MODE_SECTION} from '../../harness/script-mode.ts';
 import {
   DEFAULT_IMAGE_BYTES,
   DEFAULT_MAX_IMAGES,
@@ -69,11 +70,9 @@ import {
   ROLE,
 } from '../../shared/constants.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
-import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {
   type HistoryAccess,
-  historyTool,
   type ThreadHistoryReader,
 } from '../capabilities/history-tool.ts';
 import {
@@ -82,11 +81,8 @@ import {
   type ToolProvider,
 } from '../capabilities/providers.ts';
 import {specsOf, type Tool} from '../capabilities/tools/define-tool.ts';
-import {
-  builtinTools,
-  commandTools,
-  type Tools,
-} from '../capabilities/tools/registry.ts';
+import type {Tools} from '../capabilities/tools/registry.ts';
+import {runScriptTool} from '../capabilities/tools/run-script.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
@@ -169,7 +165,6 @@ export class Session {
   private readonly noteSources: readonly NoteSource[];
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
-  private readonly historyTool: Tool;
   /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
   private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
   /** n8n Werk's tool names by the names the model sees, for tools the model harness renamed. */
@@ -209,9 +204,7 @@ export class Session {
     this.learnedLimits = opts.learnedLimits ?? new Map();
 
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
-    this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
-
-    this.tools = commandTools(opts.tools ?? builtinTools, Boolean(this.jobs));
+    this.tools = opts.tools ?? {run_script: runScriptTool()};
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
@@ -297,9 +290,7 @@ export class Session {
         compactAt: this.memory.compactsAt(),
         compactions: this.memory.compactions(),
       })),
-      ...(this.jobs
-        ? [jobNotes(this.jobs, () => Boolean(this.tools.run_script))]
-        : []),
+      ...(this.jobs ? [jobNotes(this.jobs)] : []),
       ...(this.opts.notes ?? []),
     ];
 
@@ -1300,21 +1291,32 @@ export class Session {
     this.unwatch?.();
     this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
     this.unwatch = this.extra.onChange?.(() => this.reloadTools());
+    const defaultBuiltins: Tools = this.opts.tools
+      ? this.opts.tools
+      : this.extra.tools.run_script
+        ? {}
+        : {
+            run_script: runScriptTool({
+              namespaces: this.extra.deferred ?? [],
+              ...(this.extra.liveDeferred && {
+                liveNamespaces: this.extra.liveDeferred,
+              }),
+            }),
+          };
+
     this.tools = assembleTools(
       this.extra,
-      commandTools(this.opts.tools ?? builtinTools, Boolean(this.jobs)),
+      defaultBuiltins,
       Boolean(this.opts.loadTools),
     );
 
-    // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
-    // When script mode (`run_script`) is active, thread history is exposed via `history.*` inside `run_script` instead of a redundant top-level tool.
-    if (
-      !this.memory.compactionOnly &&
-      (this.memory.settings || this.opts.loadThreadHistory) &&
-      !this.tools.run_script
-    )
-      this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
-    this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
+    const sections =
+      this.tools.run_script &&
+      !this.extra.sections?.some(s => s.title === SCRIPT_MODE_SECTION.title)
+        ? [...(this.extra.sections ?? []), SCRIPT_MODE_SECTION]
+        : this.extra.sections;
+
+    this.systemPrompt = buildSystemPrompt(sections, this.opts.role, {
       catalog:
         Boolean(this.opts.loadTools) &&
         (!this.opts.reviewProfile || Boolean(this.extra.deferred?.length)),
@@ -1377,7 +1379,6 @@ export class Session {
           sandbox: this.opts.sandbox,
           policy: this.opts.policy,
           sections: this.extra.sections,
-          hasRunScript: Boolean(this.tools.run_script),
           namespaces: this.opts.loadTools
             ? (this.extra.deferred ?? [])
             : undefined,
@@ -1566,9 +1567,7 @@ export class Session {
         : {}),
     };
 
-    const view = modelView(this.messages, {
-      scriptMode: Boolean(this.tools.run_script),
-    });
+    const view = modelView(this.messages);
 
     let messages = [...view];
 

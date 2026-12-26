@@ -5,11 +5,16 @@
       "say": "I'll create it.",
       "tools": [
         {
-          "name": "write_file",
-          "args": {"path": "hello.txt", "content": "hello from werkctl\n"}
+          "name": "run_script",
+          "args": {
+            "title": "Write hello.txt",
+            "code": "await fs.write(\"hello.txt\", \"hello from werkctl\\n\");\nreturn \"ok\";"
+          }
         }
       ]
     },
-    {"say": "Created `hello.txt`."}
+    {
+      "say": "Created `hello.txt`."
+    }
   ]
 }

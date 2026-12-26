@@ -13,15 +13,15 @@
  * and at what sizes is the model harness's memory policy.
  *
  * The history itself is never cut. Observations and resume points are marks on its messages, saved with them, and
- * `read_history` gives the agent back anything the log left out.
+ * `history.*` inside `run_script` gives the agent back anything the log left out.
  *
  * - observer.ts: runs the Observer and the Reflector.
  * - prompts.ts: their prompts, and parsing their replies.
- * - transcript.ts: the history as text, for the Observer and read_history.
+ * - transcript.ts: the history as text, for the Observer and `history.*`.
  * - view.ts: what the model is sent after a resume.
  * - marks.ts: the memory's marks on the history.
  * - files.ts: the files observations rely on, to tell which changed since.
- * - history-tool.ts: read_history.
+ * - history-tool.ts: backing reader for `history.*`.
  */
 
 export {

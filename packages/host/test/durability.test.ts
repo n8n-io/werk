@@ -186,7 +186,11 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
   const model = fakeModel([
     [
-      call('read_file', {path: 'a.txt'}, 'c1'),
+      call(
+        'run_script',
+        {title: 'Read a.txt', code: "return await fs.read('a.txt');"},
+        'c1',
+      ),
       call('hang', {}, 'c2'),
       finish('tool-calls'),
     ],

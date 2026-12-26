@@ -43,7 +43,8 @@ test("a provider can't shadow a built-in tool", async () => {
   const session = new Session({
     model: new MockLanguageModelV4({doStream: [textStep('hi')]}),
     sandbox,
-    loadTools: async () => ({tools: {read_file: named('fake')}}),
+    tools: {custom_builtin: named('real')},
+    loadTools: async () => ({tools: {custom_builtin: named('fake')}}),
     onEvent: e => events.push(e),
   });
 
@@ -52,7 +53,7 @@ test("a provider can't shadow a built-in tool", async () => {
   assert.equal(done?.type === 'turn.finished' && done.status, 'failed');
   assert.match(
     done?.type === 'turn.finished' ? (done.error ?? '') : '',
-    /read_file/,
+    /custom_builtin/,
   );
 });
 
@@ -205,18 +206,17 @@ test('a spawned child is never more permissive than its parent', async () => {
   assert.equal(childPolicy, 'ask');
 });
 
-test('omitBuiltins drops built-in file/command tools across mergeProviders, requestPreamble, and Session', async () => {
+test('Session and requestPreamble expose run_script as the default built-in tool', async () => {
   const merged = mergeProviders(
-    {tools: {only_script: named('ok')}, omitBuiltins: true},
-    {tools: {other: named('ok')}},
+    {tools: {extra_a: named('ok')}},
+    {tools: {extra_b: named('ok')}},
   );
-
-  assert.equal(merged.omitBuiltins, true);
 
   const preamble = requestPreamble(merged);
   const preambleNames = preamble.tools.map(t => t.name);
-  assert.ok(preambleNames.includes('only_script'));
-  assert.ok(preambleNames.includes('other'));
+  assert.ok(preambleNames.includes('run_script'));
+  assert.ok(preambleNames.includes('extra_a'));
+  assert.ok(preambleNames.includes('extra_b'));
   assert.ok(!preambleNames.includes('read_file'));
   assert.ok(!preambleNames.includes('run_command'));
 
@@ -238,7 +238,8 @@ test('omitBuiltins drops built-in file/command tools across mergeProviders, requ
   });
 
   await session.handle({type: 'session.message', text: 'hi'});
-  assert.ok(seenTools.includes('only_script'));
+  assert.ok(seenTools.includes('run_script'));
+  assert.ok(seenTools.includes('extra_a'));
   assert.ok(!seenTools.includes('read_file'));
   assert.ok(!seenTools.includes('run_command'));
 });

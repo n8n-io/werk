@@ -10,6 +10,4 @@ export const EDIT_FILE = 'edit_file';
 export const MULTI_EDIT = 'multi_edit';
 export const WRITE_FILE = 'write_file';
 export const RUN_COMMAND = 'run_command';
-export const COMMAND_OUTPUT = 'command_output';
-export const COMMAND_STOP = 'command_stop';
 export const READ_HISTORY = 'read_history';

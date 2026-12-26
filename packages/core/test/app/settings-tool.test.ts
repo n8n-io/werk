@@ -185,7 +185,6 @@ function memoryHost() {
     featureFlags: {
       cloud: false,
       board: false,
-      scriptMode: false,
       todos: false,
       voiceControl: false,
       mods: false,

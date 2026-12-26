@@ -471,7 +471,7 @@ export class ThreadRegistry {
   }
 
   /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
-  /** Shared ACL-checked history reader for both direct read_history and script-mode mem.read_history. */
+  /** Shared ACL-checked history reader for `history.*` and `mem.read_history`. */
   threadHistoryReader(): ThreadHistoryReader {
     return {
       readTurn: async (otherId, turn) => {
@@ -803,8 +803,10 @@ export class ThreadRegistry {
         inputs,
         contextWindow,
       },
-      // A bot's conversation keeps the policy it was given; other threads follow the app's.
-      policy: meta.policy ?? this.deps.settings.policy,
+      // Agent reviews always stay read-only; bots keep the policy they were given; other threads follow the app's.
+      policy: meta.reviewOf
+        ? 'read-only'
+        : (meta.policy ?? this.deps.settings.policy),
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       limits: {
         maxSteps: this.deps.settings.maxSteps,
@@ -814,10 +816,6 @@ export class ThreadRegistry {
       learnedLimits: this.learnedLimits,
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
-
-    const readOnlyEphemeral =
-      Boolean(this.deps.ephemeral) &&
-      (meta.policy ?? this.deps.settings.policy) === 'read-only';
 
     const history = [...(await this.ensureHistory(threadId, t))];
     const initialContextTokens = lastMeasuredContextTokens(
@@ -829,9 +827,6 @@ export class ThreadRegistry {
     t.session = new Session({
       ...harness,
       ...(this.deps.ephemeral && {ephemeral: true}),
-      ...((readOnlyEphemeral || this.deps.reviewProfile) && {
-        tools: reviewerSession.tools,
-      }),
       ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
       ...(!this.deps.ephemeral && {workspaceKey: meta.projectId}),
@@ -887,7 +882,9 @@ export class ThreadRegistry {
             {modelId, contextWindow, placement, effort},
             // Read fresh: the thread's own policy can change while its session lives (see applyPolicy).
             {
-              policy: this.deps.store.thread(threadId)?.policy,
+              policy: meta.reviewOf
+                ? 'read-only'
+                : this.deps.store.thread(threadId)?.policy,
               network: meta.network,
             },
           ),
@@ -999,7 +996,11 @@ export class ThreadRegistry {
     for (const [id, t] of this.live) {
       if (!t.session || (threadId && id !== threadId)) continue;
       const meta = this.deps.store.thread(id);
-      t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
+      t.session.setPolicy(
+        meta?.reviewOf
+          ? 'read-only'
+          : (meta?.policy ?? this.deps.settings.policy),
+      );
     }
   }
 

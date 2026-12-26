@@ -116,7 +116,6 @@ test('Script mode can calculate a total without sending the source rows to the m
       harnessTools({
         skills: {projectDirs: [dir], home: dir, appDir: dir},
         services: {provider: {tools: {}, deferred: [ns]}, namespaces: [ns]},
-        scriptMode: true,
       }),
   });
 
@@ -831,7 +830,6 @@ test('run_script supports fs.readImage, hints on fs.read of an image, and forwar
       return {id: `img-${savedImages.length}`, mediaType: img.mediaType};
     },
     loadTools: async () => ({
-      omitBuiltins: true,
       tools: {run_script: runScriptTool({namespaces: [imgNs]})},
       deferred: [imgNs],
     }),
@@ -2022,8 +2020,8 @@ test('history.search searches compacted AND uncompacted prior turns while skippi
       {role: 'user' as const, content: 'turn 3 (active): what is TOKEN?'},
     ];
 
-    // Verify modelView in scriptMode references history.* inside run_script rather than read_history
-    const viewStr = JSON.stringify(modelView(messages, {scriptMode: true}));
+    // Verify modelView references history.* inside run_script rather than read_history
+    const viewStr = JSON.stringify(modelView(messages));
     assert.match(viewStr, /history\.\* inside run_script/);
     assert.doesNotMatch(viewStr, /Call read_history/);
 
@@ -3051,7 +3049,6 @@ test('run_script pauses timeout during slow approvals for sh(git push), fs.write
     loadTools: () =>
       harnessTools({
         skills: {projectDirs: [dir], home: dir, appDir: dir},
-        scriptMode: true,
       }),
   });
 
@@ -3321,4 +3318,82 @@ test('run_script aborts promptly on ctx.signal and bg.stop while paused on appro
   );
 
   assert.throws(() => readFileSync(path.join(dir, 'stalled.txt')));
+});
+
+test('run_script respects reviewProfile limits, sets meta.readOnly, and uses fs.read/fs.search error names', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile(
+    'lines.txt',
+    Array.from({length: 10}, (_, i) => `match line ${i + 1}`).join('\n'),
+  );
+
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-review-ro',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+    reviewProfile: {readLines: 3, searchMatches: 2},
+  };
+
+  try {
+    const readOnlyRes = await tool.run(
+      {
+        title: 'capped read and search',
+        code: `
+          const capped = await fs.read('lines.txt');
+          const explicit = await fs.read('lines.txt', {limit: 5});
+          const matches = await fs.search('match');
+          return {
+            cappedLines: capped.split('\\n').length,
+            explicitLines: explicit.split('\\n').length,
+            matchCount: matches.length,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(readOnlyRes.ok, true, readOnlyRes.output);
+    assert.equal(readOnlyRes.meta?.readOnly, true);
+    const parsed = JSON.parse(readOnlyRes.output) as {
+      result: {cappedLines: number; explicitLines: number; matchCount: number};
+    };
+
+    assert.deepEqual(parsed.result, {
+      cappedLines: 3,
+      explicitLines: 5,
+      matchCount: 2,
+    });
+
+    const writeRes = await tool.run(
+      {
+        title: 'write is not readOnly',
+        code: `await fs.write('out.txt', 'hi'); return true;`,
+      },
+      ctx,
+    );
+
+    assert.equal(writeRes.ok, true, writeRes.output);
+    assert.equal(writeRes.meta?.readOnly, undefined);
+
+    const badRead = await tool.run(
+      {title: 'bad fs.read args', code: `return await fs.read(123);`},
+      ctx,
+    );
+
+    assert.equal(badRead.ok, false);
+    assert.match(badRead.output, /Invalid arguments for fs\.read/);
+
+    const badSearch = await tool.run(
+      {title: 'bad fs.search args', code: `return await fs.search(123);`},
+      ctx,
+    );
+
+    assert.equal(badSearch.ok, false);
+    assert.match(badSearch.output, /Invalid arguments for fs\.search/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
