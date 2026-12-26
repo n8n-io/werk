@@ -247,7 +247,7 @@ export function UpdatesTab({blurb}: {blurb: string}) {
                       },
                     ]}
                     trigger={
-                      <Button className="w-7 rounded-l-none border-l-surface/20 px-0" />
+                      <Button className="group/split-trigger relative w-7 rounded-l-none px-0 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-px before:bg-surface/20 data-popup-open:bg-ink/90" />
                     }
                   />
                 )}

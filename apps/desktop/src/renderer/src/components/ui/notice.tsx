@@ -73,7 +73,7 @@ function actionClass(a: NoticeAction, tall?: boolean): string {
     a.danger
       ? 'bg-danger/15 text-danger hover:bg-danger/25'
       : a.primary
-        ? 'bg-ink text-surface hover:bg-ink/85'
+        ? 'bg-ink text-surface hover:bg-ink/90'
         : a.quiet
           ? 'text-muted-ink hover:bg-floor-hover hover:text-ink'
           : 'border border-hairline bg-surface/60 text-ink hover:bg-floor-hover',
@@ -85,7 +85,7 @@ function ActionButton({action: a, tall}: {action: NoticeAction; tall?: boolean})
   const button = (
     <button
       type="button"
-      className={cn(actionClass(a, tall), a.menu && 'rounded-r-none pr-2')}
+      className={cn(actionClass(a, tall), a.menu && 'rounded-r-none pr-2.5')}
       aria-expanded={a.expanded}
       onClick={a.onClick}
     >
@@ -101,6 +101,7 @@ function ActionButton({action: a, tall}: {action: NoticeAction; tall?: boolean})
       <SplitMenu
         items={a.menu}
         anchor={split}
+        className="bg-surface-card shadow-lg"
         // Above the notices, which float over everything else.
         positionerClassName="z-[10000]"
         trigger={
@@ -108,8 +109,10 @@ function ActionButton({action: a, tall}: {action: NoticeAction; tall?: boolean})
             type="button"
             className={cn(
               actionClass(a, tall),
-              'rounded-l-none border-l pr-2 pl-1.5',
-              a.primary && 'border-surface/20',
+              'group/split-trigger relative rounded-l-none pr-2 pl-1.5 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-px',
+              a.primary
+                ? 'before:bg-surface/20 data-popup-open:bg-ink/90'
+                : 'border-l-0 before:bg-hairline data-popup-open:bg-floor-hover',
             )}
           />
         }

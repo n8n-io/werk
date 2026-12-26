@@ -100,11 +100,20 @@ export function useUpdateNotice(
             onClick: () =>
               void local.updateInstall('now', restart.work?.queued),
           },
-          {
-            label: 'Cancel',
-            quiet: true,
-            onClick: () => void local.updateCancelRestart(),
-          },
+          phase === 'soon'
+            ? {
+                label: 'Dismiss',
+                quiet: true,
+                onClick: () => {
+                  hidden = true;
+                  dismissNotice(NOTICE);
+                },
+              }
+            : {
+                label: 'Cancel',
+                quiet: true,
+                onClick: () => void local.updateCancelRestart(),
+              },
         ],
         onDismiss: () => {
           hidden = true;
