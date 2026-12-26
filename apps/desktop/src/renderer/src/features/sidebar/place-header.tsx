@@ -493,6 +493,7 @@ export function PlaceHeader({
                     </TooltipTrigger>
                     <TooltipContent
                       side="right"
+                      interactive
                       className="flex-col items-start gap-1 py-1.5"
                     >
                       {branchTooltip}
