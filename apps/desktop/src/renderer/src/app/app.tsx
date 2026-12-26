@@ -2080,7 +2080,7 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
-  useUpdateNotice(local, () => openSettings('updates'));
+  const updateLabel = useUpdateNotice(local, () => openSettings('updates'));
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
@@ -6668,7 +6668,11 @@ export function App() {
                 // from here, and its indicator says so.
                 {...TRANSCRIPT_TARGET}
                 tabIndex={vimMode ? -1 : undefined}
-                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
+                className={cn(
+                  'min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none',
+                  mainKind !== 'mod' &&
+                    'md:[scrollbar-gutter:stable_both-edges]',
+                )}
               >
                 <MainPage
                   kind={mainKind}
@@ -7107,6 +7111,8 @@ export function App() {
                   Skip to main content
                 </button>
                 <WindowBar
+                  updateLabel={updateLabel}
+                  onUpdate={() => openSettings('updates')}
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}

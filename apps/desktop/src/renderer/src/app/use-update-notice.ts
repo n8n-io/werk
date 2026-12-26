@@ -1,8 +1,10 @@
 import type {LocalApi, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
-import {useEffect} from 'react';
+import {useEffect, useState} from 'react';
 
 import {useLatest} from '@/lib/hooks';
 import {showNotice} from '@/lib/notify';
+
+import {updateLabel} from './update-label';
 
 /** The version whose update notice was shown, so it shows once. */
 let updateOffered: string | undefined;
@@ -15,12 +17,14 @@ export function useUpdateNotice(
   local: LocalApi | undefined,
   onReleaseNotes: () => void,
 ) {
+  const [label, setLabel] = useState<string | null>(null);
   const releaseNotes = useLatest(onReleaseNotes);
 
   useEffect(() => {
     if (!local) return;
 
     const offer = (s: UpdateState) => {
+      setLabel(updateLabel(s));
       if (s.status !== 'ready' || s.next === updateOffered) return;
       updateOffered = s.next;
       showNotice({
@@ -46,4 +50,6 @@ export function useUpdateNotice(
 
     return local.onUpdateChanged(offer);
   }, [local, releaseNotes]);
+
+  return local ? label : null;
 }
