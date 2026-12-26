@@ -1,3 +1,4 @@
+import {evalIsolatedVoiceScript} from './voice-script-interpreter';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -25,11 +26,6 @@ type ToolExecutor = (
   args: Record<string, unknown>,
   bridge: VoiceAppBridge,
 ) => Promise<VoiceToolResult>;
-
-const AsyncFunction = Object.getPrototypeOf(async function () {})
-  .constructor as new (
-  ...args: string[]
-) => (...fnArgs: unknown[]) => Promise<unknown>;
 
 function sanitizeResult(value: unknown): unknown {
   if (value === undefined) return {ok: true};
@@ -532,25 +528,7 @@ export async function runVoiceAppScript(
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   try {
-    const runPromise = (async () => {
-      const fn = new AsyncFunction('app', rawCode);
-      let output = await fn(app);
-
-      // Realtime models occasionally wrap scripts in an uninvoked arrow/function
-      // expression like `async () => { ... }` instead of a bare function body.
-      if (typeof output === 'function') {
-        output = await (output as (a: typeof app) => unknown)(app);
-      } else if (
-        output === undefined &&
-        subActions.length === 0 &&
-        /^(async\s+)?(\(.*?\)|\w+)\s*=>/.test(rawCode)
-      ) {
-        const invokeFn = new AsyncFunction('app', `return (${rawCode})(app);`);
-        output = await invokeFn(app);
-      }
-
-      return output;
-    })();
+    const runPromise = evalIsolatedVoiceScript(rawCode, app);
 
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {

@@ -177,9 +177,8 @@ export function useVoiceControl(
     if (!turn) return false;
 
     const req = turn.userRequest.trim();
-    if (!req && turn.actions.length === 0) return false;
-
     const reply = turn.assistantReply?.trim();
+    if (!req && turn.actions.length === 0 && !reply) return false;
     const clippedReply =
       reply && reply.length > 180 ? `${reply.slice(0, 179)}…` : reply;
 
@@ -327,6 +326,7 @@ export function useVoiceControl(
     setAssistantText('');
     setActiveTool(null);
     setActions([]);
+    voiceTurnsRef.current = [];
     currentTurnRef.current = null;
     statusRef.current = 'connecting';
     setStatus('connecting');
@@ -455,14 +455,19 @@ export function useVoiceControl(
           if (currentTurnRef.current) {
             currentTurnRef.current.userRequest = trimmed;
           } else if (final && voiceTurnsRef.current.length > 0) {
-            const last =
-              voiceTurnsRef.current[voiceTurnsRef.current.length - 1]!;
+            // Attach a late-arriving final transcript to the earliest pending placeholder turn.
+            const pendingIdx = voiceTurnsRef.current.findIndex(
+              t => t.userRequest === '(voice request)',
+            );
 
-            if (last.userRequest === '(voice request)') {
-              voiceTurnsRef.current = [
-                ...voiceTurnsRef.current.slice(0, -1),
-                {...last, userRequest: trimmed},
-              ];
+            if (pendingIdx !== -1) {
+              const nextTurns = [...voiceTurnsRef.current];
+              nextTurns[pendingIdx] = {
+                ...nextTurns[pendingIdx]!,
+                userRequest: trimmed,
+              };
+
+              voiceTurnsRef.current = nextTurns;
 
               if (
                 !turnActiveRef.current &&

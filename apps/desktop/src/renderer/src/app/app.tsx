@@ -6176,7 +6176,14 @@ export function App() {
         setThemePreference(theme);
       }
     },
-    runTerminalCommand: async ({command, submit, tab, newTab}) => {
+    runTerminalCommand: async ({
+      command,
+      submit,
+      tab,
+      newTab,
+      projectId: targetProjectId,
+      threadId: targetThreadId,
+    }) => {
       if (!place || !shells || !explorerKey) {
         return {
           ok: false,
@@ -6185,25 +6192,57 @@ export function App() {
         };
       }
 
+      if (
+        (targetProjectId && project?.id !== targetProjectId) ||
+        (targetThreadId && session.threadId !== targetThreadId)
+      ) {
+        return {
+          ok: false,
+          summary: 'Active checkout changed before terminal command ran',
+          detail:
+            'Switch back to the original thread or checkout and repeat the terminal command.',
+        };
+      }
+
       let target = undefined as (typeof tabs.toolTabs)[number] | undefined;
 
       if (newTab) {
         target = await shells.openTerminalTab(place, explorerKey);
       } else if (tab) {
-        const liveTabs = tabs.toolTabs.filter(t => !t.exited);
-        target =
-          findBestByName(
-            liveTabs,
-            tab,
-            t => t.id,
-            t => t.title,
-          ) ??
-          findBestByName(
-            tabs.toolTabs,
-            tab,
-            t => t.id,
-            t => t.title,
+        const q = tab.trim().toLowerCase();
+        const exactMatches = tabs.toolTabs.filter(
+          t => t.id.toLowerCase() === q || t.title.trim().toLowerCase() === q,
+        );
+
+        if (exactMatches.length === 1) {
+          target = exactMatches[0];
+        } else if (exactMatches.length > 1) {
+          const liveExact = exactMatches.filter(t => !t.exited);
+
+          if (liveExact.length === 1) {
+            target = liveExact[0];
+          } else {
+            return {
+              ok: false,
+              summary: `Multiple terminals named "${tab}"`,
+              detail: 'Focus the exact terminal tab you want to use.',
+            };
+          }
+        } else {
+          const partialMatches = tabs.toolTabs.filter(t =>
+            t.title.trim().toLowerCase().includes(q),
           );
+
+          if (partialMatches.length === 1) {
+            target = partialMatches[0];
+          } else if (partialMatches.length > 1) {
+            return {
+              ok: false,
+              summary: `Ambiguous terminal name: ${tab}`,
+              detail: `Matching terminals: ${partialMatches.map(t => t.title).join(', ')}`,
+            };
+          }
+        }
 
         if (!target) {
           const names = tabs.toolTabs.map(t => t.title);

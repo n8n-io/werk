@@ -1220,6 +1220,8 @@ test('run_terminal_command executes or types directly in terminal and guards una
     submit: true,
     tab: undefined,
     newTab: false,
+    projectId: 'p1',
+    threadId: 't1',
   });
 
   // submit=false types without pressing Enter, and passes tab/new_tab
@@ -1236,6 +1238,8 @@ test('run_terminal_command executes or types directly in terminal and guards una
     submit: false,
     tab: 'Terminal 2',
     newTab: true,
+    projectId: 'p1',
+    threadId: 't1',
   });
 
   // Empty command fails cleanly
@@ -1482,4 +1486,72 @@ test('buildVoiceInstructions includes assistantReply in recent voice turns and r
       '- User asked: "Stage all changes" -> run_app_script (Staged 2 files) | You replied: "Staged 2 files."',
     ),
   );
+
+  const ctxUpdate = buildVoiceContextUpdate(snap);
+  assert.ok(ctxUpdate.includes('recentVoiceRequests=["Stage all changes"'));
+
+  const keyBefore = getVoiceActiveContextKey(makeSnapshot());
+  const keyAfter = getVoiceActiveContextKey(snap);
+  assert.notEqual(keyBefore, keyAfter);
+});
+
+test('run_app_script interpreter is isolated from renderer globals and prototype escapes', async () => {
+  const {bridge} = makeBridge(makeSnapshot());
+
+  const winAccess = await executeVoiceTool(
+    'run_app_script',
+    {title: 'Check window', code: 'return window.location;'},
+    bridge,
+  );
+
+  assert.equal(winAccess.ok, false);
+  assert.match(winAccess.detail ?? '', /window is not defined/);
+
+  const protoEscape = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Check constructor',
+      code: 'return ({}).constructor.constructor("return 1")();',
+    },
+    bridge,
+  );
+
+  assert.equal(protoEscape.ok, false);
+  assert.match(protoEscape.detail ?? '', /not allowed/);
+});
+
+test('run_terminal_command rejects embedded line breaks when submit is false and passes anchored checkout ids', async () => {
+  const received: Array<Record<string, unknown>> = [];
+  const base = makeBridge(
+    makeSnapshot({activeProjectId: 'p1', activeThreadId: 't1'}),
+  );
+
+  const bridge: VoiceAppBridge = {
+    ...base.bridge,
+    runTerminalCommand: opts => {
+      received.push(opts as unknown as Record<string, unknown>);
+
+      return {ok: true, summary: 'ok'};
+    },
+  };
+
+  const multiline = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'echo first\necho second', submit: false},
+    bridge,
+  );
+
+  assert.equal(multiline.ok, false);
+  assert.match(multiline.summary, /multi-line/i);
+  assert.equal(received.length, 0);
+
+  const single = await executeVoiceTool(
+    'run_terminal_command',
+    {command: 'git status', submit: true},
+    bridge,
+  );
+
+  assert.equal(single.ok, true);
+  assert.equal(received[0]?.projectId, 'p1');
+  assert.equal(received[0]?.threadId, 't1');
 });

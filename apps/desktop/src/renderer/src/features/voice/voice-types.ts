@@ -275,6 +275,8 @@ export interface VoiceAppBridge {
     submit: boolean;
     tab?: string;
     newTab?: boolean;
+    projectId?: string;
+    threadId?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   stopTurn: (threadId?: string) => void;
   readThread?: (opts?: number | {limit?: number; threadId?: string}) =>

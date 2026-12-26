@@ -396,6 +396,11 @@ export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
     snapshot.sidebarOpen,
     snapshot.panelOpen,
     snapshot.panelTab,
+    snapshot.recentVoiceTurns?.length ?? 0,
+    snapshot.recentVoiceTurns?.[snapshot.recentVoiceTurns.length - 1]
+      ?.userRequest ?? null,
+    snapshot.recentVoiceTurns?.[snapshot.recentVoiceTurns.length - 1]
+      ?.assistantReply ?? null,
   ]);
 }
 
@@ -469,6 +474,20 @@ export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
 
   if (snapshot.activeThreadContext?.lastError) {
     parts.push(`lastError=${snapshot.activeThreadContext.lastError}`);
+  }
+
+  if (snapshot.recentVoiceTurns && snapshot.recentVoiceTurns.length > 0) {
+    const recent = snapshot.recentVoiceTurns
+      .slice(-4)
+      .map(t => {
+        const acts = t.actions.map(a => a.summary).join('; ');
+        const r = t.assistantReply ? ` => ${t.assistantReply}` : '';
+
+        return `"${t.userRequest}" (${acts || 'no tool'}${r})`;
+      })
+      .join(' ; ');
+
+    parts.push(`recentVoiceRequests=[${recent}]`);
   }
 
   return parts.join(' | ');

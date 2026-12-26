@@ -1037,6 +1037,15 @@ export async function executeVoiceTool(
       const submit =
         rawArgs.submit === undefined ? true : parseBoolArg(rawArgs.submit);
 
+      if (!submit && /[\r\n]/.test(command)) {
+        return {
+          ok: false,
+          summary: 'Cannot type multi-line input without running',
+          detail:
+            'Type-only terminal input cannot contain line breaks because the shell would execute the earlier lines.',
+        };
+      }
+
       const tab =
         typeof rawArgs.tab === 'string' && rawArgs.tab.trim()
           ? rawArgs.tab.trim()
@@ -1049,6 +1058,8 @@ export async function executeVoiceTool(
         submit,
         tab,
         newTab,
+        projectId: anchor.activeProjectId ?? undefined,
+        threadId: anchor.activeThreadId ?? undefined,
       });
 
       if (res) return res;
