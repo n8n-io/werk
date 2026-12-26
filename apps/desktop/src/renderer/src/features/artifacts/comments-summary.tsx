@@ -358,7 +358,10 @@ export function CommentsBar({
     >
       {working > 0 && (
         <span className="flex items-center gap-1.5 type-small text-ink">
-          <LoaderCircleIcon size={13} className="animate-spin text-cta" />
+          <LoaderCircleIcon
+            size={13}
+            className="animate-spin text-attention-ink"
+          />
           {AGENT_NAME} is working on {plural(working, 'comment')}
         </span>
       )}

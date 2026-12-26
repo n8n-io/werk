@@ -56,6 +56,8 @@
   --color-unread-ring: var(--color-unread-ring);
   --color-success-ink: var(--color-success-ink);
   --color-success-soft: var(--color-success-soft);
+  --color-info-ink: var(--color-info-ink);
+  --color-info-soft: var(--color-info-soft);
   --color-warning-ink: var(--color-warning-ink);
   --color-warning-soft: var(--color-warning-soft);
   --color-error-ink: var(--color-error-ink);

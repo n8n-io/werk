@@ -145,7 +145,7 @@ export function AgentReview({
           />
           <div className={POPOVER}>
             <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
-              <SparklesIcon size={14} className="text-accent-3" />
+              <SparklesIcon size={14} className="text-attention-ink" />
               <span className="type-body-strong text-ink">
                 {target ? `Agent review · ${target}` : 'Agent review'}
               </span>

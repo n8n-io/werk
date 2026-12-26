@@ -153,7 +153,7 @@ function StaleBranchSummary({
       {behind === 1 ? 'commit' : 'commits'} behind
       {age && <span className="text-muted-soft"> · {age}</span>}
       {blockedNote ? (
-        <span className="text-attention"> · {blockedNote}</span>
+        <span className="text-attention-ink"> · {blockedNote}</span>
       ) : (
         autoPullNote && (
           <span className="text-muted-soft"> · {autoPullNote}</span>

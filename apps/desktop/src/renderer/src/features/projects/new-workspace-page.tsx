@@ -712,7 +712,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                   </div>
                   {ghState?.status === 'connected' && (
                     <span className="inline-flex items-center gap-1.5 type-caption text-muted-ink">
-                      <span className="size-1.5 rounded-full bg-emerald-500" />
+                      <span className="size-1.5 rounded-full bg-success-ink" />
                       GitHub connected
                     </span>
                   )}
@@ -999,7 +999,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                   badge={
                     ghState?.status === 'connected' ? (
                       <span className="inline-flex items-center gap-1.5 type-caption text-muted-ink">
-                        <span className="size-1.5 rounded-full bg-emerald-500" />
+                        <span className="size-1.5 rounded-full bg-success-ink" />
                         Connected
                       </span>
                     ) : undefined

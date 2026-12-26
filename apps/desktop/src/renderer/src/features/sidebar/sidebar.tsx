@@ -180,7 +180,7 @@ export function Sidebar({
               <div key={i}>
                 {t.observations && (
                   <div
-                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-[#2f7346] tabular-nums dark:text-[#3c8f55]"
+                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-success-ink tabular-nums"
                     title={
                       (t.observations.first
                         ? 'From here the model got observations in place of the earlier messages'
@@ -191,7 +191,7 @@ export function Sidebar({
                     }
                   >
                     <span className="relative flex w-3 shrink-0 justify-center">
-                      <i className="size-1.5 rounded-full border border-[#3c8f55]/80 bg-surface-soft" />
+                      <i className="size-1.5 rounded-full border border-success-ink/80 bg-surface-soft" />
                     </span>
                     <span className="min-w-0 flex-1 truncate">
                       {t.observations.first
@@ -199,7 +199,7 @@ export function Sidebar({
                         : 'Observations updated'}
                     </span>
                     {t.observations.tokens && (
-                      <span className="dark:text-[#3c8f55]/70">
+                      <span className="text-success-ink/70">
                         {t.observations.tokens}
                       </span>
                     )}

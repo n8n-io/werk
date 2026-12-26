@@ -58,6 +58,8 @@
   --color-unread-ring: oklch(79.14% 0.2091 151.66 / 0.45);
   --color-success-ink: oklch(44.68% 0.1187 151.4);
   --color-success-soft: oklch(98.19% 0.0181 155.83);
+  --color-info-ink: oklch(45% 0.14 245);
+  --color-info-soft: oklch(52% 0.14 245 / 0.11);
   --color-warning-ink: oklch(44% 0.03 240);
   --color-warning-soft: oklch(50% 0.035 240 / 0.11);
   --color-error-ink: oklch(44.46% 0.1774 26.79);

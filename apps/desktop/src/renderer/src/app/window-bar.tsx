@@ -158,7 +158,7 @@ export function WindowBar({
                 <MicIcon
                   className={cn(
                     'size-[15px]',
-                    voiceActive ? 'text-cta' : undefined,
+                    voiceActive ? 'text-attention-ink' : undefined,
                   )}
                 />
                 {voiceActive ? (
@@ -255,9 +255,9 @@ function FeedbackButton() {
             size="sm"
             onClick={() => openFeedback('bug')}
             aria-label="Send feedback"
-            className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-line hover:bg-surface-hover"
+            className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-hairline hover:bg-floor-hover"
           >
-            <BugIcon size={13} className="shrink-0 text-cta" />
+            <BugIcon size={13} className="shrink-0 text-attention-ink" />
             <span>Feedback</span>
           </Button>
         }

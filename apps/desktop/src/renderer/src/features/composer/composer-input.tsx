@@ -81,7 +81,7 @@ function chipNode(url: string): HTMLElement {
   remove.textContent = '×';
   // Takes the ↗'s place inside the chip on hover, so it's never clipped by the box's scroll edge or drawn over the caret.
   remove.className =
-    'hidden size-[1.1em] shrink-0 items-center justify-center self-center rounded-full bg-blue-500/20 text-[12px] leading-none hover:bg-blue-500/35 group-hover/chip:inline-flex [@media(hover:none)]:inline-flex';
+    'hidden size-[1.1em] shrink-0 items-center justify-center self-center rounded-full bg-info-soft text-[12px] leading-none hover:bg-info-ink/25 group-hover/chip:inline-flex [@media(hover:none)]:inline-flex';
 
   chip.append(icon, label, arrow, remove);
 

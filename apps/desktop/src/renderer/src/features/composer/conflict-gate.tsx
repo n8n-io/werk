@@ -285,12 +285,12 @@ export function ConflictGate({
           {showSpinner ? (
             <LoaderIcon
               size={15}
-              className="mt-0.5 shrink-0 animate-spin text-attention"
+              className="mt-0.5 shrink-0 animate-spin text-attention-ink"
             />
           ) : (
             <GitMergeIcon
               size={15}
-              className="mt-0.5 shrink-0 text-attention"
+              className="mt-0.5 shrink-0 text-attention-ink"
             />
           )}
           <div className="min-w-0 flex-1">

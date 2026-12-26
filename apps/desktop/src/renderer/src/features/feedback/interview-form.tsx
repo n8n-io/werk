@@ -94,7 +94,7 @@ export function InterviewForm({
       <>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <CheckCircle2Icon className="size-4 text-[#2f7346] dark:text-[#3c8f55]" />
+            <CheckCircle2Icon className="size-4 text-success-ink" />
             Thanks for signing up
           </DialogTitle>
           <DialogDescription>
@@ -194,7 +194,7 @@ export function InterviewForm({
           type="submit"
           size="sm"
           disabled={!ready || submitting}
-          className="rounded-full bg-cta px-4 text-cta-ink hover:bg-cta/90 hover:text-cta-ink"
+          className="rounded-full bg-cta px-4 text-on-cta hover:bg-cta/90 hover:text-on-cta"
         >
           {submitting ? <SpinnerIcon size={13} /> : <SendIcon size={13} />}
           Sign up
