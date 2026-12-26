@@ -20,6 +20,7 @@
     "stable": "node scripts/stable.mjs",
     "gen:lucide-icons": "node scripts/gen-lucide-icon-names.mjs",
     "test": "node --import tsx --import @n8n-werk/host/raw-loader --experimental-test-module-mocks --test test/*.test.ts",
+    "test:e2e": "node --import tsx --test e2e/*.e2e.ts",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {

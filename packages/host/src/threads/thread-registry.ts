@@ -19,7 +19,6 @@ import {
   type ThreadHistoryReader,
   type TurnOptions,
 } from '@n8n-werk/core';
-import type {ClientMsg} from '@n8n-werk/protocol';
 import {
   type Attachment,
   type CoreEvent,
@@ -669,7 +668,7 @@ export class ThreadRegistry {
       open.flatMap(({id, run}) => (run.state === 'waiting' ? [[id, run]] : [])),
     );
 
-    for (const id of [...this.parked])
+    for (const id of this.parked)
       if (!waiting.has(id) && !this.runs.owner(id)) {
         this.setParked(id, false);
         const t = this.live.get(id);

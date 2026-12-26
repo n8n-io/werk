@@ -733,6 +733,9 @@ export class Session {
     open: OpenTurn,
     pending: ToolResultPart[],
   ): PendingCall[] | undefined {
+    for (const requestId of open.lost ?? [])
+      this.emit({type: 'approval.resolved', requestId, approved: false});
+
     const {calls, answered} = lastCalls(this.messages);
     const done = new Set([...answered, ...pending.map(p => p.toolCallId)]);
     const left = calls.filter(c => !done.has(c.toolCallId));

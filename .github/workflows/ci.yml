@@ -209,6 +209,73 @@ jobs:
         env: &postgres-env
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
         run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
+      # Kills the app at every save of a turn; the storage rules in every order; devices that take over from each other.
+      - name: Durable threads against Postgres
+        env: *postgres-env
+        run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/thread-runs.test.ts test/run-rules-exhaustive.test.ts test/older-app.test.ts test/crash.test.ts
       - name: Server tests against Postgres
         env: *postgres-env
         run: pnpm --filter @n8n-werk/server test
+
+  # The design itself: every order of crashes, sleeps and repeated requests, and that each of its rules is needed.
+  durable-threads-model:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.23.0
+      - run: node scripts/check-durable-threads.mjs
+
+  # Existing installs: the last release from before threads had a log, and this app, taking turns on the same data.
+  older-app:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+        env:
+          POSTGRES_USER: loop
+          POSTGRES_PASSWORD: loop
+          POSTGRES_DB: loop
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U loop -d loop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/server'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v0.1.104
+          path: older-app
+          persist-credentials: false
+      - name: Install the older app
+        working-directory: older-app
+        run: pnpm install --frozen-lockfile --filter '@n8n-werk/server...'
+      - name: Take turns on the same data
+        env:
+          LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
+          WERK_OLDER_APP: ${{ github.workspace }}/older-app
+        run: pnpm --filter @n8n-werk/server test:older-app
+
+  # The real app, killed in the middle of its work and started again.
+  desktop-force-quit:
+    runs-on: blacksmith-6vcpu-macos-26
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/desktop'
+      - run: pnpm --filter @n8n-werk/desktop test:e2e
+      - name: Keep what the app showed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: force-quit-e2e
+          path: .n8n-loop/evidence/
+          include-hidden-files: true

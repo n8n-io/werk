@@ -17,7 +17,7 @@ CONSTANTS
   MaxTries, MaxCrashes, MaxExpiries,
   Fenced,          \* append is refused unless the caller owns the thread
   ReplayFirst,     \* a repeated append is recognised before ownership is checked
-  AtomicFinish,    \* finish is refused while the inbox has something
+  AtomicFinish,    \* letting go of the thread is refused while the inbox has something
   MarkCutOff       \* a tool call found without a result is never run again
 
 VARIABLES
@@ -138,18 +138,17 @@ AtRest(p) ==
   \/ Eff(p) = <<>>
   \/ Last(Eff(p)).kind \in {"end", "message", "result", "cut", "final", "question", "closed"}
 
-(* Who asked a question keeps the thread and waits for its answer; other     *)
-(* messages wait for the turn to end. Whoever finds an open question in the *)
-(* log instead closes it first: the call it was about never ran.            *)
+(* A question let go of the thread, so whoever takes it next finds what came  *)
+(* in: the answer, or a message instead, which closes the question first.    *)
 Drain(p) ==
   /\ Ready(p) /\ inbox # <<>> /\ AtRest(p)
-  /\ LET last == Last(Eff(p)) IN
-       IF last.kind = "question"
-       THEN IF proc[p].fresh
-            THEN /\ Answer(last.m) \in Range(inbox)
-                 /\ Send(p, Entry("answer", last.m), "go")
-            ELSE Send(p, Entry("closed", last.m), "go")
-       ELSE Send(p, Entry(Head(inbox).kind, Head(inbox).m), "go")
+  /\ LET last == Last(Eff(p))
+         next == Head(inbox)
+         decides == next = Answer(last.m)
+         late == next.kind = "answer" /\ Closed(proc[p].view, next.m)
+     IN IF last.kind = "question" /\ ~decides /\ ~late
+        THEN Send(p, Entry("closed", last.m), "go")
+        ELSE Send(p, Entry(next.kind, next.m), "go")
   /\ UNCHANGED <<db, minted, sent, crashes, expiries, toolRuns>>
 
 (* The model: a call for the newest message without one, else a final reply. *)
@@ -159,7 +158,7 @@ AskModel(p) ==
   /\ LET m == Last(Eff(p)).m IN
        IF Last(Eff(p)).kind = "message"
        THEN Send(p, Entry(IF m \in Asks THEN "question" ELSE "call", m),
-                 IF m \in Asks THEN "ask" ELSE "go")
+                 IF m \in Asks /\ inbox = <<>> THEN "wait" ELSE "go")
        ELSE Send(p, Entry("final", m), "go")
   /\ UNCHANGED <<db, minted, sent, crashes, expiries, toolRuns>>
 
@@ -191,28 +190,30 @@ Replayed(r) ==
   /\ r.seq <= Len(log) /\ log[r.seq].tok = r.tok
   /\ ReplayFirst \/ owner = r.tok
 
+LetsGo == {"finish", "wait"}
+
 Outcome(r) ==
   CASE Replayed(r)                                                     -> "ok"
     [] ~Replayed(r) /\ ~Owns(r)                                        -> "not_owner"
     [] ~Replayed(r) /\ Owns(r) /\ Fenced /\ r.seq # Len(log) + 1       -> "not_owner"
     [] ~Replayed(r) /\ Owns(r) /\ (~Fenced \/ r.seq = Len(log) + 1)
-         /\ r.then = "finish" /\ inbox # <<>> /\ AtomicFinish              -> "inbox_not_empty"
+         /\ r.then \in LetsGo /\ inbox # <<>> /\ AtomicFinish              -> "inbox_not_empty"
     [] OTHER                                                           -> "ok"
 
 Commit(r) ==
   /\ log' = IF Fenced THEN Append(log, r.entry @@ [tok |-> r.tok])
             ELSE SubSeq(log, 1, r.seq - 1) \o <<r.entry @@ [tok |-> r.tok]>>
   /\ inbox' = SelectSeq(inbox, LAMBDA i : ~(i.kind = r.entry.kind /\ i.m = r.entry.m))
-  /\ IF r.then = "finish"
-     THEN owner' = 0 /\ live' = FALSE /\ tries' = 0 /\ state' = "idle"
-     ELSE /\ live' = TRUE /\ UNCHANGED <<owner, tries>>
-          /\ state' = IF r.then = "ask" THEN "waiting" ELSE "running"
+  /\ IF r.then \in LetsGo
+     THEN /\ owner' = 0 /\ live' = FALSE /\ tries' = 0
+          /\ state' = IF r.then = "wait" THEN "waiting" ELSE "idle"
+     ELSE live' = TRUE /\ state' = "running" /\ UNCHANGED <<owner, tries>>
 
 Learn(p, r, outcome) ==
   proc' = [proc EXCEPT ![p] =
     CASE outcome = "not_owner"       -> Off
       [] outcome = "inbox_not_empty" -> [@ EXCEPT !.req = None]
-      [] outcome = "ok" /\ r.then = "finish" -> Off
+      [] outcome = "ok" /\ r.then \in LetsGo -> Off
       [] OTHER -> [@ EXCEPT !.req = None, !.fresh = TRUE,
                             !.view = Append(@, r.entry @@ [tok |-> r.tok])]]
 
@@ -271,7 +272,7 @@ SavedMeansSaved ==
 (* Nothing looks finished, or looks like it waits for the user, when it isn't. *)
 HonestState ==
   /\ state = "idle" => (owner = 0 /\ (log = <<>> \/ Last(log).kind = "end"))
-  /\ state = "waiting" => Last(log).kind = "question"
+  /\ state = "waiting" => (owner = 0 /\ Last(log).kind = "question")
 
 (* At rest, the model has replied after every message. *)
 NothingUnanswered ==
@@ -287,7 +288,7 @@ FinishIsHeard ==
 
 (* The inbox was empty at the moment the thread was let go. *)
 SeenBeforeRest ==
-  [][(state # "idle" /\ state' = "idle") => inbox = <<>>]_vars
+  [][(state = "running" /\ state' # "running") => inbox = <<>>]_vars
 
 LogOnlyGrows ==
   [][Len(log') >= Len(log) /\ SubSeq(log', 1, Len(log)) = log]_vars

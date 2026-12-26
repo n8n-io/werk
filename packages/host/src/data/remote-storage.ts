@@ -37,6 +37,7 @@ import type {LogEntry} from './runs/log-entry';
 import {remoteRuns} from './runs/remote-thread-runs';
 import {
   type InboxItem,
+  isRunning,
   type RunStep,
   ThreadMovedError,
   type ThreadWriter,
@@ -324,10 +325,9 @@ export async function dispatchStorageRpc(
 
       return null;
     case 'threadLog.writtenElsewhere':
-      return storage.threadLog.writtenElsewhere(
-        String(args[0]),
-        args[1] as JournalEntry[],
-      );
+      // An older app asks this before it closes a cut-off turn, and must hear no while its own lease from before it
+      // crashed still runs: it would lose the turn otherwise.
+      return isRunning(storage.threadLog.runs, String(args[0]));
     case 'threadLog.version':
       return storage.threadLog.version(String(args[0]));
     case 'threadLog.eventsVersion':
@@ -1102,8 +1102,9 @@ export function createRemoteStorage(
         invalidateThreadReadCache(id);
         await call('threadLog.clearJournal', id);
       },
-      writtenElsewhere: (id, journal) =>
-        call<boolean>('threadLog.writtenElsewhere', id, journal),
+      writtenElsewhere: async id =>
+        (await call<string | null>('threadLog.leaseOwner', id, Date.now())) !==
+        null,
       version: id => readCall<number>('threadLog.version', true, id),
       eventsVersion: id =>
         readCall<string>('threadLog.eventsVersion', true, id),

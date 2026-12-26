@@ -21,7 +21,11 @@ import {
 } from '../../data/runs/local-thread-runs';
 import {foldThread, type LogEntry} from '../../data/runs/log-entry';
 import {onReplaced} from '../../data/runs/run-rules';
-import type {ThreadRuns, ThreadWriter} from '../../data/runs/thread-runs';
+import {
+  isRunning,
+  type ThreadRuns,
+  type ThreadWriter,
+} from '../../data/runs/thread-runs';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {
   appendLinesDurableAsync,
@@ -338,7 +342,7 @@ export class FileThreadLog implements ThreadLog {
     id: string,
     journal: JournalEntry[],
   ): Promise<boolean> {
-    if (await this.runs.live(id)) return true;
+    if (await isRunning(this.runs, id)) return true;
     const writer = journal.at(-1)?.pid;
     // A recent write is required too, as a process id may have been reused by now.
     const recent =

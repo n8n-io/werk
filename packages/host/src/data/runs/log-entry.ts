@@ -110,6 +110,7 @@ function openTurn(
   const usage: Usage = {inputTokens: 0, outputTokens: 0};
   const started: string[] = [];
   const asked: AskedQuestion[] = [];
+  const lost = new Set<string>();
   let steps = 0;
 
   for (const e of turn) {
@@ -126,19 +127,19 @@ function openTurn(
 
     if (e.type === 'tool.started' && current.has(e.callId))
       started.push(e.callId);
-    if (
-      e.type === 'approval.request' &&
-      e.callId &&
-      current.has(e.callId) &&
-      questions.has(e.requestId)
-    )
-      asked.push({
-        requestId: e.requestId,
-        callId: e.callId,
-        action: e.action,
-      });
+
+    if (e.type === 'approval.request') {
+      if (e.callId && current.has(e.callId) && questions.has(e.requestId))
+        asked.push({
+          requestId: e.requestId,
+          callId: e.callId,
+          action: e.action,
+        });
+      else lost.add(e.requestId);
+    }
 
     if (e.type === 'approval.resolved') {
+      lost.delete(e.requestId);
       const question = asked.find(a => a.requestId === e.requestId);
       if (question)
         question.resolved = {
@@ -156,6 +157,7 @@ function openTurn(
     pending: pending.filter(p => !answered.has(p.toolCallId)),
     started,
     asked,
+    ...(lost.size > 0 && {lost: [...lost]}),
   };
 }
 

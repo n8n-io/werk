@@ -17,7 +17,7 @@ import {
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
 import type {LogEntry} from '../runs/log-entry';
-import type {ThreadWriter} from '../runs/thread-runs';
+import {isRunning, type ThreadWriter} from '../runs/thread-runs';
 import {
   bodyJson,
   LOCAL_ACCOUNT_ID,
@@ -1240,7 +1240,7 @@ export class PgThreadLog implements ThreadLog {
     const {version: seen} = await this.meta(id);
     const journal = await this.journal(id);
 
-    if (journal.length === 0 || (!owner && (await this.writtenElsewhere(id)))) {
+    if (journal.length === 0 || (!owner && (await isRunning(this.runs, id)))) {
       const [m, events, history] = await Promise.all([
         this.meta(id),
         eventsOnly ? this.readEvents(id) : Promise.resolve(null),

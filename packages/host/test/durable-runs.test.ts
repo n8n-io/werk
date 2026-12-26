@@ -13,6 +13,7 @@ import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import type {Storage} from '../src/data/storage.ts';
 import {BindingBackend, createHost, type Host, hostId} from '../src/index.ts';
+import {applySettings} from '../src/settings-apply.ts';
 import {testEnv} from './host-env.ts';
 
 const usage = {
@@ -44,13 +45,22 @@ async function until(check: () => unknown, what: string) {
   }
 }
 
-/** Runs the command in a `run <command>` message, and answers `said` to anything else once `gate` opens. */
+/**
+ * Runs each command in a message's `run <command>!`, or does so from a script for `script <command>!`, and answers `said`
+ * to anything else once `gate` opens.
+ */
 function model(gate: () => Promise<unknown> = async () => {}) {
   return new MockLanguageModelV4({
     doStream: async ({prompt, abortSignal}) => {
       const last = prompt.at(-1)!;
       const text = JSON.stringify(last.content);
-      const command = last.role === 'user' && /run ([\w ]+)!/.exec(text)?.[1];
+      const calls =
+        last.role === 'user'
+          ? [...text.matchAll(/(run|script) ([\w ]+)!/g)].map(m => ({
+              script: m[1] === 'script',
+              command: m[2]!,
+            }))
+          : [];
       const stopped = new Promise((_, reject) => {
         abortSignal?.addEventListener('abort', () =>
           reject(abortSignal.reason),
@@ -58,19 +68,27 @@ function model(gate: () => Promise<unknown> = async () => {}) {
       });
 
       stopped.catch(() => {});
-      if (!command) await Promise.race([gate(), stopped]);
+      if (!calls.length) await Promise.race([gate(), stopped]);
 
       return {
         stream: new ReadableStream({
           start(c) {
-            if (command)
+            for (const [i, {script, command}] of calls.entries())
               c.enqueue({
                 type: 'tool-call',
-                toolCallId: 'c1',
-                toolName: 'run_command',
-                input: JSON.stringify({command}),
+                toolCallId: `c${i + 1}`,
+                toolName: script ? 'run_script' : 'run_command',
+                input: JSON.stringify(
+                  script
+                    ? {
+                        title: 'A command',
+                        code: `await sh(${JSON.stringify(command)});`,
+                      }
+                    : {command},
+                ),
               });
-            else {
+
+            if (!calls.length) {
               c.enqueue({type: 'text-start', id: 't'});
               c.enqueue({type: 'text-delta', id: 't', delta: 'said'});
               c.enqueue({type: 'text-end', id: 't'});
@@ -80,7 +98,7 @@ function model(gate: () => Promise<unknown> = async () => {}) {
               type: 'finish',
               usage,
               finishReason: {
-                unified: command ? 'tool-calls' : 'stop',
+                unified: calls.length ? 'tool-calls' : 'stop',
                 raw: 'x',
               },
             });
@@ -96,13 +114,14 @@ function model(gate: () => Promise<unknown> = async () => {}) {
 async function device(
   shared: Storage,
   gate?: () => Promise<unknown>,
-  {dir = folder(), own = false} = {},
+  {dir = folder(), own = false, scriptMode = false} = {},
 ) {
   const host = await createHost({
     env: {
       ...testEnv(dir),
       mcp: 'disabled',
       globalSkills: false,
+      featureFlags: {scriptMode},
       runTiming: {renewMs: 20, patienceMs: 300},
     },
     storage: own
@@ -430,9 +449,11 @@ const answer = (d: Device, id: string, requestId: string, yes = true) =>
 async function computer(
   policy: ApprovalPolicy = 'ask',
   gate?: () => Promise<unknown>,
+  scriptMode = false,
 ) {
   const dir = folder();
-  const start = () => device(fileStorage(dir), gate, {dir, own: true});
+  const start = () =>
+    device(fileStorage(dir), gate, {dir, own: true, scriptMode});
   const first = await start();
   const project = first.store.createProject({
     name: 'p',
@@ -606,4 +627,112 @@ test('a turn cut off long ago waits for the user, who can go on with it or move 
       Date.now = now;
     }
   }
+});
+
+test('two commands that each need a yes: each answer counts for its own, before and after a restart', async () => {
+  const {first, start, id, dir} = await computer();
+  await say(first, id, 'run touch one! run touch two!');
+  await waiting(first, id);
+  const [one] = await asked(first, id);
+  await answer(first, id, one!);
+  await until(async () => {
+    const [now] = await asked(first, id);
+
+    return now !== undefined && now !== one;
+  }, 'the second one is asked');
+
+  await waiting(first, id);
+  const [two] = await asked(first, id);
+  assert.equal(existsSync(join(dir, 'one')), true);
+  await first.host.dispose(500);
+  const again = await start();
+  assert.deepEqual(await asked(again, id), [two]);
+  await answer(again, id, two!, false);
+  await idle(again, id);
+  assert.equal(existsSync(join(dir, 'two')), false);
+  const {events} = await again.store.loadThread(id);
+  assert.equal(events.filter(e => e.type === 'approval.request').length, 2);
+});
+
+test('a question from inside a script: its process ends with it, so it closes and the model hears of it', async () => {
+  const {first, start, id, dir} = await computer('ask', undefined, true);
+  await say(first, id, 'script touch here!');
+  await until(
+    async () => (await asked(first, id)).length === 1,
+    'the script asks',
+  );
+
+  const [request] = await asked(first, id);
+  // Killed: nothing is said on the way out.
+  const {runs} = first.store;
+  const owner = (await runs.run(id))!.owner!;
+  await runs.disown(owner.slice(0, owner.lastIndexOf('/')));
+  await until(() => !first.context.threads.running(id), 'the old run is over');
+  const again = await start();
+  await idle(again, id);
+  const {events} = await again.store.loadThread(id);
+  assert.deepEqual(
+    events.flatMap(e =>
+      e.type === 'approval.resolved' ? [[e.requestId, e.approved]] : [],
+    ),
+    [[request, false]],
+  );
+
+  assert.match(await outputs(again, id), /cut off|stopped while this call/i);
+  assert.equal(existsSync(join(dir, 'here')), false);
+});
+
+test('a message taken back before the agent said anything is gone after a restart too', async () => {
+  let asks = 0;
+  const {first, start, id} = await computer('yolo', () =>
+    asks++ === 0 ? Promise.resolve() : new Promise(() => {}),
+  );
+
+  await say(first, id, 'hello');
+  await idle(first, id);
+  await say(first, id, 'never mind');
+  await until(() => asks === 2, 'the model is asked');
+  await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(first, id);
+  await first.host.dispose(500);
+  const again = await start();
+  const {history, events} = await again.store.loadThread(id);
+  assert.deepEqual(texts(events), ['hello']);
+  assert.doesNotMatch(JSON.stringify(history), /never mind/);
+});
+
+test('allowing everything while a question waits leaves the question, and it can still be answered', async () => {
+  const {first, id, dir} = await computer();
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  applySettings(first.context, {type: 'settings.setPolicy', policy: 'yolo'});
+
+  assert.equal((await asked(first, id)).length, 1);
+  assert.equal(existsSync(join(dir, 'here')), false);
+  await answer(first, id, (await asked(first, id))[0]!);
+  await idle(first, id);
+  assert.equal(existsSync(join(dir, 'here')), true);
+});
+
+test('going back to an earlier message in a thread that waits: the open turn goes, also after a restart', async () => {
+  const {first, start, id, dir} = await computer();
+  await say(first, id, 'hello');
+  await idle(first, id);
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(first, id);
+  await first.host.handlers.rewindThread(id, 1, 'something else');
+  await idle(first, id);
+  await first.host.dispose(500);
+  const again = await start();
+  const {events, history} = await again.store.loadThread(id);
+  assert.deepEqual(texts(events)[0], 'hello');
+  assert.doesNotMatch(JSON.stringify(history), /touch here/);
+  assert.equal(existsSync(join(dir, 'here')), false);
+  const seqs = events.map(e => e.seq);
+  assert.deepEqual(
+    seqs,
+    [...new Set(seqs)].sort((x, y) => x - y),
+  );
 });

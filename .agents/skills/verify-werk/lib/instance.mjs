@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {homedir} from 'node:os';
-import {delimiter, join} from 'node:path';
+import {delimiter, join, resolve} from 'node:path';
 
 import {appTarget, Cdp, targets} from './cdp.mjs';
 import {
@@ -468,13 +468,23 @@ export async function stopProcesses(state) {
   return left;
 }
 
+/** Kills the app with no chance to save, as a crash or a force quit does. Its data and its Postgres stay. */
+export async function forceQuit() {
+  const pid = readState()?.app?.pid;
+  if (!pid || !alive(pid)) throw new WerkctlError('the app is not running');
+  killGroup(pid, 'SIGKILL');
+  for (let i = 0; i < 20 && alive(pid); i++) await sleep(100);
+
+  return {ok: true, killed: pid};
+}
+
 function wipe() {
   for (const dir of [paths.data, paths.home, paths.repos, paths.fakeDir])
     rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
 }
 
 /** Starts the fake model and the dev build, waits for the window. Seeding is done by the caller. */
-export async function launch({fresh = false, show = false} = {}) {
+export async function launch({fresh = false, show = false, script} = {}) {
   const previous = readState();
 
   if (previous?.app?.pid && alive(previous.app.pid)) {
@@ -515,6 +525,7 @@ export async function launch({fresh = false, show = false} = {}) {
       String(fakePort),
       '--log',
       paths.requests,
+      ...(script ? ['--script', resolve(script)] : []),
     ],
     {
       detached: true,

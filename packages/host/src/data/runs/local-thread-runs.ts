@@ -265,12 +265,6 @@ export class LocalThreadRuns implements ThreadRuns {
     return this.exclusive(id, () => this.store.remove(id));
   }
 
-  async live(id: string): Promise<boolean> {
-    const run = await this.run(id);
-
-    return run !== null && isLive(run, this.now());
-  }
-
   /** The thread's runs, after its log took in whatever an app from before logs left. */
   private async seeded(id: string, place: string): Promise<LocalRun> {
     const kept = (await this.store.load(id)) ?? {

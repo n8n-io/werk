@@ -1,5 +1,5 @@
 import type {LogEntry} from './log-entry';
-import type {Refusal, ThreadRun} from './run-rules';
+import {isLive, type Refusal, type ThreadRun} from './run-rules';
 
 /** Something for a thread's owner: a message, an answer or a stop, from any device. */
 export interface InboxItem {
@@ -80,3 +80,13 @@ export const tookIn = (entries: readonly LogEntry[]): string[] =>
 
 export const inboxEmpty = (items: readonly InboxItem[]): boolean =>
   items.every(i => i.held);
+
+/** Whether somebody runs the thread right now. */
+export async function isRunning(
+  runs: Pick<ThreadRuns, 'run'>,
+  id: string,
+): Promise<boolean> {
+  const run = await runs.run(id);
+
+  return run !== null && isLive(run, Date.now());
+}

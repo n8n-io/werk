@@ -26,6 +26,7 @@ import {click, drag, hover, insertText, press} from './lib/input.mjs';
 import {
   cleanup,
   doctor,
+  forceQuit,
   launch,
   logs,
   WerkctlError,
@@ -48,7 +49,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const HELP = {
   launch:
-    '[--fresh] [--show]  start the fake model and the dev build (window hidden unless --show), seed the fake profile, run doctor',
+    '[--fresh] [--show] [--model script.json]  start the fake model and the dev build (window hidden unless --show), seed the fake profile, run doctor; --model loads turns before the app starts, for a run it goes on with by itself',
+  'force-quit':
+    'kill the app mid-work as a crash would, keeping its data; launch starts it again',
   doctor: 'check the instance is ours, healthy and on its own data folder',
   status: 'whether the instance is running',
   logs: '[--tail n] [--grep re] [--file app|fake]  app or fake-model output',
@@ -205,6 +208,7 @@ const commands = {
     const result = await launch({
       fresh: Boolean(flags.fresh),
       show: Boolean(flags.show),
+      script: typeof flags.model === 'string' ? flags.model : undefined,
     });
 
     if (result.already) return ok({already: true, doctor: result.doctor});
@@ -244,6 +248,8 @@ const commands = {
   },
 
   status: () => status(),
+
+  'force-quit': () => forceQuit(),
 
   logs: ({flags}) =>
     logs({

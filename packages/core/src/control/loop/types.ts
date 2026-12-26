@@ -42,6 +42,8 @@ export interface OpenTurn {
   started: string[];
   /** What the last reply's calls asked the user, with the answers so far. */
   asked: AskedQuestion[];
+  /** Questions only the process that asked them could take an answer to, and it's gone. */
+  lost?: string[];
 }
 
 /** How a turn ended, for hosts that run one and wait for it, such as a subagent's parent. */
