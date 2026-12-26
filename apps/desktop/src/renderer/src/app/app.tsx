@@ -60,6 +60,7 @@ import {
   useBots,
 } from '@/features/bots';
 import {computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {showBrowserPeek} from '@/features/browser/agent-ask';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
@@ -6714,18 +6715,31 @@ export function App() {
             </BackdropHostContext.Provider>
 
             {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
-              capture the page every second or so, and capturing a page that's on screen makes it blink. */}
-            {tabs.peekBrowser &&
-              !chatCovered &&
-              !peekInView &&
-              !showingProjectPage &&
-              project &&
-              hasItems && (
+              capture the page every second or so, and capturing a page that's on screen makes it blink. Not while
+              an approval or question card waits in the chat (including relayed asks in bot chats), whose buttons it
+              would cover. */}
+            {showBrowserPeek({
+              hasPeek: Boolean(tabs.peekBrowser),
+              chatCovered,
+              peekInView,
+              ask: tabs.browserAsk,
+              relayedAskWaiting: Boolean(
+                (openBotOf &&
+                  botWaitingMap.get(openBotOf.id)?.delegatedWaiting.length) ||
+                botRequests?.some(r => r.state === 'needs-you'),
+              ),
+              showingProjectPage,
+              hasProject: Boolean(project),
+              hasItems,
+            }) &&
+              tabs.peekBrowser && (
                 // Lined up with the composer's right edge, just above it.
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
                   <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
                     <BrowserPeek
                       tab={tabs.peekBrowser}
+                      minimized={tabs.peekMinimized}
+                      onToggleMinimized={tabs.togglePeekMinimized}
                       onOpen={() => selectTab(tabs.peekBrowser!.id)}
                       onClose={tabs.closePeek}
                     />
