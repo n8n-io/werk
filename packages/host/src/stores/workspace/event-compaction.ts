@@ -56,7 +56,7 @@ const MAX_SUMMARY_STRING_LEN = 512;
 
 /** Deterministically shortens oversized provider call IDs (such as 5–18 KB Gemini thought signatures) for UI events. */
 export function normalizeCallId(id: string): string {
-  if (id.length <= MAX_EVENT_CALL_ID_LEN) return id;
+  if (typeof id !== 'string' || id.length <= MAX_EVENT_CALL_ID_LEN) return id;
 
   return `c_${createHash('sha256').update(id).digest('hex').slice(0, 16)}`;
 }
@@ -119,15 +119,24 @@ export function compactEvents(events: readonly CoreEvent[]): CoreEvent[] {
   const startedWithInput = new Set<string>();
 
   for (const e of events) {
-    if (e.type === 'tool.finished' && e.output !== undefined) {
+    if (
+      e.type === 'tool.finished' &&
+      e.output !== undefined &&
+      typeof e.callId === 'string'
+    ) {
       finishedWithOutput.add(normalizeCallId(e.callId));
     } else if (
       e.type === 'job.updated' &&
       e.state !== 'running' &&
-      e.output !== undefined
+      e.output !== undefined &&
+      typeof e.callId === 'string'
     ) {
       finishedWithOutput.add(normalizeCallId(e.callId));
-    } else if (e.type === 'tool.started' && e.input !== undefined) {
+    } else if (
+      e.type === 'tool.started' &&
+      e.input !== undefined &&
+      typeof e.callId === 'string'
+    ) {
       startedWithInput.add(normalizeCallId(e.callId));
     }
   }

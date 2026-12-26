@@ -156,6 +156,7 @@ describe('event-compaction', () => {
         type: 'tool.finished',
         callId: 'small',
         ok: true,
+        summary: 'ok',
         output: 'const a = 1;',
       },
       // Oversized run_script -> input + output + scriptSteps omitted, title preserved.
@@ -173,6 +174,7 @@ describe('event-compaction', () => {
         type: 'tool.finished',
         callId: 'big',
         ok: true,
+        summary: 'ok',
         output: bigOutput,
         scriptSteps: [
           {
@@ -198,6 +200,7 @@ describe('event-compaction', () => {
         type: 'tool.finished',
         callId: 'page',
         ok: true,
+        summary: 'ok',
         output: bigOutput,
       },
     ];
@@ -257,6 +260,7 @@ describe('event-compaction', () => {
           seq: seq++,
           type: 'turn.finished',
           status: 'completed',
+          usage: {inputTokens: 0, outputTokens: 0},
         },
       );
     }
@@ -278,7 +282,13 @@ describe('event-compaction', () => {
         type: 'assistant.delta',
         text: 'q'.repeat(MAX_TAIL_BYTES + 100_000),
       },
-      {sessionId: SID, seq: 2, type: 'turn.finished', status: 'completed'},
+      {
+        sessionId: SID,
+        seq: 2,
+        type: 'turn.finished',
+        status: 'completed',
+        usage: {inputTokens: 0, outputTokens: 0},
+      },
     ];
 
     const untrimmed = trimTailToByteBudget(singleGiant, MAX_TAIL_BYTES);
