@@ -91,10 +91,31 @@ export async function runVoiceAppScript(
   const subActions: Array<{tool: string; summary: string; ok: boolean}> = [];
   let navigated = false;
 
+  const unwrapToolResult = (
+    res: VoiceToolResult,
+  ): VoiceToolResult & Record<string, unknown> => {
+    if (
+      res.ok &&
+      res.data &&
+      typeof res.data === 'object' &&
+      !Array.isArray(res.data)
+    ) {
+      return {
+        ...res.data,
+        ok: res.ok,
+        summary: res.summary,
+        ...(res.detail !== undefined ? {detail: res.detail} : {}),
+        data: res.data,
+      };
+    }
+
+    return res as VoiceToolResult & Record<string, unknown>;
+  };
+
   const callTool = async (
     name: string,
     args: Record<string, unknown>,
-  ): Promise<VoiceToolResult> => {
+  ): Promise<VoiceToolResult & Record<string, unknown>> => {
     const res = await opts.executeTool(name, args, opts.bridge);
     subActions.push({tool: name, summary: res.summary, ok: res.ok});
 
@@ -102,7 +123,7 @@ export async function runVoiceAppScript(
       navigated = true;
     }
 
-    return res;
+    return unwrapToolResult(res);
   };
 
   const app = {
@@ -149,7 +170,7 @@ export async function runVoiceAppScript(
             ok: res.ok,
           });
 
-          return res;
+          return unwrapToolResult(res);
         }
 
         return callTool('read_active_tab', {});
@@ -463,7 +484,7 @@ export async function runVoiceAppScript(
         const res = await opts.bridge.gitAction({action: 'status'});
         subActions.push({tool: 'git.status', summary: res.summary, ok: res.ok});
 
-        return res;
+        return unwrapToolResult(res);
       },
       stageAll: async () => {
         if (!opts.bridge.gitAction) {

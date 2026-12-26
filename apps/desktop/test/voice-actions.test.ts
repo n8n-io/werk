@@ -1576,3 +1576,61 @@ test('run_terminal_command rejects embedded line breaks when submit is false and
   assert.equal(received[0]?.projectId, 'p1');
   assert.equal(received[0]?.threadId, 't1');
 });
+
+test('run_app_script exposes data fields directly on read results while keeping data wrapper', async () => {
+  const base = makeBridge(makeSnapshot());
+  const bridge: VoiceAppBridge = {
+    ...base.bridge,
+    readThread: () => ({
+      threadId: 't2',
+      title: 'Auth middleware',
+      running: false,
+      status: 'idle',
+      messages: [
+        {role: 'user', text: 'Check token refresh'},
+        {role: 'assistant', text: 'Increased clock skew leeway to 60s.'},
+      ],
+      pendingApproval: null,
+      changesCount: 1,
+    }),
+    readCurrentView: () => ({
+      ok: true,
+      summary: 'Conversation view',
+      data: {view: 'conversation', activeThread: 't2'},
+    }),
+    gitAction: () => ({
+      ok: true,
+      summary: '1 modified',
+      data: {branch: 'main', modified: ['a.ts']},
+    }),
+  };
+
+  const res = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Read unwrapped data',
+      code: `
+        const t = await app.threads.read('t2');
+        const v = await app.view.read();
+        const g = await app.git.status();
+        return {
+          directLast: t.messages[t.messages.length - 1].text,
+          nestedLast: t.data.messages[t.data.messages.length - 1].text,
+          view: v.view,
+          branch: g.branch,
+          ok: t.ok && v.ok && g.ok,
+        };
+      `,
+    },
+    bridge,
+  );
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.data?.result, {
+    directLast: 'Increased clock skew leeway to 60s.',
+    nestedLast: 'Increased clock skew leeway to 60s.',
+    view: 'conversation',
+    branch: 'main',
+    ok: true,
+  });
+});
