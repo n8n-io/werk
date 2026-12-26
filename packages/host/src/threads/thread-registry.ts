@@ -815,10 +815,6 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
 
-    const readOnlyEphemeral =
-      Boolean(this.deps.ephemeral) &&
-      (meta.policy ?? this.deps.settings.policy) === 'read-only';
-
     const history = [...(await this.ensureHistory(threadId, t))];
     const initialContextTokens = lastMeasuredContextTokens(
       t.events,
@@ -829,9 +825,6 @@ export class ThreadRegistry {
     t.session = new Session({
       ...harness,
       ...(this.deps.ephemeral && {ephemeral: true}),
-      ...((readOnlyEphemeral || this.deps.reviewProfile) && {
-        tools: reviewerSession.tools,
-      }),
       ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
       ...(!this.deps.ephemeral && {workspaceKey: meta.projectId}),

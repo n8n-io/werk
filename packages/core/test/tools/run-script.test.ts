@@ -116,7 +116,6 @@ test('Script mode can calculate a total without sending the source rows to the m
       harnessTools({
         skills: {projectDirs: [dir], home: dir, appDir: dir},
         services: {provider: {tools: {}, deferred: [ns]}, namespaces: [ns]},
-        scriptMode: true,
       }),
   });
 
@@ -831,7 +830,6 @@ test('run_script supports fs.readImage, hints on fs.read of an image, and forwar
       return {id: `img-${savedImages.length}`, mediaType: img.mediaType};
     },
     loadTools: async () => ({
-      omitBuiltins: true,
       tools: {run_script: runScriptTool({namespaces: [imgNs]})},
       deferred: [imgNs],
     }),
@@ -2022,8 +2020,8 @@ test('history.search searches compacted AND uncompacted prior turns while skippi
       {role: 'user' as const, content: 'turn 3 (active): what is TOKEN?'},
     ];
 
-    // Verify modelView in scriptMode references history.* inside run_script rather than read_history
-    const viewStr = JSON.stringify(modelView(messages, {scriptMode: true}));
+    // Verify modelView references history.* inside run_script rather than read_history
+    const viewStr = JSON.stringify(modelView(messages));
     assert.match(viewStr, /history\.\* inside run_script/);
     assert.doesNotMatch(viewStr, /Call read_history/);
 

@@ -132,13 +132,7 @@ try {
   const tb = ['--data-dir', join(home, 'tb-data')];
   step(
     'Terminal-Bench: werk settings on a fresh data folder',
-    await runCli([
-      'settings',
-      'set',
-      'featureFlags',
-      '{"scriptMode":true}',
-      ...tb,
-    ]),
+    await runCli(['settings', 'set', 'policy', 'yolo', ...tb]),
   );
 
   // With no small model, background jobs (the title) ask the run's model too.

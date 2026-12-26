@@ -757,40 +757,38 @@ test('renderReminder emits per-item diffs for bullet lists (added, updated, remo
 });
 
 test('catalogContext expands small inline object shapes in compact signatures', () => {
-  const out = catalogContext(
-    [
-      {
-        name: 'display',
-        tools: {
-          show_page: {
-            spec: {
-              jsonSchema: {
-                type: 'object',
-                required: ['title'],
-                properties: {
-                  title: {type: 'string'},
-                  pages: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      required: ['file', 'label'],
-                      properties: {
-                        file: {type: 'string'},
-                        label: {type: 'string'},
-                        width: {type: 'integer'},
-                      },
+  const out = catalogContext([
+    {
+      name: 'display',
+      tools: {
+        show_page: {
+          spec: {
+            jsonSchema: {
+              type: 'object',
+              required: ['title'],
+              properties: {
+                title: {type: 'string'},
+                pages: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    required: ['file', 'label'],
+                    properties: {
+                      file: {type: 'string'},
+                      label: {type: 'string'},
+                      width: {type: 'integer'},
                     },
                   },
-                  big: {
-                    type: 'object',
-                    properties: {
-                      a: {type: 'string'},
-                      b: {type: 'string'},
-                      c: {type: 'string'},
-                      d: {type: 'string'},
-                      e: {type: 'string'},
-                      f: {type: 'string'},
-                    },
+                },
+                big: {
+                  type: 'object',
+                  properties: {
+                    a: {type: 'string'},
+                    b: {type: 'string'},
+                    c: {type: 'string'},
+                    d: {type: 'string'},
+                    e: {type: 'string'},
+                    f: {type: 'string'},
                   },
                 },
               },
@@ -798,9 +796,8 @@ test('catalogContext expands small inline object shapes in compact signatures', 
           },
         },
       },
-    ],
-    true,
-  );
+    },
+  ]);
 
   assert.ok(
     out.includes(
@@ -812,47 +809,44 @@ test('catalogContext expands small inline object shapes in compact signatures', 
 });
 
 test('catalogContext shows an option count for enums too long to list in compact signatures', () => {
-  const out = catalogContext(
-    [
-      {
-        name: 'loop',
-        tools: {
-          werk_threads: {
-            spec: {
-              jsonSchema: {
-                type: 'object',
-                required: ['action'],
-                properties: {
-                  action: {
-                    type: 'string',
-                    enum: [
-                      'start',
-                      'message',
-                      'update',
-                      'list',
-                      'show',
-                      'schedule',
-                    ],
-                  },
-                  mode: {enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g']},
-                  level: {enum: [1, 2, 3, 4, 5, 6]},
-                  limit: {
-                    type: ['integer', 'null'],
-                    enum: [1, 2, 3, 4, 5, 6, null],
-                  },
-                  stage: {
-                    type: 'string',
-                    enum: ['todo', 'doing', 'review', 'done', 'archived'],
-                  },
+  const out = catalogContext([
+    {
+      name: 'loop',
+      tools: {
+        werk_threads: {
+          spec: {
+            jsonSchema: {
+              type: 'object',
+              required: ['action'],
+              properties: {
+                action: {
+                  type: 'string',
+                  enum: [
+                    'start',
+                    'message',
+                    'update',
+                    'list',
+                    'show',
+                    'schedule',
+                  ],
+                },
+                mode: {enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g']},
+                level: {enum: [1, 2, 3, 4, 5, 6]},
+                limit: {
+                  type: ['integer', 'null'],
+                  enum: [1, 2, 3, 4, 5, 6, null],
+                },
+                stage: {
+                  type: 'string',
+                  enum: ['todo', 'doing', 'review', 'done', 'archived'],
                 },
               },
             },
           },
         },
       },
-    ],
-    true,
-  );
+    },
+  ]);
 
   assert.ok(
     out.includes(
@@ -861,21 +855,4 @@ test('catalogContext shows an option count for enums too long to list in compact
   );
 
   assert.match(out, /you can skip find_tools; .*shown as \(N options\)/);
-
-  const direct = catalogContext(
-    [
-      {
-        name: 'loop',
-        tools: {
-          werk_threads: {spec: {jsonSchema: {type: 'object', properties: {}}}},
-        },
-      },
-    ],
-    false,
-  );
-
-  assert.match(
-    direct,
-    /call it directly with call_tool .*shown as \(N options\)/,
-  );
 });

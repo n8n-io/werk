@@ -48,13 +48,8 @@ function clip(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
 }
 
-/** `sh()`: no `background` parameter, but a command still running at its timeout keeps running as a job. */
-const runCommandInScript = runCommandTool({
-  background: false,
-  scriptMode: true,
-  waitHint: id =>
-    ` The user watches its output live. Wait for it with bg.wait("${id}", ms) in this or a later run_script; stop it with bg.stop("${id}") when you're done with it.`,
-});
+/** `sh()`: a command still running at its timeout keeps running as a background job. */
+const runCommandInScript = runCommandTool();
 
 export interface RunScriptOptions {
   /** Deferred/catalog namespaces accessible via `call(ns, tool, args)` and `ns.tool(args)`. */

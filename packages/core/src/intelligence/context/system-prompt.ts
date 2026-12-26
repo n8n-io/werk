@@ -61,7 +61,7 @@ const HOW_TO_WORK = `- Look before you act: read the files, records or pages the
 - When the user sends a message while you are still working, address it immediately in a brief reply before calling more tools, especially before waiting on a running command or continuing long work. If they asked a question you can answer now, answer it; if they redirected you, acknowledge the change in a line; don't go silent and keep calling tools.`;
 
 const CODE = `When the task is in a codebase:
-- Explore before editing: understand the relevant code with list_files, search and read_file.
+- Explore before editing: understand the relevant code with fs.list, fs.search and fs.read inside run_script.
 - Make focused changes that match the existing style.
 - After changing code, verify it: run the project's build, typecheck, linter or tests when they exist.
 - When creating a GitHub pull request, end the PR description with:

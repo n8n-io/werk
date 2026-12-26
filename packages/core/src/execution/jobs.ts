@@ -56,8 +56,6 @@ export interface StartJob {
   unsandboxed?: boolean;
   /** True when the caller is explicitly starting a background job (checked against MAX_RUNNING_JOBS). */
   background?: boolean;
-  /** Formats cap errors with script-mode tool names (`bg.stop` / `bg.wait`) when true. */
-  scriptMode?: boolean;
   /** Gets its output while its call is still running; after that it goes to the thread as `tool.output`. */
   onOutput?: (chunk: string) => void;
 }
@@ -322,13 +320,10 @@ export class Jobs {
   }
 
   /** Explains why another background job cannot be kept running. */
-  backgroundLimitMessage(scriptMode = false): string {
+  backgroundLimitMessage(): string {
     const running = this.runningBackground();
-    const stopHint = scriptMode
-      ? 'Stop one with bg.stop(id), or wait for one to end with bg.wait(id),'
-      : 'Stop one with command_stop, or wait for one to end,';
 
-    return `${running.length} commands are already running in the background:\n${describeJobs(running)}\n${stopHint} before starting another.`;
+    return `${running.length} commands are already running in the background:\n${describeJobs(running)}\nStop one with bg.stop(id), or wait for one to end with bg.wait(id), before starting another.`;
   }
 
   /**
@@ -337,7 +332,7 @@ export class Jobs {
    */
   start(sandbox: Sandbox, opts: StartJob): Job {
     if (opts.background && this.atBackgroundLimit()) {
-      throw new Error(this.backgroundLimitMessage(opts.scriptMode));
+      throw new Error(this.backgroundLimitMessage());
     }
 
     const job = new Job(this, sandbox, opts);

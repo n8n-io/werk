@@ -107,7 +107,7 @@ test('the memory notes read exactly as before', () => {
   assert.deepEqual(notes, [
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
     '<observations>\nobs\n</observations>',
-    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Call read_history to see a turn or tool result in full when you need details the observations left out.",
+    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Use history.* inside run_script (history.search / history.list / history.read) to see a turn or tool result in full when you need details the observations left out.",
     '<current-task>\ntask\n</current-task>',
     'These files changed since the observations were written; read them again before relying on what the observations say about them: a.ts',
     "Continue naturally with the conversation and respond to the latest message, which takes priority. Don't mention memory, observations or missing messages.",

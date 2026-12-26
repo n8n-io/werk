@@ -11,7 +11,11 @@ import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {ReadLoopGuard} from '../../src/control/loop/read-loop-guard.ts';
-import {scriptModeProvider, Session} from '../../src/index.ts';
+import {
+  scriptModeProvider,
+  Session,
+  tools as builtinTools,
+} from '../../src/index.ts';
 import {tempSandbox} from '../helpers.ts';
 
 const usage = {
@@ -198,6 +202,7 @@ test('Session injects a warning reminder and pauses a read-only loop before maxS
 
   const session = new Session({
     model,
+    tools: builtinTools,
     maxSteps: 50,
     readLoopGuard: {
       warnAfterSteps: 20,
@@ -336,6 +341,7 @@ test('Session resets the read-loop streak after an edit and completes normally',
 
   const session = new Session({
     model,
+    tools: builtinTools,
     policy: 'yolo',
     maxSteps: 50,
     readLoopGuard: {
@@ -452,6 +458,7 @@ test('Session fails no-op edit_file calls and pauses if the model keeps repeatin
 
   const session = new Session({
     model,
+    tools: builtinTools,
     policy: 'yolo',
     maxSteps: 50,
     readLoopGuard: {
@@ -525,6 +532,7 @@ test('Session paginating a dense >40k file with read_file does not trigger a fal
 
   const session = new Session({
     model,
+    tools: builtinTools,
     maxSteps: 20,
     readLoopGuard: {
       warnAfterSteps: 20,

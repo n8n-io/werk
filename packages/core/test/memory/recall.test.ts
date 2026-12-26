@@ -25,6 +25,7 @@ import {
   parseDream,
   recallMemory,
   Session,
+  tools as builtinTools,
 } from '../../src/index.ts';
 import {alignLabels, cueWords} from '../../src/intelligence/memory/classify.ts';
 import {recallNote} from '../../src/intelligence/memory/recall.ts';
@@ -999,6 +1000,7 @@ test('a corrected commit rule and its undo each pause the action exactly once wi
       },
     }),
     policy: 'yolo',
+    tools: builtinTools,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     loadTools: async () => tools,
     onEvent(e) {
@@ -1027,6 +1029,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   const events: CoreEvent[] = [];
 
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         // Step 1: mixed batch - read_file should run, git commit should be soft-blocked once

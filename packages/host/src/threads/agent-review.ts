@@ -5,8 +5,6 @@ import {
   fail,
   ok,
   toolFromDef,
-  tools as builtinTools,
-  type Tools,
 } from '@n8n-werk/core';
 import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
 import {
@@ -65,23 +63,15 @@ At most about 12 findings; the most important first.`,
     "Your final message is the review's summary, shown above the findings: one to three sentences on whether the change does what it was for, and what most needs attention. Don't list the findings again.",
 };
 
-/** The built-in tools without the ones that write files: the reviewer reads and runs, and never edits. */
-const READING_TOOLS: Tools = Object.fromEntries(
-  Object.entries(builtinTools).filter(
-    ([name]) => !['edit_file', 'multi_edit', 'write_file'].includes(name),
-  ),
-);
-
 /** Nobody watches a review: what would ask the user is refused, saying so, and the reviewer goes on without it. */
 const refuse: AskApproval = async () => ({
   approved: false,
   note: 'Refused: this is a background review and nobody is there to approve it. Go on without it.',
 });
 
-/** What a reviewer's session gets in place of a chat thread's: its role, the reading tools, and no one to ask. */
+/** What a reviewer's session gets in place of a chat thread's: its role and no one to ask. */
 export const reviewerSession = {
   role: REVIEWER_ROLE,
-  tools: READING_TOOLS,
   askApproval: refuse,
   memory: false,
 } as const;
