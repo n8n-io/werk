@@ -8,10 +8,14 @@ export function runningWork(ctx: AppContext): RunningWork {
   let queued = 0;
 
   for (const {id, title} of ctx.store.threads) {
-    const status = ctx.threads.status(id);
+    const live = ctx.threads.running(id);
     queued += ctx.queue.list(id).length;
-    if (status !== 'idle' || ctx.isStartingTurn(id))
-      agents.push({threadId: id, title, waiting: status === 'waiting'});
+    if (live || ctx.isStartingTurn(id))
+      agents.push({
+        threadId: id,
+        title,
+        waiting: live && ctx.threads.status(id) === 'waiting',
+      });
   }
 
   return {agents, commands: ctx.threads.runningJobs(), queued};

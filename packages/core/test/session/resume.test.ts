@@ -323,6 +323,7 @@ for (const decision of ['approve', 'reject'] as const)
       type: 'approval.respond',
       requestId: t.request(),
       decision,
+      ...(again && {note: 'use workspace files instead'}),
     });
 
     await second.session.resume();
@@ -335,11 +336,14 @@ for (const decision of ['approve', 'reject'] as const)
     for (const [id, name] of [
       ['c1', 'a.txt'],
       ['c2', 'b.txt'],
-    ] as const)
+    ] as const) {
       assert.match(
         t.resultOf(id),
         again ? /didn't allow access/ : new RegExp(`text of ${name}`),
       );
+
+      if (again) assert.match(t.resultOf(id), /use workspace files instead/);
+    }
   });
 
 test('a message from anywhere reaches the turn before its next model call', async () => {

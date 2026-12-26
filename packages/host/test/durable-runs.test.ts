@@ -15,6 +15,7 @@ import {memoryStorage} from '../src/data/memory-storage.ts';
 import type {Storage} from '../src/data/storage.ts';
 import {BindingBackend, createHost, type Host, hostId} from '../src/index.ts';
 import {applySettings} from '../src/settings-apply.ts';
+import {runningWork} from '../src/threads/running-work.ts';
 import {testEnv} from './host-env.ts';
 
 const usage = {
@@ -831,3 +832,11 @@ for (const seen of [false, true])
     assert.equal(command?.type === 'job.updated' && command.state, 'ended');
     assert.match(JSON.stringify(history), /npm run dev/);
   });
+
+test('a parked waiting thread does not hold up a restart when idle', async () => {
+  const {first, id} = await computer();
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  assert.equal(first.context.threads.status(id), 'waiting');
+  assert.deepEqual(runningWork(first.context).agents, []);
+});

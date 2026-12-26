@@ -59,7 +59,12 @@ export interface AskedQuestion {
   callId: string;
   action: PendingAction;
   /** Said in the transcript already, so it isn't said again. */
-  resolved?: {approved: boolean; action?: PendingAction};
+  resolved?: {
+    approved: boolean;
+    action?: PendingAction;
+    note?: string;
+    expired?: true;
+  };
   /** The answer that came while the turn was put away. */
   answer?: ApprovalDecision;
 }
@@ -674,12 +679,25 @@ export class ApprovalFlow {
     if (resolved)
       return resolved.approved
         ? {approved: true, action: resolved.action ?? gate.action}
-        : {approved: false};
+        : {
+            approved: false,
+            ...(resolved.note && {note: resolved.note}),
+            ...(resolved.expired && {expired: resolved.expired}),
+          };
 
     if (answer) {
-      known.resolved = {approved: answer.approved};
+      const outcome = this.decided(gate, requestId, answer);
+      known.resolved = {
+        approved: outcome.approved,
+        ...(outcome.approved
+          ? {action: outcome.action}
+          : {
+              ...(outcome.note && {note: outcome.note}),
+              ...(outcome.expired && {expired: outcome.expired}),
+            }),
+      };
 
-      return this.decided(gate, requestId, answer);
+      return outcome;
     }
 
     this.host.emit({type: 'approval.resolved', requestId, approved: false});
