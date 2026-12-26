@@ -8,6 +8,8 @@ import type {
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
 import {
+  EyeIcon,
+  EyeOffIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitMergeIcon,
@@ -62,6 +64,7 @@ interface InLoopItem {
   dirty: number;
   finished: WorktreeFinished | null;
   threadCount: number;
+  hidden: boolean;
 }
 
 interface OutsideItem {
@@ -72,6 +75,7 @@ interface OutsideItem {
 }
 
 type AnyItem = InLoopItem | OutsideItem;
+type ManageTab = 'in-loop' | 'hidden' | 'outside';
 
 function Checkbox({checked}: {checked: boolean}): ReactNode {
   return (
@@ -140,12 +144,15 @@ export function ManageWorktreesDialog({
   prs,
   found,
   initialTab,
+  hiddenIds,
   onClose,
   onImport,
   onDeleteOutside,
   onRemoveWorktree,
   onOpenWorktree,
   onNewWorktree,
+  onHideWorktrees,
+  onUnhideWorktrees,
 }: {
   project: Project;
   placement: Placement;
@@ -153,7 +160,9 @@ export function ManageWorktreesDialog({
   status: WorktreeStatus | null;
   prs: Record<string, BranchPr | null>;
   found: OutsideWorktree[];
-  initialTab?: 'outside' | 'in-loop';
+  initialTab?: ManageTab;
+  /** Worktree IDs hidden from the sidebar. */
+  hiddenIds?: ReadonlySet<string>;
   onClose: () => void;
   /** Starts adding outside worktrees to Loop. */
   onImport: (paths: string[]) => void;
@@ -165,10 +174,14 @@ export function ManageWorktreesDialog({
   onOpenWorktree: (worktreeId: string) => void;
   /** Closes this dialog and opens the new worktree dialog. */
   onNewWorktree?: () => void;
+  /** Hides tracked worktrees from the sidebar without deleting them. */
+  onHideWorktrees?: (ids: string[]) => void;
+  /** Restores hidden worktrees back to the sidebar. */
+  onUnhideWorktrees?: (ids: string[]) => void;
 }): ReactNode {
   const hasOutside = placement === 'local';
 
-  const inLoop = useMemo<InLoopItem[]>(() => {
+  const allTracked = useMemo<InLoopItem[]>(() => {
     return project.worktrees
       .filter(w => (w.placement ?? 'local') === placement)
       .map(w => {
@@ -191,9 +204,13 @@ export function ManageWorktreesDialog({
           dirty: ws?.dirty ?? 0,
           finished: worktreeFinished(w, ws, pr, threadCount > 0),
           threadCount,
+          hidden: hiddenIds?.has(w.id) ?? false,
         };
       });
-  }, [project.worktrees, placement, status, prs, threads]);
+  }, [project.worktrees, placement, status, prs, threads, hiddenIds]);
+
+  const inLoop = useMemo(() => allTracked.filter(w => !w.hidden), [allTracked]);
+  const hidden = useMemo(() => allTracked.filter(w => w.hidden), [allTracked]);
 
   const outside = useMemo<OutsideItem[]>(() => {
     if (!hasOutside) return [];
@@ -206,10 +223,12 @@ export function ManageWorktreesDialog({
     }));
   }, [hasOutside, found]);
 
-  const [tab, setTab] = useState<'outside' | 'in-loop'>(() => {
-    if (!hasOutside) return 'in-loop';
+  const [tab, setTab] = useState<ManageTab>(() => {
+    if (initialTab === 'outside' && !hasOutside) return 'in-loop';
 
-    return initialTab ?? (found.length > 0 ? 'outside' : 'in-loop');
+    return (
+      initialTab ?? (hasOutside && found.length > 0 ? 'outside' : 'in-loop')
+    );
   });
 
   const [closedOnly, setClosedOnly] = useState(false);
@@ -219,7 +238,7 @@ export function ManageWorktreesDialog({
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
 
-  const switchTab = (next: 'outside' | 'in-loop') => {
+  const switchTab = (next: ManageTab) => {
     if (next === 'outside' && !hasOutside) return;
     setTab(next);
     setPicked(new Set());
@@ -238,8 +257,10 @@ export function ManageWorktreesDialog({
       );
     }
 
-    return inLoop.filter(w => {
-      if (closedOnly && !w.finished) return false;
+    const pool = tab === 'hidden' ? hidden : inLoop;
+
+    return pool.filter(w => {
+      if (tab === 'in-loop' && closedOnly && !w.finished) return false;
 
       return (
         !q ||
@@ -248,7 +269,7 @@ export function ManageWorktreesDialog({
         w.path.toLowerCase().includes(q)
       );
     });
-  }, [tab, outside, inLoop, closedOnly, q]);
+  }, [tab, outside, inLoop, hidden, closedOnly, q]);
 
   const at = Math.min(active, Math.max(rows.length - 1, 0));
   const row = rows[at];
@@ -283,7 +304,10 @@ export function ManageWorktreesDialog({
     });
 
   const pickedOutside = outside.filter(w => picked.has(w.key));
-  const pickedInLoop = inLoop.filter(w => picked.has(w.key));
+  const pickedInLoop = (tab === 'hidden' ? hidden : inLoop).filter(w =>
+    picked.has(w.key),
+  );
+
   const count = tab === 'outside' ? pickedOutside.length : pickedInLoop.length;
 
   const handlePrimary = () => {
@@ -301,10 +325,30 @@ export function ManageWorktreesDialog({
       return;
     }
 
+    if (tab === 'hidden') {
+      const ids = pickedInLoop.length
+        ? pickedInLoop.map(w => w.worktree.id)
+        : row?.kind === 'in-loop'
+          ? [row.worktree.id]
+          : [];
+
+      if (!ids.length) return;
+      onUnhideWorktrees?.(ids);
+      setPicked(new Set());
+
+      return;
+    }
+
     if (pickedInLoop.length === 0 && row?.kind === 'in-loop') {
       onOpenWorktree(row.worktree.id);
       onClose();
     }
+  };
+
+  const handleHideSelected = () => {
+    if (tab !== 'in-loop' || !pickedInLoop.length) return;
+    onHideWorktrees?.(pickedInLoop.map(w => w.worktree.id));
+    setPicked(new Set());
   };
 
   // Only ticked rows, never just the highlighted row: deleting can't be undone.
@@ -426,14 +470,31 @@ export function ManageWorktreesDialog({
           <PanelSubTabs
             value={tab}
             onChange={switchTab}
-            tabs={
-              hasOutside
+            tabs={[
+              {
+                id: 'in-loop' as const,
+                label: 'Workspace',
+                count: inLoop.length,
+              },
+              ...(hidden.length > 0 || tab === 'hidden'
                 ? [
-                    {id: 'in-loop', label: 'Workspace', count: inLoop.length},
-                    {id: 'outside', label: 'External', count: outside.length},
+                    {
+                      id: 'hidden' as const,
+                      label: 'Hidden',
+                      count: hidden.length,
+                    },
                   ]
-                : [{id: 'in-loop', label: 'Workspace', count: inLoop.length}]
-            }
+                : []),
+              ...(hasOutside
+                ? [
+                    {
+                      id: 'outside' as const,
+                      label: 'External',
+                      count: outside.length,
+                    },
+                  ]
+                : []),
+            ]}
           />
           <span className="flex-1" />
           <div className="flex items-center gap-1.5 pb-1.5">
@@ -468,9 +529,11 @@ export function ManageWorktreesDialog({
           <span>
             {tab === 'outside'
               ? 'Worktrees of this repo created outside n8n Werk'
-              : placement === 'cloud'
-                ? 'Cloud worktrees in this workspace'
-                : 'Worktrees in this workspace'}
+              : tab === 'hidden'
+                ? 'Worktrees hidden from the sidebar — still on disk'
+                : placement === 'cloud'
+                  ? 'Cloud worktrees in this workspace'
+                  : 'Worktrees in this workspace'}
           </span>
           <span className="tabular-nums">
             {count ? `${count} selected` : `${rows.length} shown`}
@@ -492,7 +555,9 @@ export function ManageWorktreesDialog({
           placeholder={
             tab === 'outside'
               ? 'Find an external worktree…'
-              : 'Find a worktree…'
+              : tab === 'hidden'
+                ? 'Find a hidden worktree…'
+                : 'Find a worktree…'
           }
         />
 
@@ -510,9 +575,13 @@ export function ManageWorktreesDialog({
                 ? outside.length
                   ? 'No matching external worktrees'
                   : 'No worktrees found outside n8n Werk'
-                : inLoop.length
-                  ? 'No matching worktrees in n8n Werk'
-                  : 'No worktrees tracked in n8n Werk yet'}
+                : tab === 'hidden'
+                  ? hidden.length
+                    ? 'No matching hidden worktrees'
+                    : 'No hidden worktrees'
+                  : inLoop.length
+                    ? 'No matching worktrees in n8n Werk'
+                    : 'No worktrees tracked in n8n Werk yet'}
             </CommandNote>
           )}
           {rows.map((item, i) => {
@@ -535,6 +604,8 @@ export function ManageWorktreesDialog({
                 <Checkbox checked={on} />
                 {item.kind === 'outside' ? (
                   <FolderGit2Icon className="text-warning-ink!" />
+                ) : item.hidden ? (
+                  <EyeOffIcon className="text-muted-soft!" />
                 ) : (
                   <GitBranchIcon />
                 )}
@@ -576,6 +647,12 @@ export function ManageWorktreesDialog({
                   : inLoopDeleteLabel}
               </Button>
             )}
+            {tab === 'in-loop' && count > 0 && onHideWorktrees && (
+              <Button size="xs" variant="outline" onClick={handleHideSelected}>
+                <EyeOffIcon size={12} />
+                Hide {count}
+              </Button>
+            )}
             {tab === 'outside' ? (
               <Button
                 size="xs"
@@ -583,6 +660,16 @@ export function ManageWorktreesDialog({
                 onClick={handlePrimary}
               >
                 {count ? `Add ${count} to n8n Werk` : 'Add to n8n Werk'}
+                <span className="opacity-60">↵</span>
+              </Button>
+            ) : tab === 'hidden' ? (
+              <Button
+                size="xs"
+                disabled={!count && !row}
+                onClick={handlePrimary}
+              >
+                <EyeIcon size={12} />
+                {count ? `Unhide ${count}` : 'Unhide'}
                 <span className="opacity-60">↵</span>
               </Button>
             ) : count === 0 && row ? (

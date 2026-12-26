@@ -10,6 +10,7 @@ import type {
 import {
   CloudIcon,
   CopyIcon,
+  EyeOffIcon,
   FolderOpenIcon,
   FolderInputIcon,
   GitCompareIcon,
@@ -79,6 +80,7 @@ export function worktreeMenu({
   onSwap,
   placement,
   onRename,
+  onHide,
   onRemove,
   openConflicts,
   issueId,
@@ -103,6 +105,8 @@ export function worktreeMenu({
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
+  /** Hides the worktree from the sidebar without deleting its folder or threads. */
+  onHide?: () => void;
   /**
    * Removes it behind the scenes, its row saying so. Never held back by other git work: the host removes it once that's
    * done.
@@ -271,7 +275,17 @@ export function worktreeMenu({
     actionItems(actions),
     placement === 'local' && reveal(project.id, worktree.id),
     move,
-    merged && remove,
+    merged && (
+      <>
+        {onHide && (
+          <DropdownMenuItem onClick={onHide}>
+            <EyeOffIcon size={13} />
+            Hide worktree
+          </DropdownMenuItem>
+        )}
+        {remove}
+      </>
+    ),
     // Its git actions, when listed above, already offer it.
     !actions?.some(a => a.key === 'resolve') &&
       openConflicts &&
@@ -282,7 +296,17 @@ export function worktreeMenu({
           Resolve conflicts…
         </DropdownMenuItem>
       ),
-    !merged && remove,
+    !merged && (
+      <>
+        {onHide && (
+          <DropdownMenuItem onClick={onHide}>
+            <EyeOffIcon size={13} />
+            Hide worktree
+          </DropdownMenuItem>
+        )}
+        {remove}
+      </>
+    ),
   );
 }
 
