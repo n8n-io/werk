@@ -80,6 +80,7 @@ import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
+import {useHiddenWorktrees} from './hidden-worktrees';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
@@ -358,6 +359,7 @@ export const ProjectColumn = memo(function ProjectColumn({
   const {threads, signature, group, sections} = places;
   const own = useMemo(() => [...threads].sort(byRecent), [threads]);
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const {hiddenIds} = useHiddenWorktrees(project.id);
   const [naming, setNaming] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -402,16 +404,26 @@ export const ProjectColumn = memo(function ProjectColumn({
       if (projectsOn && folds.has('group:' + group.id)) return [];
       const sorted = [...visibleThreads].sort(pinnedThenRecent);
       if (plain) return sorted;
+      const shownWorktrees = visibleWorktrees.filter(w => !hiddenIds.has(w.id));
       if (home !== 'cloud')
-        return byPlace(visibleWorktrees, sorted, activePlacement);
+        return byPlace(shownWorktrees, sorted, activePlacement);
       if (project.cloud?.state !== 'ready') return sorted;
 
       return [
-        ...byPlace(visibleWorktrees, sorted, 'cloud'),
+        ...byPlace(shownWorktrees, sorted, 'cloud'),
         ...cloudFallbackThreads(project, sorted, true),
       ];
     });
-  }, [plain, home, project, activePlacement, sections, folds, projectsOn]);
+  }, [
+    plain,
+    home,
+    project,
+    activePlacement,
+    sections,
+    folds,
+    projectsOn,
+    hiddenIds,
+  ]);
 
   useArchiveOrder(order);
 

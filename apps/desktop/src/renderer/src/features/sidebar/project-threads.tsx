@@ -463,11 +463,13 @@ export function ProjectThreads({
 
     void host
       .removeWorktree(project.id, worktreeId, {threads: 'archive', force})
-      .then(result => setNotice({result}))
+      .then(result => {
+        if (!result.blocked && !result.queued) unhideWorktreeIds([worktreeId]);
+        setNotice({result});
+      })
       .catch(err => setNotice({error: ipcErrorMessage(err)}))
       .finally(() => {
         dismissNotice(progress);
-        unhideWorktreeIds([worktreeId]);
         void reload(placement).finally(() =>
           setRemoving(all => all.filter(r => r !== entry)),
         );

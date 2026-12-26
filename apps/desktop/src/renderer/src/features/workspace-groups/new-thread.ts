@@ -5,8 +5,10 @@ import type {
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
 
+import {getHiddenWorktrees} from '@/features/sidebar/hidden-worktrees';
 import {
   canNewWorktree,
+  requestManageWorktrees,
   requestNewWorktree,
 } from '@/features/sidebar/new-worktree-request';
 import {
@@ -40,8 +42,11 @@ export function newGroupThread(
     return true;
   }
 
+  const hidden = getHiddenWorktrees(project.id);
+  const groupWorktrees = groupPlaces(project, [], group).visibleWorktrees;
+  const visibleWorktrees = groupWorktrees.filter(w => !hidden.has(w.id));
   const worktree = groupThreadWorktree(
-    groupPlaces(project, [], group).visibleWorktrees,
+    visibleWorktrees,
     threads,
     viewState.get(lastThreadKey(project.id, group.id)),
     placement,
@@ -56,23 +61,46 @@ export function newGroupThread(
     return true;
   }
 
-  const id = showNotice({
-    id: `no-worktree:${project.id}:${group.id}`,
-    tone: 'info',
-    title: `${group.name} has no worktree yet`,
-    lines: ['Create a worktree to start a thread in this project.'],
-    actions: canNewWorktree(project.id)
+  const allHidden = groupWorktrees.length > 0 && visibleWorktrees.length === 0;
+  const actions = [
+    ...(allHidden
+      ? [
+          {
+            label: 'Manage worktrees…',
+            primary: true,
+            onClick: () => {
+              dismissNotice(id);
+              requestManageWorktrees(project.id);
+            },
+          },
+        ]
+      : []),
+    ...(canNewWorktree(project.id)
       ? [
           {
             label: 'New worktree…',
-            primary: true,
+            primary: !allHidden,
             onClick: () => {
               dismissNotice(id);
               requestNewWorktree(project.id);
             },
           },
         ]
-      : undefined,
+      : []),
+  ];
+
+  const id = showNotice({
+    id: `no-worktree:${project.id}:${group.id}`,
+    tone: 'info',
+    title: allHidden
+      ? `All worktrees in ${group.name} are hidden`
+      : `${group.name} has no worktree yet`,
+    lines: [
+      allHidden
+        ? 'Restore a hidden worktree from Manage worktrees, or create a new one.'
+        : 'Create a worktree to start a thread in this project.',
+    ],
+    actions: actions.length ? actions : undefined,
   });
 
   return false;
