@@ -37,6 +37,8 @@ import {
   useFreshWorktree,
 } from '@/features/composer/fresh-worktree';
 import {McpLogo} from '@/features/mcp';
+import {N8nOnlyBadge} from '@/features/mcp/n8n-only';
+import {isN8nOnlyClient} from '@/features/mcp/sign-in-clients';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
@@ -317,9 +319,14 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
               onClick={request ? () => void run(request) : onOpenMcpSettings}
             >
               <McpLogo server={s.name} size={16} />
-              <span className="flex-1 truncate font-medium text-ink">
-                {formatToolName(s.name)}
-              </span>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="truncate font-medium text-ink">
+                  {formatToolName(s.name)}
+                </span>
+                {isN8nOnlyClient(s.client) && (
+                  <N8nOnlyBadge client={s.client} />
+                )}
+              </div>
               <ToolRowTrailing
                 connected={s.state === 'connected'}
                 busy={Boolean(busy)}
@@ -368,8 +375,11 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         >
           <CatalogToolIcon icon={e.icon} />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-medium text-ink">
-              {e.name}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <div className="truncate text-[13px] font-medium text-ink">
+                {e.name}
+              </div>
+              {isN8nOnlyClient(e.client) && <N8nOnlyBadge client={e.client} />}
             </div>
             <div className="truncate text-[12px] text-muted-soft">
               {e.description}
