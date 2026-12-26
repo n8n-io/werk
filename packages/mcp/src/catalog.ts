@@ -67,8 +67,9 @@ const none = {auth: 'none' as const, secrets: []};
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
  * offers dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a client from the
  * n8n sign-in file (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
- * 2026. GitHub's, Slack's and Google's servers have no dynamic client registration. Figma's remote server refuses to
- * register n8n Werk (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
+ * 2026. GitHub's, Slack's, Google's, HubSpot's and Asana's servers have no dynamic client registration. Figma's remote
+ * server refuses to register n8n Werk (403), so it's listed as the Figma desktop app's local server. Checked November
+ * 2026; HubSpot and Asana December 2026.
  */
 export const CURATED: readonly Curated[] = [
   {
@@ -233,6 +234,19 @@ export const CURATED: readonly Curated[] = [
     ...oauth,
   },
   {
+    id: 'asana',
+    server: 'asana',
+    name: 'Asana',
+    description: 'Tasks, projects and portfolios in Asana.',
+    homepage: 'https://developers.asana.com/docs/using-asanas-mcp-server',
+    site: 'asana.com',
+    tags: ['tasks', 'projects', 'project management'],
+    // Asana only takes apps made in its developer console, so it signs in with n8n's.
+    config: {url: 'https://mcp.asana.com/v2/mcp'},
+    ...oauth,
+    client: 'asana',
+  },
+  {
     id: 'qontext',
     server: 'qontext',
     name: 'Qontext',
@@ -312,6 +326,20 @@ export const CURATED: readonly Curated[] = [
     tags: ['payments', 'billing'],
     config: {url: 'https://mcp.stripe.com'},
     ...oauth,
+  },
+  {
+    id: 'hubspot',
+    server: 'hubspot',
+    name: 'HubSpot',
+    description: 'Contacts, companies, deals and tickets in HubSpot.',
+    homepage:
+      'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server',
+    site: 'hubspot.com',
+    tags: ['crm', 'sales', 'marketing', 'customers'],
+    // HubSpot only takes connectors made in a HubSpot account, so it signs in with n8n's.
+    config: {url: 'https://mcp.hubspot.com'},
+    ...oauth,
+    client: 'hubspot',
   },
   {
     id: 'hibob',

@@ -6,6 +6,7 @@ import {after, test} from 'node:test';
 
 import {auth as authorize} from '@modelcontextprotocol/client';
 
+import {CURATED} from '../src/catalog.ts';
 import {
   BUILTIN_CLIENTS,
   clientAuthKey,
@@ -27,6 +28,8 @@ const SIGN_IN_FILE = JSON.stringify({
   },
   slack: {client_id: 's-id', client_secret: 's-secret'},
   github: {client_id: 'gh-id', client_secret: 'gh-secret'},
+  hubspot: {client_id: 'hs-id', client_secret: 'hs-secret'},
+  asana: {client_id: 'as-id', client_secret: 'as-secret'},
 });
 
 const services: McpService[] = [];
@@ -64,7 +67,7 @@ function setup(opts: {oauthBrokerUrl?: string | null} = {}) {
 const signedIn = (service: McpService) =>
   Object.fromEntries(service.view().servers.map(s => [s.name, s.signedIn]));
 
-test('the sign-in file holds Google, Slack and GitHub clients; a Google client download works as the Google part', () => {
+test('the sign-in file holds every n8n client; a Google client download works as the Google part', () => {
   assert.deepEqual(parseSignInFile(SIGN_IN_FILE), {
     google: {
       client_id: 'g-id.apps.googleusercontent.com',
@@ -72,6 +75,8 @@ test('the sign-in file holds Google, Slack and GitHub clients; a Google client d
     },
     slack: {client_id: 's-id', client_secret: 's-secret'},
     github: {client_id: 'gh-id', client_secret: 'gh-secret'},
+    hubspot: {client_id: 'hs-id', client_secret: 'hs-secret'},
+    asana: {client_id: 'as-id', client_secret: 'as-secret'},
   });
 
   assert.deepEqual(
@@ -90,11 +95,11 @@ test('the sign-in file holds Google, Slack and GitHub clients; a Google client d
   assert.throws(() => parseSignInFile('not json'), /isn't JSON/);
   assert.throws(
     () => parseSignInFile(JSON.stringify({vercel: {client_id: 'x'}})),
-    /no Google, Slack or GitHub client/,
+    /no Google, Slack, GitHub, HubSpot or Asana client/,
   );
 });
 
-test('only Google, Slack and GitHub servers sign in with a client from the file', () => {
+test('only servers n8n made a client for sign in with one from the file', () => {
   assert.equal(
     signInClientFor('https://gmailmcp.googleapis.com/mcp/v1'),
     'google',
@@ -112,6 +117,8 @@ test('only Google, Slack and GitHub servers sign in with a client from the file'
 
   assert.equal(signInClientFor('https://mcp.slack.com/mcp'), 'slack');
   assert.equal(signInClientFor('https://api.githubcopilot.com/mcp/'), 'github');
+  assert.equal(signInClientFor('https://mcp.hubspot.com'), 'hubspot');
+  assert.equal(signInClientFor('https://mcp.asana.com/v2/mcp'), 'asana');
 
   assert.equal(signInClientFor('https://mcp.linear.app/mcp'), undefined);
   assert.equal(signInClientFor('${N8N_INSTANCE_URL}/mcp'), undefined);
@@ -131,11 +138,17 @@ test("Google, Slack and GitHub servers want the sign-in file before they'll sign
   await assert.rejects(service.signIn('github'), /n8n's own GitHub app/);
 
   await service.handle({type: 'mcp.importClients', file: SIGN_IN_FILE});
-  assert.deepEqual(service.view().clients, ['google', 'slack', 'github']);
+  assert.deepEqual(service.view().clients, [
+    'google',
+    'slack',
+    'github',
+    'hubspot',
+    'asana',
+  ]);
 
   await assert.rejects(
     service.handle({type: 'mcp.importClients', file: '{}'}),
-    /no Google, Slack or GitHub client/,
+    /no Google, Slack, GitHub, HubSpot or Asana client/,
   );
 });
 
@@ -408,7 +421,13 @@ test('built-in clients work via the OAuth broker without a sign-in file, and a l
     oauthBrokerUrl: 'https://broker.example/oauth/mcp',
   });
 
-  assert.deepEqual(service.view().clients, ['google', 'slack', 'github']);
+  assert.deepEqual(service.view().clients, [
+    'google',
+    'slack',
+    'github',
+    'hubspot',
+    'asana',
+  ]);
 
   const gh = presetClient(auth, 'github', 'https://broker.example/oauth/mcp');
   assert.equal(gh?.client.client_id, BUILTIN_CLIENTS.github.client_id);
@@ -437,6 +456,25 @@ test('built-in clients work via the OAuth broker without a sign-in file, and a l
     oauthBrokerUrl({N8N_LOOP_OAUTH_BROKER_URL: 'https://x.test/oauth/mcp/'}),
     'https://x.test/oauth/mcp',
   );
+});
+
+test('HubSpot and Asana sign in with n8n clients through the broker, and their catalog entries say so', () => {
+  const {auth} = setup();
+  const broker = 'https://broker.example/oauth/mcp';
+
+  for (const id of ['hubspot', 'asana'] as const) {
+    const entry = CURATED.find(e => e.id === id);
+    assert.equal(entry?.client, id);
+    assert.equal(signInClientFor(entry?.config.url ?? ''), id);
+
+    assert.deepEqual(presetClient(auth, id, broker), {
+      client: {client_id: BUILTIN_CLIENTS[id].client_id},
+      tokenProxy: {
+        targetUrl: BUILTIN_CLIENTS[id].tokenUrl,
+        proxyUrl: `${broker}/${id}/token`,
+      },
+    });
+  }
 });
 
 test('tokenProxyFetch only rewrites POST requests to the provider token URL', async () => {

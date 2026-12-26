@@ -1,10 +1,10 @@
-import type {McpSignInClient} from '@n8n-werk/protocol';
+import {McpSignInClient} from '@n8n-werk/protocol';
 import {DEFAULT_OAUTH_BROKER_URL} from '@n8n-werk/protocol/constants';
 import {z} from 'zod';
 
 import type {AuthStore, PresetClient} from './oauth.ts';
 
-/** An OAuth client made for n8n colleagues: a Google Desktop client, an internal Slack app, or a GitHub app. */
+/** An OAuth client n8n made ahead of time: a Google Desktop client, a Slack, GitHub or Asana app, or a HubSpot connector. */
 export interface ImportedClient {
   client_id: string;
   client_secret?: string;
@@ -23,6 +23,8 @@ const SignInFile = z.looseObject({
   google: Client.optional(),
   slack: Client.optional(),
   github: Client.optional(),
+  hubspot: Client.optional(),
+  asana: Client.optional(),
 });
 
 const GoogleFile = z.looseObject({installed: Client});
@@ -49,11 +51,13 @@ export function parseSignInFile(
           ...(data?.google ? {google: pick(data.google)} : {}),
           ...(data?.slack ? {slack: pick(data.slack)} : {}),
           ...(data?.github ? {github: pick(data.github)} : {}),
+          ...(data?.hubspot ? {hubspot: pick(data.hubspot)} : {}),
+          ...(data?.asana ? {asana: pick(data.asana)} : {}),
         };
 
   if (Object.keys(clients).length === 0)
     throw new Error(
-      "That isn't the n8n sign-in file: it has no Google, Slack or GitHub client in it.",
+      "That isn't the n8n sign-in file: it has no Google, Slack, GitHub, HubSpot or Asana client in it.",
     );
 
   return clients;
@@ -105,7 +109,7 @@ export function importSignInFile(
   return Object.keys(clients) as McpSignInClient[];
 }
 
-const ALL_CLIENTS: readonly McpSignInClient[] = ['google', 'slack', 'github'];
+const ALL_CLIENTS: readonly McpSignInClient[] = McpSignInClient.options;
 
 /** Public OAuth client IDs and upstream token endpoints for n8n's built-in apps (no secrets). */
 export interface BuiltinClient {
@@ -126,6 +130,14 @@ export const BUILTIN_CLIENTS: Record<McpSignInClient, BuiltinClient> = {
   github: {
     client_id: 'Iv23likvMTfwXpnS3NOs',
     tokenUrl: 'https://github.com/login/oauth/access_token',
+  },
+  hubspot: {
+    client_id: 'f6e666c8-6974-4d1b-8795-a60531063a87',
+    tokenUrl: 'https://mcp.hubspot.com/oauth/v3/token',
+  },
+  asana: {
+    client_id: '1221839164193234',
+    tokenUrl: 'https://app.asana.com/-/oauth_token',
   },
 };
 
@@ -171,6 +183,8 @@ const CLIENT_HOSTS: Record<string, McpSignInClient> = {
   'sheetsmcp.googleapis.com': 'google',
   'mcp.slack.com': 'slack',
   'api.githubcopilot.com': 'github',
+  'mcp.hubspot.com': 'hubspot',
+  'mcp.asana.com': 'asana',
 };
 
 /** The client from the n8n sign-in file a server signs in with, if it's one of n8n's. */

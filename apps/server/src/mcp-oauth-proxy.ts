@@ -17,6 +17,8 @@ export const MCP_OAUTH_PROVIDERS: Record<McpSignInClient, {tokenUrl: string}> =
     google: {tokenUrl: 'https://oauth2.googleapis.com/token'},
     slack: {tokenUrl: 'https://slack.com/api/oauth.v2.user.access'},
     github: {tokenUrl: 'https://github.com/login/oauth/access_token'},
+    hubspot: {tokenUrl: 'https://mcp.hubspot.com/oauth/v3/token'},
+    asana: {tokenUrl: 'https://app.asana.com/-/oauth_token'},
   };
 
 const MAX_BODY_BYTES = 4096;
@@ -214,7 +216,7 @@ async function revokeGithub(
 }
 
 /**
- * Stateless OAuth token-exchange proxy for n8n Werk's built-in MCP providers (Google, Slack, GitHub).
+ * Stateless OAuth token-exchange proxy for n8n Werk's built-in MCP providers (Google, Slack, GitHub, HubSpot, Asana).
  * Attaches `client_secret` from server-side Secret Manager so the desktop binary never ships secrets.
  */
 export function createMcpOAuthProxy(opts: McpOAuthProxyOptions): McpOAuthProxy {

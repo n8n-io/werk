@@ -1694,6 +1694,8 @@ const CLIENT_LABELS = {
   google: 'Google',
   slack: 'Slack',
   github: 'GitHub',
+  hubspot: 'HubSpot',
+  asana: 'Asana',
 } as const;
 
 function hasAuthHeader(config: {headers?: Record<string, string>}): boolean {

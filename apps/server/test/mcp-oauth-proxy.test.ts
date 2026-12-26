@@ -123,6 +123,46 @@ test('authorization_code exchange attaches server secrets, strips caller credent
   assert.equal(seen[0]!.body.get('evil_param'), null);
 });
 
+test('HubSpot and Asana exchanges go to their own token endpoints with the server credentials', async () => {
+  const seen: Array<{url: string; body: URLSearchParams}> = [];
+  const baseUrl = await startProxy({
+    clients: {
+      hubspot: {client_id: 'hs-id', client_secret: 'hs-secret'},
+      asana: {client_id: 'as-id', client_secret: 'as-secret'},
+    },
+    allowedRedirectUris: [DESKTOP_OAUTH_REDIRECT_URI],
+    fetchFn: async (input, init) => {
+      seen.push({
+        url: String(input),
+        body: new URLSearchParams(String(init?.body ?? '')),
+      });
+
+      return new Response(JSON.stringify({access_token: 't'}), {status: 200});
+    },
+  });
+
+  for (const [provider, tokenUrl, secret] of [
+    ['hubspot', 'https://mcp.hubspot.com/oauth/v3/token', 'hs-secret'],
+    ['asana', 'https://app.asana.com/-/oauth_token', 'as-secret'],
+  ] as const) {
+    const res = await fetch(`${baseUrl}/oauth/mcp/${provider}/token`, {
+      method: 'POST',
+      headers: {'content-type': 'application/x-www-form-urlencoded'},
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: 'code',
+        code_verifier: 'verifier',
+        redirect_uri: DESKTOP_OAUTH_REDIRECT_URI,
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const sent = seen.at(-1)!;
+    assert.equal(sent.url, tokenUrl);
+    assert.equal(sent.body.get('client_secret'), secret);
+  }
+});
+
 test('refresh_token grant forwards refresh_token with server credentials', async () => {
   let forwardedBody: URLSearchParams | undefined;
   const baseUrl = await startProxy({
