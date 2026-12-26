@@ -1,11 +1,17 @@
+import type {ThreadData} from '../../stores/workspace/types';
+import type {JournalEntry} from '../../threads/thread-recovery';
+import {type LogEntry, seedEntries} from './log-entry';
 import {
   isLive,
   needsPickup,
+  needsSeed,
   newRun,
   onAppend,
+  onIdleAppend,
   onPut,
   onQuit,
   onRenew,
+  onSeed,
   onTake,
   type Refusal,
   type ThreadRun,
@@ -17,6 +23,7 @@ import {
   ThreadMovedError,
   type ThreadRuns,
   type ThreadWriter,
+  tookIn,
 } from './thread-runs';
 
 /** All that's kept of one thread's runs. */
@@ -25,14 +32,25 @@ export interface LocalRun {
   inbox: InboxItem[];
   /** The items steps took in, to know one that's sent again. */
   taken: string[];
-  /** Who saved each step. */
+  /** Who saved each entry. */
   log: {seq: number; owner: string}[];
 }
 
 /** Where local runs keep a thread's state and its steps. */
 export interface LocalRunStore {
   load(id: string): Promise<LocalRun | undefined>;
-  save(id: string, kept: LocalRun, step?: RunStep): Promise<void>;
+  /** Keeps `kept`, with the entries it's new for; `fold` puts all entries so far into the saved conversation. */
+  save(
+    id: string,
+    kept: LocalRun,
+    step?: {entries: readonly LogEntry[]; fold: boolean},
+  ): Promise<void>;
+  /** The entries the saved conversation doesn't hold yet. */
+  entries(id: string, kept: LocalRun): Promise<LogEntry[]>;
+  version(id: string): Promise<number>;
+  /** What an app from before logs left of the thread; `seeded` once the log has it. */
+  legacy(id: string): Promise<{saved: ThreadData; journal: JournalEntry[]}>;
+  seeded(id: string): Promise<void>;
   ids(): Promise<string[]>;
   remove(id: string): Promise<void>;
 }
@@ -48,12 +66,7 @@ export class LocalThreadRuns implements ThreadRuns {
 
   put(id: string, item: InboxItem, place: string): Promise<boolean> {
     return this.exclusive(id, async () => {
-      const kept = (await this.store.load(id)) ?? {
-        run: newRun(place),
-        inbox: [],
-        taken: [],
-        log: [],
-      };
+      const kept = await this.seeded(id, place);
 
       const at = kept.inbox.findIndex(i => i.messageId === item.messageId);
       if (kept.taken.includes(item.messageId)) return false;
@@ -85,11 +98,14 @@ export class LocalThreadRuns implements ThreadRuns {
     owner: string,
     place: string,
   ): Promise<{seq: number; inbox: InboxItem[]} | null> {
-    return this.change(id, kept => {
+    return this.exclusive(id, async () => {
+      const kept = await this.seeded(id, place);
       const claim = {owner, place, inboxEmpty: inboxEmpty(kept.inbox)};
       const run = onTake(kept.run, claim, this.now());
+      if (!run) return null;
+      await this.store.save(id, {...kept, run});
 
-      return run && {run, result: {seq: run.nextSeq, inbox: kept.inbox}};
+      return {seq: run.nextSeq, inbox: kept.inbox};
     });
   }
 
@@ -110,7 +126,7 @@ export class LocalThreadRuns implements ThreadRuns {
     return this.exclusive(id, async () => {
       const kept = await this.store.load(id);
       if (!kept) return 'not-owner';
-      const took = step.took ?? [];
+      const took = tookIn(step.entries);
       const inbox = kept.inbox.filter(i => !took.includes(i.messageId));
       const run = onAppend(
         kept.run,
@@ -118,8 +134,8 @@ export class LocalThreadRuns implements ThreadRuns {
           owner,
           seq,
           savedBy: kept.log.find(e => e.seq === seq)?.owner ?? null,
-          asking: step.asking ?? false,
-          finish: step.finish ?? false,
+          entries: step.entries.length,
+          ...(step.release && {release: step.release}),
           inboxEmpty: inboxEmpty(inbox),
         },
         this.now(),
@@ -133,13 +149,33 @@ export class LocalThreadRuns implements ThreadRuns {
           run,
           inbox,
           taken: [...kept.taken, ...took],
-          log: [...kept.log, {seq, owner}],
+          log: [
+            ...kept.log,
+            ...step.entries.map((_, i) => ({seq: seq + i, owner})),
+          ],
         },
-        step,
+        {entries: step.entries, fold: step.release === 'finish'},
       );
 
       return 'saved';
     });
+  }
+
+  appendIdle(id: string, version: number, entry: LogEntry): Promise<boolean> {
+    return this.exclusive(id, async () => {
+      const kept = await this.store.load(id);
+      const run = kept && onIdleAppend(kept.run, 1, this.now());
+      if (!run || (await this.store.version(id)) !== version) return false;
+      await this.store.save(id, {...kept, run}, {entries: [entry], fold: true});
+
+      return true;
+    });
+  }
+
+  async entries(id: string): Promise<LogEntry[]> {
+    const kept = await this.store.load(id);
+
+    return kept ? this.store.entries(id, kept) : [];
   }
 
   async quit(id: string, owner: string): Promise<void> {
@@ -221,6 +257,30 @@ export class LocalThreadRuns implements ThreadRuns {
     const run = await this.run(id);
 
     return run !== null && isLive(run, this.now());
+  }
+
+  /** The thread's runs, after its log took in whatever an app from before logs left. */
+  private async seeded(id: string, place: string): Promise<LocalRun> {
+    const kept = (await this.store.load(id)) ?? {
+      run: newRun(place),
+      inbox: [],
+      taken: [],
+      log: [],
+    };
+
+    const {saved, journal} = await this.store.legacy(id);
+    if (!needsSeed(kept.run, journal.length > 0)) return kept;
+    const {entries, open} = seedEntries(saved, journal);
+    const run = onSeed(kept.run, {entries: entries.length, open});
+    const next = {
+      ...kept,
+      run,
+    };
+
+    await this.store.save(id, next, {entries, fold: !open});
+    await this.store.seeded(id);
+
+    return next;
   }
 
   private async idsWhere(match: (kept: LocalRun) => boolean) {

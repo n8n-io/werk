@@ -1,0 +1,166 @@
+import type {AskedQuestion, Checkpoint, OpenTurn} from '@n8n-werk/core';
+import {applyCheckpoint, lastCalls} from '@n8n-werk/core/history';
+import type {CoreEvent, Usage} from '@n8n-werk/protocol';
+
+import type {ThreadData} from '../../stores/workspace/types';
+import type {JournalEntry} from '../../threads/thread-recovery';
+
+/**
+ * What an entry of a thread's log says:
+ * - `seed`: the thread as it was before it had a log is what the log goes on from.
+ * - `message`, `answer`, `stop`: something a person sent, taken from the inbox.
+ * - `reply`, `tool_result`: a finished step of the agent.
+ * - `question`: the agent asked about a call that hasn't run.
+ * - `summary`, `rewind`: a change to the conversation itself.
+ * - `end`: the turn is over.
+ */
+export type EntryKind =
+  | 'seed'
+  | 'message'
+  | 'reply'
+  | 'tool_result'
+  | 'question'
+  | 'answer'
+  | 'stop'
+  | 'summary'
+  | 'rewind'
+  | 'end';
+
+export interface LogEntry {
+  kind: EntryKind;
+  /** The inbox item this entry took in; one id is only ever taken in once. */
+  messageId?: string;
+  /** How the conversation the model sees moved on. */
+  checkpoint?: Checkpoint;
+  /** What people see of it. */
+  events?: CoreEvent[];
+  /** For a rewind, or a turn that was taken back: the last event that still counts. */
+  toSeq?: number;
+}
+
+export interface FoldedThread extends ThreadData {
+  /** The turn the log stops in the middle of. */
+  open?: OpenTurn;
+}
+
+/** The conversation: what the tables search and sync read hold, and the log's entries since, in order. */
+export function foldThread(
+  saved: ThreadData,
+  entries: readonly LogEntry[],
+): FoldedThread {
+  const history = [...saved.history];
+  let events = [...saved.events];
+  let pending: Checkpoint['pending'] = [];
+  const asked = new Set<string>();
+
+  for (const entry of entries) {
+    const {toSeq} = entry;
+    if (toSeq !== undefined) events = events.filter(e => e.seq <= toSeq);
+
+    if (entry.checkpoint) {
+      applyCheckpoint(history, entry.checkpoint);
+      pending = entry.checkpoint.pending;
+    }
+
+    const last = events.at(-1)?.seq ?? -1;
+
+    for (const e of entry.events ?? []) {
+      if (e.seq <= last) continue;
+      events.push(e);
+      if (entry.kind === 'question' && e.type === 'approval.request')
+        asked.add(e.requestId);
+    }
+  }
+
+  const open = openTurn({history, events}, pending, asked);
+
+  return {history, events, ...(open && {open})};
+}
+
+function openTurn(
+  {history, events}: ThreadData,
+  pending: Checkpoint['pending'],
+  questions: ReadonlySet<string>,
+): OpenTurn | undefined {
+  const at = events.findLastIndex(e => e.type === 'turn.started');
+  const start = events[at];
+  if (start?.type !== 'turn.started') return undefined;
+  const turn = events.slice(at);
+  if (turn.some(e => e.type === 'turn.finished')) return undefined;
+  const {calls, answered} = lastCalls(history);
+  const current = new Set(calls.map(c => c.toolCallId));
+  const usage: Usage = {inputTokens: 0, outputTokens: 0};
+  const started: string[] = [];
+  const asked: AskedQuestion[] = [];
+  let steps = 0;
+
+  for (const e of turn) {
+    if (e.type === 'context.updated') steps++;
+    const step =
+      e.type === 'context.updated' || e.type === 'agent.step'
+        ? e.step
+        : undefined;
+
+    if (step) {
+      usage.inputTokens += step.inputTokens;
+      usage.outputTokens += step.outputTokens;
+    }
+
+    if (e.type === 'tool.started' && current.has(e.callId))
+      started.push(e.callId);
+    if (
+      e.type === 'approval.request' &&
+      e.callId &&
+      current.has(e.callId) &&
+      questions.has(e.requestId)
+    )
+      asked.push({
+        requestId: e.requestId,
+        callId: e.callId,
+        action: e.action,
+      });
+
+    if (e.type === 'approval.resolved') {
+      const question = asked.find(a => a.requestId === e.requestId);
+      if (question)
+        question.resolved = {
+          approved: e.approved,
+          ...(e.action && {action: e.action}),
+        };
+    }
+  }
+
+  return {
+    startedAt: start.at ?? Date.now(),
+    ...(start.intent && {intent: start.intent}),
+    usage,
+    steps,
+    pending: pending.filter(p => !answered.has(p.toolCallId)),
+    started,
+    asked,
+  };
+}
+
+/** What the log starts with in a thread from before logs: a mark, and the steps of a turn that was cut off. */
+export function seedEntries(
+  saved: ThreadData,
+  journal: readonly JournalEntry[],
+): {entries: LogEntry[]; open: boolean} {
+  const entries: LogEntry[] = [{kind: 'seed'}];
+  let open = false;
+
+  for (const {checkpoint, events} of journal) {
+    const next: LogEntry[] = [...entries, {kind: 'reply', checkpoint, events}];
+
+    try {
+      open = foldThread(saved, next).open !== undefined;
+    } catch {
+      // A step that doesn't follow on, nor anything after it, can't be kept.
+      break;
+    }
+
+    entries.push(next.at(-1)!);
+  }
+
+  return {entries, open};
+}

@@ -1,4 +1,4 @@
-import type {JournalEntry} from '../../threads/thread-recovery';
+import type {LogEntry} from './log-entry';
 import type {Refusal, ThreadRun} from './run-rules';
 
 /** Something for a thread's owner: a message, an answer or a stop, from any device. */
@@ -11,16 +11,11 @@ export interface InboxItem {
   stops?: boolean;
 }
 
-/** One step of a run, saved whole or not at all. */
+/** One step of a run, saved whole or not at all. Inbox items its entries took in leave the inbox with it. */
 export interface RunStep {
-  /** What happened, for the conversation. */
-  journal?: JournalEntry;
-  /** The inbox items this step took in, which leave the inbox with it. */
-  took?: string[];
-  /** The step leaves a question open for the user. */
-  asking?: boolean;
-  /** The run ends here and lets the thread go. */
-  finish?: boolean;
+  entries: LogEntry[];
+  /** The step lets the thread go: the turn is over, or it stops at a question. */
+  release?: 'finish' | 'wait';
 }
 
 /** Who may replace a saved conversation: the thread's owner, or anyone who saw its latest version while nobody has it. */
@@ -59,6 +54,10 @@ export interface ThreadRuns {
     seq: number,
     step: RunStep,
   ): Promise<'saved' | Refusal>;
+  /** Changes a thread nobody runs, last seen at `version`; whether it could. */
+  appendIdle(id: string, version: number, entry: LogEntry): Promise<boolean>;
+  /** The log's entries that the saved conversation doesn't hold yet, in order. */
+  entries(id: string): Promise<LogEntry[]>;
   /** Leaves the thread in the middle of a run, for the next start to pick up. */
   quit(id: string, owner: string): Promise<void>;
   /** The items waiting, in order. */
@@ -73,6 +72,9 @@ export interface ThreadRuns {
   /** Lets go of what `host`'s earlier processes had; only for a starting host that knows they are gone. */
   disown(host: string): Promise<void>;
 }
+
+export const tookIn = (entries: readonly LogEntry[]): string[] =>
+  entries.flatMap(e => (e.messageId === undefined ? [] : [e.messageId]));
 
 export const inboxEmpty = (items: readonly InboxItem[]): boolean =>
   items.every(i => i.held);

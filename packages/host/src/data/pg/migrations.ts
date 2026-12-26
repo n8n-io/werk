@@ -2023,6 +2023,7 @@ const MIGRATIONS: readonly Migration[] = [
         tries int not null default 0,
         place text not null,
         next_seq bigint not null default 0,
+        folded_seq bigint not null default 0,
         last_at bigint not null default 0,
         primary key (account_id, thread_id)
       );
@@ -2034,10 +2035,13 @@ const MIGRATIONS: readonly Migration[] = [
         thread_id text not null,
         seq bigint not null,
         owner text not null,
-        kind text not null check (kind in ('step', 'end')),
+        message_id text,
+        entry json not null,
         created_at bigint not null,
         primary key (account_id, thread_id, seq)
       );
+
+      create unique index if not exists thread_log_entries_msg_idx on thread_log_entries (account_id, thread_id, message_id) where message_id is not null;
 
       create table if not exists thread_inbox (
         account_id text not null default 'local',
@@ -2047,12 +2051,11 @@ const MIGRATIONS: readonly Migration[] = [
         message json not null,
         held boolean not null default false,
         stops boolean not null default false,
-        taken_by bigint,
         created_at bigint not null,
         primary key (account_id, thread_id, message_id)
       );
 
-      create index if not exists thread_inbox_waiting_idx on thread_inbox (account_id, thread_id, pos) where taken_by is null;
+      create index if not exists thread_inbox_waiting_idx on thread_inbox (account_id, thread_id, pos);
 
       alter table thread_runs enable row level security;
       alter table thread_runs force row level security;

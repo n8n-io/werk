@@ -28,7 +28,7 @@ import type {ReviewProfile} from '../review-profile.ts';
 import type {MemoryMode} from './memory-scheduler.ts';
 import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
-import type {Checkpoint} from './types.ts';
+import type {Checkpoint, OpenTurn} from './types.ts';
 
 /** Overrides for a single message, never inherited by later turns or subagents. */
 export interface TurnOptions {
@@ -82,6 +82,8 @@ export interface SessionOptions {
   history?: ModelMessage[];
   /** Provider-measured context size covering `history` from the last saved call, when still valid. */
   initialContextTokens?: number | {tokens: number; messages: number};
+  /** The turn `history` stops in the middle of, for `resume` to go on with. Without it, calls left open are closed. */
+  open?: OpenTurn;
   /** `seq` of the first event, so a resumed session continues its numbering. */
   firstSeq?: number;
   /** The built-in tools to offer; all of them by default. */
@@ -168,6 +170,16 @@ export interface SessionOptions {
    * for it, so no step builds on one that a crash could still lose.
    */
   saved?: () => Promise<void>;
+  /**
+   * Takes in what was sent to the running turn from anywhere (`steer`, `handle`), asked before each model call, so a
+   * message, an answer or a stop from another device reaches the turn at its next step.
+   */
+  takeIn?: () => Promise<void>;
+  /**
+   * Stops the turn when one of its own calls needs the user's answer, rather than waiting for it here: `resume` goes on
+   * once the answer is in, in this process or another. For hosts that save the turn as it goes.
+   */
+  pauses?: boolean;
   /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
   parentPolicy?: ApprovalPolicy;
   /** Top-level thread id that owns the approval UI, inherited by spawned subagents. */

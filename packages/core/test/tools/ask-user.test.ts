@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
@@ -255,26 +255,14 @@ test('questions asked after the user steered close at once, without a card', asy
   assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /use MySQL/);
 });
 
-test('steering leaves an approval for an action waiting for the user', async () => {
-  let approvalId = '';
-  const {events, session, root} = steerable(
+test('steering while an action waits for approval closes it, and the action never runs', async () => {
+  const {model, events, session, root} = steerable(
     [
       callsStep(['write_file', {path: 'a.txt', content: 'hi'}, 'w1']),
-      textStep('Written.'),
+      textStep('Left it.'),
     ],
     (e, s) => {
-      if (e.type !== 'approval.request') return;
-      approvalId = e.requestId;
-      s.steer('also add a newline');
-      // Still waiting after the steer: the user answers it a moment later.
-      setTimeout(() => {
-        assert.ok(!events.some(x => x.type === 'approval.resolved'));
-        void s.handle({
-          type: 'approval.respond',
-          requestId: approvalId,
-          decision: 'approve',
-        });
-      }, 20);
+      if (e.type === 'approval.request') s.steer('leave that file alone');
     },
     'ask',
   );
@@ -284,10 +272,14 @@ test('steering leaves an approval for an action waiting for the user', async () 
   const resolved = events.find(e => e.type === 'approval.resolved');
   assert.equal(
     resolved?.type === 'approval.resolved' && resolved.approved,
-    true,
+    false,
   );
 
-  assert.equal(readFileSync(path.join(root, 'a.txt'), 'utf8'), 'hi');
+  assert.ok(!existsSync(path.join(root, 'a.txt')));
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /leave that file alone/,
+  );
 });
 
 test('the questions themselves are checked before the user sees them', async () => {

@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
+import type {LogEntry} from '../data/runs/log-entry';
 import {OWNER_MS} from '../data/runs/run-rules';
 import {
   type InboxItem,
@@ -22,8 +23,8 @@ interface HeldRun {
   timer: ReturnType<typeof setInterval>;
   /** Steps save one after the other. */
   last: Promise<unknown>;
-  /** Inbox items the conversation took in, to leave the inbox with the next step. */
-  took: string[];
+  /** Inbox items the conversation took in, to be saved with the next step. */
+  took: LogEntry[];
 }
 
 /** The threads this process runs: takes them, keeps them while it works, and finds out when one is lost. */
@@ -79,13 +80,19 @@ export class RunKeeper {
     return true;
   }
 
-  /** The conversation took this item in: it leaves the inbox when the next step is saved. */
-  takeIn(id: string, messageId: string): void {
-    this.held.get(id)?.took.push(messageId);
+  /** The conversation took this item in: it leaves the inbox with the next step saved. */
+  takeIn(
+    id: string,
+    messageId: string,
+    kind: 'message' | 'answer' | 'stop' = 'message',
+  ): void {
+    const took = this.held.get(id)?.took;
+    if (took && !took.some(e => e.messageId === messageId))
+      took.push({kind, messageId});
   }
 
   /**
-   * Saves a step; false when it would end the run and something still waits in the inbox. Throws when the thread was
+   * Saves a step; false when it would let the thread go and something still waits in the inbox. Throws when the thread was
    * lost, or storage stayed out of reach: either way this process no longer runs it.
    */
   append(id: string, step: RunStep): Promise<boolean> {
@@ -94,8 +101,8 @@ export class RunKeeper {
 
     const save = async (): Promise<boolean> => {
       if (this.held.get(id) !== run) throw new ThreadMovedError(id);
-      const took = [...run.took, ...(step.took ?? [])];
-      const full = {...step, ...(took.length > 0 && {took})};
+      const took = [...run.took];
+      const full = {...step, entries: [...took, ...step.entries]};
       let result: Awaited<ReturnType<ThreadRuns['append']>>;
 
       try {
@@ -115,9 +122,9 @@ export class RunKeeper {
         throw new ThreadMovedError(id);
       }
 
-      run.seq++;
-      run.took = run.took.filter(m => !took.includes(m));
-      if (step.finish) this.drop(id);
+      run.seq += full.entries.length;
+      run.took = run.took.filter(e => !took.includes(e));
+      if (step.release) this.drop(id);
 
       return true;
     };

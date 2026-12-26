@@ -16,136 +16,222 @@ flowchart LR
 
 ## What is stored
 
-Three Postgres tables beside the ones that hold conversations, each separated by account with Row-Level Security (migration 19):
+Three additive Postgres tables (scoped by `account_id` with Row-Level Security, matching every other tenant table):
 
-| Table                | Holds                                                                                                     |
-| -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `thread_runs`        | One row per thread: `owner`, `owner_until`, `state`, `tries`, `place`, `next_seq`, `last_at`              |
-| `thread_log_entries` | One row per saved step: `seq`, `owner`, `kind`                                                            |
-| `thread_inbox`       | One row per message, answer or stop: `message_id`, `message`, `held`, `stops`, `taken_by` (a step), `pos` |
+| Table                | Holds                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `thread_runs`        | `account_id`, `thread_id`, `owner`, `owner_until`, `state`, `tries`, `place`, `next_seq`, `last_at` |
+| `thread_log_entries` | `account_id`, `thread_id`, `seq`, `owner`, `message_id`, `entry`, `created_at`. Append-only    |
+| `thread_inbox`       | `account_id`, `thread_id`, `pos`, `message_id`, `message`, `created_at`. FIFO                  |
 
-- `owner`: `<host>/<process>/<run>`, new for every `take` and never used again.
+- `owner`: `<host>/<process>/<run>` — a fresh random run token minted on every `take`, never reused.
 - `state`: `idle`, `running`, or `waiting` for an answer from the user.
-- `tries`: how many times the thread was taken since something new arrived.
-- `place`: the computer that has its files, or `cloud`.
-- `held`: a queued message, kept for later. It neither starts a run nor holds up the end of one. Sending it puts the same id again, without `held`.
-- `taken_by`: items stay after a step took them in, so the same message sent again is recognised.
+- `tries`: how many times the thread was taken since a new message arrived or a run cleanly paused/ended.
+- `place`: which computer has its files (`host`), or `cloud`. Moving a thread between a laptop and the cloud updates `place` when unowned.
 
-What a step says is not in `thread_log_entries` but in `thread_journal`, the table that already held a running turn's steps, written in the same transaction. When a turn ends, its owner folds the journal into the saved conversation, as before. So search, memory, sync, rewinding and export read what they always read, and nothing is stored twice.
+An entry is one of: `seed` (baseline pointer for pre-existing threads), `message`, `reply`, `tool_result`, `question`, `answer`, `stop`, `summary`, `rewind`, `end`. Entries taken from the inbox keep their `message_id` (enforced unique per thread via `PRIMARY KEY (account_id, thread_id, message_id)` on `thread_inbox` and a partial unique index on `thread_log_entries (account_id, thread_id, message_id) WHERE message_id IS NOT NULL`).
 
-On a computer that keeps files instead of a database, the same rules run over `threads/runs/<id>.json` and the thread's journal file.
+The conversation is what you get by reading the log in order:
+- **Rewinding** appends `rewind(to_seq)` — nothing is deleted, and `seq` never repeats. Readers skip `(to_seq .. rewind_seq]`.
+- **Reading fast:** UI pages backward by `(account_id, thread_id, seq DESC)`; the model reads forward from the latest active `summary` (ignoring any inside a rewound range), keeping long threads `O(recent turns)`.
+- **Streaming:** Text deltas and live tool output stream ephemerally while a step runs, and the completed step is appended to `thread_log_entries`. Catching up after a disconnect is just `seq > last_seen`.
 
-## The operations
+### Schema (Migration 19 — purely additive)
 
-Each is one transaction that locks the thread's row, asks the rules in `run-rules.ts` what may happen, and saves the answer. Those rules are plain functions, and every storage type uses the same ones. The time is the database's.
+```sql
+create table thread_runs (
+  account_id  text   not null default 'local',
+  thread_id   text   not null,
+  owner       text,
+  owner_until bigint,
+  state       text   not null default 'idle' check (state in ('idle', 'running', 'waiting')),
+  tries       int    not null default 0,
+  place       text   not null,
+  next_seq    bigint not null default 0,
+  last_at     bigint not null default 0,
+  primary key (account_id, thread_id)
+);
 
-| Operation                  | Does                                                                                                                                                                                                |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `put(item, place)`         | Adds to the inbox and sets `tries` to 0. An id that is already there or was taken in changes nothing. A stop with nothing running is dropped                                                        |
-| `take(owner, place)`       | Only at its `place`, with nobody owning it, under 5 `tries`, and with something to do. Gives the thread to `owner` for 30 seconds and counts a try                                                  |
-| `renew(owner)`             | 30 more seconds, every 10 seconds, even after the time ran out if nobody took over. Says whether something waits in the inbox                                                                       |
-| `append(owner, seq, step)` | Refused unless `owner` has the thread and `seq` is next. Saves the step, removes the inbox items it took in and renews, all or nothing. `finish` ends the run, and is refused while something waits |
-| `quit(owner)`              | Lets go in the middle of a run when the app closes, and gives the try back                                                                                                                          |
+create index thread_runs_work_idx
+  on thread_runs (account_id, place, state, owner_until)
+  where tries < 5;
 
-An `append` sent again by the same owner is told it was saved, even when that step ended the run. That check comes before the one for ownership.
+create table thread_log_entries (
+  account_id text   not null default 'local',
+  thread_id  text   not null,
+  seq        bigint not null,
+  owner      text   not null,
+  message_id text,
+  entry      jsonb  not null,
+  created_at bigint not null,
+  primary key (account_id, thread_id, seq)
+);
 
-The whole conversation is replaced only by the thread's owner or, with nobody owning it, by someone who saw its latest version. Reading needs no ownership and changes nothing.
+create unique index thread_log_entries_msg_idx
+  on thread_log_entries (account_id, thread_id, message_id)
+  where message_id is not null;
 
-## The states
+create table thread_inbox (
+  account_id text   not null default 'local',
+  thread_id  text   not null,
+  pos        bigserial not null,
+  message_id text   not null,
+  message    jsonb  not null,
+  created_at bigint not null,
+  primary key (account_id, thread_id, message_id)
+);
 
-| State     | Operation                                         | Then      | `owner` | `tries` |
-| --------- | ------------------------------------------------- | --------- | ------- | ------- |
-| any       | `put`                                             | same      | same    | 0       |
-| `idle`    | `take`, inbox not empty                           | `running` | new     | +1      |
-| `running` | `take`, nobody owns it                            | `running` | new     | +1      |
-| `running` | `append`                                          | `running` | same    | same    |
-| `running` | `append` with a question                          | `waiting` | same    | same    |
-| `waiting` | `append` with the answer                          | `running` | same    | same    |
-| `waiting` | `take`, nobody owns it and the inbox is not empty | `running` | new     | +1      |
-| `running` | `append(finish)`                                  | `idle`    | none    | 0       |
-| `running` | `quit`                                            | `running` | none    | -1      |
+create index thread_inbox_fifo_idx
+  on thread_inbox (account_id, thread_id, pos);
+```
 
-Whoever asked a question keeps the thread while it waits, because the turn is still in its memory. If it dies there, the thread stays put until somebody writes.
+All three tables enable and force the standard `tenant_isolation` RLS policy (`account_id = current_setting('app.account_id', true)`).
+
+## Five operations
+
+Each is one Postgres transaction that locks the `thread_runs` row (`FOR UPDATE`) first. Time is always `floor(extract(epoch from clock_timestamp()) * 1000)::bigint` from the database.
+
+| Operation                                  | Does                                                                                                                                                                                                                                           |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `put(thread, message_id, message)`         | Ensures `thread_runs` row exists; inserts into `thread_inbox` and resets `tries = 0` **only if** `message_id` is not already in `thread_inbox` or `thread_log_entries` (duplicates are ignored without resetting `tries`). A `stop` when `state = idle` and inbox is empty is a no-op |
+| `take(thread, place, dead_owner?)`         | Only if `place` matches, `tries < 5`, and (`owner IS NULL`, `owner_until <= now`, or `owner = dead_owner` after local OS proof of death). Mints a new `owner` for 30s, sets `state = running`, increments `tries` by 1, and returns `next_seq` + inbox |
+| `renew(owner)`                             | Sets `owner_until = now + 30s`, every 10s. Matches `WHERE owner = $owner` — even if expired, as long as nobody else took over or released. Returns `{ok, hasInbox}` (or `NOT_OWNER`)                                                           |
+| `append(owner, seq, entries, transition?)` | Refused with `NOT_OWNER` unless `owner` still owns the thread. Checks `seq = next_seq`; if `seq < next_seq` and `thread_log_entries` at `seq` was already written by the same `owner`, returns OK idempotently. Extends `owner_until = now + 30s`, appends entries, deletes consumed inbox items, updates `last_at`, and optionally finishes (`state = idle, owner = NULL, tries = 0`) or pauses (`state = waiting, owner = NULL, tries = 0`) **atomically — refused (`INBOX_NOT_EMPTY`) if `thread_inbox` still has unread items** |
+| `release(owner, quitting?)`                | Clears `owner` (`WHERE owner = $owner`). Refused while `thread_inbox` is non-empty unless `quitting = true`. When `quitting = true`, always succeeds and decrements `tries` by 1 so a clean restart doesn't spend a crash try                 |
+
+Reading takes no ownership and changes nothing. Background maintenance when `idle` (like saving a `summary`, an explicit `rewind`, or moving `place`) runs as a single atomic `idle` transaction (`WHERE owner IS NULL AND state = 'idle'`) without burning `tries`.
+
+## The state machine
+
+| Current state         | Operation                                     | Next state | `owner`      | `tries` |
+| --------------------- | --------------------------------------------- | ---------- | ------------ | ------- |
+| `idle`                | `put` (new message)                           | `idle`     | unchanged    | `0`     |
+| `idle` (inbox ≠ ∅)    | `take`                                        | `running`  | new (+30s)   | `1`     |
+| `running` (unowned)   | `take` (requires `tries < 5`)                 | `running`  | new (+30s)   | `+1`    |
+| `running`             | `append` (step)                               | `running`  | same (+30s)  | same    |
+| `running`             | `append(..., wait)` (only if inbox = ∅)       | `waiting`  | `NULL`       | `0`     |
+| `waiting`             | `put` (answer, new message, or stop)          | `waiting`  | `NULL`       | `0`     |
+| `waiting` (inbox ≠ ∅) | `take`                                        | `running`  | new (+30s)   | `1`     |
+| `running`             | `append(..., finish)` (only if inbox = ∅)     | `idle`     | `NULL`       | `0`     |
+| `running`             | `release(quitting)`                           | `running`  | `NULL`       | `-1`    |
+| `running`             | hard crash (`SIGKILL`)                        | `running`  | stale / dead | same    |
 
 ## The loop
 
 ```
-put the message, take the thread
-save the message as the turn's first step
+take the thread
 repeat
-  wait until everything so far is saved
-  ask the model                          → append the reply
-  for each tool call:
-    if it needs the user                 → append the question, wait, append the answer
-    wait until everything so far is saved
-    run the tool                         → append the result
-until the reply asks for no tools
-save the conversation, append(finish)
-if finish was refused, start again with the next message
+  drain inbox (messages, answers, stop)  → append
+  if stopped                             → append end, finish
+  if an approved question is pending     → run that tool, append tool_result
+  ask the model                          → append reply
+  for each tool call in the reply:
+    if it needs user approval/input      → append question (wait + release); stop here
+    run the tool                         → append tool_result
+until the reply asks for no tools and append(end, finish) succeeds
 ```
 
-**One rule makes it durable: nothing starts until the step before it is saved.**
+**One rule makes it durable: wait for each `append` before going on.**
 
-- `finish` looks at the inbox and lets go of the thread in one transaction, so a message can't slip in unseen.
-- Messages, answers and stops from any device go through the inbox. An answer or a stop reaches the running turn at once when a change event arrives, or within the 10 seconds between renewals. A message waits for the turn to end.
-- A message typed on the computer that runs the turn can still steer it. It leaves the inbox with the step that took it in.
+- Because `append(..., finish)` and `append(..., wait)` release the thread **in the same transaction** (and return `INBOX_NOT_EMPTY` if `thread_inbox` gained an item), a message can never slip in unseen and a crash can never leave an orphan lock after `end`.
+- Everything a person can do to a run — new message, steering, approval/answer, stop — goes through `thread_inbox`, so every action works from any device. The owner is woken immediately via push notification (SSE/NOTIFY) and also checks on each 10s `renew`.
+- `stop` applies only to work before its inbox position; any message put after it still runs.
 
 ## Picking up after a cut-off
 
-A cut-off run is a thread that is `running` with nobody owning it. A host looks for those, and for messages nobody took in, when it starts and every 30 seconds. It takes the thread, reads the steps that were saved, and:
+There is no separate recovery step or journal to fold. A cut-off run is simply a thread with `state = running` and no live owner. Whoever takes it reads the log and enters the same loop.
 
-| The steps end with                 | Then                                                                        |
-| ---------------------------------- | --------------------------------------------------------------------------- |
-| A message, or the results of tools | The model goes on from there                                                |
-| A tool call without a result       | The model is told it was cut off, may have taken effect, and to check first |
-| A question without an answer       | The model is told the call never ran. It can ask again                      |
-| A message still in the inbox       | It is answered                                                              |
+A process looks for work in its `place` at startup and every 30 seconds with one query:
 
-A late answer to a question that was closed this way does nothing.
+```sql
+select thread_id, owner, owner_until
+from thread_runs
+where account_id = $1
+  and place = $2
+  and tries < 5
+  and (owner is null or owner_until <= $now)
+  and (
+    (state = 'running' and last_at > $now - $max_age)
+    or exists (
+      select 1 from thread_inbox i
+      where i.account_id = thread_runs.account_id
+        and i.thread_id = thread_runs.thread_id
+    )
+  )
+```
 
-- **On a computer**, the desktop app and the CLI hold a lock on their data folder, so only one runs at a time. Whoever gets the lock knows the last one is gone, and takes its threads over at once.
-- **In the cloud**, a server looks across all accounts every 30 seconds and opens the ones with work. That one query sees accounts, places and times, and returns only account ids. Two servers may both look; only one gets the thread.
-- **Limits:** it stops after 5 tries, or when the thread was cut off more than an hour ago (24 hours in the cloud). The thread then shows **Continue**, which is a new message and starts the count again.
-- **Queued messages** come back after a restart. They go out in order, unless the last turn failed or was stopped; then they wait for the user, as before.
+In the cloud, one small sweeper runs this across all accounts (seeing only thread and account IDs) and wakes the owning runner.
+
+- **Instant local crash recovery (`<50ms`):** Each process binds a local-only Unix socket `<dataDir>/procs/<process>.sock` (Windows: named pipe + local marker; never synced to cloud blobs). When startup sees a thread in its `place` owned by the same `host`, it probes that socket:
+  - `connect` succeeds → live sibling process on this computer → do not touch.
+  - `ECONNREFUSED` → kernel already closed it on crash/`SIGKILL`/reboot → call `take(thread, place, dead_owner)` immediately instead of waiting 30s.
+  - `ENOENT` → different machine or container → respect `owner_until`.
+
+| The log ends with                              | Then                                                                                               |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| A message or tool results                      | Ask the model                                                                                      |
+| A reply with unanswered, unasked tool calls    | Append `"cut off, may have taken effect, check first"` for each, then ask the model                |
+| A `question` with no `answer` yet              | Stay `waiting` (the tool never ran). If a new user message arrives instead of an answer, close the question as `"not run (superseded)"` and ask the model |
+| A `question` followed by `answer(approved)`    | Run the tool (it was paused, never cut off) and append `tool_result`                               |
+| An `answer(approved)` with no `tool_result`    | It started and was cut off: append `"cut off, may have taken effect, check first"`, then ask model |
+| An `answer(denied)`                            | Append `"denied by user"`, then ask the model                                                      |
+
+- **Bounds:** Auto-pickup stops and shows **Continue** once `tries` reaches `5`, or when `last_at` is older than **1 hour** on desktop (**24 hours** in the cloud). `tries` increments in `take` *before* reading the log — and progress mid-run does not reset it — so even a thread that crashes the app on load or on a repeated tool call halts after 5 attempts. Clicking **Continue** is a new `put`, which resets `tries` to `0`.
 
 ## Losing the thread vs losing the connection
 
-- **Lost the thread:** a laptop sleeps, and another device takes over. When it wakes, its next `renew` or `append` is refused. It stops the turn, reports nothing more from it, forgets its copy and reads the thread again. If nobody took over, it goes on.
-- **Lost the connection:** a step is sent again for up to 30 seconds. After that the turn stops before its next step, and is picked up once storage can be reached.
+Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error codes (matching `REV_CONFLICT`), cleanly separated from transient 5xx/network failures:
+
+- **Lost the thread (`NOT_OWNER`):** A laptop sleeps and another device takes over (even if it already finished and released). When the laptop wakes — or the moment an SSE change event arrives for a thread it is running — its `renew` or `append` gets `NOT_OWNER`. It cancels immediately, suppresses all local events/saves/memory callbacks, drops its in-memory copy, and reloads from `thread_log_entries`. If nobody took over while it slept, `renew` succeeds and it carries on seamlessly.
+- **Lost the connection (5xx / timeout):** `append(owner, seq, entries)` is idempotent on `(owner, seq)`, so it retries with backoff for up to 30 seconds without aborting the turn. If the network stays dead past 30 seconds, the run stops locally before its next step and waits to be picked up once reachable.
 
 ## Waiting for a model
 
-- **4 minutes of silence** ends a try, before or during a reply. That is under the 5 minutes Node allows. Time spent in Werk's own Claude CLI queue doesn't count.
-- **One more try** after silence, a provider's timeout or a slow overload, even when quick failures were retried before it. Quick failures get up to two. Waits vary by 25% so clients don't return together.
-- If it still fails, the error names the model.
+- **240 seconds** of silence, before or during a reply, ends a try (stays under Node's 300s headers/body timeouts). Local queue wait (such as Claude CLI's concurrency slot) does not count, and `claude-cli`'s internal `startTimeoutMs` matches 240s.
+- **Independent retry budgets** (within 3 tries total, jittered backoff ±25%, honoring short `Retry-After`):
+  - Quick failures (`429`, quick `5xx`, dropped connections): up to 2 retries.
+  - Silence, mid-stream stall, provider timeouts (`408`, `504`, `522`, `524`), or slow overload (`503`, `529`): 1 retry, not burned by an earlier quick 503.
+  - Never retry after a user `stop`, quit, or `NOT_OWNER`.
+- If it still fails, the run ends with an error that names the model and how long it waited, and long waits emit periodic progress status so the UI never looks frozen.
 
-## Upgrading
+## Zero-breakage upgrade for existing installs
 
-- The migration only adds tables. Going back to an older version leaves them unused.
-- A thread needs no conversion: its row is made the first time something is put in its inbox.
-- **An older app with a new server** can't write to a thread while a run has it. Its lease and a run keep each other out.
-- **A new app with an older server** uses that server's leases and journal, so one device at a time still holds. Its inbox is then only in memory, and it doesn't pick threads up.
+Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolling deploys keep working without downtime or destructive migrations:
+
+- **Purely additive Migration 19:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) stay untouched, so upgrades and Cloud Run rollbacks never break existing schemas or data.
+- **Desktop local storage:** Desktop already runs embedded Postgres by default (`serverFlag` defaults to `true`); any legacy `files` install auto-copies into embedded Postgres on boot via existing `openStorage`.
+- **Lazy per-thread cutover (no startup migration stall):** Existing threads are **not** bulk-rewritten at boot. They stay readable as-is; the first `put` or `take` on a legacy thread folds any leftover `thread_journal` once and seeds its `thread_runs` row with a `seed` entry (`next_seq = last_seq + 1`).
+- **Keep existing read/search features working during transition:** On `append(..., finish)` (and `summary`/`rewind`), project the newly appended messages/events into `thread_messages`, `thread_events`, and `thread_logs` inside the same transaction. That keeps `memory_api` Postgres FTS (`search_tsv`, `turn_num`, `occurred_at`), `readTurnWindow`, `listTurnSummaries`, `manifestSummary()` cloud sync, and thread bundle export/import working with **zero** breakage until legacy tables are retired in a later cleanup.
+- **Rolling deploy version skew (`RemoteStorage` HTTP RPC):**
+  - New RPC names (`durable.put`, `durable.take`, `durable.renew`, `durable.append`, `durable.release`, `durable.read`, `durable.idleAppend`, `durable.work`): a new desktop hitting an older server detects `Unknown storage RPC operation` and falls back cleanly.
+  - A new server refuses legacy `threadLog.write*` / `threadLog.appendJournal` / `threadLog.clearJournal` RPCs from old desktop clients whenever a `thread_runs` owner is live, preventing old clients from clobbering active durable runs.
+
+## Implementation order
+
+1. **Model retries & `claude-cli` alignment** (`packages/core/src/control/loop/model-retry.ts`, `model-step.ts`, `errors.ts`, `claude-cli.ts`): independent quick vs silence/stall retry budgets, ±25% jitter, slow 503/529, 240s `startTimeoutMs`, queue-wait exclusion, `modelId` on all timeout/stall errors.
+2. **Migration 19 + `DurableThreadStore`** (`packages/host/src/data/pg/migrations.ts`, `pg-durable-threads.ts`, `memory-durable-threads.ts`, `remote-storage.ts`): the 3 RLS tables, the 5 atomic SQL transactions + `read`/`idleAppend`/`work`, typed `NOT_OWNER`/`INBOX_NOT_EMPTY` RPC errors, and the kill-at-every-`append` test suite.
+3. **Runner loop, projection, local socket, & sweeper** (`packages/host/src/threads/thread-registry.ts`, `packages/core/src/control/loop/session.ts`, `packages/host/src/app-context.ts`, `boot.ts`): drive turns through `inbox` + `log` + atomic `append(..., finish|wait)`, project to `thread_messages`/`thread_events` on commit, add `<dataDir>/procs/<process>.sock` + startup/30s sweeper, SSE instant fencing, and remove duplicate lease code from `app-context.ts` and `thread-handlers.ts`.
+4. **Cloud sweeper & later cleanup** (`apps/server`): cross-account cloud sweeper; once all desktop clients have upgraded, move `memory_api` FTS onto `thread_log_entries` and retire `thread_journal` / `thread_leases`.
 
 ## What it can't promise
 
 - **That a tool ran exactly once.** A command cut off mid-flight may have taken effect. Werk never repeats an interrupted tool blindly; it tells the model to check state first.
 - **That a run stops the instant it loses the thread.** A tool already running may finish locally; its result is refused by storage.
 - **The reply being streamed at the moment of a crash.** It is asked for again.
-- **That a message sent to another device shows there at once.** It waits in the inbox until the turn that is running ends.
 - **Offline multi-master merge for signed-in cloud accounts.** Local-only desktop runs use embedded Postgres and work 100% offline. Signed-in multi-device accounts use Cloud Postgres as the single source of truth (surviving transient 30s drops, not arbitrary offline divergence).
 
 ## Why this shape
 
-| Choice                                   | Why                                                                                                                                                                 |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The database refuses old owners          | A paused process can't know it was paused, so checking first isn't enough ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)) |
-| Fresh `owner` per `take`                 | Makes delayed writes or releases from an earlier run mathematically unable to touch a later run                                                                     |
-| Numbered steps                           | Saving one is a small insert, a repeated one is recognised, and none can be overwritten                                                                             |
-| `finish` looks at the inbox itself       | A message can't arrive between the last look and letting go                                                                                                         |
-| Saved results, never re-run steps        | A model gives a different answer each time, so replaying code can't rebuild a run                                                                                   |
-| One inbox for everything                 | Steering, approvals, answers, stop and new messages need the same promise: kept, ordered, and used once from any device                                             |
-| The data folder's lock as proof of death | A restart takes over at once, with a lock that was already there                                                                                                    |
-| One set of rules for every storage type  | One place to get them right, and to check them                                                                                                                      |
+| Choice                                      | Why                                                                                                                                                                           |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The database refuses old owners             | A paused process can't know it was paused, so checking first isn't enough ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html))           |
+| Fresh `owner` per `take`                    | Makes delayed writes or releases from an earlier run mathematically unable to touch a later run                                                                               |
+| One append-only log                         | Saving a step is one small insert. Nothing to fold after a crash, nothing to overwrite, and `seq > cursor` gives free sync                                                    |
+| Atomic `append(..., finish \| wait)`        | Eliminates the crash window between ending/pausing a run and releasing the thread, and prevents unseen inbox races                                                            |
+| Saved results, never re-run steps           | A model gives a different answer each time, so replaying code can't rebuild a run                                                                                             |
+| One inbox for everything                    | Steering, approvals, answers, stop and new messages need the same promise: kept, ordered, and used once from any device                                                       |
+| Local OS socket alongside DB lease          | Gives `<50ms` recovery after a local crash without giving up multi-device / Cloud Run safety                                                                                  |
+| Postgres everywhere, embedded on a computer | One SQL implementation to get right, and additive tables keep existing installs and FTS views working untouched                                                               |
 
 ## Compared with the others
 
@@ -161,11 +247,26 @@ From reading their source on 2026-12-24.
 
 ## How we know it works
 
-- **The protocol:** `durable-threads/DurableThreads.tla` describes two processes, a database and a network that delays, repeats and loses requests. TLC tries every order of crashes, sleeps, quits and late requests within its limits. Four of the rules can each be switched off, and TLC then finds what goes wrong without it.
-- **The rules in the code:** `run-rules-exhaustive.test.ts` does the same with the functions that ship.
-- **The storage:** `thread-runs.test.ts` runs the same checks, and one long random history, on memory, files, embedded Postgres, a Postgres server and Postgres over the network, and compares every answer.
-- **The app:** `crash.test.ts` kills it at every save of a turn, also in the middle of writing a line and again while it recovers, starts it again, and checks that every message is there once and no command ran twice.
-- **Several devices:** `durable-runs.test.ts` sends, stops and answers from another device, lets a sleeping one wake up after it lost the thread, and takes storage away.
+One test does most of the job: **run an agent against a fake model, kill the process at every single `append` (before and after commit), restart, and compare the log with an unbroken run.** Every finished step is there once, every message is there once, and no tool ran twice.
+
+Then:
+
+1. Two live processes on one thread (same or different `host`): only one runs.
+2. Hard-kill (`SIGKILL`) on the same computer and restart immediately: picked up in `<1s` via local OS socket proof.
+3. An owner that lost the thread gets `NOT_OWNER` and can't append anything, even after the new owner finished and released; zero leaked local events or side effects.
+4. A laptop that sleeps past 30s with no contender wakes, renews, and finishes cleanly.
+5. The same `message_id` put twice, or the same `(owner, seq)` appended twice after a dropped response, appears once — and a duplicate `put` does not reset `tries`.
+6. A message put at the exact instant an owner calls `append(..., finish)` gets `INBOX_NOT_EMPTY`, refuses the release, and runs the message immediately.
+7. A `question` paused as `waiting` survives a restart, runs the tool once `answer(approved)` arrives from any device, never says `"may have taken effect"`, and closes cleanly as `"not run"` if superseded by a new message.
+8. A late `stop` arriving after `end` is a no-op and never kills the next user message.
+9. A thread that crashes every time (on load, mid-model, or mid-tool) stops after 5 tries, even when the model replies in between; graceful quit gives back its try.
+10. A transport failure on `append` for 10s succeeds without ending the run; for 40s stops cleanly before the next step.
+11. A quick `503` followed by a 240s silence still gets its silence retry; `claude-cli` honors 240s and excludes local queue wait.
+12. Existing legacy threads (with and without leftover `thread_journal`) upgrade lazily on first `put`/`take`, stay searchable in `memory_api` FTS, and reject legacy writes from old clients while a durable run is active.
+
+All on embedded Postgres, real Postgres, and over RemoteStorage HTTP RPC.
+
+In production, measure: runs cut off, picked up, and given up on (`tries = 5` / stale), `NOT_OWNER` fences, model retries by reason, and `append` p95/p99 latency.
 
 ## Later: several people in one thread
 

@@ -168,10 +168,19 @@ export class PgThreadLog implements ThreadLog {
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
     private readonly sharedWriter = false,
   ) {
-    this.runs = new PgThreadRuns(sql, accountId, async (tx, id, entry) => {
-      const journal = await this.insertJournal(tx, id, entry);
-
-      return () => this.journalGrew(id, journal);
+    this.runs = new PgThreadRuns(sql, accountId, {
+      read: id => this.read(id),
+      prepare: (id, data) => this.prepare(id, data),
+      journal: id => this.journal(id),
+      dropJournal: async (tx, id) => {
+        await this.dropJournal(tx, id);
+        await this.bumpJournal(tx, id);
+      },
+      journalDropped: async id => {
+        this.emptyJournals.add(id);
+        this.metas = undefined;
+        this.metasLoading = undefined;
+      },
     });
   }
 
@@ -609,6 +618,20 @@ export class PgThreadLog implements ThreadLog {
     data: ThreadData,
     writer?: ThreadWriter,
   ): Promise<void> {
+    const change = this.prepare(id, data);
+    await this.sql.transaction(async tx => {
+      await this.runs.check(tx, id, writer);
+      await change.save(tx);
+    });
+
+    await change.saved();
+  }
+
+  /** What to change for the thread to hold `data`: `save` does it in a transaction, `saved` follows its commit. */
+  private prepare(
+    id: string,
+    data: ThreadData,
+  ): {save(tx: Sql): Promise<void>; saved(): Promise<void>} {
     const prev = !this.sharedWriter ? this.written.get(id) : undefined;
     const prevKept = prev ? this.kept.get(id) : undefined;
 
@@ -787,90 +810,94 @@ export class PgThreadLog implements ThreadLog {
     let version = 0;
     let journal = 0;
     const prevText = this.texts.get(id);
-    this.dropText(id);
 
-    try {
-      await this.sql.transaction(async tx => {
-        await this.runs.check(tx, id, writer);
-        version = await this.writeRows(
-          tx,
-          id,
-          msgPrefix,
-          tailMsgRows,
-          tailSearchTexts,
-          tailTurnNums,
-          tailOccurredAt,
-          evtPrefix,
-          tailEvtRows,
-          compactedTail,
-          size,
-        );
+    const save = async (tx: Sql) => {
+      version = await this.writeRows(
+        tx,
+        id,
+        msgPrefix,
+        tailMsgRows,
+        tailSearchTexts,
+        tailTurnNums,
+        tailOccurredAt,
+        evtPrefix,
+        tailEvtRows,
+        compactedTail,
+        size,
+      );
 
-        // Saving the whole thread folds in any running turn's journal; clear it atomically so a crash or RPC hiccup
-        // between save and clearJournal can never leave an orphan journal behind.
-        const cleared = await tx.query<{idx: number}>(
-          'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
-          [this.accountId, id],
-        );
-
-        if (cleared.length > 0) journal = await this.bumpJournal(tx, id);
-      });
-    } catch (err) {
-      // Rolled back; to be safe, the next write reads what's kept from the database instead of trusting the hashes.
+      // Until this is known to be saved, the next write reads what's kept from the database.
+      this.dropText(id);
       this.kept.delete(id);
       this.written.delete(id);
-      throw err;
-    }
 
-    this.rememberKept(id, {
-      messages: msgHashes,
-      events: evtHashes,
-    });
+      // What an app from before logs left of a running turn is in the thread now.
+      if (await this.dropJournal(tx, id))
+        journal = await this.bumpJournal(tx, id);
+    };
 
-    if (!this.sharedWriter) {
-      this.rememberWritten(id, {
-        historyRefs: [...data.history],
-        msgLengths,
-        userCounts,
-        eventRefs: [...data.events],
-        evtLengths,
-        compactedCount: evtHashes.length,
-        lastCompactedEvent,
-        openToolOutputCallIds,
-        finishedToolCallIds,
+    const saved = async () => {
+      this.rememberKept(id, {
+        messages: msgHashes,
+        events: evtHashes,
       });
-    }
 
-    this.emptyJournals.add(id);
-    const prevMeta = await this.meta(id);
-    await this.setMeta(id, {
-      ...prevMeta,
-      version,
-      ...(journal > 0 && {journal}),
-      size,
-    });
+      if (!this.sharedWriter) {
+        this.rememberWritten(id, {
+          historyRefs: [...data.history],
+          msgLengths,
+          userCounts,
+          eventRefs: [...data.events],
+          evtLengths,
+          compactedCount: evtHashes.length,
+          lastCompactedEvent,
+          openToolOutputCallIds,
+          finishedToolCallIds,
+        });
+      }
 
-    const nextMessagesText = spliceCachedJson(
-      prevText?.messages,
-      msgPrefix,
-      prev?.msgLengths,
-      tailMsgRows,
-    );
-
-    const nextEventsText = spliceCachedJson(
-      prevText?.events,
-      evtPrefix,
-      prev?.evtLengths,
-      tailEvtRows,
-    );
-
-    if (nextMessagesText !== undefined || nextEventsText !== undefined) {
-      this.keepText(id, {
+      this.emptyJournals.add(id);
+      const prevMeta = await this.meta(id);
+      await this.setMeta(id, {
+        ...prevMeta,
         version,
-        ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
-        ...(nextEventsText !== undefined && {events: nextEventsText}),
+        ...(journal > 0 && {journal}),
+        size,
       });
-    }
+
+      const nextMessagesText = spliceCachedJson(
+        prevText?.messages,
+        msgPrefix,
+        prev?.msgLengths,
+        tailMsgRows,
+      );
+
+      const nextEventsText = spliceCachedJson(
+        prevText?.events,
+        evtPrefix,
+        prev?.evtLengths,
+        tailEvtRows,
+      );
+
+      if (nextMessagesText !== undefined || nextEventsText !== undefined) {
+        this.keepText(id, {
+          version,
+          ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
+          ...(nextEventsText !== undefined && {events: nextEventsText}),
+        });
+      }
+    };
+
+    return {save, saved};
+  }
+
+  private async dropJournal(tx: Sql, id: string): Promise<boolean> {
+    const dropped = await tx.query<{idx: number}>(
+      'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
+      [this.accountId, id],
+    );
+
+    return dropped.length > 0;
   }
 
   /**
@@ -1519,9 +1546,9 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    const m = await this.meta(id);
+    const [m, run] = await Promise.all([this.meta(id), this.runs.run(id)]);
 
-    return `${m.version}:${m.journal}`;
+    return `${m.version}:${m.journal}:${run?.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {

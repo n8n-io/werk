@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 import type {
   ApprovalPolicy,
@@ -35,6 +36,7 @@ export type ApprovalOutcome =
   | {
       approved: false;
       note?: string;
+      /** The user wrote a message instead of answering. */
       replied?: boolean;
       /** Nobody answered within the turn's `expireAfterMs`: skipped rather than refused. */
       expired?: boolean;
@@ -47,6 +49,24 @@ export interface ApprovalDecision {
   note?: string;
   revised?: PendingAction;
   remember?: PermissionRule[];
+}
+
+/** A question a saved turn asked about one of its own calls, and the answer to it, if there is one yet. */
+export interface AskedQuestion {
+  requestId: string;
+  callId: string;
+  action: PendingAction;
+  /** Said in the transcript already, so it isn't said again. */
+  resolved?: {approved: boolean; action?: PendingAction};
+  /** The answer that came while the turn was put away. */
+  answer?: ApprovalDecision;
+}
+
+/** The turn stops here: a call needs the user's answer, which may come at any time, to any process. */
+export class PausedError extends Error {
+  constructor() {
+    super('Waiting for the user');
+  }
 }
 
 /** Asks about a gated call on a session's behalf, e.g. a subagent's parent. */
@@ -79,6 +99,8 @@ interface ApprovalOptions {
   middleware?: Middleware[];
   permissions?: Permissions;
   askApproval?: AskApproval;
+  /** Stops the turn at a question about one of its own calls, for `resume` to go on with once it's answered. */
+  pauses?: boolean;
 }
 
 export interface ApprovalHost {
@@ -128,7 +150,7 @@ function rejection(
     return {
       summary: 'Not answered',
       reason:
-        "The user didn't answer these questions; they sent you a message instead. Go by what they said, and ask again only if you still need the answers.",
+        "Not run (superseded): the user didn't answer; they sent you a message instead. Go by what they said, and ask again only if you still need to.",
     };
   }
 
@@ -149,6 +171,8 @@ export class ApprovalFlow {
   private readonly waiting = new Map<string, (d: ApprovalDecision) => void>();
   /** This session's own ask_user cards still waiting, by request id: each closes its card unanswered. */
   private readonly questions = new Map<string, () => void>();
+  /** What the turn's last reply asked, when it stops at its questions. */
+  private asked: AskedQuestion[] = [];
 
   constructor(private readonly host: ApprovalHost) {}
 
@@ -162,16 +186,29 @@ export class ApprovalFlow {
     return this.host.opts.parentPolicy;
   }
 
+  /** The questions asked so far about the last reply's calls. */
+  get questionsAsked(): AskedQuestion[] {
+    return [...this.asked];
+  }
+
+  /** Goes by these questions, so the calls they're about aren't asked about twice. */
+  restore(asked: readonly AskedQuestion[]): void {
+    this.asked = [...asked];
+  }
+
   /** The client answered `requestId`. */
   respond(requestId: string, decision: ApprovalDecision): void {
-    this.waiting.get(requestId)?.(decision);
+    const answer = this.waiting.get(requestId);
     this.waiting.delete(requestId);
     this.questions.delete(requestId);
+    if (answer) return answer(decision);
+    const asked = this.asked.find(a => a.requestId === requestId);
+    if (asked) asked.answer = decision;
   }
 
   /**
-   * The user wrote to the agent instead of answering its questions: their cards close unanswered, so the turn goes on
-   * and the agent reads the message. Approvals of actions still wait; only the user can decide those.
+   * The user wrote to the agent instead of answering: the cards of its own calls close unanswered, so the turn goes on
+   * and the agent reads the message. A question from inside a running script or subagent still waits.
    */
   repliedInstead(): void {
     for (const close of this.questions.values()) close();
@@ -193,6 +230,8 @@ export class ApprovalFlow {
     def: Tool,
     input: unknown,
     info: ToolCallInfo,
+    /** The call comes from inside a running one, such as a script, which can't be left and come back to. */
+    nested = false,
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
@@ -203,7 +242,7 @@ export class ApprovalFlow {
       signal: info.signal,
     };
 
-    const refused = await this.allowOutside(def, input, info.callId);
+    const refused = await this.allowOutside(def, input, info.callId, !nested);
     if (refused) return {refused};
 
     const middleware = opts.middleware ?? [];
@@ -293,7 +332,12 @@ export class ApprovalFlow {
     }
 
     if (gate?.decision === 'ask') {
-      const decision = await this.request(gate, info.callId, undefined, true);
+      const decision = await this.request(
+        gate,
+        info.callId,
+        undefined,
+        !nested,
+      );
 
       return decision.approved
         ? {approved: decision.action}
@@ -350,6 +394,7 @@ export class ApprovalFlow {
     def: Tool,
     input: unknown,
     callId: string,
+    own: boolean,
   ): Promise<Refusal | null> {
     const {opts} = this.host;
 
@@ -381,10 +426,15 @@ export class ApprovalFlow {
         };
 
       if ((ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask') {
-        const decision = await this.request({decision: 'ask', action}, callId);
+        const decision = await this.request(
+          {decision: 'ask', action},
+          callId,
+          undefined,
+          own,
+        );
 
         if (!decision.approved) {
-          if (decision.expired) return rejection(decision);
+          if (decision.expired || decision.replied) return rejection(decision);
           const note = decision.note ? ` User's note: ${decision.note}` : '';
 
           return {
@@ -402,7 +452,8 @@ export class ApprovalFlow {
 
   /**
    * Asks the client about a gated call. Resolves with the action to run, which the user may have changed. `own`: the
-   * call is this session's, so a message the user sends the turn can stand in for answering its questions.
+   * call is this session's, so a message the user sends the turn can stand in for the answer, and the answer may come
+   * after another process took the turn over.
    */
   request(
     gate: Gate,
@@ -414,10 +465,11 @@ export class ApprovalFlow {
     if (opts.askApproval) return opts.askApproval(gate, callId, signal);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
-    const question = own && gate.action.kind === 'question';
+    const before = own ? this.askedBefore(gate, callId) : undefined;
+    if (before) return Promise.resolve(before);
 
-    // The user already wrote to the agent, which hasn't read it yet: the questions may be answered there.
-    if (question && this.host.steered?.())
+    // The user already wrote to the agent, which hasn't read it yet: that comes before anything it would ask.
+    if (own && this.host.steered?.())
       return Promise.resolve({approved: false, replied: true});
     const requestId = randomUUID();
     const suggest =
@@ -426,6 +478,24 @@ export class ApprovalFlow {
         : [];
 
     const emit = (event: CoreEventInput) => this.host.emit(event);
+
+    if (own && opts.pauses) {
+      this.asked.push({
+        requestId,
+        callId,
+        action: JSON.parse(JSON.stringify(gate.action)) as PendingAction,
+      });
+
+      emit({
+        type: 'approval.request',
+        requestId,
+        callId,
+        action: gate.action,
+        ...(suggest.length ? {suggest} : {}),
+      });
+
+      return Promise.reject(new PausedError());
+    }
 
     const expireAfter = this.host.expireAfterMs?.();
 
@@ -465,7 +535,7 @@ export class ApprovalFlow {
         }, expireAfter);
       }
 
-      if (question) {
+      if (own) {
         this.questions.set(requestId, () => {
           clearTimeout(timer);
           this.questions.delete(requestId);
@@ -476,44 +546,10 @@ export class ApprovalFlow {
         });
       }
 
-      this.waiting.set(requestId, ({approved, note, revised, remember}) => {
+      this.waiting.set(requestId, decision => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
-        this.questions.delete(requestId);
-
-        if (!approved) {
-          emit({type: 'approval.resolved', requestId, approved});
-
-          return resolve({approved, note});
-        }
-
-        let action = gate.action;
-
-        if (revised && gate.revise) {
-          try {
-            action = gate.revise(revised);
-          } catch (err) {
-            emit({type: 'approval.resolved', requestId, approved: false});
-
-            return resolve({
-              approved: false,
-              note: `The changed request was invalid: ${errorMessage(err)}`,
-            });
-          }
-        }
-
-        if (!gate.noRemember && remember?.length)
-          opts.permissions?.remember?.(remember);
-
-        const changed = action !== gate.action;
-        emit({
-          type: 'approval.resolved',
-          requestId,
-          approved,
-          ...(changed ? {action} : {}),
-        });
-
-        resolve({approved, action});
+        resolve(this.decided(gate, requestId, decision));
       });
 
       emit({
@@ -524,5 +560,63 @@ export class ApprovalFlow {
         ...(suggest.length ? {suggest} : {}),
       });
     });
+  }
+
+  /** What came of the same question when the turn asked it before it was taken over; undefined to ask now. */
+  private askedBefore(gate: Gate, callId: string): ApprovalOutcome | undefined {
+    const asked = JSON.parse(JSON.stringify(gate.action)) as PendingAction;
+    const at = this.asked.findIndex(
+      a => a.callId === callId && isDeepStrictEqual(a.action, asked),
+    );
+
+    if (at === -1) return undefined;
+    const [{requestId, resolved, answer}] = this.asked.splice(at, 1) as [
+      AskedQuestion,
+    ];
+
+    if (resolved)
+      return resolved.approved
+        ? {approved: true, action: resolved.action ?? gate.action}
+        : {approved: false};
+    if (answer) return this.decided(gate, requestId, answer);
+    this.host.emit({type: 'approval.resolved', requestId, approved: false});
+
+    return undefined;
+  }
+
+  private decided(
+    gate: Gate,
+    requestId: string,
+    {approved, note, revised, remember}: ApprovalDecision,
+  ): ApprovalOutcome {
+    const resolved = (rest: {approved: boolean; action?: PendingAction}) =>
+      this.host.emit({type: 'approval.resolved', requestId, ...rest});
+
+    if (!approved) {
+      resolved({approved});
+
+      return {approved, note};
+    }
+
+    let action = gate.action;
+
+    if (revised && gate.revise) {
+      try {
+        action = gate.revise(revised);
+      } catch (err) {
+        resolved({approved: false});
+
+        return {
+          approved: false,
+          note: `The changed request was invalid: ${errorMessage(err)}`,
+        };
+      }
+    }
+
+    if (!gate.noRemember && remember?.length)
+      this.host.opts.permissions?.remember?.(remember);
+    resolved({approved, ...(action !== gate.action && {action})});
+
+    return {approved, action};
   }
 }

@@ -1,6 +1,7 @@
 import type {
   ApprovalPolicy,
   CoreEvent,
+  MessageIntent,
   TurnStatus,
   Usage,
 } from '@n8n-werk/protocol';
@@ -14,6 +15,7 @@ import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
+import type {AskedQuestion} from '../policy/approval-flow.ts';
 
 /**
  * The conversation as it changed since the last checkpoint: `messages` replace the history from index `at` on (see
@@ -25,6 +27,21 @@ export interface Checkpoint {
   at: number;
   messages: ModelMessage[];
   pending: ToolResultPart[];
+}
+
+/** A turn that hasn't ended, as its saved steps tell it: enough to go on with it in another process. */
+export interface OpenTurn {
+  startedAt: number;
+  intent?: MessageIntent;
+  usage: Usage;
+  /** Model calls made so far. */
+  steps: number;
+  /** Results already in for the last reply's calls. */
+  pending: ToolResultPart[];
+  /** The calls of the last reply that the transcript shows as started. */
+  started: string[];
+  /** What the last reply's calls asked the user, with the answers so far. */
+  asked: AskedQuestion[];
 }
 
 /** How a turn ended, for hosts that run one and wait for it, such as a subagent's parent. */

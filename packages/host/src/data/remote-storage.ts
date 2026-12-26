@@ -33,6 +33,7 @@ import {
   type ThreadSearchOptions,
 } from './pg/search-text';
 import {RevConflict} from './record';
+import type {LogEntry} from './runs/log-entry';
 import {remoteRuns} from './runs/remote-thread-runs';
 import {
   type InboxItem,
@@ -202,44 +203,52 @@ export async function dispatchStorageRpc(
       return null;
 
     // --- runs: ThreadRuns ---
-    case 'runs.put': {
+    case 'durable.put': {
       const item = args[1] as InboxItem;
       if (typeof item?.messageId !== 'string' || !item.messageId)
-        throw new Error('Invalid runs.put payload');
+        throw new Error('Invalid durable.put payload');
 
       return storage.threadLog.runs.put(String(args[0]), item, String(args[2]));
     }
 
-    case 'runs.take':
+    case 'durable.take':
       return storage.threadLog.runs.take(
         String(args[0]),
         String(args[1]),
         String(args[2]),
       );
-    case 'runs.renew':
+    case 'durable.renew':
       return storage.threadLog.runs.renew(String(args[0]), String(args[1]));
-    case 'runs.append':
+    case 'durable.append':
       return storage.threadLog.runs.append(
         String(args[0]),
         String(args[1]),
         Number(args[2]),
         args[3] as RunStep,
       );
-    case 'runs.quit':
+    case 'durable.idleAppend':
+      return storage.threadLog.runs.appendIdle(
+        String(args[0]),
+        Number(args[1]),
+        args[2] as LogEntry,
+      );
+    case 'durable.read':
+      return storage.threadLog.runs.entries(String(args[0]));
+    case 'durable.release':
       await storage.threadLog.runs.quit(String(args[0]), String(args[1]));
 
       return null;
-    case 'runs.inbox':
+    case 'durable.inbox':
       return storage.threadLog.runs.inbox(String(args[0]));
-    case 'runs.withdraw':
+    case 'durable.withdraw':
       return storage.threadLog.runs.withdraw(String(args[0]), String(args[1]));
-    case 'runs.run':
+    case 'durable.run':
       return storage.threadLog.runs.run(String(args[0]));
-    case 'runs.work':
+    case 'durable.work':
       return storage.threadLog.runs.work(String(args[0]), Number(args[1]));
-    case 'runs.heldIds':
+    case 'durable.heldIds':
       return storage.threadLog.runs.heldIds(String(args[0]));
-    case 'runs.disown':
+    case 'durable.disown':
       await storage.threadLog.runs.disown(String(args[0]));
 
       return null;

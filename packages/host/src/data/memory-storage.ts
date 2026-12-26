@@ -3,6 +3,7 @@ import type {ThreadData} from '../stores/workspace/types';
 import type {JournalEntry} from '../threads/thread-recovery';
 import {MemoryBackend} from './memory-backend';
 import {type LocalRun, LocalThreadRuns} from './runs/local-thread-runs';
+import {foldThread, type LogEntry} from './runs/log-entry';
 import {hostOf, isLive} from './runs/run-rules';
 import type {ThreadWriter} from './runs/thread-runs';
 import {MemoryScratchpadStorage} from './scratchpad-storage';
@@ -74,16 +75,43 @@ class MemoryThreadLog implements ThreadLog {
   >();
   private next = 1;
   private readonly kept = new Map<string, LocalRun>();
+  private readonly logs = new Map<string, string>();
 
   readonly runs = new LocalThreadRuns({
     load: async id => this.kept.get(id),
     save: async (id, kept, step) => {
+      const entries = [...this.unfolded(id), ...(step?.entries ?? [])];
+
+      if (step?.fold) {
+        const {history, events} = foldThread(await this.read(id), entries);
+        this.threads.set(id, {
+          data: JSON.stringify({history, events}),
+          version: this.next++,
+        });
+      }
+
+      this.logs.set(id, step?.fold ? '[]' : JSON.stringify(entries));
       this.kept.set(id, structuredClone(kept));
-      if (step?.journal) await this.appendJournal(id, step.journal);
+    },
+    entries: async id => this.unfolded(id),
+    version: id => this.version(id),
+    legacy: async id => ({
+      saved: await this.read(id),
+      journal: await this.journal(id),
+    }),
+    seeded: async id => {
+      if (this.journals.has(id)) await this.clearJournal(id);
     },
     ids: async () => [...this.kept.keys()],
-    remove: async id => void this.kept.delete(id),
+    remove: async id => {
+      this.kept.delete(id);
+      this.logs.delete(id);
+    },
   });
+
+  private unfolded(id: string): LogEntry[] {
+    return JSON.parse(this.logs.get(id) ?? '[]') as LogEntry[];
+  }
 
   async read(id: string): Promise<ThreadData> {
     const saved = this.threads.get(id);

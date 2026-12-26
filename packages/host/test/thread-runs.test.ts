@@ -14,6 +14,7 @@ import {pgStorage} from '../src/data/pg/pg-storage.ts';
 import {SharedPgPool} from '../src/data/pg/server-sql.ts';
 import type {Sql} from '../src/data/pg/sql.ts';
 import {dispatchStorageRpc} from '../src/data/remote-storage.ts';
+import {foldThread} from '../src/data/runs/log-entry.ts';
 import {MAX_TRIES} from '../src/data/runs/run-rules.ts';
 import {ThreadMovedError} from '../src/data/runs/thread-runs.ts';
 import type {Storage} from '../src/data/storage.ts';
@@ -23,6 +24,7 @@ import {sharePostgresForFile} from './shared-postgres.ts';
 sharePostgresForFile();
 
 const said = (text: string, seq: number) => ({
+  kind: 'message' as const,
   checkpoint: {
     at: seq,
     messages: [{role: 'user' as const, content: text}],
@@ -38,6 +40,13 @@ interface Backend {
   /** Lets every owner's time run out. */
   expire(): Promise<void>;
 }
+
+/** A step that takes these inbox items in. */
+const took = (...ids: string[]) => ({
+  entries: ids.map(messageId => ({kind: 'message' as const, messageId})),
+});
+
+const end = {entries: [{kind: 'end' as const}], release: 'finish' as const};
 
 const dirs: string[] = [];
 const open: Sql[] = [];
@@ -111,36 +120,33 @@ for (const [name, make] of Object.entries(backends))
   describe(name, () => {
     test('a run takes its message in, saves its steps and lets go', async () => {
       const {storage} = await make();
-      const {runs} = storage.threadLog;
+      const log = storage.threadLog;
+      const {runs} = log;
       assert.equal(await runs.take('t', 'h/p/1', 'h'), null);
-      assert.equal(
-        await runs.put('t', {messageId: 'm', body: 'hi'}, 'h'),
-        true,
-      );
-
-      assert.equal(
-        await runs.put('t', {messageId: 'm', body: 'hi'}, 'h'),
-        false,
-      );
+      const item = {messageId: 'm', body: 'hi'};
+      assert.equal(await runs.put('t', item, 'h'), true);
+      assert.equal(await runs.put('t', item, 'h'), false);
 
       const got = await runs.take('t', 'h/p/1', 'h');
-      assert.deepEqual(got, {seq: 0, inbox: [{messageId: 'm', body: 'hi'}]});
+      assert.deepEqual(got?.inbox, [item]);
       assert.equal(await runs.take('t', 'h/p/2', 'h'), null);
-
-      const first = {took: ['m'], journal: said('hi', 0)};
-      assert.equal(await runs.append('t', 'h/p/1', 0, first), 'saved');
+      const seq = got!.seq;
+      const first = {entries: [{...said('hi', 0), messageId: 'm'}]};
+      assert.equal(await runs.append('t', 'h/p/1', seq, first), 'saved');
       assert.deepEqual(await runs.inbox('t'), []);
-      assert.equal(
-        await runs.put('t', {messageId: 'm', body: 'hi'}, 'h'),
-        false,
-      );
-
+      assert.equal(await runs.put('t', item, 'h'), false);
       assert.deepEqual(
-        (await storage.threadLog.journal('t')).flatMap(e => e.events),
+        (await runs.entries('t')).at(-1)?.events,
         said('hi', 0).events,
       );
 
-      assert.equal(await runs.append('t', 'h/p/1', 1, {finish: true}), 'saved');
+      // Search and sync see a turn once it's over, whole.
+      assert.deepEqual((await log.read('t')).events, []);
+      assert.equal(await runs.append('t', 'h/p/1', seq + 1, end), 'saved');
+      assert.deepEqual(await runs.entries('t'), []);
+      const saved = await log.read('t');
+      assert.deepEqual(saved.events, said('hi', 0).events);
+      assert.deepEqual(saved.history, said('hi', 0).checkpoint.messages);
       const run = await runs.run('t');
       assert.equal(run?.state, 'idle');
       assert.equal(run?.owner, null);
@@ -150,49 +156,139 @@ for (const [name, make] of Object.entries(backends))
       const {storage} = await make();
       const {runs} = storage.threadLog;
       await runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
-      await runs.take('t', 'h/p/1', 'h');
-      const first = {took: ['m'], journal: said('hi', 0)};
-      await runs.append('t', 'h/p/1', 0, first);
-      assert.equal(await runs.append('t', 'h/p/1', 0, first), 'saved');
-      assert.equal((await storage.threadLog.journal('t')).length, 1);
-      await runs.append('t', 'h/p/1', 1, {finish: true});
-      assert.equal(await runs.append('t', 'h/p/1', 1, {finish: true}), 'saved');
-      assert.equal((await runs.run('t'))?.nextSeq, 2);
+      const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
+      const first = {entries: [{...said('hi', 0), messageId: 'm'}]};
+      await runs.append('t', 'h/p/1', seq, first);
+      const {length} = await runs.entries('t');
+      assert.equal(await runs.append('t', 'h/p/1', seq, first), 'saved');
+      assert.equal((await runs.entries('t')).length, length);
+      await runs.append('t', 'h/p/1', seq + 1, end);
+      const version = await storage.threadLog.version('t');
+      assert.equal(await runs.append('t', 'h/p/1', seq + 1, end), 'saved');
+      assert.equal((await runs.run('t'))?.nextSeq, seq + 2);
+      assert.equal(await storage.threadLog.version('t'), version);
     });
 
     test('who lost the thread saves nothing any more', async () => {
       const {storage, expire} = await make();
       const {runs} = storage.threadLog;
       await runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
-      await runs.take('t', 'h/old/1', 'h');
-      await runs.append('t', 'h/old/1', 0, {took: ['m']});
+      const {seq} = (await runs.take('t', 'h/old/1', 'h'))!;
+      await runs.append('t', 'h/old/1', seq, took('m'));
       await expire();
       assert.deepEqual(await runs.renew('t', 'h/old/1'), {waiting: false});
       await expire();
       assert.ok(await runs.take('t', 'h/new/2', 'h'));
       assert.equal(await runs.renew('t', 'h/old/1'), null);
-      const late = {journal: said('late', 0)};
-      assert.equal(await runs.append('t', 'h/old/1', 1, late), 'not-owner');
-      const data = {history: [], events: said('x', 1).events};
-      await assert.rejects(
-        () => storage.threadLog.write('t', data, {owner: 'h/old/1'}),
-        ThreadMovedError,
+      const late = {entries: [said('late', 0)]};
+      assert.equal(
+        await runs.append('t', 'h/old/1', seq + 1, late),
+        'not-owner',
       );
 
+      const data = {history: [], events: said('x', 1).events};
       // An app from before runs says nothing about who it is.
       await assert.rejects(
         () => storage.threadLog.write('t', data),
         ThreadMovedError,
       );
 
-      await storage.threadLog.write('t', data, {owner: 'h/new/2'});
-      await runs.append('t', 'h/new/2', 1, {finish: true});
-      await assert.rejects(
-        () => storage.threadLog.write('t', data, {owner: 'h/old/1'}),
-        ThreadMovedError,
+      assert.equal(await runs.appendIdle('t', 0, late.entries[0]!), false);
+      await runs.append('t', 'h/new/2', seq + 1, end);
+      assert.equal(
+        await runs.append('t', 'h/old/1', seq + 2, late),
+        'not-owner',
+      );
+    });
+
+    test('a thread nobody runs is changed only from its latest version', async () => {
+      const {storage} = await make();
+      const log = storage.threadLog;
+      await log.runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
+      const {seq} = (await log.runs.take('t', 'h/p/1', 'h'))!;
+      await log.runs.append('t', 'h/p/1', seq, {
+        entries: [{...said('one', 0), messageId: 'm'}, said('two', 1)],
+      });
+
+      await log.runs.append('t', 'h/p/1', seq + 2, end);
+      const version = await log.version('t');
+      const rewind = {
+        kind: 'rewind' as const,
+        toSeq: 0,
+        checkpoint: {at: 1, messages: [], pending: []},
+      };
+
+      assert.equal(await log.runs.appendIdle('t', version + 1, rewind), false);
+      assert.equal(await log.runs.appendIdle('t', version, rewind), true);
+      const saved = await log.read('t');
+      assert.deepEqual(saved.events, said('one', 0).events);
+      assert.equal(saved.history.length, 1);
+      assert.equal(await log.runs.appendIdle('t', version, rewind), false);
+    });
+
+    test('a turn cut off in an app from before logs goes on from its steps', async () => {
+      const {storage} = await make();
+      const log = storage.threadLog;
+      const start = {
+        type: 'turn.started',
+        sessionId: 's',
+        seq: 2,
+        text: 'more',
+      } as unknown as CoreEvent;
+
+      await log.write('t', {
+        history: said('before', 0).checkpoint.messages,
+        events: said('before', 0).events,
+      });
+
+      const {checkpoint} = said('more', 1);
+      await log.appendJournal('t', {checkpoint, events: [start]});
+      await log.runs.put('t', {messageId: 'm', body: 'go on'}, 'h');
+      assert.deepEqual(await log.journal('t'), []);
+      const folded = foldThread(
+        await log.read('t'),
+        await log.runs.entries('t'),
       );
 
-      assert.equal(await runs.append('t', 'h/old/1', 2, late), 'not-owner');
+      assert.equal(folded.history.length, 2);
+      assert.deepEqual(folded.events.at(-1), start);
+      assert.ok(folded.open);
+      assert.equal((await log.runs.run('t'))?.state, 'running');
+    });
+
+    test('an old thread keeps its conversation, and what an older app adds later', async () => {
+      const {storage} = await make();
+      const log = storage.threadLog;
+      const old = {
+        history: said('before', 0).checkpoint.messages,
+        events: said('before', 0).events,
+      };
+
+      await log.write('t', old);
+      await log.runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
+      assert.deepEqual(await log.read('t'), old);
+      const {seq} = (await log.runs.take('t', 'h/p/1', 'h'))!;
+      await log.runs.append('t', 'h/p/1', seq, {
+        entries: [{...said('new', 1), messageId: 'm'}],
+      });
+
+      await log.runs.append('t', 'h/p/1', seq + 1, end);
+
+      const now = await log.read('t');
+      assert.equal(now.history.length, 2);
+      const added = {
+        history: [...now.history, ...said('older app', 2).checkpoint.messages],
+        events: [...now.events, ...said('older app', 2).events],
+      };
+
+      await log.write('t', added);
+      await log.runs.put('t', {messageId: 'n', body: 'hi'}, 'h');
+      const folded = foldThread(
+        await log.read('t'),
+        await log.runs.entries('t'),
+      );
+
+      assert.equal(folded.history.length, 3);
     });
 
     test('a copy from before the last save cannot replace it', async () => {
@@ -213,15 +309,20 @@ for (const [name, make] of Object.entries(backends))
       const {storage} = await make();
       const {runs} = storage.threadLog;
       await runs.put('t', {messageId: 'a', body: 1}, 'h');
-      await runs.take('t', 'h/p/1', 'h');
-      await runs.append('t', 'h/p/1', 0, {took: ['a']});
+      const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
+      await runs.append('t', 'h/p/1', seq, took('a'));
       await runs.put('t', {messageId: 'later', body: 3, held: true}, 'h');
       await runs.put('t', {messageId: 'b', body: 2}, 'phone');
       assert.deepEqual(await runs.renew('t', 'h/p/1'), {waiting: true});
-      const end = {finish: true};
-      assert.equal(await runs.append('t', 'h/p/1', 1, end), 'inbox-not-empty');
-      await runs.append('t', 'h/p/1', 1, {took: ['b']});
-      assert.equal(await runs.append('t', 'h/p/1', 2, end), 'saved');
+
+      for (const release of ['finish', 'wait'] as const)
+        assert.equal(
+          await runs.append('t', 'h/p/1', seq + 1, {...end, release}),
+          'inbox-not-empty',
+        );
+
+      await runs.append('t', 'h/p/1', seq + 1, took('b'));
+      assert.equal(await runs.append('t', 'h/p/1', seq + 2, end), 'saved');
       assert.deepEqual(await runs.heldIds('h'), ['t']);
       assert.deepEqual(await runs.work('h', 1e6), []);
       const edited = {messageId: 'later', body: 4, held: true};
@@ -239,10 +340,19 @@ for (const [name, make] of Object.entries(backends))
       for (let i = 0; i < MAX_TRIES; i++) {
         assert.deepEqual(await runs.work('h', 1e12), ['t']);
         assert.deepEqual(await runs.work('cloud', 1e12), []);
-        assert.ok(await runs.take('t', `h/p/${i}`, 'h'));
+        const taken = await runs.take('t', `h/p/${i}`, 'h');
+        assert.ok(taken);
         assert.deepEqual(await runs.work('h', 1e12), []);
         // Progress doesn't give tries back, or a thread that crashes the app every time would go on forever.
-        await runs.append('t', `h/p/${i}`, i, i ? {} : {took: ['m']});
+        await runs.append(
+          't',
+          `h/p/${i}`,
+          taken.seq,
+          i ? {entries: [{kind: 'reply'}]} : took('m'),
+        );
+
+        // Nor does the same message, sent again.
+        await runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
         await expire();
       }
 
@@ -252,18 +362,29 @@ for (const [name, make] of Object.entries(backends))
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
     });
 
-    test('a question keeps the thread waiting; quitting gives the try back', async () => {
+    test('a question lets the thread go, and its answer is work for anyone there', async () => {
       const {storage, expire} = await make();
       const {runs} = storage.threadLog;
       await runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
-      await runs.take('t', 'h/p/1', 'h');
-      await runs.append('t', 'h/p/1', 0, {took: ['m'], asking: true});
+      const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
+      const asks = {
+        entries: [...took('m').entries, {kind: 'question' as const}],
+        release: 'wait' as const,
+      };
+
+      assert.equal(await runs.append('t', 'h/p/1', seq, asks), 'saved');
+      const waiting = await runs.run('t');
+      assert.equal(waiting?.state, 'waiting');
+      assert.equal(waiting?.owner, null);
+      assert.equal(waiting?.tries, 0);
+      assert.ok((await runs.entries('t')).some(e => e.kind === 'question'));
+      assert.equal(await runs.take('t', 'h/p/2', 'h'), null);
       await expire();
       assert.deepEqual(await runs.work('h', 1e12), []);
       await runs.put('t', {messageId: 'yes', body: 'ok'}, 'h');
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
-      await runs.take('t', 'h/p/2', 'h');
-      await runs.append('t', 'h/p/2', 1, {took: ['yes']});
+      const again = (await runs.take('t', 'h/p/2', 'h'))!;
+      await runs.append('t', 'h/p/2', again.seq, took('yes'));
       await runs.quit('t', 'h/p/2');
       assert.equal((await runs.run('t'))?.tries, 0);
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
@@ -279,8 +400,9 @@ for (const [name, make] of Object.entries(backends))
       assert.equal(await runs.take('t', 'h/p/1', 'h'), null);
       assert.equal(await runs.put('t', later, 'h'), true);
       assert.equal(await runs.put('t', later, 'h'), false);
-      assert.deepEqual((await runs.take('t', 'h/p/1', 'h'))?.inbox, [later]);
-      await runs.append('t', 'h/p/1', 0, {took: ['q']});
+      const taken = (await runs.take('t', 'h/p/1', 'h'))!;
+      assert.deepEqual(taken.inbox, [later]);
+      await runs.append('t', 'h/p/1', taken.seq, took('q'));
       assert.equal(await runs.put('t', {...later, held: true}, 'h'), false);
     });
 
@@ -317,8 +439,7 @@ for (const [name, make] of Object.entries(backends))
       await runs.take('t', 'h/p/1', 'h');
       await storage.threadLog.remove('t');
       assert.equal(await runs.run('t'), null);
-      const step = {took: ['m']};
-      assert.equal(await runs.append('t', 'h/p/1', 0, step), 'not-owner');
+      assert.equal(await runs.append('t', 'h/p/1', 0, took('m')), 'not-owner');
     });
   });
 
@@ -377,11 +498,24 @@ test('every storage type answers the same random history the same way', async ()
       const run = await made[0]![1].storage.threadLog.runs.run(id);
       const [head] = await made[0]![1].storage.threadLog.runs.inbox(id);
       const seq = Math.max(0, (run?.nextSeq ?? 0) - (random(5) === 0 ? 1 : 0));
+      const content = {
+        kind: 'reply' as const,
+        checkpoint: {
+          at: 0,
+          messages: said(`${i}`, 0).checkpoint.messages,
+          pending: [],
+        },
+        events: said(`${i}`, i).events,
+      };
+
       const step = {
-        journal: said(`${i}`, i),
-        ...(head && random(2) && {took: [head.messageId]}),
-        ...(random(4) === 0 && {asking: true}),
-        ...(random(3) === 0 && {finish: true}),
+        entries: [
+          ...(head && random(2) ? took(head.messageId).entries : []),
+          content,
+        ],
+        ...([{release: 'wait' as const}, {release: 'finish' as const}][
+          random(5)
+        ] ?? {}),
       };
 
       const answer = await same(`append ${i}`, s =>
@@ -398,7 +532,8 @@ test('every storage type answers the same random history the same way', async ()
         // Whether a thread that never ran has an empty row is up to the storage.
         run: run?.lastAt ? {...run, ownerUntil: 0, lastAt: 0} : null,
         inbox: await s.threadLog.runs.inbox(id),
-        journal: (await s.threadLog.journal(id)).map(e => e.events),
+        entries: await s.threadLog.runs.entries(id),
+        saved: await s.threadLog.read(id),
       };
     });
   }
@@ -408,16 +543,22 @@ test('every storage type answers the same random history the same way', async ()
 
 test('an app that meets an older server still runs, one device at a time', async () => {
   const {storage} = await postgres();
-  const old = {knows: (op: string) => !op.startsWith('runs.')};
+  const old = {knows: (op: string) => !op.startsWith('durable.')};
   const [a, b] = [overRpc(storage, old), overRpc(storage, old)];
   await a.threadLog.runs.put('t', {messageId: 'm', body: 'hi'}, 'h1');
   await b.threadLog.runs.put('t', {messageId: 'n', body: 'hi'}, 'h2');
-  assert.ok(await a.threadLog.runs.take('t', 'h1/p/1', 'h1'));
+  const {seq} = (await a.threadLog.runs.take('t', 'h1/p/1', 'h1'))!;
   assert.equal(await b.threadLog.runs.take('t', 'h2/p/1', 'h2'), null);
-  const step = {took: ['m'], journal: said('hi', 0)};
-  await a.threadLog.runs.append('t', 'h1/p/1', 0, step);
+  const step = {entries: [{...said('hi', 0), messageId: 'm'}]};
+  await a.threadLog.runs.append('t', 'h1/p/1', seq, step);
   assert.equal((await storage.threadLog.journal('t')).length, 1);
-  await a.threadLog.runs.append('t', 'h1/p/1', 1, {finish: true});
+  await a.threadLog.runs.append('t', 'h1/p/1', seq + 1, end);
+  assert.deepEqual(
+    (await storage.threadLog.read('t')).events,
+    said('hi', 0).events,
+  );
+
+  assert.deepEqual(await storage.threadLog.journal('t'), []);
   assert.ok(await b.threadLog.runs.take('t', 'h2/p/1', 'h2'));
 });
 

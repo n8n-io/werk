@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {ModelMessage} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+import {z} from 'zod';
+
+import {
+  defineTool,
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {
+  applyCheckpoint,
+  type Checkpoint,
+  type OpenTurn,
+  Session,
+  type SessionOptions,
+} from '../../src/index.ts';
+import {callsStep, tempSandbox, textStep} from '../helpers.ts';
+
+type Step = ReturnType<typeof textStep>;
+
+/** A thread whose sessions share nothing but what was reported to be saved. */
+function thread() {
+  const {sandbox} = tempSandbox();
+  const events: CoreEvent[] = [];
+  const history: ModelMessage[] = [];
+  const ran: string[] = [];
+
+  const act = (name: string, asks: boolean) =>
+    toolFromDef(
+      defineTool({
+        description: name,
+        schema: z.object({}),
+        ...(asks && {
+          approval: async () => ({
+            decision: 'ask' as const,
+            action: {kind: 'exec' as const, command: name},
+          }),
+        }),
+        async run() {
+          ran.push(name);
+
+          return ok(`${name} done`, name);
+        },
+      }),
+    );
+
+  const open = (doStream: Step[], rest: Partial<SessionOptions> = {}) => {
+    const model = new MockLanguageModelV4({doStream});
+    const session = new Session({
+      model,
+      sandbox,
+      pauses: true,
+      history: structuredClone(history),
+      firstSeq: events.length,
+      loadTools: async () => ({
+        tools: {ask: act('ask', true), plain: act('plain', false)},
+      }),
+      onEvent: e => events.push(e),
+      onCheckpoint: (c: Checkpoint) =>
+        applyCheckpoint(history, structuredClone(c)),
+      ...rest,
+    });
+
+    return {session, model};
+  };
+
+  const request = () => {
+    const e = events.findLast(e => e.type === 'approval.request');
+    assert.ok(e?.type === 'approval.request');
+
+    return e.requestId;
+  };
+
+  const last = () => events.at(-1);
+  const resultOf = (id: string) =>
+    JSON.stringify(
+      history.flatMap(m =>
+        m.role === 'tool'
+          ? m.content.filter(
+              p => p.type === 'tool-result' && p.toolCallId === id,
+            )
+          : [],
+      ),
+    );
+
+  return {open, events, history, ran, request, last, resultOf};
+}
+
+const saved = (s: Session): OpenTurn =>
+  JSON.parse(JSON.stringify(s.openTurn)) as OpenTurn;
+
+test('a question ends the work here, and the answer runs the call in another process', async () => {
+  const t = thread();
+  const first = t.open([
+    callsStep(['plain', {}, 'c1'], ['ask', {}, 'c2'], ['plain', {}, 'c3']),
+  ]);
+
+  await first.session.handle({type: 'session.message', text: 'go'});
+
+  assert.equal(first.session.running, false);
+  assert.deepEqual(t.ran, ['plain']);
+  assert.ok(!t.events.some(e => e.type === 'turn.finished'));
+
+  const second = t.open([textStep('All done.')], {
+    open: saved(first.session),
+  });
+
+  await second.session.handle({
+    type: 'approval.respond',
+    requestId: t.request(),
+    decision: 'approve',
+  });
+
+  await second.session.resume();
+
+  assert.deepEqual(t.ran, ['plain', 'ask', 'plain']);
+  assert.match(t.resultOf('c2'), /ask done/);
+  assert.doesNotMatch(JSON.stringify(t.history), /Interrupted|Not run/);
+  assert.equal(t.events.filter(e => e.type === 'turn.started').length, 1);
+  assert.equal(t.events.filter(e => e.type === 'approval.request').length, 1);
+  assert.equal(
+    t.events.filter(e => e.type === 'tool.started' && e.callId === 'c2').length,
+    1,
+  );
+
+  const end = t.last();
+  assert.equal(end?.type === 'turn.finished' && end.status, 'completed');
+});
+
+test('a refused call never runs, and the model is told', async () => {
+  const t = thread();
+  const first = t.open([callsStep(['ask', {}, 'c1'])]);
+  await first.session.handle({type: 'session.message', text: 'go'});
+  const second = t.open([textStep('Fine.')], {open: saved(first.session)});
+  await second.session.handle({
+    type: 'approval.respond',
+    requestId: t.request(),
+    decision: 'reject',
+    note: 'not today',
+  });
+
+  await second.session.resume();
+  assert.deepEqual(t.ran, []);
+  assert.match(t.resultOf('c1'), /not today/);
+});
+
+test('a message sent instead of an answer closes the question, and the model reads it', async () => {
+  const t = thread();
+  const first = t.open([callsStep(['ask', {}, 'c1'])]);
+  await first.session.handle({type: 'session.message', text: 'go'});
+  let sent = false;
+  const second = t.open([textStep('Changed course.')], {
+    open: saved(first.session),
+    takeIn: async () => {
+      if (!sent) second.session.steer('do something else');
+      sent = true;
+    },
+  });
+
+  await second.session.resume();
+  assert.deepEqual(t.ran, []);
+  assert.match(t.resultOf('c1'), /superseded/);
+  assert.match(
+    JSON.stringify(second.model.doStreamCalls[0]?.prompt),
+    /do something else/,
+  );
+
+  assert.ok(t.events.some(e => e.type === 'approval.resolved' && !e.approved));
+});
+
+test('a call cut off after its approval is reported, not run again', async () => {
+  const t = thread();
+  const first = t.open([callsStep(['ask', {}, 'c1'], ['plain', {}, 'c2'])]);
+  await first.session.handle({type: 'session.message', text: 'go'});
+  const open = saved(first.session);
+  open.asked[0]!.resolved = {approved: true};
+  const second = t.open([textStep('Let me check.')], {open});
+  await second.session.resume();
+  assert.deepEqual(t.ran, []);
+  assert.match(t.resultOf('c1'), /whether it took effect is unknown/);
+});
+
+test('stopping at a question ends the turn', async () => {
+  const t = thread();
+  const first = t.open([callsStep(['ask', {}, 'c1'])]);
+  await first.session.handle({type: 'session.message', text: 'go'});
+  const second = t.open([], {
+    open: saved(first.session),
+    takeIn: async () => second.session.cancel(),
+  });
+
+  await second.session.resume();
+  assert.deepEqual(t.ran, []);
+  const end = t.last();
+  assert.equal(end?.type === 'turn.finished' && end.status, 'cancelled');
+});
+
+test('a message from anywhere reaches the turn before its next model call', async () => {
+  const t = thread();
+  let calls = 0;
+  const {session, model} = t.open(
+    [callsStep(['plain', {}, 'c1']), textStep('ok')],
+    {
+      takeIn: async () => {
+        if (++calls === 2) session.steer('and the tests');
+      },
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'go'});
+  assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /and the tests/);
+  assert.equal(t.events.filter(e => e.type === 'turn.started').length, 1);
+});
+
+test('a finished reply whose end was not saved is not asked for again', async () => {
+  const t = thread();
+  const first = t.open([textStep('The answer.')]);
+  await first.session.handle({type: 'session.message', text: 'go'});
+  const second = t.open([], {
+    open: {
+      startedAt: 1,
+      usage: {inputTokens: 0, outputTokens: 0},
+      steps: 1,
+      pending: [],
+      started: [],
+      asked: [],
+    },
+  });
+
+  await second.session.resume();
+  assert.equal(second.model.doStreamCalls.length, 0);
+  const end = t.last();
+  assert.equal(end?.type === 'turn.finished' && end.status, 'completed');
+});

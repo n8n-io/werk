@@ -21,7 +21,7 @@ import {
   type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
-import type {ApprovalFlow} from '../policy/approval-flow.ts';
+import {type ApprovalFlow, PausedError} from '../policy/approval-flow.ts';
 import type {ReviewProfile} from '../review-profile.ts';
 import {chain, type Middleware, type ToolCallInfo} from './middleware.ts';
 import type {ChildOptions, ChildRun} from './types.ts';
@@ -60,6 +60,8 @@ export interface PendingCall {
   modelToolName?: string;
   input: unknown;
   error?: string;
+  /** The transcript shows it already: the turn was taken over with this call still to run. */
+  shown?: true;
 }
 
 /** The session options running tools reads. */
@@ -91,6 +93,9 @@ export interface ToolRunnerHost {
 /** Runs a model reply's tool calls for a session: approval, middleware, the tool itself, and its result as history keeps it. */
 export class ToolRunner {
   private activeFlush: (() => void) | undefined;
+
+  /** The calls the transcript shows as started. */
+  readonly shown = new Set<string>();
 
   constructor(private readonly host: ToolRunnerHost) {}
 
@@ -412,13 +417,15 @@ export class ToolRunner {
     };
 
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
-    emit({
-      type: 'tool.started',
-      callId: toolCallId,
-      tool: shown?.tool ?? toolName,
-      at: Date.now(),
-      input: shown ? shown.input : call.input,
-    });
+    this.shown.add(toolCallId);
+    if (!call.shown)
+      emit({
+        type: 'tool.started',
+        callId: toolCallId,
+        tool: shown?.tool ?? toolName,
+        at: Date.now(),
+        input: shown ? shown.input : call.input,
+      });
 
     if (!def) return finish(fail(`Unknown tool "${toolName}"`));
     if (call.error) return finish(fail(`Invalid arguments: ${call.error}`));
@@ -442,13 +449,18 @@ export class ToolRunner {
       askApproval: gate =>
         this.host.approvals.request(gate, toolCallId, signal),
       authorizeTool: (nestedDef, nestedInput, nestedToolName) =>
-        this.host.approvals.authorize(nestedDef, nestedInput, {
-          sessionId: this.host.id,
-          callId: toolCallId,
-          toolName: nestedToolName,
-          input: nestedInput,
-          signal,
-        }),
+        this.host.approvals.authorize(
+          nestedDef,
+          nestedInput,
+          {
+            sessionId: this.host.id,
+            callId: toolCallId,
+            toolName: nestedToolName,
+            input: nestedInput,
+            signal,
+          },
+          true,
+        ),
       approvalScope: this.host.opts.approvalScope ?? this.host.id,
       steered: () => this.host.steered(),
       onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),
@@ -511,7 +523,7 @@ export class ToolRunner {
         ),
       );
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted || err instanceof PausedError) throw err;
 
       return finish(fail(errorMessage(err)));
     }

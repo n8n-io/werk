@@ -1,5 +1,7 @@
+import type {ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {type LocalRun, LocalThreadRuns} from './local-thread-runs';
+import {foldThread, type LogEntry} from './log-entry';
 import {hostOf, OWNER_MS} from './run-rules';
 import type {ThreadRuns} from './thread-runs';
 
@@ -21,11 +23,11 @@ export function remoteRuns(
     if (older) return without(older);
 
     try {
-      return await call<T>(`runs.${op}`, ...args);
+      return await call<T>(`durable.${op}`, ...args);
     } catch (err) {
       const unknown =
         err instanceof Error &&
-        err.message.includes(`Unknown storage RPC operation: runs.${op}`);
+        err.message.includes(`Unknown storage RPC operation: durable.${op}`);
 
       if (!unknown) throw err;
       older ??= olderServerRuns(call);
@@ -47,8 +49,16 @@ export function remoteRuns(
         r.append(id, owner, seq, step),
       );
     },
+    appendIdle: async (id, version, entry) => {
+      changed(id);
+
+      return ask('idleAppend', [id, version, entry], r =>
+        r.appendIdle(id, version, entry),
+      );
+    },
+    entries: id => ask('read', [id], r => r.entries(id)),
     quit: async (id, owner) => {
-      await ask('quit', [id, owner], r => r.quit(id, owner));
+      await ask('release', [id, owner], r => r.quit(id, owner));
     },
     inbox: id => ask('inbox', [id], r => r.inbox(id)),
     withdraw: (id, messageId) =>
@@ -65,24 +75,44 @@ export function remoteRuns(
 
 /**
  * For a server from before runs: who runs what is kept here, and shared with other devices only as the lease that
- * server knows. Runs work, without the promises that need the server's part.
+ * server knows. Steps go where that server keeps them, so its other clients see what they always did.
  */
 function olderServerRuns(call: Call): ThreadRuns {
   const kept = new Map<string, LocalRun>();
+  const logs = new Map<string, LogEntry[]>();
+  const read = (id: string) => call<ThreadData>('threadLog.read', id);
 
   const runs = new LocalThreadRuns({
     load: async id => kept.get(id),
     save: async (id, run, step) => {
-      if (step?.journal)
-        await call<null>(
-          'threadLog.appendJournal',
-          id,
-          step.journal satisfies JournalEntry,
-        );
+      const entries = [...(logs.get(id) ?? []), ...(step?.entries ?? [])];
+
+      if (step?.fold) {
+        const {history, events} = foldThread(await read(id), entries);
+        await call<null>('threadLog.write', id, {history, events});
+      } else
+        for (const {checkpoint, events = []} of step?.entries ?? [])
+          if (checkpoint || events.length > 0)
+            await call<null>('threadLog.appendJournal', id, {
+              ...(checkpoint && {checkpoint}),
+              events,
+            } satisfies JournalEntry);
+
+      logs.set(id, step?.fold ? [] : entries);
       kept.set(id, run);
     },
+    entries: async id => logs.get(id) ?? [],
+    version: id => call<number>('threadLog.version', id),
+    legacy: async id => ({
+      saved: await read(id),
+      journal: await call<JournalEntry[]>('threadLog.journal', id),
+    }),
+    seeded: async () => {},
     ids: async () => [...kept.keys()],
-    remove: async id => void kept.delete(id),
+    remove: async id => {
+      kept.delete(id);
+      logs.delete(id);
+    },
   });
 
   const lease = (id: string, owner: string) =>
@@ -106,10 +136,12 @@ function olderServerRuns(call: Call): ThreadRuns {
       (await lease(id, owner)) ? runs.renew(id, owner) : null,
     append: async (id, owner, seq, step) => {
       const result = await runs.append(id, owner, seq, step);
-      if (result === 'saved' && step.finish) await letGo(id, owner);
+      if (result === 'saved' && step.release) await letGo(id, owner);
 
       return result;
     },
+    appendIdle: (id, version, entry) => runs.appendIdle(id, version, entry),
+    entries: id => runs.entries(id),
     quit: async (id, owner) => {
       await runs.quit(id, owner);
       await letGo(id, owner);

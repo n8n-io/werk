@@ -1,13 +1,18 @@
+import type {ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
+import {foldThread, type LogEntry, seedEntries} from '../runs/log-entry';
 import {
   isLive,
   MAX_TRIES,
   needsPickup,
+  needsSeed,
   newRun,
   onAppend,
+  onIdleAppend,
   onPut,
   onQuit,
   onRenew,
+  onSeed,
   onTake,
   type Refusal,
   type RunState,
@@ -20,13 +25,14 @@ import {
   ThreadMovedError,
   type ThreadRuns,
   type ThreadWriter,
+  tookIn,
 } from '../runs/thread-runs';
 import {bodyJson, LOCAL_ACCOUNT_ID, pgTextArray} from './pg-helpers';
 import type {Sql} from './sql';
 
 const NOW = 'floor(extract(epoch from clock_timestamp()) * 1000)::bigint';
 const COLUMNS =
-  'owner, owner_until::text, state, tries, place, next_seq::text, last_at::text';
+  'owner, owner_until::text, state, tries, place, next_seq::text, folded_seq::text, last_at::text';
 
 interface RunRow {
   owner: string | null;
@@ -35,6 +41,7 @@ interface RunRow {
   tries: number;
   place: string;
   next_seq: string;
+  folded_seq: string;
   last_at: string;
 }
 
@@ -45,6 +52,7 @@ const toRun = (r: RunRow): ThreadRun => ({
   tries: r.tries,
   place: r.place,
   nextSeq: Number(r.next_seq),
+  foldedSeq: Number(r.folded_seq),
   lastAt: Number(r.last_at),
 });
 
@@ -61,7 +69,7 @@ export function accountsWithWork(
        where r.place = $1 and r.tries < $2 and (r.owner is null or r.owner_until <= ${NOW}) and (
          (r.state = 'running' and r.last_at > ${NOW} - $3::bigint) or exists (
            select 1 from thread_inbox i
-           where i.account_id = r.account_id and i.thread_id = r.thread_id and not i.held and i.taken_by is null
+           where i.account_id = r.account_id and i.thread_id = r.thread_id and not i.held
          )
        )
        group by r.account_id
@@ -73,31 +81,39 @@ export function accountsWithWork(
   });
 }
 
+/** The saved conversations that runs keep up to date, as tables that search and sync read. */
+export interface SavedThreads {
+  read(id: string): Promise<ThreadData>;
+  /** Works out what to change for the thread to hold `data`; `save` does it in `tx`, `saved` follows its commit. */
+  prepare(
+    id: string,
+    data: ThreadData,
+  ): {save(tx: Sql): Promise<void>; saved(): Promise<void>};
+  /** Steps left by an app from before logs. */
+  journal(id: string): Promise<JournalEntry[]>;
+  dropJournal(tx: Sql, id: string): Promise<void>;
+  journalDropped(id: string): Promise<void>;
+}
+
 /** Runs in Postgres: each call locks the thread's row, applies the shared rules to it and saves, in one transaction. */
 export class PgThreadRuns implements ThreadRuns {
   constructor(
     private readonly sql: Sql,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
-    /** Saves a step's part of the conversation, in the transaction that saves the step. */
-    private readonly saveJournal: (
-      tx: Sql,
-      id: string,
-      entry: JournalEntry,
-    ) => Promise<() => void | Promise<void>>,
+    private readonly saved: SavedThreads,
   ) {}
 
-  put(id: string, item: InboxItem, place: string): Promise<boolean> {
-    return this.sql.transaction(async tx => {
-      const fresh = newRun(place);
-      await tx.query(
-        `insert into thread_runs (account_id, thread_id, place, state) values ($1, $2, $3, $4)
-         on conflict do nothing`,
-        [this.accountId, id, fresh.place, fresh.state],
-      );
+  async put(id: string, item: InboxItem, place: string): Promise<boolean> {
+    await this.seed(id, place);
 
-      const {run, now} = (await this.lock(tx, id))!;
+    return this.sql.transaction(async tx => {
+      const locked = await this.lock(tx, id);
+      if (!locked) return false;
+      const {run, now} = locked;
       const known = await tx.query(
-        'select 1 from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 and not (held and taken_by is null)',
+        `select 1 from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 and not held
+         union all
+         select 1 from thread_log_entries where account_id = $1 and thread_id = $2 and message_id = $3`,
         [this.accountId, id, item.messageId],
       );
 
@@ -138,11 +154,13 @@ export class PgThreadRuns implements ThreadRuns {
     });
   }
 
-  take(
+  async take(
     id: string,
     owner: string,
     place: string,
   ): Promise<{seq: number; inbox: InboxItem[]} | null> {
+    await this.seed(id, place);
+
     return this.sql.transaction(async tx => {
       const locked = await this.lock(tx, id);
       if (!locked) return null;
@@ -171,9 +189,11 @@ export class PgThreadRuns implements ThreadRuns {
     id: string,
     owner: string,
     seq: number,
-    step: RunStep,
+    {entries, release}: RunStep,
   ): Promise<'saved' | Refusal> {
-    let kept: (() => void | Promise<void>) | undefined;
+    // Nobody but the owner changes what's read here, and the step is refused unless that's still who sends it.
+    const folded =
+      release === 'finish' ? await this.folded(id, entries) : undefined;
 
     const result = await this.sql.transaction(async tx => {
       const locked = await this.lock(tx, id);
@@ -183,8 +203,8 @@ export class PgThreadRuns implements ThreadRuns {
         [this.accountId, id, seq],
       );
 
-      const took = step.took ?? [];
-      const left = step.finish
+      const took = tookIn(entries);
+      const left = release
         ? (await this.items(tx, id)).filter(i => !took.includes(i.messageId))
         : [];
 
@@ -194,8 +214,8 @@ export class PgThreadRuns implements ThreadRuns {
           owner,
           seq,
           savedBy: before[0]?.owner ?? null,
-          asking: step.asking ?? false,
-          finish: step.finish ?? false,
+          entries: entries.length,
+          ...(release && {release}),
           inboxEmpty: inboxEmpty(left),
         },
         locked.now,
@@ -204,34 +224,125 @@ export class PgThreadRuns implements ThreadRuns {
       if (next === 'saved-before') return 'saved';
       if (typeof next === 'string') return next;
       await this.save(tx, id, next);
-      await tx.query(
-        `insert into thread_log_entries (account_id, thread_id, seq, owner, kind, created_at)
-         values ($1, $2, $3, $4, $5, $6)`,
-        [
-          this.accountId,
-          id,
-          seq,
-          owner,
-          step.finish ? 'end' : 'step',
-          locked.now,
-        ],
-      );
+      await this.write(tx, id, seq, owner, entries, locked.now);
 
       if (took.length > 0)
         await tx.query(
-          `update thread_inbox set taken_by = $4, message = 'null'
-           where account_id = $1 and thread_id = $2 and message_id = any($3::text[])`,
-          [this.accountId, id, pgTextArray(took), seq],
+          'delete from thread_inbox where account_id = $1 and thread_id = $2 and message_id = any($3::text[])',
+          [this.accountId, id, pgTextArray(took)],
         );
 
-      if (step.journal) kept = await this.saveJournal(tx, id, step.journal);
+      await folded?.save(tx);
 
-      return 'saved';
+      return 'moved';
     });
 
-    await kept?.();
+    if (result !== 'moved') return result;
+    await folded?.saved();
 
-    return result;
+    return 'saved';
+  }
+
+  async appendIdle(
+    id: string,
+    version: number,
+    entry: LogEntry,
+  ): Promise<boolean> {
+    const folded = await this.folded(id, [entry]);
+
+    const done = await this.sql.transaction(async tx => {
+      const locked = await this.lock(tx, id);
+      const next = locked && onIdleAppend(locked.run, 1, locked.now);
+      if (!next || (await this.savedVersion(tx, id)) !== version) return false;
+      await this.save(tx, id, next);
+      await this.write(tx, id, locked.run.nextSeq, '', [entry], locked.now);
+      await folded.save(tx);
+
+      return true;
+    });
+
+    if (done) await folded.saved();
+
+    return done;
+  }
+
+  async entries(id: string): Promise<LogEntry[]> {
+    const rows = await this.sql.query<{entry: LogEntry}>(
+      `select e.entry from thread_log_entries e
+       join thread_runs r on r.account_id = e.account_id and r.thread_id = e.thread_id
+       where e.account_id = $1 and e.thread_id = $2 and e.seq >= r.folded_seq order by e.seq`,
+      [this.accountId, id],
+    );
+
+    return rows.map(r => r.entry);
+  }
+
+  /** The conversation with `more` added, for the tables search and sync read. */
+  private async folded(id: string, more: readonly LogEntry[]) {
+    const [saved, entries] = await Promise.all([
+      this.saved.read(id),
+      this.entries(id),
+    ]);
+
+    return this.saved.prepare(id, foldThread(saved, [...entries, ...more]));
+  }
+
+  /** Starts the thread's log, or takes in what an app from before logs left in it since. */
+  private async seed(id: string, place: string): Promise<void> {
+    const journal = await this.saved.journal(id);
+    const known = await this.run(id);
+    if (known && !needsSeed(known, journal.length > 0)) return;
+    const {entries, open} = seedEntries(await this.saved.read(id), journal);
+
+    await this.sql.transaction(async tx => {
+      const fresh = newRun(place);
+      await tx.query(
+        `insert into thread_runs (account_id, thread_id, place, state) values ($1, $2, $3, $4)
+         on conflict do nothing`,
+        [this.accountId, id, fresh.place, fresh.state],
+      );
+
+      const {run, now} = (await this.lock(tx, id))!;
+      if (!needsSeed(run, journal.length > 0)) return;
+      await this.save(tx, id, onSeed(run, {entries: entries.length, open}));
+      await this.write(tx, id, run.nextSeq, '', entries, now);
+      if (journal.length > 0) await this.saved.dropJournal(tx, id);
+    });
+
+    if (journal.length > 0) await this.saved.journalDropped(id);
+  }
+
+  private async write(
+    tx: Sql,
+    id: string,
+    seq: number,
+    owner: string,
+    entries: readonly LogEntry[],
+    now: number,
+  ): Promise<void> {
+    for (const [i, entry] of entries.entries())
+      await tx.query(
+        `insert into thread_log_entries (account_id, thread_id, seq, owner, message_id, entry, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          this.accountId,
+          id,
+          seq + i,
+          owner,
+          entry.messageId ?? null,
+          bodyJson(entry),
+          now,
+        ],
+      );
+  }
+
+  private async savedVersion(tx: Sql, id: string): Promise<number> {
+    const rows = await tx.query<{version: string}>(
+      'select version::text as version from thread_logs where account_id = $1 and thread_id = $2 for update',
+      [this.accountId, id],
+    );
+
+    return Number(rows[0]?.version ?? 0);
   }
 
   async quit(id: string, owner: string): Promise<void> {
@@ -250,7 +361,7 @@ export class PgThreadRuns implements ThreadRuns {
     return this.sql.transaction(async tx => {
       await this.lock(tx, id);
       const gone = await tx.query(
-        'delete from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 and taken_by is null returning pos',
+        'delete from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 returning pos',
         [this.accountId, id, messageId],
       );
 
@@ -275,7 +386,7 @@ export class PgThreadRuns implements ThreadRuns {
          select r.thread_id, ${COLUMNS}, ${NOW}::text as now,
            exists (
              select 1 from thread_inbox i
-             where i.account_id = r.account_id and i.thread_id = r.thread_id and not i.held and i.taken_by is null
+             where i.account_id = r.account_id and i.thread_id = r.thread_id and not i.held
            ) as waiting
          from thread_runs r
          where r.account_id = $1 and r.place = $2 and r.tries < $3
@@ -299,7 +410,7 @@ export class PgThreadRuns implements ThreadRuns {
     const rows = await this.sql.query<{thread_id: string}>(
       `select distinct i.thread_id from thread_inbox i
        join thread_runs r on r.account_id = i.account_id and r.thread_id = i.thread_id
-       where i.account_id = $1 and r.place = $2 and i.held and i.taken_by is null`,
+       where i.account_id = $1 and r.place = $2 and i.held`,
       [this.accountId, place],
     );
 
@@ -331,13 +442,7 @@ export class PgThreadRuns implements ThreadRuns {
     if (locked && isLive(locked.run, locked.now))
       throw new ThreadMovedError(id);
 
-    if (!writer) return;
-    const rows = await tx.query<{version: string}>(
-      'select version::text as version from thread_logs where account_id = $1 and thread_id = $2 for update',
-      [this.accountId, id],
-    );
-
-    if (Number(rows[0]?.version ?? 0) !== writer.version)
+    if (writer && (await this.savedVersion(tx, id)) !== writer.version)
       throw new ThreadMovedError(id);
   }
 
@@ -360,7 +465,7 @@ export class PgThreadRuns implements ThreadRuns {
   private async save(tx: Sql, id: string, run: ThreadRun): Promise<void> {
     await tx.query(
       `update thread_runs
-       set owner = $3, owner_until = $4, state = $5, tries = $6, place = $7, next_seq = $8, last_at = $9
+       set owner = $3, owner_until = $4, state = $5, tries = $6, place = $7, next_seq = $8, folded_seq = $9, last_at = $10
        where account_id = $1 and thread_id = $2`,
       [
         this.accountId,
@@ -371,6 +476,7 @@ export class PgThreadRuns implements ThreadRuns {
         run.tries,
         run.place,
         run.nextSeq,
+        run.foldedSeq,
         run.lastAt,
       ],
     );
@@ -384,7 +490,7 @@ export class PgThreadRuns implements ThreadRuns {
       stops: boolean;
     }>(
       `select message_id, message, held, stops from thread_inbox
-       where account_id = $1 and thread_id = $2 and taken_by is null order by pos`,
+       where account_id = $1 and thread_id = $2 order by pos`,
       [this.accountId, id],
     );
 

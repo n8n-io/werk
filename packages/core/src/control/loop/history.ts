@@ -89,7 +89,7 @@ export function agentIdFor(callId: string): string {
 }
 
 /** What the model is told about a call that never got its result. */
-function unansweredNote(call: CallRef, why: Unanswered): string {
+export function unansweredNote(call: CallRef, why: Unanswered): string {
   if (call.toolName === SPAWN_AGENT) {
     const input = call.input as {resume?: unknown} | undefined;
     const id =

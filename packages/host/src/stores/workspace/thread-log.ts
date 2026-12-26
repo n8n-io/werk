@@ -19,11 +19,8 @@ import {
   type LocalRunStore,
   LocalThreadRuns,
 } from '../../data/runs/local-thread-runs';
-import type {
-  RunStep,
-  ThreadRuns,
-  ThreadWriter,
-} from '../../data/runs/thread-runs';
+import {foldThread, type LogEntry} from '../../data/runs/log-entry';
+import type {ThreadRuns, ThreadWriter} from '../../data/runs/thread-runs';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {
   appendLinesDurableAsync,
@@ -246,6 +243,16 @@ export class FileThreadLog implements ThreadLog {
     writer?: ThreadWriter,
   ): Promise<void> {
     await this.runs.check(id, writer, await this.version(id));
+    await this.replace(id, data);
+    await this.clearJournal(id);
+  }
+
+  /** Takes log entries into the saved conversation. */
+  async fold(id: string, entries: readonly LogEntry[]): Promise<void> {
+    await this.replace(id, foldThread(await this.read(id), entries));
+  }
+
+  private async replace(id: string, data: ThreadData): Promise<void> {
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
@@ -253,8 +260,6 @@ export class FileThreadLog implements ThreadLog {
         events: compactEvents(data.events),
       }),
     );
-
-    await this.clearJournal(id);
   }
 
   async journalIds(): Promise<string[]> {
@@ -381,9 +386,15 @@ export class FileThreadLog implements ThreadLog {
   }
 }
 
+/** A step as one line of `<id>.log.jsonl`: its entries, and the run it made. */
+interface LoggedStep {
+  entries: readonly LogEntry[];
+  kept: LocalRun;
+}
+
 /**
- * Runs as `<id>.json` files. A step's part of the conversation goes into the thread's journal first and the run's file
- * after; a crash in between leaves the journal one step ahead, which the next load catches up with.
+ * Runs as `<id>.json` files, and the entries the thread's file doesn't hold yet as `<id>.log.jsonl`. A step is one line
+ * there, with the run it made, so a crash between the two files loses nothing: the last line says how things stand.
  */
 class FileRunStore implements LocalRunStore {
   private readonly loaded = new Map<string, LocalRun>();
@@ -396,47 +407,78 @@ class FileRunStore implements LocalRunStore {
   async load(id: string): Promise<LocalRun | undefined> {
     const known = this.loaded.get(id);
     if (known) return known;
-    let kept: LocalRun;
+    let kept: LocalRun | undefined;
 
     try {
       kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as LocalRun;
     } catch {
-      return undefined;
+      // Never run, or cut off while it was first saved.
     }
 
-    for (const {step} of await this.log.journal(id)) {
-      if (!step || step.seq < kept.run.nextSeq) continue;
-      kept.run.nextSeq = step.seq + 1;
-      const {took = [], ...entry} = step;
-      kept.log.push(entry);
-      kept.taken.push(...took);
-      kept.inbox = kept.inbox.filter(i => !took.includes(i.messageId));
-    }
-
-    this.loaded.set(id, kept);
+    const last = (await this.steps(id)).at(-1)?.kept;
+    if (last && (!kept || kept.run.nextSeq < last.run.nextSeq)) kept = last;
+    if (kept) this.loaded.set(id, kept);
 
     return kept;
   }
 
-  async save(id: string, kept: LocalRun, step?: RunStep): Promise<void> {
+  async save(
+    id: string,
+    kept: LocalRun,
+    step?: {entries: readonly LogEntry[]; fold: boolean},
+  ): Promise<void> {
     const last = kept.log.at(-1);
-    if (step?.journal && last)
-      await this.log.appendJournal(id, {
-        ...step.journal,
-        step: {...last, ...(step.took?.length && {took: step.took})},
-      });
-
     // Only this process writes here, and sends no step again once the next one is saved.
     const next = {...kept, log: last ? [last] : []};
+
+    if (step) {
+      const line: LoggedStep = {entries: step.entries, kept: next};
+      await appendLinesDurableAsync(this.stepsFile(id), [JSON.stringify(line)]);
+    }
+
+    if (step?.fold)
+      await this.log.fold(
+        id,
+        (await this.steps(id)).flatMap(s => s.entries),
+      );
+
     await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
+    if (step?.fold) rmSync(this.stepsFile(id), {force: true});
     this.loaded.set(id, next);
+  }
+
+  async entries(id: string, {run}: LocalRun): Promise<LogEntry[]> {
+    if (run.nextSeq === run.foldedSeq) return [];
+
+    return (await this.steps(id)).flatMap(s => s.entries);
+  }
+
+  version(id: string): Promise<number> {
+    return this.log.version(id);
+  }
+
+  async legacy(id: string) {
+    return {
+      saved: await this.log.read(id),
+      journal: await this.log.journal(id),
+    };
+  }
+
+  seeded(id: string): Promise<void> {
+    return this.log.clearJournal(id);
   }
 
   async ids(): Promise<string[]> {
     try {
-      return readdirSync(this.dir).flatMap(n =>
-        n.endsWith('.json') ? [n.slice(0, -'.json'.length)] : [],
-      );
+      return [
+        ...new Set(
+          readdirSync(this.dir).flatMap(n => {
+            const m = /^(.+?)(?:\.log\.jsonl|\.json)$/.exec(n);
+
+            return m ? [m[1]!] : [];
+          }),
+        ),
+      ];
     } catch {
       return [];
     }
@@ -445,6 +487,18 @@ class FileRunStore implements LocalRunStore {
   async remove(id: string): Promise<void> {
     this.loaded.delete(id);
     rmSync(this.file(id), {force: true});
+    rmSync(this.stepsFile(id), {force: true});
+  }
+
+  private async steps(id: string): Promise<LoggedStep[]> {
+    const path = this.stepsFile(id);
+    await waitForPath(path);
+
+    return existsSync(path) ? readLines<LoggedStep>(path) : [];
+  }
+
+  private stepsFile(id: string): string {
+    return join(this.dir, `${id}.log.jsonl`);
   }
 
   private file(id: string): string {
