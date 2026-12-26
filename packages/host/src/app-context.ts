@@ -182,6 +182,7 @@ export class AppContext {
   readonly queue: MessageQueue;
   /** Per-thread commit attribution: which models' subagents assisted work not yet committed. */
   private readonly commitTrackers = new Map<string, CommitAttributionTracker>();
+  private readonly ensuredDirs = new Set<string>();
   /** Git changes waiting for their places' threads to finish their turns. */
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
@@ -1200,19 +1201,40 @@ export class AppContext {
 
     const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
 
-    const mem = await composeMemory({
-      env,
-      storage,
-      settings,
-      store,
-      events,
-      memoryModel: (projectId, threadId) =>
-        ctx.runtime(projectId, threadId).memoryModel,
-      skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
-      extraSkillRoots: () => ctx.skillSources.extraRoots(),
-      learnedFor: projectId => ctx.learnedFor(projectId),
-      telemetry: ctx.telemetry,
-    });
+    // Warm the active thread's tail in parallel with subsystem opens so the first sessionView() is instant.
+    if (store.activeThreadId) {
+      ctx.threads.prefetch(store.activeThreadId);
+    }
+
+    const todos = new TodoService(ctx);
+    const wantsMcpEvents = Boolean(
+      env.mcpEvents && ctx.mcpService && !env.ephemeral && !env.reviewProfile,
+    );
+
+    const [mem, bots, mods, , threadRoutines, follows] = await Promise.all([
+      composeMemory({
+        env,
+        storage,
+        settings,
+        store,
+        events,
+        memoryModel: (projectId, threadId) =>
+          ctx.runtime(projectId, threadId).memoryModel,
+        skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
+        extraSkillRoots: () => ctx.skillSources.extraRoots(),
+        learnedFor: projectId => ctx.learnedFor(projectId),
+        telemetry: ctx.telemetry,
+      }),
+      composeBots(ctx),
+      composeMods(ctx),
+      todos.open(),
+      composeThreadRoutines(ctx),
+      wantsMcpEvents && ctx.mcpService
+        ? import('./threads/thread-follows').then(({ThreadFollows}) =>
+            ThreadFollows.open(ctx, ctx.mcpService!, {sync: false}),
+          )
+        : Promise.resolve(undefined),
+    ]);
 
     (ctx as {memory: HostMemoryStore}).memory = mem.memory;
     (ctx as {memoryCalls: MemoryCallLog}).memoryCalls = mem.memoryCalls;
@@ -1221,24 +1243,16 @@ export class AppContext {
     (ctx as {dreamer: Dreamer}).dreamer = mem.dreamer;
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
-    (ctx as {bots: Bots}).bots = await composeBots(ctx);
-    (ctx as {mods: ModManager}).mods = await composeMods(ctx);
-    const todos = new TodoService(ctx);
-    await todos.open();
+    (ctx as {bots: Bots}).bots = bots;
+    (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
     moveOldAutomations(ctx);
     ctx.bots.start();
-    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
-      await composeThreadRoutines(ctx);
+    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;
 
-    if (
-      env.mcpEvents &&
-      ctx.mcpService &&
-      !env.ephemeral &&
-      !env.reviewProfile
-    ) {
-      const {ThreadFollows} = await import('./threads/thread-follows');
-      ctx.follows = await ThreadFollows.open(ctx, ctx.mcpService);
+    if (wantsMcpEvents && ctx.mcpService) {
+      ctx.follows = follows;
+      ctx.follows?.sync();
       const {BotEvents} = await import('./bots/bot-events');
       ctx.botEvents = await BotEvents.open(ctx, ctx.mcpService);
 
@@ -1500,7 +1514,11 @@ export class AppContext {
       readOnly.push(learned.dir);
 
       try {
-        mkdirSync(learned.stateRoot, {recursive: true});
+        if (!this.ensuredDirs.has(learned.stateRoot)) {
+          mkdirSync(learned.stateRoot, {recursive: true});
+          this.ensuredDirs.add(learned.stateRoot);
+        }
+
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
@@ -1513,7 +1531,11 @@ export class AppContext {
 
     if (bot) {
       botDir = botFolder(this.env.dataDir, bot.id);
-      mkdirSync(botDir, {recursive: true});
+
+      if (!this.ensuredDirs.has(botDir)) {
+        mkdirSync(botDir, {recursive: true});
+        this.ensuredDirs.add(botDir);
+      }
     }
 
     const runtime = resolveRuntime(

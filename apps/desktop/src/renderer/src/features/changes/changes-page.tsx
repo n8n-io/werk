@@ -1264,7 +1264,7 @@ function OpenFileButton({path}: {path: string}) {
             <button
               type="button"
               aria-label="View whole file"
-              className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
+              className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
               onClick={() => openFile(path)}
             />
           }
@@ -1793,7 +1793,7 @@ export function ReviewMenu({
                           size="icon-xs"
                           aria-label="Delete comment"
                           title="Delete comment"
-                          className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 hover:text-error-ink focus-visible:opacity-100"
+                          className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-error-ink focus-visible:opacity-100"
                           onClick={() =>
                             review.setComments(
                               comments.filter(item => item.id !== c.id),

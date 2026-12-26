@@ -1165,8 +1165,9 @@ export function TranscriptView({
         return;
       }
 
-      scroller.scrollTop = scroller.scrollHeight;
-      follow.sync();
+      const h = scroller.scrollHeight;
+      scroller.scrollTop = h;
+      follow.sync(h);
 
       return;
     }
@@ -3070,7 +3071,8 @@ function BotWork({
           }}
           className={cn(
             'cursor-pointer type-caption text-muted-soft transition-opacity duration-(--duration-fast) hover:text-ink focus-visible:opacity-100',
-            !open && 'opacity-0 group-hover/turn:opacity-100',
+            !open &&
+              'opacity-0 group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         >
           {open ? 'Hide work' : 'Show work'}
@@ -3317,7 +3319,7 @@ function TurnFooter({
         <MemoryChip summary={memory} onRetry={onRetryMemory} />
       )}
       {memoryAlwaysVisible && hasMeta && (
-        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100">
           <Dot />
         </span>
       )}
@@ -3332,17 +3334,14 @@ function TurnFooter({
       {at !== undefined && (
         <time
           dateTime={new Date(at).toISOString()}
-          title={new Date(at).toLocaleString(undefined, {
-            dateStyle: 'full',
-            timeStyle: 'short',
-          })}
-          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100"
+          title={FULL_DATE_FMT.format(at)}
+          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100"
         >
           {finishedAt(at)}
         </time>
       )}
       {!memoryAlwaysVisible && memory && hasMeta && (
-        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100">
           <Dot />
         </span>
       )}
@@ -3354,18 +3353,29 @@ function TurnFooter({
   );
 }
 
+const FULL_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'full',
+  timeStyle: 'short',
+});
+
+const MEDIUM_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+const RELATIVE_TIME_FMT = new Intl.RelativeTimeFormat(undefined, {
+  numeric: 'auto',
+});
+
 /** "just now", "5 minutes ago" or "3 hours ago" within the last day; otherwise a plain date and time. */
 function finishedAt(ms: number): string {
   const minutes = Math.floor((Date.now() - ms) / 60_000);
   if (minutes < 1) return 'just now';
-  const rtf = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
-  if (minutes < 60) return rtf.format(-minutes, 'minute');
-  if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), 'hour');
+  if (minutes < 60) return RELATIVE_TIME_FMT.format(-minutes, 'minute');
+  if (minutes < 24 * 60)
+    return RELATIVE_TIME_FMT.format(-Math.floor(minutes / 60), 'hour');
 
-  return new Date(ms).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  return MEDIUM_DATE_FMT.format(ms);
 }
 
 /** Faint until hovered, so it doesn't compete with the conversation. */
@@ -3377,7 +3387,7 @@ function ForkButton({onClick}: {onClick: () => void}) {
           render={<button type="button" />}
           onClick={onClick}
           aria-label="Start a new thread from this point"
-          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60"
+          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60 [@media(hover:none)]:opacity-60"
         >
           <ForkIcon size={12} />
         </TooltipTrigger>

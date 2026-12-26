@@ -308,7 +308,10 @@ import {
   type BarPosition,
   BOT_PANEL_TABS,
   type BotPanelTab,
+  fitMinPanelWidth,
+  fitPanelDock,
   fitPanelHeight,
+  fitPanelWidth,
   modPanelTabId,
   PANEL_DOCKS,
   isModPanelTab,
@@ -547,6 +550,29 @@ export function App() {
     'rokura.panel.dock',
     'right',
     oneOf(PANEL_DOCKS),
+  );
+
+  // The rail and, when it's open, the sidebar: what the page and the panel can't use.
+  const leftWidth = railWidth + (isSidebarOpen('main') ? sidebarDrawnWidth : 0);
+  const panelDrawnDock = useWindowWidth(windowWidth =>
+    fitPanelDock(panelDock, windowWidth, leftWidth),
+  );
+
+  // With room only at the bottom, there's nowhere to move it to.
+  const canMovePanel = useWindowWidth(
+    windowWidth => fitPanelDock('right', windowWidth, leftWidth) === 'right',
+  );
+
+  const panelDrawnWidth = useWindowWidth(windowWidth =>
+    fitPanelWidth(panelWidth.width, windowWidth, leftWidth),
+  );
+
+  const todoPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 320, windowWidth, leftWidth),
+  );
+
+  const modPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 340, windowWidth, leftWidth),
   );
 
   const panelHeight = usePanelHeight();
@@ -2139,9 +2165,9 @@ export function App() {
   );
 
   // Along the axis the panel resizes on: its width on the right, its height (as drawn) at the bottom.
-  const panelAxis = panelDock === 'bottom' ? panelHeight : panelWidth;
+  const panelAxis = panelDrawnDock === 'bottom' ? panelHeight : panelWidth;
   const panelAxisSize =
-    panelDock === 'bottom' ? panelDrawnHeight : panelWidth.width;
+    panelDrawnDock === 'bottom' ? panelDrawnHeight : panelDrawnWidth;
 
   const panelSize = useMemo(
     () => ({
@@ -2344,7 +2370,7 @@ export function App() {
     panelBadges,
     barPosition,
     setBarPosition,
-    panelDock,
+    panelDock: canMovePanel ? panelDock : undefined,
     setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
@@ -3800,7 +3826,9 @@ export function App() {
       toggleSidebar,
       // The mobile layout has no docked panel to move.
       panelDock:
-        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
+        !isMobile && canMovePanel && (panelAllowed || requestsAllowed)
+          ? panelDock
+          : undefined,
       setPanelDock: dock => {
         setPanelDock(dock);
         // Moving it shows it, so the user sees where it went.
@@ -4141,7 +4169,10 @@ export function App() {
 
   const stripItems = new Map(openItems.map(i => [i.id, i]));
 
-  const voiceSnapshot: VoiceAppSnapshot = (() => {
+  let cachedVoiceSnapshot: VoiceAppSnapshot | null = null;
+
+  const getVoiceSnapshot = (): VoiceAppSnapshot => {
+    if (cachedVoiceSnapshot) return cachedVoiceSnapshot;
     const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
     const pendingItem = [...transcript.items]
       .reverse()
@@ -4375,7 +4406,7 @@ export function App() {
           }
         : null;
 
-    return {
+    const snapshot: VoiceAppSnapshot = {
       activeProjectId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
       activeThreadId: session.threadId ?? null,
@@ -4391,7 +4422,7 @@ export function App() {
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
       panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
-      panelDock,
+      panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,
       effort:
@@ -4479,10 +4510,14 @@ export function App() {
         efforts: m.reasoning?.levels,
       })),
     };
-  })();
+
+    cachedVoiceSnapshot = snapshot;
+
+    return snapshot;
+  };
 
   const voiceBridge: VoiceAppBridge = {
-    getSnapshot: () => voiceSnapshot,
+    getSnapshot: getVoiceSnapshot,
     openThread: async id => {
       toThread();
       await host.openThread(id);
@@ -4835,7 +4870,7 @@ export function App() {
         running: transcript.running || sending,
         status: thread?.status ?? (transcript.running ? 'running' : 'idle'),
         messages: msgs.slice(-limit),
-        pendingApproval: voiceSnapshot.pendingApproval,
+        pendingApproval: getVoiceSnapshot().pendingApproval,
         changesCount: changes.length + branchChanges.length,
       };
     },
@@ -4847,8 +4882,8 @@ export function App() {
         );
 
       const candidates = [
-        ...(voiceSnapshot.visibleTabs ?? []),
-        ...(voiceSnapshot.openTabs ?? []),
+        ...(getVoiceSnapshot().visibleTabs ?? []),
+        ...(getVoiceSnapshot().openTabs ?? []),
       ];
 
       const targetTab = opts?.tab
@@ -4858,7 +4893,7 @@ export function App() {
             t => t.id,
             t => `${t.title} ${t.kind} ${t.detail ?? ''}`,
           )
-        : voiceSnapshot.activeTab;
+        : getVoiceSnapshot().activeTab;
 
       if (!targetTab) {
         if (showingChanges) {
@@ -4871,7 +4906,7 @@ export function App() {
               view: 'changes',
               files: allChanges.slice(0, 20).map(c => c.path),
               totalFiles: allChanges.length,
-              activeSelection: voiceSnapshot.activeSelection ?? null,
+              activeSelection: getVoiceSnapshot().activeSelection ?? null,
             },
           };
         }
@@ -4889,10 +4924,10 @@ export function App() {
 
         return {
           ok: true,
-          summary: `Currently on ${voiceSnapshot.activeView}`,
+          summary: `Currently on ${getVoiceSnapshot().activeView}`,
           data: {
-            activeView: voiceSnapshot.activeView,
-            activeViewDetail: voiceSnapshot.activeViewDetail ?? null,
+            activeView: getVoiceSnapshot().activeView,
+            activeViewDetail: getVoiceSnapshot().activeViewDetail ?? null,
           },
         };
       }
@@ -4905,8 +4940,8 @@ export function App() {
             kind: 'chat',
             threadId: session.threadId ?? null,
             title: thread?.title ?? null,
-            activeThreadContext: voiceSnapshot.activeThreadContext ?? null,
-            composerState: voiceSnapshot.composerState ?? null,
+            activeThreadContext: getVoiceSnapshot().activeThreadContext ?? null,
+            composerState: getVoiceSnapshot().composerState ?? null,
           },
         };
       }
@@ -5474,7 +5509,7 @@ export function App() {
             return {
               ok: false,
               summary: 'No tab to close',
-              detail: `You are currently on ${voiceSnapshot.activeView}, not a thread tab.`,
+              detail: `You are currently on ${getVoiceSnapshot().activeView}, not a thread tab.`,
             };
           }
 
@@ -6476,7 +6511,7 @@ export function App() {
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
-                  panelDock={panelDock}
+                  panelDock={panelDrawnDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
@@ -6807,7 +6842,7 @@ export function App() {
                     // With the panel docked at the bottom, the page and the panel stack instead of sitting side by side.
                     className={cn(
                       'relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]',
-                      panelDock === 'bottom' && 'flex-col',
+                      panelDrawnDock === 'bottom' && 'flex-col',
                     )}
                     {...(canAttach ? drop.handlers : {})}
                   >
@@ -6823,7 +6858,7 @@ export function App() {
                     {mainColumn}
                     {requestsOpen && requestsAllowed && openBotOf && (
                       <PanelAside
-                        dock={panelDock}
+                        dock={panelDrawnDock}
                         size={panelSize}
                         header={
                           <BotPanelTabs
@@ -6854,11 +6889,12 @@ export function App() {
                       todoPanelAllowed &&
                       selectedTodo && (
                         <PanelAside
-                          dock={panelDock}
-                          size={{
-                            ...panelSize,
-                            width: Math.max(panelSize.width, 320),
-                          }}
+                          dock={panelDrawnDock}
+                          size={
+                            panelDrawnDock === 'bottom'
+                              ? panelSize
+                              : {...panelSize, width: todoPanelDrawnWidth}
+                          }
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
@@ -6902,11 +6938,12 @@ export function App() {
                       )}
                     {mods.inspectorOpen && modPanelAllowed && selectedMod && (
                       <PanelAside
-                        dock={panelDock}
-                        size={{
-                          ...panelSize,
-                          width: Math.max(panelSize.width, 340),
-                        }}
+                        dock={panelDrawnDock}
+                        size={
+                          panelDrawnDock === 'bottom'
+                            ? panelSize
+                            : {...panelSize, width: modPanelDrawnWidth}
+                        }
                       >
                         <ModRightSidebar
                           mod={selectedMod}
@@ -6927,6 +6964,16 @@ export function App() {
                             mods.setSettings(selectedMod.id, nextSettings)
                           }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
+                          onExport={async () => {
+                            const res = await mods.exportMods(
+                              [selectedMod.id],
+                              false,
+                            );
+
+                            return res.ok
+                              ? {ok: true as const}
+                              : {ok: false as const, error: res.error};
+                          }}
                           onRemove={async () => {
                             await mods.remove(selectedMod.id);
                             mods.selectMod(null, false);
@@ -6939,7 +6986,7 @@ export function App() {
                       <RightPanel
                         tab={activePanelTab}
                         shown={shownPanelTabs}
-                        dock={panelDock}
+                        dock={panelDrawnDock}
                         size={panelSize}
                         header={rightPanelHeader}
                         tabs={rightPanelTabs}
@@ -6983,7 +7030,7 @@ export function App() {
               <VoiceHud
                 voice={voice}
                 bridge={voiceBridge}
-                snapshot={voiceSnapshot}
+                snapshot={getVoiceSnapshot()}
                 onOpenModelsSettings={() => openSettings('models')}
               />
             )}

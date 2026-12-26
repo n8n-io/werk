@@ -2195,7 +2195,7 @@ const FileRow = memo(function FileRow({
         </span>
       )}
       {hasActions && (
-        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100">
+        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
           {onStage && (
             <SidebarAction
               title="Stage"
@@ -2242,7 +2242,7 @@ const FileRow = memo(function FileRow({
           className={cn(
             'shrink-0 transition-opacity',
             hasActions &&
-              'group-focus-within/file:opacity-0 group-hover/file:opacity-0',
+              'group-focus-within/file:opacity-0 group-hover/file:opacity-0 [@media(hover:none)]:opacity-100!',
           )}
         >
           <DiffMeter

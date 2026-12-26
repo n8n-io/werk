@@ -325,8 +325,30 @@ export class SettingsStore {
     docs?: DocumentStore,
   ): Promise<SettingsStore> {
     const store = new SettingsStore(env, docs);
-    await store.loadAuth();
-    if ((await store.docs.version(SETTINGS)) !== 0) await store.load();
+    // Read version before content for each file (so a concurrent write never pairs an old body with a new version),
+    // while loading auth and settings in parallel.
+    const [authData, settingsData] = await Promise.all([
+      (async () => {
+        const version = await store.docs.version(AUTH);
+        const text = await store.docs.read(AUTH);
+
+        return {version, text};
+      })(),
+      (async () => {
+        const version = await store.docs.version(SETTINGS);
+        if (version === 0) return {version, text: undefined};
+        const text = await store.docs.read(SETTINGS);
+
+        return {version, text};
+      })(),
+    ]);
+
+    await store.applyAuth(authData.version, authData.text);
+
+    if (settingsData.version !== 0) {
+      await store.applySettings(settingsData.version, settingsData.text);
+    }
+
     await store.flush();
 
     return store;
@@ -372,6 +394,13 @@ export class SettingsStore {
       return;
     }
 
+    await this.applyAuth(version, text);
+  }
+
+  private async applyAuth(
+    version: number,
+    text: string | undefined,
+  ): Promise<void> {
     this.available = undefined;
     this.authVersion = version;
 
@@ -398,6 +427,13 @@ export class SettingsStore {
       return false;
     }
 
+    return this.applySettings(version, text);
+  }
+
+  private async applySettings(
+    version: number,
+    text: string | undefined,
+  ): Promise<boolean> {
     this.available = undefined;
     this.version = version;
     if (text === undefined) return false;

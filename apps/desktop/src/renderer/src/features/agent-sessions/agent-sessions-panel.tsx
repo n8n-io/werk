@@ -182,11 +182,11 @@ function SessionRow({
       onImport={onImport}
       onOpen={onOpen}
     >
-      <div className="group relative flex items-start rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover">
+      <div className="group relative flex items-start rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover [@media(hover:none)]:flex-wrap [@media(hover:none)]:gap-x-2 [@media(hover:none)]:gap-y-1">
         <button
           type="button"
           aria-label={`Open session ${session.title}`}
-          className="min-w-0 flex-1 cursor-pointer text-left"
+          className="min-w-0 flex-1 cursor-pointer text-left [@media(hover:none)]:basis-36"
           onClick={() => onOpen(session)}
         >
           <div className="truncate text-[12.5px] font-medium text-ink">
@@ -220,10 +220,10 @@ function SessionRow({
         <div
           className={cn(
             // Drawn over the row's right end on hover, so the title gets the row's full width the rest of the time.
-            'absolute top-1 right-1 flex items-center gap-0.5 rounded-(--radius-xs) pl-1 transition-opacity [background:linear-gradient(var(--color-floor-hover),var(--color-floor-hover)),var(--color-canvas)] [@media(hover:none)]:opacity-100',
+            'absolute top-1 right-1 flex items-center gap-0.5 rounded-(--radius-xs) pl-1 transition-opacity [background:linear-gradient(var(--color-floor-hover),var(--color-floor-hover)),var(--color-canvas)] [@media(hover:none)]:static [@media(hover:none)]:ml-auto [@media(hover:none)]:shrink-0 [@media(hover:none)]:pl-0 [@media(hover:none)]:[background:none] [@media(hover:none)]:opacity-100',
             importing
               ? 'opacity-100'
-              : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
+              : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto',
           )}
         >
           {canImport && onImport && (

@@ -83,6 +83,8 @@ export interface ThreadLog {
     version?: number;
     size?: number;
   }>;
+  /** Same payload as `readEventTail`, returned as pre-serialized JSON to avoid parse→stringify on RPC servers. */
+  readEventTailRaw?(id: string, limit: number): Promise<string | null>;
   /** Reads up to `limit` saved events with `seq < beforeSeq` (ascending by idx) plus total count. */
   readEventsBefore?(
     id: string,
