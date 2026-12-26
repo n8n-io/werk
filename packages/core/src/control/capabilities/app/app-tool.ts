@@ -64,7 +64,12 @@ export function appTool<D extends AppDomain, S extends z.ZodType>(
   return toolFromDef({
     description: def.description,
     schema: def.schema,
-    async approval(input) {
+    async approval(input, {shown}) {
+      if (shown?.kind === 'app')
+        proposals.set(
+          input as object,
+          Promise.resolve(shown.proposal as ProposalOf<D>),
+        );
       const proposal = await propose(input);
       if (!proposal) return null;
 

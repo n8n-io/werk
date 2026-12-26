@@ -693,6 +693,25 @@ test('adding a trigger preserves the existing subscription and rejects stale or 
   assert.equal(w.saved.length, 1);
 });
 
+test('app triggers approved after a restart are saved, unless they changed since the card was shown', async () => {
+  const me = bot('a', 'Helper', {mcpServers: ['linear'], triggers: [stored]});
+  const triggers = [existing, {...appTrigger, prompt: 'Notify me.'}];
+  const request = {action: 'update', triggers};
+  const gate = await world(me).approval(request);
+  assert.ok(gate);
+  // All that's left after a restart is what was saved.
+  const {proposal} = JSON.parse(JSON.stringify(gate.action)) as {
+    proposal: BotProposal;
+  };
+
+  const w = world(me);
+  me.triggers = [];
+  assert.equal((await w.run(request, proposal)).ok, false);
+  me.triggers = [stored];
+  assert.ok((await w.run(request, proposal)).ok);
+  assert.deepEqual(w.saved[0]?.input.triggers, triggers);
+});
+
 test('an unrelated stale approval cannot restore app subscriptions; Werk-only edits retain normal policy', async () => {
   const me = bot('a', 'Helper', {
     mcpServers: ['linear'],

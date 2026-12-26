@@ -204,8 +204,6 @@ function level(m: ModelSummary, effort: string): string {
 
 export function settingsAppTool(opts: SettingsAppToolOptions) {
   const {host, threadId} = opts;
-  /** The credentials that existed when a key was proposed, to find the one the user then saved. */
-  const credentialsBefore = new WeakMap<object, string[]>();
 
   const providers = () => listProviders(host.catalog());
   const findProvider = (query: string): ProviderInfo =>
@@ -649,7 +647,7 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
 
     // The card saves the key itself, straight to the host; the tool only checks that it did.
     if (req.type === 'settings.addCredential') {
-      const known = credentialsBefore.get(input) ?? [];
+      const known = p.credentialsBefore ?? [];
       const saved = before.credentials.find(
         c =>
           c.providerId === req.credential.providerId &&
@@ -856,14 +854,9 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
     propose(input) {
       const p = proposeFor(input);
 
-      if (p?.request.type === 'settings.addCredential') {
-        credentialsBefore.set(
-          input,
-          host.view().credentials.map(c => c.id),
-        );
-      }
-
-      return p;
+      return p?.request.type === 'settings.addCredential'
+        ? {...p, credentialsBefore: host.view().credentials.map(c => c.id)}
+        : p;
     },
     revise(proposed, revised) {
       const before = proposed.request;

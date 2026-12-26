@@ -237,11 +237,18 @@ export class ApprovalFlow {
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
+    const shown = nested
+      ? undefined
+      : this.asked.find(
+          a => a.callId === info.callId && a.action.kind === 'app',
+        );
+
     const policyCtx: PolicyContext = {
       policy: opts.policy,
       ...(opts.parentPolicy && {parentPolicy: opts.parentPolicy}),
       workspace: opts.sandbox,
       signal: info.signal,
+      ...(shown && {shown: shown.action}),
     };
 
     const refused = await this.allowOutside(def, input, info.callId, !nested);
@@ -333,7 +340,10 @@ export class ApprovalFlow {
       };
     }
 
-    if (gate?.decision === 'ask') {
+    // What the user answered stands, also when it would no longer be asked.
+    const answered = shown?.answer ?? shown?.resolved;
+
+    if (gate?.decision === 'ask' || (gate && answered)) {
       const decision = await this.request(
         gate,
         info.callId,

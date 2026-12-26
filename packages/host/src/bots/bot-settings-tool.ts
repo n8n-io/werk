@@ -730,25 +730,21 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
     });
   };
 
-  // The approval flow returns the original, non-editable proposal. Bind it to exact
-  // trigger snapshots, not display text (which intentionally omits account hashes).
-  const bindings = new WeakMap<
-    BotProposal,
-    {before: BotTriggerInput[]; after: BotTriggerInput[]}
-  >();
-
-  const bind = (proposal: BotProposal, before: BotTriggerInput[] = []) => {
-    if (
-      before.some(t => t.when.source === 'mcp') ||
-      appTriggers(proposal.input).length
-    )
-      bindings.set(
-        proposal,
-        structuredClone({before, after: proposal.input.triggers ?? []}),
-      );
-
-    return proposal;
-  };
+  // Exact trigger snapshots, not display text, which intentionally omits account hashes.
+  const bind = (
+    proposal: BotProposal,
+    before: BotTriggerInput[] = [],
+  ): BotProposal =>
+    before.some(t => t.when.source === 'mcp') ||
+    appTriggers(proposal.input).length
+      ? {
+          ...proposal,
+          appTriggers: structuredClone({
+            before,
+            after: proposal.input.triggers ?? [],
+          }),
+        }
+      : proposal;
 
   const propose = (input: Input): BotProposal | null => {
     const me = deps.self();
@@ -1094,7 +1090,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             );
 
           const matchesCard = (before: BotTriggerInput[]) => {
-            const bound = bindings.get(proposal);
+            const bound = proposal.appTriggers;
             const after = parsed.data.triggers ?? [];
             if (!bound)
               return ![...before, ...after].some(t => t.when.source === 'mcp');

@@ -18,6 +18,7 @@ import {MockLanguageModelV4} from 'ai/test';
 import {
   appTools,
   type Catalog,
+  type OpenTurn,
   Session,
   type SettingsHost,
 } from '../../src/index.ts';
@@ -618,6 +619,49 @@ test("an API key goes from the card straight to the host: never in the proposal,
 
   assert.doesNotMatch(JSON.stringify(events), new RegExp(SECRET));
   assert.doesNotMatch(JSON.stringify(model.doStreamCalls), new RegExp(SECRET));
+});
+
+test('a key saved while no app had the turn is found by the one that goes on with it', async () => {
+  const {host} = memoryHost();
+  const events: CoreEvent[] = [];
+  const open = (steps: ReturnType<typeof step>[], from?: Session) =>
+    new Session({
+      model: new MockLanguageModelV4({doStream: steps}),
+      policy: 'ask',
+      sandbox: new LocalSandbox({root: process.cwd(), isolation: 'none'}),
+      loadTools: async () => appTools({settings: {host, threadId: 't1'}}),
+      onEvent: e => events.push(e),
+      pauses: true,
+      ...(from && {
+        history: structuredClone([...from.history]),
+        open: JSON.parse(JSON.stringify(from.openTurn)) as OpenTurn,
+      }),
+    });
+
+  const first = open([call({action: 'set_key', provider: 'anthropic'})]);
+  await first.handle({type: 'session.message', text: 'add my anthropic key'});
+  const asked = events.findLast(e => e.type === 'approval.request');
+  assert.ok(asked?.type === 'approval.request');
+  const {request} = settingsProposal(asked.action);
+  assert.ok(request.type === 'settings.addCredential');
+  host.handle({
+    ...request,
+    credential: {...request.credential, apiKey: SECRET},
+  });
+
+  const second = open([done()], first);
+  await second.handle({
+    type: 'approval.respond',
+    requestId: asked.requestId,
+    decision: 'approve',
+  });
+
+  await second.resume();
+  assert.match(
+    finished(events)[0]?.output ?? '',
+    /saved an API key for Anthropic/,
+  );
+  assert.equal(events.filter(e => e.type === 'approval.request').length, 1);
 });
 
 test('a key slipped into the revised proposal is refused, and approving without saving one reports it', async () => {

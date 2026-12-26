@@ -29,6 +29,11 @@ export interface PolicyContext {
   parentPolicy?: ApprovalPolicy;
   workspace: WorkspaceView;
   signal: AbortSignal;
+  /**
+   * The change to the app the user was already asked about for this call, before the turn was left to wait for them. It
+   * goes on as they saw it: put together again it could be another one, e.g. a bot with another face.
+   */
+  shown?: PendingAction;
 }
 
 /** What running a tool gets: the sandbox to act in, but never the policy. Approval has already happened. */

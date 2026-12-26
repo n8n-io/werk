@@ -6,6 +6,7 @@ import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
+import {appTool} from '../../src/control/capabilities/app/app-tool.ts';
 import {
   defineTool,
   ok,
@@ -129,6 +130,61 @@ test('a question ends the work here, and the answer runs the call in another pro
 
   const end = t.last();
   assert.equal(end?.type === 'turn.finished' && end.status, 'completed');
+});
+
+test('a change to the app runs as the user saw it, also when the answer comes to another process', async () => {
+  const t = thread();
+  const applied: string[] = [];
+  let made = 0;
+
+  const create = appTool({
+    description: 'Creates a bot',
+    schema: z.object({}),
+    domain: 'bot',
+    propose: () => ({
+      domain: 'bot',
+      action: 'create',
+      name: `Bot with face ${++made}`,
+      input: {
+        name: 'Bot',
+        job: 'Watch',
+        mcpServers: [],
+        policy: 'ask',
+        routines: [],
+      },
+      changes: [],
+    }),
+    run: async (_input, approved) => {
+      applied.push(`${approved!.proposal.name}, edited: ${approved!.edited}`);
+
+      return ok('created', 'Created');
+    },
+  });
+
+  const loadTools = async () => ({tools: {create}});
+  const first = t.open([callsStep(['create', {}, 'c1'])], {loadTools});
+  await first.session.handle({type: 'session.message', text: 'go'});
+
+  const second = t.open([textStep('All done.')], {
+    loadTools,
+    open: saved(first.session),
+  });
+
+  // Something else woke the turn before the answer came: it doesn't ask again.
+  await second.session.resume();
+  assert.equal(t.events.filter(e => e.type === 'approval.request').length, 1);
+
+  await second.session.handle({
+    type: 'approval.respond',
+    requestId: t.request(),
+    decision: 'approve',
+  });
+
+  await second.session.resume();
+
+  assert.equal(made, 1);
+  assert.deepEqual(applied, ['Bot with face 1, edited: false']);
+  assert.equal(t.events.filter(e => e.type === 'approval.request').length, 1);
 });
 
 test('a refused call never runs, and the model is told', async () => {
