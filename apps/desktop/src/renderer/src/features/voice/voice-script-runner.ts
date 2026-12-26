@@ -135,10 +135,14 @@ export async function runVoiceAppScript(
 
     if (res.ok && NAVIGATION_TOOLS.has(name)) {
       navigated = true;
-      // Yield a macrotask so React commits the navigation before subsequent script steps read state.
-      await new Promise<void>(resolve => {
-        setTimeout(resolve, 0);
-      });
+
+      if (opts.bridge.waitForSync) {
+        await opts.bridge.waitForSync();
+      } else {
+        await new Promise<void>(resolve => {
+          setTimeout(resolve, 0);
+        });
+      }
     }
 
     return unwrapToolResult(res);

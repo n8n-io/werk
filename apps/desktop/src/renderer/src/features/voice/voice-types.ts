@@ -364,4 +364,6 @@ export interface VoiceAppBridge {
     featureFlag?: {id: string; enabled: boolean};
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   endVoiceSession: () => void;
+  /** Wait for React to commit and sync the updated bridge after a navigation action. */
+  waitForSync?: () => Promise<void>;
 }

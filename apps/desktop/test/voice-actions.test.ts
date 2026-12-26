@@ -849,6 +849,58 @@ test('voice instructions, tool labels, and view/settings label maps stay in sync
   assert.equal(SETTINGS_TAB_LABELS.flags, 'Feature flags');
 });
 
+test('runVoiceAppScript awaits bridge.waitForSync after navigation so closeOverlay sees the opened overlay', async () => {
+  let hasOverlay = false;
+  let syncCalls = 0;
+
+  const base = makeBridge(makeSnapshot());
+  const bridge: VoiceAppBridge = {
+    ...base.bridge,
+    navigateView: opts => {
+      base.bridge.navigateView?.(opts);
+
+      if (opts.view === 'settings') {
+        setTimeout(() => {
+          hasOverlay = true;
+        }, 5);
+      }
+    },
+    controlUi: opts => {
+      base.bridge.controlUi?.(opts);
+
+      if (opts.action === 'close_overlay') {
+        if (!hasOverlay) {
+          return {ok: false, summary: 'No overlay is open'};
+        }
+
+        hasOverlay = false;
+
+        return {ok: true, summary: 'Closed overlay'};
+      }
+    },
+    waitForSync: () =>
+      new Promise(resolve => {
+        syncCalls += 1;
+        setTimeout(resolve, 15);
+      }),
+  };
+
+  const res = await runVoiceAppScript({
+    title: 'Open then close Settings',
+    code: `
+      await app.view.navigate('settings');
+      const closed = await app.view.closeOverlay();
+      return {closed};
+    `,
+    bridge,
+    executeTool: (name, args, b) => executeVoiceTool(name, args, b),
+  });
+
+  assert.equal(res.ok, true, `${res.summary}: ${res.detail ?? ''}`);
+  assert.equal(syncCalls, 1);
+  assert.equal(hasOverlay, false);
+});
+
 test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke bridge cleanly', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot());
 

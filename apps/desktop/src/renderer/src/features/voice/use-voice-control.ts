@@ -164,6 +164,7 @@ export function useVoiceControl(
   const prefsRef = useRef(prefs);
   const bridgeRef = useRef<VoiceAppBridge | null>(null);
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
+  const syncWaitersRef = useRef<Array<() => void>>([]);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
   const turnActiveRef = useRef(false);
   type TrackedVoiceTurn = VoiceSessionTurn & {itemId?: string};
@@ -244,6 +245,12 @@ export function useVoiceControl(
     (bridge: VoiceAppBridge, snapshot: VoiceAppSnapshot) => {
       bridgeRef.current = bridge;
       snapshotRef.current = snapshot;
+
+      if (syncWaitersRef.current.length > 0) {
+        const waiters = syncWaitersRef.current;
+        syncWaitersRef.current = [];
+        for (const resolve of waiters) resolve();
+      }
 
       const contextKey = getVoiceActiveContextKey(snapshot);
       const contextChanged = contextKey !== lastContextKeyRef.current;
@@ -718,6 +725,21 @@ export function useVoiceControl(
             }
           };
 
+          const waitForSync = () =>
+            new Promise<void>(resolve => {
+              let settled = false;
+
+              const done = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve();
+              };
+
+              const timer = setTimeout(done, 50);
+              syncWaitersRef.current.push(done);
+            });
+
           // Delegate dynamically to bridgeRef.current so multi-step scripts always see
           // freshly committed navigation/overlay state after earlier steps run.
           const liveBridge = new Proxy(activeBridge, {
@@ -728,6 +750,10 @@ export function useVoiceControl(
 
               if (prop === 'endVoiceSession') {
                 return endVoiceSession;
+              }
+
+              if (prop === 'waitForSync') {
+                return waitForSync;
               }
 
               const current = bridgeRef.current ?? activeBridge;
