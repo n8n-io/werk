@@ -34,18 +34,22 @@ test('shows both legal lines on first run, continues on Enter, and skips on seco
     stdout.getText(),
     new RegExp(WERK_TERMS_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
   );
+
   assert.match(
     stdout.getText(),
     new RegExp(WERK_PRIVACY_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
   );
+
   assert.match(
     stdout.getText(),
     /By pressing Enter, you agree to the n8n Werk Terms of Use/,
   );
+
   assert.match(
     stdout.getText(),
     /Werk shares usage data and crash reports with n8n to improve the app\. You can turn this off in Settings\./,
   );
+
   assert.equal(existsSync(join(dir, 'cli-terms-accepted')), true);
 
   // Second run skips immediately without prompting.
@@ -55,6 +59,7 @@ test('shows both legal lines on first run, continues on Enter, and skips on seco
     await acceptTermsOnFirstRun(dir, {stdin: stdin2, stdout: stdout2.stream}),
     true,
   );
+
   assert.equal(stdout2.getText(), '');
 });
 

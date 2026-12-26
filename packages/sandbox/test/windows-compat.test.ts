@@ -147,6 +147,7 @@ test('prepareWindowsShellCommand preserves single-line cmd and writes temp .cmd 
     'echo LINE_ONE\necho LINE_TWO',
     'cmd.exe',
   );
+
   assert.equal(multi.command, 'cmd.exe');
   assert.equal(multi.args[0], '/d');
   assert.equal(multi.args[1], '/c');
@@ -164,6 +165,7 @@ test('prepareWindowsShellCommand preserves single-line cmd and writes temp .cmd 
   assert.ok(
     WINDOWS_SANDBOX_CS.includes('int totalSize = labelSize + (int)sidLen;'),
   );
+
   assert.ok(
     WINDOWS_SANDBOX_CS.includes('pLabel = Marshal.AllocHGlobal(totalSize);'),
   );

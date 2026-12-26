@@ -1211,6 +1211,7 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
             this.pendingSnapshot = null;
             this.sendInstructionsUpdate(next);
           }
+
           this.finishTurn();
         }
 
