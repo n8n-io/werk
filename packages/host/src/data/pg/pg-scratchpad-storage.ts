@@ -22,7 +22,7 @@ import {
   type ScratchpadStorage,
 } from '../scratchpad-storage';
 import type {DocumentStore} from '../storage';
-import {insertRows, LOCAL_ACCOUNT_ID} from './pg-helpers';
+import {bodyJson, insertRows, LOCAL_ACCOUNT_ID} from './pg-helpers';
 import type {Sql, SqlValue} from './sql';
 
 const LEGACY_IMPORT_META_KEY = 'scratchpad_json_imported';
@@ -482,7 +482,7 @@ async function insertSnapshotRows(
         e.padId,
         e.key,
         e.content,
-        e.data ? JSON.stringify(e.data) : null,
+        e.data ? bodyJson(e.data) : null,
         e.version,
         e.createdBy,
         e.updatedBy,

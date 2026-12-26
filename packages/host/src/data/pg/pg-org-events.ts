@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
+import {bodyJson} from './pg-helpers';
 import type {Sql, SqlValue} from './sql';
 
 type OrgEventSource = 'thread' | 'session_summary' | (string & {});
@@ -72,7 +73,7 @@ export class PgOrgEventStore {
         input.sourceUrl ?? null,
         input.occurredAt,
         ingestedAt,
-        JSON.stringify(metadata),
+        bodyJson(metadata),
       ] as SqlValue[],
     );
 

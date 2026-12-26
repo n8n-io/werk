@@ -1134,8 +1134,8 @@ export interface SessionInfo {
   sandbox: string | null;
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
-  /** Where the fix for `error` lives. */
-  errorSource: 'project' | 'settings' | 'cloud' | null;
+  /** Where the fix for `error` lives (`'thread'` when loading the thread itself failed). */
+  errorSource: 'project' | 'settings' | 'cloud' | 'thread' | null;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
   /**

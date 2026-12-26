@@ -684,11 +684,16 @@ export function useAppState(callbacks: Callbacks) {
         (!before || !!before.archivedAt);
 
       // Only settings changed, or a remote SSE push omitted a large event log: reuse the transcript when we already
-      // have this thread open, otherwise fetch the full session over gzipped HTTP (which also handles switching).
+      // have this thread loaded without a load error, otherwise fetch the full session over gzipped HTTP.
       if (info.eventsOmitted) {
         const expectedThread = opening.current?.thread ?? info.threadId;
+        const canReuseTranscript =
+          !navigated &&
+          seenSession.current &&
+          !opening.current &&
+          shownSession.current?.errorSource !== 'thread';
 
-        if (!navigated && seenSession.current && !opening.current) {
+        if (canReuseTranscript) {
           setSession(prev =>
             prev && prev.threadId === info.threadId
               ? {
@@ -709,11 +714,17 @@ export function useAppState(callbacks: Callbacks) {
             reason: info.botQueuePauseReason,
           });
         } else {
-          // Not the thread shown here (or we just switched to it): its events come with the whole session.
+          // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
           void host.getSession().then(full => {
+            if (disposed) return;
             if (opening.current && full.threadId !== opening.current.thread)
               return;
-            if (!opening.current && full.threadId !== expectedThread) return;
+            if (
+              !opening.current &&
+              (full.threadId !== expectedThread ||
+                (!navigated && openThread.current !== expectedThread))
+            )
+              return;
             showSession(full, navigated, replaced);
           });
         }
