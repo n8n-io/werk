@@ -608,6 +608,14 @@ export function MainPage(props: Props): ReactNode {
               )
             }
             onEditProject={nav.editProject}
+            onRetry={
+              session.threadId
+                ? () => {
+                    void host.openThread(session.threadId!).catch(() => {});
+                  }
+                : undefined
+            }
+            onNewThread={nav.newThread}
           />
         )
       );

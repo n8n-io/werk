@@ -570,7 +570,7 @@ export async function sessionView(
     spend,
     sandbox: null,
     error: loadError,
-    errorSource: null,
+    errorSource: loadError ? 'thread' : null,
     events,
     ...(withEvents ? {} : {eventsOmitted: true}),
     ...(hasEarlierEvents && {

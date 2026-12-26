@@ -15,6 +15,7 @@ import {
   GitForkIcon,
   Loader2Icon,
   PlugIcon,
+  RotateCwIcon,
 } from 'lucide-react';
 import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -55,16 +56,28 @@ export function StartError({
   standalone,
   onOpenSettings,
   onEditProject,
+  onRetry,
+  onNewThread,
 }: {
   error: string;
   /** Replaces the plain alert, e.g. the API key card that fixes the error in place. */
   card?: ReactNode;
   /** The card says it all and has the only way out, e.g. deleting a broken worktree: no heading, no settings or project button. */
   standalone?: boolean;
-  source: 'project' | 'settings' | 'cloud' | null;
+  source: 'project' | 'settings' | 'cloud' | 'thread' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
+  onRetry?: () => void;
+  onNewThread?: () => void;
 }) {
+  const isLoadFailure = source === 'thread' || source === null;
+  const heading =
+    source === 'thread'
+      ? "Couldn't open this thread"
+      : source === null
+        ? 'Something went wrong'
+        : 'Almost ready to build';
+
   return (
     // Laid out like the new thread greeting, so a setup gap reads as a step, not a crash.
     <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col items-center justify-center gap-5 px-6 py-10 text-center">
@@ -76,7 +89,7 @@ export function StartError({
         <>
           <div className="flex max-w-[440px] flex-col gap-1.5">
             <h1 className="text-[20px] leading-tight font-normal text-ink">
-              Almost ready to build
+              {heading}
             </h1>
             {!card && <p className="type-small text-muted-ink">{error}</p>}
           </div>
@@ -91,6 +104,23 @@ export function StartError({
           Workspace settings
           <ArrowRightIcon />
         </Button>
+      ) : isLoadFailure ? (
+        <div className="flex items-center gap-2">
+          {onRetry && (
+            <Button
+              onClick={onRetry}
+              className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
+            >
+              <RotateCwIcon />
+              Try again
+            </Button>
+          )}
+          {onNewThread && (
+            <Button variant="outline" onClick={onNewThread}>
+              New thread
+            </Button>
+          )}
+        </div>
       ) : (
         <Button
           onClick={onOpenSettings}
