@@ -182,7 +182,7 @@ export function SessionTranscriptDialog({
       <DialogContent
         flush
         initialFocus={false}
-        overlayClassName="bg-black/45 backdrop-blur-[2px]"
+        overlayClassName="bg-overlay backdrop-blur-[2px]"
         className="flex max-h-[82vh] flex-col overflow-hidden rounded-[16px] sm:max-w-[660px]"
       >
         <DialogHeader className="shrink-0 gap-2 border-b border-hairline-soft bg-surface-card px-5 pt-4 pb-3.5 pr-12">

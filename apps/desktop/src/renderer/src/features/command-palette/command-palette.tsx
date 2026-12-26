@@ -605,7 +605,7 @@ export function CommandPalette({
                   <span
                     aria-hidden="true"
                     data-expand=""
-                    className="absolute top-1.5 right-1.5 rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
+                    className="absolute top-1.5 right-1.5 rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-floor-hover hover:text-ink"
                   >
                     <ChevronDownIcon
                       className={cn(

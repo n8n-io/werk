@@ -3,14 +3,16 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 const alertVariants = cva(
-  "group/alert relative grid w-full gap-0.5 rounded-xs border px-2.5 py-2 text-left text-sm has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] has-[>svg]:gap-x-2 *:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
+  "group/alert relative grid w-full gap-0.5 rounded-(--radius-card) border px-3.5 py-2.5 text-left text-sm has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] has-[>svg]:gap-x-2 *:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-card text-card-foreground",
+        default: "border-hairline bg-surface text-ink *:data-[slot=alert-description]:text-muted-ink",
+        warning:
+          "border-warning-ink/20 bg-warning-soft text-ink *:data-[slot=alert-description]:text-muted-ink *:[svg]:text-warning-ink",
         destructive:
           // Matches the key error card: hairline frame on the card surface, ink text, muted icon.
-          "rounded-[12px] border-error-ink/15 bg-error-soft px-3.5 py-2.5 text-ink *:data-[slot=alert-description]:text-muted-ink *:[svg]:text-error-ink",
+          "border-error-ink/15 bg-error-soft text-ink *:data-[slot=alert-description]:text-muted-ink *:[svg]:text-error-ink",
       },
     },
     defaultVariants: {

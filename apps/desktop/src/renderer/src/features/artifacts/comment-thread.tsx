@@ -42,7 +42,7 @@ function stateOf(
 const TONES: Record<Tone, string> = {
   warn: 'bg-warning-soft text-warning-ink',
   done: 'bg-success-soft text-success-ink',
-  agent: 'bg-accent-3/20 text-cta',
+  agent: 'bg-accent-3/20 text-attention-ink',
   plain: 'bg-floor-hover text-muted-ink',
 };
 
@@ -164,7 +164,7 @@ export function ThreadView({
             <li key={m.id} className="space-y-1 px-3 py-2.5">
               <div className="flex items-center gap-1.5 type-caption text-muted-ink">
                 {m.author === 'agent' ? (
-                  <SparklesIcon size={11} className="text-cta" />
+                  <SparklesIcon size={11} className="text-attention-ink" />
                 ) : (
                   <UserRoundIcon size={11} className="text-muted-ink" />
                 )}
@@ -177,7 +177,7 @@ export function ThreadView({
               </div>
               <p className="type-small leading-snug break-words whitespace-pre-wrap text-ink">
                 {m.author === 'user' && m.state === 'sent' && (
-                  <span className="mr-1 rounded-md bg-accent-3/20 px-1 text-cta">
+                  <span className="mr-1 rounded-md bg-accent-3/20 px-1 text-attention-ink">
                     {MENTION}
                   </span>
                 )}
@@ -188,7 +188,10 @@ export function ThreadView({
           {progress && (
             <li className="flex items-center gap-1.5 px-3 py-2 type-caption text-muted-ink">
               {progress === 'working' ? (
-                <LoaderCircleIcon size={12} className="animate-spin text-cta" />
+                <LoaderCircleIcon
+                  size={12}
+                  className="animate-spin text-attention-ink"
+                />
               ) : (
                 <ClockIcon size={12} />
               )}

@@ -54,7 +54,7 @@
   font-size: 13px;
   line-height: 1.4;
   font-weight: 600;
-  color: var(--color-muted-ink);
+  color: var(--color-muted);
 }
 
 .loop-doc-editor .ProseMirror strong {
@@ -122,7 +122,7 @@
   border-left: 2px solid var(--color-hairline-strong);
   border-radius: 0 6px 6px 0;
   background: color-mix(in srgb, var(--color-surface-card) 45%, transparent);
-  color: var(--color-muted-ink);
+  color: var(--color-muted);
 }
 
 .loop-doc-editor .ProseMirror blockquote p {
@@ -212,7 +212,7 @@
 }
 
 .loop-doc-editor .ProseMirror hr.ProseMirror-selectednode {
-  border-top: 2px solid var(--color-accent);
+  border-top: 2px solid var(--color-primary);
 }
 
 .loop-doc-editor .ProseMirror table {

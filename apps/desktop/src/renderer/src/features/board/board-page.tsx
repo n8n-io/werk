@@ -603,7 +603,7 @@ export function BoardPage({
                               onClick={() => void handleRemove(card.id)}
                               disabled={isBusy}
                               title="Remove from board"
-                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                             >
                               <XIcon size={12} />
                             </button>
@@ -909,7 +909,7 @@ function BotActivityRow({
         type="button"
         disabled={!bot}
         onClick={() => bot && onOpenThread(bot.threadId)}
-        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default"
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-floor-hover hover:text-ink disabled:cursor-default"
       >
         {bot ? (
           <BotFace
@@ -942,7 +942,7 @@ function BotActivityRow({
         type="button"
         disabled={!bot}
         onClick={() => bot && onOpenThread(bot.threadId)}
-        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default"
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-floor-hover hover:text-ink disabled:cursor-default"
       >
         {bot ? (
           <BotFace
@@ -968,7 +968,7 @@ function BotActivityRow({
       type="button"
       disabled={!bot}
       onClick={() => bot && onOpenThread(bot.threadId)}
-      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors enabled:hover:bg-hairline-soft/60 hover:text-ink disabled:cursor-default"
+      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors enabled:hover:bg-floor-hover hover:text-ink disabled:cursor-default"
     >
       {bot ? (
         <BotFace face={bot.face} shape={bot.shape} size={14} seed={bot.name} />
@@ -1068,7 +1068,7 @@ function StageDrawer({
         <button
           type="button"
           onClick={onClose}
-          className="rounded p-1 text-muted-ink hover:bg-hairline-soft hover:text-ink"
+          className="rounded p-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
         >
           <XIcon size={14} />
         </button>

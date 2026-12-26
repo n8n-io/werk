@@ -1527,7 +1527,7 @@ function SwapInfo({
         render={
           <button
             type="button"
-            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-amber-700 dark:text-amber-500 hover:bg-hairline-soft cursor-pointer aria-disabled:cursor-help"
+            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-warning-ink hover:bg-floor-hover cursor-pointer aria-disabled:cursor-help"
             aria-label={onReview ? 'Review swap with ' + main : reason}
             aria-disabled={!onReview}
             onClick={onReview}

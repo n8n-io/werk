@@ -358,7 +358,10 @@ export function CommentsBar({
     >
       {working > 0 && (
         <span className="flex items-center gap-1.5 type-small text-ink">
-          <LoaderCircleIcon size={13} className="animate-spin text-cta" />
+          <LoaderCircleIcon
+            size={13}
+            className="animate-spin text-attention-ink"
+          />
           {AGENT_NAME} is working on {plural(working, 'comment')}
         </span>
       )}
@@ -379,7 +382,7 @@ export function CommentsBar({
           <button
             type="button"
             onClick={onSend}
-            className="flex h-7 items-center gap-1.5 rounded-full bg-cta px-3 type-caption font-medium text-on-cta"
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-ink px-3 type-caption font-medium text-surface transition-colors hover:bg-ink/85"
           >
             <SendIcon size={12} />
             Send to agent

@@ -34,7 +34,7 @@ export function CopyButton({
             type="button"
             aria-label={label}
             className={cn(
-              'shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100',
+              'shrink-0 cursor-pointer rounded-(--radius-xs) p-1 text-muted-ink transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100',
               copied
                 ? 'opacity-100'
                 : 'opacity-0 [@media(hover:none)]:opacity-100',

@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {Switch} from '@/components/ui/switch';
 import {useMcpView} from '@/features/mcp';
 
 function SettingRow({
@@ -80,22 +81,7 @@ function TogglePill({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40 ${
-        checked ? 'bg-cta' : 'bg-surface-strong ring-1 ring-hairline-strong'
-      }`}
-    >
-      <span
-        className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-          checked ? 'translate-x-4.5 bg-on-cta' : 'translate-x-0.5 bg-muted-ink'
-        }`}
-      />
-    </button>
+    <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
   );
 }
 
@@ -126,11 +112,11 @@ function statusPill(src: TodoSourceStatus): {
     case 'built-in':
       return {label: 'Built-in', tone: 'text-muted-ink bg-surface'};
     case 'connected':
-      return {label: 'Connected', tone: 'text-emerald-400 bg-emerald-500/10'};
+      return {label: 'Connected', tone: 'bg-success-soft text-success-ink'};
     case 'needs-auth':
       return {label: 'Needs sign-in', tone: 'text-warning-ink bg-warning-soft'};
     case 'error':
-      return {label: 'Sync error', tone: 'text-rose-400 bg-rose-500/10'};
+      return {label: 'Sync error', tone: 'bg-error-soft text-error-ink'};
     case 'unavailable':
       return {label: 'Mac only', tone: 'text-muted-soft bg-surface'};
     default:

@@ -80,21 +80,32 @@ const ROOT_THEME_VARS = [
   '--color-floor',
   '--color-surface',
   '--color-surface-soft',
+  '--color-surface-card',
+  '--color-surface-strong',
   '--color-ink',
+  '--color-body',
   '--color-muted',
   '--color-muted-soft',
   '--color-hairline',
   '--color-hairline-soft',
+  '--color-hairline-strong',
   '--color-primary',
   '--color-on-primary',
   '--color-attention-ink',
   '--color-selected',
+  '--color-danger',
   '--color-success-ink',
   '--color-success-soft',
+  '--color-info-ink',
+  '--color-info-soft',
   '--color-warning-ink',
   '--color-warning-soft',
   '--color-error-ink',
   '--color-error-soft',
+  '--radius-xs',
+  '--radius-control',
+  '--radius-card',
+  '--radius-pill',
   '--font-sans',
   '--font-mono',
 ] as const;
@@ -223,7 +234,12 @@ function SandboxedModHtml({
     const mo = new MutationObserver(() => pushTheme());
     mo.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-color-mode', 'data-theme', 'class'],
+      attributeFilter: [
+        'data-color-mode',
+        'data-theme',
+        'data-user-theme',
+        'class',
+      ],
     });
 
     return () => {

@@ -5,7 +5,7 @@
 - **Understand the codebase before acting.** Many architectural decisions in this repo are undocumented. Read and understand the surrounding code holistically, then plan with confidence and evidence before making changes.
 - **Solve the root problem, don't patch fix.** Understand the core problem and why it occurs before changing code. Avoid narrow workarounds or overfitting to a single use case.
 - **Design for every supported OS and runtime.** Account for macOS, Linux, and Windows, as well as both local and cloud runtimes, before settling on a solution.
-- **Follow existing design and UX patterns.** Reuse established components, visual language, and interaction patterns across the app instead of introducing one-off UI.
+- **Follow existing design and UX patterns.** Reuse established components (`apps/desktop/src/renderer/src/components/ui/`), semantic tokens (`apps/desktop/src/renderer/src/styles/themes/`), and rules in `docs/design-system.md` (enforced by `apps/desktop/test/design-tokens.test.ts`) instead of introducing raw colors or one-off UI.
 - **Harden the solution.** Spend time on edge cases, failure modes, and regressions rather than stopping at the first thing that works.
 - **Verify end-to-end.** Test the real user journey thoroughly in a live dev Electron app (and use a VM to verify cross-OS behavior when relevant).
 

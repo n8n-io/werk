@@ -90,7 +90,7 @@ function SidebarAction({className, ...props}: ComponentProps<typeof Button>) {
       variant="ghost"
       size="icon-xs"
       className={cn(
-        'cursor-pointer rounded-(--radius-xs) border-0 text-muted-ink hover:bg-hairline-soft hover:text-ink aria-expanded:bg-transparent aria-expanded:text-muted-ink',
+        'cursor-pointer rounded-(--radius-xs) border-0 text-muted-ink hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-muted-ink',
         className,
       )}
       {...props}

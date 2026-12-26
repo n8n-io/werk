@@ -23,7 +23,7 @@ const TONE_DOT: Record<ModUiTone, string> = {
 };
 
 const TONE_BADGE: Record<ModUiTone, string> = {
-  neutral: 'bg-muted-soft text-muted',
+  neutral: 'bg-muted-soft text-muted-ink',
   good: 'bg-success-soft text-success-ink',
   warn: 'bg-warning-soft text-warning-ink',
   bad: 'bg-error-soft text-error-ink',
@@ -77,7 +77,7 @@ function NavItemRow({
 
   const iconEl = item.icon
     ? createElement(modIcon(item.icon), {
-        className: 'size-3.5 shrink-0 text-muted',
+        className: 'size-3.5 shrink-0 text-muted-ink',
       })
     : null;
 
@@ -102,7 +102,7 @@ function NavItemRow({
           'group flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition-colors',
           item.active
             ? 'bg-surface-soft font-medium text-ink'
-            : 'text-ink/85 hover:bg-muted-soft/70 hover:text-ink',
+            : 'text-ink/85 hover:bg-floor-hover hover:text-ink',
         )}
       >
         {hasChildren && item.collapsible !== false ? (
@@ -112,7 +112,7 @@ function NavItemRow({
               e.stopPropagation();
               toggleCollapse(item.id, isCollapsed);
             }}
-            className="flex size-4 shrink-0 items-center justify-center rounded text-muted hover:text-ink"
+            className="flex size-4 shrink-0 items-center justify-center rounded text-muted-ink hover:text-ink"
           >
             {isCollapsed ? (
               <ChevronRight className="size-3.5" />
@@ -131,7 +131,7 @@ function NavItemRow({
         <span className="min-w-0 flex-1 truncate">
           <span className="block truncate">{item.label}</span>
           {item.subtitle ? (
-            <span className="block truncate text-[11px] text-muted">
+            <span className="block truncate text-[11px] text-muted-ink">
               {item.subtitle}
             </span>
           ) : null}
@@ -195,14 +195,14 @@ function DeclarativeRailNav({
         <div className="flex items-center gap-1.5 px-2.5 pb-2 pt-1">
           {nav.searchPlaceholder ? (
             <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-ink" />
               <input
                 type="search"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
                 placeholder={nav.searchPlaceholder}
                 aria-label={nav.searchPlaceholder}
-                className="h-7 w-full rounded-md border border-hairline bg-surface pl-7 pr-2 text-xs text-ink placeholder:text-muted focus:border-primary focus:outline-none"
+                className="h-7 w-full rounded-md border border-hairline bg-surface pl-7 pr-2 text-xs text-ink placeholder:text-muted-ink focus:border-primary focus:outline-none"
               />
             </div>
           ) : (
@@ -228,7 +228,7 @@ function DeclarativeRailNav({
                     action.rpcPayload,
                   )
                 }
-                className="flex h-7 items-center gap-1 rounded-md border border-hairline bg-surface px-2 text-xs text-ink/85 hover:bg-muted-soft hover:text-ink"
+                className="flex h-7 items-center gap-1 rounded-md border border-hairline bg-surface px-2 text-xs text-ink/85 hover:bg-floor-hover hover:text-ink"
               >
                 {iconEl}
                 {!iconEl ? <span>{action.label}</span> : null}
@@ -264,7 +264,7 @@ function DeclarativeRailNav({
                     }));
                   }}
                   className={cn(
-                    'mb-1 flex w-full items-center gap-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted',
+                    'mb-1 flex w-full items-center gap-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-ink',
                     section.collapsible && 'cursor-pointer hover:text-ink',
                   )}
                 >

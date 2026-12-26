@@ -279,7 +279,7 @@ export function BranchPicker({
           title={repo ? `${repo}'s branches` : 'Branches'}
           className={cn(
             BRANCH_LINE,
-            '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
+            '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-floor-hover hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
           )}
         >
           <GitBranchIcon size={10} className="shrink-0" />

@@ -6512,7 +6512,7 @@ export function App() {
             (hasItems || opening) &&
             (readOnlyLocal ? (
               <ComposerDock bot={false} className="pb-4 max-md:pb-3">
-                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted">
+                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted-ink">
                   <LaptopIcon className="size-4 shrink-0 text-muted-soft" />
                   <div className="min-w-0 flex-1">
                     <p className="type-caption font-medium text-ink">

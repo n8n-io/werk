@@ -210,7 +210,7 @@ export function Titlebar({
                           });
                         });
                     }}
-                    className="flex h-6 items-center gap-1 rounded-md border border-hairline bg-surface px-2 text-xs text-ink/85 hover:bg-muted-soft hover:text-ink"
+                    className="flex h-6 items-center gap-1 rounded-md border border-hairline bg-surface px-2 text-xs text-ink/85 hover:bg-floor-hover hover:text-ink"
                   >
                     {actionIconEl}
                     <span>{action.label}</span>

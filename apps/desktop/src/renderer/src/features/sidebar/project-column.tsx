@@ -240,7 +240,7 @@ function GroupByAction({
             type="button"
             aria-label="Group threads"
             title="Group threads"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft hover:text-ink"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
           />
         }
       >
@@ -612,7 +612,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             aria-label={`Change ${project.name}'s icon`}
             onClick={() => onEditProject(project)}
             // 24px to hover, but it takes the 16px of a row's icon, so the name lines up with the rows' text.
-            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-hairline-soft"
+            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-floor-hover"
           >
             <ProjectGlyph icon={project.icon} size={15} />
           </button>

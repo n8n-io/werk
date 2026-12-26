@@ -122,7 +122,7 @@ function SlotKeycap({
             aria-hidden="true"
             className={cn(
               'shrink-0 text-[9.5px] font-semibold leading-none tabular-nums',
-              isPrimary ? 'text-on-cta/85' : 'text-cta',
+              isPrimary ? 'text-on-cta/85' : 'text-attention-ink',
             )}
           >
             {modCount}
@@ -217,7 +217,7 @@ function InteractiveMockRow({
                   aria-hidden="true"
                   className={cn(
                     'shrink-0 text-[10px] font-semibold leading-none tabular-nums',
-                    isPrimary ? 'text-on-cta/85' : 'text-cta',
+                    isPrimary ? 'text-on-cta/85' : 'text-attention-ink',
                   )}
                 >
                   {modCount}
