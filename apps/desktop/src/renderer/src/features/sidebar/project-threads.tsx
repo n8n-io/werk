@@ -32,6 +32,7 @@ import type {Place} from '@/lib/places';
 import {effectiveThreadGroupBy, useThreadGroupBy} from '@/lib/thread-group-by';
 
 import {GitNotice} from './git-notice';
+import {useHiddenWorktrees} from './hidden-worktrees';
 import {setSwitchable, useMachineSide} from './machine-side';
 import {ManageWorktreesDialog} from './manage-worktrees-dialog';
 import {MoreFewer} from './more-fewer';
@@ -261,7 +262,16 @@ export function ProjectThreads({
   const [creating, setCreating] = useState<Creating[]>([]);
   /** Worktrees on disk the sidebar doesn't have, read again whenever the project's worktrees or git state change. */
   const [outside, setOutside] = useState<OutsideWorktree[]>([]);
-  const [managing, setManaging] = useState<'outside' | 'in-loop' | null>(null);
+  const [managing, setManaging] = useState<
+    'outside' | 'in-loop' | 'hidden' | null
+  >(null);
+
+  const {
+    hiddenIds,
+    hide: hideWorktreeIds,
+    unhide: unhideWorktreeIds,
+  } = useHiddenWorktrees(project.id);
+
   const outsideOn = !cloudHome && localStatus?.git === true;
   const tracked = project.worktrees.length;
 
@@ -457,10 +467,55 @@ export function ProjectThreads({
       .catch(err => setNotice({error: ipcErrorMessage(err)}))
       .finally(() => {
         dismissNotice(progress);
+        unhideWorktreeIds([worktreeId]);
         void reload(placement).finally(() =>
           setRemoving(all => all.filter(r => r !== entry)),
         );
       });
+  };
+
+  const handleHideWorktrees = (ids: string[]) => {
+    const added = hideWorktreeIds(ids);
+    if (!added.length) return;
+    const names = added.map(
+      id => project.worktrees.find(w => w.id === id)?.name ?? id,
+    );
+
+    const title =
+      added.length === 1
+        ? `Hidden ${names[0]}`
+        : `Hidden ${added.length} worktrees`;
+
+    const noticeId = showNotice({
+      tone: 'done',
+      title,
+      lines: ['Still on disk — restore anytime from Manage worktrees.'],
+      actions: [
+        {
+          label: 'Undo',
+          onClick: () => {
+            unhideWorktreeIds(added);
+            dismissNotice(noticeId);
+          },
+        },
+      ],
+    });
+  };
+
+  const handleUnhideWorktrees = (ids: string[]) => {
+    const restored = unhideWorktreeIds(ids);
+    if (!restored.length) return;
+    const names = restored.map(
+      id => project.worktrees.find(w => w.id === id)?.name ?? id,
+    );
+
+    showNotice({
+      tone: 'done',
+      title:
+        restored.length === 1
+          ? `Restored ${names[0]}`
+          : `Restored ${restored.length} worktrees`,
+    });
   };
 
   /** Adds the picked worktrees from disk in one go, with one notice for them all; none of them opens. */
@@ -528,6 +583,9 @@ export function ProjectThreads({
       prs={targetPlacement === 'cloud' ? cloudPrs : localPrs}
       found={targetPlacement === 'local' ? outside : []}
       initialTab={managing}
+      hiddenIds={hiddenIds}
+      onHideWorktrees={handleHideWorktrees}
+      onUnhideWorktrees={handleUnhideWorktrees}
       onClose={() => setManaging(null)}
       onImport={importWorktrees}
       onDeleteOutside={deleteOutsideWorktrees}
@@ -590,9 +648,14 @@ export function ProjectThreads({
       group.id,
     );
 
+    const shownWorktrees = visibleWorktrees.filter(w => !hiddenIds.has(w.id));
+    const hiddenCount = visibleWorktrees.filter(
+      w => (w.placement ?? 'local') === targetPlacement && hiddenIds.has(w.id),
+    ).length;
+
     const shared: PlaceShared = {
       project,
-      visibleWorktrees,
+      visibleWorktrees: shownWorktrees,
       groupId: group.id,
       threads: visibleThreads,
       activeThreadId: active ? workspace.activeThreadId : null,
@@ -627,6 +690,9 @@ export function ProjectThreads({
       onRemoveWorktree: removeWorktree,
       outsideCount: outsideOn && group.id === 'default' ? outside.length : 0,
       onImportWorktrees: () => setManaging('outside'),
+      hiddenCount,
+      onManageHidden: () => setManaging('hidden'),
+      onHideWorktree: id => handleHideWorktrees([id]),
     };
 
     // Grouped by issue status (only while connected) or by PR status (only on git placements), else falls back to default.
