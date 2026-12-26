@@ -13,6 +13,7 @@ import {
   type RmOptions,
   writeFileSync,
 } from 'node:fs';
+import {tmpdir} from 'node:os';
 import {delimiter, dirname, join, normalize, resolve} from 'node:path';
 
 import {prepareWindowsShellCommand} from '@n8n-werk/sandbox';
@@ -68,6 +69,9 @@ export interface PlatformAdapter {
   readonly gitFlags: readonly string[];
 }
 
+/** What macOS allows, the least of all. */
+const MAX_SOCKET_PATH = 103;
+
 function makePosixAdapter(openCmd: 'open' | 'xdg-open'): PlatformAdapter {
   return {
     pathDelimiter: ':',
@@ -91,9 +95,11 @@ function makePosixAdapter(openCmd: 'open' | 'xdg-open'): PlatformAdapter {
       secure: endpoint => chmodSync(endpoint, 0o600),
       cleanup: endpoint => rmSync(endpoint, {force: true}),
       process: (dir, id) => {
-        const path = join(dir, `${id}.sock`);
+        const marker = join(dir, `${id}.sock`);
 
-        return {path, marker: path};
+        return Buffer.byteLength(marker) <= MAX_SOCKET_PATH
+          ? {path: marker, marker}
+          : {path: join(tmpdir(), `n8n-werk-${id}.sock`), marker};
       },
     },
     processCommand(pid) {

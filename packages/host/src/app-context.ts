@@ -3,7 +3,6 @@ import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import type {Session} from '@n8n-werk/core';
 import {
   type Catalog,
   CommitAttributionTracker,

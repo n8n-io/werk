@@ -69,6 +69,8 @@ export class ProcessSocket {
       const {path, marker} = osPlatform.ipc.process(this.dir, id);
       if (!(await isDead(path))) continue;
       await release(id);
+      if (path !== marker && process.platform !== 'win32')
+        rmSync(path, {force: true});
       rmSync(marker, {force: true});
     }
   }

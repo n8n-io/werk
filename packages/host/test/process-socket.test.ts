@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
 
 import {ProcessSocket} from '../src/threads/process-socket.ts';
 
@@ -15,9 +15,10 @@ const dead = async (from: ProcessSocket) => {
   return ids;
 };
 
-test('a process counts as dead only once it is killed, and is released once', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'werk-procs-'));
-  t.after(() => rmSync(dir, {recursive: true, force: true}));
+async function releasedOnce(t: TestContext, folder: string) {
+  const top = mkdtempSync(join(tmpdir(), 'werk-procs-'));
+  const dir = join(top, folder);
+  t.after(() => rmSync(top, {recursive: true, force: true}));
   const mine = await ProcessSocket.open(dir);
   const module = new URL('../src/threads/process-socket.ts', import.meta.url);
   const child = spawn(
@@ -52,18 +53,10 @@ test('a process counts as dead only once it is killed, and is released once', as
   assert.deepEqual(await dead(mine), []);
   await mine.close();
   assert.deepEqual(readdirSync(join(dir, 'procs')), []);
-});
+}
 
-test('a folder whose path is too long for a socket still opens', async t => {
-  const dir = join(mkdtempSync(join(tmpdir(), 'werk-procs-')), 'x'.repeat(120));
-  const log = console.error;
-  console.error = () => {};
-  t.after(() => {
-    console.error = log;
-    rmSync(dir, {recursive: true, force: true});
-  });
+test('a process counts as dead only once it is killed, and is released once', t =>
+  releasedOnce(t, ''));
 
-  const mine = await ProcessSocket.open(dir);
-  assert.deepEqual(await dead(mine), []);
-  await mine.close();
-});
+test('also in a folder whose path is too long for a socket', t =>
+  releasedOnce(t, 'x'.repeat(120)));
