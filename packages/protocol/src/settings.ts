@@ -67,6 +67,23 @@ export const ModelReasoning = z.object({
 });
 export type ModelReasoning = z.infer<typeof ModelReasoning>;
 
+/** Detected or configured capabilities of a model. */
+export const ModelCapabilities = z.object({
+  /** Whether the model supports tool / function calling (required for agent workflows). */
+  tools: z.boolean().optional(),
+  /** Whether the model accepts image / vision input. */
+  vision: z.boolean().optional(),
+  /** Whether the model accepts PDF input. */
+  pdf: z.boolean().optional(),
+  /** Whether the model supports reasoning / thinking output. */
+  reasoning: z.boolean().optional(),
+  /** Whether the model supports structured output / JSON schema mode. */
+  structuredOutput: z.boolean().optional(),
+  /** Whether the model supports streaming responses. */
+  streaming: z.boolean().optional(),
+});
+export type ModelCapabilities = z.infer<typeof ModelCapabilities>;
+
 /** One price in USD per million tokens, as a user types it for a custom model. */
 const Rate = z.number().nonnegative().max(10_000);
 
@@ -113,6 +130,10 @@ export const ModelSummary = z.object({
   credentialId: z.string().nullable(),
   /** Custom models: the price the user entered, or null when none was. Catalog models are priced from models.dev. */
   price: CustomModelPrice.nullable(),
+  /** Detected or configured model capabilities (tool calling, vision, structured output, etc.). */
+  capabilities: ModelCapabilities.optional(),
+  /** True when this model runs on a local inference server (no external cloud connection). */
+  isLocal: z.boolean().optional(),
   /** Where this model's key comes from right now. */
   keySource: ModelKeySource,
 });
@@ -160,6 +181,8 @@ export const CredentialSummary = z.object({
   status: CredentialStatus,
   /** Why the last check failed, safe to show. */
   statusMessage: z.string().optional(),
+  /** True when this credential connects to a local inference server (Ollama, LM Studio, localhost/LAN). */
+  isLocal: z.boolean().optional(),
   /** How many models use it. */
   modelCount: z.number(),
 });
@@ -418,6 +441,8 @@ export const AddModelInput = z.discriminatedUnion('kind', [
     reasoning: z.union([z.literal('toggle'), z.array(text(40)).max(20)]),
     /** What it costs; without one, its calls count tokens but no spend. */
     price: CustomModelPrice.optional(),
+    /** Optional capability overrides for custom / local models. */
+    capabilities: ModelCapabilities.optional(),
   }),
 ]);
 export type AddModelInput = z.infer<typeof AddModelInput>;
@@ -442,6 +467,8 @@ export const ModelUpdate = z.strictObject({
     .optional(),
   /** Custom models only: what it costs; null clears it. Applies to calls from then on. */
   price: CustomModelPrice.nullable().optional(),
+  /** Capability overrides (e.g. vision, tool calling, structured output) for local/custom models. */
+  capabilities: ModelCapabilities.nullable().optional(),
 });
 export type ModelUpdate = z.infer<typeof ModelUpdate>;
 

@@ -62,7 +62,9 @@ export async function modelForRun(
           ? {providerId}
           : {providerId: 'custom', adapter: 'openai-compatible'}),
         baseURL: baseUrl,
-        apiKey: key ?? 'none',
+        ...(key || (provider && !provider.local)
+          ? {apiKey: key ?? 'none'}
+          : {}),
       });
 
       credentialId = settings.credentials.find(c => c.name === name)?.id;

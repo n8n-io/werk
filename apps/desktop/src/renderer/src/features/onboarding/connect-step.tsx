@@ -52,7 +52,8 @@ function keyPlaceholder(provider: ProviderId): string {
   if (provider === 'openrouter') return 'sk-or-…';
   if (provider === 'google') return 'AIza…';
   if (provider === BIFROST) return 'sk-bf-…';
-  if (provider === LOCAL) return 'optional';
+  if (provider === LOCAL || provider === 'ollama' || provider === 'lmstudio')
+    return 'optional';
 
   return 'sk-…';
 }
@@ -223,21 +224,26 @@ export function ConnectStep({
     subscriptionAction = 'Try again';
   }
 
-  const needsBaseURL = !useSubscription && (provider === LOCAL || isBifrost);
+  const isLocalProvider = provider === 'ollama' || provider === 'lmstudio';
+  const isOptionalKey = provider === LOCAL || isLocalProvider;
+  const needsBaseURL =
+    !useSubscription && (provider === LOCAL || isLocalProvider || isBifrost);
+
   const effectiveKeyUrl = isBifrost ? bifrostVirtualKeysURL(baseURL) : keyUrl;
 
   let keyLabel = `${providerName} API key`;
-  if (provider === LOCAL) keyLabel = 'API key (optional)';
+  if (isOptionalKey) keyLabel = 'API key (optional)';
   else if (isBifrost) keyLabel = 'Virtual key';
 
   let cardHeading = `${providerName} API key`;
   if (isBifrost) cardHeading = 'Bifrost Gateway';
+  else if (isLocalProvider) cardHeading = `${providerName} (Local)`;
   else if (provider === LOCAL) cardHeading = 'Custom endpoint';
 
   const canSubmit = useSubscription
     ? !busy
     : !busy &&
-      (Boolean(apiKey.trim()) || provider === LOCAL) &&
+      (Boolean(apiKey.trim()) || isOptionalKey) &&
       (!needsBaseURL || Boolean(baseURL.trim()));
 
   return (
@@ -670,7 +676,9 @@ export function ConnectStep({
                     >
                       {isBifrost
                         ? 'Gateway URL'
-                        : 'Base URL (OpenAI-compatible)'}
+                        : isLocalProvider
+                          ? 'Server URL'
+                          : 'Base URL (OpenAI-compatible)'}
                     </label>
                     <input
                       id="onboarding-base-url"
@@ -683,7 +691,9 @@ export function ConnectStep({
                       placeholder={
                         isBifrost
                           ? 'https://bifrost.example.com'
-                          : 'http://localhost:11434/v1'
+                          : provider === 'lmstudio'
+                            ? 'http://localhost:1234/v1'
+                            : 'http://localhost:11434/v1'
                       }
                       onChange={e => onBaseURLChange(e.target.value)}
                       onKeyDown={e => {

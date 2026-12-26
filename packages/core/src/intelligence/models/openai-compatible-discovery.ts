@@ -1,3 +1,5 @@
+import type {ModelCapabilities} from '@n8n-werk/protocol';
+
 import {bifrostModelLookup, isBifrostChatModel} from './bifrost.ts';
 import {
   baseURLProblem,
@@ -5,6 +7,16 @@ import {
   type CatalogModel,
   defaultEffort,
 } from './catalog.ts';
+import {
+  discoverLMStudioModels,
+  discoverOllamaModels,
+  isLocalBaseURL,
+  isLocalProvider,
+  LMSTUDIO_PROVIDER_ID,
+  normalizeLocalBaseURL,
+  OLLAMA_PROVIDER_ID,
+  REASONING_NAME_RE,
+} from './local-providers.ts';
 import type {ModelConfig} from './model-config.ts';
 
 const DEFAULT_OPENAI_COMPATIBLE_CONTEXT = 128_000;
@@ -67,9 +79,19 @@ export async function discoverOpenAICompatibleModels(
   catalog: Catalog,
   opts: {fetch?: typeof fetch; timeoutMs?: number; providerName?: string} = {},
 ): Promise<CatalogModel[] | null> {
-  const root = baseURL.trim().replace(/\/+$/, '');
+  const root = normalizeLocalBaseURL(providerId, baseURL);
   const problem = baseURLProblem(root);
   if (problem) throw new Error(problem);
+
+  // Use native metadata APIs for Ollama and LM Studio when available to get accurate
+  // context windows, tool-calling, vision, and thinking capabilities; fall back to /models.
+  if (providerId === OLLAMA_PROVIDER_ID) {
+    const native = await discoverOllamaModels(root, apiKey, catalog, opts);
+    if (native && native.length > 0) return native;
+  } else if (providerId === LMSTUDIO_PROVIDER_ID) {
+    const native = await discoverLMStudioModels(root, apiKey, catalog, opts);
+    if (native && native.length > 0) return native;
+  }
 
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 8_000;
@@ -129,26 +151,56 @@ export async function discoverOpenAICompatibleModels(
     seen.add(id);
 
     const {model: match, lab} = lookupProviderModel(catalog, providerId, id);
-    const contextFromApi =
-      typeof (item as {context_length?: unknown}).context_length === 'number' &&
-      (item as {context_length: number}).context_length > 0
-        ? (item as {context_length: number}).context_length
+    const rec = item as Record<string, unknown>;
+    const positiveInt = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 1024 ? v : undefined;
+
+    const meta =
+      rec.meta && typeof rec.meta === 'object'
+        ? (rec.meta as Record<string, unknown>)
         : undefined;
+
+    const contextFromApi =
+      positiveInt(rec.loaded_context_length) ??
+      positiveInt(rec.max_model_len) ??
+      positiveInt(rec.context_length) ??
+      positiveInt(rec.max_context_length) ??
+      positiveInt(meta?.n_ctx_train);
+
+    const localEndpoint = isLocalProvider(providerId) || isLocalBaseURL(root);
+    const hasVision = match ? match.input.includes('image') : !localEndpoint;
+
+    const inferredReasoning =
+      match?.reasoning ??
+      (REASONING_NAME_RE.test(id)
+        ? ({via: 'toggle', levels: ['off', 'on']} as const)
+        : null);
+
+    const capabilities: ModelCapabilities = {
+      ...(match ? {tools: true} : {}),
+      vision: hasVision,
+      pdf: Boolean(match?.input.includes('pdf')),
+      reasoning: Boolean(inferredReasoning),
+      streaming: true,
+    };
 
     models.push({
       id,
       name: match?.name ?? friendlyModelName(id),
       providerId,
       contextWindow:
-        match?.contextWindow ??
         contextFromApi ??
+        match?.contextWindow ??
         DEFAULT_OPENAI_COMPATIBLE_CONTEXT,
       maxOutput: match?.maxOutput ?? 0,
-      reasoning: match?.reasoning ?? null,
+      reasoning: inferredReasoning
+        ? {via: inferredReasoning.via, levels: [...inferredReasoning.levels]}
+        : null,
       cost: match?.cost,
       ...(match?.fastMode ? {fastMode: match.fastMode} : {}),
       releaseDate: match?.releaseDate ?? '',
-      input: match?.input ?? ['image'],
+      input: match?.input ?? (hasVision ? ['image'] : []),
+      capabilities,
       ...(lab ? {lab} : {}),
     });
   }
@@ -207,5 +259,6 @@ export function configFromOpenAICompatibleModel(
     reasoning,
     effort: defaultEffort(reasoning),
     ...(meta?.fastMode ? {fastMode: meta.fastMode} : {}),
+    ...(meta?.capabilities ? {capabilities: meta.capabilities} : {}),
   };
 }

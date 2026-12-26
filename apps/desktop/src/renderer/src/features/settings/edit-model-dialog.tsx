@@ -66,6 +66,7 @@ export function EditModelDialog({
                 reasoning: input.reasoning,
                 // Blank boxes clear a price that was set.
                 price: input.price ?? null,
+                capabilities: input.capabilities ?? null,
               });
 
               onClose();

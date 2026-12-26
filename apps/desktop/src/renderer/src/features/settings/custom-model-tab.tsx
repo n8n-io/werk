@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {Switch} from '@/components/ui/switch';
 import {parsePrice, PRICE_FIELDS, priceText} from '@/lib/custom-price';
 import {capitalize} from '@/lib/model-format';
 
@@ -80,6 +81,18 @@ export function CustomTab({
   );
 
   const [prices, setPrices] = useState(() => priceText(model?.price));
+  const [supportsTools, setSupportsTools] = useState(
+    model?.capabilities?.tools ?? true,
+  );
+
+  const [supportsVision, setSupportsVision] = useState(
+    model?.capabilities?.vision ?? false,
+  );
+
+  const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(
+    model?.capabilities?.structuredOutput ?? true,
+  );
+
   const price = parsePrice(prices);
 
   const credential = credentials.find(c => c.id === credentialId);
@@ -105,6 +118,13 @@ export function CustomTab({
             contextWindow: Number(contextWindow),
             reasoning: CUSTOM_REASONING.find(r => r.id === reasoning)!.value,
             ...('price' in price && price.price && {price: price.price}),
+            capabilities: {
+              tools: supportsTools,
+              vision: supportsVision,
+              structuredOutput: supportsStructuredOutput,
+              reasoning: reasoning !== 'none',
+              streaming: true,
+            },
           },
         ]);
       }}
@@ -194,6 +214,54 @@ export function CustomTab({
             Starts at {capitalize(reasoning === 'toggle' ? 'off' : 'low')}.
           </FieldDescription>
         )}
+      </Field>
+      <Field>
+        <FieldLabel>Capabilities</FieldLabel>
+        <div className="divide-y divide-hairline-soft rounded-control border border-hairline bg-surface-soft/40">
+          <label className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block type-small font-medium text-ink">
+                Tool calling
+              </span>
+              <span className="block type-caption text-muted-ink">
+                Required for reading files, running commands, and using tools.
+              </span>
+            </span>
+            <Switch
+              checked={supportsTools}
+              onCheckedChange={setSupportsTools}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block type-small font-medium text-ink">
+                Vision (images)
+              </span>
+              <span className="block type-caption text-muted-ink">
+                Send attached images and screenshots to this model.
+              </span>
+            </span>
+            <Switch
+              checked={supportsVision}
+              onCheckedChange={setSupportsVision}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block type-small font-medium text-ink">
+                Structured output (JSON schema)
+              </span>
+              <span className="block type-caption text-muted-ink">
+                Use native JSON schema mode for titles, memory, and structured
+                steps.
+              </span>
+            </span>
+            <Switch
+              checked={supportsStructuredOutput}
+              onCheckedChange={setSupportsStructuredOutput}
+            />
+          </label>
+        </div>
       </Field>
       <Field>
         <FieldLabel>Price per 1M tokens</FieldLabel>

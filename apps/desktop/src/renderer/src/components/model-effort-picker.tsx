@@ -14,6 +14,7 @@ import {
 
 import {EffortIcon} from '@/components/icons';
 import {ModelAuthBadge} from '@/components/model-auth-badge';
+import {ModelCapabilityBadges} from '@/components/model-capability-badges';
 import {Button} from '@/components/ui/button';
 import {
   CommandFooter,
@@ -559,6 +560,12 @@ export function ModelEffortPicker({
                                 {r.id !== null && <RouteTag model={r.model} />}
                                 {authBadge && (
                                   <ModelAuthBadge badge={authBadge} />
+                                )}
+                                {r.model?.capabilities && (
+                                  <ModelCapabilityBadges
+                                    capabilities={r.model.capabilities}
+                                    compact
+                                  />
                                 )}
                                 {chosen && (
                                   <CheckIcon className="text-attention-ink!" />

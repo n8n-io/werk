@@ -78,6 +78,21 @@ export {
   configFromOpenAICompatibleModel,
   discoverOpenAICompatibleModels,
 } from './intelligence/models/openai-compatible-discovery.ts';
+export {
+  detectLocalProviders,
+  discoverLMStudioModels,
+  discoverOllamaModels,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
+  LMSTUDIO_PROVIDER_ID,
+  LOCAL_PROVIDERS,
+  type LocalProviderDef,
+  localProviderDef,
+  nativeApiRoot,
+  normalizeLocalBaseURL,
+  OLLAMA_PROVIDER_ID,
+} from './intelligence/models/local-providers.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,

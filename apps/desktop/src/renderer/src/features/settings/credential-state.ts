@@ -32,14 +32,28 @@ export function subscriptionLabel(c: CredentialSummary): string | null {
  * Short billing/auth badge for a model in pickers when it runs on a subscription
  * or when its provider has multiple credentials (e.g. both subscription and API key).
  */
+export function isLocalProviderId(providerId: string): boolean {
+  return providerId === 'ollama' || providerId === 'lmstudio';
+}
+
+export function isKeylessCredential(c: CredentialSummary): boolean {
+  return (
+    c.adapter === 'openai-compatible' &&
+    Boolean(c.baseURL) &&
+    (c.providerId === 'custom' || isLocalProviderId(c.providerId))
+  );
+}
+
 export function modelAuthBadge(
-  model: Pick<ModelSummary, 'credentialId' | 'providerId'>,
+  model: Pick<ModelSummary, 'credentialId' | 'providerId' | 'isLocal'>,
   credentials: readonly CredentialSummary[],
 ): string | null {
+  if (model.isLocal) return 'Local';
   if (!model.credentialId) return null;
   const cred = credentials.find(c => c.id === model.credentialId);
   if (!cred) return null;
 
+  if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
@@ -84,6 +98,7 @@ export function credentialAuthBadge(
   cred: CredentialSummary,
   credentials: readonly CredentialSummary[],
 ): string | null {
+  if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
@@ -98,9 +113,7 @@ export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||
     (c.adapter === 'google-vertex' && Boolean(c.project && c.location)) ||
-    (c.providerId === 'custom' &&
-      c.adapter === 'openai-compatible' &&
-      Boolean(c.baseURL))
+    isKeylessCredential(c)
   );
 }
 

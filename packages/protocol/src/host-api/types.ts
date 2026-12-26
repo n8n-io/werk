@@ -7,6 +7,7 @@ import type {
   CoreEvent,
   ExternalOrigin,
   MessageIntent,
+  ModelCapabilities,
   ModelReasoning,
   NetworkAccess,
   SettingsView,
@@ -21,6 +22,7 @@ export type {
   UsageFeature,
   CredentialSummary,
   FavoriteModel,
+  ModelCapabilities,
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
@@ -44,6 +46,8 @@ export interface ProviderSummary {
   /** How many of its models n8n Werk can use, from the models.dev catalog. */
   modelCount: number;
   docUrl?: string;
+  /** True for first-class local inference providers (Ollama, LM Studio). */
+  local?: boolean;
 }
 
 export type AppSettings = SettingsView;
@@ -59,12 +63,24 @@ export interface CatalogModelSummary {
   releaseDate: string;
   /** models.dev id of the lab that made it, for its logo; absent when unknown. */
   lab?: string;
+  /** Detected or catalog model capabilities (tools, vision, reasoning, structuredOutput, streaming). */
+  capabilities?: ModelCapabilities;
 }
 
 export interface CatalogProviderSummary {
   id: string;
   name: string;
   adapter: AdapterId;
+  models: CatalogModelSummary[];
+}
+
+/** A local inference server (Ollama, LM Studio) probed on this machine. */
+export interface DetectedLocalProvider {
+  providerId: 'ollama' | 'lmstudio';
+  name: string;
+  baseURL: string;
+  running: boolean;
+  modelCount: number;
   models: CatalogModelSummary[];
 }
 

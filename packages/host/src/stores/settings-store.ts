@@ -22,8 +22,13 @@ import {
   findApiKey,
   HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
   listProviders,
+  localProviderDef,
   type ModelConfig,
+  normalizeLocalBaseURL,
   type ModelKeys,
   type ModelSubscription,
   modelFastMode,
@@ -885,6 +890,8 @@ export class SettingsStore {
     if (this.isSubscriptionCredential(c)) return `${c.authKind}/${modelId}`;
     if (c.providerId === 'custom')
       return `custom/${c.id}/${c.providerId}/${modelId}`;
+    if (isLocalProvider(c.providerId))
+      return `${c.providerId}/${c.id}/${modelId}`;
 
     return `${c.providerId}/${modelId}`;
   }
@@ -1070,8 +1077,7 @@ export class SettingsStore {
           ? {project: credential.project, location: credential.location}
           : {}),
         ...(!apiKey &&
-        credential.providerId === 'custom' &&
-        credential.adapter === 'openai-compatible' &&
+        isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
         Boolean(credential.baseURL)
           ? {keyless: true}
           : {}),
@@ -1256,7 +1262,7 @@ export class SettingsStore {
       }
     } else if (
       !apiKey &&
-      !(input.providerId === 'custom' && adapter === 'openai-compatible')
+      !isKeylessOpenAICompatible(input.providerId, adapter)
     ) {
       throw new Error('Enter an API key.');
     }
@@ -1271,7 +1277,9 @@ export class SettingsStore {
     const baseURL =
       rawBaseURL && input.providerId === BIFROST_PROVIDER_ID
         ? normalizeBifrostGatewayURL(rawBaseURL)
-        : rawBaseURL;
+        : rawBaseURL && isLocalProvider(input.providerId)
+          ? normalizeLocalBaseURL(input.providerId, rawBaseURL)
+          : rawBaseURL;
 
     if (adapter === 'openai-compatible' && !baseURL)
       throw new Error(
@@ -1668,9 +1676,7 @@ export class SettingsStore {
 
     return Boolean(
       (c?.adapter === 'google-vertex' && c.project && c.location) ||
-      (c?.providerId === 'custom' &&
-        c.adapter === 'openai-compatible' &&
-        c.baseURL),
+      (c && isKeylessOpenAICompatible(c.providerId, c.adapter) && c.baseURL),
     );
   }
 
@@ -1710,7 +1716,9 @@ export class SettingsStore {
       const normalized =
         credential.providerId === BIFROST_PROVIDER_ID && u.baseURL.trim()
           ? normalizeBifrostGatewayURL(u.baseURL)
-          : u.baseURL.trim();
+          : isLocalProvider(credential.providerId) && u.baseURL.trim()
+            ? normalizeLocalBaseURL(credential.providerId, u.baseURL)
+            : u.baseURL.trim();
 
       if ((normalized || undefined) !== credential.baseURL) {
         if (!normalized && credential.adapter === 'openai-compatible')
@@ -1784,8 +1792,7 @@ export class SettingsStore {
         (credential.adapter === 'google-vertex' &&
           credential.project &&
           credential.location) ||
-        (credential.providerId === 'custom' &&
-          credential.adapter === 'openai-compatible' &&
+        (isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
           Boolean(credential.baseURL))
       ) {
         this.setCredentialKey(id, undefined);
@@ -1996,6 +2003,7 @@ export class SettingsStore {
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
           price: input.price,
+          capabilities: input.capabilities,
         });
 
         config.credentialId = credential.id;
@@ -2006,8 +2014,12 @@ export class SettingsStore {
           c => c.id === config.credentialId,
         );
 
-        // A custom endpoint can supply the same model as a direct connection.
-        if (endpoint?.providerId === 'custom') {
+        // A custom or local endpoint can have multiple instances supplying the same model ID.
+        if (
+          endpoint &&
+          (endpoint.providerId === 'custom' ||
+            isLocalProvider(endpoint.providerId))
+        ) {
           if (
             this.data.models.some(
               m =>
@@ -2018,7 +2030,10 @@ export class SettingsStore {
             )
           )
             continue;
-          config.id = `custom/${endpoint.id}/${config.id}`;
+          config.id =
+            endpoint.providerId === 'custom'
+              ? `custom/${endpoint.id}/${config.id}`
+              : `${endpoint.providerId}/${endpoint.id}/${input.modelId}`;
         } else if (this.isSubscriptionCredential(endpoint)) {
           // Subscription models stay separate from API-key catalog models for the same provider.
           config.id = `${endpoint.authKind}/${input.modelId}`;
@@ -2110,6 +2125,11 @@ export class SettingsStore {
       else if (u.contextLimit < 1000)
         throw new Error('Context window must be at least 1000 tokens.');
       else model.contextLimit = Math.floor(u.contextLimit);
+    }
+
+    if (u.capabilities !== undefined) {
+      if (u.capabilities === null) delete model.capabilities;
+      else model.capabilities = {...model.capabilities, ...u.capabilities};
     }
 
     if (u.credentialId !== undefined) {
@@ -2213,6 +2233,7 @@ export class SettingsStore {
       providerId: c.providerId,
       providerName:
         catalog[c.providerId]?.name ??
+        localProviderDef(c.providerId)?.name ??
         (c.providerId === 'custom'
           ? 'Custom endpoint'
           : c.providerId === BIFROST_PROVIDER_ID
@@ -2238,6 +2259,9 @@ export class SettingsStore {
             ? 'connected'
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
+      ...(isLocalProvider(c.providerId) || isLocalBaseURL(c.baseURL)
+        ? {isLocal: true}
+        : {}),
       modelCount: new Set([
         ...(supplied.get(c.id) ?? []),
         ...available.filter(m => m.credentialId === c.id).map(m => m.id),
@@ -2251,8 +2275,10 @@ export class SettingsStore {
           (credential.adapter === 'google-vertex' &&
             credential.project &&
             credential.location) ||
-          (credential.providerId === 'custom' &&
-            credential.adapter === 'openai-compatible' &&
+          (isKeylessOpenAICompatible(
+            credential.providerId,
+            credential.adapter,
+          ) &&
             Boolean(credential.baseURL))
         : findApiKey(config);
 
@@ -2261,7 +2287,10 @@ export class SettingsStore {
         name: config.name,
         providerId: config.providerId,
         providerName:
-          config.source === 'catalog' && credential?.providerId === 'custom'
+          config.source === 'catalog' &&
+          credential &&
+          (credential.providerId === 'custom' ||
+            isLocalProvider(credential.providerId))
             ? credential.name
             : config.providerName,
         modelId: config.modelId,
@@ -2280,6 +2309,12 @@ export class SettingsStore {
           : {}),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
+        ...(config.capabilities ? {capabilities: config.capabilities} : {}),
+        ...(credential?.isLocal ||
+        isLocalProvider(config.providerId) ||
+        isLocalBaseURL(config.baseURL)
+          ? {isLocal: true}
+          : {}),
         keySource: !found ? 'missing' : credential ? 'credential' : 'env',
       };
     });
@@ -2378,8 +2413,7 @@ export class SettingsStore {
       Boolean(credential.project && credential.location);
 
     const isKeylessCustom =
-      credential.providerId === 'custom' &&
-      credential.adapter === 'openai-compatible' &&
+      isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
       Boolean(credential.baseURL);
 
     if (!subscription && !apiKey && !hasAdc && !isKeylessCustom)

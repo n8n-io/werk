@@ -20,6 +20,7 @@ import {
 } from 'react';
 
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
+import {ModelCapabilityBadges} from '@/components/model-capability-badges';
 import {
   SettingsCard,
   SettingsHeader,
@@ -44,6 +45,8 @@ import {AddModelDialog} from './add-model-dialog';
 import {
   credentialStatus,
   hasCredentialAuth,
+  isKeylessCredential,
+  isLocalProviderId,
   isSubscriptionCredential,
   subscriptionLabel,
   subscriptionProviderFor,
@@ -97,15 +100,12 @@ export function ProviderPage({
   const canDiscoverSubscription =
     c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
 
-  const isKeylessCustomOpenAICompatible =
-    c.providerId === 'custom' &&
-    c.adapter === 'openai-compatible' &&
-    Boolean(c.baseURL);
+  const isKeylessOpenAICompatible = isKeylessCredential(c);
 
   const canDiscoverOpenAICompatible =
     !isBifrost &&
     c.adapter === 'openai-compatible' &&
-    (c.hasKey || isKeylessCustomOpenAICompatible);
+    (c.hasKey || isKeylessOpenAICompatible);
 
   const [discovering, setDiscovering] = useState(
     (isBifrost && c.hasKey && !!c.baseURL) ||
@@ -213,7 +213,9 @@ export function ProviderPage({
       ? `${c.authKind}/${id}`
       : c.providerId === 'custom'
         ? `custom/${c.id}/${c.providerId}/${id}`
-        : `${c.providerId}/${id}`;
+        : isLocalProviderId(c.providerId)
+          ? `${c.providerId}/${c.id}/${id}`
+          : `${c.providerId}/${id}`;
 
   // Show the credential picker when more than one saved credential in the same billing family can serve this model.
   const hasCredentialChoice = (m: ModelSummary) => {
@@ -438,7 +440,7 @@ export function ProviderPage({
                   ) : (
                     'Saved encrypted in your account.'
                   )
-                ) : isKeylessCustomOpenAICompatible ? (
+                ) : isKeylessOpenAICompatible ? (
                   'Optional for local servers without authentication.'
                 ) : (
                   'No key saved yet.'
@@ -463,9 +465,11 @@ export function ProviderPage({
                       <InfoIcon size={13} />
                     </TooltipTrigger>
                     <TooltipContent className="max-w-64">
-                      {isSubscriptionCredential(c)
-                        ? 'Sends a one-word request to the provider. It uses a few tokens.'
-                        : 'Sends a one-word request to the provider. It uses a few tokens, usually well under a cent.'}
+                      {c.isLocal
+                        ? 'Checks connectivity to your local server. No external request is made.'
+                        : isSubscriptionCredential(c)
+                          ? 'Sends a one-word request to the provider. It uses a few tokens.'
+                          : 'Sends a one-word request to the provider. It uses a few tokens, usually well under a cent.'}
                     </TooltipContent>
                   </Tooltip>
                 </span>
@@ -501,7 +505,7 @@ export function ProviderPage({
             />
           )}
           {/* A name only matters to tell several keys for one provider apart, or to label a custom endpoint. */}
-          {(siblings.length > 1 || c.providerId === 'custom') && (
+          {(siblings.length > 1 || c.providerId === 'custom' || c.isLocal) && (
             <EditableRow
               title="Name"
               description={`${c.name} · shown in each model’s key picker`}
@@ -635,6 +639,7 @@ export function ProviderPage({
                       menu.
                     </TooltipContent>
                   </Tooltip>
+                  <ModelCapabilityBadges capabilities={m.capabilities} />
                 </span>
               }
               icon={<ProviderAvatar providerId="" name={m.name} />}
@@ -683,7 +688,12 @@ export function ProviderPage({
           {attachedCatalogRows.map(m => (
             <SettingsRow
               key={m.id}
-              title={m.name}
+              title={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span>{m.name}</span>
+                  <ModelCapabilityBadges capabilities={m.capabilities} />
+                </span>
+              }
               icon={<ProviderAvatar providerId={m.providerId} name={m.name} />}
               description={[
                 m.modelId,
@@ -702,7 +712,14 @@ export function ProviderPage({
             return (
               <SettingsRow
                 key={cm.id}
-                title={cm.name}
+                title={
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span>{cm.name}</span>
+                    <ModelCapabilityBadges
+                      capabilities={m?.capabilities ?? cm.capabilities}
+                    />
+                  </span>
+                }
                 icon={
                   <ProviderAvatar providerId={cm.lab ?? ''} name={cm.name} />
                 }
@@ -753,9 +770,13 @@ export function ProviderPage({
               description={
                 isBifrost
                   ? 'No chat models were returned by your Bifrost gateway. You can still add one by ID.'
-                  : canDiscoverOpenAICompatible
-                    ? 'No chat models were returned by this endpoint. You can still add one by ID.'
-                    : 'Add a custom model with the ID your endpoint expects.'
+                  : c.providerId === 'ollama'
+                    ? 'No models found in Ollama. Pull one with “ollama pull qwen3:8b” and click Refresh, or add one by ID.'
+                    : c.providerId === 'lmstudio'
+                      ? 'No models loaded in LM Studio. Load a model in LM Studio and click Refresh, or add one by ID.'
+                      : canDiscoverOpenAICompatible
+                        ? 'No chat models were returned by this endpoint. You can still add one by ID.'
+                        : 'Add a custom model with the ID your endpoint expects.'
               }
             />
           )}

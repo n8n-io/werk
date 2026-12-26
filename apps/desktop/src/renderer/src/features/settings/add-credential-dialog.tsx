@@ -41,6 +41,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
+import {isLocalProviderId} from './credential-state';
 import {ProviderAvatar} from './provider-avatar';
 
 const CUSTOM = 'custom';
@@ -52,6 +53,8 @@ const PINNED = [
   'google-vertex',
   'openrouter',
   'bifrost',
+  'ollama',
+  'lmstudio',
 ];
 
 const ADAPTERS: {value: AdapterId; label: string}[] = [
@@ -145,6 +148,7 @@ export function AddCredentialDialog({
   const provider = providers.find(p => p.id === providerId);
   const custom = providerId === CUSTOM;
   const isBifrost = providerId === BIFROST;
+  const isLocal = isLocalProviderId(providerId);
   const isSubscriptionProvider =
     local() && (providerId === 'anthropic' || providerId === 'openai');
 
@@ -177,8 +181,11 @@ export function AddCredentialDialog({
   const isVertex = effectiveAdapter === 'google-vertex';
   const useAdc = isVertex && vertexAuth === 'adc';
   const needsURL = effectiveAdapter === 'openai-compatible';
-  const optionalKey = custom && effectiveAdapter === 'openai-compatible';
+  const optionalKey =
+    (custom || isLocal) && effectiveAdapter === 'openai-compatible';
+
   // A known provider only needs its key; name and endpoint are tucked away.
+  // Local providers (Ollama / LM Studio) show their endpoint URL up front and tuck name + optional key away.
   const showMore = !useSubscription && (custom || more);
 
   // Presets first, then a generic endpoint, then everything else alphabetically.
@@ -208,14 +215,17 @@ export function AddCredentialDialog({
     setError(null);
   };
 
+  const effectiveBaseURL =
+    baseURL.trim() || (isLocal ? (provider?.baseURL ?? '') : '');
+
   const valid = useSubscription
     ? !signingIn
     : (useAdc
         ? Boolean(project.trim() && location.trim())
         : optionalKey || Boolean(apiKey.trim())) &&
-      ((!custom && !isBifrost) ||
+      ((!custom && !isBifrost && !isLocal) ||
         (!needsURL && !isBifrost) ||
-        Boolean(baseURL.trim())) &&
+        Boolean(effectiveBaseURL)) &&
       Boolean(custom || provider);
 
   const closedRef = useRef(false);
@@ -292,7 +302,7 @@ export function AddCredentialDialog({
         name,
         providerId,
         adapter: custom ? adapter : undefined,
-        baseURL: baseURL || undefined,
+        baseURL: effectiveBaseURL || undefined,
         ...(useAdc
           ? {project: project.trim(), location: location.trim()}
           : optionalKey
@@ -651,89 +661,104 @@ export function AddCredentialDialog({
               </>
             ) : (
               <>
-                {isBifrost && (
+                {(isBifrost || isLocal) && (
                   <Field>
                     <FieldLabel
                       htmlFor="credential-url"
                       className="type-small font-medium text-ink"
                     >
-                      Gateway URL
+                      {isBifrost ? 'Gateway URL' : 'Server URL'}
                     </FieldLabel>
                     <Input
                       id="credential-url"
                       value={baseURL}
                       onChange={e => setBaseURL(e.target.value)}
-                      placeholder="https://bifrost.example.com"
+                      placeholder={
+                        isBifrost
+                          ? 'https://bifrost.example.com'
+                          : (provider?.baseURL ?? 'http://localhost:11434/v1')
+                      }
                       className="h-8 font-mono type-small"
                       autoComplete="off"
                       spellCheck={false}
                       autoFocus
                     />
+                    {isLocal && (
+                      <p className="type-caption text-muted-ink">
+                        Leave blank to use{' '}
+                        <code className="font-mono">
+                          {provider?.baseURL ?? 'the default local port'}
+                        </code>
+                        , or enter a LAN / Tailscale address.
+                      </p>
+                    )}
                   </Field>
                 )}
-                <Field>
-                  <div className="flex items-center gap-1.5">
-                    <FieldLabel
-                      htmlFor="credential-key"
-                      className="type-small font-medium text-ink"
-                    >
-                      {isVertex
-                        ? 'Express Mode API key'
-                        : isBifrost
-                          ? 'Virtual key'
-                          : 'API key'}
-                    </FieldLabel>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <span
-                            className="text-muted-ink transition-colors hover:text-ink"
-                            aria-label="How your key is stored"
-                          />
-                        }
+                {(!isLocal || more) && (
+                  <Field>
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel
+                        htmlFor="credential-key"
+                        className="type-small font-medium text-ink"
                       >
-                        <ShieldCheckIcon className="size-3.5" />
-                      </TooltipTrigger>
-                      <TooltipContent
-                        side="right"
-                        className="max-w-64 leading-relaxed"
-                      >
-                        <span>
-                          {local()
-                            ? 'Encrypted with your OS keychain; never leaves this computer.'
-                            : 'Saved encrypted in your account.'}
-                        </span>
-                      </TooltipContent>
-                    </Tooltip>
-                    {bifrostKeysURL && (
-                      <a
-                        href={bifrostKeysURL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="ml-auto type-caption text-muted-ink transition-colors hover:text-ink"
-                      >
-                        Get virtual key ↗
-                      </a>
-                    )}
-                  </div>
-                  <Input
-                    id="credential-key"
-                    type="password"
-                    className="h-8 font-mono type-small"
-                    placeholder={
-                      isBifrost
-                        ? 'sk-bf-...'
-                        : optionalKey
-                          ? 'Optional (leave blank for local servers)'
-                          : 'Paste your key'
-                    }
-                    value={apiKey}
-                    onChange={e => setApiKey(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    autoFocus={!isBifrost}
-                  />
-                </Field>
+                        {isVertex
+                          ? 'Express Mode API key'
+                          : isBifrost
+                            ? 'Virtual key'
+                            : 'API key'}
+                      </FieldLabel>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span
+                              className="text-muted-ink transition-colors hover:text-ink"
+                              aria-label="How your key is stored"
+                            />
+                          }
+                        >
+                          <ShieldCheckIcon className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipContent
+                          side="right"
+                          className="max-w-64 leading-relaxed"
+                        >
+                          <span>
+                            {local()
+                              ? 'Encrypted with your OS keychain; never leaves this computer.'
+                              : 'Saved encrypted in your account.'}
+                          </span>
+                        </TooltipContent>
+                      </Tooltip>
+                      {bifrostKeysURL && (
+                        <a
+                          href={bifrostKeysURL}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ml-auto type-caption text-muted-ink transition-colors hover:text-ink"
+                        >
+                          Get virtual key ↗
+                        </a>
+                      )}
+                    </div>
+                    <Input
+                      id="credential-key"
+                      type="password"
+                      className="h-8 font-mono type-small"
+                      placeholder={
+                        isBifrost
+                          ? 'sk-bf-...'
+                          : optionalKey
+                            ? 'Optional (leave blank for local servers)'
+                            : 'Paste your key'
+                      }
+                      value={apiKey}
+                      onChange={e => setApiKey(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      autoFocus={!isBifrost && !isLocal}
+                    />
+                  </Field>
+                )}
               </>
             )}
             {!custom && !useSubscription && (
@@ -749,7 +774,11 @@ export function AddCredentialDialog({
                     more && 'rotate-90',
                   )}
                 />
-                {isBifrost ? 'Custom name' : 'Name and endpoint'}
+                {isBifrost
+                  ? 'Custom name'
+                  : isLocal
+                    ? 'Custom name and API key'
+                    : 'Name and endpoint'}
               </button>
             )}
             {showMore && (
@@ -771,6 +800,7 @@ export function AddCredentialDialog({
             )}
             {showMore &&
               !isBifrost &&
+              !isLocal &&
               (custom || needsURL || provider?.baseURL) && (
                 <Field>
                   <FieldLabel

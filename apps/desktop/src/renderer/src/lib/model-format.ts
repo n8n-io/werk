@@ -111,6 +111,7 @@ const ROUTE_NAMES: Record<string, string> = {
   together: 'Together',
   huggingface: 'Hugging Face',
   ollama: 'Ollama',
+  lmstudio: 'LM Studio',
   vllm: 'vLLM',
 };
 
