@@ -48,12 +48,16 @@ export interface RunContext {
   /** True when running inside a subagent rather than the main thread. */
   subagent?: boolean;
   /** Asks the user to approve a runtime gate (e.g. MCP sign-in after a 401); bubbles to the parent in subagents. */
-  askApproval?: (gate: Gate) => Promise<{approved: boolean; note?: string}>;
+  askApproval?: (
+    gate: Gate,
+    opts?: ApprovalWaitOptions,
+  ) => Promise<{approved: boolean; note?: string}>;
   /** Runs the session's full approval pipeline for a nested tool call (e.g. inside `run_script`). */
   authorizeTool?: (
     def: Tool,
     input: unknown,
     toolName: string,
+    opts?: ApprovalWaitOptions,
   ) => Promise<Authorization>;
   /** Stable id of the top-level thread that owns the approval UI, shared across its subagents. */
   approvalScope?: string;
@@ -74,6 +78,13 @@ export interface SpawnContext extends RunContext {
 
 export const canSpawn = (ctx: RunContext): ctx is SpawnContext =>
   typeof (ctx as Partial<SpawnContext>).spawn === 'function';
+
+export interface ApprovalWaitOptions {
+  /** Cancels this specific approval wait (e.g. when a background script is stopped via `bg.stop()`). */
+  signal?: AbortSignal;
+  /** Wraps only the user-facing approval wait, keeping automatic policy checks on the caller's execution budget. */
+  onWait?: <T>(wait: () => Promise<T>) => Promise<T>;
+}
 
 export interface Gate {
   decision: Decision;

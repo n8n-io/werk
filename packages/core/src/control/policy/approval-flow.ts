@@ -148,6 +148,16 @@ function rejection(
   };
 }
 
+function combineSignals(
+  a: AbortSignal | undefined,
+  b: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b || a === b) return a;
+
+  return AbortSignal.any([a, b]);
+}
+
 /**
  * The approval pipeline for one session's tool calls: folders outside the workspace, the tool's own gate, middleware,
  * saved permission rules and finally the user, asked through the client (or through the parent session).
@@ -203,6 +213,7 @@ export class ApprovalFlow {
     def: Tool,
     input: unknown,
     info: ToolCallInfo,
+    onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
@@ -213,7 +224,15 @@ export class ApprovalFlow {
       signal: info.signal,
     };
 
-    const refused = await this.allowOutside(def, input, info.callId);
+    const requestSignal = combineSignals(this.host.signal(), info.signal);
+    const refused = await this.allowOutside(
+      def,
+      input,
+      info.callId,
+      requestSignal,
+      onWait,
+    );
+
     if (refused) return {refused};
 
     const middleware = opts.middleware ?? [];
@@ -303,7 +322,13 @@ export class ApprovalFlow {
     }
 
     if (gate?.decision === 'ask') {
-      const decision = await this.request(gate, info.callId, undefined, true);
+      const decision = await this.request(
+        gate,
+        info.callId,
+        requestSignal,
+        true,
+        onWait,
+      );
 
       return decision.approved
         ? {approved: decision.action}
@@ -360,6 +385,8 @@ export class ApprovalFlow {
     def: Tool,
     input: unknown,
     callId: string,
+    signal?: AbortSignal,
+    onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<Refusal | null> {
     const {opts} = this.host;
 
@@ -391,7 +418,13 @@ export class ApprovalFlow {
         };
 
       if ((ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask') {
-        const decision = await this.request({decision: 'ask', action}, callId);
+        const decision = await this.request(
+          {decision: 'ask', action},
+          callId,
+          signal,
+          false,
+          onWait,
+        );
 
         if (!decision.approved) {
           if (decision.expired) return rejection(decision);
@@ -419,15 +452,21 @@ export class ApprovalFlow {
     callId: string,
     signal: AbortSignal | undefined = this.host.signal(),
     own = false,
+    onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
-    if (opts.askApproval) return opts.askApproval(gate, callId, signal);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
 
-    return gate.action.kind === 'external'
-      ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
-      : this.showCard(gate, callId, signal, own);
+    const wait = () => {
+      if (opts.askApproval) return opts.askApproval(gate, callId, signal);
+
+      return gate.action.kind === 'external'
+        ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
+        : this.showCard(gate, callId, signal, own);
+    };
+
+    return onWait ? onWait(wait) : wait();
   }
 
   /**
