@@ -752,7 +752,7 @@ export function BotTreeList({
                               aria-label={foldLabel}
                               aria-expanded={!collapsed}
                               onClick={() => toggleFold(bot.id)}
-                              className="relative inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 text-[10.5px] font-normal text-muted-soft transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-hairline-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                              className="relative inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 text-[10.5px] font-normal text-muted-soft transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
                             >
                               {collapsed && descendantCount > 0 && (
                                 <span aria-hidden className="tabular-nums">

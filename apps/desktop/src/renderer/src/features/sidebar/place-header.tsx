@@ -703,7 +703,7 @@ function ConflictBadge({
       aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
-      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 type-caption text-attention-ink tabular-nums hover:bg-hairline-soft"
+      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 type-caption text-attention-ink tabular-nums hover:bg-floor-hover"
     >
       <GitMergeIcon size={11} />
       {status.conflicts || '!'}

@@ -126,7 +126,7 @@ export function IssueHeading({
                 <button
                   type="button"
                   data-need
-                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-floor-hover"
                   aria-label={`Open ${needy.title}, ${need.text}`}
                   onClick={() => {
                     onOpenThread?.();

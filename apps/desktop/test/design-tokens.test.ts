@@ -74,6 +74,10 @@ test('renderer files do not use undefined or colliding semantic utility tokens',
     {name: 'text-warn (use text-warning-ink)', re: /\btext-warn(?![-\w])/},
     {name: 'hover:bg-muted-soft', re: /\bhover:bg-muted-soft(?:\/\d+)?\b/},
     {
+      name: 'hover:bg-hairline-soft (use hover:bg-floor-hover)',
+      re: /\bhover:bg-hairline-soft(?:\/\d+)?\b/,
+    },
+    {
       name: 'text-muted (collides with shadcn surface; use text-muted-ink)',
       re: /\btext-muted(?![-\w])/,
     },
@@ -271,4 +275,130 @@ test('mod-slot-renderer ROOT_THEME_VARS all exist in desktop theme files', () =>
     [],
     `ROOT_THEME_VARS missing from n8n theme CSS: ${missing.join(', ')}`,
   );
+});
+
+test('renderer UI chrome avoids raw 6-digit hex colors outside explicit allowlist', () => {
+  const allowlist = new Set([
+    // Brand marks & mascots
+    'components/google-mark.tsx',
+    'components/logo.tsx',
+    'components/mascot.tsx',
+    'components/model-auth-badge.tsx',
+    'components/share-logo.tsx',
+    'components/source-icons.tsx',
+    // Bot & project avatar/icon palettes
+    'features/bots/bot-face.tsx',
+    'features/bots/bot-palette.ts',
+    'features/projects/project-icon.tsx',
+    'features/tabs/tab-marks.ts',
+    // Data charts, usage breakdown, and link-preview brand colors
+    'features/context-meter/context-meter.tsx',
+    'features/context-meter/turn-model.ts',
+    'features/link-previews/github.tsx',
+    'features/link-previews/linear.tsx',
+    'features/usage/aggregate.ts',
+    'features/usage/kinds.ts',
+    // Theme swatches, onboarding mockups, and terminal/syntax palettes
+    'features/onboarding/appearance-step.tsx',
+    'features/onboarding/showcase-stages.tsx',
+    'features/settings/editor-tab.tsx',
+    'features/terminal/terminal-search.tsx',
+    'lib/code-style.ts',
+    'lib/syntax.ts',
+  ]);
+
+  const hexRe = /#[0-9a-fA-F]{6}\b/;
+
+  const violations: string[] = [];
+
+  for (const file of walkFiles(rendererSrc, ['.ts', '.tsx'])) {
+    const rel = relative(rendererSrc, file);
+
+    if (
+      allowlist.has(rel) ||
+      rel.endsWith('.test.ts') ||
+      rel.endsWith('.test.tsx')
+    ) {
+      continue;
+    }
+
+    const content = readFileSync(file, 'utf8');
+    const match = content.match(hexRe);
+
+    if (match) {
+      violations.push(`${rel}: ${match[0]}`);
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Raw hex colors found outside allowlist (use semantic tokens):\n${violations.join('\n')}`,
+  );
+});
+
+test('mod-check-harness MOD_CHECK_THEME_VARS stay in sync with desktop n8n themes', () => {
+  const lightVars = parseCssVars(
+    readFileSync(join(rendererSrc, 'styles/themes/n8n-light.css'), 'utf8'),
+  );
+
+  const darkVars = parseCssVars(
+    readFileSync(join(rendererSrc, 'styles/themes/n8n-dark.css'), 'utf8'),
+  );
+
+  const harness = readFileSync(
+    join(repoRoot, 'packages/host/src/mods/mod-check-harness.ts'),
+    'utf8',
+  );
+
+  const parseObj = (block: string): Map<string, string> => {
+    const map = new Map<string, string>();
+
+    for (const m of block.matchAll(/'(--[a-z0-9-]+)':\s*'([^']+)'/g)) {
+      map.set(m[1]!, m[2]!);
+    }
+
+    return map;
+  };
+
+  const darkBlock = extractBlock(harness, 'dark: {');
+  const lightBlock = extractBlock(harness, 'light: {');
+  const harnessDark = parseObj(darkBlock);
+  const harnessLight = parseObj(lightBlock);
+
+  const sharedRoles = [
+    '--color-canvas',
+    '--color-floor',
+    '--color-surface',
+    '--color-surface-soft',
+    '--color-ink',
+    '--color-muted',
+    '--color-muted-soft',
+    '--color-hairline',
+    '--color-hairline-soft',
+    '--color-primary',
+    '--color-on-primary',
+    '--color-success-ink',
+    '--color-success-soft',
+    '--color-info-ink',
+    '--color-info-soft',
+    '--color-warning-ink',
+    '--color-warning-soft',
+    '--color-error-ink',
+    '--color-error-soft',
+  ];
+
+  for (const role of sharedRoles) {
+    assert.equal(
+      harnessLight.get(role),
+      lightVars.get(role),
+      `mod-check-harness light mismatch for ${role}`,
+    );
+
+    assert.equal(
+      harnessDark.get(role),
+      darkVars.get(role),
+      `mod-check-harness dark mismatch for ${role}`,
+    );
+  }
 });

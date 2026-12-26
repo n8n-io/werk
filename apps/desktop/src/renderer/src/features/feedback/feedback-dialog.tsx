@@ -408,7 +408,7 @@ function FeedbackForm({
             type="submit"
             size="sm"
             disabled={!trimmed || submitting}
-            className="rounded-full bg-cta px-4 text-on-cta hover:bg-cta/90 hover:text-on-cta"
+            className="rounded-full px-4"
           >
             {submitting ? <SpinnerIcon size={13} /> : <SendIcon size={13} />}
             Send feedback
