@@ -513,9 +513,9 @@ test('every storage type answers the same random history the same way', async ()
           ...(head && random(2) ? took(head.messageId).entries : []),
           content,
         ],
-        ...([{release: 'wait' as const}, {release: 'finish' as const}][
+        ...[{release: 'wait' as const}, {release: 'finish' as const}][
           random(5)
-        ] ?? {}),
+        ],
       };
 
       const answer = await same(`append ${i}`, s =>

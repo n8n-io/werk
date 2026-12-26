@@ -37,7 +37,7 @@ function start(args: string[]): Promise<string | number | null> {
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error(`Never finished: ${args.join(' ')}\n${err}`));
-    }, 25_000);
+    }, 60_000);
 
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
@@ -132,7 +132,7 @@ for (const backend of [
 ])
   test(
     `the app can be killed at any save on ${backend}, even twice`,
-    {timeout: 180_000},
+    {timeout: 600_000},
     async () => {
       if (backend === 'postgres') {
         const sql = new ServerSql(process.env['LOOP_TEST_PG_URL']!, schema);

@@ -18,11 +18,11 @@ flowchart LR
 
 Three additive Postgres tables (scoped by `account_id` with Row-Level Security, matching every other tenant table):
 
-| Table                | Holds                                                                                          |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
+| Table                | Holds                                                                                               |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
 | `thread_runs`        | `account_id`, `thread_id`, `owner`, `owner_until`, `state`, `tries`, `place`, `next_seq`, `last_at` |
-| `thread_log_entries` | `account_id`, `thread_id`, `seq`, `owner`, `message_id`, `entry`, `created_at`. Append-only    |
-| `thread_inbox`       | `account_id`, `thread_id`, `pos`, `message_id`, `message`, `created_at`. FIFO                  |
+| `thread_log_entries` | `account_id`, `thread_id`, `seq`, `owner`, `message_id`, `entry`, `created_at`. Append-only         |
+| `thread_inbox`       | `account_id`, `thread_id`, `pos`, `message_id`, `message`, `created_at`. FIFO                       |
 
 - `owner`: `<host>/<process>/<run>` — a fresh random run token minted on every `take`, never reused.
 - `state`: `idle`, `running`, or `waiting` for an answer from the user.
@@ -32,6 +32,7 @@ Three additive Postgres tables (scoped by `account_id` with Row-Level Security, 
 An entry is one of: `seed` (baseline pointer for pre-existing threads), `message`, `reply`, `tool_result`, `question`, `answer`, `stop`, `summary`, `rewind`, `end`. Entries taken from the inbox keep their `message_id` (enforced unique per thread via `PRIMARY KEY (account_id, thread_id, message_id)` on `thread_inbox` and a partial unique index on `thread_log_entries (account_id, thread_id, message_id) WHERE message_id IS NOT NULL`).
 
 The conversation is what you get by reading the log in order:
+
 - **Rewinding** appends `rewind(to_seq)` — nothing is deleted, and `seq` never repeats. Readers skip `(to_seq .. rewind_seq]`.
 - **Reading fast:** UI pages backward by `(account_id, thread_id, seq DESC)`; the model reads forward from the latest active `summary` (ignoring any inside a rewound range), keeping long threads `O(recent turns)`.
 - **Streaming:** Text deltas and live tool output stream ephemerally while a step runs, and the completed step is appended to `thread_log_entries`. Catching up after a disconnect is just `seq > last_seen`.
@@ -91,30 +92,30 @@ All three tables enable and force the standard `tenant_isolation` RLS policy (`a
 
 Each is one Postgres transaction that locks the `thread_runs` row (`FOR UPDATE`) first. Time is always `floor(extract(epoch from clock_timestamp()) * 1000)::bigint` from the database.
 
-| Operation                                  | Does                                                                                                                                                                                                                                           |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `put(thread, message_id, message)`         | Ensures `thread_runs` row exists; inserts into `thread_inbox` and resets `tries = 0` **only if** `message_id` is not already in `thread_inbox` or `thread_log_entries` (duplicates are ignored without resetting `tries`). A `stop` when `state = idle` and inbox is empty is a no-op |
-| `take(thread, place, dead_owner?)`         | Only if `place` matches, `tries < 5`, and (`owner IS NULL`, `owner_until <= now`, or `owner = dead_owner` after local OS proof of death). Mints a new `owner` for 30s, sets `state = running`, increments `tries` by 1, and returns `next_seq` + inbox |
-| `renew(owner)`                             | Sets `owner_until = now + 30s`, every 10s. Matches `WHERE owner = $owner` — even if expired, as long as nobody else took over or released. Returns `{ok, hasInbox}` (or `NOT_OWNER`)                                                           |
+| Operation                                  | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `put(thread, message_id, message)`         | Ensures `thread_runs` row exists; inserts into `thread_inbox` and resets `tries = 0` **only if** `message_id` is not already in `thread_inbox` or `thread_log_entries` (duplicates are ignored without resetting `tries`). A `stop` when `state = idle` and inbox is empty is a no-op                                                                                                                                                                                                                                               |
+| `take(thread, place, dead_owner?)`         | Only if `place` matches, `tries < 5`, and (`owner IS NULL`, `owner_until <= now`, or `owner = dead_owner` after local OS proof of death). Mints a new `owner` for 30s, sets `state = running`, increments `tries` by 1, and returns `next_seq` + inbox                                                                                                                                                                                                                                                                              |
+| `renew(owner)`                             | Sets `owner_until = now + 30s`, every 10s. Matches `WHERE owner = $owner` — even if expired, as long as nobody else took over or released. Returns `{ok, hasInbox}` (or `NOT_OWNER`)                                                                                                                                                                                                                                                                                                                                                |
 | `append(owner, seq, entries, transition?)` | Refused with `NOT_OWNER` unless `owner` still owns the thread. Checks `seq = next_seq`; if `seq < next_seq` and `thread_log_entries` at `seq` was already written by the same `owner`, returns OK idempotently. Extends `owner_until = now + 30s`, appends entries, deletes consumed inbox items, updates `last_at`, and optionally finishes (`state = idle, owner = NULL, tries = 0`) or pauses (`state = waiting, owner = NULL, tries = 0`) **atomically — refused (`INBOX_NOT_EMPTY`) if `thread_inbox` still has unread items** |
-| `release(owner, quitting?)`                | Clears `owner` (`WHERE owner = $owner`). Refused while `thread_inbox` is non-empty unless `quitting = true`. When `quitting = true`, always succeeds and decrements `tries` by 1 so a clean restart doesn't spend a crash try                 |
+| `release(owner, quitting?)`                | Clears `owner` (`WHERE owner = $owner`). Refused while `thread_inbox` is non-empty unless `quitting = true`. When `quitting = true`, always succeeds and decrements `tries` by 1 so a clean restart doesn't spend a crash try                                                                                                                                                                                                                                                                                                       |
 
 Reading takes no ownership and changes nothing. Background maintenance when `idle` (like saving a `summary`, an explicit `rewind`, or moving `place`) runs as a single atomic `idle` transaction (`WHERE owner IS NULL AND state = 'idle'`) without burning `tries`.
 
 ## The state machine
 
-| Current state         | Operation                                     | Next state | `owner`      | `tries` |
-| --------------------- | --------------------------------------------- | ---------- | ------------ | ------- |
-| `idle`                | `put` (new message)                           | `idle`     | unchanged    | `0`     |
-| `idle` (inbox ≠ ∅)    | `take`                                        | `running`  | new (+30s)   | `1`     |
-| `running` (unowned)   | `take` (requires `tries < 5`)                 | `running`  | new (+30s)   | `+1`    |
-| `running`             | `append` (step)                               | `running`  | same (+30s)  | same    |
-| `running`             | `append(..., wait)` (only if inbox = ∅)       | `waiting`  | `NULL`       | `0`     |
-| `waiting`             | `put` (answer, new message, or stop)          | `waiting`  | `NULL`       | `0`     |
-| `waiting` (inbox ≠ ∅) | `take`                                        | `running`  | new (+30s)   | `1`     |
-| `running`             | `append(..., finish)` (only if inbox = ∅)     | `idle`     | `NULL`       | `0`     |
-| `running`             | `release(quitting)`                           | `running`  | `NULL`       | `-1`    |
-| `running`             | hard crash (`SIGKILL`)                        | `running`  | stale / dead | same    |
+| Current state         | Operation                                 | Next state | `owner`      | `tries` |
+| --------------------- | ----------------------------------------- | ---------- | ------------ | ------- |
+| `idle`                | `put` (new message)                       | `idle`     | unchanged    | `0`     |
+| `idle` (inbox ≠ ∅)    | `take`                                    | `running`  | new (+30s)   | `1`     |
+| `running` (unowned)   | `take` (requires `tries < 5`)             | `running`  | new (+30s)   | `+1`    |
+| `running`             | `append` (step)                           | `running`  | same (+30s)  | same    |
+| `running`             | `append(..., wait)` (only if inbox = ∅)   | `waiting`  | `NULL`       | `0`     |
+| `waiting`             | `put` (answer, new message, or stop)      | `waiting`  | `NULL`       | `0`     |
+| `waiting` (inbox ≠ ∅) | `take`                                    | `running`  | new (+30s)   | `1`     |
+| `running`             | `append(..., finish)` (only if inbox = ∅) | `idle`     | `NULL`       | `0`     |
+| `running`             | `release(quitting)`                       | `running`  | `NULL`       | `-1`    |
+| `running`             | hard crash (`SIGKILL`)                    | `running`  | stale / dead | same    |
 
 ## The loop
 
@@ -167,16 +168,16 @@ In the cloud, one small sweeper runs this across all accounts (seeing only threa
   - `ECONNREFUSED` → kernel already closed it on crash/`SIGKILL`/reboot → call `take(thread, place, dead_owner)` immediately instead of waiting 30s.
   - `ENOENT` → different machine or container → respect `owner_until`.
 
-| The log ends with                              | Then                                                                                               |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| A message or tool results                      | Ask the model                                                                                      |
-| A reply with unanswered, unasked tool calls    | Append `"cut off, may have taken effect, check first"` for each, then ask the model                |
-| A `question` with no `answer` yet              | Stay `waiting` (the tool never ran). If a new user message arrives instead of an answer, close the question as `"not run (superseded)"` and ask the model |
-| A `question` followed by `answer(approved)`    | Run the tool (it was paused, never cut off) and append `tool_result`                               |
-| An `answer(approved)` with no `tool_result`    | It started and was cut off: append `"cut off, may have taken effect, check first"`, then ask model |
-| An `answer(denied)`                            | Append `"denied by user"`, then ask the model                                                      |
+| The log ends with                           | Then                                                                                                                                                      |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A message or tool results                   | Ask the model                                                                                                                                             |
+| A reply with unanswered, unasked tool calls | Append `"cut off, may have taken effect, check first"` for each, then ask the model                                                                       |
+| A `question` with no `answer` yet           | Stay `waiting` (the tool never ran). If a new user message arrives instead of an answer, close the question as `"not run (superseded)"` and ask the model |
+| A `question` followed by `answer(approved)` | Run the tool (it was paused, never cut off) and append `tool_result`                                                                                      |
+| An `answer(approved)` with no `tool_result` | It started and was cut off: append `"cut off, may have taken effect, check first"`, then ask model                                                        |
+| An `answer(denied)`                         | Append `"denied by user"`, then ask the model                                                                                                             |
 
-- **Bounds:** Auto-pickup stops and shows **Continue** once `tries` reaches `5`, or when `last_at` is older than **1 hour** on desktop (**24 hours** in the cloud). `tries` increments in `take` *before* reading the log — and progress mid-run does not reset it — so even a thread that crashes the app on load or on a repeated tool call halts after 5 attempts. Clicking **Continue** is a new `put`, which resets `tries` to `0`.
+- **Bounds:** Auto-pickup stops and shows **Continue** once `tries` reaches `5`, or when `last_at` is older than **1 hour** on desktop (**24 hours** in the cloud). `tries` increments in `take` _before_ reading the log — and progress mid-run does not reset it — so even a thread that crashes the app on load or on a repeated tool call halts after 5 attempts. Clicking **Continue** is a new `put`, which resets `tries` to `0`.
 
 ## Losing the thread vs losing the connection
 
@@ -222,16 +223,16 @@ Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolli
 
 ## Why this shape
 
-| Choice                                      | Why                                                                                                                                                                           |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The database refuses old owners             | A paused process can't know it was paused, so checking first isn't enough ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html))           |
-| Fresh `owner` per `take`                    | Makes delayed writes or releases from an earlier run mathematically unable to touch a later run                                                                               |
-| One append-only log                         | Saving a step is one small insert. Nothing to fold after a crash, nothing to overwrite, and `seq > cursor` gives free sync                                                    |
-| Atomic `append(..., finish \| wait)`        | Eliminates the crash window between ending/pausing a run and releasing the thread, and prevents unseen inbox races                                                            |
-| Saved results, never re-run steps           | A model gives a different answer each time, so replaying code can't rebuild a run                                                                                             |
-| One inbox for everything                    | Steering, approvals, answers, stop and new messages need the same promise: kept, ordered, and used once from any device                                                       |
-| Local OS socket alongside DB lease          | Gives `<50ms` recovery after a local crash without giving up multi-device / Cloud Run safety                                                                                  |
-| Postgres everywhere, embedded on a computer | One SQL implementation to get right, and additive tables keep existing installs and FTS views working untouched                                                               |
+| Choice                                      | Why                                                                                                                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The database refuses old owners             | A paused process can't know it was paused, so checking first isn't enough ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)) |
+| Fresh `owner` per `take`                    | Makes delayed writes or releases from an earlier run mathematically unable to touch a later run                                                                     |
+| One append-only log                         | Saving a step is one small insert. Nothing to fold after a crash, nothing to overwrite, and `seq > cursor` gives free sync                                          |
+| Atomic `append(..., finish \| wait)`        | Eliminates the crash window between ending/pausing a run and releasing the thread, and prevents unseen inbox races                                                  |
+| Saved results, never re-run steps           | A model gives a different answer each time, so replaying code can't rebuild a run                                                                                   |
+| One inbox for everything                    | Steering, approvals, answers, stop and new messages need the same promise: kept, ordered, and used once from any device                                             |
+| Local OS socket alongside DB lease          | Gives `<50ms` recovery after a local crash without giving up multi-device / Cloud Run safety                                                                        |
+| Postgres everywhere, embedded on a computer | One SQL implementation to get right, and additive tables keep existing installs and FTS views working untouched                                                     |
 
 ## Compared with the others
 

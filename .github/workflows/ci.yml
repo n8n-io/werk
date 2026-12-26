@@ -210,9 +210,14 @@ jobs:
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
         run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
       # Kills the app at every save of a turn; the storage rules in every order; devices that take over from each other.
+      # As a user that isn't a superuser: a superuser would see every account, whatever the policies say.
       - name: Durable threads against Postgres
-        env: *postgres-env
-        run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/thread-runs.test.ts test/run-rules-exhaustive.test.ts test/older-app.test.ts test/crash.test.ts
+        env:
+          LOOP_TEST_PG_URL: postgres://werk_app:werk_app@127.0.0.1:5432/werk_app
+        run: |
+          pnpm --filter @n8n-werk/host exec node test/create-app-user.mjs postgres://loop:loop@127.0.0.1:5432/loop
+          pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/thread-runs.test.ts test/run-rules-exhaustive.test.ts test/older-app.test.ts test/crash.test.ts
+          pnpm --filter @n8n-werk/server exec node --import tsx --import @n8n-werk/host/raw-loader --test --test-concurrency=1 test/wake.test.ts test/devices.test.ts
       - name: Server tests against Postgres
         env: *postgres-env
         run: pnpm --filter @n8n-werk/server test

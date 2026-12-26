@@ -71,8 +71,12 @@ const storage = {...fileStorage(dir)};
 
 if (backend === 'postgres') {
   const {pgStorage} = await import('../src/data/pg/pg-storage.ts');
-  const {ServerSql} = await import('../src/data/pg/server-sql.ts');
-  const sql = new ServerSql(process.env['LOOP_TEST_PG_URL']!, schema);
+  const {SharedPgPool} = await import('../src/data/pg/server-sql.ts');
+  // As the hosted server opens it, so the database keeps accounts apart here too.
+  const sql = new SharedPgPool(process.env['LOOP_TEST_PG_URL']!).forAccount(
+    accountId,
+    schema,
+  );
   storage.threadLog = pgStorage(sql, {sharedWriter: true, accountId}).threadLog;
   const {threadLog} = storage;
 
