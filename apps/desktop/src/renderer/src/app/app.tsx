@@ -1143,6 +1143,12 @@ export function App() {
     else (botPanelInFront ? setRequestsOpen : setPanelOpen)(next);
   };
 
+  // A thread a mod asked to open that isn't in front yet, so a panel it opens right after goes with that thread.
+  const modOpeningThread = useRef<string | null>(null);
+  useEffect(() => {
+    modOpeningThread.current = null;
+  }, [threadId]);
+
   /** Brings a mod's panel to the front of the conversation it shows in. */
   const showModPanel = (modId: string, panelId: string) => {
     const panel = modUi.snapshot.panels.find(
@@ -1150,7 +1156,11 @@ export function App() {
     );
 
     const tab = modPanelTabId(modId, panelId);
-    const open = openBotOf ? 'bot' : 'thread';
+    const heading = modOpeningThread.current ?? threadId;
+    const open = botsView?.bots.some(b => b.threadId === heading)
+      ? 'bot'
+      : 'thread';
+
     const surface = panel?.railPage ? 'thread' : modPanelSurface(panel, open);
 
     if (surface === 'bot') {
@@ -2061,7 +2071,11 @@ export function App() {
     useModUiEffects({
       openThread: id => {
         dispatch({type: 'leave'});
-        void host.openThread(id);
+        modOpeningThread.current = id;
+        void host.openThread(id).catch((err: unknown) => {
+          if (modOpeningThread.current === id) modOpeningThread.current = null;
+          throw err;
+        });
       },
       openFile: (path, line) => {
         dispatch({type: 'leave'});
