@@ -44,6 +44,101 @@ const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
 
+interface PausableTimeout {
+  pause(): void;
+  resume(): void;
+  timeRemainingMs(): number;
+  stop(): void;
+}
+
+/**
+ * Wall-clock timeout that pauses while one or more approval waits are active.
+ * Overlapping pause/resume calls are reference-counted so parallel approvals
+ * neither double-count nor leak timers.
+ */
+function createPausableTimeout(
+  durationMs: number,
+  onTimeout: () => void,
+): PausableTimeout {
+  let remainingMs = Math.max(0, durationMs);
+  let activeSince: number | null = Date.now();
+  let pauseCount = 0;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const fire = () => {
+    if (stopped || pauseCount > 0) return;
+    stopped = true;
+    timer = undefined;
+    activeSince = null;
+    remainingMs = 0;
+    onTimeout();
+  };
+
+  const schedule = () => {
+    if (stopped || pauseCount > 0) return;
+    if (timer) clearTimeout(timer);
+
+    if (remainingMs <= 0) {
+      fire();
+
+      return;
+    }
+
+    activeSince = Date.now();
+    timer = setTimeout(fire, remainingMs);
+    timer.unref();
+  };
+
+  schedule();
+
+  return {
+    pause() {
+      pauseCount++;
+
+      if (pauseCount === 1 && !stopped) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+
+        if (activeSince !== null) {
+          remainingMs = Math.max(
+            0,
+            remainingMs - Math.max(0, Date.now() - activeSince),
+          );
+
+          activeSince = null;
+        }
+      }
+    },
+    resume() {
+      if (pauseCount === 0) return;
+      pauseCount--;
+
+      if (pauseCount === 0 && !stopped) {
+        schedule();
+      }
+    },
+    timeRemainingMs() {
+      if (stopped) return 0;
+      if (activeSince === null) return remainingMs;
+
+      return Math.max(0, remainingMs - Math.max(0, Date.now() - activeSince));
+    },
+    stop() {
+      stopped = true;
+
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+
+      activeSince = null;
+    },
+  };
+}
+
 function clip(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
 }
@@ -408,8 +503,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         inFlight?: Set<string>,
         onOutput?: (chunk: string) => void,
         failedEdits: Array<{path: string; error: string}> = [],
-        /** When the script's timeout ends it; background scripts have none. */
-        deadline?: number,
+        /** Pausable timeout controller for foreground scripts; background scripts have none. */
+        timeoutControl?: PausableTimeout,
         /** Jobs detached by `sh()` during this script, so timeouts/returns/errors never hide them. */
         detachedJobs: Job[] = [],
       ): Promise<unknown> => {
@@ -427,12 +522,71 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
         };
 
+        const checkAborted = () => {
+          if (scriptSignal.aborted) {
+            throw new Error('run_script aborted');
+          }
+        };
+
+        /**
+         * Races an approval wait against scriptSignal so turn abort or bg.stop()
+         * cancels immediately even while the script timeout is paused on approval.
+         */
+        const awaitWithAbort = <T>(promise: Promise<T>): Promise<T> => {
+          checkAborted();
+
+          return new Promise<T>((resolve, reject) => {
+            const onAbort = () => reject(new Error('run_script aborted'));
+            scriptSignal.addEventListener('abort', onAbort, {once: true});
+            promise.then(
+              val => {
+                scriptSignal.removeEventListener('abort', onAbort);
+
+                if (scriptSignal.aborted) {
+                  reject(new Error('run_script aborted'));
+
+                  return;
+                }
+
+                resolve(val);
+              },
+              err => {
+                scriptSignal.removeEventListener('abort', onAbort);
+                reject(err);
+              },
+            );
+          });
+        };
+
+        const withApprovalPause = <T>(fn: () => Promise<T>): Promise<T> => {
+          checkAborted();
+          timeoutControl?.pause();
+
+          return awaitWithAbort(fn()).finally(() => {
+            timeoutControl?.resume();
+          });
+        };
+
+        const wrappedAuthorizeTool: RunContext['authorizeTool'] =
+          ctx.authorizeTool
+            ? (nestedDef, nestedInput, nestedToolName) =>
+                withApprovalPause(() =>
+                  ctx.authorizeTool!(nestedDef, nestedInput, nestedToolName),
+                )
+            : undefined;
+
+        const wrappedAskApproval: RunContext['askApproval'] = ctx.askApproval
+          ? gate => withApprovalPause(() => ctx.askApproval!(gate))
+          : undefined;
+
         // Only sh() gets the thread's jobs (see shCtx); nested catalog tools run without them.
         const scriptCtx: RunContext = {
           ...ctx,
           signal: scriptSignal,
           jobs: undefined,
           onOutput: onOutput ?? (() => {}),
+          ...(wrappedAuthorizeTool && {authorizeTool: wrappedAuthorizeTool}),
+          ...(wrappedAskApproval && {askApproval: wrappedAskApproval}),
         };
 
         // sh() runs as a job, so a command still running at its timeout keeps running in the background rather than
@@ -445,7 +599,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           steered: undefined,
         };
 
-        const isBackground = deadline === undefined;
+        const isBackground = timeoutControl === undefined;
         // Scale the deadline reserve for short scripts (timeout_ms down to 1s) so they can still start a command,
         // while normal scripts keep the full DEADLINE_MARGIN_MS buffer.
         const deadlineMargin = Math.min(
@@ -457,9 +611,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         /** Raw time left before the script's timeout, less a margin; Infinity for background scripts. */
         const rawTimeLeft = () =>
-          deadline === undefined
+          timeoutControl === undefined
             ? Infinity
-            : deadline - Date.now() - deadlineMargin;
+            : timeoutControl.timeRemainingMs() - deadlineMargin;
 
         /** Time left before the script's timeout, less a margin, clamped to 1s for waits; Infinity for background scripts. */
         const timeLeft = () => Math.max(1000, rawTimeLeft());
@@ -469,12 +623,6 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         let steerNotified = false;
         const yieldMacrotask = () =>
           new Promise<void>(resolve => setTimeout(resolve, 0));
-
-        const checkAborted = () => {
-          if (scriptSignal.aborted) {
-            throw new Error('run_script aborted');
-          }
-        };
 
         const bumpCalls = () => {
           checkAborted();
@@ -487,6 +635,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           rawInput: Record<string, unknown>,
           requireWriteAuth = false,
           baseCtx: RunContext = scriptCtx,
+          transformInputAfterAuth?: (
+            input: Record<string, unknown>,
+          ) => Record<string, unknown>,
         ) => {
           const parsed = tool.spec.parse(rawInput);
 
@@ -518,7 +669,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             );
           }
 
-          return tool.run(parsed.input, nestedCtx);
+          checkAborted();
+
+          const finalInput = transformInputAfterAuth
+            ? transformInputAfterAuth(parsed.input as Record<string, unknown>)
+            : parsed.input;
+
+          return tool.run(finalInput, nestedCtx);
         };
 
         const runNamespaceTool = async (
@@ -1136,12 +1293,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           bumpCalls();
           const cmd = normalizeShellCommand(command);
           const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
+
           // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
           // would immediately detach as an accidental background job), and honor the script's remaining budget when
           // the caller didn't pass a shorter per-command timeoutMs.
-          let timeoutMs = opts?.timeoutMs;
-
-          if (ctx.jobs) {
+          const computeShTimeout = (): number | undefined => {
+            if (!ctx.jobs) return opts?.timeoutMs;
             const remaining = rawTimeLeft();
 
             if (remaining < minShRemaining) {
@@ -1154,8 +1311,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               opts?.timeoutMs ??
               (Number.isFinite(remaining) ? remaining : DEFAULT_TIMEOUT_MS);
 
-            timeoutMs = Math.max(1000, Math.min(requested, remaining));
-          }
+            return Math.floor(Math.max(1000, Math.min(requested, remaining)));
+          };
+
+          // Validate budget before prompting so we never show an approval card for a command that can't start,
+          // then recompute timeout_ms after approval resolves using the fresh post-approval remaining budget.
+          const preAuthTimeoutMs = computeShTimeout();
 
           const res = await track(label, () =>
             authorizeAndRun(
@@ -1164,10 +1325,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               {
                 command: cmd,
                 ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
-                ...(timeoutMs !== undefined ? {timeout_ms: timeoutMs} : {}),
+                ...(preAuthTimeoutMs !== undefined
+                  ? {timeout_ms: preAuthTimeoutMs}
+                  : {}),
               },
               true,
               shCtx,
+              input => {
+                const postAuthTimeoutMs = computeShTimeout();
+
+                return postAuthTimeoutMs !== undefined
+                  ? {...input, timeout_ms: postAuthTimeoutMs}
+                  : input;
+              },
             ),
           );
 
@@ -1798,9 +1968,28 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const onParentAbort = () => runAbort.abort();
       ctx.signal.addEventListener('abort', onParentAbort, {once: true});
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
       let settled = false;
+      let resolveTimeout: (() => void) | undefined;
+      let rejectAbort: ((err: Error) => void) | undefined;
+      const timeoutRace = new Promise<undefined>((resolve, reject) => {
+        resolveTimeout = () => resolve(undefined);
+        rejectAbort = reject;
+      });
+
+      const timeoutControl = createPausableTimeout(timeout_ms, () => {
+        timedOut = true;
+        runAbort.abort();
+        resolveTimeout?.();
+      });
+
+      const onRaceAbort = () => {
+        timeoutControl.stop();
+        rejectAbort?.(new Error('run_script aborted'));
+      };
+
+      ctx.signal.addEventListener('abort', onRaceAbort, {once: true});
+
       const forwardOutput = ctx.onOutput
         ? (chunk: string) => {
             if (!settled && !runAbort.signal.aborted) {
@@ -1829,27 +2018,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           inFlight,
           forwardOutput,
           failedEdits,
-          startedAt + timeout_ms,
+          timeoutControl,
           detachedJobs,
         );
 
-        const value = await Promise.race([
-          promise,
-          new Promise<undefined>((resolve, reject) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              runAbort.abort();
-              resolve(undefined);
-            }, timeout_ms);
-
-            timer.unref();
-            ctx.signal.addEventListener(
-              'abort',
-              () => reject(new Error('run_script aborted')),
-              {once: true},
-            );
-          }),
-        ]);
+        const value = await Promise.race([promise, timeoutRace]);
 
         settled = true;
         runAbort.abort();
@@ -1923,8 +2096,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       } finally {
         settled = true;
         runAbort.abort();
-        if (timer) clearTimeout(timer);
+        timeoutControl.stop();
         ctx.signal.removeEventListener('abort', onParentAbort);
+        ctx.signal.removeEventListener('abort', onRaceAbort);
       }
     },
   });

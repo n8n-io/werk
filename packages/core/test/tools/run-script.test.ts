@@ -2877,3 +2877,401 @@ test('repeated bg.wait() loop after a user steer does not starve the event loop,
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script pauses timeout during slow approvals for sh(git push), fs.write, MCP call(), and askApproval, and gives sh() full post-approval budget', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  t.after(() => {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  let mutated = 0;
+  const ns = makeNamespace(() => mutated++);
+  ns.tools.gated_ask = toolFromDef({
+    description: 'Tool that calls askApproval directly',
+    readOnly: true,
+    schema: z.object({label: z.string()}),
+    async run({label}, runCtx) {
+      const decision = await runCtx.askApproval!({
+        decision: 'ask',
+        action: {
+          kind: 'mcp',
+          server: 'demo',
+          tool: 'gated_ask',
+          input: {label},
+        },
+      });
+
+      return ok(JSON.stringify({label, approved: decision.approved}), label);
+    },
+  });
+
+  // 1) Direct run_script test: approval waits 1400ms (exceeding timeout_ms = 1200ms) for sh(), fs.write(), and MCP call(),
+  // plus nested askApproval. Then sh() runs a 400ms command and completes with its full post-approval budget.
+  let authCalls = 0;
+  const tool = runScriptTool({namespaces: [ns]});
+  const directRes = await tool.run(
+    {
+      title: 'slow approvals across sh, fs.write, call, askApproval',
+      timeout_ms: 1200,
+      code: `
+        const shRes = await sh('sleep 0.35 && echo pushed-ok');
+        await fs.write('approved.txt', 'hello-approved');
+        const mcpRes = await call('demo', 'delete_item', {id: 'item-1'});
+        const askRes = await call('demo', 'gated_ask', {label: 'check'});
+        return {
+          shOk: shRes.ok,
+          shRunning: shRes.running ?? false,
+          shOut: shRes.output.trim(),
+          file: await fs.read('approved.txt'),
+          mcpRes,
+          askRes,
+        };
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async (_def, _input, name) => {
+        if (
+          name === 'run_command' ||
+          name === 'write_file' ||
+          name === 'demo.delete_item'
+        ) {
+          authCalls++;
+          await new Promise(r => setTimeout(r, 700));
+        }
+
+        return {};
+      },
+      askApproval: async () => {
+        await new Promise(r => setTimeout(r, 700));
+
+        return {approved: true};
+      },
+    },
+  );
+
+  assert.equal(directRes.ok, true, directRes.output);
+  const directParsed = JSON.parse(directRes.output) as {
+    timedOut?: boolean;
+    result: {
+      shOk: boolean;
+      shRunning: boolean;
+      shOut: string;
+      file: string;
+      mcpRes: {deleted: string};
+      askRes: {label: string; approved: boolean};
+    };
+  };
+
+  assert.equal(directParsed.timedOut, undefined);
+  assert.equal(directParsed.result.shOk, true);
+  assert.equal(directParsed.result.shRunning, false);
+  assert.equal(directParsed.result.shOut, 'pushed-ok');
+  assert.equal(directParsed.result.file, 'hello-approved');
+  assert.deepEqual(directParsed.result.mcpRes, {deleted: 'item-1'});
+  assert.deepEqual(directParsed.result.askRes, {
+    label: 'check',
+    approved: true,
+  });
+
+  assert.equal(mutated, 1);
+  assert.equal(authCalls, 3);
+
+  // 2) Full Session test under auto policy: sh('git push ...') hits DANGEROUS_COMMANDS approval,
+  // waits longer than timeout_ms (1500ms wait vs 1200ms timeout_ms), and succeeds after approval.
+  const bareDir = path.join(dir, 'remote.git');
+  const repoDir = path.join(dir, 'repo');
+  mkdirSync(bareDir, {recursive: true});
+  mkdirSync(repoDir, {recursive: true});
+  await sandbox.exec(
+    'git init --bare remote.git && git init repo && cd repo && git config user.email test@example.com && git config user.name Test && echo hi > a.txt && git add a.txt && git commit -m init && git remote add origin ../remote.git',
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'git push after slow approval',
+          timeout_ms: 1200,
+          code: `
+            const r = await sh('git push origin HEAD', {cwd: 'repo'});
+            return {ok: r.ok, running: r.running ?? false, hasUsage: r.output.length > 0};
+          `,
+        },
+        'push-call',
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  let pushOutput: string | undefined;
+  let approvalGates = 0;
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'auto',
+    watchWorkspace: false,
+    onEvent: event => {
+      if (event.type === 'approval.request') {
+        if (
+          event.action.kind === 'exec' &&
+          /git\s+push/.test(event.action.command)
+        ) {
+          approvalGates++;
+        }
+
+        setTimeout(() => {
+          void session.handle({
+            type: 'approval.respond',
+            requestId: event.requestId,
+            decision: 'approve',
+          });
+        }, 1500);
+      } else if (
+        event.type === 'tool.finished' &&
+        event.callId === 'push-call'
+      ) {
+        pushOutput = event.output;
+      }
+    },
+    loadTools: () =>
+      harnessTools({
+        skills: {projectDirs: [dir], home: dir, appDir: dir},
+        scriptMode: true,
+      }),
+  });
+
+  t.after(() => session.dispose());
+
+  assert.equal((await session.run('Run git push.')).status, 'completed');
+  assert.equal(approvalGates, 1);
+  assert.ok(pushOutput);
+  const pushParsed = JSON.parse(pushOutput) as {
+    timedOut?: boolean;
+    result: {ok: boolean; running: boolean; hasUsage: boolean};
+  };
+
+  assert.equal(pushParsed.timedOut, undefined);
+  assert.equal(pushParsed.result.ok, true);
+  assert.equal(pushParsed.result.running, false);
+  assert.equal(pushParsed.result.hasUsage, true);
+});
+
+test('run_script handles overlapping parallel approvals without double-counting or losing post-approval timeout enforcement', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  t.after(() => {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  let mutated = 0;
+  const ns = makeNamespace(() => mutated++);
+  const tool = runScriptTool({namespaces: [ns]});
+
+  // Overlapping approvals: call 1 waits 800ms, call 2 waits 1400ms (both exceed timeout_ms = 1000ms).
+  // Both should complete cleanly without timing out.
+  let seq = 0;
+  const parallelOk = await tool.run(
+    {
+      title: 'parallel approvals succeed',
+      timeout_ms: 1000,
+      code: `
+        const [a, b] = await Promise.all([
+          sh('echo parallel-sh'),
+          call('demo', 'delete_item', {id: 'p1'}),
+        ]);
+        return {a: a.output.trim(), b};
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => {
+        const delay = ++seq === 1 ? 800 : 1400;
+        await new Promise(r => setTimeout(r, delay));
+
+        return {};
+      },
+    },
+  );
+
+  assert.equal(parallelOk.ok, true, parallelOk.output);
+  const okParsed = JSON.parse(parallelOk.output) as {
+    timedOut?: boolean;
+    result: {a: string; b: {deleted: string}};
+  };
+
+  assert.equal(okParsed.timedOut, undefined);
+  assert.equal(okParsed.result.a, 'parallel-sh');
+  assert.deepEqual(okParsed.result.b, {deleted: 'p1'});
+  assert.equal(mutated, 1);
+
+  // After overlapping approvals resume, the remaining execution budget is still enforced on a subsequent hang.
+  const startHang = Date.now();
+  const hangAfterApproval = await tool.run(
+    {
+      title: 'timer still fires after parallel approvals resume',
+      timeout_ms: 1000,
+      code: `
+        await Promise.all([
+          fs.write('p1.txt', '1'),
+          fs.write('p2.txt', '2'),
+        ]);
+        await new Promise(r => setTimeout(r, 3000));
+        return 'should-not-reach';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => {
+        await new Promise(r => setTimeout(r, 600));
+
+        return {};
+      },
+    },
+  );
+
+  const elapsed = Date.now() - startHang;
+  assert.equal(hangAfterApproval.ok, true, hangAfterApproval.output);
+  const hangParsed = JSON.parse(hangAfterApproval.output) as {
+    timedOut?: boolean;
+  };
+
+  assert.equal(hangParsed.timedOut, true);
+  // 600ms paused approval + ~1000ms active timeout; must not wait the full 3000ms hang.
+  assert.ok(
+    elapsed >= 1300 && elapsed < 2600,
+    `unexpected elapsed ${elapsed}ms`,
+  );
+});
+
+test('run_script aborts promptly on ctx.signal and bg.stop while paused on approval without spawning commands', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  t.after(() => {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const tool = runScriptTool();
+
+  // 1) Foreground turn abort while paused on approval cancels immediately and never spawns sh().
+  const turnAbort = new AbortController();
+  let resolveAuth!: (v: Record<string, never>) => void;
+  let authStarted!: () => void;
+  const authStartedPromise = new Promise<void>(r => (authStarted = r));
+
+  const fgPromise = tool.run(
+    {
+      title: 'abort while waiting on approval',
+      timeout_ms: 5000,
+      code: `
+        await sh('touch should-not-exist-fg.txt');
+        return 'done';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: turnAbort.signal,
+      onOutput: () => {},
+      authorizeTool: () => {
+        authStarted();
+
+        return new Promise(r => {
+          resolveAuth = r;
+        });
+      },
+    },
+  );
+
+  await authStartedPromise;
+  const abortStart = Date.now();
+  turnAbort.abort();
+  const fgRes = await fgPromise;
+  const abortElapsed = Date.now() - abortStart;
+
+  // Even if the stale approval later resolves, the command must never spawn.
+  resolveAuth({});
+  await new Promise(r => setTimeout(r, 100));
+
+  assert.equal(fgRes.ok, false);
+  assert.match(fgRes.output, /aborted/i);
+  assert.ok(abortElapsed < 500, `foreground abort took ${abortElapsed}ms`);
+  assert.throws(() => readFileSync(path.join(dir, 'should-not-exist-fg.txt')));
+
+  // 2) bg.stop(scriptId) while a background script is paused on approval stops promptly and never spawns sh().
+  let resolveBgAuth!: (v: Record<string, never>) => void;
+  let bgAuthStarted!: () => void;
+  const bgAuthStartedPromise = new Promise<void>(r => (bgAuthStarted = r));
+
+  const bgStartRes = await tool.run(
+    {
+      title: 'bg script waiting on approval',
+      background: true,
+      code: `
+        await sh('touch should-not-exist-bg.txt');
+        return 'done';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: () => {
+        bgAuthStarted();
+
+        return new Promise(r => {
+          resolveBgAuth = r;
+        });
+      },
+    },
+  );
+
+  assert.equal(bgStartRes.ok, true, bgStartRes.output);
+  const {scriptId} = JSON.parse(bgStartRes.output) as {scriptId: string};
+  await bgAuthStartedPromise;
+
+  const stopStart = Date.now();
+  const stopRes = await tool.run(
+    {
+      title: 'stop bg script while awaiting approval',
+      code: `return await bg.stop(${JSON.stringify(scriptId)});`,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    },
+  );
+
+  const stopElapsed = Date.now() - stopStart;
+
+  resolveBgAuth({});
+  await new Promise(r => setTimeout(r, 100));
+
+  assert.equal(stopRes.ok, true, stopRes.output);
+  const stopParsed = JSON.parse(stopRes.output) as {
+    result: {id: string; status: string};
+  };
+
+  assert.equal(stopParsed.result.status, 'stopped');
+  // Must settle promptly via scriptSignal abort rather than waiting for bg.stop's 3s grace timer.
+  assert.ok(stopElapsed < 1000, `bg.stop took ${stopElapsed}ms`);
+  assert.throws(() => readFileSync(path.join(dir, 'should-not-exist-bg.txt')));
+});
