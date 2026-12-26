@@ -452,6 +452,7 @@ export const ProjectColumn = memo(function ProjectColumn({
       (workspace.activeProjectId !== project.id ||
         workspace.activeThreadId ||
         workspace.activeWorktreeId ||
+        (workspace.activePlacement ?? 'local') !== placement ||
         workspace.activeDraftGroupId !== groupId)
     ) {
       clearFreshWorktree(project.id, placement, groupId);
