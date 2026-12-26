@@ -35,7 +35,7 @@ async function makeContext() {
     refreshCatalog: async () => {},
   } as unknown as AppContext;
 
-  return {store, handlers: settingsHandlers(ctx)};
+  return {dir, env, store, handlers: settingsHandlers(ctx)};
 }
 
 function startMockOllama(
@@ -208,5 +208,54 @@ test('keyless Ollama & LM Studio credentials normalize baseURL, mark isLocal, an
     assert.equal(updated.capabilities?.tools, true);
   } finally {
     await Promise.all([mock1.close(), mock2.close()]);
+  }
+});
+
+test('remote Ollama servers are not marked isLocal and discovered metadata survives restarts', async () => {
+  const {env, store, handlers} = await makeContext();
+  const mock = await startMockOllama([
+    {name: 'tiny-chat:1b', capabilities: ['completion'], ctx: 8192},
+  ]);
+
+  try {
+    // Remote public HTTPS Ollama credential must NOT be marked isLocal
+    const sRemote = await handlers.addCredential({
+      name: 'Remote Ollama',
+      providerId: 'ollama',
+      baseURL: 'https://ollama.example.com/v1',
+    });
+
+    const remoteCred = sRemote.credentials.find(
+      c => c.name === 'Remote Ollama',
+    )!;
+
+    assert.equal(remoteCred.isLocal, undefined);
+
+    // Local Ollama credential persists discovered metadata across SettingsStore restart
+    const sLocal = await handlers.addCredential({
+      name: 'Local Ollama',
+      providerId: 'ollama',
+      baseURL: mock.url,
+    });
+
+    const localCred = sLocal.credentials.find(c => c.name === 'Local Ollama')!;
+    assert.equal(localCred.isLocal, true);
+
+    await handlers.discoverCredentialModels(localCred.id);
+    await store.flush();
+
+    // Reopen SettingsStore from disk without re-discovering
+    const reopened = await SettingsStore.open(env);
+    const pub = reopened.toPublic(snapshotCatalog());
+    const restoredModel = pub.models.find(
+      m => m.credentialId === localCred.id && m.modelId === 'tiny-chat:1b',
+    )!;
+
+    assert.ok(restoredModel);
+    assert.equal(restoredModel.contextWindow, 8192);
+    assert.equal(restoredModel.capabilities?.tools, false);
+    assert.equal(restoredModel.capabilities?.vision, false);
+  } finally {
+    await mock.close();
   }
 });

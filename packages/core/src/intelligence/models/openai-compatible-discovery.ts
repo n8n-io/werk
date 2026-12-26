@@ -87,10 +87,10 @@ export async function discoverOpenAICompatibleModels(
   // context windows, tool-calling, vision, and thinking capabilities; fall back to /models.
   if (providerId === OLLAMA_PROVIDER_ID) {
     const native = await discoverOllamaModels(root, apiKey, catalog, opts);
-    if (native && native.length > 0) return native;
+    if (native !== null) return native;
   } else if (providerId === LMSTUDIO_PROVIDER_ID) {
     const native = await discoverLMStudioModels(root, apiKey, catalog, opts);
-    if (native && native.length > 0) return native;
+    if (native !== null) return native;
   }
 
   const doFetch = opts.fetch ?? fetch;
@@ -170,17 +170,18 @@ export async function discoverOpenAICompatibleModels(
     const localEndpoint = isLocalProvider(providerId) || isLocalBaseURL(root);
     const hasVision = match ? match.input.includes('image') : !localEndpoint;
 
-    const inferredReasoning =
-      match?.reasoning ??
-      (REASONING_NAME_RE.test(id)
-        ? ({via: 'toggle', levels: ['off', 'on']} as const)
-        : null);
+    const hasThinking = Boolean(match?.reasoning) || REASONING_NAME_RE.test(id);
+    // The openai-compatible harness only sends reasoningEffort when via === 'effort'.
+    const reasoningControl =
+      match?.reasoning?.via === 'effort'
+        ? {via: match.reasoning.via, levels: [...match.reasoning.levels]}
+        : null;
 
     const capabilities: ModelCapabilities = {
       ...(match ? {tools: true} : {}),
       vision: hasVision,
       pdf: Boolean(match?.input.includes('pdf')),
-      reasoning: Boolean(inferredReasoning),
+      reasoning: hasThinking,
       streaming: true,
     };
 
@@ -193,9 +194,7 @@ export async function discoverOpenAICompatibleModels(
         match?.contextWindow ??
         DEFAULT_OPENAI_COMPATIBLE_CONTEXT,
       maxOutput: match?.maxOutput ?? 0,
-      reasoning: inferredReasoning
-        ? {via: inferredReasoning.via, levels: [...inferredReasoning.levels]}
-        : null,
+      reasoning: reasoningControl,
       cost: match?.cost,
       ...(match?.fastMode ? {fastMode: match.fastMode} : {}),
       releaseDate: match?.releaseDate ?? '',

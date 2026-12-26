@@ -76,9 +76,8 @@ export function CustomTab({
     String(model?.contextWindow ?? 128000),
   );
 
-  const [reasoning, setReasoning] = useState(
-    model ? reasoningOption(model) : 'none',
-  );
+  const initialReasoning = model ? reasoningOption(model) : 'none';
+  const [reasoning, setReasoning] = useState(initialReasoning);
 
   const [prices, setPrices] = useState(() => priceText(model?.price));
   const [supportsTools, setSupportsTools] = useState(
@@ -92,6 +91,12 @@ export function CustomTab({
   const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(
     model?.capabilities?.structuredOutput ?? true,
   );
+
+  const [touchedCaps, setTouchedCaps] = useState<{
+    tools?: boolean;
+    vision?: boolean;
+    structuredOutput?: boolean;
+  }>({});
 
   const price = parsePrice(prices);
 
@@ -118,13 +123,34 @@ export function CustomTab({
             contextWindow: Number(contextWindow),
             reasoning: CUSTOM_REASONING.find(r => r.id === reasoning)!.value,
             ...('price' in price && price.price && {price: price.price}),
-            capabilities: {
-              tools: supportsTools,
-              vision: supportsVision,
-              structuredOutput: supportsStructuredOutput,
-              reasoning: reasoning !== 'none',
-              streaming: true,
-            },
+            ...(() => {
+              if (!model) {
+                return {
+                  capabilities: {
+                    tools: supportsTools,
+                    vision: supportsVision,
+                    structuredOutput: supportsStructuredOutput,
+                    reasoning: reasoning !== 'none',
+                    streaming: true,
+                  },
+                };
+              }
+
+              // Preserve unspecified capabilities when editing unless the user toggled them.
+              const next = {...model.capabilities};
+              if (touchedCaps.tools) next.tools = supportsTools;
+              if (touchedCaps.vision) next.vision = supportsVision;
+
+              if (touchedCaps.structuredOutput) {
+                next.structuredOutput = supportsStructuredOutput;
+              }
+
+              if (reasoning !== initialReasoning) {
+                next.reasoning = reasoning !== 'none';
+              }
+
+              return Object.keys(next).length > 0 ? {capabilities: next} : {};
+            })(),
           },
         ]);
       }}
@@ -229,7 +255,10 @@ export function CustomTab({
             </span>
             <Switch
               checked={supportsTools}
-              onCheckedChange={setSupportsTools}
+              onCheckedChange={v => {
+                setSupportsTools(v);
+                setTouchedCaps(t => ({...t, tools: true}));
+              }}
             />
           </label>
           <label className="flex items-center justify-between gap-3 px-3 py-2.5">
@@ -243,7 +272,10 @@ export function CustomTab({
             </span>
             <Switch
               checked={supportsVision}
-              onCheckedChange={setSupportsVision}
+              onCheckedChange={v => {
+                setSupportsVision(v);
+                setTouchedCaps(t => ({...t, vision: true}));
+              }}
             />
           </label>
           <label className="flex items-center justify-between gap-3 px-3 py-2.5">
@@ -258,7 +290,10 @@ export function CustomTab({
             </span>
             <Switch
               checked={supportsStructuredOutput}
-              onCheckedChange={setSupportsStructuredOutput}
+              onCheckedChange={v => {
+                setSupportsStructuredOutput(v);
+                setTouchedCaps(t => ({...t, structuredOutput: true}));
+              }}
             />
           </label>
         </div>

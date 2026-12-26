@@ -235,7 +235,8 @@ describe('local provider discovery & capability detection', () => {
       streaming: true,
     });
 
-    assert.ok(qwen.reasoning);
+    // Toggle-only reasoning is not sent by the openai-compatible harness, so no dead toggle control is exposed.
+    assert.equal(qwen.reasoning, null);
 
     const llama = models.find(m => m.id === 'llama3.2:1b')!;
     assert.equal(llama.contextWindow, 65536);
@@ -323,7 +324,52 @@ describe('local provider discovery & capability detection', () => {
     assert.equal(models.length, 1);
     assert.equal(models[0]?.contextWindow, 40960);
     assert.equal(models[0]?.capabilities?.reasoning, true);
-    assert.ok(models[0]?.reasoning);
+    assert.equal(models[0]?.reasoning, null);
+  });
+
+  it('does not fall back to /v1/models when Ollama has only embedding models', async () => {
+    const {server, url} = await startServer(({url: reqUrl}) => {
+      if (reqUrl === '/api/tags') {
+        return {
+          json: {
+            models: [
+              {
+                name: 'nomic-embed-text:latest',
+                details: {family: 'nomic-bert'},
+              },
+            ],
+          },
+        };
+      }
+
+      if (reqUrl === '/api/show') {
+        return {
+          json: {
+            capabilities: ['embedding'],
+            model_info: {'nomic-bert.context_length': 8192},
+          },
+        };
+      }
+
+      if (reqUrl === '/v1/models') {
+        return {
+          json: {data: [{id: 'nomic-embed-text:latest'}]},
+        };
+      }
+
+      return {status: 404, json: {error: 'not found'}};
+    });
+
+    servers.push(server);
+
+    const models = await discoverOpenAICompatibleModels(
+      `${url}/v1`,
+      undefined,
+      'ollama',
+      {},
+    );
+
+    assert.deepEqual(models, []);
   });
 
   it('detectLocalProviders reports running vs stopped servers accurately', async () => {

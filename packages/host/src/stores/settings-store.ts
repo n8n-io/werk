@@ -159,6 +159,8 @@ interface StoredCredential {
   gatewayModelIds?: string[];
   /** Live models discovered via GET /models for an OpenAI-compatible credential. */
   discoveredModelIds?: string[];
+  /** Full discovered model metadata persisted so local/custom capabilities survive restarts. */
+  discoveredModels?: CatalogModel[];
   /** Models offered by a Claude subscription from the last successful CLI discovery. */
   subscriptionModelIds?: string[];
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
@@ -468,6 +470,7 @@ export class SettingsStore {
 
     if (this.data.version < VERSION) this.migrate();
     this.migrateLegacySubscriptionModels();
+    this.hydrateDiscoveredModels();
     this.syncTelemetryOptOutMarker();
 
     return true;
@@ -831,6 +834,19 @@ export class SettingsStore {
   private catalog: Catalog = {};
   private available?: Map<string, ModelConfig>;
   private discoveredByCredential = new Map<string, Map<string, CatalogModel>>();
+
+  private hydrateDiscoveredModels(): void {
+    this.discoveredByCredential.clear();
+
+    for (const c of this.data.credentials) {
+      if (c.discoveredModels && c.discoveredModels.length > 0) {
+        this.discoveredByCredential.set(
+          c.id,
+          new Map(c.discoveredModels.map(m => [m.id, m])),
+        );
+      }
+    }
+  }
 
   setCatalog(catalog: Catalog): void {
     this.catalog = catalog;
@@ -1757,6 +1773,7 @@ export class SettingsStore {
       credential.baseURL = nextBaseURL;
       delete credential.check;
       delete credential.discoveredModelIds;
+      delete credential.discoveredModels;
       this.discoveredByCredential.delete(id);
       this.available = undefined;
     }
@@ -1786,6 +1803,7 @@ export class SettingsStore {
         this.setCredentialKey(id, this.encrypt(trimmedApiKey));
         delete credential.check;
         delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
         this.discoveredByCredential.delete(id);
         this.available = undefined;
       } else if (
@@ -1798,6 +1816,7 @@ export class SettingsStore {
         this.setCredentialKey(id, undefined);
         delete credential.check;
         delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
         this.discoveredByCredential.delete(id);
         this.available = undefined;
       }
@@ -2259,7 +2278,11 @@ export class SettingsStore {
             ? 'connected'
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
-      ...(isLocalProvider(c.providerId) || isLocalBaseURL(c.baseURL)
+      ...(isLocalBaseURL(
+        c.baseURL ??
+          localProviderDef(c.providerId)?.defaultBaseURL ??
+          catalog[c.providerId]?.baseURL,
+      )
         ? {isLocal: true}
         : {}),
       modelCount: new Set([
@@ -2310,11 +2333,17 @@ export class SettingsStore {
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
         ...(config.capabilities ? {capabilities: config.capabilities} : {}),
-        ...(credential?.isLocal ||
-        isLocalProvider(config.providerId) ||
-        isLocalBaseURL(config.baseURL)
-          ? {isLocal: true}
-          : {}),
+        ...(credential
+          ? credential.isLocal
+            ? {isLocal: true}
+            : {}
+          : isLocalBaseURL(
+                config.baseURL ??
+                  localProviderDef(config.providerId)?.defaultBaseURL ??
+                  catalog[config.providerId]?.baseURL,
+              )
+            ? {isLocal: true}
+            : {}),
         keySource: !found ? 'missing' : credential ? 'credential' : 'env',
       };
     });
@@ -2564,6 +2593,7 @@ export class SettingsStore {
 
     this.discoveredByCredential.set(id, new Map(models.map(m => [m.id, m])));
     credential.discoveredModelIds = models.map(m => m.id);
+    credential.discoveredModels = models;
     this.available = undefined;
     this.save();
   }
@@ -2614,6 +2644,7 @@ export class SettingsStore {
       );
 
       credential.discoveredModelIds = result.models.map(m => m.id);
+      credential.discoveredModels = result.models;
       this.available = undefined;
     }
 

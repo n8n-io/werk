@@ -100,6 +100,7 @@ interface Connection {
   /** The settings id of the enabled model, to make it the default again. */
   defaultModelId: string | null;
   connectedAccount: ClaudeSessionInfo | null;
+  baseURL?: string;
 }
 
 const providerRow = (p: ProviderSummary): ProviderRow => ({
@@ -352,6 +353,11 @@ export function useModelConnect({
           connectedModel,
           defaultModelId,
           connectedAccount,
+          ...(provider === BIFROST
+            ? {baseURL: bifrostBaseURL}
+            : isLocalProvider(provider) || provider === LOCAL
+              ? {baseURL: localBaseURL}
+              : {}),
         });
       } else {
         resetConnection();
@@ -370,6 +376,14 @@ export function useModelConnect({
       setConnectedModel(next?.connectedModel ?? null);
       setDefaultModelId(next?.defaultModelId ?? null);
       setConnectedAccount(next?.connectedAccount ?? null);
+
+      if (next?.baseURL !== undefined) {
+        if (id === BIFROST) setBifrostBaseURL(next.baseURL);
+        else if (isLocalProvider(id) || id === LOCAL)
+          setLocalBaseURL(next.baseURL);
+      }
+
+      return Boolean(next);
     },
     [
       provider,
@@ -381,6 +395,8 @@ export function useModelConnect({
       connectedModel,
       defaultModelId,
       connectedAccount,
+      bifrostBaseURL,
+      localBaseURL,
       resetConnection,
     ],
   );
@@ -388,15 +404,17 @@ export function useModelConnect({
   const pickProvider = useCallback(
     (id: ProviderId, clearKey = true, mode = authMode, restore = true) => {
       if (id === provider) return;
-      switchConnection(id, mode, restore);
+      const restored = switchConnection(id, mode, restore);
       setProvider(id);
       if (clearKey) setApiKey('');
 
-      if (isLocalProvider(id)) {
-        const det = detectedLocal.find(s => s.running && s.providerId === id);
-        setLocalBaseURL(det?.baseURL ?? defaultLocalURL(id));
-      } else if (id === LOCAL) {
-        setLocalBaseURL('');
+      if (!restored) {
+        if (isLocalProvider(id)) {
+          const det = detectedLocal.find(s => s.running && s.providerId === id);
+          setLocalBaseURL(det?.baseURL ?? defaultLocalURL(id));
+        } else if (id === LOCAL) {
+          setLocalBaseURL('');
+        }
       }
 
       if (!PINNED.some(p => p.id === id)) setExtra(id);
@@ -497,7 +515,7 @@ export function useModelConnect({
    */
   const waitForCheck = useCallback(
     async (id: string, attempt: number) => {
-      const deadline = Date.now() + 40_000;
+      const startedAt = Date.now();
 
       for (;;) {
         if (!mountedRef.current || attemptRef.current !== attempt) {
@@ -511,8 +529,16 @@ export function useModelConnect({
         }
 
         const credential = s.credentials.find(c => c.id === id);
+        // Local servers may cold-load a model (host allows 60s per candidate, up to 3 candidates).
+        const timeoutMs =
+          credential?.isLocal || isLocalProvider(provider) || provider === LOCAL
+            ? 190_000
+            : 40_000;
 
-        if (credential?.status !== 'checking' || Date.now() > deadline) {
+        if (
+          credential?.status !== 'checking' ||
+          Date.now() > startedAt + timeoutMs
+        ) {
           onSettings(s);
 
           return credential;
@@ -521,7 +547,7 @@ export function useModelConnect({
         await new Promise(r => setTimeout(r, 300));
       }
     },
-    [onSettings],
+    [onSettings, provider],
   );
 
   const isSubscriptionProvider =

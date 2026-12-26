@@ -401,9 +401,9 @@ export async function discoverOllamaModels(
         ? rawCaps.includes('thinking')
         : Boolean(match?.reasoning) || REASONING_NAME_RE.test(id);
 
+      // The openai-compatible harness only sends reasoningEffort when via === 'effort'.
       const reasoning: ReasoningControl | null =
-        match?.reasoning ??
-        (hasThinking ? {via: 'toggle', levels: ['off', 'on']} : null);
+        match?.reasoning?.via === 'effort' ? match.reasoning : null;
 
       const contextWindow =
         activeContext.get(id) ??
@@ -416,7 +416,7 @@ export async function discoverOllamaModels(
         ...(hasTools !== undefined ? {tools: hasTools} : {}),
         vision: hasVision,
         pdf: false,
-        reasoning: Boolean(reasoning),
+        reasoning: hasThinking,
         structuredOutput: true,
         streaming: true,
       };
@@ -553,15 +553,15 @@ export async function discoverLMStudioModels(
         : false) ||
       REASONING_NAME_RE.test(id);
 
+    // The openai-compatible harness only sends reasoningEffort when via === 'effort'.
     const reasoning: ReasoningControl | null =
-      match?.reasoning ??
-      (hasThinking ? {via: 'toggle', levels: ['off', 'on']} : null);
+      match?.reasoning?.via === 'effort' ? match.reasoning : null;
 
     const capabilities: ModelCapabilities = {
       ...(hasTools !== undefined ? {tools: hasTools} : {}),
       vision: hasVision,
       pdf: false,
-      reasoning: Boolean(reasoning),
+      reasoning: hasThinking,
       structuredOutput: true,
       streaming: true,
     };

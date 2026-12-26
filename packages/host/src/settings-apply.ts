@@ -10,7 +10,6 @@ import {
   discoverOpenAICompatibleModels,
   isKeylessOpenAICompatible,
   isLocalBaseURL,
-  isLocalProvider,
   localProviderDef,
   listProviders,
   type ModelConfig,
@@ -267,8 +266,7 @@ function startOpenAICompatibleCredentialCheck(
         ? {keyless: true}
         : {});
 
-  const isLocal =
-    isLocalProvider(target.providerId) || isLocalBaseURL(oaiBaseURL);
+  const isLocal = isLocalBaseURL(oaiBaseURL);
 
   settings.setCredentialCheck(id, 'checking');
 
