@@ -1,9 +1,16 @@
 import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
-import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {useHasDraft} from '@/features/composer/kept-drafts';
 import {reducedMotion} from '@/lib/accessibility';
 import {host} from '@/lib/host';
+import {pageSlice} from '@/lib/page-slice';
 import {newThreadKey} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
@@ -119,19 +126,24 @@ export function PlaceGroup({
   };
 
   const groups = groupPlaceThreads(own);
-  const within = (n: number) =>
-    groups.filter(
-      (g, i) =>
-        i < n ||
-        // More never hides a pinned thread.
-        g.root.pinned ||
-        groupContains(g, activeThreadId) ||
-        (subDrafting && groupContains(g, draftParentId)),
-    );
-
   // Rows stay rendered while folded, so folding can slide them shut rather than drop them. The threads that peek
   // above the fold stay visible without rendering twice during the transition.
-  const shownGroups = within(limit);
+  const {
+    firstPage: firstPageGroups,
+    shown: shownGroups,
+    more,
+    fewer,
+  } = pageSlice(
+    groups,
+    limit,
+    PAGE,
+    g =>
+      // More never hides a pinned thread.
+      Boolean(g.root.pinned) ||
+      groupContains(g, activeThreadId) ||
+      (subDrafting && groupContains(g, draftParentId)),
+  );
+
   const bodyShownGroups = peekIds.size
     ? shownGroups.flatMap(g =>
         peekIds.has(g.root.id)
@@ -147,8 +159,6 @@ export function PlaceGroup({
   const offscreen = folded
     ? own.filter(t => !peekIds.has(t.id))
     : own.filter(t => !listed.has(t.id));
-
-  const rest = groups.length - shownGroups.length;
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
   const hasRows = bodyShownGroups.length > 0;
@@ -177,7 +187,7 @@ export function PlaceGroup({
 
   const showFewer = () => {
     const ul = listRef.current;
-    const keep = new Set(within(PAGE).map(g => g.root.id));
+    const keep = new Set(firstPageGroups.map(g => g.root.id));
     const cut = shownGroups.findIndex(g => !keep.has(g.root.id));
     const tailOnly =
       cut >= 0 && shownGroups.slice(cut).every(g => !keep.has(g.root.id));
@@ -199,6 +209,10 @@ export function PlaceGroup({
   const showMore = () => {
     if (clip === null) setLimit(limit + PAGE);
   };
+
+  useEffect(() => {
+    if (limit > PAGE && !fewer && clip === null) setLimit(null);
+  }, [limit, fewer, clip, setLimit]);
 
   const finishFewer = () => {
     if (clip === null) return;
@@ -298,8 +312,8 @@ export function PlaceGroup({
           )}
           {/* More stays put while Fewer closes, so Fewer doesn't slide out from under the pointer. */}
           <MoreFewer
-            more={Math.min(PAGE, rest)}
-            fewer={limit > PAGE}
+            more={more}
+            fewer={fewer}
             onMore={showMore}
             onFewer={showFewer}
             className="px-2"

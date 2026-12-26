@@ -12,7 +12,12 @@ import {
   useCommandTabs,
   useFileTabs,
 } from '@/features/artifacts';
-import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
+import {
+  agentAsk,
+  browsingTurnId,
+  isPeekMinimized,
+  togglePeekMinimizedTurn,
+} from '@/features/browser/agent-ask';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
 import {
   isModArtifactTabId,
@@ -179,7 +184,12 @@ export function useThreadTabs({
   const browserAsk = useMemo(() => agentAsk(items, running), [items, running]);
 
   // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
-  const browsing = browsingNow(items, running);
+  const browsingTurn = useMemo(
+    () => browsingTurnId(items, running),
+    [items, running],
+  );
+
+  const browsing = browsingTurn !== null;
   const peekTab = browsing
     ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
       browserTabs.tabs.at(-1))
@@ -195,6 +205,24 @@ export function useThreadTabs({
   const closePeek = useCallback(() => {
     if (peekTab) setPeekClosedId(peekTab.id);
   }, [peekTab]);
+
+  // Whether the user minimized the peek to its title bar, kept per thread and browsing turn so stepping aside for an
+  // approval or switching threads leaves each thread's peek as it was left, while a new browsing turn starts expanded.
+  const [minimizedByThread, setMinimizedByThread] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map());
+
+  const peekMinimized = isPeekMinimized(
+    minimizedByThread,
+    threadId,
+    browsingTurn,
+  );
+
+  const togglePeekMinimized = useCallback(() => {
+    setMinimizedByThread(prev =>
+      togglePeekMinimizedTurn(prev, threadId, browsingTurn),
+    );
+  }, [threadId, browsingTurn]);
 
   // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
   const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
@@ -381,6 +409,8 @@ export function useThreadTabs({
     browserAsk,
     peekBrowser,
     closePeek,
+    peekMinimized,
+    togglePeekMinimized,
     reveal,
     revealPath,
     openProjectFile,

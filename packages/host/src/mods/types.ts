@@ -8,6 +8,7 @@ import type {
 import type {
   ModManifest,
   ModNotifyTone,
+  ModPanelSurface,
   ModPanelWhen,
   ModPickOptionView,
   ModRailHeaderAction,
@@ -264,6 +265,8 @@ export interface ModPanelDef {
   badge?: string | number;
   order?: number;
   when?: ModPanelWhen;
+  /** The conversations it shows beside: `'thread'` (the default) and/or `'bot'` for bot chats. */
+  surfaces?: ModPanelSurface[];
   /** When set, scopes this right-sidebar panel to one of this mod's registered rail pages. */
   railPage?: string;
   /** Declarative ViewSpec renderer (returns a native ShowViewInput). */

@@ -72,6 +72,7 @@ import {
 } from '@/features/workspace-groups/state';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
+import {pageSlice} from '@/lib/page-slice';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
 import {shortcutHint} from '@/lib/shortcuts';
@@ -890,15 +891,21 @@ function PlainThreadList({
   const [showAll, setShowAll] = useState(false);
   const plainGroups = useMemo(() => groupPlaceThreads(own), [own]);
 
-  const shownGroups = showAll
-    ? plainGroups
-    : plainGroups.filter(
-        (g, i) =>
-          i < LIMIT ||
-          g.root.pinned ||
-          groupContains(g, workspace.activeThreadId) ||
-          groupContains(g, workspace.activeDraftParentId ?? null),
-      );
+  const {
+    shown: shownGroups,
+    more,
+    fewer,
+  } = pageSlice(
+    plainGroups,
+    showAll ? plainGroups.length : LIMIT,
+    LIMIT,
+    g =>
+      Boolean(g.root.pinned) ||
+      groupContains(g, workspace.activeThreadId) ||
+      groupContains(g, workspace.activeDraftParentId ?? null),
+  );
+
+  if (showAll && !fewer) setShowAll(false);
 
   const list = useRef<HTMLUListElement>(null);
   useGlide(
@@ -943,13 +950,13 @@ function PlainThreadList({
           />
         </ul>
       )}
-      {plainGroups.length > LIMIT && (
+      {(more > 0 || fewer) && (
         <button
           type="button"
           onClick={() => setShowAll(v => !v)}
           className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-caption text-muted-ink hover:bg-floor-hover hover:text-body-strong"
         >
-          {showAll
+          {fewer
             ? 'Show fewer'
             : `Show ${plainGroups.length - shownGroups.length} more`}
         </button>
@@ -1105,7 +1112,18 @@ export function HomeColumn({
     });
   }, [draftKeys, projectById, normalizedQuery, projectsOn]);
 
-  const shown = activeRecent.slice(0, limit);
+  const activePage = pageSlice(activeRecent, limit, RECENT_PAGE);
+  const closedPage = pageSlice(mergedRecent, closedLimit, RECENT_PAGE);
+  const shown = activePage.shown;
+
+  if (!normalizedQuery && limit > RECENT_PAGE && !activePage.fewer) {
+    setLimit(RECENT_PAGE);
+  }
+
+  if (!normalizedQuery && closedLimit > RECENT_PAGE && !closedPage.fewer) {
+    setClosedLimit(RECENT_PAGE);
+  }
+
   const list = useRef<HTMLUListElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
   useGlide(
@@ -1229,8 +1247,8 @@ export function HomeColumn({
             )}
             {/* The chevrons sit in the project icons' column. */}
             <MoreFewer
-              more={Math.min(RECENT_PAGE, activeRecent.length - shown.length)}
-              fewer={limit > RECENT_PAGE}
+              more={activePage.more}
+              fewer={activePage.fewer}
               onMore={() => setLimit(limit + RECENT_PAGE)}
               onFewer={() => setLimit(RECENT_PAGE)}
               className="mt-px px-2"
@@ -1265,17 +1283,11 @@ export function HomeColumn({
                   {closedExpanded && (
                     <>
                       <ul className="flex flex-col gap-px">
-                        {mergedRecent
-                          .slice(0, closedLimit)
-                          .map(renderThreadRow)}
+                        {closedPage.shown.map(renderThreadRow)}
                       </ul>
                       <MoreFewer
-                        more={Math.min(
-                          RECENT_PAGE,
-                          mergedRecent.length -
-                            Math.min(closedLimit, mergedRecent.length),
-                        )}
-                        fewer={closedLimit > RECENT_PAGE}
+                        more={closedPage.more}
+                        fewer={closedPage.fewer}
                         onMore={() => setClosedLimit(n => n + RECENT_PAGE)}
                         onFewer={() => setClosedLimit(RECENT_PAGE)}
                         className="mt-px px-2"

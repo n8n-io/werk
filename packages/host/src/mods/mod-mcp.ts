@@ -1,5 +1,6 @@
 import type {
   ModManifest,
+  ModMcpSlotBindingView,
   ModMcpSlotSpec,
   ModPermission,
 } from '@n8n-werk/protocol/host-api/mods';
@@ -52,6 +53,24 @@ function isToolAllowed(allowed: readonly string[], tool: string): boolean {
   return allowed.includes('*') || allowed.includes(tool);
 }
 
+function listConfiguredServers(bridge?: ModMcpBridge): string[] {
+  const names = bridge?.listServers?.() ?? [];
+  if (!bridge) return names;
+
+  // Exclude disabled/not-configured servers and rank connected servers ahead of disconnected ones.
+  const connected: string[] = [];
+  const other: string[] = [];
+
+  for (const name of names) {
+    const st = bridge.server(name);
+    if (st.state === 'not-configured') continue;
+    if (st.state === 'connected') connected.push(name);
+    else other.push(name);
+  }
+
+  return [...connected, ...other];
+}
+
 function resolveSlotServers(
   slot: ModMcpSlotSpec,
   allServers: readonly string[],
@@ -67,6 +86,19 @@ function resolveSlotServers(
   if (slot.multiple) return matched;
 
   return matched.slice(0, 1);
+}
+
+/** Resolves a mod's portable `mcpSlots` against the currently configured MCP servers. */
+export function resolveModMcpSlotBindings(
+  slots: readonly ModMcpSlotSpec[],
+  bridge?: ModMcpBridge,
+): ModMcpSlotBindingView[] {
+  const configured = listConfiguredServers(bridge);
+
+  return slots.map(spec => ({
+    spec,
+    boundServers: resolveSlotServers(spec, configured),
+  }));
 }
 
 function formatArgsPreview(args: Record<string, unknown>): string {
@@ -104,23 +136,7 @@ export function createModMcpApi(
   const declared = manifest.mcp ?? {};
   const slots = manifest.mcpSlots ?? [];
 
-  const allConfiguredServers = (): string[] => {
-    const names = bridge?.listServers?.() ?? [];
-    if (!bridge) return names;
-
-    // Exclude disabled/not-configured servers and rank connected servers ahead of disconnected ones.
-    const connected: string[] = [];
-    const other: string[] = [];
-
-    for (const name of names) {
-      const st = bridge.server(name);
-      if (st.state === 'not-configured') continue;
-      if (st.state === 'connected') connected.push(name);
-      else other.push(name);
-    }
-
-    return [...connected, ...other];
-  };
+  const allConfiguredServers = (): string[] => listConfiguredServers(bridge);
 
   const resolveAllowedTools = (
     server: string,
