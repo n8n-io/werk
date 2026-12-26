@@ -24,6 +24,7 @@ import {
   snapshotCatalog,
 } from '../../src/index.ts';
 import {
+  defaultContextLimit,
   defaultEffort,
   parseCatalog,
   reasoningControl,
@@ -159,15 +160,22 @@ test('default effort is medium, else high, else low, else the lowest level that 
   assert.equal(defaultEffort(null), null);
 });
 
+test('a new model starts at its full window, or at 1M when the window is well over that', () => {
+  for (const window of [200_000, 1_000_000, 1_048_576, 1_050_000, 1_099_999])
+    assert.deepEqual(defaultContextLimit(window), {}, String(window));
+
+  for (const window of [1_100_000, 1_310_720, 2_000_000])
+    assert.deepEqual(
+      defaultContextLimit(window),
+      {contextLimit: 1_000_000},
+      String(window),
+    );
+});
+
 test('the bundled snapshot has the preset providers with sane defaults', () => {
   const catalog = snapshotCatalog();
   const sonnet = configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!;
   assert.equal(sonnet.effort, 'medium');
-  assert.equal(
-    sonnet.contextLimit,
-    sonnet.contextWindow > 200_000 ? 200_000 : undefined,
-  );
-
   assert.equal(sonnet.adapter, 'anthropic');
   assert.equal(sonnet.envKey, 'ANTHROPIC_API_KEY');
   const gpt = configFromCatalog(catalog, 'openai', 'gpt-5.5')!;
