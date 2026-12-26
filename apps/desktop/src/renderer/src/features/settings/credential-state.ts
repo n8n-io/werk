@@ -97,7 +97,10 @@ export function credentialAuthBadge(
 export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||
-    (c.adapter === 'google-vertex' && Boolean(c.project && c.location))
+    (c.adapter === 'google-vertex' && Boolean(c.project && c.location)) ||
+    (c.providerId === 'custom' &&
+      c.adapter === 'openai-compatible' &&
+      Boolean(c.baseURL))
   );
 }
 

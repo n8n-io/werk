@@ -97,8 +97,15 @@ export function ProviderPage({
   const canDiscoverSubscription =
     c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
 
+  const isKeylessCustomOpenAICompatible =
+    c.providerId === 'custom' &&
+    c.adapter === 'openai-compatible' &&
+    Boolean(c.baseURL);
+
   const canDiscoverOpenAICompatible =
-    !isBifrost && c.adapter === 'openai-compatible' && c.hasKey;
+    !isBifrost &&
+    c.adapter === 'openai-compatible' &&
+    (c.hasKey || isKeylessCustomOpenAICompatible);
 
   const [discovering, setDiscovering] = useState(
     (isBifrost && c.hasKey && !!c.baseURL) ||
@@ -431,6 +438,8 @@ export function ProviderPage({
                   ) : (
                     'Saved encrypted in your account.'
                   )
+                ) : isKeylessCustomOpenAICompatible ? (
+                  'Optional for local servers without authentication.'
                 ) : (
                   'No key saved yet.'
                 )
@@ -464,7 +473,8 @@ export function ProviderPage({
               description={
                 c.status === 'untested' &&
                 c.modelCount === 0 &&
-                c.providerId === 'custom'
+                c.providerId === 'custom' &&
+                c.adapter !== 'openai-compatible'
                   ? 'Add a custom model to check this key.'
                   : credentialStatus(c).label
               }
@@ -715,7 +725,9 @@ export function ProviderPage({
               description={
                 canDiscoverSubscription
                   ? 'Querying Claude Code for models available on your plan.'
-                  : 'Querying your Bifrost gateway for models allowed by this virtual key.'
+                  : isBifrost
+                    ? 'Querying your Bifrost gateway for models allowed by this virtual key.'
+                    : 'Querying this endpoint’s /models list.'
               }
             />
           )}
@@ -724,7 +736,9 @@ export function ProviderPage({
               title={
                 canDiscoverSubscription
                   ? 'Could not load models from Claude Code'
-                  : 'Could not load models from Bifrost'
+                  : isBifrost
+                    ? 'Could not load models from Bifrost'
+                    : `Could not load models from ${c.name}`
               }
               description={discoveryError}
             >
@@ -739,7 +753,9 @@ export function ProviderPage({
               description={
                 isBifrost
                   ? 'No chat models were returned by your Bifrost gateway. You can still add one by ID.'
-                  : 'Add a custom model with the ID your endpoint expects.'
+                  : canDiscoverOpenAICompatible
+                    ? 'No chat models were returned by this endpoint. You can still add one by ID.'
+                    : 'Add a custom model with the ID your endpoint expects.'
               }
             />
           )}
