@@ -12,11 +12,11 @@ import type {
 } from '@n8n-werk/protocol/host-api/mods';
 import type {
   AppSettings,
-  Project,
+  Workspace,
   QueuedMessage,
   SessionInfo,
   ThreadSummary,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   type ComponentProps,
@@ -49,11 +49,6 @@ import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {modIcon, ModSlotRenderer, type ModsState} from '@/features/mods';
-import {
-  OverviewPage,
-  ProjectPage,
-  type ProjectTabId,
-} from '@/features/projects';
 import {ScratchpadPage, type ScratchpadState} from '@/features/scratchpad';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
 import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
@@ -70,6 +65,11 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {GroupPage} from '@/features/workspace-groups/page';
 import {useGroupPage} from '@/features/workspace-groups/state';
+import {
+  OverviewPage,
+  ProjectPage,
+  type ProjectTabId,
+} from '@/features/workspaces';
 import {deferred} from '@/lib/deferred';
 import {host, local as localApi} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
@@ -132,20 +132,20 @@ interface Props {
   kind: MainPageKind;
   /** The element the page scrolls in, shared by every kind. */
   scroller: HTMLElement | null;
-  workspace: Workspace;
+  workspace: AppState;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
   session: SessionInfo;
-  project: Project | undefined;
+  project: Workspace | undefined;
   thread: ThreadSummary | undefined;
   /** The project page's project: null while creating one. */
-  editingProject: Project | null | undefined;
+  editingProject: Workspace | null | undefined;
   projectTab: ProjectTabId;
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
-  todoProjects: Project[];
+  todoProjects: Workspace[];
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
   modPage?: {modId: string; pageId: string; title: string} | null;
@@ -226,7 +226,7 @@ interface Props {
     openThread(id: string): void;
     openBot(bot: Bot): void;
     openSettings(tab?: SettingsTabId): void;
-    openProject(project: Project | null): void;
+    openProject(project: Workspace | null): void;
     closeProject(): void;
     editProject(): void;
     uncover(kind: Cover['kind']): void;
@@ -534,7 +534,7 @@ export function MainPage(props: Props): ReactNode {
             // Runs of the old automations are listed with the bot that took each over.
             threads={workspace.threads.filter(
               t =>
-                t.projectId === project.id &&
+                t.workspaceId === project.id &&
                 !t.automationId &&
                 !t.reviewOf &&
                 !t.privateTo,
@@ -552,7 +552,7 @@ export function MainPage(props: Props): ReactNode {
               project={project}
               threads={workspace.threads.filter(
                 t =>
-                  t.projectId === project.id &&
+                  t.workspaceId === project.id &&
                   !t.automationId &&
                   !t.reviewOf &&
                   !t.privateTo,
@@ -636,7 +636,7 @@ export function MainPage(props: Props): ReactNode {
     case 'new-thread': {
       if (!project) return null;
       const {worktreeId, placement} = props.place;
-      const bot = props.bots?.bots.find(b => b.projectId === project.id);
+      const bot = props.bots?.bots.find(b => b.workspaceId === project.id);
 
       // A bot's place has its one conversation, so an empty one greets you as the bot instead of offering projects.
       if (bot)
@@ -646,7 +646,7 @@ export function MainPage(props: Props): ReactNode {
             waiting={
               <ThreadsProvider
                 threads={workspace.threads}
-                projects={workspace.projects}
+                projects={workspace.workspaces}
                 shown={null}
               >
                 <StartedThreadsWaiting
@@ -666,14 +666,16 @@ export function MainPage(props: Props): ReactNode {
 
       const botProjectIds = collectBotProjectIds(
         props.bots,
-        workspace.projects,
+        workspace.workspaces,
       );
 
       return (
         <McpIconsContext.Provider value={props.mcpIcons}>
           <NewThread
             project={project}
-            projects={workspace.projects.filter(p => !botProjectIds.has(p.id))}
+            projects={workspace.workspaces.filter(
+              p => !botProjectIds.has(p.id),
+            )}
             onProject={id => {
               if (id !== project.id && !botProjectIds.has(id)) {
                 void host
@@ -686,13 +688,15 @@ export function MainPage(props: Props): ReactNode {
             placement={placement}
             // Also for a project's thread still empty, like the one a new project starts with.
             groupName={
-              project.groups?.find(
-                g =>
-                  g.id ===
-                  (props.thread && !props.thread.worktreeId
-                    ? props.thread.workspaceGroupId
-                    : workspace.activeDraftGroupId),
-              )?.name
+              projectsOn
+                ? project.groups?.find(
+                    g =>
+                      g.id ===
+                      (props.thread && !props.thread.worktreeId
+                        ? props.thread.workspaceGroupId
+                        : workspace.activeDraftGroupId),
+                  )?.name
+                : undefined
             }
             groupId={props.placeGroupId}
             onPlace={(id, fresh) =>
@@ -920,7 +924,7 @@ function Transcript({
     <McpIconsContext.Provider value={mcpIcons}>
       <ThreadsProvider
         threads={workspace.threads}
-        projects={workspace.projects}
+        projects={workspace.workspaces}
         shown={session.threadId}
       >
         <LiveTranscriptView
@@ -1038,7 +1042,7 @@ function Transcript({
                 if (bots?.bots.some(b => b.threadId === parent.id)) return true;
 
                 return (
-                  parent.projectId === thread.projectId &&
+                  parent.workspaceId === thread.workspaceId &&
                   (parent.worktreeId ?? null) === (thread.worktreeId ?? null) &&
                   (parent.placement ?? 'local') ===
                     (thread.placement ?? 'local')

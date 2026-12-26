@@ -1,4 +1,4 @@
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
 import {type Place, returnToProject} from '@/lib/places';
@@ -18,8 +18,28 @@ function loadLastPage(): ProjectsPage | null {
     if (typeof page !== 'object' || page === null) return null;
     if ('threadId' in page && typeof page.threadId === 'string')
       return {threadId: page.threadId};
-    if ('draft' in page && typeof page.draft === 'object' && page.draft)
-      return {draft: page.draft as Place};
+
+    if ('draft' in page && typeof page.draft === 'object' && page.draft) {
+      const d = page.draft as Record<string, unknown>;
+      const workspaceId =
+        typeof d.workspaceId === 'string'
+          ? d.workspaceId
+          : typeof d.projectId === 'string'
+            ? d.projectId
+            : null;
+
+      if (workspaceId) {
+        return {
+          draft: {
+            workspaceId,
+            worktreeId: typeof d.worktreeId === 'string' ? d.worktreeId : null,
+            ...(d.placement
+              ? {placement: d.placement as Place['placement']}
+              : {}),
+          },
+        };
+      }
+    }
 
     return null;
   } catch {
@@ -41,14 +61,14 @@ function useLastProjectsPage(
   draft: Place | null,
 ): ProjectsPage | null {
   const [stored, setStored] = useState(loadLastPage);
-  const projectId = draft?.projectId ?? null;
+  const projectId = draft?.workspaceId ?? null;
   const worktreeId = draft?.worktreeId ?? null;
   const placement = draft?.placement;
 
   const current: ProjectsPage | null = threadId
     ? {threadId}
     : projectId
-      ? {draft: {projectId, worktreeId, placement}}
+      ? {draft: {workspaceId: projectId, worktreeId, placement}}
       : null;
 
   if (current && JSON.stringify(current) !== JSON.stringify(stored)) {
@@ -58,7 +78,7 @@ function useLastProjectsPage(
   useEffect(() => {
     if (threadId) saveLastPage({threadId});
     else if (projectId)
-      saveLastPage({draft: {projectId, worktreeId, placement}});
+      saveLastPage({draft: {workspaceId: projectId, worktreeId, placement}});
   }, [threadId, projectId, worktreeId, placement]);
 
   return current ?? stored;
@@ -107,7 +127,7 @@ function saveBotsColumn(on: boolean): void {
  * is any thread in one of `botProjectIds`.
  */
 export function useSidebarSection(
-  workspace: Workspace | null,
+  workspace: AppState | null,
   botProjectIds: ReadonlySet<string> = new Set(),
   /** The new thread page open now, if one is: Projects goes back to it from Bots. */
   draftOpen: Place | null = null,
@@ -115,7 +135,7 @@ export function useSidebarSection(
   botsLoaded = true,
 ) {
   const [home, setHome] = useState(loadHome);
-  const activeProjectId = workspace?.activeProjectId ?? null;
+  const activeProjectId = workspace?.activeWorkspaceId ?? null;
   const [projectId, setProjectId] = useState<string | null>(activeProjectId);
   const [bots, setBotsState] = useState(loadBotsColumn);
   const setBots = useCallback((next: boolean) => {
@@ -129,7 +149,7 @@ export function useSidebarSection(
     : undefined;
 
   const activeIsBot = Boolean(
-    activeThread && botProjectIds.has(activeThread.projectId),
+    activeThread && botProjectIds.has(activeThread.workspaceId),
   );
 
   // Opening any non-bot thread gives the column back from Bots; clicking a bot from a workspace sidebar stays put.
@@ -139,7 +159,7 @@ export function useSidebarSection(
 
   const lastPage = useLastProjectsPage(
     activeIsBot ? null : activeThreadId,
-    draftOpen && !botProjectIds.has(draftOpen.projectId) ? draftOpen : null,
+    draftOpen && !botProjectIds.has(draftOpen.workspaceId) ? draftOpen : null,
   );
 
   // The column follows the open project. A page over the thread (Bots, Settings) clears it for a moment; the column
@@ -151,7 +171,7 @@ export function useSidebarSection(
   }, [activeProjectId]);
 
   // A deleted project falls back to the first one left.
-  const projects = workspace?.projects;
+  const projects = workspace?.workspaces;
   const shownId =
     projectId &&
     !botProjectIds.has(projectId) &&

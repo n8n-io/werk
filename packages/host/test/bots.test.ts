@@ -1071,3 +1071,51 @@ test('two due routines for the same bot run across separate ticks instead of dro
   assert.deepEqual(sent, ['Run first', 'Run second']);
   assert.equal(bots.all()[0]!.routines.length, 0);
 });
+
+test('migrates legacy bots.json records with projectId to workspaceId on open', async () => {
+  const documents = new MemoryDocuments();
+  await documents.write(
+    'bots.json',
+    JSON.stringify({
+      bots: [
+        {
+          id: 'b-legacy',
+          name: 'Legacy Bot',
+          job: 'Watches CI',
+          policy: 'auto',
+          network: 'off',
+          folders: [],
+          mcpServers: [],
+          routines: [],
+          projectId: 'ws-legacy',
+          threadId: 'th-legacy',
+          face: {color: 'mint', expression: 'happy'},
+          createdAt: 1000,
+          updatedAt: 1000,
+        },
+      ],
+    }),
+  );
+
+  const bots = await Bots.open({
+    documents,
+    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    syncPlace() {},
+    removePlace() {},
+    busy: () => false,
+    send: async () => {},
+    post: () => {},
+    thread: () => undefined,
+    events: async () => [],
+    changed() {},
+  });
+
+  const found = bots.ofProject('ws-legacy');
+  assert.ok(found, 'ofProject finds migrated legacy bot');
+  assert.equal(found.workspaceId, 'ws-legacy');
+  assert.equal('projectId' in found, false);
+
+  const persisted = JSON.parse((await documents.read('bots.json'))!);
+  assert.equal(persisted.bots[0].workspaceId, 'ws-legacy');
+  assert.equal('projectId' in persisted.bots[0], false);
+});

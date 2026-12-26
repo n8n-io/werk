@@ -159,7 +159,7 @@ test("work no thread owns is no project's either", async () => {
 
   const [e] = await ledger.report();
   assert.equal(e!.feature, 'memory.dream');
-  assert.equal(e!.projectId, undefined);
+  assert.equal(e!.workspaceId, undefined);
 });
 
 test('thread spend includes memory tokens and preserves known cost when another call is unpriced', async () => {
@@ -239,7 +239,7 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
 test("a bot's calls are stamped with it when they're recorded, and keep it after the bot is gone", async () => {
   const dir = dataDir();
-  let bots = [{id: 'b1', projectId: 'bp', threadId: 'bt'}];
+  let bots = [{id: 'b1', workspaceId: 'bp', threadId: 'bt'}];
   const privateTo: Record<string, string | undefined> = {own: 'b1'};
   const owner = () => botOwner(bots, id => ({privateTo: privateTo[id]}));
 
@@ -281,7 +281,7 @@ test("calls written before bots were stamped are matched to a bot by its place w
   await initial.flush();
 
   const ledger = new UsageLedger(dir, undefined, () =>
-    botOwner([{id: 'b1', projectId: 'bp', threadId: 'bt'}], () => undefined),
+    botOwner([{id: 'b1', workspaceId: 'bp', threadId: 'bt'}], () => undefined),
   );
 
   assert.equal((await ledger.report())[0]!.botId, 'b1');
@@ -663,4 +663,61 @@ test('month cache is not written after a failed append so phantom calls cannot p
   );
 
   assert.equal((await restarted.spend('t1'))!.calls, 1);
+});
+
+test('populates workspaceId on daily and hourly entries and rebuilds stale v4 cache', async () => {
+  const dir = dataDir();
+  const {mkdirSync, writeFileSync} = await import('node:fs');
+  const now = new Date(2026, 3, 10, 14, 30, 0).getTime();
+  const usageDir = path.join(dir, 'usage');
+  const cacheDir = path.join(dir, 'usage-cache');
+  mkdirSync(usageDir, {recursive: true});
+  mkdirSync(cacheDir, {recursive: true});
+
+  const rec = call({at: now - 60_000, threadId: 'th-1', projectId: 'ws-1'});
+  const streamFile = path.join(usageDir, '2026-04.jsonl');
+  writeFileSync(streamFile, JSON.stringify(rec) + '\n');
+  // Write a stale v4 cache with legacy projectId instead of workspaceId
+  writeFileSync(
+    path.join(cacheDir, '2026-04.json'),
+    JSON.stringify({
+      v: 4,
+      streamVersion: 1,
+      entries: [
+        {
+          day: '2026-04-10',
+          threadId: 'th-1',
+          projectId: 'ws-1',
+          feature: 'agent',
+          modelId: rec.modelId,
+          modelName: rec.modelName,
+          usage: rec.usage,
+          cost: null,
+          calls: 1,
+          unreported: 0,
+          approximate: false,
+        },
+      ],
+      hourlyEntries: [],
+      spends: [],
+    }),
+  );
+
+  const ledger = new UsageLedger(
+    dir,
+    undefined,
+    undefined,
+    undefined,
+    () => now,
+  );
+
+  const daily = await ledger.report();
+  const hourly = await ledger.reportHourly();
+
+  assert.equal(daily.length, 1);
+  assert.equal(daily[0]!.workspaceId, 'ws-1');
+  assert.equal('projectId' in daily[0]!, false);
+  assert.equal(hourly.length, 1);
+  assert.equal(hourly[0]!.workspaceId, 'ws-1');
+  assert.equal('projectId' in hourly[0]!, false);
 });

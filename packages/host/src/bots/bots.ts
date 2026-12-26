@@ -301,14 +301,32 @@ export class Bots {
       }),
     };
 
+    // Migrate legacy bots.json records that stored `projectId` before the rename to `workspaceId`.
+    let migrated = false;
+
+    for (const bot of file.bots) {
+      const legacy = bot as StoredBot & {projectId?: string};
+
+      if (!legacy.workspaceId && typeof legacy.projectId === 'string') {
+        legacy.workspaceId = legacy.projectId;
+        delete legacy.projectId;
+        migrated = true;
+      } else if ('projectId' in legacy) {
+        delete legacy.projectId;
+        migrated = true;
+      }
+    }
+
     // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
     if (file.bots.some(b => !b.face)) {
       for (const bot of file.bots) {
         bot.face ??= randomBotFace(file.bots.map(b => b.face));
       }
 
-      await this.doc.write(file, 2);
+      migrated = true;
     }
+
+    if (migrated) await this.doc.write(file, 2);
 
     this.cache = file;
   }
@@ -636,7 +654,7 @@ export class Bots {
 
   /** The bot that lives in this project, if any. */
   ofProject(projectId: string): StoredBot | undefined {
-    return this.find(b => b.projectId === projectId);
+    return this.find(b => b.workspaceId === projectId);
   }
 
   save(id: string | null, input: BotInput): Bot {
@@ -729,7 +747,7 @@ export class Bots {
       ...(model && {model}),
       ...(nextParentId && {parentId: nextParentId}),
       id: botId,
-      projectId: place.projectId,
+      workspaceId: 'workspaceId' in place ? place.workspaceId : place.projectId,
       threadId: place.threadId,
       routines,
       ...(triggers.length > 0 && {triggers}),

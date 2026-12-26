@@ -265,7 +265,7 @@ export default {
     name: h.bot.name,
     job: h.bot.job,
     threadId: h.bot.threadId,
-    projectId: h.bot.projectId,
+    workspaceId: h.bot.projectId,
     face: 'iris',
     policy: 'ask',
     mcpServers: [],
@@ -1660,14 +1660,14 @@ test('bot sessions expose werk_mods in the werk namespace for list and rpc under
 
     // When mods feature flag is off, werk_mods is not exposed.
     await ctx.settings.update({featureFlags: {mods: false}});
-    const providerOff = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const providerOff = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const werkOff = providerOff.deferred?.find(ns => ns.name === 'werk');
     assert.ok(werkOff);
     assert.equal(werkOff.tools.werk_mods, undefined);
 
     // When mods feature flag is on, bot gets werk_mods in the werk namespace.
     await ctx.settings.update({featureFlags: {mods: true}});
-    const providerOn = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const providerOn = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const werkOn = providerOn.deferred?.find(ns => ns.name === 'werk');
     assert.ok(werkOn);
     assert.match(werkOn.summary ?? '', /calling mod RPC methods/);
@@ -1873,7 +1873,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
       routines: [],
     });
 
-    const botProvider = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const botProvider = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const botModel = fakeModel([
       [
         toolCall('find_tools', {namespace: 'werk', tools: ['werk_mods']}, 'c1'),
@@ -2491,6 +2491,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
   );
 
   const context = {projectId: 'p1'};
+  const normalized = {projectId: 'p1', workspaceId: 'p1'};
   assert.deepEqual(
     await h.manager.runUiAction({
       modId: 'probe',
@@ -2498,7 +2499,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
       itemId: 'same',
       context,
     }),
-    ['source', context],
+    ['source', normalized],
   );
 
   assert.deepEqual(
@@ -2508,7 +2509,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
       itemId: 'same',
       context,
     }),
-    ['workspace', context],
+    ['workspace', normalized],
   );
 
   await h.manager.setEnabled('probe', false);

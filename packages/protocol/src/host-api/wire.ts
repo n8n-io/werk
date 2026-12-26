@@ -9,10 +9,10 @@
  * (a call removed or renamed, an argument or result reshaped), and raise {@link MIN_CLIENT_API_VERSION} with it when
  * the host can no longer serve older clients.
  */
-export const HOST_API_VERSION = 2;
+export const HOST_API_VERSION = 3;
 
-/** The oldest client contract the host still serves. 2: the workspace push carries changes, not the whole workspace. */
-export const MIN_CLIENT_API_VERSION = 2;
+/** The oldest client contract the host still serves. 3: workspaces renamed from projects across HostApi and AppState. */
+export const MIN_CLIENT_API_VERSION = 3;
 
 /** The header a client sends its contract version in, and the host answers with its own. */
 export const API_VERSION_HEADER = 'x-n8n-loop-api';

@@ -162,7 +162,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
   const signInTimeoutMs = opts.signInTimeoutMs ?? 3 * 60_000;
 
   const checkout = () => ({
-    ...(project ? {projectId: project.id} : {}),
+    ...(project ? {workspaceId: project.id} : {}),
     ...(project?.worktreeId ? {worktreeId: project.worktreeId} : {}),
   });
 
@@ -196,7 +196,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
     return proposal({
       type: 'mcp.trust',
-      projectId: project.id,
+      workspaceId: project.id,
       ...(project.worktreeId ? {worktreeId: project.worktreeId} : {}),
       files,
     });

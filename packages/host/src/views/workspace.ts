@@ -5,7 +5,7 @@ import type {
   QueuedMessage,
   SessionInfo,
   ThreadSummary,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
@@ -34,12 +34,12 @@ export function placements(
   return ctx.env.cloudOnly ? [...cloud] : ['local', ...cloud];
 }
 
-type ThreadSummaryItem = Workspace['threads'][number];
+type ThreadSummaryItem = AppState['threads'][number];
 interface CachedThreadSummary {
   rev: number | undefined;
   updatedAt: number;
   title: string;
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   unread: boolean;
   pinned: boolean;
@@ -73,7 +73,7 @@ function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
       cached.rev === rev &&
       cached.updatedAt === t.updatedAt &&
       cached.title === t.title &&
-      cached.projectId === t.projectId &&
+      cached.workspaceId === t.projectId &&
       cached.worktreeId === t.worktreeId &&
       cached.unread === unread &&
       cached.pinned === Boolean(t.pinned) &&
@@ -89,9 +89,17 @@ function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
 
   const waitingFrom = queued.length > 0 ? threadsWaiting(queued) : [];
   const queuedBots = queued.length > 0 ? botsQueued(queued) : [];
-  const {topicsCheckedTurns: _checked, catchUp: _catchUp, topics, ...pub} = t;
+  const {
+    topicsCheckedTurns: _checked,
+    catchUp: _catchUp,
+    topics,
+    projectId,
+    ...pub
+  } = t;
+
   const view: ThreadSummaryItem = {
     ...pub,
+    workspaceId: projectId,
     status,
     archivedAt,
     unread,
@@ -108,7 +116,7 @@ function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
       rev,
       updatedAt: t.updatedAt,
       title: t.title,
-      projectId: t.projectId,
+      workspaceId: t.projectId,
       worktreeId: t.worktreeId,
       unread,
       pinned: Boolean(t.pinned),
@@ -176,7 +184,7 @@ export function workspaceView(
     AppContext,
     'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden' | 'queue'
   > & {bots?: Pick<AppContext['bots'], 'all'>},
-): Workspace {
+): AppState {
   const {store} = ctx;
   const where = placements(ctx);
   const rawThreads = store.threads;
@@ -237,12 +245,12 @@ export function workspaceView(
   const botIdByProject = new Map<string, string>();
 
   for (const bot of ctx.bots?.all() ?? []) {
-    botIdByProject.set(bot.projectId, bot.id);
+    botIdByProject.set(bot.workspaceId, bot.id);
   }
 
   return {
     // With the cloud flag off, Cloud's worktrees and threads aren't sent at all, so no list can offer them.
-    projects: store.projects.map(p => {
+    workspaces: store.projects.map(p => {
       const pub = store.toPublicProject(p);
       const botId = pub.botId ?? botIdByProject.get(p.id);
 
@@ -253,7 +261,7 @@ export function workspaceView(
       };
     }),
     threads,
-    activeProjectId: store.activeProjectId,
+    activeWorkspaceId: store.activeProjectId,
     activeThreadId: store.activeThreadId,
     overview: store.overview,
     board: store.board,
@@ -281,15 +289,15 @@ export function workspaceView(
 export function searchThreadsView(
   ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
   query: string,
-  opts?: {projectId?: string; limit?: number; excludeIds?: string[]},
+  opts?: {workspaceId?: string; limit?: number; excludeIds?: string[]},
 ): ThreadSummary[] {
   const {store} = ctx;
   const q = query.trim().toLowerCase();
   const limit = opts?.limit ?? 50;
   const excluded = opts?.excludeIds?.length ? new Set(opts.excludeIds) : null;
   const activeThreadId = store.activeThreadId;
-  const candidates = opts?.projectId
-    ? store.threadIndex.inProject(opts.projectId)
+  const candidates = opts?.workspaceId
+    ? store.threadIndex.inProject(opts.workspaceId)
     : store.threadIndex.all;
 
   const projectNames = new Map<string, string>();
@@ -341,7 +349,7 @@ export function searchThreadsView(
 }
 
 /** Lists a project's visible threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
-export function listProjectThreadsView(
+export function listWorkspaceThreadsView(
   ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
   projectId: string,
   opts?: {limit?: number; offset?: number},
@@ -551,7 +559,7 @@ export async function sessionView(
   const spend = threadId ? ctx.usage.peekSpend(threadId) : null;
 
   const info: SessionInfo = {
-    projectId,
+    workspaceId: projectId,
     threadId,
     modelLabel: null,
     modelId: threadId
@@ -614,7 +622,7 @@ export async function sessionView(
       error: (err as Error).message,
       errorSource:
         err instanceof ProjectError
-          ? 'project'
+          ? 'workspace'
           : err instanceof CloudSetupError
             ? 'cloud'
             : 'settings',

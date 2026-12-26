@@ -583,17 +583,26 @@ function parseOpenFileInput(
   };
 }
 
+/** Mirrors workspaceId and deprecated projectId so mods work regardless of which key they read or pass. */
+function normalizeModContext(input?: ModRenderContext): ModRenderContext {
+  const ctx = input ?? {};
+  const id = ctx.workspaceId ?? ctx.projectId;
+
+  return id ? {...ctx, workspaceId: id, projectId: id} : ctx;
+}
+
 /** Checks what a mod passed to `ctx.threads.draft`, which arrives from untyped JS. */
 function parseDraftInput(input: unknown): ModDraftThreadInput {
   if (!input || typeof input !== 'object')
     throw new Error('threads.draft: expected an object with a prompt.');
   const raw = input as Record<string, unknown>;
 
-  for (const key of ['prompt', 'projectId', 'threadId'])
+  for (const key of ['prompt', 'workspaceId', 'projectId', 'threadId'])
     if (raw[key] !== undefined && typeof raw[key] !== 'string')
       throw new Error(`threads.draft: ${key} must be a string.`);
 
-  const {prompt, projectId, threadId} = raw as Partial<ModDraftThreadInput>;
+  const {prompt, threadId} = raw as Partial<ModDraftThreadInput>;
+  const projectId = (raw.workspaceId ?? raw.projectId) as string | undefined;
   const text = prompt?.trim();
   if (!text) throw new Error('threads.draft: prompt is required.');
   if (text.length > MAX_DRAFT)
@@ -2490,7 +2499,7 @@ export class ModManager {
     diagnostic = false,
     htmlTransform?: (html: string) => string,
   ): Promise<ModUiRenderResult> {
-    const context: ModRenderContext = input.context ?? {};
+    const context = normalizeModContext(input.context);
 
     let hostExclude: string[] | undefined;
 
@@ -2632,7 +2641,7 @@ export class ModManager {
       throw new Error(`Mod "${input.modId}" is not active.`);
     }
 
-    const context: ModRenderContext = input.context ?? {};
+    const context = normalizeModContext(input.context);
     const target = {
       command: active.commands,
       'thread-menu': active.threadMenus,

@@ -59,7 +59,7 @@ export function useMcpView(checkout: McpCheckout = {}) {
       updateView(
         await host.mcp({
           ...req,
-          ...(projectId ? {projectId} : {}),
+          ...(projectId ? {workspaceId: projectId} : {}),
           ...(worktreeId ? {worktreeId} : {}),
           ...((req.type === 'mcp.list' || req.type === 'mcp.trust') &&
           projectDirs

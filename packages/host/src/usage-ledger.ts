@@ -38,7 +38,7 @@ function importMarker(text: string | undefined): {version?: number} | null {
 }
 
 /** Bump when the monthly usage cache format changes. */
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 interface MonthCache {
   v: number;
@@ -62,7 +62,7 @@ function cacheNameFor(stream: string): string {
 
 function scopeKeyOf(e: {
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -71,7 +71,7 @@ function scopeKeyOf(e: {
 }): string {
   return [
     e.threadId ?? '',
-    e.projectId ?? '',
+    e.workspaceId ?? '',
     e.botId ?? '',
     e.feature,
     e.modelId,
@@ -83,7 +83,7 @@ function scopeKeyOf(e: {
 function entryKey(e: {
   day: string;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -96,7 +96,7 @@ function entryKey(e: {
 function hourlyKey(e: {
   hourStartMs: number;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -563,13 +563,13 @@ export class UsageLedger {
 
   /** Re-stamps cached entries written before a bot id was known. Never throws. */
   private withEntryBot<
-    T extends {botId?: string; threadId?: string; projectId?: string},
+    T extends {botId?: string; threadId?: string; workspaceId?: string},
   >(e: T, botOf: BotOf | undefined): T {
-    if (e.botId || !botOf || (!e.threadId && !e.projectId)) return e;
+    if (e.botId || !botOf || (!e.threadId && !e.workspaceId)) return e;
     let botId: string | undefined;
 
     try {
-      botId = botOf({threadId: e.threadId, projectId: e.projectId});
+      botId = botOf({threadId: e.threadId, projectId: e.workspaceId});
     } catch {}
 
     return botId ? {...e, botId} : e;
@@ -586,7 +586,7 @@ export class UsageLedger {
     const approximate = r.approximate ?? false;
     const scopeKey = scopeKeyOf({
       threadId: r.threadId,
-      projectId: r.projectId,
+      workspaceId: r.projectId,
       botId: r.botId,
       feature: r.feature,
       modelId: r.modelId,
@@ -602,7 +602,7 @@ export class UsageLedger {
       e = {
         day,
         ...(r.threadId ? {threadId: r.threadId} : {}),
-        ...(r.projectId ? {projectId: r.projectId} : {}),
+        ...(r.projectId ? {workspaceId: r.projectId} : {}),
         ...(r.botId ? {botId: r.botId} : {}),
         feature: r.feature,
         modelId: r.modelId,
@@ -629,7 +629,7 @@ export class UsageLedger {
         he = {
           hourStartMs,
           ...(r.threadId ? {threadId: r.threadId} : {}),
-          ...(r.projectId ? {projectId: r.projectId} : {}),
+          ...(r.projectId ? {workspaceId: r.projectId} : {}),
           ...(r.botId ? {botId: r.botId} : {}),
           feature: r.feature,
           modelId: r.modelId,

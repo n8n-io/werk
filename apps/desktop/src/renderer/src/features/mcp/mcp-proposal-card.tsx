@@ -116,7 +116,7 @@ function ServerProposalCard({
   onAnswer,
 }: ProposalCardProps<McpProposal> & {request: McpRequest}) {
   const {view, run, send} = useMcpView({
-    projectId: request.projectId,
+    projectId: request.workspaceId,
     worktreeId: request.worktreeId,
   });
 
@@ -563,9 +563,12 @@ function PendingSignIn({
 
   const connected = server?.state === 'connected';
   const projectServer = server?.scope === 'project';
+  const workspaceId =
+    request.workspaceId ?? (request as {projectId?: string}).projectId;
+
   const ref = {
     name: request.name,
-    ...(request.projectId ? {projectId: request.projectId} : {}),
+    ...(workspaceId ? {workspaceId} : {}),
     ...(request.worktreeId ? {worktreeId: request.worktreeId} : {}),
   };
 

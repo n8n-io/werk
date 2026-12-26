@@ -30,7 +30,7 @@ export function useSkills(
     const refresh = async () => {
       try {
         const next = await host.skills({
-          ...(projectId ? {projectId} : {}),
+          ...(projectId ? {workspaceId: projectId} : {}),
           ...(projectId && worktreeId ? {worktreeId} : {}),
           ...(threadId ? {threadId} : {}),
         });

@@ -189,7 +189,7 @@ async function trustProject(
   await service.handle(
     {
       type: 'mcp.trust',
-      projectId: project.id,
+      workspaceId: project.id,
       worktreeId: project.worktreeId,
       files: service.view(project).untrustedFiles,
     },
@@ -932,7 +932,7 @@ test('trust proposes the exact repository files and approval trusts them without
       domain: 'mcp',
       request: {
         type: 'mcp.trust',
-        projectId: project.id,
+        workspaceId: project.id,
         worktreeId: project.worktreeId,
         files,
       },
@@ -973,7 +973,7 @@ for (const input of [
     assert.equal(request.action.proposal.request.type, 'mcp.trust');
     assert.deepEqual(request.action.proposal.request, {
       type: 'mcp.trust',
-      projectId: project.id,
+      workspaceId: project.id,
       worktreeId: project.worktreeId,
       files: service.view(project).untrustedFiles,
     });
@@ -1085,7 +1085,7 @@ test('status proposes secret entry instead of failing read-only for a trusted re
       domain: 'mcp',
       request: {
         type: 'mcp.signIn',
-        projectId: t.project.id,
+        workspaceId: t.project.id,
         worktreeId: t.project.worktreeId,
         name: 'repo',
       },

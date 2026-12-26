@@ -224,7 +224,7 @@ export class McpManager {
                       request: {
                         type: 'mcp.signIn',
                         name: conn.server,
-                        ...(conn.projectId && {projectId: conn.projectId}),
+                        ...(conn.projectId && {workspaceId: conn.projectId}),
                         ...(conn.worktreeId && {worktreeId: conn.worktreeId}),
                       },
                     },
