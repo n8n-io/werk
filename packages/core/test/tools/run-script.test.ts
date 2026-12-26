@@ -2935,22 +2935,30 @@ test('run_script pauses timeout during slow approvals for sh(git push), fs.write
       jobs,
       signal: new AbortController().signal,
       onOutput: () => {},
-      authorizeTool: async (_def, _input, name) => {
+      authorizeTool: async (_def, _input, name, opts) => {
         if (
           name === 'run_command' ||
           name === 'write_file' ||
           name === 'demo.delete_item'
         ) {
           authCalls++;
-          await new Promise(r => setTimeout(r, 700));
+          const wait = () =>
+            new Promise<Record<string, never>>(r =>
+              setTimeout(() => r({}), 700),
+            );
+
+          return opts?.onWait ? opts.onWait(wait) : wait();
         }
 
         return {};
       },
-      askApproval: async () => {
-        await new Promise(r => setTimeout(r, 700));
+      askApproval: async (_gate, opts) => {
+        const wait = () =>
+          new Promise<{approved: boolean}>(r =>
+            setTimeout(() => r({approved: true}), 700),
+          );
 
-        return {approved: true};
+        return opts?.onWait ? opts.onWait(wait) : wait();
       },
     },
   );
@@ -3095,11 +3103,14 @@ test('run_script handles overlapping parallel approvals without double-counting 
       jobs,
       signal: new AbortController().signal,
       onOutput: () => {},
-      authorizeTool: async () => {
+      authorizeTool: async (_def, _input, _name, opts) => {
         const delay = ++seq === 1 ? 800 : 1400;
-        await new Promise(r => setTimeout(r, delay));
+        const wait = () =>
+          new Promise<Record<string, never>>(r =>
+            setTimeout(() => r({}), delay),
+          );
 
-        return {};
+        return opts?.onWait ? opts.onWait(wait) : wait();
       },
     },
   );
@@ -3135,10 +3146,11 @@ test('run_script handles overlapping parallel approvals without double-counting 
       jobs,
       signal: new AbortController().signal,
       onOutput: () => {},
-      authorizeTool: async () => {
-        await new Promise(r => setTimeout(r, 600));
+      authorizeTool: async (_def, _input, _name, opts) => {
+        const wait = () =>
+          new Promise<Record<string, never>>(r => setTimeout(() => r({}), 600));
 
-        return {};
+        return opts?.onWait ? opts.onWait(wait) : wait();
       },
     },
   );
@@ -3212,8 +3224,10 @@ test('run_script aborts promptly on ctx.signal and bg.stop while paused on appro
   assert.ok(abortElapsed < 500, `foreground abort took ${abortElapsed}ms`);
   assert.throws(() => readFileSync(path.join(dir, 'should-not-exist-fg.txt')));
 
-  // 2) bg.stop(scriptId) while a background script is paused on approval stops promptly and never spawns sh().
+  // 2) bg.stop(scriptId) while a background script is paused on approval aborts the approval signal
+  // (dismissing the pending card), stops promptly, and never spawns sh().
   let resolveBgAuth!: (v: Record<string, never>) => void;
+  let bgAuthSignal: AbortSignal | undefined;
   let bgAuthStarted!: () => void;
   const bgAuthStartedPromise = new Promise<void>(r => (bgAuthStarted = r));
 
@@ -3231,7 +3245,8 @@ test('run_script aborts promptly on ctx.signal and bg.stop while paused on appro
       jobs,
       signal: new AbortController().signal,
       onOutput: () => {},
-      authorizeTool: () => {
+      authorizeTool: (_def, _input, _name, opts) => {
+        bgAuthSignal = opts?.signal;
         bgAuthStarted();
 
         return new Promise(r => {
@@ -3271,7 +3286,39 @@ test('run_script aborts promptly on ctx.signal and bg.stop while paused on appro
   };
 
   assert.equal(stopParsed.result.status, 'stopped');
-  // Must settle promptly via scriptSignal abort rather than waiting for bg.stop's 3s grace timer.
+  // Must abort the approval signal (dismissing any open card) and settle promptly without waiting 3s.
+  assert.equal(bgAuthSignal?.aborted, true);
   assert.ok(stopElapsed < 1000, `bg.stop took ${stopElapsed}ms`);
   assert.throws(() => readFileSync(path.join(dir, 'should-not-exist-bg.txt')));
+
+  // 3) Automatic policy checks (which do not invoke onWait) stay on run_script's execution budget and still time out.
+  const stalledPolicyRes = await tool.run(
+    {
+      title: 'stalled automatic policy check still times out',
+      timeout_ms: 1000,
+      code: `
+        await fs.write('stalled.txt', 'data');
+        return 'should-not-reach';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => {
+        await new Promise(r => setTimeout(r, 2500));
+
+        return {};
+      },
+    },
+  );
+
+  assert.equal(stalledPolicyRes.ok, true, stalledPolicyRes.output);
+  assert.equal(
+    (JSON.parse(stalledPolicyRes.output) as {timedOut?: boolean}).timedOut,
+    true,
+  );
+
+  assert.throws(() => readFileSync(path.join(dir, 'stalled.txt')));
 });

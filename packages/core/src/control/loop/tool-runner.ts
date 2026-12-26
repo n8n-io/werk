@@ -408,16 +408,27 @@ export class ToolRunner {
       ...(jobs && {jobs}),
       ...(history && {history}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
-      askApproval: gate =>
-        this.host.approvals.request(gate, toolCallId, signal),
-      authorizeTool: (nestedDef, nestedInput, nestedToolName) =>
-        this.host.approvals.authorize(nestedDef, nestedInput, {
-          sessionId: this.host.id,
-          callId: toolCallId,
-          toolName: nestedToolName,
-          input: nestedInput,
-          signal,
-        }),
+      askApproval: (gate, opts) =>
+        this.host.approvals.request(
+          gate,
+          toolCallId,
+          opts?.signal ?? signal,
+          false,
+          opts?.onWait,
+        ),
+      authorizeTool: (nestedDef, nestedInput, nestedToolName, opts) =>
+        this.host.approvals.authorize(
+          nestedDef,
+          nestedInput,
+          {
+            sessionId: this.host.id,
+            callId: toolCallId,
+            toolName: nestedToolName,
+            input: nestedInput,
+            signal: opts?.signal ?? signal,
+          },
+          opts?.onWait,
+        ),
       approvalScope: this.host.opts.approvalScope ?? this.host.id,
       steered: () => this.host.steered(),
       onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),

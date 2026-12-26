@@ -569,14 +569,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         const wrappedAuthorizeTool: RunContext['authorizeTool'] =
           ctx.authorizeTool
-            ? (nestedDef, nestedInput, nestedToolName) =>
-                withApprovalPause(() =>
-                  ctx.authorizeTool!(nestedDef, nestedInput, nestedToolName),
+            ? (nestedDef, nestedInput, nestedToolName, opts) =>
+                awaitWithAbort(
+                  ctx.authorizeTool!(nestedDef, nestedInput, nestedToolName, {
+                    signal: opts?.signal ?? scriptSignal,
+                    onWait: opts?.onWait ?? withApprovalPause,
+                  }),
                 )
             : undefined;
 
         const wrappedAskApproval: RunContext['askApproval'] = ctx.askApproval
-          ? gate => withApprovalPause(() => ctx.askApproval!(gate))
+          ? (gate, opts) =>
+              awaitWithAbort(
+                ctx.askApproval!(gate, {
+                  signal: opts?.signal ?? scriptSignal,
+                  onWait: opts?.onWait ?? withApprovalPause,
+                }),
+              )
           : undefined;
 
         // Only sh() gets the thread's jobs (see shCtx); nested catalog tools run without them.
@@ -1294,11 +1303,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           const cmd = normalizeShellCommand(command);
           const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
 
+          // Capture the caller's requested timeout once so mutating opts while approval is pending
+          // cannot bypass schema validation.
+          const requestedTimeoutMs = opts?.timeoutMs;
+
           // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
           // would immediately detach as an accidental background job), and honor the script's remaining budget when
           // the caller didn't pass a shorter per-command timeoutMs.
           const computeShTimeout = (): number | undefined => {
-            if (!ctx.jobs) return opts?.timeoutMs;
+            if (!ctx.jobs) return requestedTimeoutMs;
             const remaining = rawTimeLeft();
 
             if (remaining < minShRemaining) {
@@ -1308,7 +1321,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
 
             const requested =
-              opts?.timeoutMs ??
+              requestedTimeoutMs ??
               (Number.isFinite(remaining) ? remaining : DEFAULT_TIMEOUT_MS);
 
             return Math.floor(Math.max(1000, Math.min(requested, remaining)));
