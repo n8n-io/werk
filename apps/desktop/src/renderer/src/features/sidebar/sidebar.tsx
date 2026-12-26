@@ -199,7 +199,7 @@ export function Sidebar({
                         : 'Observations updated'}
                     </span>
                     {t.observations.tokens && (
-                      <span className="text-success-ink/70">
+                      <span className="dark:text-success-ink/70">
                         {t.observations.tokens}
                       </span>
                     )}

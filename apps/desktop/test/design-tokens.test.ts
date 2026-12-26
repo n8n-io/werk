@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
-import {join, relative, resolve} from 'node:path';
+import {join, relative, resolve, sep} from 'node:path';
 import test from 'node:test';
 
 const desktopRoot = resolve(import.meta.dirname, '..');
@@ -93,7 +93,7 @@ test('renderer files do not use undefined or colliding semantic utility tokens',
   const violations: string[] = [];
 
   for (const file of walkFiles(rendererSrc, ['.ts', '.tsx', '.css'])) {
-    const rel = relative(rendererSrc, file);
+    const rel = relative(rendererSrc, file).split(sep).join('/');
 
     if (
       rel.startsWith('styles/') ||
@@ -124,7 +124,7 @@ test('renderer files use text-attention-ink instead of low-contrast pale pink te
   const violations: string[] = [];
 
   for (const file of walkFiles(rendererSrc, ['.ts', '.tsx'])) {
-    const rel = relative(rendererSrc, file);
+    const rel = relative(rendererSrc, file).split(sep).join('/');
     if (rel.endsWith('.test.ts') || rel.endsWith('.test.tsx')) continue;
     const content = readFileSync(file, 'utf8');
 
@@ -158,7 +158,7 @@ test('renderer UI chrome avoids raw Tailwind palette colors outside explicit all
   const violations: string[] = [];
 
   for (const file of walkFiles(rendererSrc, ['.ts', '.tsx'])) {
-    const rel = relative(rendererSrc, file);
+    const rel = relative(rendererSrc, file).split(sep).join('/');
 
     if (
       allowlist.has(rel) ||
@@ -312,7 +312,7 @@ test('renderer UI chrome avoids raw 6-digit hex colors outside explicit allowlis
   const violations: string[] = [];
 
   for (const file of walkFiles(rendererSrc, ['.ts', '.tsx'])) {
-    const rel = relative(rendererSrc, file);
+    const rel = relative(rendererSrc, file).split(sep).join('/');
 
     if (
       allowlist.has(rel) ||
@@ -366,18 +366,51 @@ test('mod-check-harness MOD_CHECK_THEME_VARS stay in sync with desktop n8n theme
   const harnessDark = parseObj(darkBlock);
   const harnessLight = parseObj(lightBlock);
 
+  const n8nBaseVars = parseCssVars(
+    readFileSync(join(rendererSrc, 'styles/themes/n8n.css'), 'utf8'),
+  );
+
+  const modRenderer = readFileSync(
+    join(rendererSrc, 'features/mods/mod-slot-renderer.tsx'),
+    'utf8',
+  );
+
+  const rootBlock = modRenderer.match(
+    /const ROOT_THEME_VARS = \[([\s\S]*?)\] as const;/,
+  );
+
+  assert.ok(rootBlock, 'Expected ROOT_THEME_VARS in mod-slot-renderer.tsx');
+
+  for (const match of rootBlock[1]!.matchAll(/'(--[a-z0-9-]+)'/g)) {
+    const key = match[1]!;
+    assert.ok(
+      harnessLight.has(key),
+      `mod-check-harness light missing ${key} from ROOT_THEME_VARS`,
+    );
+
+    assert.ok(
+      harnessDark.has(key),
+      `mod-check-harness dark missing ${key} from ROOT_THEME_VARS`,
+    );
+  }
+
   const sharedRoles = [
     '--color-canvas',
     '--color-floor',
     '--color-surface',
     '--color-surface-soft',
+    '--color-surface-strong',
     '--color-ink',
+    '--color-body',
     '--color-muted',
     '--color-muted-soft',
     '--color-hairline',
     '--color-hairline-soft',
+    '--color-hairline-strong',
     '--color-primary',
     '--color-on-primary',
+    '--color-selected',
+    '--color-danger',
     '--color-success-ink',
     '--color-success-soft',
     '--color-info-ink',
@@ -399,6 +432,25 @@ test('mod-check-harness MOD_CHECK_THEME_VARS stay in sync with desktop n8n theme
       harnessDark.get(role),
       darkVars.get(role),
       `mod-check-harness dark mismatch for ${role}`,
+    );
+  }
+
+  for (const radius of [
+    '--radius-xs',
+    '--radius-control',
+    '--radius-card',
+    '--radius-pill',
+  ]) {
+    assert.equal(
+      harnessLight.get(radius),
+      n8nBaseVars.get(radius),
+      `mod-check-harness light mismatch for ${radius}`,
+    );
+
+    assert.equal(
+      harnessDark.get(radius),
+      n8nBaseVars.get(radius),
+      `mod-check-harness dark mismatch for ${radius}`,
     );
   }
 });

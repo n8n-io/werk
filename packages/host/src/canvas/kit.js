@@ -756,14 +756,25 @@
       .createElement('canvas')
       .getContext('2d', {willReadFrequently: true});
 
-    return name => {
+    const resolveCss = name => {
       const probe = document.createElement('i');
       probe.style.color = 'var(--' + name + ')';
       document.body.appendChild(probe);
       const css = getComputedStyle(probe).color;
       probe.remove();
+
+      return css;
+    };
+
+    return (name, backdrop = 'color-surface') => {
+      const css = resolveCss(name);
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#000';
+
+      if (backdrop && backdrop !== name) {
+        ctx.fillStyle = resolveCss(backdrop);
+        ctx.fillRect(0, 0, 1, 1);
+      }
+
       ctx.fillStyle = css;
       ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data;
