@@ -379,6 +379,7 @@ export const invokeChannels = {
 
   contextMenuAction: 'window:context-menu-action',
   setTitleBarOverlay: 'window:set-title-bar-overlay',
+  takeFrameGesture: 'window:take-frame-gesture',
   previewFeedbackReport: 'feedback:preview-report',
   submitFeedback: 'feedback:submit',
   requestInterview: 'feedback:request-interview',

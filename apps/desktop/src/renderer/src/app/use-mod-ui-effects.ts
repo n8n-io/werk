@@ -6,8 +6,10 @@ import type {
 } from '@n8n-werk/protocol/host-api/mods';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
+import {modLinkPresses} from '@/features/mods/mod-link-presses';
 import {host} from '@/lib/host';
 import {dismissNotice, type NoticeTone, showNotice} from '@/lib/notify';
+import {openInSystemBrowser} from '@/lib/web-links';
 
 const TONE_MAP: Record<ModNotifyTone, NoticeTone> = {
   info: 'info',
@@ -155,7 +157,11 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
       if (effect.kind === 'open-external') {
         // Electron's setWindowOpenHandler routes http(s) window.open calls to shell.openExternal
         // across macOS, Linux, and Windows; in web/cloud it opens a new browser tab.
-        window.open(effect.url, '_blank', 'noopener,noreferrer');
+        // It can be called with no press behind it (a bot can run a mod's RPC), so unlike a link it never opens a page in
+        // Werk's signed-in browser.
+        void modLinkPresses.take(effect.modId, effect.url).then(opened => {
+          if (!opened) openInSystemBrowser(effect.url);
+        });
 
         return;
       }

@@ -79,6 +79,7 @@ import {
   readModBundle,
   sanitizeBundleFilename,
 } from './mod-bundle';
+import {MOD_LINK_SCRIPT} from './mod-link-script';
 import {
   createModMcpApi,
   type ModMcpBridge,
@@ -854,6 +855,7 @@ function wrapModSlotHtml(
   };
   // Legacy alias for mods written before the n8n Loop -> n8n Werk rename.
   window.n8nLoopMod = window.n8nWerkMod;
+  ${MOD_LINK_SCRIPT}
   var reportedErrors = 0;
   function reportUiError(msg) {
     if (!NONCE || reportedErrors >= 20) return;

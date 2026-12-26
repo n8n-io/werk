@@ -70,6 +70,7 @@ export const MAIN_CALLS = [
   'voiceRequestMicPermission',
   'contextMenuAction',
   'setTitleBarOverlay',
+  'takeFrameGesture',
   'takePendingMcpInstall',
 ] as const;
 

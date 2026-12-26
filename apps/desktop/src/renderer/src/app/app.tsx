@@ -304,6 +304,7 @@ import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
+import {WebLinkContext} from '@/lib/web-link-context';
 
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
@@ -363,6 +364,7 @@ import {
 import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
+import {useWebLinkOpener} from './use-web-link-opener';
 import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
 function paletteNames(projects: Project[]) {
@@ -1428,6 +1430,14 @@ export function App() {
     },
     [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
   );
+
+  const leavePage = useCallback(() => dispatch({type: 'leave'}), [dispatch]);
+  const openWebLink = useWebLinkOpener({
+    canOpenTab: Boolean(local && threadId),
+    modPageOpen: frontCover(view)?.kind === 'mod',
+    leavePage,
+    openTab: openInBrowserTab,
+  });
 
   const activeLocalThread = useLatest(
     local && !cloudHere && workspace?.activeThreadId === threadId
@@ -6656,10 +6666,10 @@ export function App() {
                 ref={pageRef}
                 onClick={event => {
                   if (mainKind !== 'transcript' || !local) return;
-                  const link = transcriptLink(event);
-                  if (!link) return;
+                  const url = transcriptLink(event);
+                  if (!url) return;
                   event.preventDefault();
-                  void openInBrowserTab(link.url, link.target === 'side');
+                  openWebLink(url);
                 }}
                 style={
                   projectsOn && mainKind === 'overview' ? undefined : pageFade
@@ -7694,13 +7704,15 @@ export function App() {
 
   return (
     <ModUiContext.Provider value={modUiValue}>
-      <McpIconsContext.Provider value={mcpIcons}>
-        <Navigation params={navigation} historyRef={navHistoryRef}>
-          <PaneDragProvider enabled={stripsShown && !isMobile}>
-            {shell}
-          </PaneDragProvider>
-        </Navigation>
-      </McpIconsContext.Provider>
+      <WebLinkContext.Provider value={openWebLink}>
+        <McpIconsContext.Provider value={mcpIcons}>
+          <Navigation params={navigation} historyRef={navHistoryRef}>
+            <PaneDragProvider enabled={stripsShown && !isMobile}>
+              {shell}
+            </PaneDragProvider>
+          </Navigation>
+        </McpIconsContext.Provider>
+      </WebLinkContext.Provider>
     </ModUiContext.Provider>
   );
 }
