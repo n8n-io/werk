@@ -146,7 +146,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   const issues = useContext(ProjectIssuesContext);
   const {snapshot: modUi} = useModUiContext();
   const modMenus = modUi.threadMenus;
-  const groupBy = useThreadGroupBy();
+  const groupBy = useThreadGroupBy(thread.projectId);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
