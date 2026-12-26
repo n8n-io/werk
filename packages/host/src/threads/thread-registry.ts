@@ -803,8 +803,10 @@ export class ThreadRegistry {
         inputs,
         contextWindow,
       },
-      // A bot's conversation keeps the policy it was given; other threads follow the app's.
-      policy: meta.policy ?? this.deps.settings.policy,
+      // Agent reviews always stay read-only; bots keep the policy they were given; other threads follow the app's.
+      policy: meta.reviewOf
+        ? 'read-only'
+        : (meta.policy ?? this.deps.settings.policy),
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       limits: {
         maxSteps: this.deps.settings.maxSteps,
@@ -880,7 +882,9 @@ export class ThreadRegistry {
             {modelId, contextWindow, placement, effort},
             // Read fresh: the thread's own policy can change while its session lives (see applyPolicy).
             {
-              policy: this.deps.store.thread(threadId)?.policy,
+              policy: meta.reviewOf
+                ? 'read-only'
+                : this.deps.store.thread(threadId)?.policy,
               network: meta.network,
             },
           ),
@@ -992,7 +996,11 @@ export class ThreadRegistry {
     for (const [id, t] of this.live) {
       if (!t.session || (threadId && id !== threadId)) continue;
       const meta = this.deps.store.thread(id);
-      t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
+      t.session.setPolicy(
+        meta?.reviewOf
+          ? 'read-only'
+          : (meta?.policy ?? this.deps.settings.policy),
+      );
     }
   }
 
