@@ -50,10 +50,12 @@ export function browsingTurnId(
   running: boolean,
 ): string | null {
   if (!running) return null;
-  const start = items.findLastIndex(i => i.kind === 'user');
+  const start = items.findLastIndex(i => i.kind === 'user' && !i.steered);
   if (start < 0 || !items.slice(start + 1).some(usedBrowser)) return null;
+  const turnStart = items[start];
+  if (!turnStart || turnStart.kind !== 'user') return null;
 
-  return items[start]!.id;
+  return turnStart.seq !== undefined ? String(turnStart.seq) : turnStart.id;
 }
 
 /** The agent is working and has used the browser in this turn, so the chat offers a way into its page. */

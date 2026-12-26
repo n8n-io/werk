@@ -12,12 +12,14 @@ import {
 } from '../src/renderer/src/features/browser/agent-ask.ts';
 import type {Item} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
 
-const user = (id = 'u1'): Item => ({
+const user = (id = 'u1', seq?: number, steered?: boolean): Item => ({
   kind: 'user',
   id,
+  ...(seq !== undefined && {seq}),
   text: 'Check the page',
   threadId: 't1',
   attachments: [],
+  ...(steered && {steered: true}),
 });
 
 const browse: Item = {
@@ -147,4 +149,30 @@ test('minimized peek state is scoped per thread and browsing turn', () => {
   // Toggling off in thread A restores expanded.
   state = togglePeekMinimizedTurn(state, 'thread-a', turnA1);
   assert.equal(isPeekMinimized(state, 'thread-a', turnA1), false);
+});
+
+test('minimized peek survives transcript reload (new local id, same seq) and mid-turn steering', () => {
+  const initialTurn = browsingTurnId([user('local-1', 10), browse], true);
+  assert.equal(initialTurn, '10');
+
+  const state = togglePeekMinimizedTurn(new Map(), 'thread-a', initialTurn);
+  assert.equal(isPeekMinimized(state, 'thread-a', initialTurn), true);
+
+  // Reloading the transcript after background progress mints a new local id but keeps the same event seq.
+  const reloadedTurn = browsingTurnId(
+    [user('local-99', 10), browse, user('local-100', undefined, true)],
+    true,
+  );
+
+  assert.equal(reloadedTurn, '10');
+  assert.equal(isPeekMinimized(state, 'thread-a', reloadedTurn), true);
+
+  // A genuinely new turn has a new seq and resets to expanded.
+  const nextTurn = browsingTurnId(
+    [user('local-99', 10), browse, end, user('local-101', 25), browse],
+    true,
+  );
+
+  assert.equal(nextTurn, '25');
+  assert.equal(isPeekMinimized(state, 'thread-a', nextTurn), false);
 });
