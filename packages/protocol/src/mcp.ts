@@ -206,7 +206,13 @@ export type McpServerState = z.infer<typeof McpServerState>;
  * A service whose servers sign in with an OAuth client n8n made for its colleagues, rather than registering n8n Werk
  * with the server. The client comes from the n8n sign-in file the user imports once.
  */
-export const McpSignInClient = z.enum(['google', 'slack', 'github']);
+export const McpSignInClient = z.enum([
+  'google',
+  'slack',
+  'github',
+  'hubspot',
+  'asana',
+]);
 export type McpSignInClient = z.infer<typeof McpSignInClient>;
 
 export const McpServerStatus = z.object({
