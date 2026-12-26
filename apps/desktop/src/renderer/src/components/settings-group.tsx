@@ -69,6 +69,7 @@ function SettingsSection({
 }) {
   return (
     <section
+      data-settings-section={typeof title === 'string' ? title : undefined}
       className={cn(
         'grid grid-cols-1 items-start gap-x-10 gap-y-3 border-t border-hairline-soft py-6 @3xl/settings:grid-cols-[220px_minmax(0,1fr)]',
         className,

@@ -10,10 +10,17 @@ import {
 import {useEffect, useState} from 'react';
 
 import {Notice, type NoticeAction} from '@/components/ui/notice';
+import {useIncreasedContrast, useReducedMotion} from '@/lib/accessibility';
 import {cn} from '@/lib/utils';
 
 import type {VoiceControlState} from './use-voice-control';
-import type {VoiceAppBridge, VoiceAppSnapshot} from './voice-types';
+import {SETTINGS_TAB_LABELS, VIEW_LABELS} from './voice-actions';
+import type {
+  VoiceAppBridge,
+  VoiceAppSnapshot,
+  VoiceSettingsTab,
+  VoiceView,
+} from './voice-types';
 
 interface VoiceHudProps {
   voice: VoiceControlState;
@@ -54,10 +61,12 @@ function VoiceGlyph({
   state,
   level,
   muted,
+  reducedMotion,
 }: {
   state: 'listening' | 'working' | 'speaking' | 'idle';
   level: number;
   muted: boolean;
+  reducedMotion: boolean;
 }) {
   const haloClass =
     state === 'speaking'
@@ -78,10 +87,15 @@ function VoiceGlyph({
         <span
           data-voice-anim=""
           className={cn(
-            'absolute inset-0 rounded-full blur-[6px] transition-colors duration-300',
+            'absolute inset-0 rounded-full blur-[6px]',
+            !reducedMotion && 'transition-colors duration-300',
             haloClass,
           )}
-          style={{animation: 'voice-breathe 2.4s ease-in-out infinite'}}
+          style={
+            reducedMotion
+              ? undefined
+              : {animation: 'voice-breathe 2.4s ease-in-out infinite'}
+          }
         />
       ) : null}
 
@@ -98,9 +112,13 @@ function VoiceGlyph({
               key={i}
               data-voice-anim=""
               className={cn('size-[4px] rounded-full', color)}
-              style={{
-                animation: `voice-dot 1.1s ease-in-out ${i * 150}ms infinite`,
-              }}
+              style={
+                reducedMotion
+                  ? undefined
+                  : {
+                      animation: `voice-dot 1.1s ease-in-out ${i * 150}ms infinite`,
+                    }
+              }
             />
           ))}
         </span>
@@ -154,6 +172,8 @@ export function VoiceHud({
   onOpenModelsSettings,
 }: VoiceHudProps) {
   const [liveLevel, setLiveLevel] = useState(voice.level);
+  const reducedMotion = useReducedMotion();
+  const increasedContrast = useIncreasedContrast();
 
   useEffect(() => {
     voice.sync(bridge, snapshot);
@@ -253,7 +273,11 @@ export function VoiceHud({
   const hasFailure = Boolean(latestFailure);
 
   const hasBody = Boolean(
-    transcript || voice.activeTool || assistantReply || latestFailure,
+    transcript ||
+    voice.activeTool ||
+    assistantReply ||
+    latestFailure ||
+    voice.needsRestart,
   );
 
   const glyphState: 'listening' | 'working' | 'speaking' | 'idle' = isWorking
@@ -290,7 +314,18 @@ export function VoiceHud({
     }
 
     if (snapshot.activeView.startsWith('settings:')) {
-      return `Settings · ${capLabel(snapshot.activeView.slice('settings:'.length))}`;
+      const tabId = snapshot.activeView.slice(
+        'settings:'.length,
+      ) as VoiceSettingsTab;
+
+      const tabLabel = SETTINGS_TAB_LABELS[tabId] ?? capLabel(tabId);
+      const providerDetail = snapshot.activeViewDetail?.startsWith('provider: ')
+        ? snapshot.activeViewDetail.slice('provider: '.length)
+        : null;
+
+      return providerDetail
+        ? `Settings · ${tabLabel} · ${providerDetail}`
+        : `Settings · ${tabLabel}`;
     }
 
     if (snapshot.activeView.startsWith('hub:')) {
@@ -298,30 +333,37 @@ export function VoiceHud({
     }
 
     if (snapshot.activeView.startsWith('project:')) {
-      return (
-        snapshot.activeViewDetail ??
-        capLabel(snapshot.activeView.slice('project:'.length))
-      );
+      return snapshot.activeViewDetail
+        ? `Workspace · ${snapshot.activeViewDetail}`
+        : VIEW_LABELS.project;
     }
 
+    const viewLabel =
+      VIEW_LABELS[snapshot.activeView as VoiceView] ??
+      capLabel(snapshot.activeView.replace(/_/g, ' '));
+
     return snapshot.activeViewDetail
-      ? `${capLabel(snapshot.activeView)} · ${snapshot.activeViewDetail}`
-      : capLabel(snapshot.activeView);
+      ? `${viewLabel} · ${snapshot.activeViewDetail}`
+      : viewLabel;
   })();
 
   const contextTooltip = snapshot.activeSelection
     ? `Voice target: ${contextTarget} (lines ${snapshot.activeSelection.startLine}-${snapshot.activeSelection.endLine})`
     : `Voice target: ${contextTarget}`;
 
-  const cardRing = hasFailure
-    ? 'border-rose-400/25'
-    : isSpeaking
-      ? 'border-teal-400/25'
-      : isWorking
-        ? 'border-cyan-400/25'
-        : isListening
-          ? 'border-sky-400/20'
-          : 'border-hairline';
+  const cardRing = increasedContrast
+    ? hasFailure
+      ? 'border-rose-500'
+      : 'border-ink/40'
+    : hasFailure
+      ? 'border-rose-400/25'
+      : isSpeaking
+        ? 'border-teal-400/25'
+        : isWorking
+          ? 'border-cyan-400/25'
+          : isListening
+            ? 'border-sky-400/20'
+            : 'border-hairline';
 
   return (
     <div
@@ -332,8 +374,12 @@ export function VoiceHud({
       <style>{VOICE_KEYFRAMES}</style>
       <div
         className={cn(
-          'group/hud pointer-events-auto border bg-surface-card/92 shadow-lg backdrop-blur-2xl backdrop-saturate-150 transition-all duration-300 ease-out',
-          'animate-in fade-in-0 slide-in-from-bottom-1 duration-150',
+          'group/hud pointer-events-auto border shadow-lg',
+          increasedContrast
+            ? 'bg-surface-card'
+            : 'bg-surface-card/92 backdrop-blur-2xl backdrop-saturate-150',
+          !reducedMotion &&
+            'transition-all duration-300 ease-out animate-in fade-in-0 slide-in-from-bottom-1 duration-150',
           hasBody
             ? 'w-[340px] rounded-2xl px-3.5 py-2.5'
             : 'rounded-full px-3 py-1.5',
@@ -343,7 +389,12 @@ export function VoiceHud({
         {/* Minimal header: living glyph + calm status + quiet controls */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <VoiceGlyph state={glyphState} level={level} muted={voice.muted} />
+            <VoiceGlyph
+              state={glyphState}
+              level={level}
+              muted={voice.muted}
+              reducedMotion={reducedMotion}
+            />
             <span
               role="status"
               aria-live="polite"
@@ -457,11 +508,20 @@ export function VoiceHud({
             {voice.activeTool ? (
               <p
                 data-voice-anim=""
-                className="break-words bg-gradient-to-r from-sky-600 via-cyan-400 to-sky-600 bg-clip-text text-[12.5px] font-medium text-transparent dark:from-sky-300 dark:via-cyan-100 dark:to-sky-300 animate-in fade-in-0 duration-150"
-                style={{
-                  backgroundSize: '200% 100%',
-                  animation: 'voice-text-shimmer 2.2s linear infinite',
-                }}
+                className={cn(
+                  'break-words text-[12.5px] font-medium',
+                  reducedMotion || increasedContrast
+                    ? 'text-sky-700 dark:text-sky-300'
+                    : 'bg-gradient-to-r from-sky-600 via-cyan-400 to-sky-600 bg-clip-text text-transparent dark:from-sky-300 dark:via-cyan-100 dark:to-sky-300 animate-in fade-in-0 duration-150',
+                )}
+                style={
+                  reducedMotion || increasedContrast
+                    ? undefined
+                    : {
+                        backgroundSize: '200% 100%',
+                        animation: 'voice-text-shimmer 2.2s linear infinite',
+                      }
+                }
               >
                 {voice.activeTool}
               </p>
@@ -470,7 +530,11 @@ export function VoiceHud({
             {assistantReply ? (
               <p
                 aria-live="polite"
-                className="max-h-40 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-200 text-[13px] leading-relaxed text-ink"
+                className={cn(
+                  'max-h-40 overflow-y-auto break-words text-[13px] leading-relaxed text-ink',
+                  !reducedMotion &&
+                    'animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
+                )}
               >
                 {assistantReply}
               </p>
@@ -480,7 +544,10 @@ export function VoiceHud({
             {latestFailure ? (
               <div
                 role="alert"
-                className="flex items-start gap-1.5 text-[11.5px] font-medium text-rose-500 dark:text-rose-300 animate-in fade-in-0 duration-150"
+                className={cn(
+                  'flex items-start gap-1.5 text-[11.5px] font-medium text-rose-500 dark:text-rose-300',
+                  !reducedMotion && 'animate-in fade-in-0 duration-150',
+                )}
               >
                 <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
                 <span className="min-w-0 break-words">
@@ -489,12 +556,27 @@ export function VoiceHud({
               </div>
             ) : !voice.activeTool && latestAction?.ok ? (
               <div
-                aria-live="polite"
-                aria-atomic="true"
-                className="flex items-center gap-1.5 text-[11.5px] text-muted-ink/80 animate-in fade-in-0 duration-200"
+                className={cn(
+                  'flex items-center gap-1.5 text-[11.5px]',
+                  increasedContrast ? 'text-ink' : 'text-muted-ink/80',
+                  !reducedMotion && 'animate-in fade-in-0 duration-200',
+                )}
               >
                 <CheckIcon className="size-3 shrink-0 text-teal-500 dark:text-teal-300" />
                 <span className="truncate">{latestAction.summary}</span>
+              </div>
+            ) : null}
+
+            {voice.needsRestart ? (
+              <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-ink">
+                <span>Voice model or voice changed.</span>
+                <button
+                  type="button"
+                  onClick={voice.restart}
+                  className="shrink-0 rounded-full bg-surface-strong px-2 py-0.5 font-medium text-ink hover:bg-surface-strong/80"
+                >
+                  Restart to apply
+                </button>
               </div>
             ) : null}
           </div>

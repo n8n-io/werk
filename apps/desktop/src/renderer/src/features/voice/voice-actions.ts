@@ -3,6 +3,7 @@ import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
   VoiceBotInfo,
+  VoiceInputModePreference,
   VoiceModelInfo,
   VoiceNetworkAccess,
   VoicePanelTab,
@@ -133,8 +134,30 @@ const SETTINGS_TAB_ALIASES: Record<string, VoiceSettingsTab> = {
   about: 'updates',
   version: 'updates',
   flags: 'flags',
+  featureflags: 'flags',
   experimental: 'flags',
   labs: 'flags',
+  advanced: 'advanced',
+  import: 'advanced',
+  migrate: 'advanced',
+  reset: 'advanced',
+  factoryreset: 'advanced',
+};
+
+export const SETTINGS_TAB_LABELS: Record<VoiceSettingsTab, string> = {
+  editor: 'Editor',
+  accessibility: 'Accessibility',
+  terminal: 'Terminal',
+  shortcuts: 'Shortcuts',
+  models: 'Models',
+  agent: 'Agent',
+  mcp: 'MCP',
+  skills: 'Skills',
+  mods: 'Mods',
+  cloud: 'Account & Cloud',
+  updates: 'Updates',
+  flags: 'Feature flags',
+  advanced: 'Advanced',
 };
 
 export function resolveSettingsTab(raw?: string): VoiceSettingsTab | undefined {
@@ -228,9 +251,10 @@ function findTab(
   );
 }
 
-const VIEW_LABELS: Record<VoiceView, string> = {
+export const VIEW_LABELS: Record<VoiceView, string> = {
   conversation: 'Chat',
   changes: 'Code Review',
+  conflicts: 'Conflicts',
   context: 'Context',
   board: 'Board',
   overview: 'Overview',
@@ -239,6 +263,7 @@ const VIEW_LABELS: Record<VoiceView, string> = {
   memory: 'Memory',
   scratchpad: 'Scratchpad',
   settings: 'Settings',
+  project: 'Workspace settings',
   usage: 'Usage',
   new_artifact: 'New tab picker',
 };
@@ -1204,14 +1229,32 @@ export async function executeVoiceTool(
           ? rawArgs.settings_tab
           : undefined;
 
-      const settingsTab = resolveSettingsTab(rawSettingsTab);
+      const provider =
+        typeof rawArgs.provider === 'string' && rawArgs.provider.trim()
+          ? rawArgs.provider.trim()
+          : undefined;
+
+      const rawSection =
+        typeof rawArgs.section === 'string' && rawArgs.section.trim()
+          ? rawArgs.section.trim()
+          : undefined;
+
+      const settingsTab =
+        resolveSettingsTab(rawSettingsTab) ??
+        (view === 'settings' && provider ? 'models' : undefined);
+
+      const availableTabs = snap.availableSettingsTabs;
 
       if (view === 'settings' && rawSettingsTab && !settingsTab) {
+        const tabList = (
+          availableTabs ??
+          (Object.keys(SETTINGS_TAB_LABELS) as VoiceSettingsTab[])
+        ).join(', ');
+
         return {
           ok: false,
           summary: `Unknown settings tab: ${rawSettingsTab}`,
-          detail:
-            'Available tabs: editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, mods, cloud, updates, flags.',
+          detail: `Available tabs: ${tabList}.`,
         };
       }
 
@@ -1260,6 +1303,18 @@ export async function executeVoiceTool(
       }
 
       if (
+        view === 'conflicts' &&
+        snap.capabilities &&
+        snap.capabilities.canOpenConflicts === false
+      ) {
+        return {
+          ok: false,
+          summary: 'No merge conflicts',
+          detail: 'There are no unresolved merge conflicts in this checkout.',
+        };
+      }
+
+      if (
         view === 'todos' &&
         snap.capabilities &&
         !snap.capabilities.canOpenTodos
@@ -1271,28 +1326,67 @@ export async function executeVoiceTool(
         };
       }
 
-      if (
-        view === 'settings' &&
-        settingsTab === 'mods' &&
-        snap.capabilities?.canOpenMods === false
-      ) {
-        return {
-          ok: false,
-          summary: 'Mods is disabled',
-          detail: 'Enable Mods under Settings → Feature flags to use it.',
-        };
+      if (view === 'settings' && settingsTab) {
+        if (availableTabs && !availableTabs.includes(settingsTab)) {
+          const tabLabel = SETTINGS_TAB_LABELS[settingsTab] ?? settingsTab;
+          const isFlagTab = settingsTab === 'mods' || settingsTab === 'cloud';
+
+          return {
+            ok: false,
+            summary: `${tabLabel} settings unavailable`,
+            detail: isFlagTab
+              ? `Enable ${tabLabel} under Settings → Feature flags to use it.`
+              : `${tabLabel} is only available in the desktop app.`,
+            data: {availableTabs},
+          };
+        }
+
+        if (
+          settingsTab === 'mods' &&
+          snap.capabilities?.canOpenMods === false
+        ) {
+          return {
+            ok: false,
+            summary: 'Mods is disabled',
+            detail: 'Enable Mods under Settings → Feature flags to use it.',
+          };
+        }
       }
 
-      await bridge.navigateView({
+      const normRawTab = rawSettingsTab ? norm(rawSettingsTab) : '';
+      const inferredSection =
+        rawSection ??
+        (view === 'settings' &&
+        settingsTab === 'models' &&
+        (normRawTab === 'voice' ||
+          normRawTab === 'mic' ||
+          normRawTab === 'microphone' ||
+          normRawTab === 'speech')
+          ? 'Voice control'
+          : undefined);
+
+      const navResult = await bridge.navigateView({
         view,
         settingsTab,
+        provider,
+        section: inferredSection,
         projectId: project?.id,
       });
 
+      if (navResult) return navResult;
+
       const baseLabel = VIEW_LABELS[view] ?? view;
+      const tabDisplay = settingsTab
+        ? (SETTINGS_TAB_LABELS[settingsTab] ?? settingsTab)
+        : undefined;
+
       const label =
-        view === 'settings' && settingsTab
-          ? `Settings (${settingsTab})`
+        view === 'settings' && tabDisplay
+          ? provider
+            ? `Settings (${tabDisplay} · ${provider})`
+            : inferredSection
+              ? `Settings (${tabDisplay} · ${inferredSection})`
+              : `Settings (${tabDisplay})`
           : project
             ? `${baseLabel} for ${project.name}`
             : baseLabel;
@@ -1385,6 +1479,7 @@ export async function executeVoiceTool(
         create_file: 'Opened new file prompt',
         search_files: 'Opened file search',
         open_command_palette: 'Opened command palette',
+        close_overlay: 'Closed overlay',
       };
 
       return {ok: true, summary: labels[action] ?? 'Updated UI'};
@@ -1544,20 +1639,81 @@ export async function executeVoiceTool(
           ? (rawArgs.theme as VoiceThemePreference)
           : undefined;
 
-      if (!policy && !network && !theme) {
-        return {
-          ok: false,
-          summary: 'No setting specified',
-          detail: 'Specify a policy, network level, or theme to change.',
+      const rawVoiceMode = rawArgs.voice_input_mode ?? rawArgs.voiceInputMode;
+      const voiceInputMode: VoiceInputModePreference | undefined =
+        rawVoiceMode === 'live' || rawVoiceMode === 'vad'
+          ? 'live'
+          : rawVoiceMode === 'ptt' || rawVoiceMode === 'space'
+            ? 'ptt'
+            : undefined;
+
+      const rawSpoken =
+        rawArgs.voice_spoken_replies ?? rawArgs.voiceSpokenReplies;
+
+      const voiceSpokenReplies =
+        rawSpoken !== undefined ? parseBoolArg(rawSpoken) : undefined;
+
+      const rawFlag = rawArgs.feature_flag ?? rawArgs.featureFlag;
+      let featureFlag: {id: string; enabled: boolean} | undefined;
+
+      if (
+        rawFlag &&
+        typeof rawFlag === 'object' &&
+        !Array.isArray(rawFlag) &&
+        typeof (rawFlag as {id?: unknown}).id === 'string' &&
+        (rawFlag as {id: string}).id.trim()
+      ) {
+        featureFlag = {
+          id: (rawFlag as {id: string}).id.trim(),
+          enabled: parseBoolArg((rawFlag as {enabled?: unknown}).enabled),
         };
       }
 
-      await bridge.updateSettings({policy, network, theme});
+      if (
+        !policy &&
+        !network &&
+        !theme &&
+        !voiceInputMode &&
+        voiceSpokenReplies === undefined &&
+        !featureFlag
+      ) {
+        return {
+          ok: false,
+          summary: 'No setting specified',
+          detail:
+            'Specify policy, network, theme, voiceInputMode, voiceSpokenReplies, or featureFlag.',
+        };
+      }
+
+      const res = await bridge.updateSettings({
+        policy,
+        network,
+        theme,
+        voiceInputMode,
+        voiceSpokenReplies,
+        featureFlag,
+      });
+
+      if (res) return res;
 
       const parts: string[] = [];
       if (policy) parts.push(`policy to ${policy}`);
       if (network) parts.push(`network to ${network}`);
       if (theme) parts.push(`theme to ${theme}`);
+
+      if (voiceInputMode) {
+        parts.push(
+          `voice mode to ${voiceInputMode === 'ptt' ? 'Push-to-Talk' : 'Live'}`,
+        );
+      }
+
+      if (voiceSpokenReplies !== undefined) {
+        parts.push(`spoken replies ${voiceSpokenReplies ? 'on' : 'off'}`);
+      }
+
+      if (featureFlag) {
+        parts.push(`${featureFlag.id} ${featureFlag.enabled ? 'on' : 'off'}`);
+      }
 
       return {ok: true, summary: `Set ${parts.join(', ')}`};
     }

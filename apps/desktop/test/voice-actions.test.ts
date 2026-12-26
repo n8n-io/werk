@@ -7,10 +7,19 @@ import {
   subscribeActiveEditorSelection,
 } from '../src/renderer/src/features/voice/active-selection.ts';
 import {
+  SETTINGS_TAB_LABELS,
+  VIEW_LABELS,
   executeVoiceTool,
   findBestByName,
   resolveSettingsTab,
 } from '../src/renderer/src/features/voice/voice-actions.ts';
+import {
+  isEditableTarget,
+  isInteractiveControlTarget,
+  shouldHandleVoiceEscape,
+  shouldHandleVoicePttDown,
+} from '../src/renderer/src/features/voice/voice-keyboard.ts';
+import {runVoiceAppScript} from '../src/renderer/src/features/voice/voice-script-runner.ts';
 import {
   VOICE_TOOLS,
   buildVoiceContextUpdate,
@@ -510,7 +519,13 @@ test('navigate_view validates capabilities and resolves settings aliases', async
   assert.equal(aliasRes.ok, true);
   assert.deepEqual(noChanges.calls[0], {
     fn: 'navigateView',
-    args: {view: 'settings', settingsTab: 'editor', projectId: undefined},
+    args: {
+      view: 'settings',
+      settingsTab: 'editor',
+      provider: undefined,
+      section: undefined,
+      projectId: undefined,
+    },
   });
 
   const modsRes = await executeVoiceTool(
@@ -522,7 +537,13 @@ test('navigate_view validates capabilities and resolves settings aliases', async
   assert.equal(modsRes.ok, true);
   assert.deepEqual(noChanges.calls[1], {
     fn: 'navigateView',
-    args: {view: 'settings', settingsTab: 'mods', projectId: undefined},
+    args: {
+      view: 'settings',
+      settingsTab: 'mods',
+      provider: undefined,
+      section: undefined,
+      projectId: undefined,
+    },
   });
 
   const modsDisabled = makeBridge(
@@ -565,12 +586,267 @@ test('navigate_view validates capabilities and resolves settings aliases', async
   assert.equal(voiceRes.ok, true);
   assert.deepEqual(noChanges.calls[2], {
     fn: 'navigateView',
-    args: {view: 'settings', settingsTab: 'models', projectId: undefined},
+    args: {
+      view: 'settings',
+      settingsTab: 'models',
+      provider: undefined,
+      section: 'Voice control',
+      projectId: undefined,
+    },
   });
 
   assert.equal(resolveSettingsTab('microphone'), 'models');
   assert.equal(resolveSettingsTab('speech'), 'models');
   assert.equal(resolveSettingsTab('mods'), 'mods');
+});
+
+test('voice-keyboard guards block Escape and Space PTT on interactive controls, modals, and shortcut capture', () => {
+  const makeTarget = (
+    tagName: string,
+    selectorMatches = false,
+    editable = false,
+  ) =>
+    ({
+      tagName,
+      isContentEditable: editable,
+      closest: () => (selectorMatches ? {} : null),
+    }) as unknown as EventTarget;
+
+  assert.equal(isEditableTarget(makeTarget('input')), true);
+  assert.equal(isEditableTarget(makeTarget('TEXTAREA')), true);
+  assert.equal(isEditableTarget(makeTarget('select')), true);
+  assert.equal(isEditableTarget(makeTarget('div', false, true)), true);
+  assert.equal(isEditableTarget(makeTarget('button', true, false)), false);
+  assert.equal(isEditableTarget(null), false);
+
+  assert.equal(isInteractiveControlTarget(makeTarget('button', true)), true);
+  assert.equal(isInteractiveControlTarget(makeTarget('div', true)), true);
+  assert.equal(isInteractiveControlTarget(makeTarget('div', false)), false);
+
+  // Escape: allowed on plain body/div, blocked when already consumed, in modal, capturing shortcut, or editing text.
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: makeTarget('div', false),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    true,
+  );
+
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: makeTarget('div', false),
+      defaultPrevented: true,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: makeTarget('div', false),
+      defaultPrevented: false,
+      hasModal: true,
+      capturingShortcut: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: makeTarget('div', false),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: true,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: makeTarget('input', false),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    false,
+  );
+
+  // PTT Space: blocked on repeat, interactive controls (button/switch/tab/combobox), modals, shortcut capture, or defaultPrevented.
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: makeTarget('div', false),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: false,
+      repeat: false,
+    }),
+    true,
+  );
+
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: makeTarget('div', false),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: false,
+      repeat: true,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: makeTarget('button', true),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: false,
+      repeat: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: makeTarget('div', false),
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: true,
+      repeat: false,
+    }),
+    false,
+  );
+});
+
+test('runVoiceAppScript supports settings provider/section, project, memory scope, closeOverlay, and expanded settings.update', async () => {
+  const {bridge, calls} = makeBridge(
+    makeSnapshot({
+      availableSettingsTabs: ['editor', 'models', 'flags', 'advanced'],
+      capabilities: {
+        canNewWorktree: true,
+        canManageWorktrees: true,
+        canOpenChanges: true,
+        canOpenTodos: true,
+        canOpenMods: true,
+        canOpenTerminal: true,
+        canExport: true,
+        canFork: true,
+        hasActiveThread: true,
+        isArchived: false,
+        hasOverlay: true,
+      },
+    }),
+  );
+
+  const navRes = await runVoiceAppScript({
+    title: 'Open OpenAI settings and close overlay',
+    code: `
+      await app.view.navigate('settings', {
+        settingsTab: 'models',
+        provider: 'openai',
+        section: 'Voice control',
+      });
+      await app.view.navigate('memory', {section: 'pending'});
+      await app.view.navigate('project');
+      await app.view.closeOverlay();
+      await app.settings.update({
+        voiceInputMode: 'ptt',
+        voiceSpokenReplies: false,
+        featureFlag: {id: 'mods', enabled: true},
+      });
+      return {tabs: app.state().availableSettingsTabs};
+    `,
+    bridge,
+    executeTool: (name, args) => executeVoiceTool(name, args, bridge),
+  });
+
+  assert.equal(navRes.ok, true, `${navRes.summary}: ${navRes.detail ?? ''}`);
+  assert.equal((navRes.data as {navigated?: boolean})?.navigated, true);
+  assert.deepEqual(
+    (navRes.data as {result?: {tabs?: string[]}})?.result?.tabs,
+    ['editor', 'models', 'flags', 'advanced'],
+  );
+
+  assert.deepEqual(
+    calls.map(c => c.fn),
+    [
+      'navigateView',
+      'navigateView',
+      'navigateView',
+      'controlUi',
+      'updateSettings',
+    ],
+  );
+
+  assert.deepEqual(calls[0].args, {
+    view: 'settings',
+    settingsTab: 'models',
+    provider: 'openai',
+    section: 'Voice control',
+    projectId: undefined,
+  });
+
+  assert.deepEqual(calls[1].args, {
+    view: 'memory',
+    settingsTab: undefined,
+    provider: undefined,
+    section: 'pending',
+    projectId: undefined,
+  });
+
+  assert.deepEqual(calls[2].args, {
+    view: 'project',
+    settingsTab: undefined,
+    provider: undefined,
+    section: undefined,
+    projectId: undefined,
+  });
+
+  assert.deepEqual(calls[3].args, {
+    action: 'close_overlay',
+    url: undefined,
+    path: undefined,
+    tab: undefined,
+    panelTab: undefined,
+  });
+
+  assert.deepEqual(calls[4].args, {
+    policy: undefined,
+    network: undefined,
+    theme: undefined,
+    voiceInputMode: 'ptt',
+    voiceSpokenReplies: false,
+    featureFlag: {id: 'mods', enabled: true},
+  });
+});
+
+test('voice instructions, tool labels, and view/settings label maps stay in sync', () => {
+  const instructions = buildVoiceInstructions(
+    makeSnapshot({
+      availableSettingsTabs: ['editor', 'models', 'advanced'],
+    }),
+  );
+
+  assert.match(instructions, /settingsTab: editor|models|advanced/);
+  assert.match(instructions, /|project|/);
+  assert.match(instructions, /app.view.closeOverlay()/);
+
+  assert.equal(
+    describeVoiceToolCall('navigate_view', {view: 'project'}),
+    'Opening workspace settings...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('navigate_view', {view: 'conflicts'}),
+    'Opening conflicts...',
+  );
+
+  assert.equal(VIEW_LABELS.project, 'Workspace settings');
+  assert.equal(VIEW_LABELS.todos, 'Tasks');
+  assert.equal(SETTINGS_TAB_LABELS.advanced, 'Advanced');
+  assert.equal(SETTINGS_TAB_LABELS.flags, 'Feature flags');
 });
 
 test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke bridge cleanly', async () => {
@@ -615,7 +891,13 @@ test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke
   assert.deepEqual(calls, [
     {
       fn: 'navigateView',
-      args: {view: 'settings', settingsTab: 'models', projectId: undefined},
+      args: {
+        view: 'settings',
+        settingsTab: 'models',
+        provider: undefined,
+        section: undefined,
+        projectId: undefined,
+      },
     },
     {
       fn: 'controlUi',
@@ -652,7 +934,14 @@ test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke
     },
     {
       fn: 'updateSettings',
-      args: {policy: 'auto', network: undefined, theme: 'dark'},
+      args: {
+        policy: 'auto',
+        network: undefined,
+        theme: 'dark',
+        voiceInputMode: undefined,
+        voiceSpokenReplies: undefined,
+        featureFlag: undefined,
+      },
     },
   ]);
 });
@@ -1670,4 +1959,251 @@ test('run_app_script exposes data fields directly on read results while keeping 
   );
 
   assert.equal('messages' in returned, false);
+});
+
+test('Settings tab aliases include advanced and navigate_view gates unavailable tabs', async () => {
+  assert.equal(resolveSettingsTab('advanced'), 'advanced');
+  assert.equal(resolveSettingsTab('factory reset'), 'advanced');
+  assert.equal(resolveSettingsTab('import'), 'advanced');
+  assert.equal(resolveSettingsTab('feature flags'), 'flags');
+  assert.equal(SETTINGS_TAB_LABELS.mcp, 'MCP');
+  assert.equal(SETTINGS_TAB_LABELS.flags, 'Feature flags');
+  assert.equal(SETTINGS_TAB_LABELS.advanced, 'Advanced');
+
+  const snap = makeSnapshot({
+    availableSettingsTabs: ['editor', 'models', 'agent', 'flags'],
+  });
+
+  const {bridge, calls} = makeBridge(snap);
+
+  // Disabled / desktop-only tab returns an error instead of silently redirecting.
+  const deniedCloud = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'cloud'},
+    bridge,
+  );
+
+  assert.equal(deniedCloud.ok, false);
+  assert.match(deniedCloud.summary, /Account & Cloud/i);
+  assert.equal(calls.length, 0);
+
+  const deniedAdvanced = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'advanced'},
+    bridge,
+  );
+
+  assert.equal(deniedAdvanced.ok, false);
+  assert.match(deniedAdvanced.detail ?? '', /desktop app/i);
+
+  // Asking for "voice" settings infers the Voice control section under Models.
+  const voiceNav = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'voice'},
+    bridge,
+  );
+
+  assert.equal(voiceNav.ok, true);
+  assert.deepEqual(calls[0], {
+    fn: 'navigateView',
+    args: {
+      view: 'settings',
+      settingsTab: 'models',
+      provider: undefined,
+      section: 'Voice control',
+      projectId: undefined,
+    },
+  });
+
+  // Opening a provider sub-page under Models passes provider through.
+  const providerNav = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', provider: 'OpenAI'},
+    bridge,
+  );
+
+  assert.equal(providerNav.ok, true);
+  assert.deepEqual(calls[1], {
+    fn: 'navigateView',
+    args: {
+      view: 'settings',
+      settingsTab: 'models',
+      provider: 'OpenAI',
+      section: undefined,
+      projectId: undefined,
+    },
+  });
+});
+
+test('close_overlay, conflicts gating, and expanded update_settings work via run_app_script', async () => {
+  const snap = makeSnapshot({
+    activeView: 'settings:models',
+    capabilities: {
+      canNewWorktree: true,
+      canManageWorktrees: true,
+      canOpenChanges: true,
+      canOpenConflicts: false,
+      canOpenTodos: true,
+      canOpenTerminal: true,
+      canExport: true,
+      canFork: true,
+      hasActiveThread: true,
+      isArchived: false,
+      hasOverlay: true,
+    },
+  });
+
+  const {bridge, calls} = makeBridge(snap);
+
+  const projectNav = await executeVoiceTool(
+    'navigate_view',
+    {view: 'project'},
+    bridge,
+  );
+
+  assert.equal(projectNav.ok, true);
+  assert.equal(calls.at(-1)?.fn, 'navigateView');
+  assert.equal((calls.at(-1)?.args as {view?: string})?.view, 'project');
+
+  const memoryPending = await executeVoiceTool(
+    'navigate_view',
+    {view: 'memory', section: 'pending'},
+    bridge,
+  );
+
+  assert.equal(memoryPending.ok, true);
+  assert.equal((calls.at(-1)?.args as {section?: string})?.section, 'pending');
+
+  calls.length = 0;
+
+  const noConflicts = await executeVoiceTool(
+    'navigate_view',
+    {view: 'conflicts'},
+    bridge,
+  );
+
+  assert.equal(noConflicts.ok, false);
+  assert.match(noConflicts.summary, /no merge conflicts/i);
+
+  const closed = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Close overlay',
+      code: 'return await app.view.closeOverlay();',
+    },
+    bridge,
+  );
+
+  assert.equal(closed.ok, true);
+  assert.equal(calls[0]?.fn, 'controlUi');
+  assert.deepEqual(calls[0]?.args, {
+    action: 'close_overlay',
+    url: undefined,
+    path: undefined,
+    tab: undefined,
+    panelTab: undefined,
+  });
+
+  const updated = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Update voice prefs and flag',
+      code: "return await app.settings.update({voiceInputMode: 'ptt', voiceSpokenReplies: true, featureFlag: {id: 'mods', enabled: true}});",
+    },
+    bridge,
+  );
+
+  assert.equal(updated.ok, true);
+  assert.equal(calls[1]?.fn, 'updateSettings');
+  assert.deepEqual(calls[1]?.args, {
+    policy: undefined,
+    network: undefined,
+    theme: undefined,
+    voiceInputMode: 'ptt',
+    voiceSpokenReplies: true,
+    featureFlag: {id: 'mods', enabled: true},
+  });
+});
+
+test('voice keyboard guards prevent Escape and Space PTT collisions', () => {
+  const inputTarget = {tagName: 'INPUT'} as unknown as EventTarget;
+  const switchTarget = {
+    tagName: 'BUTTON',
+    closest: (sel: string) => (sel.includes('button') ? {} : null),
+  } as unknown as EventTarget;
+
+  const pageTarget = {
+    tagName: 'DIV',
+    closest: () => null,
+  } as unknown as EventTarget;
+
+  assert.equal(isEditableTarget(inputTarget), true);
+  assert.equal(isEditableTarget(switchTarget), false);
+  assert.equal(isInteractiveControlTarget(switchTarget), true);
+  assert.equal(isInteractiveControlTarget(pageTarget), false);
+
+  // Escape is blocked when defaultPrevented (e.g. SettingsPage handled it), modal open, or capturing shortcuts.
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: pageTarget,
+      defaultPrevented: true,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: pageTarget,
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: true,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoiceEscape({
+      target: pageTarget,
+      defaultPrevented: false,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    true,
+  );
+
+  // Space PTT is blocked on interactive controls (switches, buttons, tabs), repeat, modal, or shortcut capture.
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: switchTarget,
+      defaultPrevented: false,
+      repeat: false,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: pageTarget,
+      defaultPrevented: false,
+      repeat: false,
+      hasModal: false,
+      capturingShortcut: true,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldHandleVoicePttDown({
+      target: pageTarget,
+      defaultPrevented: false,
+      repeat: false,
+      hasModal: false,
+      capturingShortcut: false,
+    }),
+    true,
+  );
 });
