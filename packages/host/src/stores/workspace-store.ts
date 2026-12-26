@@ -818,6 +818,13 @@ export class WorkspaceStore {
     return this.files.loadEventsBefore(id, beforeSeq, limit);
   }
 
+  async loadThreadEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    return this.files.loadEventsBySeqs(id, seqs);
+  }
+
   async peekEvents(id: string): Promise<CoreEvent[]> {
     return this.files.peekEvents(id);
   }

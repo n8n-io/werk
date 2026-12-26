@@ -64,6 +64,7 @@ export const invokeChannels = {
   getSession: 'session:get',
   threadEventsSince: 'thread:events-since',
   getEarlierThreadEvents: 'thread:earlier-events',
+  getToolCallDetail: 'thread:tool-call-detail',
   searchThreads: 'thread:search',
   listProjectThreads: 'project:list-threads',
   send: 'session:send',

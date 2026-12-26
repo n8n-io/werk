@@ -46,6 +46,7 @@ import type {Storage} from './storage';
 export const JSON_ONLY_STORAGE_RPC_OPS = new Set<string>([
   'threadLog.readEventTail',
   'threadLog.readEventsBefore',
+  'threadLog.readEventsBySeqs',
   'threadLog.readEvents',
   'threadLog.readEventsWithMeta',
   'threadLog.readHistory',
@@ -288,6 +289,19 @@ export async function dispatchStorageRpc(
         return storage.threadLog.readEventsBefore(id, beforeSeq, limit);
 
       return null;
+    }
+
+    case 'threadLog.readEventsBySeqs': {
+      const id = String(args[0]);
+      const seqs = Array.isArray(args[1]) ? args[1].map(Number) : [];
+      if (storage.threadLog.readEventsBySeqs)
+        return storage.threadLog.readEventsBySeqs(id, seqs);
+      const want = new Set(seqs);
+      const all = storage.threadLog.readEvents
+        ? await storage.threadLog.readEvents(id)
+        : (await storage.threadLog.read(id)).events;
+
+      return all.filter(e => want.has(e.seq));
     }
 
     case 'threadLog.readEventsWithMeta': {
@@ -1074,6 +1088,26 @@ export function createRemoteStorage(
           hasMore: boolean;
           omittedFinishedTurns?: number;
         }>('threadLog.readEventsBefore', false, id, beforeSeq, limit),
+      readEventsBySeqs: async (id, seqs) => {
+        try {
+          return await readCall<CoreEvent[]>(
+            'threadLog.readEventsBySeqs',
+            false,
+            id,
+            [...seqs],
+          );
+        } catch (err) {
+          if (!isUnknownRpcOp(err, 'threadLog.readEventsBySeqs')) throw err;
+          const want = new Set(seqs);
+          const all = await readCall<CoreEvent[]>(
+            'threadLog.readEvents',
+            true,
+            id,
+          );
+
+          return all.filter(e => want.has(e.seq));
+        }
+      },
       readEventsWithMeta: id =>
         readCall<{
           events: CoreEvent[];

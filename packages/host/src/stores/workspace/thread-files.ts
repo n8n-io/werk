@@ -369,6 +369,19 @@ export class ThreadFiles {
     };
   }
 
+  /** Reads specific saved events by their `seq` numbers for lazy tool-detail hydration. */
+  async loadEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    if (seqs.length === 0) return [];
+    if (this.log.readEventsBySeqs) return this.log.readEventsBySeqs(id, seqs);
+    const want = new Set(seqs);
+    const all = await this.peekEvents(id);
+
+    return all.filter(e => want.has(e.seq));
+  }
+
   /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
   async peekEvents(id: string): Promise<CoreEvent[]> {
     const journal = await this.log.journal(id);

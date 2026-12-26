@@ -7,6 +7,7 @@ import {
 import type {CoreEvent, Usage} from '@n8n-werk/protocol';
 
 import type {ThreadData} from '../stores/workspace-store';
+import {normalizeCallId} from '../stores/workspace/event-compaction';
 
 /**
  * One line of a thread's journal: how its conversation moved on (a session checkpoint) and the events since the line
@@ -79,7 +80,9 @@ export function recoverThread(
   if (kept.length) history.push({role: 'tool', content: kept});
   const awaiting = awaitingApproval(events);
   closeUnansweredCalls(history, c =>
-    awaiting.has(c.toolCallId) ? 'not-run' : 'interrupted',
+    awaiting.has(c.toolCallId) || awaiting.has(normalizeCallId(c.toolCallId))
+      ? 'not-run'
+      : 'interrupted',
   );
 
   return {history, events: closeInterruptedTurn(events), recovered: true};

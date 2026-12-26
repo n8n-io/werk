@@ -648,6 +648,10 @@ export const CoreEvent = z.discriminatedUnion('type', [
      * Absent while the model is still writing the call; the same call is started again with its input when it runs.
      */
     input: z.unknown().optional(),
+    /** True when oversized input was omitted from the tail view and can be loaded on demand via `getToolCallDetail`. */
+    detailsOmitted: z.literal(true).optional(),
+    /** Saved event seqs holding the full details for this tool call when `detailsOmitted` is true. */
+    detailSeqs: z.array(z.number().int().nonnegative()).optional(),
   }),
   z.object({
     ...base,
@@ -673,6 +677,10 @@ export const CoreEvent = z.discriminatedUnion('type', [
     scriptSteps: z.array(ScriptStep).optional(),
     /** The memory proposal the call made, waiting for the user on a card that outlasts the turn. */
     memoryProposal: MemoryProposalRef.optional(),
+    /** True when oversized output or scriptSteps were omitted from the tail view and can be loaded on demand via `getToolCallDetail`. */
+    detailsOmitted: z.literal(true).optional(),
+    /** Saved event seqs holding the full details for this tool call when `detailsOmitted` is true. */
+    detailSeqs: z.array(z.number().int().nonnegative()).optional(),
   }),
   /**
    * A command that runs in the background changed state: it started (the call returned while it kept running), the agent

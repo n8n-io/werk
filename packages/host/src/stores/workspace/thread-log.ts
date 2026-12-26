@@ -23,7 +23,15 @@ import {
 } from '../durable-file';
 import {fileVersion} from '../file-version';
 import {packHistory, unpackHistory} from '../thread-packing';
+import {compactEvents} from './event-compaction';
 import type {History, ThreadData} from './types';
+
+export {
+  compactEvents,
+  normalizeCallId,
+  projectEventsForView,
+  trimTailToByteBudget,
+} from './event-compaction';
 
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
@@ -100,6 +108,8 @@ export interface ThreadLog {
     hasMore: boolean;
     omittedFinishedTurns?: number;
   }>;
+  /** Reads specific saved events by their `seq` numbers (ascending by idx), used for lazy tool-detail hydration. */
+  readEventsBySeqs?(id: string, seqs: readonly number[]): Promise<CoreEvent[]>;
   /** Only the saved history, without reading events. */
   readHistory?(id: string): Promise<History>;
   /** Saves the whole thread; backends that can keep only what's new do. */
@@ -365,32 +375,6 @@ export class FileThreadLog implements ThreadLog {
   private journalFile(id: string): string {
     return join(this.dir, `${id}.journal.jsonl`);
   }
-}
-
-/** Drops streamed tool output that a later `tool.finished` repeats, and merges consecutive text deltas. */
-export function compactEvents(events: CoreEvent[]): CoreEvent[] {
-  const finished = new Set(
-    events.flatMap(e =>
-      e.type === 'tool.finished' && e.output !== undefined ? [e.callId] : [],
-    ),
-  );
-
-  const out: CoreEvent[] = [];
-
-  for (const e of events) {
-    if (e.type === 'tool.output' && finished.has(e.callId)) continue;
-    const last = out.at(-1);
-
-    if (e.type === 'assistant.delta' && last?.type === 'assistant.delta') {
-      // The merged delta takes the last seq it covers: a client that saw it has seen all of it.
-      out[out.length - 1] = {...last, text: last.text + e.text, seq: e.seq};
-      continue;
-    }
-
-    out.push(e);
-  }
-
-  return out;
 }
 
 /** Whether a process is running, e.g. another copy of the app. */

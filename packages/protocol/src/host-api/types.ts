@@ -10,6 +10,7 @@ import type {
   ModelCapabilities,
   ModelReasoning,
   NetworkAccess,
+  ScriptStep,
   SettingsView,
   StepUsage,
   ThreadPlacementDefault,
@@ -1187,6 +1188,13 @@ export interface EarlierEventsPage {
   earliestSeq: number | null;
   totalCount: number;
   omittedFinishedTurns?: number;
+}
+
+/** Full input/output/steps fetched on demand when expanding a collapsed tool row whose details were omitted from the tail. */
+export interface ToolCallDetail {
+  input?: unknown;
+  output?: string;
+  scriptSteps?: ScriptStep[];
 }
 
 /** Why a thread's bot message queue is paused. */
