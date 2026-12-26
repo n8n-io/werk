@@ -7,7 +7,7 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// Pages live in .n8n-loop/pages/<thread>/<name>, four levels below the repository root.
+// Pages live in .n8n-werk/pages/<thread>/<name>, four levels below the repository root.
 const desktop = path.resolve(here, '../../../../apps/desktop');
 // The plugins are the desktop app's dependencies, so they resolve from there.
 const require = createRequire(path.join(desktop, 'package.json'));

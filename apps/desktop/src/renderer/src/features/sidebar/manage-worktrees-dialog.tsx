@@ -246,6 +246,10 @@ export function ManageWorktreesDialog({
     setClosedOnly(false);
   };
 
+  const closedCount = inLoop.filter(w => w.finished !== null).length;
+  if (closedOnly && closedCount === 0) setClosedOnly(false);
+  const effectiveClosedOnly = closedOnly && closedCount > 0;
+
   const q = query.trim().toLowerCase();
   const rows: AnyItem[] = useMemo(() => {
     if (tab === 'outside') {
@@ -260,7 +264,7 @@ export function ManageWorktreesDialog({
     const pool = tab === 'hidden' ? hidden : inLoop;
 
     return pool.filter(w => {
-      if (tab === 'in-loop' && closedOnly && !w.finished) return false;
+      if (tab === 'in-loop' && effectiveClosedOnly && !w.finished) return false;
 
       return (
         !q ||
@@ -269,11 +273,10 @@ export function ManageWorktreesDialog({
         w.path.toLowerCase().includes(q)
       );
     });
-  }, [tab, outside, inLoop, hidden, closedOnly, q]);
+  }, [tab, outside, inLoop, hidden, effectiveClosedOnly, q]);
 
   const at = Math.min(active, Math.max(rows.length - 1, 0));
   const row = rows[at];
-  const closedCount = inLoop.filter(w => w.finished !== null).length;
 
   useEffect(() => {
     list.current
