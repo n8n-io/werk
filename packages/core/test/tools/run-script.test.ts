@@ -2875,3 +2875,81 @@ test('repeated bg.wait() loop after a user steer does not starve the event loop,
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script respects reviewProfile limits, sets meta.readOnly, and uses fs.read/fs.search error names', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile(
+    'lines.txt',
+    Array.from({length: 10}, (_, i) => `match line ${i + 1}`).join('\n'),
+  );
+
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-review-ro',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+    reviewProfile: {readLines: 3, searchMatches: 2},
+  };
+
+  try {
+    const readOnlyRes = await tool.run(
+      {
+        title: 'capped read and search',
+        code: `
+          const capped = await fs.read('lines.txt');
+          const explicit = await fs.read('lines.txt', {limit: 5});
+          const matches = await fs.search('match');
+          return {
+            cappedLines: capped.split('\\n').length,
+            explicitLines: explicit.split('\\n').length,
+            matchCount: matches.length,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(readOnlyRes.ok, true, readOnlyRes.output);
+    assert.equal(readOnlyRes.meta?.readOnly, true);
+    const parsed = JSON.parse(readOnlyRes.output) as {
+      result: {cappedLines: number; explicitLines: number; matchCount: number};
+    };
+
+    assert.deepEqual(parsed.result, {
+      cappedLines: 3,
+      explicitLines: 5,
+      matchCount: 2,
+    });
+
+    const writeRes = await tool.run(
+      {
+        title: 'write is not readOnly',
+        code: `await fs.write('out.txt', 'hi'); return true;`,
+      },
+      ctx,
+    );
+
+    assert.equal(writeRes.ok, true, writeRes.output);
+    assert.equal(writeRes.meta?.readOnly, undefined);
+
+    const badRead = await tool.run(
+      {title: 'bad fs.read args', code: `return await fs.read(123);`},
+      ctx,
+    );
+
+    assert.equal(badRead.ok, false);
+    assert.match(badRead.output, /Invalid arguments for fs\.read/);
+
+    const badSearch = await tool.run(
+      {title: 'bad fs.search args', code: `return await fs.search(123);`},
+      ctx,
+    );
+
+    assert.equal(badSearch.ok, false);
+    assert.match(badSearch.output, /Invalid arguments for fs\.search/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

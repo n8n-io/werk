@@ -17,7 +17,7 @@ import {TOOL_OUTPUT_DIR} from './tool-output.ts';
 /**
  * Commands that outlive the tool call that started them: a dev server, a release, a long test run. The app owns each
  * one (it has an id, a status and a log, and can be stopped), its output keeps streaming to the call's row, and the
- * agent waits on it with `command_output` instead of detaching it with `nohup` and polling a log file.
+ * agent waits on it with `bg.wait` inside `run_script` instead of detaching it with `nohup` and polling a log file.
  *
  * A thread has one `Jobs`, kept by the host across the sessions it builds, so changing settings mid-job doesn't lose it.
  */

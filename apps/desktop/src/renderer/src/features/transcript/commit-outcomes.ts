@@ -23,39 +23,92 @@ export function commitOutcomes(items: Item[]): Map<string, CommitOutcome> {
       continue;
     }
 
-    if (!current || item.kind !== 'tool' || item.tool !== 'run_command')
-      continue;
-    const command = commandOf(item.input);
+    if (!current || item.kind !== 'tool') continue;
 
-    if (/\bgit\s+commit\b/.test(command)) {
-      const message = commitMessage(command);
-      if (message) current.message = message;
+    const runs = gitCommandsOf(item);
+    if (runs.length === 0) continue;
 
-      if (item.status === 'ok') {
-        current.status = 'committed';
-        current.hash =
-          item.output.match(
-            /^\[[^\]\s]+(?: \([^)]*\))? ([0-9a-f]{7,})\]/m,
-          )?.[1] ?? current.hash;
-      } else if (item.status === 'error' && current.status !== 'committed') {
-        current.status = 'failed';
+    for (const run of runs) {
+      if (isGitCommit(run.command)) {
+        const message = commitMessage(run.command);
+        if (message) current.message = message;
+
+        if (run.status === 'ok') {
+          current.status = 'committed';
+          current.hash = extractCommitHash(item.output) ?? current.hash;
+        } else if (run.status === 'error' && current.status !== 'committed') {
+          current.status = 'failed';
+        }
       }
-    }
 
-    if (/\bgit\s+push\b/.test(command) && item.status === 'ok')
-      current.pushed = true;
+      if (isGitPush(run.command) && run.status === 'ok') current.pushed = true;
+    }
   }
 
   return outcomes;
 }
 
-function commandOf(input: unknown): string {
-  const c =
-    input && typeof input === 'object'
-      ? (input as {command?: unknown}).command
-      : undefined;
+interface GitRun {
+  command: string;
+  status: 'running' | 'ok' | 'error';
+}
 
-  return typeof c === 'string' ? c : '';
+function gitCommandsOf(item: Extract<Item, {kind: 'tool'}>): GitRun[] {
+  if (item.tool === 'run_command') {
+    const c =
+      item.input && typeof item.input === 'object'
+        ? (item.input as {command?: unknown}).command
+        : undefined;
+
+    return typeof c === 'string' && c
+      ? [{command: c, status: item.status}]
+      : [];
+  }
+
+  if (item.tool === 'run_script') {
+    if (item.scriptSteps?.length) {
+      return item.scriptSteps
+        .filter(s => s.tool === 'run_command' && s.subject)
+        .map(s => ({
+          command: s.subject,
+          status:
+            s.status === 'ok'
+              ? 'ok'
+              : s.status === 'running'
+                ? 'running'
+                : 'error',
+        }));
+    }
+
+    const code =
+      item.input && typeof item.input === 'object'
+        ? (item.input as {code?: unknown}).code
+        : undefined;
+
+    return typeof code === 'string' && code
+      ? [{command: code, status: item.status}]
+      : [];
+  }
+
+  return [];
+}
+
+function isGitCommit(command: string): boolean {
+  return (
+    /\bgit\s+commit\b/.test(command) ||
+    /['"]git['"]\s*,\s*['"]commit['"]/.test(command)
+  );
+}
+
+function isGitPush(command: string): boolean {
+  return (
+    /\bgit\s+push\b/.test(command) ||
+    /['"]git['"]\s*,\s*['"]push['"]/.test(command)
+  );
+}
+
+function extractCommitHash(output: string): string | undefined {
+  return output.match(/\[[^\]\s]+(?: \([^)]*\))? ([0-9a-f]{7,})\]/)?.[1];
 }
 
 /** The message a `git commit` command sets: its `-m` parts joined as git joins them, or a heredoc's text. */

@@ -103,6 +103,8 @@ function activityLine(tool: string, input: unknown): string | null {
   const cut = (t: string) => (t.length > 120 ? `${t.slice(0, 119)}…` : t);
 
   switch (tool) {
+    case 'run_script':
+      return cut(s(i.title) || 'Ran a script');
     case 'read_file':
       return cut(`Read ${s(i.path)}`);
     case 'list_files':
@@ -111,8 +113,6 @@ function activityLine(tool: string, input: unknown): string | null {
       return cut(`Searched for ${s(i.pattern)}`);
     case 'run_command':
       return cut(`Ran ${s(i.command)}`);
-    case 'command_output':
-      return 'Waited for a command';
     case 'spawn_agent':
       return cut(`Asked a subagent: ${s(i.description)}`);
     // A finding shows once it's accepted (see `addFinding`): a refused one wasn't noted.

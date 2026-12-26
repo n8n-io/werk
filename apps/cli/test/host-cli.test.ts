@@ -251,7 +251,15 @@ test('one-shot writes the host bundle and exact call ledger over the socket', as
 
   try {
     await script([
-      {tools: [{name: 'list_files', args: {}}], usage: {input: 31, output: 4}},
+      {
+        tools: [
+          {
+            name: 'run_script',
+            args: {title: 'List files', code: 'return await fs.list();'},
+          },
+        ],
+        usage: {input: 31, output: 4},
+      },
       {say: 'Finished.', usage: {input: 53, output: 7}},
     ]);
 
@@ -405,7 +413,17 @@ test('a requested write failure fails a completed run', async () => {
 });
 
 test('failed exports preserve the other file and a step-limit exit', async () => {
-  await script([{tools: [{name: 'list_files', args: {}}]}]);
+  await script([
+    {
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
+    },
+  ]);
+
   const usage = join(dataDir, 'limited.jsonl');
   const {code, stdout} = await loop([
     '-p',
@@ -642,7 +660,12 @@ test('a default ephemeral read-only child compacts in its own 200k window', asyn
       ],
     },
     {
-      tools: [{name: 'list_files', args: {}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
       usage: {input: 165_000, output: 100},
     },
     {say: '<observations>Private child summary.</observations>'},
@@ -673,7 +696,12 @@ test('ephemeral runs compact mid-turn and record observer usage and session expo
   const usageFile = join(dataDir, 'ephemeral-compacted.jsonl');
   await script([
     {
-      tools: [{name: 'list_files', args: {}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
       usage: {input: 45_000, output: 120},
     },
     {

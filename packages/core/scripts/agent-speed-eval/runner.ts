@@ -142,34 +142,9 @@ async function runCase(
           },
         };
 
-  const isCombined = variant === 'harness-v2' || variant.includes('combined');
-  const isScriptOnly = variant === 'script-only';
-  const isProdFlagOn =
-    variant === 'flag-on' || variant === 'script-v2' || isScriptOnly;
+  const enableMemoryOpt = variant !== 'no-memory-opt';
 
-  const isProdFlagOff = variant === 'flag-off';
-  const isScriptV2 = variant === 'script-v2' || isScriptOnly;
-
-  const enableScriptMode =
-    isProdFlagOn ||
-    variant === 'exp1-script-mode' ||
-    variant === 'exp5-script-plus-catalog' ||
-    isCombined;
-
-  const enableMemoryOpt =
-    isProdFlagOn ||
-    isProdFlagOff ||
-    variant === 'exp4-memory-opt' ||
-    isCombined;
-
-  const attachScriptTool =
-    enableScriptMode &&
-    ((setup.namespaces?.length ?? 0) > 0 ||
-      isScriptV2 ||
-      variant === 'harness-v2' ||
-      variant === 'exp8-combined-code-script');
-
-  // Match app default for small/memory model; memory-opt disables thinking on Observer for faster compaction
+  // Match app default for small/memory model; disables thinking on Observer for faster compaction
   const memoryProviderOptions = MEMORY_MODEL_ID.startsWith('claude-')
     ? {anthropic: {effort: 'low'}}
     : enableMemoryOpt
@@ -233,7 +208,6 @@ async function runCase(
     contextWindow: setup.contextWindow,
     maxSteps: 60,
     watchWorkspace: false,
-    ...(isScriptOnly ? {tools: {}} : {}),
     memory: {
       model: {
         model: memoryModel,
@@ -241,34 +215,15 @@ async function runCase(
         contextWindow: 128_000,
       },
     },
-    ...(setup.namespaces?.length || attachScriptTool
+    ...(setup.namespaces?.length
       ? {
           loadTools: async () => ({
-            tools: attachScriptTool
-              ? {
-                  run_script: runScriptTool({
-                    namespaces: setup.namespaces ?? [],
-                  }),
-                }
-              : {},
-            ...(setup.namespaces?.length
-              ? {deferred: [...setup.namespaces] as ToolNamespace[]}
-              : {}),
-            ...(attachScriptTool
-              ? {
-                  sections: [
-                    {
-                      slot: 'mcp' as const,
-                      title: 'Script mode',
-                      body: isScriptOnly
-                        ? 'Use `run_script` for all file reads, listings, searches, edits, shell commands, and multi-step MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.'
-                        : isScriptV2
-                          ? 'Prefer `run_script` whenever a task needs multiple reads, searches, edits, shell checks, or MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.'
-                          : 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
-                    },
-                  ],
-                }
-              : {}),
+            tools: {
+              run_script: runScriptTool({
+                namespaces: setup.namespaces ?? [],
+              }),
+            },
+            deferred: [...(setup.namespaces ?? [])] as ToolNamespace[],
           }),
         }
       : {}),
@@ -411,7 +366,7 @@ async function runCase(
 
 async function main() {
   const args = process.argv.slice(2);
-  const variant = args[0] ?? 'baseline';
+  const variant = args[0] ?? 'default';
   const target = args[1] ?? 'all'; // 'case1' | 'case2' | 'all'
 
   const setups: EvalCaseSetup[] = [];

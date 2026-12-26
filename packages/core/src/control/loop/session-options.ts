@@ -173,7 +173,7 @@ export interface SessionOptions {
    */
   askApproval?: AskApproval;
   /**
-   * Loads another thread's saved message history so `read_history(thread_id)` can inspect past threads returned by
+   * Loads another thread's saved message history so `history.*({threadId})` inside `run_script` can inspect past threads returned by
    * `memory(action: "search")`. Accepts either a simple full-history loader or a `ThreadHistoryReader` with windowed
    * SQL turn reads for giant threads.
    */

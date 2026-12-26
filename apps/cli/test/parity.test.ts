@@ -279,7 +279,14 @@ test('desktop can continue a redacted export after the ephemeral host has closed
       body: JSON.stringify({
         script: {
           turns: [
-            {tools: [{name: 'list_files', args: {}}]},
+            {
+              tools: [
+                {
+                  name: 'run_script',
+                  args: {title: 'List files', code: 'return await fs.list();'},
+                },
+              ],
+            },
             {say: 'First response.'},
             {say: 'Continued.'},
           ],

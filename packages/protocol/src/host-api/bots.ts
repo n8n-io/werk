@@ -255,7 +255,7 @@ export interface BotActivity {
   callId: string;
   /** The connected app it used, by name; absent for its own files and commands. */
   app?: string;
-  /** The action, e.g. `send_email`, `run_command`. */
+  /** The action, e.g. `send_email`, `run_script`. */
   tool: string;
   /** What happened, in a line: the tool's own summary of the call. */
   summary: string;

@@ -38,6 +38,15 @@ const MAX_CALLS_PER_SCRIPT = 300;
 const MAX_OUTPUT_CHARS = 24_000;
 
 const MAX_SCRIPT_STEPS = 64;
+
+/** `run_script` step tool names that only read state without mutating workspace or external systems. */
+const READ_ONLY_SCRIPT_STEPS: ReadonlySet<string> = new Set([
+  'read_file',
+  'list_files',
+  'search',
+  'read_history',
+]);
+
 const MAX_STEP_SUBJECT_CHARS = 256;
 const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
@@ -642,9 +651,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   ? Math.max(1, Math.floor(opts.offset))
                   : undefined;
 
+              const rawLimit =
+                opts?.limit ?? scriptCtx.reviewProfile?.readLines;
+
               const normalizedLimit =
-                opts?.limit !== undefined
-                  ? Math.max(1, Math.floor(opts.limit))
+                rawLimit !== undefined
+                  ? Math.max(1, Math.floor(rawLimit))
                   : undefined;
 
               const parsed = readFile.spec.parse({
@@ -659,7 +671,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (!parsed.ok) {
                 throw new Error(
-                  `Invalid arguments for read_file: ${parsed.error}`,
+                  `Invalid arguments for fs.read: ${parsed.error}`,
                 );
               }
 
@@ -698,7 +710,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(`${filePath} is a binary file, not text.`);
               }
 
-              const result = selectLines(text, opts);
+              const result = selectLines(text, {
+                ...opts,
+                ...(normalizedOffset !== undefined
+                  ? {offset: normalizedOffset}
+                  : {}),
+                ...(normalizedLimit !== undefined
+                  ? {limit: normalizedLimit}
+                  : {}),
+              });
 
               if (!background && callCount === 1) {
                 singleRead = {
@@ -755,21 +775,24 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               },
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
+              const effectiveMaxResults =
+                opts?.maxResults ?? scriptCtx.reviewProfile?.searchMatches;
+
               const parsed = searchTool.spec.parse({
                 pattern,
                 path: dir,
                 ...(opts?.glob ? {glob: opts.glob} : {}),
                 ...(opts?.ignoreCase ? {ignore_case: true} : {}),
                 ...(opts?.literal ? {literal: true} : {}),
-                ...(opts?.maxResults !== undefined
-                  ? {max_results: opts.maxResults}
+                ...(effectiveMaxResults !== undefined
+                  ? {max_results: effectiveMaxResults}
                   : {}),
                 ...(opts?.filesOnly ? {files_only: true} : {}),
               });
 
               if (!parsed.ok) {
                 throw new Error(
-                  `Invalid arguments for search: ${parsed.error}`,
+                  `Invalid arguments for fs.search: ${parsed.error}`,
                 );
               }
 
@@ -846,8 +869,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     files.push(multi && name ? `${name}/${trimmed}` : trimmed);
 
                     if (
-                      opts.maxResults !== undefined &&
-                      files.length >= opts.maxResults
+                      effectiveMaxResults !== undefined &&
+                      files.length >= effectiveMaxResults
                     ) {
                       return files;
                     }
@@ -886,8 +909,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   });
 
                   if (
-                    opts?.maxResults !== undefined &&
-                    matches.length >= opts.maxResults
+                    effectiveMaxResults !== undefined &&
+                    matches.length >= effectiveMaxResults
                   ) {
                     return matches;
                   }
@@ -1756,8 +1779,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const meta: ToolResultMeta = {};
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
-        if (scriptSteps.length)
+
+        if (scriptSteps.length) {
           meta.scriptSteps = scriptSteps.map(step => ({...step}));
+
+          if (
+            !fileEdits.length &&
+            callCount <= MAX_SCRIPT_STEPS &&
+            scriptSteps.every(step => READ_ONLY_SCRIPT_STEPS.has(step.tool))
+          ) {
+            meta.readOnly = true;
+          }
+        }
 
         // Only compare reads when the script returns the file text unchanged.
         if (

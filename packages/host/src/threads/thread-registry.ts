@@ -471,7 +471,7 @@ export class ThreadRegistry {
   }
 
   /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
-  /** Shared ACL-checked history reader for both direct read_history and script-mode mem.read_history. */
+  /** Shared ACL-checked history reader for `history.*` and `mem.read_history`. */
   threadHistoryReader(): ThreadHistoryReader {
     return {
       readTurn: async (otherId, turn) => {

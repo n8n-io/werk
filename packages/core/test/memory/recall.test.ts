@@ -28,7 +28,10 @@ import {
   tools as builtinTools,
 } from '../../src/index.ts';
 import {alignLabels, cueWords} from '../../src/intelligence/memory/classify.ts';
-import {recallNote} from '../../src/intelligence/memory/recall.ts';
+import {
+  preActionSubject,
+  recallNote,
+} from '../../src/intelligence/memory/recall.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 const user: MemoryScope = {kind: 'user'};
@@ -1106,4 +1109,71 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   assert.equal(finishedByCall.get('c2')?.ok, false);
   assert.equal(finishedByCall.get('c2')?.summary, 'Paused for memory rules');
   assert.notEqual(finishedByCall.get('c3')?.summary, 'Paused for memory rules');
+});
+
+test('momentsOf, callsSubject, and preActionSubject inspect run_script scriptSteps and code heuristics', () => {
+  // Post-step via meta.scriptSteps
+  const postCall = {
+    tool: 'run_script',
+    input: {title: 'edit and ship', code: 'return 1;'},
+    meta: {
+      scriptSteps: [
+        {
+          tool: 'edit_file',
+          subject: 'apps/desktop/src/renderer/Button.tsx',
+          status: 'ok' as const,
+        },
+        {
+          tool: 'run_command',
+          subject: 'git commit -m "feat: button"',
+          status: 'ok' as const,
+        },
+        {
+          tool: 'call_tool',
+          subject: 'linear.CreateIssue',
+          status: 'ok' as const,
+        },
+      ],
+    },
+  };
+
+  assert.deepEqual(momentsOf([postCall]).sort(), ['commit', 'ui-edit']);
+  const postSubj = callsSubject([postCall]);
+  assert.deepEqual(postSubj.systems, ['linear']);
+  assert.ok(postSubj.places.includes('desktop'));
+  assert.match(postSubj.text, /git commit/);
+
+  // Pre-step heuristics via input.code (no meta yet)
+  const preCommit = {
+    tool: 'run_script',
+    input: {
+      title: 'stage and commit',
+      code: `
+        const rows = [1, 2].map(x => x);
+        await fs.edit('apps/desktop/src/components/Card.tsx', 'a', 'b');
+        await sh(['git', 'commit', '-m', 'update card']);
+        await call('github', 'create_pull_request', {title: 't'});
+        await linear.ListIssues({first: 5});
+        return rows;
+      `,
+    },
+  };
+
+  assert.deepEqual(momentsOf([preCommit]).sort(), ['commit', 'pr', 'ui-edit']);
+  const preSubj = preActionSubject([preCommit]);
+  assert.deepEqual(preSubj.moments.sort(), ['commit', 'pr']);
+  assert.deepEqual(preSubj.systems.sort(), ['github', 'linear']);
+  assert.ok(preSubj.places.includes('desktop'));
+
+  // Preparatory sh('git add ...') triggers momentsOf but NOT preActionSubject
+  const prePrep = {
+    tool: 'run_script',
+    input: {
+      title: 'stage only',
+      code: "await sh('git add packages/core/src/a.ts');",
+    },
+  };
+
+  assert.deepEqual(momentsOf([prePrep]), ['commit']);
+  assert.deepEqual(preActionSubject([prePrep]).moments, []);
 });

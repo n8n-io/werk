@@ -217,7 +217,7 @@ export function contextWindowNotes(
 
         return {
           key,
-          text: `The conversation now takes ${Math.round(share * 100)}% of the model's context window (${tokens} of ${window} tokens). ${when} and this turn carries on from them. Keep working as normal: don't wrap up or suggest a new thread because of the context window. Keep what you read focused (search, read_file with offset and limit, no large outputs) so the space lasts.`,
+          text: `The conversation now takes ${Math.round(share * 100)}% of the model's context window (${tokens} of ${window} tokens). ${when} and this turn carries on from them. Keep working as normal: don't wrap up or suggest a new thread because of the context window. Keep what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs) so the space lasts.`,
         };
       }
 
@@ -231,7 +231,7 @@ export function contextWindowNotes(
         text:
           threshold >= 0.95
             ? `The conversation now takes ${used} and is nearly full. Wrap up now: finish the step you're on, then report what's done and what remains, and suggest continuing in a new thread.`
-            : `The conversation now takes ${used}. Keep what you read focused (search, read_file with offset and limit, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
+            : `The conversation now takes ${used}. Keep what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
       };
     },
   };
