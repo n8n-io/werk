@@ -35,8 +35,10 @@ function setup(opts: {expireAfterMs?: number} = {}) {
   const saved: PermissionRule[] = [];
   const turn = new AbortController();
 
-  const flowFor = (controller: AbortController, askApproval?: AskApproval) =>
-    new ApprovalFlow({
+  const flowSignals = new WeakMap<ApprovalFlow, AbortSignal>();
+
+  const flowFor = (controller: AbortController, askApproval?: AskApproval) => {
+    const f = new ApprovalFlow({
       opts: {
         policy: 'auto',
         sandbox,
@@ -51,9 +53,18 @@ function setup(opts: {expireAfterMs?: number} = {}) {
       expireAfterMs: () => opts.expireAfterMs,
     });
 
+    flowSignals.set(f, controller.signal);
+
+    return f;
+  };
+
   const flow = flowFor(turn);
 
-  const read = (file: string, from = flow) =>
+  const read = (
+    file: string,
+    from = flow,
+    signal = flowSignals.get(from) ?? turn.signal,
+  ) =>
     from.authorize(
       builtinTools.read_file!,
       {path: path.join(outside, file)},
@@ -62,7 +73,7 @@ function setup(opts: {expireAfterMs?: number} = {}) {
         callId: 'call',
         toolName: 'read_file',
         input: {},
-        signal: turn.signal,
+        signal,
       },
     );
 
@@ -226,4 +237,85 @@ test('stopping the turn ends every waiting call without another card', async () 
   for (const auth of await reads) assert.ok(refusedReason(auth));
   assert.equal(s.asked().length, 1);
   assert.deepEqual(s.resolved(), [false]);
+});
+
+test('aborting a per-call signal cancels a pending outside-folder card and ignores late approval', async () => {
+  const s = setup();
+  const callAbort = new AbortController();
+  const pending = s.read('a.txt', s.flow, callAbort.signal);
+  await settle();
+  assert.equal(s.asked().length, 1);
+  const [card] = s.asked();
+
+  callAbort.abort();
+  assert.ok(refusedReason(await pending));
+  assert.deepEqual(s.resolved(), [false]);
+  assert.ok(s.sandbox.outsideFolder(path.join(s.outside, 'a.txt')));
+
+  // A late approval with "Always allow" must be a complete no-op.
+  s.flow.respond(card!.requestId, {approved: true, remember: card!.suggest});
+  assert.equal(s.saved.length, 0);
+  assert.deepEqual(s.resolved(), [false]);
+  assert.ok(s.sandbox.outsideFolder(path.join(s.outside, 'a.txt')));
+});
+
+test('aborting a per-call signal cancels a pending gated tool card and ignores late approval', async () => {
+  const s = setup();
+  const callAbort = new AbortController();
+  const pending = s.flow.authorize(
+    builtinTools.run_command!,
+    {command: 'rm -rf /tmp/never-runs'},
+    {
+      sessionId: 's',
+      callId: 'call',
+      toolName: 'run_command',
+      input: {command: 'rm -rf /tmp/never-runs'},
+      signal: callAbort.signal,
+    },
+  );
+
+  await settle();
+  assert.equal(s.asked().length, 1);
+  const [card] = s.asked();
+
+  callAbort.abort();
+  assert.ok(refusedReason(await pending));
+  assert.deepEqual(s.resolved(), [false]);
+
+  s.flow.respond(card!.requestId, {approved: true, remember: card!.suggest});
+  assert.equal(s.saved.length, 0);
+  assert.deepEqual(s.resolved(), [false]);
+});
+
+test('already-aborted signal refuses without granting folder access even under yolo policy', async () => {
+  const outside = tempDir('werk-outside-yolo-');
+  writeFileSync(path.join(outside, 'a.txt'), 'a');
+  const sandbox = new LocalSandbox({
+    root: tempDir('werk-workspace-yolo-'),
+    isolation: 'none',
+  });
+
+  const flow = new ApprovalFlow({
+    opts: {policy: 'yolo', sandbox},
+    emit: () => {},
+    signal: () => new AbortController().signal,
+  });
+
+  const callAbort = new AbortController();
+  callAbort.abort();
+
+  const auth = await flow.authorize(
+    builtinTools.read_file!,
+    {path: path.join(outside, 'a.txt')},
+    {
+      sessionId: 's',
+      callId: 'call',
+      toolName: 'read_file',
+      input: {},
+      signal: callAbort.signal,
+    },
+  );
+
+  assert.ok(refusedReason(auth));
+  assert.ok(sandbox.outsideFolder(path.join(outside, 'a.txt')));
 });
