@@ -3119,9 +3119,13 @@ export function App() {
                     s => `source:${s.id}` === todos.view,
                   )?.label ?? 'Tasks');
 
-  const openMemory = () => {
-    if (!showingMemory)
+  const openMemory = (scope?: MemoryView) => {
+    if (scope !== undefined) {
+      setMemoryView(scope);
+    } else if (!showingMemory) {
       setMemoryView(memory.pending.length ? 'pending' : memoryView);
+    }
+
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
@@ -6051,11 +6055,13 @@ export function App() {
           break;
 
         case 'memory': {
+          let requestedScope: MemoryView | undefined;
+
           if (sectionQuery) {
             const q = sectionQuery.trim().toLowerCase();
 
             if (q === 'pending' || q === 'proposals' || q === 'review') {
-              setMemoryView('pending');
+              requestedScope = 'pending';
             } else {
               const matchedPlace = findBestByName(
                 memory.places,
@@ -6065,12 +6071,12 @@ export function App() {
               );
 
               if (matchedPlace) {
-                setMemoryView(`scope:${matchedPlace.key}`);
+                requestedScope = `scope:${matchedPlace.key}`;
               }
             }
           }
 
-          openMemory();
+          openMemory(requestedScope);
           break;
         }
 
@@ -6521,7 +6527,9 @@ export function App() {
           break;
 
         case 'close_overlay': {
-          if (view.covers.length === 0) {
+          const topCover = view.covers.at(-1);
+
+          if (!topCover) {
             return {
               ok: false,
               summary: 'No overlay is open',
@@ -6529,7 +6537,7 @@ export function App() {
             };
           }
 
-          dispatch({type: 'leave'});
+          dispatch({type: 'uncover', kind: topCover.kind});
 
           return {ok: true, summary: 'Closed overlay'};
         }
@@ -6606,8 +6614,46 @@ export function App() {
       voiceSpokenReplies,
       featureFlag,
     }) => {
+      // Validate all requested settings up front so a failed request never leaves partial writes behind.
       if (network && !openThreadId) {
         throw new Error('Open a thread to change its network access.');
+      }
+
+      type FlagId = keyof typeof FEATURE_FLAGS;
+      let matchedFlagId: FlagId | undefined;
+
+      if (featureFlag) {
+        const normalizeFlagKey = (s: string) =>
+          s
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_-]+/g, '');
+
+        const queryKey = normalizeFlagKey(featureFlag.id);
+        const flagList = (
+          Object.entries(FEATURE_FLAGS) as Array<
+            [FlagId, (typeof FEATURE_FLAGS)[FlagId]]
+          >
+        ).map(([id, meta]) => ({id, label: meta.label}));
+
+        const matched = flagList.find(
+          f =>
+            normalizeFlagKey(f.id) === queryKey ||
+            normalizeFlagKey(f.label) === queryKey,
+        );
+
+        if (!matched) {
+          const available = flagList.map(f => f.label);
+
+          return {
+            ok: false,
+            summary: `Unknown feature flag: ${featureFlag.id}`,
+            detail: `Available flags: ${available.join(', ')}`,
+            data: {available},
+          };
+        }
+
+        matchedFlagId = matched.id;
       }
 
       if (policy) {
@@ -6639,39 +6685,8 @@ export function App() {
       if (
         voiceInputMode !== undefined ||
         voiceSpokenReplies !== undefined ||
-        featureFlag
+        matchedFlagId
       ) {
-        type FlagId = keyof typeof FEATURE_FLAGS;
-        let matchedFlagId: FlagId | undefined;
-
-        if (featureFlag) {
-          const flagList = (
-            Object.entries(FEATURE_FLAGS) as Array<
-              [FlagId, (typeof FEATURE_FLAGS)[FlagId]]
-            >
-          ).map(([id, meta]) => ({id, label: meta.label}));
-
-          const matched = findBestByName(
-            flagList,
-            featureFlag.id,
-            f => f.id,
-            f => f.label,
-          );
-
-          if (!matched) {
-            const available = flagList.map(f => f.label);
-
-            return {
-              ok: false,
-              summary: `Unknown feature flag: ${featureFlag.id}`,
-              detail: `Available flags: ${available.join(', ')}`,
-              data: {available},
-            };
-          }
-
-          matchedFlagId = matched.id;
-        }
-
         const updated = await host.updateSettings({
           ...(voiceInputMode !== undefined ? {voiceInputMode} : {}),
           ...(voiceSpokenReplies !== undefined ? {voiceSpokenReplies} : {}),

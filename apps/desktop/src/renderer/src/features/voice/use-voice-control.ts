@@ -706,21 +706,38 @@ export function useVoiceControl(
             sessionTelemetryRef.current.toolCalls += 1;
           }
 
-          const result = await executeVoiceTool(name, args, {
-            ...activeBridge,
-            getTurnSnapshot: () => turnAnchorRef.current,
-            endVoiceSession: () => {
-              if (!isCurrent()) return;
+          const endVoiceSession = () => {
+            if (!isCurrent()) return;
 
-              if (clientRef.current === client) {
-                client.disconnectAfterResponse(spokenRef.current ? 2400 : 400);
-              } else {
-                setTimeout(() => {
-                  if (isCurrent()) stop();
-                }, 150);
+            if (clientRef.current === client) {
+              client.disconnectAfterResponse(spokenRef.current ? 2400 : 400);
+            } else {
+              setTimeout(() => {
+                if (isCurrent()) stop();
+              }, 150);
+            }
+          };
+
+          // Delegate dynamically to bridgeRef.current so multi-step scripts always see
+          // freshly committed navigation/overlay state after earlier steps run.
+          const liveBridge = new Proxy(activeBridge, {
+            get(_target, prop, receiver) {
+              if (prop === 'getTurnSnapshot') {
+                return () => turnAnchorRef.current;
               }
+
+              if (prop === 'endVoiceSession') {
+                return endVoiceSession;
+              }
+
+              const current = bridgeRef.current ?? activeBridge;
+              const value = Reflect.get(current, prop, receiver);
+
+              return typeof value === 'function' ? value.bind(current) : value;
             },
           });
+
+          const result = await executeVoiceTool(name, args, liveBridge);
 
           if (
             isCurrent() &&

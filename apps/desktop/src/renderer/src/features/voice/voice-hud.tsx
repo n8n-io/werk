@@ -386,6 +386,9 @@ export function VoiceHud({
           cardRing,
         )}
       >
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {!voice.activeTool && latestAction?.ok ? latestAction.summary : ''}
+        </div>
         {/* Minimal header: living glyph + calm status + quiet controls */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -424,9 +427,16 @@ export function VoiceHud({
             <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/hud:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
               <button
                 type="button"
-                onClick={() =>
-                  voice.setMode(voice.mode === 'vad' ? 'ptt' : 'vad')
-                }
+                onClick={e => {
+                  const next = voice.mode === 'vad' ? 'ptt' : 'vad';
+                  voice.setMode(next);
+
+                  // After a pointer click selects push-to-talk, blur the button so
+                  // holding Space immediately engages PTT instead of toggling it back.
+                  if (next === 'ptt' && e.detail > 0) {
+                    e.currentTarget.blur();
+                  }
+                }}
                 aria-label="Push-to-talk mode"
                 aria-pressed={voice.mode === 'ptt'}
                 title={

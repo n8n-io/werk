@@ -780,7 +780,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     ],
   );
 
-  assert.deepEqual(calls[0].args, {
+  assert.deepEqual(calls[0]?.args, {
     view: 'settings',
     settingsTab: 'models',
     provider: 'openai',
@@ -788,7 +788,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     projectId: undefined,
   });
 
-  assert.deepEqual(calls[1].args, {
+  assert.deepEqual(calls[1]?.args, {
     view: 'memory',
     settingsTab: undefined,
     provider: undefined,
@@ -796,7 +796,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     projectId: undefined,
   });
 
-  assert.deepEqual(calls[2].args, {
+  assert.deepEqual(calls[2]?.args, {
     view: 'project',
     settingsTab: undefined,
     provider: undefined,
@@ -804,7 +804,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     projectId: undefined,
   });
 
-  assert.deepEqual(calls[3].args, {
+  assert.deepEqual(calls[3]?.args, {
     action: 'close_overlay',
     url: undefined,
     path: undefined,
@@ -812,7 +812,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     panelTab: undefined,
   });
 
-  assert.deepEqual(calls[4].args, {
+  assert.deepEqual(calls[4]?.args, {
     policy: undefined,
     network: undefined,
     theme: undefined,
@@ -829,9 +829,9 @@ test('voice instructions, tool labels, and view/settings label maps stay in sync
     }),
   );
 
-  assert.match(instructions, /settingsTab: editor|models|advanced/);
-  assert.match(instructions, /|project|/);
-  assert.match(instructions, /app.view.closeOverlay()/);
+  assert.match(instructions, /settingsTab: editor\|models\|advanced/);
+  assert.match(instructions, /\|project\|/);
+  assert.match(instructions, /app\.view\.closeOverlay\(\)/);
 
   assert.equal(
     describeVoiceToolCall('navigate_view', {view: 'project'}),
