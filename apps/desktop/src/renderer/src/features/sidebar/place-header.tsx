@@ -494,6 +494,8 @@ export function PlaceHeader({
                     <TooltipContent
                       side="right"
                       interactive
+                      onClick={e => e.stopPropagation()}
+                      onPointerDown={e => e.stopPropagation()}
                       className="flex-col items-start gap-1 py-1.5"
                     >
                       {branchTooltip}
