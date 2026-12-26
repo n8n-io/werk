@@ -66,13 +66,10 @@ function setup(cards: Record<string, unknown[]>) {
     threads: {
       status: (id: string) => (cards[id] ? 'waiting' : 'idle'),
       peekEvents: async (id: string) => events(id),
-      runningEvents: events,
-      liveSession: (id: string) => ({
-        handle: async (msg: unknown) => {
-          if (id === 'failed') throw new Error('session lost');
-          sent.push(msg);
-        },
-      }),
+    },
+    tell: async (id: string, msg: unknown) => {
+      if (id === 'failed') throw new Error('session lost');
+      sent.push(msg);
     },
   } as unknown as AppContext;
 

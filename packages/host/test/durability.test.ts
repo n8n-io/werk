@@ -119,16 +119,16 @@ test('MCP notices persist before push, retry failures and leave model history al
   const append = (key: string) =>
     registry.appendMcpUpdate(id, key, 'Source: update', () => true);
 
-  const save = store.saveThread.bind(store);
+  const {appendIdle} = store.runs;
 
-  store.saveThread = async () => {
+  store.runs.appendIdle = async () => {
     throw new Error('disk full');
   };
 
   await assert.rejects(append('1'), /disk full/);
   assert.equal(pushed.length, 0);
   assert.equal(attention.length, 0);
-  store.saveThread = save;
+  store.runs.appendIdle = appendIdle;
   assert.deepEqual(await Promise.all([append('1'), append('1')]), [true, true]);
   assert.equal(registry.liveSession(id), null);
   registry.discard(id);
@@ -221,10 +221,10 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
   const restarted = await WorkspaceStore.open(null, dir, {soleHost: true});
-  assert.equal(
-    restarted.thread(thread.id)?.interrupted,
-    true,
-    'the sidebar can flag the thread before it is opened',
+  assert.deepEqual(
+    (await restarted.runs.open()).map(o => o.id),
+    [thread.id],
+    'the app finds the turn to go on with',
   );
 
   const after = await restarted.loadThread(thread.id);
@@ -254,11 +254,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
     after.events.some(e => e.type === 'tool.finished' && e.callId === 'c1'),
   );
 
-  // Recovery is saved, and happens once.
-  assert.equal(
-    existsSync(path.join(dir, 'threads', `${thread.id}.journal.jsonl`)),
-    false,
-  );
+  // Reading it changes nothing: it's still there to go on with.
 
   assert.deepEqual(
     await (
@@ -319,7 +315,9 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
 
   const session = await registry.session(thread.id);
   const turn = session.handle({type: 'session.message', text: 'ask me'});
-  const requestId = await request;
+  await request;
+  assert.equal(registry.status(thread.id), 'waiting');
+  await turn;
   assert.equal(registry.status(thread.id), 'waiting');
 
   // A background command's output arrives while the card is open, as from a dev server started earlier.
@@ -336,16 +334,6 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
   } as CoreEvent);
 
   assert.equal(registry.status(thread.id), 'waiting');
-
-  await session.handle({
-    type: 'approval.respond',
-    requestId,
-    decision: 'approve',
-    revised: {kind: 'question', questions: [question], answers: [{yes: true}]},
-  } as never);
-
-  await turn;
-  assert.equal(registry.status(thread.id), 'idle');
   registry.shutdown();
 });
 
@@ -447,13 +435,14 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
   ];
 
   await store.saveThread(thread.id, {history, events});
-  await (
-    await runBy(store, thread.id)
-  ).journal({
+  // As an app from before logs leaves it when it stops right there.
+  const journal = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
+  const entry = {
     checkpoint: {at: 0, messages: [history[0]!], pending: []},
     events: [events[0]!],
-  });
+  };
 
+  writeFileSync(journal, `${JSON.stringify(entry)}\n`);
   await store.flush();
   const reopened = await WorkspaceStore.open(null, dir, {soleHost: true});
   assert.equal(
@@ -575,7 +564,7 @@ test('finishing a turn cleanly clears an interrupted flag set mid-turn', async (
   await registry.flush();
 
   assert.equal(
-    store.thread(thread.id)?.interrupted,
+    store.thread(thread.id)?.interrupted ?? false,
     false,
     'turn.finished heals an interrupted flag set mid-turn',
   );
@@ -597,7 +586,7 @@ test('a turn another running copy of the app is writing is left alone', async ()
 
   const data = await store.loadThread(thread.id);
 
-  assert.equal(data.events.length, 0);
+  assert.equal(data.events[0]?.type, 'turn.started', 'its steps can be read');
   assert.ok(existsSync(file));
 });
 

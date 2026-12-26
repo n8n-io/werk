@@ -169,20 +169,25 @@ export class PgThreadLog implements ThreadLog {
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
     private readonly sharedWriter = false,
   ) {
-    this.runs = new PgThreadRuns(sql, accountId, {
-      read: id => this.read(id),
-      prepare: (id, data) => this.prepare(id, data),
-      journal: id => this.journal(id),
-      dropJournal: async (tx, id) => {
-        await this.dropJournal(tx, id);
-        await this.bumpJournal(tx, id);
+    this.runs = new PgThreadRuns(
+      sql,
+      accountId,
+      {
+        read: id => this.read(id),
+        prepare: (id, data) => this.prepare(id, data),
+        journal: id => this.journal(id),
+        dropJournal: async (tx, id) => {
+          await this.dropJournal(tx, id);
+          await this.bumpJournal(tx, id);
+        },
+        journalDropped: async id => {
+          this.emptyJournals.add(id);
+          this.metas = undefined;
+          this.metasLoading = undefined;
+        },
       },
-      journalDropped: async id => {
-        this.emptyJournals.add(id);
-        this.metas = undefined;
-        this.metasLoading = undefined;
-      },
-    });
+      sharedWriter,
+    );
   }
 
   async read(id: string): Promise<ThreadData> {
@@ -1564,6 +1569,7 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async remove(id: string): Promise<void> {
+    this.runs.forget(id);
     await this.sql.transaction(async tx => {
       for (const table of [
         'thread_messages',
@@ -1625,20 +1631,26 @@ export class PgThreadLog implements ThreadLog {
     // In shared-writer mode (Cloud Run / Postgres), read metadata, journal, and (on cache miss) events inside one
     // transaction so we pay one BEGIN/SET LOCAL/COMMIT instead of 3-4 separate transactions.
     return this.sql.transaction(async tx => {
-      const entries = await this.runs.entriesIn(tx, id);
       const metaRows = await tx.query<{
+        entries: LogEntry[] | null;
         version: string;
         journal_version: string;
         size: string;
         has_journal: boolean;
       }>(
+        // Before the events: when the turn ends meanwhile, its steps are in both rather than in neither.
         `select l.version::text as version, l.journal_version::text as journal_version, l.size::text as size,
-                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal
-         from thread_logs l where l.account_id = $1 and l.thread_id = $2`,
+                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal,
+                (select json_agg(e.entry order by e.seq)
+                 from thread_runs r
+                 join thread_log_entries e on e.account_id = r.account_id and e.thread_id = r.thread_id and e.seq >= r.folded_seq
+                 where r.account_id = $1 and r.thread_id = $2) as entries
+         from (select 1) one left join thread_logs l on l.account_id = $1 and l.thread_id = $2`,
         [this.accountId, id],
       );
 
-      const row = metaRows[0];
+      const entries = metaRows[0]?.entries ?? [];
+      const row = metaRows[0]?.version ? metaRows[0] : undefined;
       const version = row ? Number(row.version) : 0;
       const journalVersion = row ? Number(row.journal_version) : 0;
       const size = row ? Number(row.size) : 0;

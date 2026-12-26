@@ -82,8 +82,6 @@ export function projectCatchUpHandlers(
       const {visible} = projectScope(ctx, projectId, groupId);
       const members = new Set(visible.map(t => t.id));
 
-      // No await between checking membership, inspecting the running turn and handing
-      // off the reply. Never open a session from a stale transcript.
       return Promise.all(
         requests.map(async ({threadId, requestId}) => {
           try {
@@ -92,15 +90,14 @@ export function projectCatchUpHandlers(
               threads.status(threadId) !== 'waiting'
             )
               return {threadId, error: 'Question no longer available.'};
-            const session = threads.liveSession(threadId);
-            const events = threads.runningEvents(threadId);
-            const direct = events && directQuestion(events);
-            if (!session || !direct || direct.requestId !== requestId)
+            const direct = directQuestion(await threads.peekEvents(threadId));
+            if (!direct || direct.requestId !== requestId)
               return {
                 threadId,
                 error: 'Open the thread to review the current request.',
               };
-            await session.handle({
+            // An answer to a question that was settled meanwhile does nothing.
+            await ctx.tell(threadId, {
               type: 'approval.respond',
               requestId,
               decision: 'approve',

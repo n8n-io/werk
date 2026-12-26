@@ -8,7 +8,7 @@ import {applyCheckpoint, lastCalls} from '@n8n-werk/core/history';
 import type {CoreEvent, Usage} from '@n8n-werk/protocol';
 
 import type {ThreadData} from '../../stores/workspace/types';
-import type {JournalEntry} from '../../threads/thread-recovery';
+import {isStaleJournal, type JournalEntry} from '../../threads/thread-recovery';
 
 /**
  * What an entry of a thread's log says:
@@ -166,6 +166,8 @@ export function seedEntries(
 ): {entries: LogEntry[]; open: boolean} {
   const entries: LogEntry[] = [{kind: 'seed'}];
   let open = false;
+  // The app stopped between saving the whole turn and removing its journal.
+  if (isStaleJournal(saved.events, journal)) return {entries, open};
 
   for (const {checkpoint, events} of journal) {
     const next: LogEntry[] = [...entries, {kind: 'reply', checkpoint, events}];

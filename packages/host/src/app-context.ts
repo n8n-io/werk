@@ -579,7 +579,7 @@ export class AppContext {
             branches: w.repos.map(r => r.branch),
           })),
           threads: store.threads.filter(t => t.projectId === info.projectId),
-          running: id => this.threads.running(id),
+          running: id => this.threads.busy(id),
           activeThreadId: store.activeThreadId,
         });
 
@@ -1170,10 +1170,7 @@ export class AppContext {
       steer: (threadId, message) =>
         this.send(threadId, messageItem(plain(message))),
       unsteer: (threadId, id) => this.threads.unsteer(threadId, id),
-      cancel: threadId =>
-        void this.tell(threadId, {type: 'session.cancel'}).catch(err =>
-          console.error("Couldn't stop a turn:", err),
-        ),
+      cancel: threadId => this.stop(threadId),
       onChanged: (threadId, queued, botQueue) => {
         if (!queued.length) setImmediate(() => this.botEvents?.idle(threadId));
         push('queueChanged', {
@@ -1358,6 +1355,13 @@ export class AppContext {
       body: {control},
       stops: true,
     });
+  }
+
+  /** Stops the thread's turn, wherever it runs or waits. */
+  stop(threadId: string): void {
+    void this.tell(threadId, {type: 'session.cancel'}).catch(err =>
+      console.error("Couldn't stop a turn:", err),
+    );
   }
 
   /** Leaves an item for the thread's turn, and has it taken in when that's here. */
@@ -1829,8 +1833,7 @@ export class AppContext {
 
     if (!this.cloud.enabled) {
       for (const t of store.threads.filter(x => x.placement === 'cloud')) {
-        if (this.threads.running(t.id))
-          void this.threads.liveSession(t.id)?.cancel();
+        if (this.threads.busy(t.id)) this.stop(t.id);
         this.threads.stopJobs(t.id);
       }
 

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
 
 import type {CoreEvent, MessageIntent} from '@n8n-werk/protocol';
 import {LocalSandbox} from '@n8n-werk/sandbox';
@@ -14,12 +15,12 @@ import {
   UNANSWERED_AFTER_MS,
   unansweredAfterMs,
 } from '../src/bots/unattended.ts';
+import {createHost} from '../src/create-host.ts';
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'loop-unattended-'));
+const folder = () => mkdtempSync(path.join(tmpdir(), 'loop-unattended-'));
 const work = mkdtempSync(path.join(tmpdir(), 'loop-unattended-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
-const env = testEnv(dir);
 
 const usage = {
   inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
@@ -66,110 +67,101 @@ const finish = (unified: string) => ({
 
 const question = {type: 'confirm', prompt: 'Send the report?'};
 
-/** A thread whose turn asks the user one question, then says it's done; cards expire after `expireMs` in routines. */
-async function askingThread(expireMs: number) {
-  const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
-  const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const {ThreadRegistry} = await import('../src/threads/thread-registry.ts');
-  const {askUserTools} = await import('@n8n-werk/core');
-  const store = await WorkspaceStore.open(null, dir);
-  const project =
-    store.projects[0] ??
-    store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
-
-  const thread = store.createThread(project.id, 'routine');
-  const model = fakeModel([
-    [
-      {
-        type: 'tool-call',
-        toolCallId: 'q1',
-        toolName: 'ask_user',
-        input: JSON.stringify({questions: [question]}),
-      },
-      finish('tool-calls'),
-    ],
-    [
-      {type: 'text-start', id: 't'},
-      {type: 'text-delta', id: 't', delta: 'Skipped the report: it needs you.'},
-      {type: 'text-end', id: 't'},
-      finish('stop'),
-    ],
-  ]);
-
-  const events: CoreEvent[] = [];
-  let asked!: (requestId: string) => void;
-  const request = new Promise<string>(r => {
-    asked = r;
-  });
-
-  const runs = {events: () => events, bots: () => []};
-  const registry = new ThreadRegistry({
-    settings: await SettingsStore.open(env),
-    store,
-    runtime: () =>
-      ({
-        model,
-        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
-        inputs: {image: true, pdf: false},
-      }) as never,
-    extraTools: async () => ({tools: askUserTools().tools}),
-    // As the app does: only work a routine started expires.
-    approvalTimeout: threadId => (intent: MessageIntent | undefined) =>
-      startedByRoutine(threadId, intent, runs) ? expireMs : undefined,
-    onEvent: e => {
-      events.push(e);
-      if (e.type === 'approval.request') asked(e.requestId);
+const asks = () => [
+  [
+    {
+      type: 'tool-call',
+      toolCallId: 'q1',
+      toolName: 'ask_user',
+      input: JSON.stringify({questions: [question]}),
     },
-    onTurnFinished: () => {},
-    onStatusChanged: () => {},
-    onThreadChanged: () => {},
-    onTurnWithdrawn: () => {},
+    finish('tool-calls'),
+  ],
+];
+
+const skips = () => [
+  [
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: 'Skipped the report: it needs you.'},
+    {type: 'text-end', id: 't'},
+    finish('stop'),
+  ],
+];
+
+/** The app, started on `dir`; what nobody answers there expires after `expireMs`. */
+async function app(
+  t: TestContext,
+  dir: string,
+  expireMs: number,
+  replies: unknown[][],
+) {
+  process.env['WERK_UNANSWERED_AFTER_MS'] = String(expireMs);
+  const model = fakeModel(replies);
+  const host = await createHost({
+    env: {...testEnv(dir), mcp: 'disabled', globalSkills: false},
+    loadCatalog: false,
   });
 
-  return {
-    registry,
-    session: await registry.session(thread.id),
-    thread,
-    events,
-    request,
-    model,
+  t.after(async () => {
+    delete process.env['WERK_UNANSWERED_AFTER_MS'];
+    await host.dispose(500);
+  });
+
+  const {context} = host;
+  context.runtime = () =>
+    ({
+      model,
+      sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+      inputs: {image: true, pdf: false},
+      label: 'fake',
+    }) as never;
+
+  const status = async (id: string, is: string) => {
+    for (let i = 0; context.threads.status(id) !== is; i++) {
+      assert.ok(i < 500, `Timed out: ${is}`);
+      await wait(10);
+    }
   };
+
+  const newThread = async () => {
+    const project = context.store.createProject({
+      name: 'p',
+      sources: [{kind: 'folder', path: work}],
+    });
+
+    const thread = context.store.createThread(project.id, 'routine');
+    await context.store.flush();
+
+    return thread.id;
+  };
+
+  return {host, context, model, status, newThread};
 }
 
-test("a routine's card nobody answers expires after the timeout, and the turn finishes saying what it skipped", async () => {
-  const {registry, session, events, request, model} = await askingThread(40);
+const routine = {
+  text: 'send the weekly report',
+  attachments: [],
+  intent: {kind: 'routine', routineId: 'weekly'} as const,
+};
 
-  const turn = session.handle({
-    type: 'session.message',
-    text: 'send the weekly report',
-    intent: {kind: 'routine', routineId: 'weekly'},
-  });
+type App = Awaited<ReturnType<typeof app>>;
 
-  const requestId = await request;
-  // Nobody answers: the turn ends by itself.
-  await turn;
-
-  const resolved = events.find(
-    e => e.type === 'approval.resolved' && e.requestId === requestId,
-  );
-
-  assert.deepEqual(
-    resolved?.type === 'approval.resolved' && {
-      approved: resolved.approved,
-      expired: resolved.expired,
-    },
-    {approved: false, expired: true},
-  );
-
+/** The turn ended by itself, told that nobody answered, and says so. */
+async function skipped({context, model}: App, id: string) {
+  await context.threads.flush();
+  const {events} = await context.store.loadThread(id);
+  const resolved = events.filter(e => e.type === 'approval.resolved');
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0]?.approved, false);
+  assert.equal(resolved[0]?.expired, true);
   const done = events.find(
     e => e.type === 'tool.finished' && e.callId === 'q1',
   );
 
   assert.match(JSON.stringify(done), /Skipped, nobody answered/);
-
   // The model is told plainly that it was skipped and to say so.
   assert.match(
-    JSON.stringify(model.prompts[1]),
+    JSON.stringify(model.prompts),
     /Nobody answered in 1 second; skipped\. Say in your reply that this needs the user/,
   );
 
@@ -178,39 +170,55 @@ test("a routine's card nobody answers expires after the timeout, and the turn fi
     finished?.type === 'turn.finished' && finished.status,
     'completed',
   );
+}
 
-  registry.shutdown();
+test("a routine's card nobody answers expires after the timeout, and the turn finishes saying what it skipped", async t => {
+  const a = await app(t, folder(), 60, [...asks(), ...skips()]);
+  const id = await a.newThread();
+  await a.context.startTurn(id, routine);
+  await a.status(id, 'waiting');
+  await a.status(id, 'idle');
+  await skipped(a, id);
 });
 
-test("a card in a turn the user started doesn't expire; it waits for their answer", async () => {
-  const {registry, session, events, request, thread} = await askingThread(20);
+test("a routine's card expires after a restart too, counted from when it was asked", async t => {
+  const dir = folder();
+  const first = await app(t, dir, 60_000, asks());
+  const id = await first.newThread();
+  await first.context.startTurn(id, routine);
+  await first.status(id, 'waiting');
+  await first.host.dispose(500);
+  await wait(400);
 
-  const turn = session.handle({
-    type: 'session.message',
-    text: 'send the report',
-  });
+  const again = await app(t, dir, 400, skips());
+  await again.context.pickUp();
+  await again.status(id, 'idle');
+  await skipped(again, id);
+});
 
-  const requestId = await request;
-  await new Promise(r => setTimeout(r, 120));
+test("a card in a turn the user started doesn't expire; it waits for their answer", async t => {
+  const a = await app(t, folder(), 20, [...asks(), ...skips()]);
+  const id = await a.newThread();
+  await a.context.startTurn(id, {text: 'send the report', attachments: []});
+  await a.status(id, 'waiting');
+  await wait(120);
+  assert.equal(a.context.threads.status(id), 'waiting');
+  const events = () => a.context.threads.cachedEvents(id);
+  assert.ok(!events().some(e => e.type === 'approval.resolved'));
+  const request = events().find(e => e.type === 'approval.request');
+  assert.ok(request);
 
-  assert.equal(registry.status(thread.id), 'waiting');
-  assert.ok(!events.some(e => e.type === 'approval.resolved'));
-
-  await session.handle({
+  await a.context.tell(id, {
     type: 'approval.respond',
-    requestId,
+    requestId: request.requestId,
     decision: 'approve',
     revised: {kind: 'question', questions: [question], answers: [{yes: true}]},
   } as never);
 
-  await turn;
-  const resolved = events.find(e => e.type === 'approval.resolved');
-  assert.equal(
-    resolved?.type === 'approval.resolved' && resolved.expired,
-    undefined,
-  );
-
-  registry.shutdown();
+  await a.status(id, 'idle');
+  const resolved = events().find(e => e.type === 'approval.resolved');
+  assert.equal(resolved?.approved, true);
+  assert.equal(resolved?.expired, undefined);
 });
 
 test('the timeout is one constant, which an environment variable can shorten for trying it out', () => {

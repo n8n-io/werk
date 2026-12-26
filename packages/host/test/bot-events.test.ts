@@ -147,7 +147,7 @@ async function setup(t: TestContext) {
       .findLast(e => e.type === 'approval.request');
 
     assert.ok(request);
-    await host.context.threads.liveSession(id)!.handle({
+    await host.context.tell(id, {
       type: 'approval.respond',
       requestId: request.requestId,
       decision: 'approve',
@@ -211,10 +211,13 @@ test('approved app trigger survives a full queue, offline replay and a crash aft
     input: {action: 'create', name, job, apps: ['example'], triggers},
   });
 
-  const session = await ctx.threads.session(chat.id);
-  const turn = session.run('Create Shelf with an app trigger');
+  await ctx.startTurn(chat.id, {
+    text: 'Create Shelf with an app trigger',
+    attachments: [],
+  });
+
   assert.equal((await s.approve(chat.id)).kind, 'app');
-  await turn;
+  await until(() => ctx.threads.status(chat.id) === 'idle');
   ctx.threads.invalidate(chat.id);
   const bot = ctx.bots.all()[0]!;
   assert.ok(bot);

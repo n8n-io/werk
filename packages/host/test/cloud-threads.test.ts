@@ -530,7 +530,12 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
 
   // With no model set up, a turn ends as soon as it starts.
   const idle = async () => {
-    while ((await store.runs.run(thread.id))?.owner)
+    while (
+      cloud.context.queue.list(thread.id).length > 0 ||
+      desktop.context.queue.list(thread.id).length > 0 ||
+      (await store.runs.inbox(thread.id)).length > 0 ||
+      (await store.runs.run(thread.id))?.state !== 'idle'
+    )
       await new Promise(resolve => setTimeout(resolve, 5));
   };
 

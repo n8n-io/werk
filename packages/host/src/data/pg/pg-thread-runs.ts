@@ -98,10 +98,14 @@ export interface SavedThreads {
 
 /** Runs in Postgres: each call locks the thread's row, applies the shared rules to it and saves, in one transaction. */
 export class PgThreadRuns implements ThreadRuns {
+  /** The rows read so far, when only this process writes them. */
+  private readonly known = new Map<string, ThreadRun | null>();
+
   constructor(
     private readonly sql: Sql,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     private readonly saved: SavedThreads,
+    private readonly sharedWriter = false,
   ) {}
 
   async put(id: string, item: InboxItem, place: string): Promise<boolean> {
@@ -267,12 +271,12 @@ export class PgThreadRuns implements ThreadRuns {
     return done;
   }
 
-  entries(id: string): Promise<LogEntry[]> {
-    return this.entriesIn(this.sql, id);
-  }
+  async entries(id: string): Promise<LogEntry[]> {
+    const known = this.known.get(id);
+    if (known === null || (known && known.nextSeq === known.foldedSeq))
+      return [];
 
-  async entriesIn(sql: Sql, id: string): Promise<LogEntry[]> {
-    const rows = await sql.query<{entry: LogEntry}>(
+    const rows = await this.sql.query<{entry: LogEntry}>(
       `select e.entry from thread_log_entries e
        join thread_runs r on r.account_id = e.account_id and r.thread_id = e.thread_id
        where e.account_id = $1 and e.thread_id = $2 and e.seq >= r.folded_seq order by e.seq`,
@@ -298,6 +302,7 @@ export class PgThreadRuns implements ThreadRuns {
     const known = await this.run(id);
     if (known && !needsSeed(known, journal.length > 0)) return;
     const {entries, open} = seedEntries(await this.saved.read(id), journal);
+    let dropped = false;
 
     await this.sql.transaction(async tx => {
       const fresh = newRun(place);
@@ -307,14 +312,19 @@ export class PgThreadRuns implements ThreadRuns {
         [this.accountId, id, fresh.place, fresh.state],
       );
 
+      this.known.delete(id);
       const {run, now} = (await this.lock(tx, id))!;
       if (!needsSeed(run, journal.length > 0)) return;
+      // That app still adds to its journal; its thread is taken in once it lets go.
+      if (await this.leasedByOlderApp(tx, id)) return;
       await this.save(tx, id, onSeed(run, {entries: entries.length, open}));
       await this.write(tx, id, run.nextSeq, '', entries, now);
-      if (journal.length > 0) await this.saved.dropJournal(tx, id);
+      if (journal.length === 0) return;
+      await this.saved.dropJournal(tx, id);
+      dropped = true;
     });
 
-    if (journal.length > 0) await this.saved.journalDropped(id);
+    if (dropped) await this.saved.journalDropped(id);
   }
 
   private async write(
@@ -375,12 +385,22 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   async run(id: string): Promise<ThreadRun | null> {
+    const known = this.known.get(id);
+    if (known !== undefined) return known;
     const rows = await this.sql.query<RunRow>(
       `select ${COLUMNS} from thread_runs where account_id = $1 and thread_id = $2`,
       [this.accountId, id],
     );
 
-    return rows[0] ? toRun(rows[0]) : null;
+    const run = rows[0] ? toRun(rows[0]) : null;
+    if (!this.sharedWriter) this.known.set(id, run);
+
+    return run;
+  }
+
+  /** Forgets what it knows of a thread that was deleted. */
+  forget(id: string): void {
+    this.known.delete(id);
   }
 
   async work(place: string, maxAgeMs: number): Promise<string[]> {
@@ -433,6 +453,7 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   async disown(host: string): Promise<void> {
+    this.known.clear();
     await this.sql.query(
       `update thread_runs set owner = null, owner_until = 0
        where account_id = $1 and starts_with(owner, $2)`,
@@ -480,6 +501,7 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   private async save(tx: Sql, id: string, run: ThreadRun): Promise<void> {
+    this.known.delete(id);
     await tx.query(
       `update thread_runs
        set owner = $3, owner_until = $4, state = $5, tries = $6, place = $7, next_seq = $8, folded_seq = $9, last_at = $10
@@ -523,7 +545,7 @@ export class PgThreadRuns implements ThreadRuns {
   private async leasedByOlderApp(
     tx: Sql,
     id: string,
-    owner: string,
+    owner = '',
   ): Promise<boolean> {
     const rows = await tx.query<{owner: string}>(
       `select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > ${NOW}`,

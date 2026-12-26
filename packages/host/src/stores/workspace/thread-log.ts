@@ -398,7 +398,8 @@ interface LoggedStep {
 
 /**
  * Runs as `<id>.json` files, and the entries the thread's file doesn't hold yet as `<id>.log.jsonl`. A step is one line
- * there, with the run it made, so a crash between the two files loses nothing: the last line says how things stand.
+ * there, with the run it made, so a crash between the files loses nothing: the last line says how things stand, and a
+ * turn's end that the thread's file didn't take in yet is taken in again.
  */
 class FileRunStore implements LocalRunStore {
   private readonly loaded = new Map<string, LocalRun>();
@@ -420,7 +421,12 @@ class FileRunStore implements LocalRunStore {
     }
 
     const last = (await this.steps(id)).at(-1)?.kept;
-    if (last && (!kept || kept.run.nextSeq < last.run.nextSeq)) kept = last;
+
+    if (last && (!kept || kept.run.nextSeq < last.run.nextSeq)) {
+      kept = last;
+      if (last.run.foldedSeq === last.run.nextSeq) await this.fold(id, last);
+    }
+
     if (kept) this.loaded.set(id, kept);
 
     return kept;
@@ -440,15 +446,20 @@ class FileRunStore implements LocalRunStore {
       await appendLinesDurableAsync(this.stepsFile(id), [JSON.stringify(line)]);
     }
 
-    if (step?.fold)
-      await this.log.fold(
-        id,
-        (await this.steps(id)).flatMap(s => s.entries),
-      );
-
-    await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
-    if (step?.fold) rmSync(this.stepsFile(id), {force: true});
+    if (step?.fold) await this.fold(id, next);
+    else await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
     this.loaded.set(id, next);
+  }
+
+  /** The thread's file takes in all steps, and `kept` says so. Doing it twice gives the same. */
+  private async fold(id: string, kept: LocalRun): Promise<void> {
+    await this.log.fold(
+      id,
+      (await this.steps(id)).flatMap(s => s.entries),
+    );
+
+    await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
+    rmSync(this.stepsFile(id), {force: true});
   }
 
   async entries(id: string, {run}: LocalRun): Promise<LogEntry[]> {

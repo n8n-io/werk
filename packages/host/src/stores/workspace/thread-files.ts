@@ -195,11 +195,8 @@ export class ThreadFiles {
     if (entries.length > 0) return entries;
     const journal = await this.log.journal(id);
     if (journal.length === 0) return [];
-    const saved = await this.log.read(id);
 
-    return isStaleJournal(saved.events, journal)
-      ? []
-      : seedEntries(saved, journal).entries;
+    return seedEntries(await this.log.read(id), journal).entries;
   }
 
   /**

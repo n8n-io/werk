@@ -433,7 +433,7 @@ export function threadHandlers(
       if (!trimmed) throw new Error('Enter a message to resend.');
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      if (ctx.threads.running(id))
+      if (ctx.threads.busy(id))
         throw new Error('Wait for the agent to finish before editing.');
 
       await claim(id);
@@ -577,10 +577,7 @@ export function threadHandlers(
                 : 'approve',
           tool_name: ctx.approvalToolName(msg.requestId),
         });
-      } else if (
-        msg.type === 'session.cancel' &&
-        ctx.threads.running(threadId)
-      ) {
+      } else if (msg.type === 'session.cancel' && ctx.threads.busy(threadId)) {
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
@@ -657,7 +654,7 @@ export function threadHandlers(
         ctx.threads.seedEmpty(threadId);
       }
 
-      if (ctx.threads.running(threadId))
+      if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
       let saved: Attachment[];
 
@@ -762,7 +759,7 @@ export function threadHandlers(
 
       if (id && mode === 'steer') ctx.queue.steer(threadId, id);
       else if (id && mode === 'interrupt') {
-        if (ctx.threads.running(threadId)) {
+        if (ctx.threads.busy(threadId)) {
           ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
         }
 
@@ -773,7 +770,7 @@ export function threadHandlers(
     queuedMessage(threadId, id, action) {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (action === 'send') {
-        if (ctx.threads.running(threadId)) {
+        if (ctx.threads.busy(threadId)) {
           ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
         }
 
@@ -883,10 +880,7 @@ export function threadHandlers(
                 : 'approve',
           tool_name: ctx.approvalToolName(msg.requestId),
         });
-      } else if (
-        msg.type === 'session.cancel' &&
-        ctx.threads.running(threadId)
-      ) {
+      } else if (msg.type === 'session.cancel' && ctx.threads.busy(threadId)) {
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
@@ -896,7 +890,7 @@ export function threadHandlers(
     async messageThread(threadId, {text, attachments, intent, typed}) {
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
-      if (ctx.threads.running(threadId))
+      if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
       const message = {
         text,

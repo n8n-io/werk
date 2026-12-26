@@ -311,8 +311,7 @@ test('idle push, offline question, durable replay, approved reply and outcome st
     },
   ]);
 
-  const session = await ctx.threads.session(id);
-  const turn = session.run(reply);
+  await ctx.startTurn(id, {text: reply, attachments: []});
   await until(() => ctx.threads.status(id) === 'waiting');
   const request = ctx.threads
     .cachedEvents(id)
@@ -339,13 +338,13 @@ test('idle push, offline question, durable replay, approved reply and outcome st
   fx.questions[0] = {...ask, question: 'A different question'};
   await assert.rejects(recheck, /item changed/);
   fx.questions[0] = ask;
-  await session.handle({
+  await ctx.tell(id, {
     type: 'approval.respond',
     requestId: request.requestId,
     decision: 'approve',
   });
 
-  await turn;
+  await until(() => ctx.threads.status(id) === 'idle');
   assert.equal(fx.questions.length, 0);
   assert.deepEqual(fx.calls.at(-1), {
     name: 'answer_conveyor_question',
