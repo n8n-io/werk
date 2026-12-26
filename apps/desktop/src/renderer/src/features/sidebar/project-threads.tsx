@@ -28,6 +28,7 @@ import {
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
+import {pageSlice} from '@/lib/page-slice';
 import type {Place} from '@/lib/places';
 import {effectiveThreadGroupBy, useThreadGroupBy} from '@/lib/thread-group-by';
 
@@ -899,9 +900,18 @@ function FallbackThreads({
   onOpenThread?: () => void;
 }) {
   const [fallbackLimit, setFallbackLimit] = useState(12);
-  const shownFallback = fallbackThreads.filter(
-    (t, i) => i < fallbackLimit || t.id === activeThreadId,
+  const {
+    shown: shownFallback,
+    more,
+    fewer,
+  } = pageSlice(
+    fallbackThreads,
+    fallbackLimit,
+    12,
+    t => t.id === activeThreadId,
   );
+
+  if (fallbackLimit > 12 && !fewer) setFallbackLimit(12);
 
   return (
     <div className="mt-2.5 border-t border-hairline-soft pt-2.5">
@@ -922,8 +932,8 @@ function FallbackThreads({
         ))}
       </ul>
       <MoreFewer
-        more={Math.min(12, fallbackThreads.length - shownFallback.length)}
-        fewer={fallbackLimit > 12}
+        more={more}
+        fewer={fewer}
         onMore={() => setFallbackLimit(n => n + 12)}
         onFewer={() => setFallbackLimit(12)}
         className="mt-px px-2"

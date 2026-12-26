@@ -46,6 +46,7 @@ import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {pageSlice} from '@/lib/page-slice';
 import {latestThreadIn} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
 import {isShortcut} from '@/lib/shortcuts';
@@ -987,26 +988,24 @@ export function PlaceTree({
     (shared.activeThreadId !== null &&
       info.own.some(t => t.id === shared.activeThreadId));
 
-  const visibleActiveKeys =
-    sort.order.length <= activeLimit
-      ? sort.order
-      : sort.order.filter((key, index) => {
-          if (index < activeLimit) return true;
-          const item = itemByKey.get(key);
-          if (!item) return false;
+  const activePage = pageSlice(sort.order, activeLimit, WORKTREE_PAGE, key => {
+    const item = itemByKey.get(key);
+    if (!item) return false;
 
-          if (item.kind === 'worktree') {
-            const entry = activeById.get(item.worktree.id);
+    if (item.kind === 'worktree') {
+      const entry = activeById.get(item.worktree.id);
 
-            return entry ? isPinnedWorktree(entry.w, entry.info) : false;
-          }
+      return entry ? isPinnedWorktree(entry.w, entry.info) : false;
+    }
 
-          return item.worktrees.some(w => {
-            const entry = activeById.get(w.id);
+    return item.worktrees.some(w => {
+      const entry = activeById.get(w.id);
 
-            return entry ? isPinnedWorktree(entry.w, entry.info) : false;
-          });
-        });
+      return entry ? isPinnedWorktree(entry.w, entry.info) : false;
+    });
+  });
+
+  const visibleActiveKeys = activePage.shown;
 
   const activeWorktreeGroups =
     sort.order.length > 0 ? (
@@ -1069,11 +1068,8 @@ export function PlaceTree({
           })}
         </div>
         <MoreFewer
-          more={Math.min(
-            WORKTREE_PAGE,
-            sort.order.length - visibleActiveKeys.length,
-          )}
-          fewer={activeLimit > WORKTREE_PAGE}
+          more={activePage.more}
+          fewer={activePage.fewer}
           onMore={() => setActiveLimit(n => n + WORKTREE_PAGE)}
           onFewer={() => setActiveLimit(WORKTREE_PAGE)}
           noun="worktrees"
@@ -1086,13 +1082,23 @@ export function PlaceTree({
     ({info}) => info.finished !== null && separatesClosed,
   );
 
+  const finishedPage = pageSlice(
+    finishedEntries,
+    finishedLimit,
+    WORKTREE_PAGE,
+    ({w, info}) => isPinnedWorktree(w, info),
+  );
+
+  if (activeLimit > WORKTREE_PAGE && !activePage.fewer) {
+    setActiveLimit(WORKTREE_PAGE);
+  }
+
+  if (finishedLimit > WORKTREE_PAGE && !finishedPage.fewer) {
+    setFinishedLimit(WORKTREE_PAGE);
+  }
+
   const shownFinishedEntries = finishedOpen
-    ? finishedEntries.length <= finishedLimit
-      ? finishedEntries
-      : finishedEntries.filter(
-          ({w, info}, index) =>
-            index < finishedLimit || isPinnedWorktree(w, info),
-        )
+    ? finishedPage.shown
     : finishedEntries.filter(({w, info}) => isPinnedWorktree(w, info));
 
   // What the folded section keeps out of sight; a row in view shows its own dot.
@@ -1267,11 +1273,8 @@ export function PlaceTree({
             )}
             {finishedOpen && (
               <MoreFewer
-                more={Math.min(
-                  WORKTREE_PAGE,
-                  finishedEntries.length - shownFinishedEntries.length,
-                )}
-                fewer={finishedLimit > WORKTREE_PAGE}
+                more={finishedPage.more}
+                fewer={finishedPage.fewer}
                 onMore={() => setFinishedLimit(n => n + WORKTREE_PAGE)}
                 onFewer={() => setFinishedLimit(WORKTREE_PAGE)}
                 noun="worktrees"
