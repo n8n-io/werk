@@ -342,6 +342,18 @@ export const CURATED: readonly Curated[] = [
     client: 'hubspot',
   },
   {
+    id: 'plain',
+    server: 'plain',
+    name: 'Plain',
+    description:
+      'Customer support threads, customers, companies, labels and help center articles.',
+    homepage: 'https://plain.com/docs/integrations/mcp-server',
+    site: 'plain.com',
+    tags: ['support', 'tickets', 'customers', 'helpdesk', 'threads'],
+    config: {url: 'https://mcp.plain.com/mcp'},
+    ...oauth,
+  },
+  {
     id: 'hibob',
     server: 'hibob',
     name: 'HiBob',
