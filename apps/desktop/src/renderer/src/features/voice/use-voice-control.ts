@@ -569,6 +569,15 @@ export function useVoiceControl(
             turnAnchorRef.current = snapshotRef.current;
           }
         },
+        onInputItemCommitted: itemId => {
+          if (!isCurrent() || !itemId) return;
+
+          if (!currentTurnRef.current) {
+            currentTurnRef.current = {userRequest: '', actions: [], itemId};
+          } else if (!currentTurnRef.current.itemId) {
+            currentTurnRef.current.itemId = itemId;
+          }
+        },
         onTurnEnd: () => {
           if (!isCurrent()) return;
 

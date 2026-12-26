@@ -13,6 +13,7 @@ export interface RealtimeClientCallbacks {
   onTranscript: (text: string, final: boolean, itemId?: string) => void;
   onAssistantText: (text: string) => void;
   onSpeechStart?: (itemId?: string) => void;
+  onInputItemCommitted?: (itemId: string) => void;
   onTurnEnd?: () => void;
   onToolStart?: (name: string, args: Record<string, unknown>) => void;
   onToolCall: (
@@ -424,6 +425,13 @@ export class OpenAIRealtimeClient {
 
       case 'input_audio_buffer.speech_stopped':
         this.cb.onStatus('thinking');
+        break;
+
+      case 'input_audio_buffer.committed':
+        if (ev.item_id) {
+          this.cb.onInputItemCommitted?.(ev.item_id);
+        }
+
         break;
 
       case 'conversation.item.input_audio_transcription.delta':

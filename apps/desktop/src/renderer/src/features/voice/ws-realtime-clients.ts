@@ -1146,6 +1146,13 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
         this.cb.onStatus('thinking');
         break;
 
+      case 'input_audio_buffer.committed':
+        if (typeof event.item_id === 'string' && event.item_id) {
+          this.cb.onInputItemCommitted?.(event.item_id);
+        }
+
+        break;
+
       case 'response.created':
         this.responseInFlight = true;
         this.currentAssistantText = '';
