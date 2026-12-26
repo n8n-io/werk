@@ -19,7 +19,12 @@ import {
 } from 'lucide-react';
 import {type ReactNode, useContext, useState} from 'react';
 
-import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
+import {
+  ChevronDownIcon,
+  MoreIcon,
+  SpinnerIcon,
+  TrashIcon,
+} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {
   Dialog,
@@ -76,7 +81,12 @@ import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
 import {PrMark} from './pr-mark';
 import {ProjectDrag} from './project-drag';
-import {emptyLast, showMainPlaceHeader} from './project-places';
+import {
+  emptyLast,
+  mainRepoView,
+  reposOpenKey,
+  showMainPlaceHeader,
+} from './project-places';
 import {
   SidebarAction,
   SidebarFold,
@@ -303,12 +313,20 @@ export function PlaceTree({
 
   const hasGit = status?.git === true;
   const repos = status?.current.repos ?? [];
-  const split = new Set(repos.map(r => r.branch)).size > 1;
-  /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
+  const reposKey = reposOpenKey(pl);
+  const reposOpen = folds.has(reposKey);
+  const {split, canToggleRepos, showRepos, showRepoTooltip} = mainRepoView(
+    hasGit,
+    repos,
+    reposOpen,
+  );
+
+  /** Local's branch picker: for one repository when listed individually, else for all of them. */
   const picker = (repo?: RepoBranchStatus, icon?: ReactNode) => (
     <BranchPicker
       key={repo?.name ?? ''}
       icon={icon}
+      triggerTitle={repo ? repoLine(repo) : undefined}
       projectId={project.id}
       placement={pl}
       repo={repo?.name}
@@ -382,17 +400,43 @@ export function PlaceTree({
                 // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
                 // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
                 title={
-                  !hasGit || split ? undefined : (
-                    <>
-                      {localBranch ?? 'detached HEAD'}
-                      {repos.length > 1 && (
-                        <span className="text-muted-soft">
-                          {' '}
-                          · {repos.length} repos
-                        </span>
+                  !hasGit || split
+                    ? undefined
+                    : (localBranch ?? 'detached HEAD')
+                }
+                trailing={
+                  canToggleRepos ? (
+                    <button
+                      type="button"
+                      data-repos-toggle
+                      aria-expanded={reposOpen}
+                      aria-label={
+                        reposOpen
+                          ? `Hide ${repos.length} repositories`
+                          : `Show ${repos.length} repositories`
+                      }
+                      title={
+                        reposOpen
+                          ? `Hide ${repos.length} repositories`
+                          : `Show ${repos.length} repositories`
+                      }
+                      onClick={() => setFolded(reposKey, !reposOpen)}
+                      className={cn(
+                        'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 font-sans text-[11px] font-normal tracking-normal text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink',
+                        reposOpen && 'bg-hairline-soft/60 text-ink',
                       )}
-                    </>
-                  )
+                    >
+                      <span className="tabular-nums">{repos.length} repos</span>
+                      <ChevronDownIcon
+                        size={10}
+                        aria-hidden
+                        className={cn(
+                          'shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                          !reposOpen && '-rotate-90',
+                        )}
+                      />
+                    </button>
+                  ) : undefined
                 }
                 iconPicker={
                   !hasGit
@@ -436,18 +480,21 @@ export function PlaceTree({
                       }
                       branch={localBranch}
                       repos={
-                        split
+                        showRepoTooltip
                           ? repos.map(r => ({name: r.name, branch: r.branch}))
                           : undefined
                       }
                     />
                   ) : undefined
                 }
-                alwaysShowBranchTooltip={hasGit && split}
+                alwaysShowBranchTooltip={hasGit && (split || showRepoTooltip)}
                 branch={
-                  // Repositories on different branches get a line and a picker each under the name.
-                  split && (
-                    <div className="flex min-w-0 flex-col">
+                  // Multi-repo checkouts show a line and branch picker per repo when split or expanded.
+                  showRepos && (
+                    <div
+                      data-repo-list
+                      className="mt-0.5 flex min-w-0 flex-col"
+                    >
                       {repos.map(r => picker(r))}
                     </div>
                   )
@@ -711,7 +758,7 @@ export function PlaceTree({
                   displayName={issue?.title ?? w.name}
                   branch={branch}
                   repos={
-                    new Set(w.repos.map(r => r.branch)).size > 1
+                    w.repos.length > 1
                       ? w.repos.map(r => ({
                           name: repoName(r),
                           branch: r.branch,
@@ -721,8 +768,7 @@ export function PlaceTree({
                 />
               }
               alwaysShowBranchTooltip={
-                new Set(w.repos.map(r => r.branch)).size > 1 ||
-                Boolean(branch && w.name !== branch)
+                w.repos.length > 1 || Boolean(branch && w.name !== branch)
               }
               branch={worktreeBranch(w)}
               pending={
@@ -1379,7 +1425,7 @@ function BranchTooltip({
     return (
       <>
         <span className="font-medium text-ink">{displayName}</span>
-        <span className="flex flex-col gap-0.5">
+        <span className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
           {repos.map(r => (
             <span
               key={r.name}
