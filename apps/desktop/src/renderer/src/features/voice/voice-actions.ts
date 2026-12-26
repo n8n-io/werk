@@ -1060,6 +1060,7 @@ export async function executeVoiceTool(
         newTab,
         projectId: anchor.activeProjectId ?? undefined,
         threadId: anchor.activeThreadId ?? undefined,
+        checkoutKey: anchor.activeCheckoutKey ?? undefined,
       });
 
       if (res) return res;

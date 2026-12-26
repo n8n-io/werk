@@ -1222,6 +1222,7 @@ test('run_terminal_command executes or types directly in terminal and guards una
     newTab: false,
     projectId: 'p1',
     threadId: 't1',
+    checkoutKey: undefined,
   });
 
   // submit=false types without pressing Enter, and passes tab/new_tab
@@ -1240,6 +1241,7 @@ test('run_terminal_command executes or types directly in terminal and guards una
     newTab: true,
     projectId: 'p1',
     threadId: 't1',
+    checkoutKey: undefined,
   });
 
   // Empty command fails cleanly
@@ -1518,6 +1520,25 @@ test('run_app_script interpreter is isolated from renderer globals and prototype
 
   assert.equal(protoEscape.ok, false);
   assert.match(protoEscape.detail ?? '', /not allowed/);
+
+  // Conditional statements inside sync array callbacks (e.g. filter) must execute, not be skipped.
+  const filtered = await executeVoiceTool(
+    'run_app_script',
+    {
+      title: 'Filter with if',
+      code: `
+        const list = app.threads.list();
+        return list.filter(t => {
+          if (t.id === 't1') return false;
+          return true;
+        }).map(t => t.id);
+      `,
+    },
+    bridge,
+  );
+
+  assert.equal(filtered.ok, true);
+  assert.deepEqual(filtered.data?.result, ['t2', 't3']);
 });
 
 test('run_terminal_command rejects embedded line breaks when submit is false and passes anchored checkout ids', async () => {

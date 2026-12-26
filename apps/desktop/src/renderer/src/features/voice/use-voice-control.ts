@@ -160,13 +160,19 @@ export function useVoiceControl(
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
   const turnActiveRef = useRef(false);
-  const voiceTurnsRef = useRef<VoiceSessionTurn[]>([]);
-  const currentTurnRef = useRef<VoiceSessionTurn | null>(null);
+  type TrackedVoiceTurn = VoiceSessionTurn & {itemId?: string};
+  const voiceTurnsRef = useRef<TrackedVoiceTurn[]>([]);
+  const currentTurnRef = useRef<TrackedVoiceTurn | null>(null);
 
   const withVoiceTurns = useCallback(
     (snapshot: VoiceAppSnapshot): VoiceAppSnapshot =>
       voiceTurnsRef.current.length > 0
-        ? {...snapshot, recentVoiceTurns: [...voiceTurnsRef.current]}
+        ? {
+            ...snapshot,
+            recentVoiceTurns: voiceTurnsRef.current.map(
+              ({itemId: _itemId, ...turn}) => turn,
+            ),
+          }
         : snapshot,
     [],
   );
@@ -188,6 +194,7 @@ export function useVoiceControl(
         userRequest: req || '(voice request)',
         actions: turn.actions,
         ...(clippedReply ? {assistantReply: clippedReply} : {}),
+        ...(turn.itemId ? {itemId: turn.itemId} : {}),
       },
     ].slice(-MAX_VOICE_TURNS);
 
@@ -446,24 +453,49 @@ export function useVoiceControl(
           if (!isCurrent()) return;
           emitLevel(next);
         },
-        onTranscript: (text, final) => {
+        onTranscript: (text, final, itemId) => {
           if (!isCurrent()) return;
           setTranscript(text);
           const trimmed = text.trim();
           if (!trimmed) return;
 
-          if (currentTurnRef.current) {
+          if (
+            currentTurnRef.current &&
+            (!itemId ||
+              !currentTurnRef.current.itemId ||
+              currentTurnRef.current.itemId === itemId)
+          ) {
             currentTurnRef.current.userRequest = trimmed;
-          } else if (final && voiceTurnsRef.current.length > 0) {
-            // Attach a late-arriving final transcript to the earliest pending placeholder turn.
-            const pendingIdx = voiceTurnsRef.current.findIndex(
-              t => t.userRequest === '(voice request)',
-            );
 
-            if (pendingIdx !== -1) {
+            if (itemId && !currentTurnRef.current.itemId) {
+              currentTurnRef.current.itemId = itemId;
+            }
+          } else if (final && voiceTurnsRef.current.length > 0) {
+            // Match late final transcripts strictly by provider itemId when available,
+            // so a failed earlier transcription can never be overwritten by a later turn.
+            let targetIdx = -1;
+
+            if (itemId) {
+              targetIdx = voiceTurnsRef.current.findIndex(
+                t => t.itemId === itemId,
+              );
+            } else {
+              const lastIdx = voiceTurnsRef.current.length - 1;
+              const last = voiceTurnsRef.current[lastIdx];
+
+              if (
+                last &&
+                !last.itemId &&
+                last.userRequest === '(voice request)'
+              ) {
+                targetIdx = lastIdx;
+              }
+            }
+
+            if (targetIdx !== -1) {
               const nextTurns = [...voiceTurnsRef.current];
-              nextTurns[pendingIdx] = {
-                ...nextTurns[pendingIdx]!,
+              nextTurns[targetIdx] = {
+                ...nextTurns[targetIdx]!,
                 userRequest: trimmed,
               };
 
@@ -524,10 +556,14 @@ export function useVoiceControl(
           setStatus('error');
           finishSessionTelemetry(isMicError ? 'mic_denied' : 'error');
         },
-        onSpeechStart: () => {
+        onSpeechStart: itemId => {
           if (!isCurrent()) return;
           turnActiveRef.current = true;
-          currentTurnRef.current = {userRequest: '', actions: []};
+          currentTurnRef.current = {
+            userRequest: '',
+            actions: [],
+            ...(itemId ? {itemId} : {}),
+          };
 
           if (snapshotRef.current) {
             turnAnchorRef.current = snapshotRef.current;

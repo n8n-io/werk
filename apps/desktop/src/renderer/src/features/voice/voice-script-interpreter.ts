@@ -1460,7 +1460,14 @@ class Evaluator {
           const fnEnv = new Env(env);
           node.params.forEach((p, idx) => fnEnv.define(p, callArgs[idx]));
 
-          return this.evalSync(node.body, fnEnv);
+          try {
+            const res = this.evalSync(node.body, fnEnv);
+
+            return node.body.type === 'Block' ? undefined : res;
+          } catch (sig) {
+            if (sig instanceof ReturnSignal) return sig.value;
+            throw sig;
+          }
         };
       }
 
@@ -1736,22 +1743,87 @@ class Evaluator {
         const blockEnv = new Env(env);
 
         for (const stmt of node.body) {
-          if (stmt.type === 'Return') {
-            return stmt.arg ? this.evalSync(stmt.arg, blockEnv) : undefined;
-          }
-
-          if (stmt.type === 'VarDecl') {
-            const v = stmt.init
-              ? this.evalSync(stmt.init, blockEnv)
-              : undefined;
-
-            this.bindPattern(stmt.pattern, v, blockEnv);
-          } else if (stmt.type === 'ExprStmt') {
-            this.evalSync(stmt.expr, blockEnv);
-          }
+          this.evalSync(stmt, blockEnv);
         }
 
         return undefined;
+      }
+
+      case 'Return':
+        throw new ReturnSignal(
+          node.arg ? this.evalSync(node.arg, env) : undefined,
+        );
+      case 'Throw':
+        throw this.evalSync(node.arg, env);
+      case 'Break':
+        throw new BreakSignal();
+      case 'Continue':
+        throw new ContinueSignal();
+
+      case 'VarDecl': {
+        const v = node.init ? this.evalSync(node.init, env) : undefined;
+        this.bindPattern(node.pattern, v, env);
+
+        return undefined;
+      }
+
+      case 'ExprStmt':
+        return this.evalSync(node.expr, env);
+
+      case 'If': {
+        const cond = this.evalSync(node.test, env);
+
+        if (cond) return this.evalSync(node.consequent, env);
+        if (node.alternate) return this.evalSync(node.alternate, env);
+
+        return undefined;
+      }
+
+      case 'Assign': {
+        const rhs = this.evalSync(node.right, env);
+
+        if (node.left.type === 'Ident') {
+          const next =
+            node.op === '='
+              ? rhs
+              : applyBinary(node.op[0]!, env.get(node.left.name), rhs);
+
+          env.set(node.left.name, next);
+
+          return next;
+        }
+
+        if (node.left.type === 'Member') {
+          const obj = this.evalSync(node.left.object, env) as Record<
+            string | number,
+            unknown
+          >;
+
+          const key = assertSafeProp(this.evalSync(node.left.prop, env)) as
+            | string
+            | number;
+
+          const next =
+            node.op === '=' ? rhs : applyBinary(node.op[0]!, obj[key], rhs);
+
+          obj[key] = next;
+
+          return next;
+        }
+
+        throw new SyntaxError('Unsupported assignment target');
+      }
+
+      case 'Update': {
+        if (node.arg.type !== 'Ident') {
+          throw new SyntaxError('Unsupported update target');
+        }
+
+        const prev = Number(env.get(node.arg.name));
+        const next = node.op === '++' ? prev + 1 : prev - 1;
+        env.set(node.arg.name, next);
+
+        return node.prefix ? next : prev;
       }
 
       default:

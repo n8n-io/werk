@@ -202,6 +202,8 @@ export interface VoiceSessionTurn {
 export interface VoiceAppSnapshot {
   activeProjectId: string | null;
   activeProjectName: string | null;
+  /** Stable identifier for the active checkout/worktree folder when local. */
+  activeCheckoutKey?: string | null;
   activeThreadId: string | null;
   activeThreadTitle: string | null;
   activeThreadRunning: boolean;
@@ -277,6 +279,7 @@ export interface VoiceAppBridge {
     newTab?: boolean;
     projectId?: string;
     threadId?: string;
+    checkoutKey?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   stopTurn: (threadId?: string) => void;
   readThread?: (opts?: number | {limit?: number; threadId?: string}) =>

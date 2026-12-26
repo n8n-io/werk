@@ -4638,6 +4638,7 @@ export function App() {
     const snapshot: VoiceAppSnapshot = {
       activeProjectId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
+      activeCheckoutKey: explorerKey ?? null,
       activeThreadId: session.threadId ?? null,
       activeThreadTitle: thread?.title ?? null,
       activeThreadRunning: transcript.running || sending,
@@ -6183,6 +6184,7 @@ export function App() {
       newTab,
       projectId: targetProjectId,
       threadId: targetThreadId,
+      checkoutKey: targetCheckoutKey,
     }) => {
       if (!place || !shells || !explorerKey) {
         return {
@@ -6193,6 +6195,7 @@ export function App() {
       }
 
       if (
+        (targetCheckoutKey && explorerKey !== targetCheckoutKey) ||
         (targetProjectId && project?.id !== targetProjectId) ||
         (targetThreadId && session.threadId !== targetThreadId)
       ) {

@@ -10,9 +10,9 @@ import type {
 export interface RealtimeClientCallbacks {
   onStatus: (status: VoiceStatus) => void;
   onLevel: (level: number) => void;
-  onTranscript: (text: string, final: boolean) => void;
+  onTranscript: (text: string, final: boolean, itemId?: string) => void;
   onAssistantText: (text: string) => void;
-  onSpeechStart?: () => void;
+  onSpeechStart?: (itemId?: string) => void;
   onTurnEnd?: () => void;
   onToolStart?: (name: string, args: Record<string, unknown>) => void;
   onToolCall: (
@@ -27,6 +27,7 @@ export interface RealtimeClientCallbacks {
 
 interface RealtimeServerEvent {
   type?: string;
+  item_id?: string;
   delta?: string;
   transcript?: string;
   call_id?: string;
@@ -403,7 +404,7 @@ export class OpenAIRealtimeClient {
   private handleEvent(ev: RealtimeServerEvent): void {
     switch (ev.type) {
       case 'input_audio_buffer.speech_started':
-        this.cb.onSpeechStart?.();
+        this.cb.onSpeechStart?.(ev.item_id);
 
         // Instant barge-in: cut off any in-flight spoken/text reply when the user starts speaking.
         if (this.responseInFlight) {
@@ -428,7 +429,7 @@ export class OpenAIRealtimeClient {
       case 'conversation.item.input_audio_transcription.delta':
         if (ev.delta) {
           this.currentTranscript += ev.delta;
-          this.cb.onTranscript(this.currentTranscript, false);
+          this.cb.onTranscript(this.currentTranscript, false, ev.item_id);
         }
 
         break;
@@ -436,7 +437,7 @@ export class OpenAIRealtimeClient {
       case 'conversation.item.input_audio_transcription.completed':
         if (typeof ev.transcript === 'string') {
           this.currentTranscript = ev.transcript.trim();
-          this.cb.onTranscript(this.currentTranscript, true);
+          this.cb.onTranscript(this.currentTranscript, true, ev.item_id);
         }
 
         break;
