@@ -2081,7 +2081,8 @@ export function App() {
     useModUiEffects({
       openThread: id => {
         dispatch({type: 'leave'});
-        modOpeningThread.current = id;
+        // Already in front: nothing will change to clear it.
+        modOpeningThread.current = id === threadId ? null : id;
         void host.openThread(id).catch((err: unknown) => {
           if (modOpeningThread.current === id) modOpeningThread.current = null;
           throw err;
