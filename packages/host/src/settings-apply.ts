@@ -10,6 +10,7 @@ import {
   discoverOpenAICompatibleModels,
   isKeylessOpenAICompatible,
   isLocalBaseURL,
+  isLocalProvider,
   localProviderDef,
   listProviders,
   type ModelConfig,
@@ -266,7 +267,8 @@ function startOpenAICompatibleCredentialCheck(
         ? {keyless: true}
         : {});
 
-  const isLocal = isLocalBaseURL(oaiBaseURL);
+  const usesLocalTimeout =
+    isLocalProvider(target.providerId) || isLocalBaseURL(oaiBaseURL);
 
   settings.setCredentialCheck(id, 'checking');
 
@@ -337,7 +339,7 @@ function startOpenAICompatibleCredentialCheck(
         try {
           await testModelConnection({
             ...resolveModel(minimalReasoning(candidate), keys, {}),
-            ...(isLocal ? {timeoutMs: 60_000} : {}),
+            ...(usesLocalTimeout ? {timeoutMs: 60_000} : {}),
           });
 
           settings.setCredentialCheck(id, {

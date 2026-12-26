@@ -372,6 +372,46 @@ describe('local provider discovery & capability detection', () => {
     assert.deepEqual(models, []);
   });
 
+  it('falls back to /v1/models when native discovery returns HTTP 200 without a valid model list', async () => {
+    const {server, url} = await startServer(({url: reqUrl}) => {
+      if (reqUrl === '/api/v0/models' || reqUrl === '/api/tags') {
+        return {json: {error: 'not supported'}};
+      }
+
+      if (reqUrl === '/v1/models') {
+        return {json: {data: [{id: 'qwen2.5-7b-instruct'}]}};
+      }
+
+      return {status: 404, json: {error: 'not found'}};
+    });
+
+    servers.push(server);
+
+    const lms = await discoverOpenAICompatibleModels(
+      `${url}/v1`,
+      undefined,
+      'lmstudio',
+      {},
+    );
+
+    const ollama = await discoverOpenAICompatibleModels(
+      `${url}/v1`,
+      undefined,
+      'ollama',
+      {},
+    );
+
+    assert.deepEqual(
+      lms?.map(m => m.id),
+      ['qwen2.5-7b-instruct'],
+    );
+
+    assert.deepEqual(
+      ollama?.map(m => m.id),
+      ['qwen2.5-7b-instruct'],
+    );
+  });
+
   it('detectLocalProviders reports running vs stopped servers accurately', async () => {
     const mockFetch = (async (input: string | URL) => {
       const url = String(input);

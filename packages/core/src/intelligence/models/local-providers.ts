@@ -284,12 +284,15 @@ export async function discoverOllamaModels(
     return null;
   }
 
-  const rawModels =
-    tagsPayload &&
-    typeof tagsPayload === 'object' &&
-    Array.isArray((tagsPayload as {models?: unknown}).models)
-      ? ((tagsPayload as {models: OllamaTagModel[]}).models ?? [])
-      : [];
+  if (
+    !tagsPayload ||
+    typeof tagsPayload !== 'object' ||
+    !Array.isArray((tagsPayload as {models?: unknown}).models)
+  ) {
+    return null;
+  }
+
+  const rawModels = (tagsPayload as {models: OllamaTagModel[]}).models;
 
   const names: string[] = [];
   const seen = new Set<string>();
@@ -499,8 +502,10 @@ export async function discoverLMStudioModels(
     : payload &&
         typeof payload === 'object' &&
         Array.isArray((payload as {data?: unknown}).data)
-      ? ((payload as {data: LMStudioV0Model[]}).data ?? [])
-      : [];
+      ? (payload as {data: LMStudioV0Model[]}).data
+      : null;
+
+  if (rawList === null) return null;
 
   const seen = new Set<string>();
   const models: CatalogModel[] = [];
