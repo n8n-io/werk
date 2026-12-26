@@ -6669,9 +6669,10 @@ export function App() {
                 {...TRANSCRIPT_TARGET}
                 tabIndex={vimMode ? -1 : undefined}
                 className={cn(
-                  'min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none',
-                  mainKind !== 'mod' &&
-                    'md:[scrollbar-gutter:stable_both-edges]',
+                  'min-h-0 flex-1 outline-none',
+                  mainKind === 'mod'
+                    ? 'overflow-hidden'
+                    : 'overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]',
                 )}
               >
                 <MainPage
