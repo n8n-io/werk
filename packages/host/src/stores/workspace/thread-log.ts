@@ -58,6 +58,8 @@ export interface ThreadLogRecoverResult {
   events: CoreEvent[];
   history: History | null;
   recovered: boolean;
+  /** True when a journal exists but recovery was skipped because another host holds an active write lease. */
+  deferredRecovery?: boolean;
   version: number;
   size: number;
 }
@@ -67,6 +69,8 @@ export interface ThreadLogRecoverResult {
  * since. Attachments, subagent records and turn history are files beside it (see ThreadFiles), not part of the log.
  */
 export interface ThreadLog {
+  /** True when multiple server instances share this backing store (disables single-writer lease reclamation at boot). */
+  readonly sharedWriter?: boolean;
   /** The thread as last saved; empty when it has nothing saved. */
   read(id: string): Promise<ThreadData>;
   /** Only the saved events, without reading or unpacking history. */
@@ -115,7 +119,7 @@ export interface ThreadLog {
    */
   recover?(
     id: string,
-    options?: {eventsOnly?: boolean},
+    options?: {eventsOnly?: boolean; excludeLeaseOwner?: string},
   ): Promise<ThreadLogRecoverResult>;
   /** A running turn's steps so far, in order. */
   journal(id: string): Promise<JournalEntry[]>;
@@ -123,7 +127,11 @@ export interface ThreadLog {
   appendJournal(id: string, entry: JournalEntry): Promise<void>;
   clearJournal(id: string): Promise<void>;
   /** Whether another running copy of the app is writing this turn's journal right now. */
-  writtenElsewhere(id: string, journal: JournalEntry[]): Promise<boolean>;
+  writtenElsewhere(
+    id: string,
+    journal: JournalEntry[],
+    excludeOwner?: string,
+  ): Promise<boolean>;
   /** Changes whenever the saved thread does, to tell whether another copy of the app saved it. */
   version(id: string): Promise<number>;
   /** Changes whenever the saved thread or its journal does. */
@@ -161,8 +169,15 @@ export interface ThreadLog {
   ): Promise<boolean>;
   /** Releases `owner`'s lease on thread `id` (no-op if another host owns it). */
   releaseLease?(id: string, owner: string): Promise<void>;
+  /** Releases all write leases held by `owner` (used at boot on single-writer hosts to reclaim stale leases after a crash). */
+  releaseOwnerLeases?(owner: string): Promise<void>;
   /** Current unexpired lease holder for `id`, or `null` when nobody holds an active lease. */
   leaseOwner?(id: string, now?: number): Promise<string | null>;
+  /** Current unexpired lease holder and remaining TTL in ms for `id`, or `null` when no active lease exists. */
+  leaseInfo?(
+    id: string,
+    now?: number,
+  ): Promise<{owner: string; remainingMs: number} | null>;
   /** Full-text search across saved thread messages (supported by Postgres and RemoteStorage). */
   search?(options: ThreadSearchOptions): Promise<ThreadSearchHit[]>;
   /** Backfills missing `search_text` values on existing `thread_messages` rows (idempotent). */

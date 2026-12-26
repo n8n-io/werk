@@ -161,7 +161,7 @@ export class PgThreadLog implements ThreadLog {
     private readonly budget = THREAD_TEXT_BUDGET,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
-    private readonly sharedWriter = false,
+    readonly sharedWriter = false,
   ) {}
 
   async read(id: string): Promise<ThreadData> {
@@ -1176,12 +1176,15 @@ export class PgThreadLog implements ThreadLog {
    */
   async recover(
     id: string,
-    options?: {eventsOnly?: boolean},
+    options?: {eventsOnly?: boolean; excludeLeaseOwner?: string},
   ): Promise<ThreadLogRecoverResult> {
     const eventsOnly = Boolean(options?.eventsOnly);
     const journal = await this.journal(id);
+    const leasedElsewhere =
+      journal.length > 0 &&
+      (await this.writtenElsewhere(id, journal, options?.excludeLeaseOwner));
 
-    if (journal.length === 0 || (await this.writtenElsewhere(id))) {
+    if (journal.length === 0 || leasedElsewhere) {
       const [m, events, history] = await Promise.all([
         this.meta(id),
         eventsOnly ? this.readEvents(id) : Promise.resolve(null),
@@ -1192,6 +1195,7 @@ export class PgThreadLog implements ThreadLog {
         events: eventsOnly ? events! : history!.events,
         history: eventsOnly ? null : history!.history,
         recovered: false,
+        ...(leasedElsewhere ? {deferredRecovery: true} : {}),
         version: m.version,
         size: m.size,
       };
@@ -1547,6 +1551,13 @@ export class PgThreadLog implements ThreadLog {
     );
   }
 
+  async releaseOwnerLeases(owner: string): Promise<void> {
+    await this.sql.query(
+      'delete from thread_leases where account_id = $1 and owner = $2',
+      [this.accountId, owner],
+    );
+  }
+
   async leaseOwner(id: string, now?: number): Promise<string | null> {
     const rows =
       now !== undefined
@@ -1564,9 +1575,42 @@ export class PgThreadLog implements ThreadLog {
     return rows[0]?.owner ?? null;
   }
 
+  async leaseInfo(
+    id: string,
+    now?: number,
+  ): Promise<{owner: string; remainingMs: number} | null> {
+    const rows =
+      now !== undefined
+        ? await this.sql.query<{owner: string; remaining_ms: string | number}>(
+            `select owner, greatest(0, expires_at - $3) as remaining_ms
+             from thread_leases
+             where account_id = $1 and thread_id = $2 and expires_at > $3`,
+            [this.accountId, id, now],
+          )
+        : await this.sql.query<{owner: string; remaining_ms: string | number}>(
+            `with t as (select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as now_ms)
+             select l.owner, greatest(0, l.expires_at - t.now_ms) as remaining_ms
+             from thread_leases l, t
+             where l.account_id = $1 and l.thread_id = $2 and l.expires_at > t.now_ms`,
+            [this.accountId, id],
+          );
+
+    const row = rows[0];
+
+    return row
+      ? {owner: row.owner, remainingMs: Number(row.remaining_ms)}
+      : null;
+  }
+
   /** Whether another host currently holds an unexpired write lease for this thread. */
-  async writtenElsewhere(id: string): Promise<boolean> {
-    return (await this.leaseOwner(id)) !== null;
+  async writtenElsewhere(
+    id: string,
+    _journal?: JournalEntry[],
+    excludeOwner?: string,
+  ): Promise<boolean> {
+    const owner = await this.leaseOwner(id);
+
+    return owner !== null && owner !== excludeOwner;
   }
 
   async version(id: string): Promise<number> {

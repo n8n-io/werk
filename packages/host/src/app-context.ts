@@ -108,7 +108,7 @@ import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
-import {ThreadRegistry} from './threads/thread-registry';
+import {ThreadRegistry, TURN_LEASE_TTL_MS} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
@@ -257,12 +257,8 @@ export class AppContext {
   readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
-  /** Includes startup and final lease release, even when the session isn't running yet or anymore. */
-  /** Active turn write-lease heartbeat timers keyed by thread id. */
-  private readonly turnLeases = new Map<
-    string,
-    ReturnType<typeof setInterval>
-  >();
+  /** Threads whose pre-flight turn write lease was acquired by `startTurn` (renewal is owned by `ThreadRegistry`). */
+  private readonly preflightLeases = new Set<string>();
   /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
   private readonly startingTurns = new Set<string>();
   /** Monotonic token for active turn cleanup. */
@@ -1098,6 +1094,16 @@ export class AppContext {
       },
     });
 
+    store.onLeasedJournalRecovered(threadId => {
+      if (!this.threads.running(threadId)) {
+        this.threads.discard(threadId);
+        this.broadcastWorkspace();
+        if (store.activeThreadId === threadId) this.broadcastSession();
+      } else {
+        this.broadcastWorkspace();
+      }
+    });
+
     this.gitQueue = new GitQueue({
       busy: place =>
         this.threadsIn(place).filter(id => this.threads.status(id) !== 'idle'),
@@ -1327,8 +1333,6 @@ export class AppContext {
 
     this.startingTurns.add(threadId);
 
-    const TURN_LEASE_TTL_MS = 45_000;
-    const TURN_LEASE_RENEW_MS = 15_000;
     let leaseAcquired = false;
     let session;
 
@@ -1343,12 +1347,14 @@ export class AppContext {
       }
 
       leaseAcquired = true;
+      this.preflightLeases.add(threadId);
 
       await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
-      session = await this.threads.session(threadId);
+      session = await this.threads.session(threadId, {holdsLease: true});
 
       if (session.running) {
         leaseAcquired = false;
+        this.preflightLeases.delete(threadId);
         throw new Error('The agent is still working.');
       }
 
@@ -1366,40 +1372,12 @@ export class AppContext {
       this.startingTurns.delete(threadId);
 
       if (leaseAcquired) {
+        this.preflightLeases.delete(threadId);
         await this.store.releaseThreadLease(threadId).catch(() => {});
       }
 
       throw err;
     }
-
-    const existingTimer = this.turnLeases.get(threadId);
-    if (existingTimer) clearInterval(existingTimer);
-
-    let renewal: Promise<void> | undefined;
-    const renewTimer = setInterval(() => {
-      if (renewal) return;
-      renewal = this.store
-        .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
-        .then(stillHeld => {
-          if (!stillHeld) {
-            clearInterval(renewTimer);
-
-            if (this.turnLeases.get(threadId) === renewTimer) {
-              this.turnLeases.delete(threadId);
-            }
-
-            // Lease was lost (e.g. laptop slept and another device took over): cancel local turn to prevent split-brain writes.
-            void this.threads.liveSession(threadId)?.cancel();
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          renewal = undefined;
-        });
-    }, TURN_LEASE_RENEW_MS);
-
-    renewTimer.unref?.();
-    this.turnLeases.set(threadId, renewTimer);
 
     const turnToken = ++this.nextTurnToken;
     this.pendingTurnTokens.set(threadId, turnToken);
@@ -1432,7 +1410,7 @@ export class AppContext {
             handled: true,
           });
         })
-        .finally(() => {
+        .finally(async () => {
           this.pendingTurnTokens.delete(threadId);
 
           if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
@@ -1441,7 +1419,16 @@ export class AppContext {
 
           this.cleanupTurnToolCalls(turnToken);
 
-          return this.releaseTurnLease(threadId, renewal);
+          // Wait for ThreadRegistry's persist + stopLease to finish before releasing any pre-flight lease
+          // (in case session.handle exited before turn.started ever fired).
+          await this.threads.flush(threadId).catch(() => {});
+
+          if (
+            this.preflightLeases.delete(threadId) &&
+            !this.threads.running(threadId)
+          ) {
+            await this.store.releaseThreadLease(threadId).catch(() => {});
+          }
         });
     } finally {
       this.startingTurns.delete(threadId);
@@ -1456,26 +1443,13 @@ export class AppContext {
     }
   }
 
-  /** Releases this host's write lease and stops its renewal heartbeat for `threadId`. */
-  private async releaseTurnLease(
-    threadId: string,
-    renewal?: Promise<void>,
-  ): Promise<void> {
-    const timer = this.turnLeases.get(threadId);
-
-    if (timer) {
-      clearInterval(timer);
-      this.turnLeases.delete(threadId);
-    }
-
-    if (renewal) await renewal;
-    await this.store.releaseThreadLease(threadId).catch(() => {});
-  }
-
-  /** Releases all active turn leases held by this host (called during host shutdown). */
+  /** Releases any pre-flight turn leases still held by this host (called during host shutdown). */
   async releaseAllTurnLeases(): Promise<void> {
-    const ids = [...this.turnLeases.keys()];
-    await Promise.all(ids.map(id => this.releaseTurnLease(id)));
+    const ids = [...this.preflightLeases];
+    this.preflightLeases.clear();
+    await Promise.all(
+      ids.map(id => this.store.releaseThreadLease(id).catch(() => {})),
+    );
   }
 
   /**

@@ -68,6 +68,15 @@ export class WorkspaceStore {
   readonly threadIndex: ThreadIndex;
   readonly selection: SelectionState;
   readonly files: ThreadFiles;
+  /** Timers re-checking journals that were skipped while another host held an active write lease. */
+  private readonly leasedJournalTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
+  private readonly leasedJournalListeners = new Set<
+    (threadId: string) => void
+  >();
+  private disposed = false;
   /** Told of threads just archived, however that happened (by hand, or with their worktree): bots' triggers wait for it. */
   onArchived?: (threadIds: readonly string[]) => void;
   onThreadAccessChanged?: () => void;
@@ -125,9 +134,17 @@ export class WorkspaceStore {
       backends.defaultPlacement,
     );
 
+    // On single-writer hosts (guarded by host.lock, not shared-writer cloud servers), any unexpired lease owned
+    // by this hostId at boot must belong to our own dead previous process after a crash/SIGKILL. Reclaim them now
+    // so interrupted turns are recovered immediately instead of waiting for lease TTL expiry.
+    if (!files.log.sharedWriter) {
+      await files.releaseOwnerLeases(file.hostId);
+    }
+
     // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
     const interruptedIds = new Set<string>();
     const clearInterruptedIds = new Set<string>();
+    const leasedJournals: Array<{id: string; remainingMs: number}> = [];
 
     // When the backend can list journaled threads in one query, skip N+1 per-thread journal checks for clean threads.
     const journaled =
@@ -149,8 +166,12 @@ export class WorkspaceStore {
           return;
         }
 
-        if (await files.interrupted(t.id)) {
+        const state = await files.checkInterrupted(t.id);
+
+        if (state === 'interrupted') {
           interruptedIds.add(t.id);
+        } else if (typeof state === 'object' && state.status === 'leased') {
+          leasedJournals.push({id: t.id, remainingMs: state.remainingMs});
         } else if (t.interrupted && !(await files.lastTurnInterrupted(t.id))) {
           // A flag left behind by a stale journal or multi-host race; clear it when the saved turn finished cleanly.
           clearInterruptedIds.add(t.id);
@@ -163,6 +184,10 @@ export class WorkspaceStore {
       store.threadIndex.updateMany([...clearInterruptedIds], {
         interrupted: false,
       });
+
+    for (const {id, remainingMs} of leasedJournals) {
+      store.watchLeasedJournal(id, remainingMs);
+    }
 
     return store;
   }
@@ -666,6 +691,7 @@ export class WorkspaceStore {
 
     for (const dir of repoDirs)
       if (existsSync(dir)) void dropSnapshot(dir, id).catch(() => {});
+    this.stopWatchingLeasedJournal(id);
     this.threadIndex.forget(id);
     this.selection.closeThread(id);
     const removed = this.files.remove(id).catch(err => {
@@ -747,10 +773,14 @@ export class WorkspaceStore {
     );
   }
 
-  async loadThreadEvents(id: string): Promise<{
+  async loadThreadEvents(
+    id: string,
+    options?: {ignoreOwnLease?: boolean},
+  ): Promise<{
     events: CoreEvent[];
     history: History | null;
     recovered: boolean;
+    deferredRecovery?: boolean;
     version?: number;
     size?: number;
   }> {
@@ -758,6 +788,7 @@ export class WorkspaceStore {
       id,
       data => this.saveThread(id, data),
       () => this.prepareRecover(id),
+      options?.ignoreOwnLease ? this.file.hostId : undefined,
     );
   }
 
@@ -902,6 +933,75 @@ export class WorkspaceStore {
   /** Reloads workspace records from the backend. */
   async refreshAsync(): Promise<void> {
     await this.file.refreshAsync();
+  }
+
+  /** Subscribes to notifications when a previously leased journal expires and marks its thread interrupted. */
+  onLeasedJournalRecovered(listener: (threadId: string) => void): () => void {
+    this.leasedJournalListeners.add(listener);
+
+    return () => {
+      this.leasedJournalListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Schedules a re-check of a thread whose journal was skipped because another host held an active write lease.
+   * Once the lease expires without the turn finishing, marks the thread interrupted and notifies listeners.
+   */
+  watchLeasedJournal(id: string, remainingMs?: number): void {
+    if (this.disposed || this.leasedJournalTimers.has(id)) return;
+    const delayMs = Math.max(50, (remainingMs ?? 5_000) + 50);
+
+    const timer = setTimeout(() => {
+      this.leasedJournalTimers.delete(id);
+      if (this.disposed || !this.thread(id)) return;
+
+      void this.files
+        .checkInterrupted(id)
+        .then(async state => {
+          if (this.disposed) return;
+          const meta = this.thread(id);
+          if (!meta) return;
+
+          if (state === 'interrupted') {
+            if (!meta.interrupted) {
+              this.updateThread(id, {interrupted: true});
+            }
+
+            for (const listener of this.leasedJournalListeners) {
+              listener(id);
+            }
+          } else if (typeof state === 'object' && state.status === 'leased') {
+            this.watchLeasedJournal(id, Math.max(500, state.remainingMs));
+          } else if (
+            meta.interrupted &&
+            !(await this.files.lastTurnInterrupted(id).catch(() => false))
+          ) {
+            this.updateThread(id, {interrupted: false});
+          }
+        })
+        .catch(() => {});
+    }, delayMs);
+
+    timer.unref?.();
+    this.leasedJournalTimers.set(id, timer);
+  }
+
+  private stopWatchingLeasedJournal(id: string): void {
+    const timer = this.leasedJournalTimers.get(id);
+
+    if (timer) {
+      clearTimeout(timer);
+      this.leasedJournalTimers.delete(id);
+    }
+  }
+
+  /** Stops any background lease-expiry watchers held by this store. */
+  dispose(): void {
+    this.disposed = true;
+    for (const timer of this.leasedJournalTimers.values()) clearTimeout(timer);
+    this.leasedJournalTimers.clear();
+    this.leasedJournalListeners.clear();
   }
 
   /** Waits for any in-flight workspace record saves to finish. */
