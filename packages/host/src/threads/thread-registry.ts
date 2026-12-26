@@ -962,6 +962,7 @@ export class ThreadRegistry {
         ),
       onEvent: event => this.onSessionEvent(threadId, event),
       onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
+      onApprovalResolved: () => this.flushJournal(threadId),
       memory: {
         ...(typeof harness.memory === 'object' && harness.memory),
         ...(this.deps.longTerm && {
@@ -1571,7 +1572,9 @@ export class ThreadRegistry {
     }
 
     // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
-    if (event.type === 'approval.request') this.journal(threadId);
+    // Record its resolution right away too so crash recovery knows an approved call was cleared to run.
+    if (event.type === 'approval.request' || event.type === 'approval.resolved')
+      this.journal(threadId);
 
     if (event.type === 'turn.finished') {
       // A withdrawn turn leaves no trace: the session already took its message out of the history.
@@ -1663,6 +1666,14 @@ export class ThreadRegistry {
       });
 
     t.writeQueue = next;
+  }
+
+  /** Ensures any buffered events (such as `approval.resolved`) are written to the journal before continuing. */
+  private flushJournal(threadId: string): Promise<void> {
+    this.journal(threadId);
+    const t = this.live.get(threadId);
+
+    return t ? t.writeQueue : Promise.resolve();
   }
 
   /** Adds the turn's progress since the last save to its journal: how the conversation moved on, and the new events. */

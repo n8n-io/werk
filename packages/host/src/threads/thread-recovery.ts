@@ -121,15 +121,39 @@ function closeInterruptedTurn(events: CoreEvent[]): CoreEvent[] {
   ];
 }
 
-/** Calls whose approval was asked and never answered: they can't have run. */
+/**
+ * Calls whose approval was asked and never answered, with no prior approved step or output: they can't have run.
+ * A multi-step call (e.g. `run_script`) that already had an earlier approval granted or emitted output before
+ * asking again has already executed part of its work, so a crash leaves it `interrupted` rather than `not-run`.
+ */
 function awaitingApproval(events: readonly CoreEvent[]): Set<string> {
-  const resolved = new Set(
-    events.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
-  );
+  const resolved = new Set<string>();
+  const approvedCalls = new Set<string>();
+  const requestCallId = new Map<string, string>();
+  const producedOutput = new Set<string>();
+
+  for (const e of events) {
+    if (e.type === 'approval.request' && e.callId) {
+      requestCallId.set(e.requestId, e.callId);
+    } else if (e.type === 'approval.resolved') {
+      resolved.add(e.requestId);
+
+      if (e.approved) {
+        const callId = requestCallId.get(e.requestId);
+        if (callId) approvedCalls.add(callId);
+      }
+    } else if (e.type === 'tool.output' && e.callId) {
+      producedOutput.add(e.callId);
+    }
+  }
 
   return new Set(
     events.flatMap(e =>
-      e.type === 'approval.request' && e.callId && !resolved.has(e.requestId)
+      e.type === 'approval.request' &&
+      e.callId &&
+      !resolved.has(e.requestId) &&
+      !approvedCalls.has(e.callId) &&
+      !producedOutput.has(e.callId)
         ? [e.callId]
         : [],
     ),

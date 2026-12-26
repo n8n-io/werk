@@ -163,6 +163,12 @@ export interface SessionOptions {
    * saves it before returning loses at most the step in progress if the app dies.
    */
   onCheckpoint?: (checkpoint: Checkpoint) => void;
+  /**
+   * Called after `approval.resolved` is emitted with `approved: true`, before the approved call starts. A host that
+   * flushes the thread's journal here ensures crash recovery treats a mid-run crash as `interrupted` rather than
+   * `not-run`.
+   */
+  onApprovalResolved?: () => void | Promise<void>;
   /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
   parentPolicy?: ApprovalPolicy;
   /** Top-level thread id that owns the approval UI, inherited by spawned subagents. */
