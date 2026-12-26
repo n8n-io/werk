@@ -473,7 +473,7 @@ export interface HostModContext {
       artifactId: string,
       options?: ModOpenArtifactOptions,
     ): Promise<void>;
-    /** Opens an external http(s) URL in the user's default browser (cross-platform). Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
+    /** Opens an external http(s) URL in the user's default browser (cross-platform), whatever their web link setting: a link the user clicks follows it. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openExternal(url: string): Promise<void>;
     /** Shows a native confirm dialog and resolves to true/false. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     confirm(input: ModConfirmInput): Promise<boolean>;

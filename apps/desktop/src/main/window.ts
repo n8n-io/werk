@@ -17,6 +17,7 @@ import {
   shell,
 } from 'electron';
 
+import {FrameGestures} from './frame-gestures';
 import {rememberWindowBounds, savedWindowBounds} from './window-bounds';
 import {syncTitleBarOverlay, windowChromeOptions} from './window-chrome';
 import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
@@ -165,6 +166,9 @@ export class MainWindow {
   private win: BrowserWindow | null = null;
   private overlayAppearance: TitleBarOverlayAppearance | null = null;
 
+  /** The user's presses in the frames the page embeds (mod panels). */
+  readonly gestures = new FrameGestures();
+
   /** `preloadArgs` reach the page's preload as `process.argv`, e.g. that the host runs in the local server. */
   constructor(private readonly preloadArgs: string[] = []) {}
   /** Called whenever the window comes to the front (true) or goes to the back or closes (false). */
@@ -257,6 +261,8 @@ export class MainWindow {
       )
         e.preventDefault();
     });
+
+    this.gestures.watch(win.webContents);
 
     // A focused PDF keeps its keys and runs none of our script, so its Escape never reaches the app; pass it on.
     win.webContents.on('before-input-event', (e, input) => {

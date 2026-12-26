@@ -54,9 +54,9 @@ import {
   subscribeTheme,
   themeMode,
 } from '@/lib/theme';
-import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {setVimMode, useVimMode} from '@/lib/vim-mode';
+import {linkTarget, setLinkTarget} from '@/lib/web-links';
 import {markExplicitWebSignOut} from '@/lib/web-session';
 
 import type {Save} from './agent-tab';

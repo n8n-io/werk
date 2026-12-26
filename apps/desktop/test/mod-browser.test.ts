@@ -228,6 +228,11 @@ function panel() {
     browserOpenModIds: async () => ['tools'],
     openBrowserTab: (input: unknown) => openModTab(input, browser),
     rpc: async (method: string, payload: unknown) => ({method, payload}),
+    userGesture: async () => true,
+    openWebLink: (href: string, options?: {modified?: boolean}) =>
+      void browser.actions.push(
+        `link ${href}${options?.modified ? ' modified' : ''}`,
+      ),
   };
 
   const handle = modMessageHandler(bridge);
@@ -429,6 +434,8 @@ test('modMessageHandler forwards ui-error only when nonce and source match', asy
     rpc: async () => undefined,
     browserOpenModIds: async () => [],
     openBrowserTab: async () => {},
+    userGesture: async () => true,
+    openWebLink: () => {},
     reportUiError: msg => reported.push(msg),
   });
 

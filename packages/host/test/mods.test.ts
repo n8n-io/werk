@@ -27,6 +27,7 @@ import {fileStorage} from '../src/data/file-storage.ts';
 import {modHandlers} from '../src/handlers/mod-handlers.ts';
 import {createHost} from '../src/index.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
+import {MOD_LINK_SCRIPT} from '../src/mods/mod-link-script.ts';
 import {
   ModManager,
   type ModManagerDeps,
@@ -880,6 +881,7 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
 
   assert.equal(htmlRes.kind, 'html');
   assert.match(htmlRes.html, /tmux sidebar/);
+  assert.ok(htmlRes.html.includes(MOD_LINK_SCRIPT));
   assert.doesNotMatch(htmlRes.html, /openBrowserTab: function/);
 
   const toggled = (await manager.callRpc('rig-panel', 'toggle', undefined)) as {
