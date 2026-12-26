@@ -122,6 +122,8 @@ export interface ModelKeys {
   location?: string;
   /** Subscription transport (Claude Code CLI or ChatGPT OAuth). */
   subscription?: ModelSubscription;
+  /** Explicit opt-in for keyless custom OpenAI-compatible endpoints (e.g. local Ollama/LM Studio). */
+  keyless?: boolean;
 }
 
 export interface ResolvedModel {
@@ -140,7 +142,10 @@ export type KeySource = 'model' | 'provider' | 'env' | 'missing';
 
 /** Finds the key for a model: its own override, then its provider's, then the environment. */
 export function findApiKey(
-  config: Pick<ModelConfig, 'providerId' | 'envKey'> & {adapter?: AdapterId},
+  config: Pick<ModelConfig, 'providerId' | 'envKey'> & {
+    adapter?: AdapterId;
+    baseURL?: string;
+  },
   keys: ModelKeys = {},
   env: NodeJS.ProcessEnv = process.env,
 ):
@@ -154,6 +159,11 @@ export function findApiKey(
   | {
       key?: undefined;
       subscription: ModelSubscription;
+      source: 'model';
+    }
+  | {
+      key?: undefined;
+      keyless: true;
       source: 'model';
     }
   | undefined {
@@ -196,6 +206,14 @@ export function findApiKey(
       env.GOOGLE_API_KEY;
 
     if (fallback) return {key: fallback, source: 'env'};
+  }
+
+  if (
+    keys.keyless &&
+    config.adapter === 'openai-compatible' &&
+    (keys.baseURL || config.baseURL)
+  ) {
+    return {keyless: true, source: 'model'};
   }
 
   return undefined;

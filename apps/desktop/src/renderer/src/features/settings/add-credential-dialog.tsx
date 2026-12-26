@@ -177,6 +177,7 @@ export function AddCredentialDialog({
   const isVertex = effectiveAdapter === 'google-vertex';
   const useAdc = isVertex && vertexAuth === 'adc';
   const needsURL = effectiveAdapter === 'openai-compatible';
+  const optionalKey = custom && effectiveAdapter === 'openai-compatible';
   // A known provider only needs its key; name and endpoint are tucked away.
   const showMore = !useSubscription && (custom || more);
 
@@ -211,7 +212,7 @@ export function AddCredentialDialog({
     ? !signingIn
     : (useAdc
         ? Boolean(project.trim() && location.trim())
-        : Boolean(apiKey.trim())) &&
+        : optionalKey || Boolean(apiKey.trim())) &&
       ((!custom && !isBifrost) ||
         (!needsURL && !isBifrost) ||
         Boolean(baseURL.trim())) &&
@@ -294,7 +295,9 @@ export function AddCredentialDialog({
         baseURL: baseURL || undefined,
         ...(useAdc
           ? {project: project.trim(), location: location.trim()}
-          : {apiKey}),
+          : optionalKey
+            ? {apiKey: apiKey.trim() || undefined}
+            : {apiKey}),
       });
 
       onClose();
@@ -717,7 +720,13 @@ export function AddCredentialDialog({
                     id="credential-key"
                     type="password"
                     className="h-8 font-mono type-small"
-                    placeholder={isBifrost ? 'sk-bf-...' : 'Paste your key'}
+                    placeholder={
+                      isBifrost
+                        ? 'sk-bf-...'
+                        : optionalKey
+                          ? 'Optional (leave blank for local servers)'
+                          : 'Paste your key'
+                    }
                     value={apiKey}
                     onChange={e => setApiKey(e.target.value)}
                     autoComplete="off"

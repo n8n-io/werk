@@ -127,7 +127,8 @@ export function applySettings(
     case 'settings.updateCredential':
       settings.updateCredential(req.credentialId, req.update);
       if (
-        req.update.apiKey?.trim() ||
+        req.update.apiKey !== undefined ||
+        req.update.baseURL !== undefined ||
         req.update.project !== undefined ||
         req.update.location !== undefined
       )
@@ -243,6 +244,127 @@ function setThreadAccess(
  * Sends a tiny test call through a credential and records the outcome as its status, broadcasting
  * as it starts and ends. Returns at once; a credential with no model to test with stays untested.
  */
+function startOpenAICompatibleCredentialCheck(
+  ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
+  id: string,
+  target: NonNullable<
+    ReturnType<SettingsDeps['settings']['credentialDiscoveryTarget']>
+  >,
+  oaiBaseURL: string,
+  probe?: ReturnType<SettingsDeps['settings']['credentialProbe']>,
+): void {
+  const {settings} = ctx;
+  const fingerprint = probe?.fingerprint ?? target.fingerprint;
+  const keys =
+    probe?.keys ??
+    (target.apiKey
+      ? {model: target.apiKey}
+      : target.providerId === 'custom'
+        ? {keyless: true}
+        : {});
+
+  settings.setCredentialCheck(id, 'checking');
+
+  void (async () => {
+    try {
+      const discovered = await discoverOpenAICompatibleModels(
+        oaiBaseURL,
+        target.apiKey,
+        target.providerId,
+        ctx.catalog,
+        {providerName: target.name},
+      );
+
+      // Before any model is selected for a custom endpoint, /models discovery validates
+      // reachability and auth without speculatively probing an unchosen model (which may
+      // be unloaded or return 500 on a multi-model local server).
+      if (!probe) {
+        if (discovered && discovered.length > 0) {
+          settings.setCredentialCheck(id, {
+            ok: true,
+            fingerprint,
+            models: discovered,
+          });
+        } else {
+          settings.clearCredentialCheck(id);
+        }
+
+        ctx.broadcastSettings();
+
+        return;
+      }
+
+      const candidates: ModelConfig[] = [];
+
+      if (discovered && discovered.length > 0) {
+        settings.setDiscoveredModels(id, discovered, fingerprint);
+        const seen = new Set<string>();
+
+        if (discovered.some(m => m.id === probe.config.modelId)) {
+          candidates.push(probe.config);
+          seen.add(probe.config.modelId);
+        }
+
+        for (const m of discovered) {
+          if (candidates.length >= 3) break;
+          if (seen.has(m.id)) continue;
+          seen.add(m.id);
+          const cfg =
+            configFromCatalog(ctx.catalog, target.providerId, m.id) ??
+            configFromOpenAICompatibleModel(
+              target.providerId,
+              target.name,
+              m.id,
+              ctx.catalog,
+              m,
+              oaiBaseURL,
+            );
+
+          candidates.push({...cfg, baseURL: oaiBaseURL});
+        }
+      } else {
+        candidates.push(probe.config);
+      }
+
+      let lastError: unknown;
+
+      for (const candidate of candidates) {
+        try {
+          await testModelConnection(
+            resolveModel(minimalReasoning(candidate), keys, {}),
+          );
+
+          settings.setCredentialCheck(id, {
+            ok: true,
+            fingerprint,
+            ...(discovered ? {models: discovered} : {}),
+          });
+
+          ctx.broadcastSettings();
+
+          return;
+        } catch (err: unknown) {
+          lastError = err;
+
+          if (!(err instanceof ModelUnavailableError)) {
+            throw err;
+          }
+        }
+      }
+
+      throw lastError;
+    } catch (err: unknown) {
+      settings.setCredentialCheck(id, {
+        ok: false,
+        message: err instanceof Error ? err.message : 'The check failed.',
+        fingerprint,
+      });
+    }
+
+    ctx.broadcastSettings();
+  })();
+}
+
 export function startCredentialCheck(
   ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
   id: string,
@@ -276,6 +398,21 @@ export function startCredentialCheck(
         });
 
       return;
+    }
+
+    if (
+      target &&
+      target.adapter === 'openai-compatible' &&
+      !target.authKind &&
+      target.providerId !== BIFROST_PROVIDER_ID &&
+      (target.apiKey || target.providerId === 'custom')
+    ) {
+      const oaiBaseURL =
+        target.baseURL ?? ctx.catalog[target.providerId]?.baseURL;
+
+      if (oaiBaseURL) {
+        startOpenAICompatibleCredentialCheck(ctx, id, target, oaiBaseURL);
+      }
     }
 
     return;
@@ -459,7 +596,7 @@ export function startCredentialCheck(
     target.adapter === 'openai-compatible' &&
     !target.authKind &&
     target.providerId !== BIFROST_PROVIDER_ID &&
-    probe.keys.model
+    (probe.keys.model || target.providerId === 'custom')
   ) {
     const oaiBaseURL =
       probe.config.baseURL ??
@@ -467,87 +604,7 @@ export function startCredentialCheck(
       ctx.catalog[target.providerId]?.baseURL;
 
     if (oaiBaseURL) {
-      void (async () => {
-        try {
-          const discovered = await discoverOpenAICompatibleModels(
-            oaiBaseURL,
-            probe.keys.model,
-            target.providerId,
-            ctx.catalog,
-            {providerName: target.name},
-          );
-
-          const candidates: ModelConfig[] = [];
-
-          if (discovered && discovered.length > 0) {
-            const seen = new Set<string>();
-            const hasProbeInLive = discovered.some(
-              m => m.id === probe.config.modelId,
-            );
-
-            if (hasProbeInLive) {
-              candidates.push(probe.config);
-              seen.add(probe.config.modelId);
-            }
-
-            for (const m of discovered) {
-              if (candidates.length >= 3) break;
-              if (seen.has(m.id)) continue;
-              seen.add(m.id);
-              const cfg =
-                configFromCatalog(ctx.catalog, target.providerId, m.id) ??
-                configFromOpenAICompatibleModel(
-                  target.providerId,
-                  target.name,
-                  m.id,
-                  ctx.catalog,
-                  m,
-                  oaiBaseURL,
-                );
-
-              candidates.push({...cfg, baseURL: oaiBaseURL});
-            }
-          } else {
-            candidates.push(probe.config);
-          }
-
-          let lastError: unknown;
-
-          for (const candidate of candidates) {
-            try {
-              await testModelConnection(
-                resolveModel(minimalReasoning(candidate), probe.keys, {}),
-              );
-
-              settings.setCredentialCheck(id, {
-                ok: true,
-                fingerprint: probe.fingerprint,
-                ...(discovered ? {models: discovered} : {}),
-              });
-
-              ctx.broadcastSettings();
-
-              return;
-            } catch (err: unknown) {
-              lastError = err;
-
-              if (!(err instanceof ModelUnavailableError)) {
-                throw err;
-              }
-            }
-          }
-
-          throw lastError;
-        } catch (err: unknown) {
-          settings.setCredentialCheck(id, {
-            ok: false,
-            message: err instanceof Error ? err.message : 'The check failed.',
-            fingerprint: probe.fingerprint,
-          });
-        }
-
-        ctx.broadcastSettings();
-      })();
+      startOpenAICompatibleCredentialCheck(ctx, id, target, oaiBaseURL, probe);
 
       return;
     }

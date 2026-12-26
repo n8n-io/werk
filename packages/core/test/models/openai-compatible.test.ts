@@ -7,6 +7,7 @@ import {
   snapshotCatalog,
   withOpenAICompatibleDialect,
 } from '../../src/index.ts';
+import {withMaxCompletionTokensFallback} from '../../src/intelligence/models/adapters/openai-compatible.ts';
 
 test('withOpenAICompatibleDialect appends JSON instruction to system message when json_object lacks "json"', async () => {
   let sentBody: unknown;
@@ -187,4 +188,44 @@ test('configFromOpenAICompatibleModel builds a ModelConfig for slugs missing fro
   assert.equal(cfg.baseURL, 'https://api.cline.bot/api/v1');
   assert.equal(cfg.modelId, 'cline-pass/kimi-k3-live');
   assert.equal(cfg.name, 'kimi-k3-live');
+});
+
+test('withMaxCompletionTokensFallback retries once with max_completion_tokens on 400', async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const wrapped = withMaxCompletionTokensFallback(async (_input, init) => {
+    const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<
+      string,
+      unknown
+    >;
+
+    seen.push(parsed);
+
+    if ('max_tokens' in parsed) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message:
+              "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+          },
+        }),
+        {status: 400, headers: {'content-type': 'application/json'}},
+      );
+    }
+
+    return new Response(JSON.stringify({ok: true}), {
+      status: 200,
+      headers: {'content-type': 'application/json'},
+    });
+  });
+
+  const res = await wrapped('https://api.example.com/v1/chat/completions', {
+    method: 'POST',
+    body: JSON.stringify({model: 'gpt-5', max_tokens: 32, messages: []}),
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0]!.max_tokens, 32);
+  assert.equal(seen[1]!.max_tokens, undefined);
+  assert.equal(seen[1]!.max_completion_tokens, 32);
 });
