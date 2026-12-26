@@ -4,6 +4,10 @@ import {
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
+  ConfigureFlowInput,
+  FlowCardState,
+} from '@n8n-werk/protocol/host-api/flows';
+import type {
   Project,
   ThreadSummary,
   Worktree,
@@ -17,6 +21,7 @@ import {
   EllipsisIcon,
   GitBranchIcon,
   MessageSquareIcon,
+  PauseIcon,
   PlusIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
@@ -35,8 +40,10 @@ import {
 } from '@/components/ui/dialog';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {BotFace} from '@/features/bots/bot-face';
@@ -49,6 +56,8 @@ import {cn} from '@/lib/utils';
 
 import {BoardOnboarding} from './board-onboarding';
 import {ExistingThreadPicker} from './existing-thread-picker';
+import {FlowCardNotes} from './flow-card';
+import {approveTracked, moveTracked} from './move-tracked';
 import {NewTaskPopover} from './new-task-popover';
 
 const BOARD_EVENTS = new Set([
@@ -141,6 +150,8 @@ export function BoardPage({
   const [sendBackCard, setSendBackCard] = useState<{
     threadId: string;
     toStageId: string;
+    /** The card as it was when the form opened: it may move while the user writes. */
+    flow?: FlowCardState;
   } | null>(null);
 
   const [sendBackReason, setSendBackReason] = useState('');
@@ -192,6 +203,9 @@ export function BoardPage({
       ).length,
     [boardThreads],
   );
+
+  const flow = project.board?.flow;
+  const trackedCount = boardThreads.filter(t => t.board?.flow).length;
 
   const editingStage = editingStageId
     ? (stages.find(s => s.id === editingStageId) ?? null)
@@ -257,9 +271,11 @@ export function BoardPage({
     if (busyIds.has(threadId)) return;
     markBusy(threadId, true);
     setError(null);
+    const board = threads.find(t => t.id === threadId)?.board;
 
     try {
-      await host.approveBoardCard({threadId});
+      if (board?.flow) await approveTracked(board.flow);
+      else await host.approveBoardCard({threadId});
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -267,22 +283,55 @@ export function BoardPage({
     }
   }
 
+  async function handleFlow(threadId: string, run: () => Promise<void>) {
+    if (busyIds.has(threadId)) return;
+    markBusy(threadId, true);
+    setError(null);
+
+    try {
+      await run();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(threadId, false);
+    }
+  }
+
+  async function handleConfigureFlow(
+    change: Omit<ConfigureFlowInput, 'projectId'>,
+  ) {
+    setError(null);
+
+    try {
+      await host.configureFlow({projectId: project.id, ...change});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleMove(
     threadId: string,
     toStageId: string,
-    opts?: {reason?: string; force?: boolean},
+    opts?: {reason?: string; force?: boolean; flow?: FlowCardState},
   ) {
     if (busyIds.has(threadId)) return;
     markBusy(threadId, true);
     setError(null);
 
     try {
-      await host.moveBoardCard({
-        threadId,
-        toStageId,
-        ...(opts?.reason && {reason: opts.reason}),
-        force: opts?.force ?? true,
-      });
+      if (opts?.flow) {
+        await moveTracked(opts.flow, {
+          toStageId,
+          ...(opts.reason && {reason: opts.reason}),
+        });
+      } else {
+        await host.moveBoardCard({
+          threadId,
+          toStageId,
+          ...(opts?.reason && {reason: opts.reason}),
+          force: opts?.force ?? true,
+        });
+      }
 
       setSendBackCard(null);
       setSendBackReason('');
@@ -423,6 +472,12 @@ export function BoardPage({
           <span className="rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-muted-ink">
             {boardThreads.length} {boardThreads.length === 1 ? 'task' : 'tasks'}
           </span>
+          {flow?.paused && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-muted-ink">
+              <PauseIcon size={10} />
+              Paused
+            </span>
+          )}
           {attentionCount > 0 && (
             <span className="rounded-full bg-warning-ink/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
               {attentionCount} needs you
@@ -460,6 +515,21 @@ export function BoardPage({
               <EllipsisIcon size={15} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-40">
+              <DropdownMenuCheckboxItem
+                checked={Boolean(flow?.enabled)}
+                onCheckedChange={enabled => void handleConfigureFlow({enabled})}
+              >
+                Track new tasks with a flow
+              </DropdownMenuCheckboxItem>
+              {(flow?.paused || trackedCount > 0) && (
+                <DropdownMenuCheckboxItem
+                  checked={Boolean(flow?.paused)}
+                  onCheckedChange={paused => void handleConfigureFlow({paused})}
+                >
+                  Pause tracked tasks
+                </DropdownMenuCheckboxItem>
+              )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() => setConfirmDeleteOpen(true)}
@@ -598,6 +668,27 @@ export function BoardPage({
                             >
                               {card.title}
                             </button>
+                            {b.flow &&
+                              !b.flow.paused &&
+                              b.status !== 'done' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleFlow(card.id, () =>
+                                      host.pauseFlowItem({
+                                        itemId: b.flow!.itemId,
+                                        paused: true,
+                                      }),
+                                    )
+                                  }
+                                  disabled={isBusy}
+                                  title="Pause: nothing new starts until you resume"
+                                  aria-label="Pause task"
+                                  className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                                >
+                                  <PauseIcon size={12} />
+                                </button>
+                              )}
                             <button
                               type="button"
                               onClick={() => void handleRemove(card.id)}
@@ -614,6 +705,14 @@ export function BoardPage({
                               status={b.status}
                               running={card.status === 'running'}
                             />
+                            {b.flow && b.flow.attempt > 1 && (
+                              <span
+                                title="How many times this stage was started"
+                                className="rounded bg-surface px-1.5 py-0.5 text-[10.5px]"
+                              >
+                                Attempt {b.flow.attempt}
+                              </span>
+                            )}
                             {branch && (
                               <span className="inline-flex max-w-[165px] items-center gap-1 truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-ink">
                                 <GitBranchIcon size={10} className="shrink-0" />
@@ -634,6 +733,27 @@ export function BoardPage({
                             <p className="rounded-[8px] bg-danger/8 px-2 py-1.5 text-[11.5px] leading-snug text-danger">
                               {b.sentBackReason}
                             </p>
+                          )}
+
+                          {b.flow && (
+                            <FlowCardNotes
+                              flow={b.flow}
+                              projectPaused={Boolean(flow?.paused)}
+                              busy={isBusy}
+                              onRetry={() =>
+                                void handleFlow(card.id, () =>
+                                  host.retryFlowItem({itemId: b.flow!.itemId}),
+                                )
+                              }
+                              onResume={() =>
+                                void handleFlow(card.id, () =>
+                                  host.pauseFlowItem({
+                                    itemId: b.flow!.itemId,
+                                    paused: false,
+                                  }),
+                                )
+                              }
+                            />
                           )}
 
                           {(b.botReview?.phase === 'waiting' ||
@@ -670,6 +790,7 @@ export function BoardPage({
                                         reason:
                                           sendBackReason.trim() || undefined,
                                         force: true,
+                                        flow: sendBackCard.flow,
                                       },
                                     );
                                   } else if (e.key === 'Escape') {
@@ -703,6 +824,7 @@ export function BoardPage({
                                         reason:
                                           sendBackReason.trim() || undefined,
                                         force: true,
+                                        flow: sendBackCard.flow,
                                       },
                                     )
                                   }
@@ -735,6 +857,7 @@ export function BoardPage({
                                     onClick={() =>
                                       void handleMove(card.id, nextStage.id, {
                                         force: true,
+                                        flow: b.flow,
                                       })
                                     }
                                   >
@@ -755,6 +878,7 @@ export function BoardPage({
                                     setSendBackCard({
                                       threadId: card.id,
                                       toStageId: prevStage.id,
+                                      flow: b.flow,
                                     });
 
                                     setSendBackReason('');

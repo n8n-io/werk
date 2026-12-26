@@ -69,12 +69,14 @@ import {watchThreadAt} from './dir-watch';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
+import {Flows} from './flows/flows';
 import {fullAccessGate} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
 import {createGithubWriteGate} from './github-write-gate';
 import {readThemes, themesDir} from './handlers/theme-handlers';
+import {hostId} from './host-id';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
 import {projectsEnabled} from './issues/projects-flag';
@@ -233,6 +235,8 @@ export class AppContext {
   readonly threadRoutines!: ThreadRoutines;
   /** Unified Tasks across Loop Local and connected apps. */
   readonly todos!: TodoService;
+  /** Board cards tracked by a durable work item. */
+  readonly flows!: Flows;
   /** User and workspace host mods. */
   readonly mods!: ModManager;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
@@ -475,6 +479,7 @@ export class AppContext {
     store.onDeleted = id => {
       this.threadRoutines?.removeThread(id);
       this.follows?.removeThread(id);
+      this.flows?.threadDeleted(id);
       this.commitTrackers.delete(id);
     };
 
@@ -1025,6 +1030,10 @@ export class AppContext {
           .onTurnFinished(threadId)
           .catch(err => console.error('Board turnFinished error:', err));
 
+        void this.flows
+          ?.onTurnFinished(threadId)
+          .catch(err => console.error('Flow turnFinished error:', err));
+
         this.todos?.onThreadChanged(threadId);
         this.promptSuggestions.turnFinished(
           threadId,
@@ -1138,9 +1147,12 @@ export class AppContext {
         return !meta || Boolean(meta.archivedAt);
       },
       start: (threadId, message) => {
-        void this.startTurn(threadId, message).catch(err =>
-          console.error('Session error:', err),
-        );
+        void this.startTurn(threadId, message).catch(err => {
+          console.error('Session error:', err);
+          void this.flows
+            ?.undelivered(threadId, message.intent, (err as Error).message)
+            .catch(e => console.error('Flow error:', e));
+        });
       },
       steer: (threadId, {text, attachments, intent}) =>
         this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??
@@ -1236,6 +1248,7 @@ export class AppContext {
     (ctx as {bots: Bots}).bots = bots;
     (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
+    (ctx as {flows: Flows}).flows = await Flows.open(ctx, hostId(env.dataDir));
     moveOldAutomations(ctx);
     ctx.bots.start();
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;
@@ -1262,6 +1275,8 @@ export class AppContext {
     }
 
     ctx.triggers.start();
+    // After the triggers: a review that got lost is asked for again through them.
+    if (!env.ephemeral) void ctx.flows.start();
     ctx.commitWatch.start();
     ctx.scratchpad.start();
 

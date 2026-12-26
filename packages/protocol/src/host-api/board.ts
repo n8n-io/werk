@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import type {BotFace, BotShape} from './bots.ts';
+import {type FlowCardState, ProjectFlowSettings} from './flows.ts';
 import {Id, Placement} from './inputs.ts';
 
 /** Recommended model and effort for the board preset and its precreated bots. */
@@ -48,6 +49,8 @@ export const ProjectBoard = z
     model: z.string().min(1).max(200).optional(),
     /** Reasoning effort used for new board threads when the model supports it. */
     effort: z.string().min(1).max(40).optional(),
+    /** Set once the project tried flows; see `ProjectFlowSettings`. */
+    flow: ProjectFlowSettings.optional(),
   })
   .refine(
     b =>
@@ -92,6 +95,8 @@ export interface ThreadBoardState {
   };
   /** Timestamp of the last stage transition. */
   updatedAt: number;
+  /** Set when a flow tracks the card: the rest of this only shows what its work item says. */
+  flow?: FlowCardState;
 }
 
 /** The single board preset for bug fixes and features: Prepare -> Build -> Proof. */

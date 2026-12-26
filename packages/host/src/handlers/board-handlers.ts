@@ -11,6 +11,11 @@ type BoardHandlers = Pick<
   | 'updateBoardConfig'
   | 'enableBoard'
   | 'deleteBoard'
+  | 'configureFlow'
+  | 'decideFlow'
+  | 'moveFlowItem'
+  | 'pauseFlowItem'
+  | 'retryFlowItem'
 >;
 
 export function boardHandlers(ctx: AppContext): BoardHandlers {
@@ -39,6 +44,32 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     removeFromBoard: input => s.removeFromBoard(input),
     updateBoardConfig: input => s.updateBoardConfig(input),
     enableBoard: input => s.enableBoard(input),
-    deleteBoard: input => s.deleteBoard(input),
+    deleteBoard: async input => {
+      const res = s.deleteBoard(input);
+      await ctx.flows.cancelProject(input.projectId);
+
+      return res;
+    },
+    configureFlow: input => ctx.flows.configure(input),
+    decideFlow: async input => {
+      const res = await ctx.flows.decide(input);
+      ctx.telemetry.track('board_thread_moved', {
+        to_stage: res.stageId,
+        source: 'user',
+      });
+
+      return res;
+    },
+    moveFlowItem: async input => {
+      const res = await ctx.flows.move(input);
+      ctx.telemetry.track('board_thread_moved', {
+        to_stage: res.stageId,
+        source: 'user',
+      });
+
+      return res;
+    },
+    pauseFlowItem: input => ctx.flows.pause(input),
+    retryFlowItem: input => ctx.flows.retry(input),
   };
 }
