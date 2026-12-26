@@ -3397,3 +3397,232 @@ test('run_script respects reviewProfile limits, sets meta.readOnly, and uses fs.
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('Session: slow approval completes without timing out, while bg.stop and parallel-branch aborts dismiss cards and ignore late Allow', async t => {
+  // 1) Slow approval (> timeout_ms) for outside-workspace fs.write pauses the timer and succeeds on Allow (WERK-58).
+  {
+    const {dir, sandbox} = tempSandbox();
+    const {dir: outside} = tempSandbox();
+    const target = path.join(outside, 'allowed.txt');
+    t.after(() => {
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(outside, {recursive: true, force: true});
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'slow outside write approval',
+            timeout_ms: 1000,
+            code: `await fs.write(${JSON.stringify(target)}, 'ok-after-wait'); return 'written';`,
+          },
+          'slow-write',
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    let sawCard = 0;
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'auto',
+      watchWorkspace: false,
+      onEvent: event => {
+        if (event.type === 'approval.request') {
+          sawCard++;
+          setTimeout(() => {
+            void session.handle({
+              type: 'approval.respond',
+              requestId: event.requestId,
+              decision: 'approve',
+            });
+          }, 1300);
+        }
+      },
+      loadTools: () =>
+        harnessTools({skills: {projectDirs: [dir], home: dir, appDir: dir}}),
+    });
+
+    t.after(() => session.dispose());
+    assert.equal(
+      (await session.run('Write outside after wait.')).status,
+      'completed',
+    );
+
+    assert.equal(sawCard, 1);
+    assert.equal(readFileSync(target, 'utf8'), 'ok-after-wait');
+  }
+
+  // 2) bg.stop() while waiting on an outside-workspace fs.write card dismisses it and ignores a late Allow (WERK-86).
+  {
+    const {dir, sandbox} = tempSandbox();
+    const {dir: outside} = tempSandbox();
+    const target = path.join(outside, 'bg-late.txt');
+    const savedRules: Array<unknown> = [];
+    t.after(() => {
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(outside, {recursive: true, force: true});
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'start bg outside write',
+            background: true,
+            code: `await fs.write(${JSON.stringify(target)}, 'must-not-write'); return 'written';`,
+          },
+          'bg-start',
+        ]),
+        callsStep([
+          'run_script',
+          {
+            title: 'stop bg script',
+            code: `
+              await new Promise(r => setTimeout(r, 100));
+              const running = bg.list().filter(j => j.status === 'running');
+              for (const j of running) await bg.stop(j.id);
+              return running.length;
+            `,
+          },
+          'bg-stop',
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const requested: Array<{
+      requestId: string;
+      suggest?: Extract<CoreEvent, {type: 'approval.request'}>['suggest'];
+    }> = [];
+
+    const resolved: Array<{requestId: string; approved: boolean}> = [];
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'auto',
+      watchWorkspace: false,
+      permissions: {
+        rules: () => [],
+        remember: rules => savedRules.push(...rules),
+      },
+      onEvent: event => {
+        if (event.type === 'approval.request') {
+          requested.push({requestId: event.requestId, suggest: event.suggest});
+        } else if (event.type === 'approval.resolved') {
+          resolved.push({requestId: event.requestId, approved: event.approved});
+        }
+      },
+      loadTools: () =>
+        harnessTools({skills: {projectDirs: [dir], home: dir, appDir: dir}}),
+    });
+
+    t.after(() => session.dispose());
+    assert.equal(
+      (await session.run('Start and stop bg script.')).status,
+      'completed',
+    );
+
+    assert.equal(requested.length, 1);
+    assert.deepEqual(resolved, [
+      {requestId: requested[0]!.requestId, approved: false},
+    ]);
+
+    // Late Allow (with remember) must be a complete no-op.
+    await session.handle({
+      type: 'approval.respond',
+      requestId: requested[0]!.requestId,
+      decision: 'approve',
+      ...(requested[0]!.suggest ? {remember: requested[0]!.suggest} : {}),
+    });
+
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(savedRules.length, 0);
+    assert.ok(sandbox.outsideFolder(target));
+    assert.throws(() => readFileSync(target));
+  }
+
+  // 3) Parallel branch error in Promise.all cancels the sibling's pending approval card and ignores late Allow (WERK-86).
+  {
+    const {dir, sandbox} = tempSandbox();
+    const {dir: outside} = tempSandbox();
+    const target = path.join(outside, 'par-late.txt');
+    const savedRules: Array<unknown> = [];
+    t.after(() => {
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(outside, {recursive: true, force: true});
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'parallel branch error cancels sibling card',
+            code: `
+              await Promise.all([
+                fs.write(${JSON.stringify(target)}, 'must-not-write'),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('sibling boom')), 100)),
+              ]);
+            `,
+          },
+          'par-call',
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const requested: Array<{
+      requestId: string;
+      suggest?: Extract<CoreEvent, {type: 'approval.request'}>['suggest'];
+    }> = [];
+
+    const resolved: Array<{requestId: string; approved: boolean}> = [];
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'auto',
+      watchWorkspace: false,
+      permissions: {
+        rules: () => [],
+        remember: rules => savedRules.push(...rules),
+      },
+      onEvent: event => {
+        if (event.type === 'approval.request') {
+          requested.push({requestId: event.requestId, suggest: event.suggest});
+        } else if (event.type === 'approval.resolved') {
+          resolved.push({requestId: event.requestId, approved: event.approved});
+        }
+      },
+      loadTools: () =>
+        harnessTools({skills: {projectDirs: [dir], home: dir, appDir: dir}}),
+    });
+
+    t.after(() => session.dispose());
+    assert.equal(
+      (await session.run('Run parallel failing script.')).status,
+      'completed',
+    );
+
+    assert.equal(requested.length, 1);
+    assert.deepEqual(resolved, [
+      {requestId: requested[0]!.requestId, approved: false},
+    ]);
+
+    await session.handle({
+      type: 'approval.respond',
+      requestId: requested[0]!.requestId,
+      decision: 'approve',
+      ...(requested[0]!.suggest ? {remember: requested[0]!.suggest} : {}),
+    });
+
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(savedRules.length, 0);
+    assert.ok(sandbox.outsideFolder(target));
+    assert.throws(() => readFileSync(target));
+  }
+});

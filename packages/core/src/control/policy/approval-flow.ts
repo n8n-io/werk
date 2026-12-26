@@ -391,6 +391,10 @@ export class ApprovalFlow {
     const {opts} = this.host;
 
     for (const {path, directory} of this.rawOutsidePaths(def, input)) {
+      if (signal?.aborted) {
+        return {summary: 'Cancelled', reason: 'The call was cancelled.'};
+      }
+
       const files = opts.sandbox.toolOutputFiles;
       if (!def.policy.writes && (await isToolOutput(path, files))) continue;
 
@@ -435,6 +439,10 @@ export class ApprovalFlow {
             reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
           };
         }
+      }
+
+      if (signal?.aborted) {
+        return {summary: 'Cancelled', reason: 'The call was cancelled.'};
       }
 
       opts.sandbox.allowFolder?.(directory);
