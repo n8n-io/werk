@@ -352,6 +352,14 @@ function droppingStale(options: JSONObject): JSONObject {
   };
 }
 
+const GOOGLE_THINKING_LEVELS = new Set([
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+]);
+
 function googleThinking({
   reasoning,
   effort,
@@ -359,11 +367,12 @@ function googleThinking({
   if (!reasoning || !effort) return undefined;
 
   if (reasoning.via === 'effort') {
-    if (effort === 'none' || effort === 'off') {
-      return {thinkingBudget: 0};
-    }
+    if (effort === 'none' || effort === 'off') return undefined;
+    const level = effort === 'max' ? 'xhigh' : effort;
 
-    return {thinkingLevel: effort, includeThoughts: true};
+    return GOOGLE_THINKING_LEVELS.has(level)
+      ? {thinkingLevel: level, includeThoughts: true}
+      : undefined;
   }
 
   if (reasoning.via === 'budget') {
@@ -376,7 +385,7 @@ function googleThinking({
     return undefined;
   }
 
-  return effort === 'on' ? {includeThoughts: true} : {thinkingBudget: 0};
+  return effort === 'on' ? {includeThoughts: true} : undefined;
 }
 
 function deepseekReasoning({

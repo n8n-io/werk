@@ -101,6 +101,7 @@ interface RawOption {
   type?: string;
   values?: string[];
   min?: number;
+  max?: number;
 }
 
 /** Reduces models.dev `reasoning_options` to one control: effort levels beat budgets beat a toggle. */
@@ -121,7 +122,9 @@ export function reasoningControl(
 
   if (budget) {
     const min = Math.max(1024, num(budget.min));
-    const cap = maxOutput > 0 ? Math.max(min, maxOutput - 1) : Infinity;
+    const outputCap = maxOutput > 0 ? maxOutput - 1 : Infinity;
+    const budgetMax = num(budget.max) > 0 ? num(budget.max) : Infinity;
+    const cap = Math.max(min, Math.min(outputCap, budgetMax));
 
     return {
       via: 'budget',
