@@ -49,6 +49,8 @@ export interface ApprovalDecision {
   note?: string;
   revised?: PendingAction;
   remember?: PermissionRule[];
+  /** Nobody answered in time; the call is skipped rather than refused. */
+  expired?: true;
 }
 
 /** A question a saved turn asked about one of its own calls, and the answer to it, if there is one yet. */
@@ -127,7 +129,7 @@ export interface Refusal {
 export type Authorization = {refused: Refusal} | {approved?: PendingAction};
 
 /** How long a card waited, in words: "30 minutes". */
-function waited(ms: number): string {
+export function waited(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   if (minutes >= 1) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
   const seconds = Math.max(1, Math.round(ms / 1000));
@@ -466,6 +468,7 @@ export class ApprovalFlow {
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
     const before = own ? this.askedBefore(gate, callId) : undefined;
+    if (before === 'waiting') return Promise.reject(new PausedError());
     if (before) return Promise.resolve(before);
 
     // The user already wrote to the agent, which hasn't read it yet: that comes before anything it would ask.
@@ -563,13 +566,24 @@ export class ApprovalFlow {
   }
 
   /** What came of the same question when the turn asked it before it was taken over; undefined to ask now. */
-  private askedBefore(gate: Gate, callId: string): ApprovalOutcome | undefined {
+  private askedBefore(
+    gate: Gate,
+    callId: string,
+  ): ApprovalOutcome | 'waiting' | undefined {
     const asked = JSON.parse(JSON.stringify(gate.action)) as PendingAction;
     const at = this.asked.findIndex(
       a => a.callId === callId && isDeepStrictEqual(a.action, asked),
     );
 
     if (at === -1) return undefined;
+    const known = this.asked[at]!;
+    if (
+      this.host.opts.pauses &&
+      !known.resolved &&
+      !known.answer &&
+      !this.host.steered?.()
+    )
+      return 'waiting';
     const [{requestId, resolved, answer}] = this.asked.splice(at, 1) as [
       AskedQuestion,
     ];
@@ -587,15 +601,18 @@ export class ApprovalFlow {
   private decided(
     gate: Gate,
     requestId: string,
-    {approved, note, revised, remember}: ApprovalDecision,
+    {approved, note, revised, remember, expired}: ApprovalDecision,
   ): ApprovalOutcome {
-    const resolved = (rest: {approved: boolean; action?: PendingAction}) =>
-      this.host.emit({type: 'approval.resolved', requestId, ...rest});
+    const resolved = (rest: {
+      approved: boolean;
+      action?: PendingAction;
+      expired?: true;
+    }) => this.host.emit({type: 'approval.resolved', requestId, ...rest});
 
     if (!approved) {
-      resolved({approved});
+      resolved({approved, ...(expired && {expired})});
 
-      return {approved, note};
+      return {approved, note, ...(expired && {expired})};
     }
 
     let action = gate.action;

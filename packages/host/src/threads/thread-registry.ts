@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 import {
   type Checkpoint,
@@ -10,11 +11,13 @@ import {
   MEMORY_EVENT,
   type Middleware,
   modelView,
+  type OpenTurn,
   requestPreamble,
   REVIEW_PROFILE,
   Session,
   type SessionOptions,
   type ThreadHistoryReader,
+  type TurnOptions,
 } from '@n8n-werk/core';
 import type {ClientMsg} from '@n8n-werk/protocol';
 import {
@@ -31,11 +34,15 @@ import type {
   ThreadStatus,
 } from '@n8n-werk/protocol/host-api/types';
 
+import type {EntryKind, LogEntry} from '../data/runs/log-entry';
 import {
-  type InboxItem,
-  type RunStep,
-  ThreadMovedError,
-} from '../data/runs/thread-runs';
+  CLOUD_PICKUP_MS,
+  DESKTOP_PICKUP_MS,
+  gaveUp,
+  isLive,
+  type ThreadRun,
+} from '../data/runs/run-rules';
+import {type InboxItem, ThreadMovedError} from '../data/runs/thread-runs';
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
 import type {Runtime} from '../runtime';
@@ -50,7 +57,15 @@ import {INITIAL_EVENT_TAIL} from '../views/workspace';
 import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
 import {rewindThreadData} from './fork';
+import {
+  controlOf,
+  type ExpiredQuestion,
+  expiredOf,
+  messageOf,
+} from './inbox-items';
+import type {OutgoingMessage} from './message-queue';
 import {RunKeeper, type RunTiming} from './run-keeper';
+import {closeTurn} from './thread-recovery';
 import {changedTurnRuntime, lastTurnRuntime, turnRuntime} from './turn-runtime';
 
 /**
@@ -92,6 +107,13 @@ export function lastMeasuredContextTokens(
   return undefined;
 }
 
+interface Handed {
+  item: InboxItem;
+  until: 'steered' | 'end' | {requestId: string};
+  /** The transcript has the message; the conversation takes it in at the agent's next step. */
+  shown?: true;
+}
+
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
 interface LiveThread {
   session: Session | null;
@@ -107,13 +129,28 @@ interface LiveThread {
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
   version: number;
-  /** How many of `events` are on disk, in the thread's file or its journal. */
+  /** How many of `events` are saved. */
   saved: number;
+  /** The log's next entry when this copy last had all of it. */
+  nextSeq: number;
+  /** The turn the log stops in, until a session goes on with it. */
+  open?: OpenTurn;
+  openOptions?: TurnOptions;
+  /** Shown at the end of a turn that was left for the user; it isn't in the log, as the turn may still go on. */
+  shownEnd?: CoreEvent;
+  /** Inbox items that were dealt with, for the next step saved. */
+  took: LogEntry[];
+  /** Inbox items the running turn has, each until what it leads to happens: they stay in the inbox until then. */
+  handed: Handed[];
+  /** Every inbox item handed over or taken during this run. */
+  seen: Set<string>;
+  /** Steps that can only be saved when somebody runs the thread again. */
+  deferred: LogEntry[];
   /** The size of its file when it was loaded, to keep the loaded threads within `LOADED_BYTES`. */
   bytes: number;
   /** Why a step couldn't be saved; the turn stops before its next one. */
   unsaved?: unknown;
-  /** Serialized writes (journal appends and end-of-turn saves) for this thread so they never reorder. */
+  /** Serialized writes for this thread so they never reorder. */
   writeQueue: Promise<void>;
   /** Set while a write is in flight so eviction waits for it to land. */
   writing: boolean;
@@ -134,8 +171,15 @@ export interface ThreadRegistryDeps {
   store: WorkspaceStore;
   /** Where this host's threads run, `cloud` for a server's; the host itself by default. */
   place?: string;
-  /** Something waits in the inbox of a thread whose turn just ended here, and which this host still has. */
+  /** Something waits in the inbox of a thread that no turn is running in, for this host to go on with. */
   onWaiting?(threadId: string): void;
+  /** The conversation took in the message with this id. */
+  onTaken?(threadId: string, messageId: string): void;
+  /** The turn stopped before it took these messages in: they go back to waiting for the user. */
+  onUntaken?(
+    threadId: string,
+    messages: {id: string; message: OutgoingMessage}[],
+  ): void;
   timing?: Partial<RunTiming>;
   runtime(
     projectId: string,
@@ -209,8 +253,9 @@ export const KEEP_LOADED = 16;
 const LOADED_BYTES = 48 * 1024 * 1024;
 
 /**
- * Owns the sessions of recently opened threads, and keeps their history and events saved: a running turn step by
- * step in its journal, so a crash or quit loses at most the step in progress, and the whole thread when the turn ends.
+ * Owns the sessions of recently opened threads, and appends what happens in them to their logs, a step at a time, so a
+ * crash or quit loses at most the step in progress. What people send goes through each thread's inbox, wherever the
+ * thread runs.
  */
 export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
@@ -228,6 +273,10 @@ export class ThreadRegistry {
 
   /** The threads this host runs. */
   readonly runs: RunKeeper;
+  /** Threads whose turn waits for an answer, loaded or not, wherever they run. */
+  private readonly parked = new Set<string>();
+  /** Questions that are skipped when nobody answers in time, by request. */
+  private readonly expiries = new Map<string, NodeJS.Timeout>();
 
   constructor(private readonly deps: ThreadRegistryDeps) {
     const {store} = deps;
@@ -243,37 +292,115 @@ export class ThreadRegistry {
   }
 
   /**
-   * Takes the thread to run a turn in it, leaving `item` in its inbox first. Gives what waits there, in order, or null
-   * when another device runs the thread and will take the item in itself.
+   * Takes the thread to go on with it, leaving `item` in its inbox first. Gives what waits there, in order, or null when
+   * there's nothing to do here: another device runs the thread and will take the item in itself.
    */
   async begin(threadId: string, item?: InboxItem): Promise<InboxItem[] | null> {
     // The end of the last turn is still being saved.
     await this.live.get(threadId)?.writeQueue;
-    if (item) await this.runs.put(threadId, item);
     const had = this.runs.owner(threadId) !== undefined;
+    const known = this.live.get(threadId);
+    // Asked first: a new message gives the thread its tries back.
+    const before =
+      had || known?.fresh ? null : await this.deps.store.runs.run(threadId);
+
+    if (item) await this.runs.patiently(() => this.runs.put(threadId, item));
     if (!(await this.runs.take(threadId))) return null;
+    const waiting = await this.deps.store.runs.inbox(threadId);
+    if (had) return waiting;
 
-    if (!had && (await this.deps.store.hasJournal(threadId))) {
-      // Somebody was cut off here since this copy was loaded: load again, with what they got done.
-      this.live.get(threadId)?.session?.dispose();
-      this.live.delete(threadId);
-    }
+    if (known && !(await this.current(threadId, known, before)))
+      this.outdated(threadId, known);
+    this.setParked(threadId, false);
+    const t = await this.get(threadId);
+    if (!openTurn(t)) return waiting;
+    const next = waiting.find(i => !i.held && messageOf(i));
+    const other = next && messageOf(next)!.intent?.kind !== 'resume';
+    // The user moved on from a turn they were shown as interrupted, so that's how it ended.
+    if (other && this.left(before)) await this.closeOpenTurn(threadId, t);
+    else this.reopen(threadId, t);
 
-    return this.deps.store.runs.inbox(threadId);
+    return waiting;
+  }
+
+  /** The turn to go on with in a thread this host runs, if its last one is still open. */
+  openTurn(
+    threadId: string,
+  ): {turn: OpenTurn; options?: TurnOptions} | undefined {
+    const t = this.live.get(threadId);
+    const turn = t && openTurn(t);
+
+    return turn && {turn, ...(t.openOptions && {options: t.openOptions})};
+  }
+
+  /** Marks what waits as dealt with, all of it or up to `next`, the message that starts a turn. */
+  takeIn(
+    threadId: string,
+    waiting: readonly InboxItem[],
+    next?: InboxItem,
+  ): void {
+    const t = this.live.get(threadId);
+    if (!t) return;
+    const end = next ? waiting.indexOf(next) : waiting.length;
+
+    for (const item of waiting.slice(0, end))
+      if (!item.held) this.take(t, item);
+    if (!next) return;
+    this.take(t, next, messageOf(next)?.firstTurn);
+    this.deps.onTaken?.(threadId, next.messageId);
   }
 
   /** Ends the thread's run, or reports that something still waits for it. */
   async settle(threadId: string): Promise<void> {
-    if (!this.runs.owner(threadId)) return;
-    const ended = await this.runs.append(threadId, {finish: true});
-    if (!ended) this.deps.onWaiting?.(threadId);
+    const t = this.live.get(threadId);
+    if (!t || !this.runs.owner(threadId)) return;
+    const open = openTurn(t);
+    const took = t.took.splice(0);
+    const seq = await this.runs.append(threadId, {
+      entries: [...took, {kind: open ? 'question' : 'end'}],
+      release: open ? 'wait' : 'finish',
+    });
+
+    if (seq === null) {
+      t.took.unshift(...took);
+      this.deps.onWaiting?.(threadId);
+
+      return;
+    }
+
+    await this.released(threadId, t, seq);
   }
 
-  /** Another device saved the thread, or left something for it: a copy that isn't running here is loaded again. */
+  /** The thread was let go of, with everything here saved. */
+  private async released(
+    threadId: string,
+    t: LiveThread,
+    seq: number,
+  ): Promise<void> {
+    t.nextSeq = seq;
+    t.seen.clear();
+    if (!t.session?.running) t.status = openTurn(t) ? 'waiting' : 'idle';
+    t.version = await this.deps.store.threadVersion(threadId);
+    t.bytes = await this.deps.store.threadSize(threadId);
+    this.setParked(threadId, openTurn(t) !== undefined);
+    this.expireLater(threadId, t, Date.now());
+  }
+
+  /**
+   * Another device saved the thread, or left something for it: a copy that isn't running here is loaded again, and a turn
+   * that waits here goes on when that was its answer.
+   */
   savedElsewhere(threadId: string): void {
-    if (this.running(threadId) || this.runs.owner(threadId))
+    if (this.running(threadId) || this.runs.owner(threadId)) {
       void this.runs.check(threadId);
-    else this.discard(threadId);
+
+      return;
+    }
+
+    if (this.status(threadId) === 'waiting') this.deps.onWaiting?.(threadId);
+    const t = this.live.get(threadId);
+    if (t) this.revalidateInBackground(threadId, t.version, t.nextSeq);
+    else this.tailCache.delete(threadId);
   }
 
   /** Lets the thread go after a turn couldn't start, taking back the message that was to start it. */
@@ -281,16 +408,25 @@ export class ThreadRegistry {
     try {
       if (messageId) await this.deps.store.runs.withdraw(threadId, messageId);
       if (!this.runs.owner(threadId)) return;
+      const t = this.live.get(threadId);
+      if (messageId && t)
+        t.took = t.took.filter(e => e.messageId !== messageId);
+      const waits = (await this.deps.store.runs.inbox(threadId)).some(
+        i => !i.held,
+      );
+
       // What still waits is tried again later, a few times.
-      if (!(await this.runs.append(threadId, {finish: true})))
+      if (waits || !t) {
         await this.runs.quitOne(threadId);
+        if (t) this.outdated(threadId, t);
+      } else await this.settle(threadId);
     } catch (err) {
       this.runs.drop(threadId);
       console.error(`Couldn't let go of thread ${threadId}:`, err);
     }
   }
 
-  /** The session is done with the turn `owner` ran; ends the run if the turn's own end didn't. */
+  /** The session is done for now with the thread `owner` ran: its turn ended, or stopped at a question. */
   async ended(threadId: string, owner: string | undefined): Promise<void> {
     await this.live.get(threadId)?.writeQueue;
     if (!owner || this.quitting || this.runs.owner(threadId) !== owner) return;
@@ -302,25 +438,293 @@ export class ThreadRegistry {
 
   /** How the thread's last turn ended; undefined when it never ran one. */
   async lastEnded(threadId: string): Promise<TurnStatus | undefined> {
-    const last = (await this.get(threadId)).events.findLast(
-      e => e.type === 'turn.finished',
-    );
+    const t = await this.get(threadId);
+    if (openTurn(t)) return 'interrupted';
+    const last = t.events.findLast(e => e.type === 'turn.finished');
 
     return last?.type === 'turn.finished' ? last.status : undefined;
   }
 
-  /** Answers and stops sent from another device reach the turn running here; messages wait for its end. */
-  private async receive(threadId: string): Promise<void> {
-    const session = this.live.get(threadId)?.session;
-    if (!session?.running) return;
+  /** Whether a turn is running, or stopped at a question: a new message isn't simply the next one. */
+  busy(id: string): boolean {
+    return this.running(id) || this.status(id) === 'waiting';
+  }
+
+  /**
+   * Hands what waits in the inbox to the running turn, in order. An item leaves the inbox only with the step that saves
+   * what it led to, so a crash before that loses nothing.
+   */
+  async receive(threadId: string): Promise<void> {
+    const t = this.live.get(threadId);
+
+    if (!t?.session?.running) {
+      if (t && !t.writing) this.deps.onWaiting?.(threadId);
+
+      return;
+    }
+
+    const {session} = t;
 
     for (const item of await this.deps.store.runs.inbox(threadId)) {
-      const control = controlOf(item);
-      if (!control || item.held) continue;
-      await this.runs.append(threadId, {took: [item.messageId]});
-      void session.handle(control).catch(err => {
+      if (this.live.get(threadId) !== t || !session.running) return;
+      // What was sent after a stop isn't for the turn it stops.
+      if (t.handed.some(h => h.until === 'end')) return;
+      if (item.held || t.seen.has(item.messageId)) continue;
+
+      try {
+        this.hand(t, session, item);
+      } catch (err) {
         console.error(`Couldn't pass a message to thread ${threadId}:`, err);
+        t.handed = t.handed.filter(h => h.item !== item);
+        this.take(t, item);
+      }
+    }
+  }
+
+  private hand(t: LiveThread, session: Session, item: InboxItem): void {
+    const message = messageOf(item);
+    const control = controlOf(item);
+    const expired = expiredOf(item);
+    const requestId =
+      control?.type === 'approval.respond'
+        ? control.requestId
+        : expired?.requestId;
+
+    const until =
+      message && message.intent?.kind !== 'resume'
+        ? 'steered'
+        : control?.type === 'session.cancel'
+          ? 'end'
+          : requestId !== undefined && t.asking.has(requestId)
+            ? {requestId}
+            : undefined;
+
+    // For a turn that has gone on since, such as a second answer to the same question.
+    if (!until) return this.take(t, item);
+    t.seen.add(item.messageId);
+    t.handed.push({item, until});
+    if (message)
+      session.steer(message.text, message.attachments, message.intent);
+    else if (expired) session.expire(expired.requestId, expired.afterMs);
+    else if (control)
+      void session.handle(control).catch(err => {
+        console.error(`Couldn't pass an answer to a turn:`, err);
       });
+  }
+
+  /** The item is dealt with: it leaves the inbox with the next step saved. */
+  private take(t: LiveThread, item: InboxItem, options?: TurnOptions): void {
+    t.seen.add(item.messageId);
+    const control = controlOf(item);
+    t.took.push({
+      kind:
+        control?.type === 'session.cancel'
+          ? 'stop'
+          : control?.type === 'approval.respond' || expiredOf(item)
+            ? 'answer'
+            : 'message',
+      messageId: item.messageId,
+      ...(options && {options}),
+    });
+  }
+
+  /** What handed-over items led to happened. */
+  private takeHanded(threadId: string, t: LiveThread, event: CoreEvent): void {
+    if (event.type === 'turn.steered') {
+      const next = t.handed.find(h => h.until === 'steered' && !h.shown);
+      if (!next) return;
+      next.shown = true;
+      this.deps.onTaken?.(threadId, next.item.messageId);
+    } else if (event.type === 'approval.resolved')
+      this.takeWhere(
+        t,
+        h =>
+          typeof h.until === 'object' && h.until.requestId === event.requestId,
+      );
+    else if (event.type === 'turn.finished')
+      this.takeWhere(t, h => h.until !== 'steered' || h.shown === true);
+  }
+
+  private takeWhere(t: LiveThread, match: (h: Handed) => boolean): void {
+    const done = t.handed.filter(match);
+    t.handed = t.handed.filter(h => !done.includes(h));
+    for (const h of done) this.take(t, h.item);
+  }
+
+  /** The conversation moved on: the messages the turn no longer has waiting are part of it. */
+  private takeSteered(t: LiveThread): void {
+    const steered = t.handed.filter(h => h.until === 'steered');
+    const joined = steered.slice(
+      0,
+      Math.max(0, steered.length - (t.session?.steersWaiting ?? 0)),
+    );
+
+    this.takeWhere(t, h => joined.includes(h));
+  }
+
+  /** Takes a message back from the running turn or its inbox; false once the conversation has it. */
+  async unsteer(threadId: string, messageId: string): Promise<boolean> {
+    const t = this.live.get(threadId);
+    const steers =
+      t?.handed.filter(h => h.until === 'steered' && !h.shown) ?? [];
+    const at = steers.findIndex(h => h.item.messageId === messageId);
+
+    if (at !== -1) {
+      if (!t!.session?.unsteer(at)) return false;
+      t!.handed = t!.handed.filter(h => h !== steers[at]);
+    }
+
+    return this.deps.store.runs.withdraw(threadId, messageId);
+  }
+
+  /** Whether this copy is all there is of a thread this host just took; `before` is its run until then. */
+  private async current(
+    threadId: string,
+    t: LiveThread,
+    before: ThreadRun | null,
+  ): Promise<boolean> {
+    if (t.unsaved !== undefined) return false;
+    if (t.fresh) return true;
+    if (openTurn(t)) return t.nextSeq === this.runs.nextSeq(threadId);
+
+    return (
+      (before === null || before.state === 'idle') &&
+      t.version === (await this.deps.store.threadVersion(threadId))
+    );
+  }
+
+  /** Whether a thread's open turn was left for the user, rather than being gone on with by itself. */
+  private left(run: ThreadRun | null): boolean {
+    const maxAge =
+      this.deps.place === 'cloud' ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
+
+    // Without a run, or with one that knows of no turn, it's from an app from before logs.
+    return !run || run.state === 'idle' || gaveUp(run, maxAge, Date.now());
+  }
+
+  /** The open turn goes on: it's no longer shown as interrupted. */
+  private reopen(threadId: string, t: LiveThread): void {
+    const {shownEnd} = t;
+
+    if (shownEnd) {
+      const at = t.events.indexOf(shownEnd);
+      t.events.splice(at, 1);
+      if (at < t.saved) t.saved--;
+      t.shownEnd = undefined;
+      // A client that was shown it mustn't take another event for it.
+      t.minNextSeq = Math.max(t.minNextSeq ?? -1, shownEnd.seq);
+      this.deps.onThreadChanged(threadId);
+    }
+
+    t.status = 'running';
+    this.lastStatus.delete(threadId);
+    this.deps.store.updateThread(threadId, {
+      updatedAt: Date.now(),
+      interrupted: undefined,
+      failed: undefined,
+    });
+
+    this.deps.onStatusChanged();
+  }
+
+  /** Ends an open turn that nobody goes on with, as interrupted. */
+  private async closeOpenTurn(threadId: string, t: LiveThread): Promise<void> {
+    const {pending} = openTurn(t)!;
+    const history = t.session
+      ? [...t.session.history]
+      : await this.ensureHistory(threadId, t);
+
+    const events = t.events.filter(e => e !== t.shownEnd);
+    const closed = closeTurn(
+      {history: structuredClone(history), events},
+      pending,
+    );
+
+    t.session?.dispose();
+    t.session = null;
+    t.open = t.openOptions = t.shownEnd = undefined;
+    t.asking.clear();
+    t.history = closed.history;
+    t.events = closed.events;
+    t.saved = Math.min(t.saved, events.length);
+    this.append(threadId, t, 'end', {
+      checkpoint: change(history, closed.history),
+    });
+    await t.writeQueue;
+  }
+
+  /** The turns left open, as storage has them: which wait for an answer, and which were left for the user. */
+  async noteOpen(open: readonly {id: string; run: ThreadRun}[]): Promise<void> {
+    const waiting = new Map(
+      open.flatMap(({id, run}) => (run.state === 'waiting' ? [[id, run]] : [])),
+    );
+
+    for (const id of [...this.parked])
+      if (!waiting.has(id) && !this.runs.owner(id)) {
+        this.setParked(id, false);
+        const t = this.live.get(id);
+        if (t && !t.session?.running) this.outdated(id, t);
+      }
+
+    const place = this.deps.place ?? this.deps.store.hostId;
+
+    for (const {id, run} of open) {
+      const meta = this.deps.store.thread(id);
+      if (!meta || this.runs.owner(id)) continue;
+      this.setParked(id, run.state === 'waiting');
+      if (run.place !== place) continue;
+
+      if (run.state === 'waiting') {
+        if (this.deps.approvalTimeout?.(id))
+          this.expireLater(id, await this.get(id), run.lastAt);
+      } else if (meta.interrupted === undefined && this.left(run)) {
+        this.deps.store.updateThread(id, {interrupted: true});
+        const t = this.live.get(id);
+        if (t) this.outdated(id, t);
+        this.deps.onStatusChanged();
+      }
+    }
+  }
+
+  private setParked(id: string, waiting: boolean): void {
+    if (this.parked.has(id) === waiting) return;
+    if (waiting) this.parked.add(id);
+    else this.parked.delete(id);
+    const t = this.live.get(id);
+    if (t && !t.session?.running) t.status = waiting ? 'waiting' : 'idle';
+    this.deps.onStatusChanged();
+  }
+
+  /**
+   * Nobody may be there to answer, such as in a bot's routine: after a while the question is answered as skipped, through
+   * the inbox like any other answer.
+   */
+  private expireLater(threadId: string, t: LiveThread, since: number): void {
+    const open = openTurn(t);
+    const afterMs =
+      open && this.deps.approvalTimeout?.(threadId)?.(open.intent);
+    if (afterMs === undefined) return;
+
+    for (const requestId of t.asking) {
+      if (this.expiries.has(requestId)) continue;
+      const expired: ExpiredQuestion = {requestId, afterMs};
+      const timer = setTimeout(
+        () => {
+          this.expiries.delete(requestId);
+          void this.runs
+            .put(threadId, {
+              messageId: `expired-${requestId}`,
+              body: {expired},
+              stops: true,
+            })
+            .then(put => put && this.deps.onWaiting?.(threadId))
+            .catch(err => console.error("Couldn't skip a question:", err));
+        },
+        Math.max(0, since + afterMs - Date.now()),
+      );
+
+      timer.unref?.();
+      this.expiries.set(requestId, timer);
     }
   }
 
@@ -330,13 +734,16 @@ export class ThreadRegistry {
     if (!t) return;
     this.live.delete(threadId);
     this.lastStatus.delete(threadId);
+    this.parked.delete(threadId);
     t.session?.cancel();
     if (t.status !== 'idle') this.deps.onStatusChanged();
     this.deps.onThreadChanged(threadId);
   }
 
   status(id: string): ThreadStatus {
-    return this.live.get(id)?.status ?? 'idle';
+    return (
+      this.live.get(id)?.status ?? (this.parked.has(id) ? 'waiting' : 'idle')
+    );
   }
 
   /** How the thread's most recent turn ended in this host run, if one has finished. */
@@ -386,7 +793,7 @@ export class ThreadRegistry {
       this.live.set(id, existing);
 
       if (!existing.fresh && !existing.session?.running && !existing.writing) {
-        this.revalidateInBackground(id, existing.version);
+        this.revalidateInBackground(id, existing.version, existing.nextSeq);
       }
 
       return this.sliceEventTail(existing.events, limit);
@@ -440,13 +847,14 @@ export class ThreadRegistry {
               stale: false,
               version: tail.version,
               saved: tail.events.length,
+              ...unrun(),
               bytes: tail.size ?? 0,
               writeQueue: Promise.resolve(),
               writing: false,
             };
 
             this.live.set(id, t);
-            if (await this.jobsLost(id, t.events)) this.persist(id);
+            if (await this.jobsLost(id, t.events)) this.append(id, t, 'notice');
             void this.backfillContextBreakdown(id, t);
             this.evict(id);
           } else if (tail.version !== undefined) {
@@ -728,6 +1136,7 @@ export class ThreadRegistry {
       ? [...t.session.history]
       : await this.ensureHistory(threadId, t);
 
+    const wasOpen = openTurn(t) !== undefined;
     const cut = rewindThreadData({events: t.events, history}, turns);
     const prevMaxSeq = t.events.at(-1)?.seq ?? -1;
 
@@ -738,6 +1147,7 @@ export class ThreadRegistry {
 
     t.sandbox = undefined;
     t.stale = false;
+    t.open = t.openOptions = t.shownEnd = undefined;
     t.asking.clear();
     t.minNextSeq = Math.max(t.minNextSeq ?? -1, prevMaxSeq);
     t.events = cut.events;
@@ -750,17 +1160,17 @@ export class ThreadRegistry {
       },
     });
 
-    const write = t.writeQueue.then(async () => {
-      await this.deps.store.saveThread(
-        threadId,
-        {history: cut.history, events: cut.events},
-        {version: t.version},
-      );
+    const entry: LogEntry = {
+      kind: 'rewind',
+      toSeq: cut.events.at(-1)?.seq ?? -1,
+      checkpoint: change(history, cut.history),
+    };
 
-      t.version = await this.deps.store.threadVersion(threadId);
-      t.bytes = await this.deps.store.threadSize(threadId);
-      t.saved = cut.events.length;
-    });
+    const write = t.writeQueue.then(() =>
+      wasOpen
+        ? this.changeOpen(threadId, t, entry)
+        : this.changeIdle(threadId, t, entry),
+    );
 
     t.writing = true;
     const nextQueue = write
@@ -814,7 +1224,6 @@ export class ThreadRegistry {
     if (!ready()) return false;
     const t = await this.get(threadId);
     const write = t.writeQueue.then(async () => {
-      const savedHistory = await this.ensureHistory(threadId, t);
       if (
         (await store.runsElsewhere(threadId)) ||
         this.live.get(threadId) !== t ||
@@ -823,8 +1232,6 @@ export class ThreadRegistry {
         return false;
       if (t.events.some(e => e.type === 'mcp.update' && e.key === key))
         return true;
-
-      const history = t.session ? [...t.session.history] : savedHistory;
 
       const event: CoreEvent = {
         type: 'mcp.update',
@@ -837,34 +1244,25 @@ export class ThreadRegistry {
           Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1,
       };
 
-      const events = [...t.events, event];
+      const at = t.events.length;
 
       try {
-        await store.saveThread(
-          threadId,
-          {history, events},
-          {version: t.version},
-        );
+        await this.changeIdle(threadId, t, {kind: 'notice', events: [event]});
       } catch (err) {
         if (!(err instanceof ThreadMovedError)) throw err;
-        this.outdated(threadId, t);
 
         return false;
       }
 
       if (!store.thread(threadId) || this.live.get(threadId) !== t)
         return false;
-      t.events.splice(events.length - 1, 0, event);
-      t.fresh = false;
-      t.saved = Math.max(t.saved, events.length);
+      t.events.splice(at, 0, event);
+      t.saved = Math.max(t.saved, at + 1);
 
       if (valid() && !this.quitting) {
         this.deps.onEvent(event);
         this.deps.onAttention?.(threadId);
       }
-
-      t.version = await store.threadVersion(threadId);
-      t.bytes = await store.threadSize(threadId);
 
       return true;
     });
@@ -1000,6 +1398,9 @@ export class ThreadRegistry {
         },
       },
       history,
+      ...(t.open && {open: t.open}),
+      pauses: true,
+      takeIn: () => this.receive(threadId),
       ...(initialContextTokens !== undefined && {initialContextTokens}),
       loadThreadHistory: this.threadHistoryReader(),
       firstSeq: Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1,
@@ -1018,7 +1419,8 @@ export class ThreadRegistry {
           this.live.get(threadId)?.events ?? [],
         ),
       onEvent: event => this.onSessionEvent(threadId, t, event),
-      onCheckpoint: checkpoint => this.journal(threadId, t, checkpoint),
+      onCheckpoint: checkpoint =>
+        this.append(threadId, t, kindOf(checkpoint), {checkpoint}),
       saved: () => this.saved(threadId, t),
       memory: {
         ...(typeof harness.memory === 'object' && harness.memory),
@@ -1051,12 +1453,14 @@ export class ThreadRegistry {
           !this.quitting &&
           !this.live.get(threadId)?.session?.running
         ) {
-          this.persist(threadId);
+          this.append(threadId, t, 'summary');
         }
       },
       // An agent review: the reviewer's role, no edit tools, nobody to ask, and no memory.
       ...(meta.reviewOf && reviewerSession),
     });
+
+    t.open = undefined;
 
     return t.session;
   }
@@ -1172,6 +1576,7 @@ export class ThreadRegistry {
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
     this.runs.drop(id);
+    this.parked.delete(id);
     this.edits.delete(id);
     this.lastStatus.delete(id);
     // The end of its turn may come after it's gone, and is then ignored: say here that it went quiet.
@@ -1179,14 +1584,15 @@ export class ThreadRegistry {
   }
 
   /**
-   * Saves running turns as interrupted rather than cancelled, so they can be continued next time; stops their commands.
+   * Leaves running turns open rather than cancelled, so the next start goes on with them; stops their commands.
    * Later events and checkpoints are ignored, so stopping doesn't record the turn as cancelled.
    */
   async shutdown(): Promise<void> {
     const running = [...this.live].filter(([, t]) => t.session?.running);
     for (const [, t] of running) t.session?.flushPendingCheckpoints();
-    for (const [id, t] of running) this.journal(id, t);
+    for (const [id, t] of running) this.append(id, t, 'reply');
     this.quitting = true;
+    for (const timer of this.expiries.values()) clearTimeout(timer);
     for (const [, t] of running) t.session?.cancel();
     // They can't outlive the app; the next launch marks them as ended when it closed.
     for (const jobs of this.jobs.values()) jobs.stopAll();
@@ -1195,7 +1601,7 @@ export class ThreadRegistry {
     await this.runs.quit();
   }
 
-  /** Waits for all queued journal and thread saves to finish. */
+  /** Waits for all queued saves to finish. */
   async flush(threadId?: string): Promise<void> {
     if (threadId) return this.live.get(threadId)?.writeQueue;
     await Promise.all([...this.live.values()].map(t => t.writeQueue));
@@ -1278,6 +1684,7 @@ export class ThreadRegistry {
       stale: false,
       version: 0,
       saved: 0,
+      ...unrun(),
       bytes: 0,
       writeQueue: Promise.resolve(),
       writing: false,
@@ -1305,6 +1712,7 @@ export class ThreadRegistry {
       stale: false,
       version: 0,
       saved: 0,
+      ...unrun(),
       bytes: 0,
       writeQueue: Promise.resolve(),
       writing: true,
@@ -1345,14 +1753,23 @@ export class ThreadRegistry {
    * Checks in the background whether another host saved a newer version of `id`. If so, evicts our cached copy and
    * notifies the UI via `onThreadChanged` so the open view refreshes without blocking the initial switch.
    */
-  private revalidateInBackground(id: string, cachedVersion: number): void {
+  private revalidateInBackground(
+    id: string,
+    cachedVersion: number,
+    cachedSeq?: number,
+  ): void {
     if (this.revalidating.has(id)) return;
     this.revalidating.add(id);
 
-    void this.deps.store
-      .threadVersion(id)
-      .then(latest => {
-        if (latest === cachedVersion) return;
+    void Promise.all([
+      this.deps.store.threadVersion(id),
+      // A turn open elsewhere adds steps without the saved thread changing.
+      cachedSeq === undefined ? null : this.deps.store.runs.run(id),
+    ])
+      .then(([latest, run]) => {
+        const steps =
+          run !== null && run.state !== 'idle' && run.nextSeq !== cachedSeq;
+        if (latest === cachedVersion && !steps) return;
         const tail = this.tailCache.get(id);
         if (tail && tail.version === cachedVersion) this.tailCache.delete(id);
         const live = this.live.get(id);
@@ -1361,8 +1778,10 @@ export class ThreadRegistry {
           live &&
           live.version === cachedVersion &&
           !live.session?.running &&
+          !this.runs.owner(id) &&
           !live.writing
         ) {
+          live.session?.dispose();
           this.live.delete(id);
         }
 
@@ -1437,37 +1856,45 @@ export class ThreadRegistry {
     if (inflight) return inflight;
 
     const load = (async (): Promise<LiveThread> => {
-      const data = await this.deps.store.loadThreadEvents(
-        id,
-        this.runs.owner(id),
-      );
+      const data = await this.deps.store.openThread(id);
+      const {events, history, open, options, run, version, size} = data;
+      const mine = this.runs.owner(id) !== undefined;
+      const left =
+        open !== undefined &&
+        !mine &&
+        this.left(run) &&
+        !(run && isLive(run, Date.now())) &&
+        !(await this.deps.store.runsElsewhere(id));
 
-      const [version, bytes] =
-        !data.recovered && data.version !== undefined && data.size !== undefined
-          ? [data.version, data.size]
-          : await Promise.all([
-              this.deps.store.threadVersion(id),
-              this.deps.store.threadSize(id),
-            ]);
+      const shown = left ? closeTurn({history: [], events}, []).events : events;
+      const waiting = !mine && run?.state === 'waiting';
 
       const t: LiveThread = {
         session: null,
-        history: data.history,
-        events: data.events,
-        status: 'idle',
-        asking: new Set(),
+        history,
+        events: shown,
+        status: waiting ? 'waiting' : 'idle',
         stale: false,
-        // Loading may have recovered an interrupted turn and saved it, changing the file.
         version,
-        saved: data.events.length,
-        bytes,
+        saved: events.length,
+        ...unrun(),
+        nextSeq: run?.nextSeq ?? 0,
+        asking: new Set(
+          open?.asked.flatMap(a => (a.resolved ? [] : [a.requestId])),
+        ),
+        ...(open && {open}),
+        ...(options && {openOptions: options}),
+        ...(left && {shownEnd: shown.at(-1)!}),
+        bytes: size,
         writeQueue: Promise.resolve(),
         writing: false,
       };
 
+      if (waiting) this.parked.add(id);
       this.tailCache.delete(id);
       this.live.set(id, t);
-      if (await this.jobsLost(id, t.events)) this.persist(id);
+      if (!open && (await this.jobsLost(id, t.events)))
+        this.append(id, t, 'notice');
       void this.backfillContextBreakdown(id, t);
       this.evict(id);
 
@@ -1502,7 +1929,7 @@ export class ThreadRegistry {
         t.stale ||
         t.writing ||
         this.jobs.get(id)?.running().length ||
-        t.saved < t.events.length;
+        t.saved < t.events.length - (t.shownEnd ? 1 : 0);
 
       if (busy) continue;
       t.session?.dispose();
@@ -1530,7 +1957,7 @@ export class ThreadRegistry {
       !t.session?.running
     ) {
       if (event.type === 'job.updated' && event.state !== 'running') {
-        this.persist(threadId);
+        this.append(threadId, t, 'notice');
         // A command that failed after its turn ended is news the user should see, like a finished turn.
         if (event.state === 'exited' && event.exitCode !== 0)
           this.deps.onAttention?.(threadId);
@@ -1538,6 +1965,8 @@ export class ThreadRegistry {
 
       return;
     }
+
+    this.takeHanded(threadId, t, event);
 
     if (event.type === 'approval.request') t.asking.add(event.requestId);
     else if (event.type === 'approval.resolved')
@@ -1558,23 +1987,29 @@ export class ThreadRegistry {
       this.deps.store.updateThread(threadId, {
         updatedAt: Date.now(),
         catchUp: {turn: event.seq},
-        interrupted: false,
+        interrupted: undefined,
         failed: undefined,
       });
 
       this.ensureRun(threadId, t);
     }
 
-    // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile. And
-    // once it's answered, that it may have.
-    if (event.type === 'approval.request' || event.type === 'approval.resolved')
-      this.journal(threadId, t);
+    // A question is saved before the turn stops there, and an answer before its call runs.
+    if (event.type === 'approval.request')
+      this.append(
+        threadId,
+        t,
+        t.session?.asks(event.requestId) ? 'question' : 'reply',
+      );
+    else if (event.type === 'approval.resolved')
+      this.append(threadId, t, 'answer');
 
     if (event.type === 'turn.finished') {
       // A withdrawn turn leaves no trace: the session already took its message out of the history.
       if (event.withdrawn) {
         const start = t.events.findLastIndex(e => e.type === 'turn.started');
         t.events.length = Math.max(0, start);
+        t.saved = Math.min(t.saved, t.events.length);
         // Its start replaced the last real turn's outcome, which catch-up should still show.
         this.deps.store.updateThread(threadId, {catchUp: t.catchUpBefore});
         if (event.status === 'context-full')
@@ -1590,7 +2025,7 @@ export class ThreadRegistry {
         this.deps.store.updateThread(threadId, {interrupted: false});
       }
 
-      this.persist(threadId, true);
+      this.end(threadId, t, event);
       if (t.stale) this.retire(t);
       // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
       if (event.status !== 'cancelled') this.deps.onTurnFinished(threadId);
@@ -1614,80 +2049,138 @@ export class ThreadRegistry {
     return t.history;
   }
 
-  /** Saves the whole thread, which then holds everything the running turn's journal did; `end` also ends its run. */
-  private persist(threadId: string, end = false): void {
-    const t = this.live.get(threadId);
-    if (!t) return;
-
-    if (t.updating) {
-      void t.updating.then(() => {
-        if (this.live.get(threadId) === t) this.persist(threadId, end);
-      });
-
-      return;
-    }
-
-    if (t.session) t.history = [...t.session.history];
-    const events = [...t.events];
-    const historySnapshot = t.history !== null ? [...t.history] : null;
-    t.fresh = false;
-
-    this.enqueue(threadId, t, async () => {
-      const history = historySnapshot ?? [
-        ...(await this.ensureHistory(threadId, t)),
-      ];
-
-      const owner = this.runs.owner(threadId);
-
-      try {
-        await this.runs.patiently(() =>
-          this.deps.store.saveThread(
-            threadId,
-            {history, events},
-            owner ? {owner} : {version: t.version},
-          ),
-        );
-      } catch (err) {
-        if (err instanceof ThreadMovedError) this.outdated(threadId, t);
-        // Its last steps are saved one by one; whoever picks the thread up goes on from those.
-        this.runs.drop(threadId);
-        throw err;
-      }
-
-      t.version = await this.deps.store.threadVersion(threadId);
-      t.bytes = await this.deps.store.threadSize(threadId);
-      t.saved = Math.max(t.saved, events.length);
-      t.unsaved = undefined;
-      if (end) await this.settle(threadId);
-    });
-  }
-
-  /** Adds the turn's progress since the last save to its journal: how the conversation moved on, and the new events. */
-  private journal(
+  /** Adds what happened since the last save to the thread's log, with the inbox items it came from. */
+  private append(
     threadId: string,
     t: LiveThread,
-    checkpoint?: Checkpoint,
+    kind: EntryKind,
+    more: Pick<LogEntry, 'checkpoint' | 'toSeq'> = {},
+    release?: 'finish',
   ): void {
     if (this.quitting || this.live.get(threadId) !== t) return;
-    const events = t.events.slice(t.saved);
-    if (!checkpoint && events.length === 0) return;
-    // The next checkpoint mustn't repeat these events while this one is being saved.
+    const events = t.events.slice(t.saved).filter(e => e !== t.shownEnd);
+    if (more.checkpoint) this.takeSteered(t);
+    const took = t.took.splice(0);
+    const empty = !more.checkpoint && !release && events.length === 0;
+    if (empty && took.length === 0) return;
+    // The next step mustn't repeat these events while this one is being saved.
     t.saved = t.events.length;
-    const step: RunStep = {
-      journal: {...(checkpoint ? {checkpoint} : {}), events},
-      ...(t.asking.size > 0 && {asking: true}),
+    t.fresh = false;
+    const entry: LogEntry = {
+      kind,
+      ...more,
+      ...(events.length > 0 && {events}),
     };
+
+    const last = took.at(-1);
+    const entries = empty
+      ? took
+      : last?.kind === kind
+        ? [...took.slice(0, -1), {...last, ...entry}]
+        : [...took, entry];
 
     this.enqueue(threadId, t, async () => {
       if (t.unsaved !== undefined) return;
 
       try {
-        await this.runs.append(threadId, step);
+        if (!this.runs.owner(threadId)) {
+          for (const e of entries) await this.changeIdle(threadId, t, e);
+
+          return;
+        }
+
+        const step = {entries: [...t.deferred, ...entries]};
+        const seq = await this.runs.append(threadId, {
+          ...step,
+          ...(release && {release}),
+        });
+        // Something came in as the turn ended: the thread stays here to go on with that.
+        if (seq === null) await this.runs.append(threadId, step);
+        t.deferred = [];
+        if (seq !== null && release) await this.released(threadId, t, seq);
       } catch (err) {
         t.unsaved = err;
         throw err;
       }
     });
+  }
+
+  /** The turn is over: the end of it lets the thread go, unless something else waits for it. */
+  private end(
+    threadId: string,
+    t: LiveThread,
+    event: Extract<CoreEvent, {type: 'turn.finished'}>,
+  ): void {
+    const untaken = t.handed.splice(0).map(h => h.item);
+
+    // When something stopped the turn, the user decides what happens with messages it didn't get to.
+    if (untaken.length > 0 && event.status !== 'completed')
+      this.enqueue(threadId, t, async () => {
+        for (const {messageId} of untaken)
+          await this.runs.patiently(() =>
+            this.deps.store.runs.withdraw(threadId, messageId),
+          );
+
+        this.deps.onUntaken?.(
+          threadId,
+          untaken.map(i => ({id: i.messageId, message: messageOf(i)!})),
+        );
+      });
+
+    this.append(
+      threadId,
+      t,
+      'end',
+      event.withdrawn ? {toSeq: t.events.at(-1)?.seq ?? -1} : {},
+      'finish',
+    );
+  }
+
+  /** Changes a thread nobody runs. While a turn is open there, the change waits for it to go on. */
+  private async changeIdle(
+    threadId: string,
+    t: LiveThread,
+    entry: LogEntry,
+  ): Promise<void> {
+    const {store} = this.deps;
+
+    if (await store.runs.appendIdle(threadId, t.version, entry)) {
+      t.fresh = false;
+      t.version = await store.threadVersion(threadId);
+      t.bytes = await store.threadSize(threadId);
+      t.nextSeq = (await store.runs.run(threadId))?.nextSeq ?? t.nextSeq;
+
+      return;
+    }
+
+    const run = await store.runs.run(threadId);
+    const same = t.version === (await store.threadVersion(threadId));
+
+    if (run === null && same) {
+      // The log starts with the first thing put in it.
+      await this.changeOpen(threadId, t, entry);
+    } else if (run?.state !== 'idle' && same) t.deferred.push(entry);
+    else {
+      this.outdated(threadId, t);
+      throw new ThreadMovedError(threadId);
+    }
+  }
+
+  /** Changes a thread by taking it for a moment, whatever it was in the middle of. */
+  private async changeOpen(
+    threadId: string,
+    t: LiveThread,
+    entry: LogEntry,
+  ): Promise<void> {
+    const messageId = randomUUID();
+    await this.runs.put(threadId, {messageId, body: null});
+    if (!(await this.runs.take(threadId))) throw new ThreadMovedError(threadId);
+    const entries = [{kind: 'message' as const, messageId}, entry];
+    const release = 'finish' as const;
+    const seq = await this.runs.append(threadId, {entries, release});
+    if (seq !== null) return this.released(threadId, t, seq);
+    await this.runs.append(threadId, {entries});
+    this.deps.onWaiting?.(threadId);
   }
 
   /** Waits until the turn's steps so far are saved; rejects when they can't be, which stops the turn. */
@@ -1709,7 +2202,8 @@ export class ThreadRegistry {
         this.runs.put(threadId, {messageId, body: null}),
       );
 
-      if (await this.runs.take(threadId)) this.runs.takeIn(threadId, messageId);
+      if (await this.runs.take(threadId))
+        t.deferred.unshift({kind: 'message', messageId});
       else {
         await this.deps.store.runs.withdraw(threadId, messageId);
         this.lose(threadId);
@@ -1723,6 +2217,7 @@ export class ThreadRegistry {
     if (t.session?.running) return this.lose(threadId);
     t.session?.dispose();
     this.live.delete(threadId);
+    if (t.status !== 'idle') this.deps.onStatusChanged();
     this.deps.onThreadChanged(threadId);
   }
 
@@ -1772,6 +2267,7 @@ export class ThreadRegistry {
 
     if (t.session) {
       t.history = [...t.session.history];
+      t.open = t.session.openTurn;
       t.session.dispose();
     }
 
@@ -1831,11 +2327,36 @@ function leadsOf(
   return leads;
 }
 
-/** What a client asks of a running turn, sent through the inbox from a device that doesn't run it. */
-export type ControlMessage = Exclude<ClientMsg, {type: 'session.message'}>;
+const openTurn = (t: LiveThread): OpenTurn | undefined =>
+  t.session ? t.session.openTurn : t.open;
 
-export function controlOf(item: InboxItem): ControlMessage | undefined {
-  const body = item.body as {control?: ControlMessage} | null;
+/** The state of a thread that hasn't been run here since it was loaded. */
+const unrun = () => ({
+  nextSeq: 0,
+  took: [],
+  handed: [] as Handed[],
+  seen: new Set<string>(),
+  deferred: [],
+});
 
-  return body?.control;
+/** What a checkpoint adds to the conversation. */
+function kindOf({messages, pending}: Checkpoint): EntryKind {
+  if (pending.length > 0) return 'tool_result';
+
+  switch (messages.at(-1)?.role) {
+    case 'user':
+      return 'message';
+    case 'tool':
+      return 'tool_result';
+    default:
+      return 'reply';
+  }
+}
+
+/** The checkpoint that turns one history into another. */
+function change(from: readonly unknown[], to: History): Checkpoint {
+  let at = 0;
+  while (at < to.length && isDeepStrictEqual(from[at], to[at])) at++;
+
+  return {at, messages: to.slice(at), pending: []};
 }

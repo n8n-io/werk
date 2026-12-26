@@ -66,6 +66,7 @@ export function remoteRuns(
     run: id => ask('run', [id], r => r.run(id)),
     work: (place, maxAgeMs) =>
       ask('work', [place, maxAgeMs], r => r.work(place, maxAgeMs)),
+    open: () => ask('open', [], r => r.open()),
     heldIds: place => ask('heldIds', [place], r => r.heldIds(place)),
     disown: async host => {
       await ask('disown', [host], r => r.disown(host));
@@ -150,6 +151,7 @@ function olderServerRuns(call: Call): ThreadRuns {
     withdraw: (id, messageId) => runs.withdraw(id, messageId),
     run: id => runs.run(id),
     work: async () => [],
+    open: async () => [],
     heldIds: async () => [],
     disown: async () => {},
   };

@@ -52,8 +52,8 @@ export const isLive = (run: ThreadRun, now: number): boolean =>
   run.owner !== null && run.ownerUntil > now;
 
 /**
- * Something new for the thread's inbox. A new message gives the thread its tries back and, when nobody is running it,
- * moves it to where the message came from. Null when there is nothing to stop.
+ * Something new for the thread's inbox. It gives the thread its tries back, and a message moves a thread nobody runs to
+ * where it came from; an answer or a stop is for the turn where it is. Null when there is no turn for those.
  */
 export function onPut(
   run: ThreadRun,
@@ -66,7 +66,7 @@ export function onPut(
     ...run,
     tries: 0,
     lastAt: now,
-    place: isLive(run, now) ? run.place : item.place,
+    place: isLive(run, now) || item.stops ? run.place : item.place,
   };
 }
 
@@ -141,6 +141,16 @@ export function onIdleAppend(
   return {...run, nextSeq, foldedSeq: nextSeq, lastAt: now};
 }
 
+/**
+ * The run after an app from before logs replaced the saved conversation, which it may while nobody has the thread. It
+ * knew nothing of a turn left open here, so the conversation goes on from what it saved.
+ */
+export const onReplaced = (run: ThreadRun): ThreadRun => ({
+  ...run,
+  state: 'idle',
+  foldedSeq: run.nextSeq,
+});
+
 /** The run after the log takes in what an app from before logs left: the saved conversation, and maybe an open turn. */
 export function onSeed(
   run: ThreadRun,
@@ -164,6 +174,16 @@ export function onQuit(run: ThreadRun, owner: string): ThreadRun | null {
     ? {...run, owner: null, ownerUntil: 0, tries: Math.max(0, run.tries - 1)}
     : null;
 }
+
+/** Whether a cut-off run was left for the user: it was picked up too often, or it's too long ago. */
+export const gaveUp = (
+  run: ThreadRun,
+  maxAgeMs: number,
+  now: number,
+): boolean =>
+  run.state === 'running' &&
+  !isLive(run, now) &&
+  (run.tries >= MAX_TRIES || run.lastAt <= now - maxAgeMs);
 
 /** Whether somebody should pick the thread up: it was cut off lately, or a message waits that nobody is running. */
 export function needsPickup(

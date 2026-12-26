@@ -6,13 +6,15 @@ import {gunzipSync, gzipSync} from 'node:zlib';
 import type {AgentRecord, AgentStore} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
 
-import {hostOf, isLive} from '../../data/runs/run-rules';
-import type {ThreadWriter} from '../../data/runs/thread-runs';
 import {
-  isStaleJournal,
-  type JournalEntry,
-  recoverThread,
-} from '../../threads/thread-recovery';
+  type FoldedThread,
+  foldThread,
+  type LogEntry,
+  seedEntries,
+} from '../../data/runs/log-entry';
+import {hostOf, isLive, type ThreadRun} from '../../data/runs/run-rules';
+import type {ThreadWriter} from '../../data/runs/thread-runs';
+import {isStaleJournal, type JournalEntry} from '../../threads/thread-recovery';
 import {TurnHistory} from '../../threads/turn-history';
 import {writeFileAtomic} from '../durable-file';
 import {FileThreadLog, type ThreadLog} from './thread-log';
@@ -37,6 +39,17 @@ export interface ThreadDirs {
   turns: string;
   imported: string;
 }
+
+/** A thread as loaded, with the run its log had just before; see `ThreadFiles.load`. */
+export interface LoadedThread extends FoldedThread {
+  run: ThreadRun | null;
+  version: number;
+  size: number;
+}
+
+const turnOpen = (events: readonly CoreEvent[]): boolean =>
+  events.findLastIndex(e => e.type === 'turn.started') >
+  events.findLastIndex(e => e.type === 'turn.finished');
 
 /**
  * Each thread's own things: its conversation and a running turn's journal (in its ThreadLog), and in the threads
@@ -142,144 +155,51 @@ export class ThreadFiles {
     return finish?.type === 'turn.finished' && finish.status === 'interrupted';
   }
 
-  /** A running turn's steps so far. */
-  async journal(id: string): Promise<JournalEntry[]> {
-    return this.log.journal(id);
-  }
-
   /**
-   * The thread as last saved. When a turn was running as the app quit or crashed, its journal is replayed so the steps it
-   * finished are kept, the turn is marked interrupted, and the result is saved in place of the journal.
+   * The thread as its log says: what's saved, and the steps of an open turn. Reading changes nothing. `run` is from
+   * before the rest was read, so whoever takes the thread can tell by it whether this is still all there is.
    */
-  async load(
-    id: string,
-    save: (data: ThreadData) => Promise<void> | void = data =>
-      this.write(id, data),
-    beforeRecover?: () => boolean,
-    /** The run this is for: its thread is ours to recover, though somebody has it. */
-    owner?: string,
-  ): Promise<ThreadData> {
-    if (this.log.recover) {
-      const journal = await this.log.journal(id);
-
-      if (
-        journal.length > 0 &&
-        !(await this.busy(id, journal, owner)) &&
-        (!beforeRecover || beforeRecover())
-      ) {
-        const res = await this.log.recover(id, {
-          eventsOnly: false,
-          ...(owner && {owner}),
-        });
-
-        return {events: res.events, history: res.history ?? []};
-      }
-
-      const saved = await this.log.read(id);
-      if (journal.length === 0 || (await this.busy(id, journal, owner)))
-        return saved;
-      const {recovered, ...data} = recoverThread(saved, journal);
-      if (recovered) await save(data);
-      await this.clearJournal(id);
-
-      return data;
-    }
-
-    const [saved, journal] = await Promise.all([
+  async load(id: string): Promise<LoadedThread> {
+    const run = await this.log.runs.run(id);
+    // Before what's saved: when the turn ends meanwhile, its steps are in both rather than in neither.
+    const steps = await this.steps(id);
+    const [saved, version, size] = await Promise.all([
       this.log.read(id),
-      this.log.journal(id),
+      this.log.version(id),
+      this.log.size(id),
     ]);
 
-    // Another running copy of the app is writing this turn right now; show what's saved without closing it.
-    if (await this.busy(id, journal, owner)) return saved;
-    const {recovered, ...data} = recoverThread(saved, journal);
-    if (recovered) await save(data);
-    if (journal.length) await this.clearJournal(id);
-
-    return data;
+    return {...foldThread(saved, steps), run, version, size};
   }
 
-  /**
-   * Like `load`, but skips reading and unpacking `history` when there's no journal to recover and the log supports
-   * reading events alone. Opening a thread to read it only needs events; history loads on demand when a turn starts.
-   * When the log supports `readEventsWithMeta`, reads events, journal, version, and size in a single round-trip.
-   */
+  /** As `load`, leaving out the history when that saves reading it, which is most of the time. */
   async loadEvents(
     id: string,
-    save: (data: ThreadData) => void | Promise<void> = data =>
-      this.write(id, data),
-    beforeRecover?: () => boolean,
-    owner?: string,
-  ): Promise<{
-    events: CoreEvent[];
-    history: History | null;
-    recovered: boolean;
-    version?: number;
-    size?: number;
-  }> {
-    if (this.log.readEventsWithMeta) {
-      const {events, journal, version, size} =
-        await this.log.readEventsWithMeta(id);
-
-      if (journal.length === 0 || (await this.busy(id, journal, owner))) {
-        return {events, history: null, recovered: false, version, size};
-      }
-
-      if (this.log.recover && (!beforeRecover || beforeRecover())) {
-        const res = await this.log.recover(id, {
-          eventsOnly: true,
-          ...(owner && {owner}),
-        });
-
-        return {
-          events: res.events,
-          history: res.history,
-          recovered: res.recovered,
-          version: res.version,
-          size: res.size,
-        };
-      }
-
-      const data = await this.load(id, save, beforeRecover, owner);
-
-      return {events: data.events, history: data.history, recovered: true};
-    }
-
-    const [journal, readResult] = await Promise.all([
-      this.log.journal(id),
-      this.log.readEvents
-        ? this.log.readEvents(id).then(events => ({events, history: null}))
-        : this.log
-            .read(id)
-            .then(saved => ({events: saved.events, history: saved.history})),
+  ): Promise<Omit<LoadedThread, 'history'> & {history: History | null}> {
+    if (!this.log.readEventsWithMeta) return this.load(id);
+    const [run, {events, journal, entries, version, size}] = await Promise.all([
+      this.log.runs.run(id),
+      this.log.readEventsWithMeta(id),
     ]);
 
-    if (journal.length === 0 || (await this.busy(id, journal, owner))) {
-      return {
-        events: readResult.events,
-        history: readResult.history,
-        recovered: false,
-      };
-    }
+    const steps = entries ?? (await this.log.runs.entries(id));
+    if (steps.length > 0 || journal.length > 0 || turnOpen(events))
+      return this.load(id);
 
-    if (this.log.recover && (!beforeRecover || beforeRecover())) {
-      const res = await this.log.recover(id, {
-        eventsOnly: true,
-        ...(owner && {owner}),
-      });
+    return {events, history: null, run, version, size};
+  }
 
-      return {
-        events: res.events,
-        history: res.history,
-        recovered: res.recovered,
-        version: res.version,
-        size: res.size,
-      };
-    }
+  /** The steps the saved conversation doesn't hold yet, from the log or from an app from before logs. */
+  private async steps(id: string): Promise<LogEntry[]> {
+    const entries = await this.log.runs.entries(id);
+    if (entries.length > 0) return entries;
+    const journal = await this.log.journal(id);
+    if (journal.length === 0) return [];
+    const saved = await this.log.read(id);
 
-    const data = await this.load(id, save, beforeRecover, owner);
-
-    return {events: data.events, history: data.history, recovered: true};
+    return isStaleJournal(saved.events, journal)
+      ? []
+      : seedEntries(saved, journal).entries;
   }
 
   /**
@@ -332,17 +252,17 @@ export class ThreadFiles {
     };
   }
 
-  /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
+  /** The thread's events with an open turn's steps, read only. */
   async peekEvents(id: string): Promise<CoreEvent[]> {
-    const journal = await this.log.journal(id);
-    if (journal.length === 0 && this.log.readEvents)
-      return this.log.readEvents(id);
-
-    return recoverThread(await this.log.read(id), journal).events;
+    return (await this.loadEvents(id)).events;
   }
 
-  /** The thread's history as saved, read only; a running turn's journal isn't replayed. */
+  /** The thread's history with an open turn's steps, read only. */
   async peekHistory(id: string): Promise<History> {
+    const steps = await this.steps(id);
+    if (steps.length > 0)
+      return foldThread(await this.log.read(id), steps).history;
+
     return this.log.readHistory
       ? this.log.readHistory(id)
       : (await this.log.read(id)).history;
@@ -380,15 +300,7 @@ export class ThreadFiles {
     return run && isLive(run, Date.now()) ? hostOf(run.owner!) : null;
   }
 
-  private async busy(
-    id: string,
-    journal: JournalEntry[],
-    owner?: string,
-  ): Promise<boolean> {
-    return !owner && (await this.log.writtenElsewhere(id, journal));
-  }
-
-  async clearJournal(id: string): Promise<void> {
+  private async clearJournal(id: string): Promise<void> {
     await this.log.clearJournal(id);
   }
 
@@ -457,21 +369,17 @@ export class ThreadFiles {
   }
 
   /**
-   * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
-   * as they are (nothing is recovered), and its folders.
+   * Everything stored for a thread, for exporting it: its conversation, an open turn's steps included, and its folders.
    */
   async sources(
     id: string,
   ): Promise<ThreadDirs & {saved: ThreadData; journal: JournalEntry[]}> {
     this.flushAgentSaves(this.agentsDir(id));
-    const [saved, journal] = await Promise.all([
-      this.log.read(id),
-      this.log.journal(id),
-    ]);
+    const {history, events} = await this.load(id);
 
     return {
-      saved,
-      journal,
+      saved: {history, events},
+      journal: [],
       ...this.dirs(id),
     };
   }

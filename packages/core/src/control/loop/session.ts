@@ -96,6 +96,7 @@ import {
   ApprovalFlow,
   narrowerPolicy,
   PausedError,
+  waited,
 } from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
@@ -355,6 +356,20 @@ export class Session {
       undefined,
       open,
     );
+  }
+
+  /** Answers a question for a user who isn't there: its call is skipped, and the turn can go on. */
+  expire(requestId: string, afterMs: number): void {
+    this.approvals.respond(requestId, {
+      approved: false,
+      expired: true,
+      note: `Nobody answered in ${waited(afterMs)}`,
+    });
+  }
+
+  /** How many messages the user steered the turn with aren't part of the conversation yet; the last ones sent. */
+  get steersWaiting(): number {
+    return this.steers.length;
   }
 
   get running(): boolean {

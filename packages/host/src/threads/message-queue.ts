@@ -41,12 +41,10 @@ export interface MessageQueueDeps {
   keep?(threadId: string, message: QueuedMessage): Promise<void>;
   /** Forgets a saved message the user or a bot took out of the queue. */
   drop?(threadId: string, id: string): Promise<void>;
-  /** The running turn took the message in. */
-  taken?(threadId: string, id: string): void;
-  /** Hands the message to the running turn; false when no turn is running. */
-  steer(threadId: string, message: OutgoingMessage): boolean;
-  /** Withdraws the nth message handed to the running turn; false when the turn already took it. */
-  unsteer(threadId: string, index: number): boolean;
+  /** Hands the message to the running turn, which says so with `taken`, or gives it back with `putBack`. */
+  steer(threadId: string, message: QueuedMessage): Promise<void>;
+  /** Takes back a message handed to the running turn; false when the turn already took it. */
+  unsteer(threadId: string, id: string): Promise<boolean>;
   cancel(threadId: string): void;
   onChanged(
     threadId: string,
@@ -430,7 +428,7 @@ export class MessageQueue {
 
     if (this.deps.held(threadId) && !this.deps.running(threadId)) return;
 
-    if (!this.deps.running(threadId) || !this.deps.steer(threadId, message)) {
+    if (!this.deps.running(threadId)) {
       this.sendNow(threadId, id);
 
       return;
@@ -438,15 +436,57 @@ export class MessageQueue {
 
     message.steering = true;
     this.changed(threadId);
+    void this.queue(threadId)
+      .saving.then(() => this.deps.steer(threadId, message))
+      .catch(err => {
+        console.error("Couldn't steer the agent with a message:", err);
+        this.putBack(threadId, [message]);
+      });
+  }
+
+  /** The conversation took the message in, as a turn of its own or into the running one. */
+  taken(threadId: string, id: string): void {
+    const q = this.threads.get(threadId);
+    if (!q?.messages.some(m => m.id === id)) return;
+    q.messages = q.messages.filter(m => m.id !== id);
+    q.kept.delete(id);
+    this.changed(threadId);
+  }
+
+  /** Messages the running turn ended without taking go back to waiting, first in line. */
+  putBack(threadId: string, messages: readonly QueuedMessage[]): void {
+    const q = this.queue(threadId);
+    const known = new Map(q.messages.map(m => [m.id, m]));
+
+    for (const m of messages) {
+      q.kept.delete(m.id);
+      const waiting = known.get(m.id);
+      if (waiting) waiting.steering = false;
+    }
+
+    q.messages.unshift(
+      ...messages.filter(m => !known.has(m.id)).map(m => ({...m})),
+    );
+    this.refreshBotPauseState(threadId);
+    this.changed(threadId);
+
+    if (messages.some(m => m.id === q.sendNext))
+      setImmediate(() => {
+        if (this.deps.running(threadId) || this.deps.held(threadId)) return;
+        const id = q.sendNext;
+        q.sendNext = undefined;
+        if (id) this.send(threadId, id);
+      });
   }
 
   /** Takes back a message handed to the running turn, if the turn hasn't read it yet; it goes back to waiting. */
   unsteer(threadId: string, id: string): void {
-    const steering = this.list(threadId).filter(m => m.steering);
-    const index = steering.findIndex(m => m.id === id);
-    if (index === -1 || !this.deps.unsteer(threadId, index)) return;
-    steering[index]!.steering = false;
-    this.changed(threadId);
+    const message = this.list(threadId).find(m => m.id === id);
+    if (!message?.steering) return;
+    void this.deps
+      .unsteer(threadId, id)
+      .then(back => back && this.putBack(threadId, [message]))
+      .catch(err => console.error("Couldn't take a message back:", err));
   }
 
   /** Drops a waiting message; one already handed to the running turn can't be taken back. */
@@ -555,19 +595,6 @@ export class MessageQueue {
 
     if (!q) return;
 
-    if (event.type === 'turn.steered') {
-      // The session takes steered messages in the order they were handed over.
-      const at = q.messages.findIndex(m => m.steering);
-
-      if (at !== -1) {
-        const [taken] = q.messages.splice(at, 1);
-        q.kept.delete(taken!.id);
-        this.deps.taken?.(threadId, taken!.id);
-      }
-
-      this.changed(threadId);
-    }
-
     // The session reports the end of a turn just before it stops running, so the next one starts after.
     if (event.type === 'turn.finished')
       setImmediate(() => this.turnFinished(threadId, event.status));
@@ -579,12 +606,10 @@ export class MessageQueue {
 
     q.lastActivityAt = this.now();
 
-    // Steered messages the turn ended before taking go back to waiting.
-    for (const m of q.messages) {
-      m.steering = false;
-      m.interrupting = false;
-    }
+    for (const m of q.messages) m.interrupting = false;
 
+    // The turn it was handed to has yet to give it back.
+    if (q.messages.some(m => m.id === q.sendNext && m.steering)) return;
     const sendNext = q.sendNext;
     q.sendNext = undefined;
 
@@ -611,11 +636,11 @@ export class MessageQueue {
   private nextDrainable(threadId: string): QueuedMessage | undefined {
     const q = this.threads.get(threadId);
     if (!q) return undefined;
-    const regular = q.messages.find(m => !m.botQueue);
+    const regular = q.messages.find(m => !m.botQueue && !m.steering);
     if (regular) return regular;
     if (q.botPaused || this.deps.botHeld?.(threadId)) return undefined;
 
-    return q.messages.find(m => m.botQueue);
+    return q.messages.find(m => m.botQueue && !m.steering);
   }
 
   private tryDrainBotQueue(threadId: string): void {

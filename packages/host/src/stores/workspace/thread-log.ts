@@ -155,6 +155,8 @@ export interface ThreadLog {
    */
   readEventsWithMeta?(id: string): Promise<{
     events: CoreEvent[];
+    /** The log's entries the events don't hold yet; absent from servers that keep no log. */
+    entries?: LogEntry[];
     journal: JournalEntry[];
     version: number;
     size: number;
@@ -336,7 +338,9 @@ export class FileThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}`;
+    const run = await this.runs.run(id);
+
+    return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}:${run?.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {

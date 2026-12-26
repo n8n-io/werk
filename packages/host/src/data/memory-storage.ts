@@ -188,7 +188,7 @@ class MemoryThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    return `${await this.version(id)}:${this.journals.get(id)?.version ?? 0}`;
+    return `${await this.version(id)}:${this.journals.get(id)?.version ?? 0}:${this.kept.get(id)?.run.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {

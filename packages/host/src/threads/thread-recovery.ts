@@ -75,16 +75,25 @@ export function recoverThread(
     }
   }
 
+  return {...closeTurn({history, events}, pending), recovered: true};
+}
+
+/** Ends the turn a thread stopped in the middle of, for reading it or because nobody will go on with it. */
+export function closeTurn(
+  data: ThreadData,
+  pending: Checkpoint['pending'],
+): ThreadData {
+  const history = [...data.history];
   // Results that came in for the reply being worked through are kept; the model needn't redo those calls.
   const {answered} = lastCalls(history);
   const kept = pending.filter(p => !answered.has(p.toolCallId));
   if (kept.length) history.push({role: 'tool', content: kept});
-  const awaiting = awaitingApproval(events);
+  const awaiting = awaitingApproval(data.events);
   closeUnansweredCalls(history, c =>
     awaiting.has(c.toolCallId) ? 'not-run' : 'interrupted',
   );
 
-  return {history, events: closeInterruptedTurn(events), recovered: true};
+  return {history, events: closeInterruptedTurn(data.events)};
 }
 
 /** A turn that was running when the app quit or crashed never finished; mark it interrupted, with what it used. */

@@ -27,7 +27,6 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
-import {RESUME_MESSAGE} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 import type {
@@ -110,11 +109,15 @@ import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
 import {smallThreadModel} from './thread-model';
 import {AgentReviews} from './threads/agent-review';
+import {
+  type ControlMessage,
+  messageItem,
+  messageOf,
+} from './threads/inbox-items';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
-import {controlOf} from './threads/thread-registry';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
@@ -265,6 +268,8 @@ export class AppContext {
   readonly botNotices: BotNotices;
   /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
   private readonly startingTurns = new Set<string>();
+  /** Threads that got something while a turn was starting in them. */
+  private readonly againAfter = new Set<string>();
   /** Monotonic token for active turn cleanup. */
   private nextTurnToken = 0;
   /** Turn start timestamps, TTFT, cost, and tool-call counts keyed by thread id, for duration & usage telemetry. */
@@ -675,12 +680,18 @@ export class AppContext {
       store,
       place: this.place,
       ...(this.env.runTiming && {timing: this.env.runTiming}),
-      onWaiting: threadId => {
-        if (this.startingTurns.has(threadId)) return;
-        void this.run(threadId).catch(err =>
-          console.error(`Couldn't go on with thread ${threadId}:`, err),
-        );
-      },
+      onWaiting: threadId => this.goOn(threadId),
+      onTaken: (threadId, messageId) => this.queue.taken(threadId, messageId),
+      onUntaken: (threadId, messages) =>
+        this.queue.putBack(
+          threadId,
+          messages.map(({id, message: {firstTurn: _, ...message}}) => ({
+            ...message,
+            id,
+            steering: false,
+            queuedAt: Date.now(),
+          })),
+        ),
       runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
         this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
       globalSkillDirs: linuxSkills
@@ -1134,7 +1145,7 @@ export class AppContext {
 
     const waitingFrom = new Map<string, string>();
     this.queue = new MessageQueue({
-      running: threadId => this.threads.running(threadId),
+      running: threadId => this.threads.busy(threadId),
       held: threadId => this.gitQueue.holds(threadId),
       botHeld: threadId =>
         this.store.thread(threadId)?.board?.botReview?.phase === 'waiting',
@@ -1156,13 +1167,13 @@ export class AppContext {
       drop: async (threadId, id) => {
         await this.store.runs.withdraw(threadId, id);
       },
-      taken: (threadId, id) => this.threads.runs.takeIn(threadId, id),
-      steer: (threadId, {text, attachments, intent}) =>
-        this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??
-        false,
-      unsteer: (threadId, index) =>
-        this.threads.liveSession(threadId)?.unsteer(index) ?? false,
-      cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
+      steer: (threadId, message) =>
+        this.send(threadId, messageItem(plain(message))),
+      unsteer: (threadId, id) => this.threads.unsteer(threadId, id),
+      cancel: threadId =>
+        void this.tell(threadId, {type: 'session.cancel'}).catch(err =>
+          console.error("Couldn't stop a turn:", err),
+        ),
       onChanged: (threadId, queued, botQueue) => {
         if (!queued.length) setImmediate(() => this.botEvents?.idle(threadId));
         push('queueChanged', {
@@ -1318,26 +1329,57 @@ export class AppContext {
     message: OutgoingMessage,
     canStart?: () => boolean,
   ): Promise<void> {
-    const {id, text, attachments, intent, external, edited, typed, firstTurn} =
-      message;
-
     await this.run(
       threadId,
-      {
-        messageId: id ?? randomUUID(),
-        body: {
-          message: {
-            text,
-            attachments,
-            ...(intent && {intent}),
-            ...(external && {external}),
-            ...(edited && {edited}),
-            ...(typed && {typed}),
-            ...(firstTurn && {firstTurn}),
-          },
-        },
-      },
+      messageItem(plain({...message, id: message.id ?? randomUUID()})),
       canStart,
+    );
+  }
+
+  /** Gives an answer or a stop to the turn it's for, wherever that runs. */
+  async tell(threadId: string, control: ControlMessage): Promise<void> {
+    const elsewhere =
+      !this.threads.busy(threadId) &&
+      (await this.store.runsElsewhere(threadId));
+
+    const session = this.threads.liveSession(threadId);
+
+    // Only answers and stops are part of the conversation; the rest is for whoever has the session.
+    if (
+      !elsewhere &&
+      control.type !== 'approval.respond' &&
+      control.type !== 'session.cancel'
+    )
+      return (await this.threads.session(threadId)).handle(control);
+    // At once: saving it is for when the app closes before the turn has stopped.
+    if (control.type === 'session.cancel') session?.cancel();
+    await this.send(threadId, {
+      messageId: randomUUID(),
+      body: {control},
+      stops: true,
+    });
+  }
+
+  /** Leaves an item for the thread's turn, and has it taken in when that's here. */
+  private async send(threadId: string, item: InboxItem): Promise<void> {
+    if (!(await this.threads.runs.put(threadId, item))) return;
+    if (this.threads.running(threadId)) await this.threads.receive(threadId);
+    else this.goOn(threadId);
+  }
+
+  /** Goes on with a thread something waits for, or that was cut off. */
+  private goOn(threadId: string): void {
+    if (this.threads.running(threadId)) return;
+
+    // It may have looked already: once more when it's done.
+    if (this.startingTurns.has(threadId)) {
+      this.againAfter.add(threadId);
+
+      return;
+    }
+
+    void this.run(threadId).catch(err =>
+      console.error(`Couldn't go on with thread ${threadId}:`, err),
     );
   }
 
@@ -1367,6 +1409,7 @@ export class AppContext {
   async pickUp(): Promise<void> {
     if (this.env.ephemeral) return;
     const maxAge = this.env.cloudOnly ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
+    await this.threads.noteOpen(await this.store.runs.open());
 
     for (const id of await this.store.runs.work(this.place, maxAge)) {
       const thread = this.store.thread(id);
@@ -1384,8 +1427,8 @@ export class AppContext {
   }
 
   /**
-   * Runs the first message waiting for the thread, after leaving `item` in its inbox. With none waiting, goes on with
-   * the turn that was cut off.
+   * Goes on with the thread after leaving `item` in its inbox: with its open turn, which takes in what waits, or else
+   * with the first message waiting.
    */
   private async run(
     threadId: string,
@@ -1402,18 +1445,15 @@ export class AppContext {
       if (!waiting) return;
 
       try {
+        const open = this.threads.openTurn(threadId);
         const next = waiting.find(i => !i.held && messageOf(i));
-        const message = next
-          ? messageOf(next)!
-          : (await this.threads.lastEnded(threadId)) === 'interrupted'
-            ? RESUME
-            : undefined;
 
-        // Answers and stops for a turn that is over have nothing left to do.
-        for (const i of waiting)
-          if (controlOf(i)) this.threads.runs.takeIn(threadId, i.messageId);
+        if (!open && !next) {
+          // Answers and stops for a turn that is over have nothing left to do.
+          this.threads.takeIn(threadId, waiting);
 
-        if (!message) return await this.threads.settle(threadId);
+          return await this.threads.settle(threadId);
+        }
 
         await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
         const session = await this.threads.session(threadId);
@@ -1421,36 +1461,42 @@ export class AppContext {
           throw new Error('This delivery is no longer ready.');
 
         // Picking an archived thread back up brings it back.
-        const archived = this.store.thread(threadId)?.archivedAt;
+        const archived = next && this.store.thread(threadId)?.archivedAt;
         if (archived)
           this.store.updateThread(threadId, {archivedAt: undefined});
         if (this.store.claimThreadOwnership(threadId) || archived)
           this.broadcastWorkspace();
 
-        if (next) this.threads.runs.takeIn(threadId, next.messageId);
-        this.handle(threadId, session, message);
+        if (open) {
+          this.drive(threadId, () => session.resume(open.options));
+
+          return;
+        }
+
+        this.threads.takeIn(threadId, waiting, next);
+        const {firstTurn, ...message} = messageOf(next!)!;
+        this.drive(threadId, () =>
+          session.handle({type: 'session.message', ...message}, firstTurn),
+        );
       } catch (err) {
         await this.threads.abandon(threadId, item?.messageId);
         throw err;
       }
     } finally {
       this.startingTurns.delete(threadId);
+      if (this.againAfter.delete(threadId)) this.goOn(threadId);
     }
   }
 
   /** Turns can run for minutes, so callers don't wait for them; progress arrives as events. */
-  private handle(
-    threadId: string,
-    session: Session,
-    {firstTurn, ...message}: OutgoingMessage,
-  ): void {
+  private drive(threadId: string, turn: () => Promise<void>): void {
     const owner = this.threads.runs.owner(threadId);
     const turnToken = ++this.nextTurnToken;
     this.pendingTurnTokens.set(threadId, turnToken);
 
     void withUsage(
       {threadId, observer: createTelemetryAiObserver(this.telemetry)},
-      () => session.handle({type: 'session.message', ...message}, firstTurn),
+      turn,
     )
       .catch((err: Error) => {
         console.error('Session error:', err);
@@ -1963,12 +2009,23 @@ async function openMcpConfig(
   return new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly});
 }
 
-const RESUME: OutgoingMessage = {
-  text: RESUME_MESSAGE,
-  attachments: [],
-  intent: {kind: 'resume'},
-};
-
-function messageOf(item: InboxItem): OutgoingMessage | undefined {
-  return (item.body as {message?: OutgoingMessage} | null)?.message;
-}
+/** A message without what only the queue keeps of it. */
+const plain = ({
+  id,
+  text,
+  attachments,
+  intent,
+  external,
+  edited,
+  typed,
+  firstTurn,
+}: OutgoingMessage & {id: string}): OutgoingMessage & {id: string} => ({
+  id,
+  text,
+  attachments,
+  ...(intent && {intent}),
+  ...(external && {external}),
+  ...(edited && {edited}),
+  ...(typed && {typed}),
+  ...(firstTurn && {firstTurn}),
+});

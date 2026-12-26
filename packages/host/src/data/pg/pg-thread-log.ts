@@ -16,6 +16,7 @@ import {
 } from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
+import type {LogEntry} from '../runs/log-entry';
 import type {ThreadWriter} from '../runs/thread-runs';
 import {
   bodyJson,
@@ -212,7 +213,14 @@ export class PgThreadLog implements ThreadLog {
     return JSON.parse(events) as CoreEvent[];
   }
 
-  async readEventTail(
+  async readEventTail(id: string, limit: number) {
+    const open = (await this.runs.entries(id)).length > 0;
+    const tail = await this.savedTail(id, limit);
+
+    return {...tail, hasJournal: tail.hasJournal || open};
+  }
+
+  private async savedTail(
     id: string,
     limit: number,
   ): Promise<{
@@ -1592,25 +1600,32 @@ export class PgThreadLog implements ThreadLog {
     this.sharedMetaPending.clear();
   }
 
+  /**
+   * The saved events, and the steps they don't hold yet. Those are read first: when the turn ends meanwhile, they're in
+   * both, which folding them allows for, rather than in neither.
+   */
   async readEventsWithMeta(id: string): Promise<{
     events: CoreEvent[];
     journal: JournalEntry[];
+    entries: LogEntry[];
     version: number;
     size: number;
   }> {
     if (!this.sharedWriter) {
+      const entries = await this.runs.entries(id);
       const [m, events, journal] = await Promise.all([
         this.meta(id),
         this.readEvents(id),
         this.journal(id),
       ]);
 
-      return {events, journal, version: m.version, size: m.size};
+      return {events, journal, entries, version: m.version, size: m.size};
     }
 
     // In shared-writer mode (Cloud Run / Postgres), read metadata, journal, and (on cache miss) events inside one
     // transaction so we pay one BEGIN/SET LOCAL/COMMIT instead of 3-4 separate transactions.
     return this.sql.transaction(async tx => {
+      const entries = await this.runs.entriesIn(tx, id);
       const metaRows = await tx.query<{
         version: string;
         journal_version: string;
@@ -1683,7 +1698,7 @@ export class PgThreadLog implements ThreadLog {
 
       if (journal.length === 0) this.emptyJournals.add(id);
 
-      return {events, journal, version, size};
+      return {events, journal, entries, version, size};
     });
   }
 

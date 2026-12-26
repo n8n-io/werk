@@ -1,4 +1,7 @@
+import {randomUUID} from 'node:crypto';
+
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import type {ThreadRuns} from './runs/thread-runs';
 import type {Storage} from './storage';
 
 /** Every document a host keeps, by name; a test checks the stores use no other. */
@@ -132,11 +135,7 @@ export async function copyStorage(
     for (const entry of journal) await to.threadLog.appendJournal(id, entry);
     count.journalEntries += journal.length;
 
-    // Messages that wait, such as queued ones, go along.
-    const run = await from.threadLog.runs.run(id);
-    if (run)
-      for (const item of await from.threadLog.runs.inbox(id))
-        await to.threadLog.runs.put(id, item, run.place);
+    await copyRun(from.threadLog.runs, to.threadLog.runs, id);
   }
 
   if (from.scratchpad && to.scratchpad) {
@@ -145,4 +144,29 @@ export async function copyStorage(
   }
 
   return count;
+}
+
+/** An open turn goes along as it stands, a question still waiting included, and so do messages that wait. */
+async function copyRun(from: ThreadRuns, to: ThreadRuns, id: string) {
+  const run = await from.run(id);
+  if (!run) return;
+  const entries = await from.entries(id);
+
+  if (run.state !== 'idle' && entries.length > 0) {
+    const messageId = randomUUID();
+    const owner = `copy/${randomUUID()}/${randomUUID()}`;
+    await to.put(id, {messageId, body: null}, run.place);
+    const taken = await to.take(id, owner, run.place);
+
+    if (taken) {
+      await to.append(id, owner, taken.seq, {
+        entries: [...entries, {kind: 'message', messageId}],
+        ...(run.state === 'waiting' && {release: 'wait'}),
+      });
+
+      await to.quit(id, owner);
+    }
+  }
+
+  for (const item of await from.inbox(id)) await to.put(id, item, run.place);
 }

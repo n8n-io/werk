@@ -67,6 +67,8 @@ export interface ThreadRuns {
   run(id: string): Promise<ThreadRun | null>;
   /** Threads at `place` that somebody should pick up. */
   work(place: string, maxAgeMs: number): Promise<string[]>;
+  /** The threads whose turn is open, wherever they run: running, cut off or waiting for an answer. */
+  open(): Promise<{id: string; run: ThreadRun}[]>;
   /** Threads at `place` with items kept for later. */
   heldIds(place: string): Promise<string[]>;
   /** Lets go of what `host`'s earlier processes had; only for a starting host that knows they are gone. */

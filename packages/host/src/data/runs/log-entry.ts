@@ -1,4 +1,9 @@
-import type {AskedQuestion, Checkpoint, OpenTurn} from '@n8n-werk/core';
+import type {
+  AskedQuestion,
+  Checkpoint,
+  OpenTurn,
+  TurnOptions,
+} from '@n8n-werk/core';
 import {applyCheckpoint, lastCalls} from '@n8n-werk/core/history';
 import type {CoreEvent, Usage} from '@n8n-werk/protocol';
 
@@ -12,6 +17,7 @@ import type {JournalEntry} from '../../threads/thread-recovery';
  * - `reply`, `tool_result`: a finished step of the agent.
  * - `question`: the agent asked about a call that hasn't run.
  * - `summary`, `rewind`: a change to the conversation itself.
+ * - `notice`: something to see that isn't part of the conversation, such as a background command ending.
  * - `end`: the turn is over.
  */
 export type EntryKind =
@@ -24,6 +30,7 @@ export type EntryKind =
   | 'stop'
   | 'summary'
   | 'rewind'
+  | 'notice'
   | 'end';
 
 export interface LogEntry {
@@ -34,6 +41,8 @@ export interface LogEntry {
   checkpoint?: Checkpoint;
   /** What people see of it. */
   events?: CoreEvent[];
+  /** What the message's turn runs with, for whoever goes on with it. */
+  options?: TurnOptions;
   /** For a rewind, or a turn that was taken back: the last event that still counts. */
   toSeq?: number;
 }
@@ -41,6 +50,8 @@ export interface LogEntry {
 export interface FoldedThread extends ThreadData {
   /** The turn the log stops in the middle of. */
   open?: OpenTurn;
+  /** What that turn runs with. */
+  options?: TurnOptions;
 }
 
 /** The conversation: what the tables search and sync read hold, and the log's entries since, in order. */
@@ -52,9 +63,12 @@ export function foldThread(
   let events = [...saved.events];
   let pending: Checkpoint['pending'] = [];
   const asked = new Set<string>();
+  let options: TurnOptions | undefined;
 
   for (const entry of entries) {
     const {toSeq} = entry;
+    if (entry.options) options = entry.options;
+    else if (entry.kind === 'end') options = undefined;
     if (toSeq !== undefined) events = events.filter(e => e.seq <= toSeq);
 
     if (entry.checkpoint) {
@@ -74,7 +88,11 @@ export function foldThread(
 
   const open = openTurn({history, events}, pending, asked);
 
-  return {history, events, ...(open && {open})};
+  return {
+    history,
+    events,
+    ...(open && {open, ...(options && {options})}),
+  };
 }
 
 function openTurn(

@@ -22,11 +22,12 @@ import type {
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
+import {isLive} from '../data/runs/run-rules';
 import type {ThreadRuns, ThreadWriter} from '../data/runs/thread-runs';
 import {ProjectNotFoundError} from '../dispatcher';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
-import type {JournalEntry} from '../threads/thread-recovery';
+import {closeTurn, type JournalEntry} from '../threads/thread-recovery';
 import type {TurnHistory} from '../threads/turn-history';
 import {ProjectRepo} from './workspace/project-repo';
 import {SelectionState} from './workspace/selection-state';
@@ -129,7 +130,7 @@ export class WorkspaceStore {
 
     if (backends.soleHost) await files.log.runs.disown(file.hostId);
 
-    // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
+    // Cut off in an app from before logs: a turn that finished there left no journal.
     const interruptedIds = new Set<string>();
     const clearInterruptedIds = new Set<string>();
 
@@ -138,8 +139,13 @@ export class WorkspaceStore {
       ? new Set(await files.log.journalIds())
       : null;
 
+    // How these ended isn't settled yet; whoever picks them up says so.
+    const open = new Set((await files.log.runs.open()).map(r => r.id));
+
     await Promise.all(
       store.threads.map(async t => {
+        if (open.has(t.id)) return;
+
         if (journaled && !journaled.has(t.id)) {
           if (t.interrupted && !(await files.lastTurnInterrupted(t.id))) {
             clearInterruptedIds.add(t.id);
@@ -708,8 +714,7 @@ export class WorkspaceStore {
   }
 
   /**
-   * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
-   * as they are (nothing is recovered), and its folders.
+   * Everything stored for a thread, for exporting it: its conversation, an open turn's steps included, and its folders.
    */
   async threadSources(
     id: string,
@@ -729,40 +734,20 @@ export class WorkspaceStore {
     return this.files.attachmentsDir(id);
   }
 
-  private prepareRecover(id: string): boolean {
-    this.file.refresh();
-    const thread = this.thread(id);
-    if (!thread) return false;
-    this.ensureOwner(thread);
+  /** The thread's conversation for reading; a turn that was cut off, and isn't waiting for an answer, reads as interrupted. */
+  async loadThread(id: string): Promise<ThreadData> {
+    const {history, events, open, run} = await this.files.load(id);
+    const goesOn =
+      run?.state === 'waiting' || (run !== null && isLive(run, Date.now()));
 
-    return true;
+    return open && !goesOn
+      ? closeTurn({history, events}, open.pending)
+      : {history, events};
   }
 
-  async loadThread(id: string, owner?: string): Promise<ThreadData> {
-    return this.files.load(
-      id,
-      data => this.saveThread(id, data, owner ? {owner} : undefined),
-      () => Boolean(owner) || this.prepareRecover(id),
-      owner,
-    );
-  }
-
-  async loadThreadEvents(
-    id: string,
-    owner?: string,
-  ): Promise<{
-    events: CoreEvent[];
-    history: History | null;
-    recovered: boolean;
-    version?: number;
-    size?: number;
-  }> {
-    return this.files.loadEvents(
-      id,
-      data => this.saveThread(id, data, owner ? {owner} : undefined),
-      () => Boolean(owner) || this.prepareRecover(id),
-      owner,
-    );
+  /** The thread as its log stands, to go on from; its history only when it has to be read anyway. */
+  openThread(id: string): ReturnType<ThreadFiles['loadEvents']> {
+    return this.files.loadEvents(id);
   }
 
   async loadThreadEventTail(
@@ -875,18 +860,9 @@ export class WorkspaceStore {
       throw new NotThreadOwner(thread.id, owner);
   }
 
-  async clearJournal(id: string): Promise<void> {
-    await this.files.clearJournal(id);
-  }
-
   /** Who runs each thread, and what waits for it. */
   get runs(): ThreadRuns {
     return this.files.log.runs;
-  }
-
-  /** Whether steps of a turn that never ended are still to be taken into the thread. */
-  async hasJournal(id: string): Promise<boolean> {
-    return (await this.files.journal(id)).length > 0;
   }
 
   /** Whether another host runs the thread right now. */

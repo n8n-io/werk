@@ -12,6 +12,7 @@ import {
   onPut,
   onQuit,
   onRenew,
+  onReplaced,
   onSeed,
   onTake,
   type Refusal,
@@ -266,8 +267,12 @@ export class PgThreadRuns implements ThreadRuns {
     return done;
   }
 
-  async entries(id: string): Promise<LogEntry[]> {
-    const rows = await this.sql.query<{entry: LogEntry}>(
+  entries(id: string): Promise<LogEntry[]> {
+    return this.entriesIn(this.sql, id);
+  }
+
+  async entriesIn(sql: Sql, id: string): Promise<LogEntry[]> {
+    const rows = await sql.query<{entry: LogEntry}>(
       `select e.entry from thread_log_entries e
        join thread_runs r on r.account_id = e.account_id and r.thread_id = e.thread_id
        where e.account_id = $1 and e.thread_id = $2 and e.seq >= r.folded_seq order by e.seq`,
@@ -406,6 +411,16 @@ export class PgThreadRuns implements ThreadRuns {
       .map(r => r.thread_id);
   }
 
+  async open(): Promise<{id: string; run: ThreadRun}[]> {
+    const rows = await this.sql.query<RunRow & {thread_id: string}>(
+      `select thread_id, ${COLUMNS} from thread_runs
+       where account_id = $1 and state <> 'idle'`,
+      [this.accountId],
+    );
+
+    return rows.map(r => ({id: r.thread_id, run: toRun(r)}));
+  }
+
   async heldIds(place: string): Promise<string[]> {
     const rows = await this.sql.query<{thread_id: string}>(
       `select distinct i.thread_id from thread_inbox i
@@ -444,6 +459,8 @@ export class PgThreadRuns implements ThreadRuns {
 
     if (writer && (await this.savedVersion(tx, id)) !== writer.version)
       throw new ThreadMovedError(id);
+    if (locked && locked.run.state !== 'idle')
+      await this.save(tx, id, onReplaced(locked.run));
   }
 
   private async lock(

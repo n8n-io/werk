@@ -49,7 +49,6 @@ import {
   threadAfterArchive,
 } from '../threads/sidebar-order';
 import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
-import type {ControlMessage} from '../threads/thread-registry';
 import {createTopicTracker} from '../threads/thread-topics';
 import {
   EARLIER_EVENT_PAGE,
@@ -191,25 +190,6 @@ export function threadHandlers(
     }
 
     if (changed) ctx.broadcastWorkspace();
-  };
-
-  /** Gives an answer or a stop to the turn it's for, wherever that runs. */
-  const deliver = async (threadId: string, msg: ControlMessage) => {
-    if (
-      !ctx.threads.running(threadId) &&
-      (await store.runsElsewhere(threadId))
-    ) {
-      await ctx.threads.runs.put(threadId, {
-        messageId: randomUUID(),
-        body: {control: msg},
-        stops: true,
-      });
-
-      return;
-    }
-
-    const session = await ctx.threads.session(threadId);
-    run(session.handle(msg));
   };
 
   /**
@@ -511,8 +491,7 @@ export function threadHandlers(
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {
-            const live = ctx.threads.liveSession(id);
-            if (live) run(live.handle({type: 'session.cancel'}));
+            run(ctx.tell(id, {type: 'session.cancel'}));
           }
 
           ctx.queue.clear(id);
@@ -605,7 +584,7 @@ export function threadHandlers(
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      await deliver(threadId, msg);
+      await ctx.tell(threadId, msg);
     },
 
     async sendMessage({text, attachments, intent, freshWorktree, typed}) {
@@ -911,7 +890,7 @@ export function threadHandlers(
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      await deliver(threadId, msg);
+      await ctx.tell(threadId, msg);
     },
 
     async messageThread(threadId, {text, attachments, intent, typed}) {

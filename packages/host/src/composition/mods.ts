@@ -117,7 +117,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         title: t.title,
         projectId: t.projectId,
         branch: ctx.store.worktreeOf(t.projectId, t.id)?.name,
-        running: ctx.threads.running(t.id),
+        running: ctx.threads.busy(t.id),
         updatedAt: t.updatedAt,
       }));
     },
@@ -139,7 +139,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         ...(message.external ? {external: message.external} : {}),
       }),
     events: threadId => ctx.threads.cachedEvents(threadId),
-    running: threadId => ctx.threads.running(threadId),
+    running: threadId => ctx.threads.busy(threadId),
     threadOwner: threadId => {
       const direct = ctx.bots.ofThread(threadId);
       if (direct) return {bot: toModBotInfo(direct)};
@@ -160,10 +160,10 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
       return undefined;
     },
     respondApproval: (threadId, msg) => {
-      const session = ctx.threads.liveSession(threadId);
-      if (!session) throw new Error('Approval is no longer active.');
+      if (!ctx.threads.busy(threadId))
+        throw new Error('Approval is no longer active.');
 
-      return session.handle(msg);
+      return ctx.tell(threadId, msg);
     },
     saveAttachment: (threadId, input) =>
       saveAttachment(

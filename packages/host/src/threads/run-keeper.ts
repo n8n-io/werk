@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
 
-import type {LogEntry} from '../data/runs/log-entry';
 import {OWNER_MS} from '../data/runs/run-rules';
 import {
   type InboxItem,
@@ -23,8 +22,6 @@ interface HeldRun {
   timer: ReturnType<typeof setInterval>;
   /** Steps save one after the other. */
   last: Promise<unknown>;
-  /** Inbox items the conversation took in, to be saved with the next step. */
-  took: LogEntry[];
 }
 
 /** The threads this process runs: takes them, keeps them while it works, and finds out when one is lost. */
@@ -53,6 +50,11 @@ export class RunKeeper {
     return this.held.get(id)?.owner;
   }
 
+  /** The log entry this process writes next in a thread it runs. */
+  nextSeq(id: string): number | undefined {
+    return this.held.get(id)?.seq;
+  }
+
   put(id: string, item: InboxItem): Promise<boolean> {
     return this.deps.runs.put(id, item, this.deps.place);
   }
@@ -75,39 +77,26 @@ export class RunKeeper {
     if (seq === null) return false;
     const timer = setInterval(() => void this.check(id), this.timing.renewMs);
     timer.unref?.();
-    this.held.set(id, {owner, seq, timer, last: Promise.resolve(), took: []});
+    this.held.set(id, {owner, seq, timer, last: Promise.resolve()});
 
     return true;
   }
 
-  /** The conversation took this item in: it leaves the inbox with the next step saved. */
-  takeIn(
-    id: string,
-    messageId: string,
-    kind: 'message' | 'answer' | 'stop' = 'message',
-  ): void {
-    const took = this.held.get(id)?.took;
-    if (took && !took.some(e => e.messageId === messageId))
-      took.push({kind, messageId});
-  }
-
   /**
-   * Saves a step; false when it would let the thread go and something still waits in the inbox. Throws when the thread was
-   * lost, or storage stayed out of reach: either way this process no longer runs it.
+   * Saves a step and gives the log's next entry; null when it would let the thread go and something still waits in the
+   * inbox. Throws when the thread was lost, or storage stayed out of reach: either way this process no longer runs it.
    */
-  append(id: string, step: RunStep): Promise<boolean> {
+  append(id: string, step: RunStep): Promise<number | null> {
     const run = this.held.get(id);
     if (!run) return Promise.reject(new ThreadMovedError(id));
 
-    const save = async (): Promise<boolean> => {
+    const save = async (): Promise<number | null> => {
       if (this.held.get(id) !== run) throw new ThreadMovedError(id);
-      const took = [...run.took];
-      const full = {...step, entries: [...took, ...step.entries]};
       let result: Awaited<ReturnType<ThreadRuns['append']>>;
 
       try {
         result = await this.patiently(() =>
-          this.deps.runs.append(id, run.owner, run.seq, full),
+          this.deps.runs.append(id, run.owner, run.seq, step),
         );
       } catch (err) {
         // Left alone, its time runs out and whoever can reach storage picks it up.
@@ -115,18 +104,17 @@ export class RunKeeper {
         throw err;
       }
 
-      if (result === 'inbox-not-empty') return false;
+      if (result === 'inbox-not-empty') return null;
 
       if (result === 'not-owner') {
         this.lose(id, run);
         throw new ThreadMovedError(id);
       }
 
-      run.seq += full.entries.length;
-      run.took = run.took.filter(e => !took.includes(e));
+      run.seq += step.entries.length;
       if (step.release) this.drop(id);
 
-      return true;
+      return run.seq;
     };
 
     const next = run.last.then(save, save);

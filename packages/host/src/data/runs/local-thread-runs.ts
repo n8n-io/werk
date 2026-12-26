@@ -11,6 +11,7 @@ import {
   onPut,
   onQuit,
   onRenew,
+  onReplaced,
   onSeed,
   onTake,
   type Refusal,
@@ -213,6 +214,12 @@ export class LocalThreadRuns implements ThreadRuns {
     );
   }
 
+  async open(): Promise<{id: string; run: ThreadRun}[]> {
+    const ids = await this.idsWhere(({run}) => run.state !== 'idle');
+
+    return Promise.all(ids.map(async id => ({id, run: (await this.run(id))!})));
+  }
+
   heldIds(place: string): Promise<string[]> {
     return this.idsWhere(
       kept => kept.run.place === place && kept.inbox.some(i => i.held),
@@ -246,6 +253,11 @@ export class LocalThreadRuns implements ThreadRuns {
           (writer && 'version' in writer && writer.version !== version);
 
     if (moved) throw new ThreadMovedError(id);
+    if (run && run.state !== 'idle' && owner === undefined)
+      await this.change(id, kept => ({
+        run: onReplaced(kept.run),
+        result: null,
+      }));
   }
 
   /** Drops all it keeps of a deleted thread; its owner, if any, can't save any more. */

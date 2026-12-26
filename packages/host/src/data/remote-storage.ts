@@ -246,6 +246,8 @@ export async function dispatchStorageRpc(
       return storage.threadLog.runs.run(String(args[0]));
     case 'durable.work':
       return storage.threadLog.runs.work(String(args[0]), Number(args[1]));
+    case 'durable.open':
+      return storage.threadLog.runs.open();
     case 'durable.heldIds':
       return storage.threadLog.runs.heldIds(String(args[0]));
     case 'durable.disown':
@@ -366,6 +368,7 @@ export async function dispatchStorageRpc(
       const id = String(args[0]);
       if (storage.threadLog.readEventsWithMeta)
         return storage.threadLog.readEventsWithMeta(id);
+      const entries = await storage.threadLog.runs.entries(id);
       const [events, journal, version, size] = await Promise.all([
         storage.threadLog.readEvents
           ? storage.threadLog.readEvents(id)
@@ -375,7 +378,7 @@ export async function dispatchStorageRpc(
         storage.threadLog.size(id),
       ]);
 
-      return {events, journal, version, size};
+      return {events, journal, entries, version, size};
     }
 
     case 'threadLog.acquireLease':
@@ -1129,6 +1132,7 @@ export function createRemoteStorage(
         readCall<{
           events: CoreEvent[];
           journal: JournalEntry[];
+          entries?: LogEntry[];
           version: number;
           size: number;
         }>('threadLog.readEventsWithMeta', false, id),

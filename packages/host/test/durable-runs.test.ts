@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
@@ -171,6 +171,12 @@ const say = (d: Device, id: string, text: string, messageId?: string) =>
 const texts = (events: CoreEvent[]) =>
   events.flatMap(e => (e.type === 'turn.started' ? [e.text] : []));
 
+/** What people said, whether it started a turn or joined one. */
+const said = (events: CoreEvent[]) =>
+  events.flatMap(e =>
+    e.type === 'turn.started' || e.type === 'turn.steered' ? [e.text] : [],
+  );
+
 const idle = (d: Device, id: string) =>
   until(async () => {
     const run = await d.store.runs.run(id);
@@ -186,26 +192,6 @@ function latch() {
 
   return {open, wait: () => opened};
 }
-
-test('a message sent while another device runs the thread waits there for its turn', async () => {
-  const gate = latch();
-  const {a, b, id} = await twoDevices(gate.wait);
-  await say(a, id, 'first');
-  await until(() => a.context.threads.running(id), 'the first turn runs');
-  await say(b, id, 'second');
-  assert.equal(b.context.threads.running(id), false);
-  gate.open();
-  await until(
-    async () => texts((await a.store.loadThread(id)).events).length === 2,
-    'both messages were answered',
-  );
-
-  await idle(a, id);
-  assert.deepEqual(texts((await a.store.loadThread(id)).events), [
-    'first',
-    'second',
-  ]);
-});
 
 test('a stop from another device reaches the turn', async () => {
   const {a, b, id} = await twoDevices(async () => {});
@@ -244,18 +230,24 @@ test('an answer from another device lets the call run', async () => {
     decision: 'approve',
   });
 
+  // As the account's change feed tells it.
+  a.context.threads.savedElsewhere(id);
+
   await idle(a, id);
   assert.equal(await a.context.threads.lastEnded(id), 'completed');
 });
 
 test('a device that lost the thread stops, and changes nothing any more', async () => {
   const gate = latch();
-  const {shared, a, b, id} = await twoDevices(gate.wait);
+  let asked = false;
+  const {shared, a, b, id} = await twoDevices(() => {
+    asked = true;
+
+    return gate.wait();
+  });
+
   await say(a, id, 'first');
-  await until(
-    async () => ((await a.store.runs.run(id))?.nextSeq ?? 0) > 0,
-    'the first turn saved something',
-  );
+  await until(() => asked, 'the first turn waits for the model');
 
   // The first computer sleeps: it renews nothing, and its time runs out.
   const {renew} = shared.threadLog.runs;
@@ -271,7 +263,7 @@ test('a device that lost the thread stops, and changes nothing any more', async 
   try {
     await say(b, id, 'second');
     await until(
-      async () => texts((await b.store.loadThread(id)).events).length === 2,
+      async () => said((await b.store.loadThread(id)).events).length === 2,
       'the other device went on',
     );
 
@@ -288,7 +280,7 @@ test('a device that lost the thread stops, and changes nothing any more', async 
   await a.context.threads.flush();
   shared.threadLog.runs.renew = renew;
   assert.deepEqual(await b.store.loadThread(id), before);
-  assert.deepEqual(texts(before.events), ['first', 'second']);
+  assert.deepEqual(said(before.events), ['first', 'second']);
   // What it shows from then on is what the other device saved.
   assert.deepEqual(await a.context.threads.events(id), before.events);
 });
@@ -301,7 +293,7 @@ test('two devices sending at once: both messages are answered, one turn at a tim
     await until(async () => {
       const {events} = await a.store.loadThread(id);
 
-      return texts(events).length === (round + 1) * 2;
+      return said(events).length === (round + 1) * 2;
     }, 'both were answered');
 
     await idle(a, id);
@@ -368,15 +360,17 @@ test('queued messages are still there after a restart, and go out in order', asy
   await first.host.dispose(500);
   const again = await device(fileStorage(dir), undefined, {dir, own: true});
   await until(
-    async () => texts(await again.context.threads.events(id)).length === 4,
+    async () => texts(await again.context.threads.events(id)).length === 3,
     'the cut-off turn went on, and then the queue',
   );
 
   await idle(again, id);
-  const all = texts(await again.context.threads.events(id));
-  assert.equal(all[0], 'running');
-  assert.match(all[1]!, /interrupted/);
-  assert.deepEqual(all.slice(2), ['one', 'three']);
+  assert.deepEqual(texts(await again.context.threads.events(id)), [
+    'running',
+    'one',
+    'three',
+  ]);
+
   assert.deepEqual(await again.store.runs.inbox(id), []);
 });
 
@@ -410,4 +404,206 @@ test('a turn stops when its steps cannot be saved, and goes on once they can', a
   const {events} = await a.store.loadThread(id);
   assert.equal(texts(events)[0], 'run touch never!');
   assert.equal(await a.context.threads.lastEnded(id), 'completed');
+});
+
+const asked = async (d: Device, id: string) => {
+  const {events} = await d.store.loadThread(id);
+  const answered = new Set(
+    events.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
+  );
+
+  return events.flatMap(e =>
+    e.type === 'approval.request' && !answered.has(e.requestId)
+      ? [e.requestId]
+      : [],
+  );
+};
+
+const answer = (d: Device, id: string, requestId: string, yes = true) =>
+  d.host.handlers.sendToThread(id, {
+    type: 'approval.respond',
+    requestId,
+    decision: yes ? 'approve' : 'reject',
+  });
+
+/** One computer, whose app can be closed and started again on the same files. */
+async function computer(
+  policy: ApprovalPolicy = 'ask',
+  gate?: () => Promise<unknown>,
+) {
+  const dir = folder();
+  const start = () => device(fileStorage(dir), gate, {dir, own: true});
+  const first = await start();
+  const project = first.store.createProject({
+    name: 'p',
+    sources: [{kind: 'folder', path: dir}],
+  });
+
+  const {id} = first.store.createThread(
+    project.id,
+    't',
+    undefined,
+    undefined,
+    'local',
+    {policy} as never,
+  );
+
+  await first.store.flush();
+
+  return {first, start, id, dir};
+}
+
+const waiting = (d: Device, id: string) =>
+  until(
+    async () =>
+      (await d.store.runs.run(id))?.state === 'waiting' &&
+      !d.context.threads.running(id),
+    'the turn waits for an answer',
+  );
+
+const outputs = async (d: Device, id: string) =>
+  JSON.stringify(
+    (await d.store.loadThread(id)).history.filter(m => m.role === 'tool'),
+  );
+
+for (const yes of [true, false])
+  test(`a question answered ${yes ? 'yes' : 'no'} after a restart: the turn goes on from it`, async () => {
+    const {first, start, id, dir} = await computer();
+    await say(first, id, 'run touch here!');
+    await waiting(first, id);
+    const [request] = await asked(first, id);
+    assert.equal((await first.store.runs.run(id))?.owner, null);
+    await first.host.dispose(500);
+
+    const again = await start();
+    await until(
+      () => again.context.threads.status(id) === 'waiting',
+      'it still says it waits',
+    );
+
+    assert.deepEqual(await asked(again, id), [request]);
+    assert.equal(existsSync(join(dir, 'here')), false);
+    await answer(again, id, request!, yes);
+    await idle(again, id);
+    assert.equal(existsSync(join(dir, 'here')), yes);
+    assert.equal(await again.context.threads.lastEnded(id), 'completed');
+    assert.doesNotMatch(await outputs(again, id), /cut off|taken effect/i);
+    const {events} = await again.store.loadThread(id);
+    assert.deepEqual(texts(events), ['run touch here!']);
+    assert.equal(events.filter(e => e.type === 'tool.started').length, 1);
+  });
+
+test('a question answered on another device while its computer is off is acted on when it starts', async () => {
+  const {a, b, id} = await twoDevices(async () => {}, 'ask');
+  await say(a, id, 'run touch here!');
+  await waiting(a, id);
+  await a.host.dispose(500);
+  await b.context.pickUp();
+  assert.equal(b.context.threads.status(id), 'waiting');
+  await answer(b, id, (await asked(b, id))[0]!);
+  assert.equal((await b.store.runs.run(id))?.place, a.store.hostId);
+  assert.equal(b.context.threads.running(id), false);
+});
+
+test('a message instead of an answer: the call is not run, and the agent reads the message', async () => {
+  const {first, id, dir} = await computer();
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  await say(first, id, 'leave it');
+  await idle(first, id);
+  assert.equal(existsSync(join(dir, 'here')), false);
+  assert.match(await outputs(first, id), /superseded/);
+  assert.deepEqual(await asked(first, id), []);
+  const {events} = await first.store.loadThread(id);
+  assert.deepEqual(
+    events.flatMap(e => (e.type === 'turn.steered' ? [e.text] : [])),
+    ['leave it'],
+  );
+});
+
+test('a stop ends a turn that waits for an answer, also after a restart', async () => {
+  const {first, start, id, dir} = await computer();
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  await first.host.dispose(500);
+  const again = await start();
+  await again.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(again, id);
+  assert.equal(await again.context.threads.lastEnded(id), 'cancelled');
+  assert.equal(existsSync(join(dir, 'here')), false);
+});
+
+test('a message from another device steers the running turn', async () => {
+  const gate = latch();
+  const {a, b, id} = await twoDevices(gate.wait);
+  await say(a, id, 'first');
+  await until(() => a.context.threads.running(id), 'the turn runs');
+  await say(b, id, 'and this');
+  gate.open();
+  await idle(a, id);
+  const {events} = await a.store.loadThread(id);
+  assert.deepEqual(texts(events), ['first']);
+  assert.deepEqual(
+    events.flatMap(e => (e.type === 'turn.steered' ? [e.text] : [])),
+    ['and this'],
+  );
+});
+
+test('a turn cut off long ago waits for the user, who can go on with it or move on', async () => {
+  for (const goOn of [true, false]) {
+    const {first, start, id} = await computer(
+      'yolo',
+      () => new Promise(() => {}),
+    );
+
+    await say(first, id, 'hello');
+    await until(() => first.context.threads.running(id), 'the turn runs');
+    await first.host.dispose(500);
+    const now = Date.now;
+    Date.now = () => now() + 2 * 60 * 60_000;
+
+    try {
+      const again = await start();
+      await again.context.pickUp();
+      assert.equal(again.context.threads.running(id), false);
+      assert.equal(again.store.thread(id)?.interrupted, true);
+      const shown = (await again.context.threads.events(id)).at(-1)!;
+      assert.equal(
+        shown.type === 'turn.finished' && shown.status,
+        'interrupted',
+      );
+
+      const mocked = model();
+      again.context.runtime = () =>
+        ({
+          model: mocked,
+          sandbox: new LocalSandbox({root: again.dir, isolation: 'none'}),
+          inputs: {image: true, pdf: false},
+          label: 'fake',
+        }) as never;
+
+      await again.context.startTurn(id, {
+        text: goOn ? 'Continue' : 'something else',
+        attachments: [],
+        ...(goOn && {intent: {kind: 'resume'}}),
+      });
+
+      await idle(again, id);
+      const {events} = await again.store.loadThread(id);
+      assert.deepEqual(
+        texts(events),
+        goOn ? ['hello'] : ['hello', 'something else'],
+      );
+
+      assert.deepEqual(
+        events.flatMap(e => (e.type === 'turn.finished' ? [e.status] : [])),
+        goOn ? ['completed'] : ['interrupted', 'completed'],
+      );
+
+      const seqs = events.map(e => e.seq);
+      assert.equal(new Set(seqs).size, seqs.length);
+    } finally {
+      Date.now = now;
+    }
+  }
 });

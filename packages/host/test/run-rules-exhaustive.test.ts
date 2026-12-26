@@ -42,6 +42,8 @@ interface World {
 }
 
 const PLACE = 'laptop';
+/** The log starts with the conversation from before it. */
+const SEED = 1;
 const MESSAGES = ['a', 'b'];
 const off = (): Process => ({
   owner: null,
@@ -61,6 +63,13 @@ async function step(
     {
       load: async () => world.kept ?? undefined,
       save: async (_id, kept) => void (world.kept = structuredClone(kept)),
+      entries: async () => [],
+      version: async () => 0,
+      legacy: async () => ({
+        saved: {history: [], events: []},
+        journal: [],
+      }),
+      seeded: async () => {},
       ids: async () => (world.kept ? ['t'] : []),
       remove: async () => void (world.kept = null),
     },
@@ -97,13 +106,13 @@ const deliver =
     else {
       world.told.push(`${request.owner}:${request.seq}`);
       p.seq++;
-      const taken = request.step.took?.[0];
+      const taken = request.step.entries[0]!.messageId;
 
       if (taken) {
         p.doing = taken;
         p.inbox = p.inbox.filter(i => i.messageId !== taken);
       } else p.doing = null;
-      if (request.step.finish) Object.assign(p, off());
+      if (request.step.release) Object.assign(p, off());
     }
   };
 
@@ -164,17 +173,21 @@ function moves(
     }
 
     if (p.sent) return;
-    const next: RunStep = p.doing
-      ? {}
+    const steps: RunStep[] = p.doing
+      ? [{entries: [{kind: 'reply'}]}]
       : p.inbox[0]
-        ? {took: [p.inbox[0].messageId]}
-        : {finish: true};
+        ? [{entries: [{kind: 'message', messageId: p.inbox[0].messageId}]}]
+        : [
+            {entries: [{kind: 'end'}], release: 'finish'},
+            {entries: [{kind: 'question'}], release: 'wait'},
+          ];
 
-    out.push(async world => {
-      const request = {owner: p.owner!, seq: p.seq, step: next};
-      world.processes[i]!.sent = request;
-      world.net.push(request);
-    });
+    for (const next of steps)
+      out.push(async world => {
+        const request = {owner: p.owner!, seq: p.seq, step: next};
+        world.processes[i]!.sent = request;
+        world.net.push(request);
+      });
   });
 
   for (const request of w.net) {
@@ -199,11 +212,11 @@ function check(before: World, after: World): void {
 
   assert.deepEqual(
     log.map(e => e.seq),
-    log.map((_, i) => i),
+    log.map((_, i) => i + SEED),
     'steps are numbered without gaps',
   );
 
-  assert.equal(run.nextSeq, log.length);
+  assert.equal(run.nextSeq, log.length + SEED);
   const old = before.kept?.log ?? [];
   assert.deepEqual(log.slice(0, old.length), old, 'the log only grows');
   const order = log.map(e => Number(e.owner.split('/')[2]));
@@ -215,13 +228,20 @@ function check(before: World, after: World): void {
 
   for (const told of after.told) {
     const [owner, seq] = told.split(':');
-    assert.equal(log[Number(seq)]?.owner, owner, 'told saved means saved');
+    assert.equal(
+      log[Number(seq) - SEED]?.owner,
+      owner,
+      'told saved means saved',
+    );
   }
 
   if (before.kept && before.kept.run.state !== 'idle' && run.state === 'idle')
     assert.equal(waiting.length, 0, 'nothing waits when a run ends');
 
-  if (run.state === 'idle') assert.equal(run.owner, null);
+  if (before.kept?.run.state === 'running' && run.state === 'waiting')
+    assert.equal(waiting.length, 0, 'nothing waits when a run stops to ask');
+
+  if (run.state !== 'running') assert.equal(run.owner, null);
   assert.ok(run.tries <= MAX_TRIES);
 }
 

@@ -28,13 +28,14 @@ function setup() {
       state.started.push(m.text);
       state.running = true;
     },
-    steer: (_t, m) => {
-      if (!state.running) return false;
+    steer: async (_t, m) => {
       state.steered.push(m.text);
-
-      return true;
     },
-    unsteer: (_t, i) => state.steered.splice(i, 1).length === 1,
+    unsteer: async (_t, id) => {
+      const at = state.steered.indexOf(textOf(id));
+
+      return at !== -1 && state.steered.splice(at, 1).length === 1;
+    },
     cancel: () => {
       state.cancelled++;
     },
@@ -43,6 +44,7 @@ function setup() {
     },
   });
 
+  const textOf = (id: string) => state.queued.find(m => m.id === id)!.text;
   const add = (text: string) => queue.add(T, {text, attachments: []});
   const idOf = (text: string) => state.queued.find(m => m.text === text)!.id;
 
@@ -102,10 +104,11 @@ test('sending now stops the turn, then sends that message ahead of the others', 
   );
 });
 
-test('steering hands the message to the running turn, and it leaves once the agent takes it', () => {
+test('steering hands the message to the running turn, and it leaves once the agent takes it', async () => {
   const {state, queue, add, idOf} = setup();
   add('use tabs');
   queue.steer(T, idOf('use tabs'));
+  await new Promise(done => setImmediate(done));
   assert.deepEqual(state.steered, ['use tabs']);
   assert.equal(state.queued[0]?.steering, true);
   queue.remove(T, idOf('use tabs'));
@@ -115,14 +118,7 @@ test('steering hands the message to the running turn, and it leaves once the age
     "a message being steered can't be removed",
   );
 
-  queue.onEvent({
-    type: 'turn.steered',
-    sessionId: T,
-    seq: 1,
-    at: 1,
-    text: 'use tabs',
-  } as CoreEvent);
-
+  queue.taken(T, idOf('use tabs'));
   assert.deepEqual(state.queued, []);
 });
 
@@ -131,7 +127,9 @@ test('a steered message the turn ended before taking goes back to waiting', asyn
   add('use tabs');
   queue.steer(T, idOf('use tabs'));
   await finish('cancelled');
+  queue.putBack(T, [state.queued[0]!]);
   assert.equal(state.queued[0]?.steering, false);
+  assert.equal(state.queued.length, 1);
 });
 
 test('with no turn running, a message goes straight out', () => {
@@ -179,8 +177,8 @@ test('bot messages enter the special bot queue, pause while user is working, and
       started.push(m.text);
       running = true;
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: (_t, _q, bot) => {
       botPaused = Boolean(bot?.paused);
@@ -236,8 +234,8 @@ test('bot queue pauses while user is typing and resumes when input box is cleare
       started.push(m.text);
       running = true;
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: (_t, _q, bot) => {
       botPaused = Boolean(bot?.paused);
@@ -312,8 +310,8 @@ test('manual resume drains the bot queue immediately when thread is idle', () =>
       started.push(m.text);
       running = true;
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: () => {},
     stallMs: 60_000,
@@ -348,8 +346,8 @@ test('manual resume overrides composing consistently and resets on new user acti
       started.push(m.text);
       running = true;
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: () => {},
     stallMs: 60_000,
@@ -408,8 +406,8 @@ test('archived threads never drain queued bot messages when stall timer fires', 
     start: (_t, m) => {
       started.push(m.text);
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: () => {},
     stallMs: 40,
@@ -445,8 +443,8 @@ test('failed send() restores bot queue message and pause state cleanly', () => {
       if (shouldThrow) throw new Error('boom');
       started.push(m.text);
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: () => {},
     stallMs: 60_000,
@@ -489,8 +487,8 @@ test('held add() and contextFull keep automated bot messages queued until a turn
     start: (_t, m) => {
       started.push(m.text);
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: () => {},
     stallMs: 0,
@@ -566,8 +564,8 @@ test('botHeld keeps bot messages queued on idle threads without blocking regular
     start: (_t, m) => {
       started.push(m.text);
     },
-    steer: () => false,
-    unsteer: () => false,
+    steer: async () => {},
+    unsteer: async () => false,
     cancel: () => {},
     onChanged: () => {},
     stallMs: 0,
