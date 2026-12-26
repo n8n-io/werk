@@ -1,4 +1,9 @@
-import {BugIcon, MicIcon, PanelBottomIcon} from 'lucide-react';
+import {
+  ArrowUpCircleIcon,
+  BugIcon,
+  MicIcon,
+  PanelBottomIcon,
+} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
@@ -62,6 +67,8 @@ export function Navigation({
  * between opened threads, then the breadcrumb (`children`), and on the right the right panel toggle.
  */
 export function WindowBar({
+  updateLabel,
+  onUpdate,
   sidebarOpen,
   onToggleSidebar,
   panelOpen,
@@ -72,6 +79,8 @@ export function WindowBar({
   onToggleVoice,
   children,
 }: {
+  updateLabel?: string | null;
+  onUpdate?: () => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   panelOpen: boolean;
@@ -140,6 +149,18 @@ export function WindowBar({
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
         <ModStatusPills slot="windowbar" className="mr-1" />
+        {updateLabel && onUpdate && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onUpdate}
+            title="View release notes and restart options"
+            className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-hairline hover:bg-floor-hover"
+          >
+            <ArrowUpCircleIcon size={13} className="text-success-ink" />
+            {updateLabel}
+          </Button>
+        )}
         <FeedbackButton />
         {onToggleVoice ? (
           <Tooltip>

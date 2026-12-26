@@ -236,7 +236,11 @@ export async function dispatchStorageRpc(
     case 'durable.read':
       return storage.threadLog.runs.entries(String(args[0]));
     case 'durable.release':
-      await storage.threadLog.runs.quit(String(args[0]), String(args[1]));
+      await storage.threadLog.runs.quit(
+        String(args[0]),
+        String(args[1]),
+        Boolean(args[2]),
+      );
 
       return null;
     case 'durable.inbox':

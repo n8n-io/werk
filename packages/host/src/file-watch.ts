@@ -209,26 +209,33 @@ export class FileWatch {
     private readonly onFailed: () => void,
   ) {}
 
-  /** Replaces any watch with one on `roots`; throws when one can't start (nothing stays watched then). */
+  /** Replaces any watch with one on `roots`; folders missing on disk are skipped quietly, while other failures throw (nothing stays watched then). */
   start(roots: {name: string; abs: string}[]): void {
     this.stop();
     const batch = coalesce(WATCH_DEBOUNCE_MS, this.onChange);
     this.batch = batch;
 
     try {
-      for (const {name, abs} of roots)
-        this.releases.push(
-          acquireWatch(abs, true, [...IGNORED_SEGMENTS], {
-            onEvent: rel => {
-              if (rel && isIgnoredChange(rel)) return;
-              batch.add(parentDir(name, rel ?? ''));
-            },
-            onError: () => {
-              this.stop();
-              this.onFailed();
-            },
-          }),
-        );
+      for (const {name, abs} of roots) {
+        if (!dirExists(abs)) continue;
+
+        try {
+          this.releases.push(
+            acquireWatch(abs, true, [...IGNORED_SEGMENTS], {
+              onEvent: rel => {
+                if (rel && isIgnoredChange(rel)) return;
+                batch.add(parentDir(name, rel ?? ''));
+              },
+              onError: () => {
+                this.stop();
+                this.onFailed();
+              },
+            }),
+          );
+        } catch (err) {
+          if (!isMissingDirError(err)) throw err;
+        }
+      }
     } catch (err) {
       this.stop();
       throw err;

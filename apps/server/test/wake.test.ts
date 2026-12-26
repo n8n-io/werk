@@ -57,7 +57,7 @@ test(
         entries: [message],
       });
 
-      await runs(cutOff).quit('t', 'h/p/1');
+      await runs(cutOff).quit('t', 'h/p/1', true);
       await runs(done).append('t', 'h/p/1', seq[done]!, {
         entries: [message, {kind: 'end'}],
         release: 'finish',
@@ -78,6 +78,42 @@ test(
         );
 
       if (!me!.all) assert.deepEqual(rows, [{account_id: done}]);
+    } finally {
+      await hosts.close();
+      await pool.close();
+      rmSync(dataDir, {recursive: true, force: true});
+    }
+  },
+);
+
+test(
+  'something left for a sleeping cloud thread starts its account at once',
+  {skip: !PG_URL},
+  async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'werk-wake-'));
+    const pool = new SharedPgPool(PG_URL!, {max: 6});
+    const hosts = new AccountHosts(
+      {
+        dataDir,
+        secretKey: Buffer.alloc(32, 7).toString('base64'),
+        databaseUrl: PG_URL!,
+        dataSchema: `wake_put_${process.pid}`,
+      },
+      {pool, loadCatalog: false, wake: true},
+    );
+
+    const [cloud, laptop] = ['6'.repeat(16), '7'.repeat(16)] as const;
+
+    try {
+      await hosts.prepare();
+      const item = {messageId: 'm', body: null};
+      await hosts.storageRpc(laptop, 'durable.put', ['t', item, 'laptop']);
+      await hosts.storageRpc(cloud, 'durable.put', ['t', item, 'cloud']);
+      // Sooner than the search that runs every 30 seconds.
+      for (let i = 0; i < 250 && !hosts.has(cloud); i++)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      assert.ok(hosts.has(cloud));
+      assert.equal(hosts.has(laptop), false);
     } finally {
       await hosts.close();
       await pool.close();

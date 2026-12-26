@@ -463,7 +463,7 @@ export function ModsTab({
 
   const openNewModForSlot = (slot: ModSlotEntry | null) => {
     setNewModSlot(slot);
-    setNewModPrompt(slot ? slot.promptHint : '');
+    setNewModPrompt('');
     setNewModOpen(true);
   };
 
@@ -674,7 +674,7 @@ export function ModsTab({
     setNewModPrompt('');
     setNewModSlot(null);
     onAskLoop(
-      `Create a new n8n Werk mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then tell me to refresh Settings → Mods.${slotContext} What I want it to do: ${clean}`,
+      `Create a new n8n Werk mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then reload it with werk_mods so it appears in Settings → Mods right away.${slotContext} What I want it to do: ${clean}`,
     );
   }
 
@@ -1273,7 +1273,11 @@ export function ModsTab({
                     startNewMod(newModPrompt);
                   }
                 }}
-                placeholder="e.g. Send me a Telegram message whenever a task finishes, and let me reply from there"
+                placeholder={
+                  newModSlot
+                    ? newModSlot.promptHint
+                    : 'e.g. Send me a Telegram message whenever a task finishes, and let me reply from there'
+                }
                 className="resize-none rounded-(--radius-control) bg-surface type-small"
               />
             </div>

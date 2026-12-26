@@ -27,6 +27,7 @@ import {
   cleanup,
   doctor,
   forceQuit,
+  quit,
   launch,
   logs,
   WerkctlError,
@@ -52,6 +53,7 @@ const HELP = {
     '[--fresh] [--show] [--model script.json]  start the fake model and the dev build (window hidden unless --show), seed the fake profile, run doctor; --model loads turns before the app starts, for a run it goes on with by itself',
   'force-quit':
     'kill the app mid-work as a crash would, keeping its data; launch starts it again',
+  quit: 'quit the app as the user does, keeping its data; launch starts it again',
   doctor: 'check the instance is ours, healthy and on its own data folder',
   status: 'whether the instance is running',
   logs: '[--tail n] [--grep re] [--file app|fake]  app or fake-model output',
@@ -250,6 +252,8 @@ const commands = {
   status: () => status(),
 
   'force-quit': () => forceQuit(),
+
+  quit: () => quit(),
 
   logs: ({flags}) =>
     logs({

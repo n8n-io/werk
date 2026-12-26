@@ -8,9 +8,14 @@ import {
   type HostEvents,
   type HostSocket,
   type Place,
+  runningWork,
   serveHostSocket,
 } from '@n8n-werk/host/desktop';
-import {invokes, type InvokeName} from '@n8n-werk/protocol/host-api/ipc';
+import {
+  invokes,
+  type InvokeName,
+  type RunningWork,
+} from '@n8n-werk/protocol/host-api/ipc';
 import type {WebContents} from 'electron';
 
 import {MAIN_CALLS} from '../shared/main-calls';
@@ -146,6 +151,30 @@ export class HostRuntime {
       this.deps.server.call<number>('runningJobs').catch(() => 0),
       new Promise<number>(resolve => setTimeout(() => resolve(0), 1000)),
     ]);
+  }
+
+  /** What restarting the app would cut short; null when the host can't say. Nothing when agents run in the cloud. */
+  async runningWork(): Promise<RunningWork | null> {
+    if (this.remote) return {agents: [], commands: 0, queued: 0};
+    if (!this.deps.server)
+      return this.host ? runningWork(this.host.context) : null;
+
+    return Promise.race([
+      this.deps.server.call<RunningWork>('runningWork').catch(() => null),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 2000)),
+    ]);
+  }
+
+  /** Has the next launch go on with the turns that stopping the host now cuts off, which it doesn't after a quit. */
+  async keepForRestart(): Promise<void> {
+    if (this.remote) return;
+
+    if (this.deps.server) {
+      await Promise.race([
+        this.deps.server.call('keepForRestart'),
+        new Promise(resolve => setTimeout(resolve, 1000)),
+      ]);
+    } else if (this.host) this.host.context.threads.goOnAfterRestart();
   }
 
   /** The user's workspaces, once the local host has started; fails when it couldn't. */

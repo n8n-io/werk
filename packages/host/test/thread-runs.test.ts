@@ -388,11 +388,32 @@ for (const [name, make] of Object.entries(backends))
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
       const again = (await runs.take('t', 'h/p/2', 'h'))!;
       await runs.append('t', 'h/p/2', again.seq, took('yes'));
-      await runs.quit('t', 'h/p/2');
+      await runs.quit('t', 'h/p/2', true);
       assert.equal((await runs.run('t'))?.tries, 0);
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
-      await runs.quit('t', 'h/p/2');
+      await runs.quit('t', 'h/p/2', true);
       assert.equal((await runs.run('t'))?.tries, 0);
+    });
+
+    test('a run the user quit waits for them, with what was still in its inbox', async () => {
+      const {storage, expire} = await make();
+      const {runs} = storage.threadLog;
+      await runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
+      const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
+      await runs.append('t', 'h/p/1', seq, took('m'));
+      await runs.put('t', {messageId: 'more', body: 'and this'}, 'h');
+      await runs.quit('t', 'h/p/1', false);
+      await expire();
+      assert.deepEqual(await runs.work('h', 1e12), []);
+      assert.equal(await runs.take('t', 'h/p/2', 'h'), null);
+      assert.equal((await runs.run('t'))?.state, 'running');
+
+      await runs.put('t', {messageId: 'go on', body: ''}, 'h');
+      const again = await runs.take('t', 'h/p/2', 'h');
+      assert.deepEqual(
+        again?.inbox.map(i => i.messageId),
+        ['more', 'go on'],
+      );
     });
 
     test('a message kept for later is sent once, by sending it again', async () => {
@@ -494,7 +515,9 @@ test('every storage type answers the same random history the same way', async ()
     } else if (kind === 4) {
       await same(`renew ${i}`, s => s.threadLog.runs.renew(id, owner));
     } else if (kind === 5) {
-      await same(`quit ${i}`, s => s.threadLog.runs.quit(id, owner));
+      await same(`quit ${i}`, s =>
+        s.threadLog.runs.quit(id, owner, i % 2 === 0),
+      );
     } else if (kind === 6 && random(3) === 0) {
       for (const [, b] of made) await b.expire();
     } else {

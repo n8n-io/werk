@@ -23,6 +23,7 @@ import {
   type Place,
   plainCipher,
   type PortClient,
+  runningWork,
   serveHostSocket,
   servePort,
 } from '@n8n-werk/host/desktop';
@@ -284,6 +285,12 @@ async function answer(name: ServerCall, args: unknown[]): Promise<unknown> {
       return host.context.placeFolders(args[0] as Place);
     case 'runningJobs':
       return host.context.threads.runningJobs();
+    case 'runningWork':
+      return runningWork(host.context);
+    case 'keepForRestart':
+      host.context.threads.goOnAfterRestart();
+
+      return null;
     case 'projectCount':
       return host.context.projectCount();
     case 'dispose':

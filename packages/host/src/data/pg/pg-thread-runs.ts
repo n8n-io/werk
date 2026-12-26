@@ -382,10 +382,10 @@ export class PgThreadRuns implements ThreadRuns {
     return Number(rows[0]?.version ?? 0);
   }
 
-  async quit(id: string, owner: string): Promise<void> {
+  async quit(id: string, owner: string, goesOn: boolean): Promise<void> {
     await this.sql.transaction(async tx => {
       const locked = await this.lock(tx, id);
-      const next = locked && onQuit(locked.run, owner);
+      const next = locked && onQuit(locked.run, owner, goesOn);
       if (next) await this.save(tx, id, next);
     });
   }

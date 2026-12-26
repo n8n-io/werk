@@ -1,4 +1,8 @@
-import {MAX_ATTACHMENTS, type MessageIntent} from '@n8n-werk/protocol';
+import {
+  MAX_ATTACHMENTS,
+  type MessageIntent,
+  parseConfirmAnswer,
+} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
@@ -300,6 +304,7 @@ import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
+import {WebLinkContext} from '@/lib/web-link-context';
 
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
@@ -359,6 +364,7 @@ import {
 import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
+import {useWebLinkOpener} from './use-web-link-opener';
 import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
 function paletteNames(projects: Project[]) {
@@ -1425,6 +1431,14 @@ export function App() {
     [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
   );
 
+  const leavePage = useCallback(() => dispatch({type: 'leave'}), [dispatch]);
+  const openWebLink = useWebLinkOpener({
+    canOpenTab: Boolean(local && threadId),
+    modPageOpen: frontCover(view)?.kind === 'mod',
+    leavePage,
+    openTab: openInBrowserTab,
+  });
+
   const activeLocalThread = useLatest(
     local && !cloudHere && workspace?.activeThreadId === threadId
       ? threadId
@@ -2076,7 +2090,7 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
-  useUpdateNotice(local, () => openSettings('updates'));
+  const updateLabel = useUpdateNotice(local, () => openSettings('updates'));
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
@@ -5681,10 +5695,7 @@ export function App() {
         }
 
         if (q.type === 'confirm') {
-          if (typeof val === 'boolean') return {confirmed: val};
-          const s = String(val).trim().toLowerCase();
-
-          return {confirmed: /^(yes|true|y|ok|confirm|approve|sure)/.test(s)};
+          return parseConfirmAnswer(q, String(val));
         }
 
         if (q.type === 'text') {
@@ -6655,10 +6666,10 @@ export function App() {
                 ref={pageRef}
                 onClick={event => {
                   if (mainKind !== 'transcript' || !local) return;
-                  const link = transcriptLink(event);
-                  if (!link) return;
+                  const url = transcriptLink(event);
+                  if (!url) return;
                   event.preventDefault();
-                  void openInBrowserTab(link.url, link.target === 'side');
+                  openWebLink(url);
                 }}
                 style={
                   projectsOn && mainKind === 'overview' ? undefined : pageFade
@@ -6667,7 +6678,12 @@ export function App() {
                 // from here, and its indicator says so.
                 {...TRANSCRIPT_TARGET}
                 tabIndex={vimMode ? -1 : undefined}
-                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
+                className={cn(
+                  'min-h-0 flex-1 outline-none',
+                  mainKind === 'mod'
+                    ? 'overflow-hidden'
+                    : 'overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]',
+                )}
               >
                 <MainPage
                   kind={mainKind}
@@ -7106,6 +7122,8 @@ export function App() {
                   Skip to main content
                 </button>
                 <WindowBar
+                  updateLabel={updateLabel}
+                  onUpdate={() => openSettings('updates')}
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
@@ -7686,13 +7704,15 @@ export function App() {
 
   return (
     <ModUiContext.Provider value={modUiValue}>
-      <McpIconsContext.Provider value={mcpIcons}>
-        <Navigation params={navigation} historyRef={navHistoryRef}>
-          <PaneDragProvider enabled={stripsShown && !isMobile}>
-            {shell}
-          </PaneDragProvider>
-        </Navigation>
-      </McpIconsContext.Provider>
+      <WebLinkContext.Provider value={openWebLink}>
+        <McpIconsContext.Provider value={mcpIcons}>
+          <Navigation params={navigation} historyRef={navHistoryRef}>
+            <PaneDragProvider enabled={stripsShown && !isMobile}>
+              {shell}
+            </PaneDragProvider>
+          </Navigation>
+        </McpIconsContext.Provider>
+      </WebLinkContext.Provider>
     </ModUiContext.Provider>
   );
 }

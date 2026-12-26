@@ -267,6 +267,8 @@ export class ThreadRegistry {
   /** How each thread's most recent turn ended in this host run, so the UI knows whether a finish was positive or negative. */
   private readonly lastStatus = new Map<string, TurnStatus>();
   private quitting = false;
+  /** Whether turns that stopping the app cuts off go on by themselves at the next start. */
+  private goesOn: boolean;
   private readonly edits = new Map<string, {key: string; edits: PathEdits[]}>();
   /** Host-scoped provider image limits learned during turns (never shared across tenants). */
   private readonly learnedLimits: NonNullable<SessionOptions['learnedLimits']> =
@@ -282,6 +284,8 @@ export class ThreadRegistry {
   constructor(private readonly deps: ThreadRegistryDeps) {
     const {store} = deps;
 
+    // Nobody quits a server: it stops to be replaced.
+    this.goesOn = deps.place === 'cloud';
     this.runs = new RunKeeper({
       runs: store.runs,
       host: store.hostId,
@@ -314,7 +318,15 @@ export class ThreadRegistry {
       this.outdated(threadId, known);
     this.setParked(threadId, false);
     const t = await this.get(threadId);
-    if (!openTurn(t)) return waiting;
+
+    if (!openTurn(t)) {
+      // Loaded while the thread was another computer's: what ran there doesn't run here.
+      if (await this.jobsLost(threadId, t.events))
+        this.append(threadId, t, 'notice');
+
+      return waiting;
+    }
+
     const next = waiting.find(i => !i.held && messageOf(i));
     const other = next && messageOf(next)!.intent?.kind !== 'resume';
     // The user moved on from a turn they were shown as interrupted, so that's how it ended.
@@ -425,7 +437,7 @@ export class ThreadRegistry {
 
       // What still waits is tried again later, a few times.
       if (waits || !t) {
-        await this.runs.quitOne(threadId);
+        await this.runs.quitOne(threadId, true);
         if (t) this.outdated(threadId, t);
       } else await this.settle(threadId);
     } catch (err) {
@@ -878,7 +890,7 @@ export class ThreadRegistry {
             this.evict(id);
           } else if (tail.version !== undefined) {
             // Reconcile any background jobs still marked running after a restart by promoting through get() so the fix persists.
-            if (this.endLostJobs(id, tail.events)) {
+            if (await this.jobsLost(id, tail.events)) {
               return this.sliceEventTail((await this.get(id)).events, limit);
             }
 
@@ -1602,9 +1614,14 @@ export class ThreadRegistry {
     if (busy) this.deps.onStatusChanged();
   }
 
+  /** The app is about to stop for a restart, not because the user quit: its turns go on by themselves. */
+  goOnAfterRestart(): void {
+    this.goesOn = true;
+  }
+
   /**
-   * Leaves running turns open rather than cancelled, so the next start goes on with them; stops their commands.
-   * Later events and checkpoints are ignored, so stopping doesn't record the turn as cancelled.
+   * Leaves running turns open rather than cancelled, so they can go on, by themselves or when the user says so; stops
+   * their commands. Later events and checkpoints are ignored, so stopping doesn't record the turn as cancelled.
    */
   async shutdown(): Promise<void> {
     const running = [...this.live].filter(([, t]) => t.session?.running);
@@ -1617,7 +1634,9 @@ export class ThreadRegistry {
     for (const jobs of this.jobs.values()) jobs.stopAll();
     this.deps.store.flushAgentSaves();
     await Promise.all([...this.live.values()].map(t => t.writeQueue));
-    await this.runs.quit();
+    // A message whose turn hadn't started has nothing to show the user yet, so it's always sent at the next start.
+    const cutOff = new Set(running.map(([id]) => id));
+    await this.runs.quit(id => this.goesOn || !cutOff.has(id));
   }
 
   /** Waits for all queued saves to finish. */
@@ -1637,14 +1656,16 @@ export class ThreadRegistry {
     return jobs;
   }
 
-  /** Whether lost commands were ended in `events`; commands on another host aren't lost. */
+  /** Whether lost commands were ended in `events`. Another computer's aren't lost until its thread is taken over. */
   private async jobsLost(id: string, events: CoreEvent[]): Promise<boolean> {
-    const owner = this.deps.store.thread(id)?.owner?.hostId;
-    if (owner && owner !== this.deps.store.hostId) return false;
+    if (!this.runs.owner(id)) {
+      const place = this.deps.place ?? this.deps.store.hostId;
+      const run = await this.deps.store.runs.run(id);
+      if (run && run.place !== place) return false;
+      if (await this.deps.store.runsElsewhere(id)) return false;
+    }
 
-    return (
-      !(await this.deps.store.runsElsewhere(id)) && this.endLostJobs(id, events)
-    );
+    return this.endLostJobs(id, events);
   }
 
   /**

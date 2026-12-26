@@ -62,6 +62,8 @@ const LOCAL_ONLY_INVOKES = [
   'updateState',
   'updateCheck',
   'updateInstall',
+  'updateCancelRestart',
+  'updateRunningWork',
   'fullDiskAccessStatus',
   'openFullDiskAccessSettings',
   'cliInstallStatus',
@@ -112,6 +114,7 @@ const LOCAL_ONLY_INVOKES = [
   'voiceRequestMicPermission',
   'contextMenuAction',
   'setTitleBarOverlay',
+  'takeFrameGesture',
   'takePendingMcpInstall',
 ] as const satisfies readonly InvokeName[];
 

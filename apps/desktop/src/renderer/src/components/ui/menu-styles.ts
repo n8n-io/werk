@@ -20,7 +20,7 @@ export const menuPopupClass = `
  * whatever is underneath; a surface colour is nearly the same shade as the panels in dark mode and all but vanishes.
  */
 export const menuItemClass =
-  "relative flex h-7.5 w-full cursor-default items-center gap-2.5 rounded-(--radius-xs) px-2 text-left type-small text-body-strong outline-hidden select-none data-highlighted:bg-floor-hover data-highlighted:text-ink data-active:bg-floor-hover data-active:text-ink data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-ink [&_svg:not([class*='size-'])]:size-3.5";
+  "relative flex h-7.5 w-full cursor-default items-center gap-2.5 rounded-(--radius-xs) px-2 text-left type-small text-body-strong outline-hidden select-none data-highlighted:bg-floor-hover data-highlighted:text-ink data-active:bg-floor-hover data-active:text-ink data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-ink [&_svg:not([class*='size-'])]:size-3.5 [&_[data-mod-icon]]:pointer-events-none [&_[data-mod-icon]]:shrink-0 [&_[data-mod-icon=mono]]:text-muted-ink [&_[data-mod-icon]:not([class*='size-'])]:size-3.5";
 
 /** Added to a row that destroys something, e.g. Forget or Delete. */
 export const menuItemDangerClass =

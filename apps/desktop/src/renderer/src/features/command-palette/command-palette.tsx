@@ -76,7 +76,7 @@ export const paletteContentClass =
   'top-[18%] translate-y-0 bg-white/75 bg-linear-to-b from-white/40 to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.6),0_24px_64px_-12px_rgb(0_0_0/0.25)] ring-black/10 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160 dark:bg-black/50 dark:from-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] dark:ring-white/12';
 
 export const paletteItemClass =
-  'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink';
+  'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink data-active:[&_[data-mod-icon=mono]]:text-ink';
 
 export const paletteFooterClass = 'bg-black/[0.03] dark:bg-white/[0.03]';
 

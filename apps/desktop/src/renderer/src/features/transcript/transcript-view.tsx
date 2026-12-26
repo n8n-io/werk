@@ -3183,7 +3183,16 @@ function SafetyNotice({
   const onRetry = useContext(RetryContext);
   const currentModel = useContext(CurrentModelContext);
 
-  const [fallbackModelId] = useState(() => modelId ?? currentModel?.id);
+  const [fallbackModelId, setFallbackModelId] = useState(
+    () => modelId ?? currentModel?.id,
+  );
+
+  const candidateModelId = modelId ?? currentModel?.id;
+
+  if (fallbackModelId === undefined && candidateModelId !== undefined) {
+    setFallbackModelId(candidateModelId);
+  }
+
   const baselineModelId = modelId ?? fallbackModelId;
   const switchedModel =
     offer &&
@@ -3243,7 +3252,7 @@ function SafetyNotice({
           <>
             {' '}
             Switched to{' '}
-            <span className="font-medium text-ink">{switchedModel}</span> —
+            <span className="font-medium text-ink">{switchedModel}</span>.
             Continue picks up from the last finished step.
           </>
         ) : kind === 'blocked' ? (

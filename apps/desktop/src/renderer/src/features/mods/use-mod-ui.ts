@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import {
   createContext,
+  createElement,
+  type CSSProperties,
   useCallback,
   useContext,
   useEffect,
@@ -20,6 +22,7 @@ import {
 
 import {host} from '@/lib/host';
 import {lucideIcon} from '@/lib/lucide-icons';
+import {cn} from '@/lib/utils';
 
 import {keepDismissed} from './mod-banner';
 
@@ -79,10 +82,111 @@ export function useModUiContext(): ModUiContextValue {
   return useContext(ModUiContext);
 }
 
-/** Resolves a mod's icon name, any Lucide icon's kebab-case name, to its icon; `BlocksIcon` when there is none. */
+const SAFE_MONO_SVG_URI =
+  /^mono:(data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+)$/;
+
+const SAFE_IMAGE_URI =
+  /^data:image\/(?:svg\+xml|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+const customModIconCache = new Map<string, LucideIcon>();
+const MAX_CUSTOM_ICON_CACHE = 256;
+
+function makeCustomModIcon(raw: string): LucideIcon | undefined {
+  const cached = customModIconCache.get(raw);
+  if (cached) return cached;
+
+  const monoMatch = SAFE_MONO_SVG_URI.exec(raw);
+  const isMono = Boolean(monoMatch);
+  const uri = monoMatch ? monoMatch[1] : SAFE_IMAGE_URI.test(raw) ? raw : null;
+  if (!uri) return undefined;
+
+  const CustomModIcon = (({
+    size,
+    className,
+    style,
+    color,
+    strokeWidth: _strokeWidth,
+    absoluteStrokeWidth: _absoluteStrokeWidth,
+    ...rest
+  }: {
+    size?: number | string;
+    className?: string;
+    style?: CSSProperties;
+    color?: string;
+    strokeWidth?: number | string;
+    absoluteStrokeWidth?: boolean;
+    [key: string]: unknown;
+  }) => {
+    const dim: CSSProperties | undefined =
+      size !== undefined ? {width: size, height: size} : undefined;
+
+    if (isMono) {
+      return createElement('span', {
+        ...rest,
+        'aria-hidden': true,
+        'data-mod-icon': 'mono',
+        className: cn(
+          'inline-block shrink-0 bg-current',
+          size === undefined && 'h-4 w-4',
+          className,
+        ),
+        style: {
+          ...dim,
+          ...(color ? {color} : undefined),
+          maskImage: `url("${uri}")`,
+          WebkitMaskImage: `url("${uri}")`,
+          maskRepeat: 'no-repeat',
+          WebkitMaskRepeat: 'no-repeat',
+          maskPosition: 'center',
+          WebkitMaskPosition: 'center',
+          maskSize: 'contain',
+          WebkitMaskSize: 'contain',
+          ...style,
+        },
+      });
+    }
+
+    return createElement('img', {
+      ...rest,
+      src: uri,
+      alt: '',
+      'aria-hidden': true,
+      'data-mod-icon': 'image',
+      draggable: false,
+      className: cn(
+        'inline-block shrink-0 rounded-[4px] object-contain',
+        size === undefined && 'h-4 w-4',
+        className,
+      ),
+      style: {
+        ...dim,
+        ...style,
+      },
+    });
+  }) as unknown as LucideIcon;
+
+  if (customModIconCache.size >= MAX_CUSTOM_ICON_CACHE) {
+    customModIconCache.clear();
+  }
+
+  customModIconCache.set(raw, CustomModIcon);
+
+  return CustomModIcon;
+}
+
+/**
+ * Resolves a mod's icon (either a host-validated custom SVG/PNG/WebP data URI or any
+ * Lucide kebab-case icon name) to a renderable icon component; falls back to `BlocksIcon`.
+ */
 export function modIcon(name?: string): LucideIcon {
   if (!name) return BlocksIcon;
-  const key = name.trim().toLowerCase();
+  const trimmed = name.trim();
+  if (!trimmed) return BlocksIcon;
+
+  const custom = makeCustomModIcon(trimmed);
+  if (custom) return custom;
+
+  const key = trimmed.toLowerCase();
 
   return (
     (Object.hasOwn(MOD_ICON_ALIASES, key)

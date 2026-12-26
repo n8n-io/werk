@@ -6,6 +6,7 @@ import {after, test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 
 import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
+import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -358,42 +359,59 @@ test('a second message to a turn that is starting here is refused', async () => 
   await idle(a, id);
 });
 
-test('queued messages are still there after a restart, and go out in order', async () => {
-  const dir = folder();
-  const storage = fileStorage(dir);
-  const first = await device(storage, () => new Promise(() => {}), {
-    dir,
-    own: true,
+for (const quit of [false, true])
+  test(`queued messages are still there after ${quit ? 'the user quit and continues' : 'a restart'}, and go out in order`, async () => {
+    const dir = folder();
+    const storage = fileStorage(dir);
+    const first = await device(storage, () => new Promise(() => {}), {
+      dir,
+      own: true,
+    });
+
+    const project = first.store.createProject({
+      name: 'p',
+      sources: [{kind: 'folder', path: dir}],
+    });
+
+    const {id} = first.store.createThread(project.id, 't');
+    await first.store.flush();
+    await say(first, id, 'running');
+    await until(() => first.context.threads.running(id), 'the turn runs');
+    for (const text of ['one', 'two', 'three'])
+      first.context.queue.add(id, {text, attachments: []});
+    first.context.queue.remove(id, first.context.queue.list(id)[1]!.id);
+    if (!quit) first.context.threads.goOnAfterRestart();
+    await first.host.dispose(500);
+    const again = await device(fileStorage(dir), undefined, {dir, own: true});
+
+    if (quit) {
+      await until(
+        () => again.store.thread(id)?.interrupted === true,
+        'it waits for the user',
+      );
+
+      assert.equal(again.context.queue.list(id).length, 2);
+      await again.context.startTurn(id, {
+        text: RESUME_MESSAGE,
+        attachments: [],
+        intent: {kind: 'resume'},
+      });
+    }
+
+    await until(
+      async () => texts(await again.context.threads.events(id)).length === 3,
+      'the cut-off turn went on, and then the queue',
+    );
+
+    await idle(again, id);
+    assert.deepEqual(texts(await again.context.threads.events(id)), [
+      'running',
+      'one',
+      'three',
+    ]);
+
+    assert.deepEqual(await again.store.runs.inbox(id), []);
   });
-
-  const project = first.store.createProject({
-    name: 'p',
-    sources: [{kind: 'folder', path: dir}],
-  });
-
-  const {id} = first.store.createThread(project.id, 't');
-  await first.store.flush();
-  await say(first, id, 'running');
-  await until(() => first.context.threads.running(id), 'the turn runs');
-  for (const text of ['one', 'two', 'three'])
-    first.context.queue.add(id, {text, attachments: []});
-  first.context.queue.remove(id, first.context.queue.list(id)[1]!.id);
-  await first.host.dispose(500);
-  const again = await device(fileStorage(dir), undefined, {dir, own: true});
-  await until(
-    async () => texts(await again.context.threads.events(id)).length === 3,
-    'the cut-off turn went on, and then the queue',
-  );
-
-  await idle(again, id);
-  assert.deepEqual(texts(await again.context.threads.events(id)), [
-    'running',
-    'one',
-    'three',
-  ]);
-
-  assert.deepEqual(await again.store.runs.inbox(id), []);
-});
 
 test('a turn stops when its steps cannot be saved, and goes on once they can', async () => {
   const {shared, a, id} = await twoDevices(async () => {});
@@ -757,10 +775,8 @@ test('a freshly created thread answered on another device keeps that turn when t
   assert.match(JSON.stringify(history), /second from creator/);
 });
 
-test('opening a thread on another device does not mark its owner host background job as ended', async () => {
-  const {a, b, id} = await twoDevices(async () => {});
-  await say(a, id, 'hello');
-  await idle(a, id);
+/** Has the thread show a background command that still runs on `a`. */
+async function leaveCommand(a: Awaited<ReturnType<typeof device>>, id: string) {
   const saved = await a.store.loadThread(id);
   const lastSeq = saved.events.at(-1)?.seq ?? 0;
   const runningJob = {
@@ -784,7 +800,13 @@ test('opening a thread on another device does not mark its owner host background
     }),
     true,
   );
+}
 
+test('opening a thread on another device does not mark its owner host background job as ended', async () => {
+  const {a, b, id} = await twoDevices(async () => {});
+  await say(a, id, 'hello');
+  await idle(a, id);
+  await leaveCommand(a, id);
   const beforeVersion = await b.store.threadVersion(id);
   const viewed = await b.context.threads.events(id);
   await b.context.threads.flush(id);
@@ -794,3 +816,18 @@ test('opening a thread on another device does not mark its owner host background
     false,
   );
 });
+
+for (const seen of [false, true])
+  test(`a background command ends when another computer takes its thread over${seen ? ', also one that showed it before' : ''}`, async () => {
+    const {a, b, id} = await twoDevices(async () => {});
+    await say(a, id, 'hello');
+    await idle(a, id);
+    await leaveCommand(a, id);
+    if (seen) await b.context.threads.events(id);
+    await say(b, id, 'go on');
+    await idle(b, id);
+    const {events, history} = await b.store.loadThread(id);
+    const command = events.findLast(e => e.type === 'job.updated');
+    assert.equal(command?.type === 'job.updated' && command.state, 'ended');
+    assert.match(JSON.stringify(history), /npm run dev/);
+  });

@@ -151,7 +151,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'answer_question',
     description:
-      'Answer or skip a pending ask_user question card in the active thread. Pass one answer per question (option label, yes/no, or text).',
+      "Answer or skip a pending ask_user question card in the active thread. Pass one answer per question (option label, yes/no, or text; choice and yes/no questions also take the user's own answer).",
     parameters: {
       type: 'object',
       properties: {

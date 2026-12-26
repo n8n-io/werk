@@ -170,14 +170,22 @@ export const needsSeed = (run: ThreadRun, journaled: boolean): boolean =>
   run.nextSeq === 0 ||
   (journaled && run.owner === null && run.state === 'idle');
 
-/** The app quits in the middle of a run: the thread is left to be picked up, and this try doesn't count. */
-export function onQuit(run: ThreadRun, owner: string): ThreadRun | null {
-  return run.owner === owner
-    ? {...run, owner: null, ownerUntil: 0, tries: Math.max(0, run.tries - 1)}
-    : null;
+/**
+ * The app stops in the middle of a run. When the thread `goesOn`, it's left to be picked up and this try doesn't count.
+ * Otherwise it has no tries left, so it waits until the user sends something.
+ */
+export function onQuit(
+  run: ThreadRun,
+  owner: string,
+  goesOn: boolean,
+): ThreadRun | null {
+  if (run.owner !== owner) return null;
+  const tries = goesOn ? Math.max(0, run.tries - 1) : MAX_TRIES;
+
+  return {...run, owner: null, ownerUntil: 0, tries};
 }
 
-/** Whether a cut-off run was left for the user: it was picked up too often, or it's too long ago. */
+/** Whether a cut-off run was left for the user: they quit, it was picked up too often, or it's too long ago. */
 export const gaveUp = (
   run: ThreadRun,
   maxAgeMs: number,

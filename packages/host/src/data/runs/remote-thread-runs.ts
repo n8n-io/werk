@@ -62,8 +62,8 @@ export function remoteRuns(
       );
     },
     entries: id => ask('read', [id], r => r.entries(id)),
-    quit: async (id, owner) => {
-      await ask('release', [id, owner], r => r.quit(id, owner));
+    quit: async (id, owner, goesOn) => {
+      await ask('release', [id, owner, goesOn], r => r.quit(id, owner, goesOn));
     },
     inbox: id => ask('inbox', [id], r => r.inbox(id)),
     withdraw: (id, messageId) =>
@@ -148,8 +148,8 @@ function olderServerRuns(call: Call): ThreadRuns {
     },
     appendIdle: (id, version, entry) => runs.appendIdle(id, version, entry),
     entries: id => runs.entries(id),
-    quit: async (id, owner) => {
-      await runs.quit(id, owner);
+    quit: async (id, owner, goesOn) => {
+      await runs.quit(id, owner, goesOn);
       await letGo(id, owner);
     },
     inbox: id => runs.inbox(id),

@@ -58,8 +58,8 @@ export interface ThreadRuns {
   appendIdle(id: string, version: number, entry: LogEntry): Promise<boolean>;
   /** The log's entries that the saved conversation doesn't hold yet, in order. */
   entries(id: string): Promise<LogEntry[]>;
-  /** Leaves the thread in the middle of a run, for the next start to pick up. */
-  quit(id: string, owner: string): Promise<void>;
+  /** Leaves the thread in the middle of a run, for the next start to pick up if it `goesOn`, or else for the user. */
+  quit(id: string, owner: string, goesOn: boolean): Promise<void>;
   /** The items waiting, in order. */
   inbox(id: string): Promise<InboxItem[]>;
   /** Takes back an item nobody took in yet; whether it was still there. */

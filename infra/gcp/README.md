@@ -32,7 +32,7 @@ terraform apply -var="deploy_server=false"
 # Add Google OAuth credentials to Secret Manager out-of-band (never in tfvars or git)
 printf '%s' "<your-google-client-id>" | gcloud secrets versions add n8n-loop-google-client-id --project=loop-515720 --data-file=-
 printf '%s' "<your-google-client-secret>" | gcloud secrets versions add n8n-loop-google-client-secret --project=loop-515720 --data-file=-
-# Add MCP OAuth client credentials (Google, Slack, GitHub) for the stateless token-exchange proxy
+# Add MCP OAuth client credentials (Google, Slack, GitHub, HubSpot, Asana) for the stateless token-exchange proxy
 gcloud secrets versions add n8n-loop-mcp-oauth-clients --project=loop-515720 --data-file=/path/to/n8n-sign-in.json
 
 # Build and push the first server image (linux/amd64)

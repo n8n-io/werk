@@ -106,24 +106,25 @@ Each is one Postgres transaction that locks the `thread_runs` row (`FOR UPDATE`)
 | `take(thread, place, dead_owner?)`         | Only if `place` matches, `tries < 5`, and (`owner IS NULL`, `owner_until <= now`, or `owner = dead_owner` after local OS proof of death). Mints a new `owner` for 30s, sets `state = running`, increments `tries` by 1, and returns `next_seq` + inbox                                                                                                                                                                                                                                                                              |
 | `renew(owner)`                             | Sets `owner_until = now + 30s`, every 10s. Matches `WHERE owner = $owner` — even if expired, as long as nobody else took over or released. Returns `{ok, hasInbox}` (or `NOT_OWNER`)                                                                                                                                                                                                                                                                                                                                                |
 | `append(owner, seq, entries, transition?)` | Refused with `NOT_OWNER` unless `owner` still owns the thread. Checks `seq = next_seq`; if `seq < next_seq` and `thread_log_entries` at `seq` was already written by the same `owner`, returns OK idempotently. Extends `owner_until = now + 30s`, appends entries, deletes consumed inbox items, updates `last_at`, and optionally finishes (`state = idle, owner = NULL, tries = 0`) or pauses (`state = waiting, owner = NULL, tries = 0`) **atomically — refused (`INBOX_NOT_EMPTY`) if `thread_inbox` still has unread items** |
-| `release(owner, quitting?)`                | Clears `owner` (`WHERE owner = $owner`). Refused while `thread_inbox` is non-empty unless `quitting = true`. When `quitting = true`, always succeeds and decrements `tries` by 1 so a clean restart doesn't spend a crash try                                                                                                                                                                                                                                                                                                       |
+| `release(owner, goesOn)`                   | Clears `owner` (`WHERE owner = $owner`) when the app stops, whatever waits in `thread_inbox`. For a restart (`goesOn`: an update, or a server being replaced) it decrements `tries` by 1, so a clean restart doesn't spend a crash try. When the user quit, it sets `tries` to the limit: the thread waits for them, and a new message or Continue gives it its tries back                                                                                                                                                          |
 
 Reading takes no ownership and changes nothing. Background maintenance when `idle` (like saving a `summary`, an explicit `rewind`, or moving `place`) runs as a single atomic `idle` transaction (`WHERE owner IS NULL AND state = 'idle'`) without burning `tries`.
 
 ## The state machine
 
-| Current state         | Operation                                 | Next state | `owner`      | `tries` |
-| --------------------- | ----------------------------------------- | ---------- | ------------ | ------- |
-| `idle`                | `put` (new message)                       | `idle`     | unchanged    | `0`     |
-| `idle` (inbox ≠ ∅)    | `take`                                    | `running`  | new (+30s)   | `1`     |
-| `running` (unowned)   | `take` (requires `tries < 5`)             | `running`  | new (+30s)   | `+1`    |
-| `running`             | `append` (step)                           | `running`  | same (+30s)  | same    |
-| `running`             | `append(..., wait)` (only if inbox = ∅)   | `waiting`  | `NULL`       | `0`     |
-| `waiting`             | `put` (answer, new message, or stop)      | `waiting`  | `NULL`       | `0`     |
-| `waiting` (inbox ≠ ∅) | `take`                                    | `running`  | new (+30s)   | `1`     |
-| `running`             | `append(..., finish)` (only if inbox = ∅) | `idle`     | `NULL`       | `0`     |
-| `running`             | `release(quitting)`                       | `running`  | `NULL`       | `-1`    |
-| `running`             | hard crash (`SIGKILL`)                    | `running`  | stale / dead | same    |
+| Current state         | Operation                                 | Next state | `owner`      | `tries`                       |
+| --------------------- | ----------------------------------------- | ---------- | ------------ | ----------------------------- |
+| `idle`                | `put` (new message)                       | `idle`     | unchanged    | `0`                           |
+| `idle` (inbox ≠ ∅)    | `take`                                    | `running`  | new (+30s)   | `1`                           |
+| `running` (unowned)   | `take` (requires `tries < 5`)             | `running`  | new (+30s)   | `+1`                          |
+| `running`             | `append` (step)                           | `running`  | same (+30s)  | same                          |
+| `running`             | `append(..., wait)` (only if inbox = ∅)   | `waiting`  | `NULL`       | `0`                           |
+| `waiting`             | `put` (answer, new message, or stop)      | `waiting`  | `NULL`       | `0`                           |
+| `waiting` (inbox ≠ ∅) | `take`                                    | `running`  | new (+30s)   | `1`                           |
+| `running`             | `append(..., finish)` (only if inbox = ∅) | `idle`     | `NULL`       | `0`                           |
+| `running`             | `release(goesOn)`                         | `running`  | `NULL`       | `-1`                          |
+| `running`             | `release` after the user quit             | `running`  | `NULL`       | the limit: waits for the user |
+| `running`             | hard crash (`SIGKILL`)                    | `running`  | stale / dead | same                          |
 
 ## The loop
 
@@ -272,10 +273,11 @@ Then:
 6. A message put at the exact instant an owner calls `append(..., finish)` gets `INBOX_NOT_EMPTY`, refuses the release, and runs the message immediately.
 7. A `question` paused as `waiting` survives a restart, runs the tool once `answer(approved)` arrives from any device, never says `"may have taken effect"`, and closes cleanly as `"not run"` if superseded by a new message.
 8. A late `stop` arriving after `end` is a no-op and never kills the next user message.
-9. A thread that crashes every time (on load, mid-model, or mid-tool) stops after 5 tries, even when the model replies in between; graceful quit gives back its try.
-10. A transport failure on `append` for 10s succeeds without ending the run; for 40s stops cleanly before the next step.
-11. A quick `503` followed by a 240s silence still gets its silence retry; `claude-cli` honors 240s and excludes local queue wait.
-12. Existing legacy threads (with and without leftover `thread_journal`) upgrade lazily on first `put`/`take`, stay searchable in `memory_api` FTS, and reject legacy writes from old clients while a durable run is active.
+9. A thread that crashes every time (on load, mid-model, or mid-tool) stops after 5 tries, even when the model replies in between; a restart gives back its try.
+10. After the user quits in the middle of a turn, the turn waits for them with a Continue button, however often the app starts. After an update restart or a crash it goes on by itself.
+11. A transport failure on `append` for 10s succeeds without ending the run; for 40s stops cleanly before the next step.
+12. A quick `503` followed by a 240s silence still gets its silence retry; `claude-cli` honors 240s and excludes local queue wait.
+13. Existing legacy threads (with and without leftover `thread_journal`) upgrade lazily on first `put`/`take`, stay searchable in `memory_api` FTS, and reject legacy writes from old clients while a durable run is active.
 
 All on embedded Postgres, real Postgres, and over RemoteStorage HTTP RPC.
 

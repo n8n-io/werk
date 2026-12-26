@@ -175,6 +175,25 @@ test('a question is still there after a crash, and its answer goes on with the t
   await shows('Going with SQLite.');
 });
 
+test('after a normal quit the turn waits, and Continue goes on with it', async () => {
+  await start(
+    'make a file',
+    script('Make', 'await sh("echo made >> made.txt")'),
+    {say: 'Now the rest.', hang: true},
+  );
+
+  await shows('Now the rest.');
+  await werkctl('quit');
+  await werkctl('launch', '--model', replies({say: 'All done.'}));
+  await until(async () => /button "?Continue/.test(await screen()), 'Continue');
+  const before = (await sent()).length;
+  await wait(3_000);
+  assert.equal((await sent()).length, before);
+  await werkctl('click', 'button', '/^Continue$/');
+  await shows('All done.');
+  assert.equal(readFileSync(inRepo('made.txt'), 'utf8'), 'made\n');
+});
+
 test('a script cut off while it asks: its old question goes, and the new one can be answered', async () => {
   await werkctl('call', 'updateSettings', '[{"policy":"ask"}]').catch(() =>
     werkctl('seed', 'settings', '{"policy":"ask"}'),

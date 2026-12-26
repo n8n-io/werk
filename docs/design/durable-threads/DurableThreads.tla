@@ -105,16 +105,23 @@ Crash(p) ==
   /\ proc' = [proc EXCEPT ![p] = Off]
   /\ UNCHANGED <<owner, state, tries, log, inbox, minted, sent, expiries, net, toolRuns>>
 
-(* A clean quit gives its try back. *)
-Quit(p) ==
+(* The app stops in good order. For a restart it gives its try back; when *)
+(* the user quit, it leaves no tries, so the thread waits for them.       *)
+Quit(p, goesOn) ==
   /\ proc[p].tok # 0 /\ proc[p].req = None /\ crashes < MaxCrashes
   /\ crashes' = crashes + 1
   /\ IF owner = proc[p].tok
      THEN /\ owner' = 0 /\ live' = FALSE
-          /\ tries' = IF tries > 0 THEN tries - 1 ELSE 0
+          /\ tries' = IF ~goesOn THEN MaxTries ELSE IF tries > 0 THEN tries - 1 ELSE 0
      ELSE UNCHANGED <<owner, live, tries>>
   /\ proc' = [proc EXCEPT ![p] = Off]
   /\ UNCHANGED <<state, log, inbox, minted, sent, expiries, net, toolRuns>>
+
+(* The user has a thread that was left for them go on. *)
+Continue ==
+  /\ owner = 0 /\ tries = MaxTries /\ Work
+  /\ tries' = 0
+  /\ UNCHANGED <<owner, live, state, log, inbox, minted, sent, crashes, expiries, proc, net, toolRuns>>
 
 -----------------------------------------------------------------------------
 (* What the runner does next, decided only from the log it has read. *)
@@ -229,9 +236,9 @@ Deliver(r, heard) ==
 Next ==
   \/ \E i \in Items : Put(i) \/ PutAgain(i)
   \/ \E p \in Procs :
-       \/ Take(p) \/ Renew(p) \/ Crash(p) \/ Quit(p)
+       \/ Take(p) \/ Renew(p) \/ Crash(p) \/ Quit(p, TRUE) \/ Quit(p, FALSE)
        \/ Drain(p) \/ AskModel(p) \/ RunTool(p) \/ Finish(p)
-  \/ Expire \/ RunOut
+  \/ Continue \/ Expire \/ RunOut
   \/ \E r \in net : Deliver(r, TRUE) \/ Deliver(r, FALSE)
 
 (* A live process keeps going, its requests arrive in the end, and somebody *)
@@ -239,6 +246,7 @@ Next ==
 Fairness ==
   /\ \A i \in Items : WF_vars(Put(i))
   /\ WF_vars(RunOut)
+  /\ WF_vars(Continue)
   /\ WF_vars(\E p \in Procs : Take(p))
   /\ \A p \in Procs :
        /\ WF_vars(Drain(p) \/ AskModel(p) \/ RunTool(p) \/ Finish(p))
@@ -289,6 +297,10 @@ FinishIsHeard ==
 (* The inbox was empty at the moment the thread was let go. *)
 SeenBeforeRest ==
   [][(state = "running" /\ state' # "running") => inbox = <<>>]_vars
+
+(* Nobody goes on with a thread that was left for the user. *)
+LeftAlone ==
+  [][(tries = MaxTries /\ owner' # owner) => owner' = 0]_vars
 
 LogOnlyGrows ==
   [][Len(log') >= Len(log) /\ SubSeq(log', 1, Len(log)) = log]_vars

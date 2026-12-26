@@ -1364,6 +1364,8 @@ export class Session {
         );
 
         reopened = undefined;
+        // Every call of this reply is done, so what was answered about them doesn't count for later ones.
+        this.approvals.restore([]);
         pending.sort(
           (a, b) =>
             (order.get(a.toolCallId) ?? 0) - (order.get(b.toolCallId) ?? 0),

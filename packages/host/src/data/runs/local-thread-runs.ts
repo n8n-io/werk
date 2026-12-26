@@ -179,9 +179,9 @@ export class LocalThreadRuns implements ThreadRuns {
     return kept ? this.store.entries(id, kept) : [];
   }
 
-  async quit(id: string, owner: string): Promise<void> {
+  async quit(id: string, owner: string, goesOn: boolean): Promise<void> {
     await this.change(id, kept => {
-      const run = onQuit(kept.run, owner);
+      const run = onQuit(kept.run, owner, goesOn);
 
       return run && {run, result: null};
     });

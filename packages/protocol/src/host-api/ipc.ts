@@ -1538,8 +1538,15 @@ export const invokes = {
   updateState: returns<UpdateState>()(none),
   /** Looks for a newer release now; one that's found downloads in the background. */
   updateCheck: returns<UpdateState>()(none),
-  /** Restarts into a downloaded update. */
-  updateInstall: returns()(none),
+  /**
+   * Restarts into a downloaded update: at once, or (`idle`) as soon as no agent is working. Agents cut off by a
+   * restart continue in the new version, and queued messages stay queued.
+   */
+  updateInstall: returns()(z.tuple([z.enum(['now', 'idle']).optional()])),
+  /** Takes back a restart that waits for agents to finish; the update stays ready. */
+  updateCancelRestart: returns()(none),
+  /** What restarting now would cut short; null when the host can't say. */
+  updateRunningWork: returns<RunningWork | null>()(none),
   /** macOS only: whether the app currently has Full Disk Access (checked without triggering a TCC prompt). */
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
@@ -1822,6 +1829,10 @@ export const invokes = {
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */
   setTitleBarOverlay: returns()(z.tuple([TitleBarOverlayAppearanceInput])),
+  /** Whether the user just pressed something in the frame loaded with this nonce, once per press; null if no input was seen. */
+  takeFrameGesture: returns<boolean | null>()(
+    z.tuple([z.string().min(1).max(200)]),
+  ),
   /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
   /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */
@@ -2039,6 +2050,16 @@ export type FindEditorCommand =
   | {type: 'step'; forward: boolean}
   | {type: 'close'; focus: boolean};
 
+/** What's going on in the host that a restart would cut short. */
+export interface RunningWork {
+  /** Threads with a turn going; `waiting` when it needs the user's answer before it can go on. */
+  agents: {threadId: string; title: string; waiting: boolean}[];
+  /** Commands agents left running in the background. */
+  commands: number;
+  /** Messages waiting for their turn. */
+  queued: number;
+}
+
 /**
  * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
  * version has downloaded and installs on restart or the next quit.
@@ -2061,6 +2082,11 @@ export interface UpdateState {
   /** Why updates are disabled, when status is 'disabled'. */
   disabledReason?: 'dev' | 'not-in-applications';
   error?: string;
+  /**
+   * Set while a restart waits for agents to finish: what it still waits for (null when the host can't say), and once
+   * nothing is, when it restarts, in ms since the epoch.
+   */
+  restart?: {work: RunningWork | null; at?: number};
   /** The latest published releases, newest first (at most 5); refreshed on every check. Absent until fetched. */
   releases?: ReleaseInfo[];
 }

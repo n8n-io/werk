@@ -40,6 +40,8 @@ const ALLOWED: Record<string, string> = {
     "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
   'mods/mod-bundle.ts':
     "the user's mod folders on disk: packs and inspects .werkmod archives",
+  'mods/mod-icon.ts':
+    "the user's mod folders on disk: reads and validates custom SVG/PNG/WebP mod icon assets",
   'handlers/mod-handlers.ts':
     'blobs: .werkmod archives saved and opened via desktop file dialogs',
   'composition/bots.ts': "blobs: bots' attached files",

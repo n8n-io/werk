@@ -8,13 +8,15 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {ViewCard} from '@/features/views/view-card';
-import {host, previewSrc} from '@/lib/host';
+import {host, local, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
+import {useOpenWebLink} from '@/lib/web-link-context';
 
 import {ModBoundary} from './mod-boundary';
 import {modMessageHandler} from './mod-bridge';
+import {frameGesture} from './mod-gesture';
 import {useModUiContext} from './use-mod-ui';
 
 /** A panel or page that couldn't be drawn: what happened, and another try. */
@@ -158,6 +160,7 @@ function SandboxedModHtml({
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const {subscribeEvent, openBrowserTab} = useModUiContext();
+  const openWebLink = useOpenWebLink();
   const [nonce] = useState(() => {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
@@ -212,6 +215,8 @@ function SandboxedModHtml({
         if (!openBrowserTab) throw new Error('Browser unavailable.');
         await openBrowserTab(threadId, url);
       },
+      userGesture: () => frameGesture(local(), iframeRef.current, nonce),
+      openWebLink,
       reportUiError: message => {
         void host.modsReportUiError({id: modId, message}).catch(() => {});
       },
@@ -247,7 +252,15 @@ function SandboxedModHtml({
       offEvt();
       mo.disconnect();
     };
-  }, [modId, nonce, subscribeEvent, pushTheme, threadId, openBrowserTab]);
+  }, [
+    modId,
+    nonce,
+    subscribeEvent,
+    pushTheme,
+    threadId,
+    openBrowserTab,
+    openWebLink,
+  ]);
 
   return (
     <iframe

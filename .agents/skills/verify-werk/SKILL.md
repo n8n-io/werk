@@ -127,6 +127,8 @@ pnpm werkctl launch --model after-crash.json
 
 `pnpm --filter @n8n-werk/desktop test:e2e` does this for the cases in `docs/design/durable-threads.md`.
 
+A turn cut off by `pnpm werkctl quit`, a normal quit, waits for the user with Continue instead.
+
 ## 5. Evidence and cleanup
 
 ```sh

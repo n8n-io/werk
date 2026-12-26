@@ -128,6 +128,14 @@ export interface Refusal {
 /** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
 export type Authorization = {refused: Refusal} | {approved?: PendingAction};
 
+/** An open card asking to reach a folder outside the workspace, shared by every call that needs the folder. */
+interface FolderCard {
+  outcome: Promise<ApprovalOutcome>;
+  /** Calls waiting for the answer; the last one to stop closes the card. */
+  waiting: number;
+  close: AbortController;
+}
+
 /** How long a card waited, in words: "30 minutes". */
 export function waited(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -175,6 +183,8 @@ export class ApprovalFlow {
   private readonly questions = new Map<string, () => void>();
   /** What the turn's last reply asked, when it stops at its questions. */
   private asked: AskedQuestion[] = [];
+  /** Folder cards still open, by folder. Subagents ask through their parent, so theirs are here too. */
+  private readonly folderCards = new Map<string, FolderCard>();
 
   constructor(private readonly host: ApprovalHost) {}
 
@@ -481,6 +491,65 @@ export class ApprovalFlow {
     if (before === 'waiting') return Promise.reject(new PausedError());
     if (before) return Promise.resolve(before);
 
+    return gate.action.kind === 'external' && !(own && this.host.opts.pauses)
+      ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
+      : this.showCard(gate, callId, signal, own);
+  }
+
+  /**
+   * Asks to reach a folder, or waits on the card already asking for it: calls running at the same time (a script's, or
+   * several subagents') get one card and one answer. A call that stops leaves the card to the others still waiting.
+   */
+  private shareFolderCard(
+    gate: Gate,
+    directory: string,
+    callId: string,
+    signal: AbortSignal | undefined,
+  ): Promise<ApprovalOutcome> {
+    const card =
+      this.folderCards.get(directory) ??
+      this.openFolderCard(gate, directory, callId);
+
+    card.waiting++;
+
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        if (--card.waiting === 0) card.close.abort();
+        resolve({approved: false, note: 'Cancelled'});
+      };
+
+      signal?.addEventListener('abort', leave, {once: true});
+
+      card.outcome
+        .finally(() => signal?.removeEventListener('abort', leave))
+        .then(resolve, reject);
+    });
+  }
+
+  private openFolderCard(
+    gate: Gate,
+    directory: string,
+    callId: string,
+  ): FolderCard {
+    const close = new AbortController();
+    const outcome = this.showCard(gate, callId, close.signal).finally(() =>
+      this.folderCards.delete(directory),
+    );
+
+    const card = {outcome, waiting: 0, close};
+    this.folderCards.set(directory, card);
+
+    return card;
+  }
+
+  /** Shows a card and resolves with its answer. */
+  private showCard(
+    gate: Gate,
+    callId: string,
+    signal: AbortSignal | undefined,
+    own = false,
+  ): Promise<ApprovalOutcome> {
+    const {opts} = this.host;
     // The user already wrote to the agent, which hasn't read it yet: that comes before anything it would ask.
     if (own && this.host.steered?.())
       return Promise.resolve({approved: false, replied: true});
@@ -581,8 +650,12 @@ export class ApprovalFlow {
     callId: string,
   ): ApprovalOutcome | 'waiting' | undefined {
     const asked = JSON.parse(JSON.stringify(gate.action)) as PendingAction;
-    const at = this.asked.findIndex(
-      a => a.callId === callId && isDeepStrictEqual(a.action, asked),
+    // Calls of one reply that need the same folder share its card and its answer, as in `shareFolderCard`.
+    const shared = asked.kind === 'external';
+    const at = this.asked.findIndex(a =>
+      shared
+        ? a.action.kind === 'external' && a.action.directory === asked.directory
+        : a.callId === callId && isDeepStrictEqual(a.action, asked),
     );
 
     if (at === -1) return undefined;
@@ -594,15 +667,21 @@ export class ApprovalFlow {
       !this.host.steered?.()
     )
       return 'waiting';
-    const [{requestId, resolved, answer}] = this.asked.splice(at, 1) as [
-      AskedQuestion,
-    ];
+
+    const {requestId, resolved, answer} = known;
+    if (!shared || !(resolved || answer)) this.asked.splice(at, 1);
 
     if (resolved)
       return resolved.approved
         ? {approved: true, action: resolved.action ?? gate.action}
         : {approved: false};
-    if (answer) return this.decided(gate, requestId, answer);
+
+    if (answer) {
+      known.resolved = {approved: answer.approved};
+
+      return this.decided(gate, requestId, answer);
+    }
+
     this.host.emit({type: 'approval.resolved', requestId, approved: false});
 
     return undefined;

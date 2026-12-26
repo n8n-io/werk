@@ -19,6 +19,7 @@ import {join} from 'node:path';
 const VERSION = 'v1.7.4';
 const SHA256 =
   '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88';
+
 const ROOT = join(import.meta.dirname, '..');
 const SPEC = join(ROOT, 'docs/design/durable-threads/DurableThreads.tla');
 const CACHE = join(ROOT, 'node_modules/.cache/tla');
@@ -88,6 +89,7 @@ async function checker() {
 
   if (!res.ok) throw new Error(`Couldn't download TLC: ${res.status}`);
   writeFileSync(jar, Buffer.from(await res.arrayBuffer()));
+
   if (sum(jar) !== SHA256) {
     rmSync(jar);
     throw new Error('The downloaded TLC is not the one expected');
@@ -117,7 +119,7 @@ function check(java, jar, {set, ends}, workers) {
       ),
       'CHECK_DEADLOCK FALSE',
       `INVARIANTS ${INVARIANTS}`,
-      `PROPERTIES SeenBeforeRest LogOnlyGrows${ends ? ' EverythingAnswered' : ''}`,
+      `PROPERTIES SeenBeforeRest LeftAlone LogOnlyGrows${ends ? ' EverythingAnswered' : ''}`,
     ].join('\n'),
   );
 

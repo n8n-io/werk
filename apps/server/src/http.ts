@@ -99,7 +99,7 @@ export interface HttpOptions {
     | void;
   /** Optional provider-agnostic telemetry client for unexpected 5xx error tracking. */
   telemetry?: TelemetryClient;
-  /** Stateless OAuth token-exchange proxy for built-in MCP providers (Google, Slack, GitHub). */
+  /** Stateless OAuth token-exchange proxy for built-in MCP providers (Google, Slack, GitHub, HubSpot, Asana). */
   mcpOAuthProxy?: McpOAuthProxy;
   /** Canonical public origin (e.g. `https://n8n-werk.app`). Browser SPA GETs on other hosts redirect here before PKCE sign-in. */
   publicUrl?: string;

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import {MAX_TRIES} from './runs/run-rules';
 import type {ThreadRuns} from './runs/thread-runs';
 import type {Storage} from './storage';
 
@@ -151,10 +152,11 @@ async function copyRun(from: ThreadRuns, to: ThreadRuns, id: string) {
   const run = await from.run(id);
   if (!run) return;
   const entries = await from.entries(id);
+  let owner: string | undefined;
 
   if (run.state !== 'idle' && entries.length > 0) {
     const messageId = randomUUID();
-    const owner = `copy/${randomUUID()}/${randomUUID()}`;
+    owner = `copy/${randomUUID()}/${randomUUID()}`;
     await to.put(id, {messageId, body: null}, run.place);
     const taken = await to.take(id, owner, run.place);
 
@@ -163,10 +165,10 @@ async function copyRun(from: ThreadRuns, to: ThreadRuns, id: string) {
         entries: [...entries, {kind: 'message', messageId}],
         ...(run.state === 'waiting' && {release: 'wait'}),
       });
-
-      await to.quit(id, owner);
     }
   }
 
   for (const item of await from.inbox(id)) await to.put(id, item, run.place);
+  // Last, as each item gives the thread its tries back.
+  if (owner) await to.quit(id, owner, run.tries < MAX_TRIES);
 }

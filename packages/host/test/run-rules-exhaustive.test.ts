@@ -165,11 +165,12 @@ function moves(
         world.now += OWNER_MS + 1;
       });
 
-      out.push(async (world, runs) => {
-        await runs.quit('t', p.owner!);
-        world.processes[i] = off();
-        world.crashes++;
-      });
+      for (const goesOn of [true, false])
+        out.push(async (world, runs) => {
+          await runs.quit('t', p.owner!, goesOn);
+          world.processes[i] = off();
+          world.crashes++;
+        });
     }
 
     if (p.sent) return;
@@ -251,6 +252,9 @@ function check(before: World, after: World): void {
     );
 
   assert.ok(run.tries <= MAX_TRIES);
+
+  if (had?.tries === MAX_TRIES && !had.owner && run.owner)
+    assert.fail('nobody takes a thread that was left for the user');
 }
 
 test('no order of crashes, sleeps, quits and late requests breaks a rule', async () => {

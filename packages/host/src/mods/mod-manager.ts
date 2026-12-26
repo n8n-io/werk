@@ -80,6 +80,13 @@ import {
   sanitizeBundleFilename,
 } from './mod-bundle';
 import {
+  resolveModHeaderActionIcons,
+  resolveModIcon,
+  resolveModIconFromFiles,
+  resolveModRailNavIcons,
+} from './mod-icon';
+import {MOD_LINK_SCRIPT} from './mod-link-script';
+import {
   createModMcpApi,
   type ModMcpBridge,
   resolveModMcpSlotBindings,
@@ -854,6 +861,7 @@ function wrapModSlotHtml(
   };
   // Legacy alias for mods written before the n8n Loop -> n8n Werk rename.
   window.n8nLoopMod = window.n8nWerkMod;
+  ${MOD_LINK_SCRIPT}
   var reportedErrors = 0;
   function reportUiError(msg) {
     if (!NONCE || reportedErrors >= 20) return;
@@ -1239,7 +1247,11 @@ export class ModManager {
         id: item.id,
         name: item.manifest.name,
         description: item.manifest.description,
-        ...(item.manifest.icon ? {icon: item.manifest.icon} : {}),
+        ...(() => {
+          const icon = resolveModIcon(item.folderPath, item.manifest.icon);
+
+          return icon ? {icon} : {};
+        })(),
         scope: item.scope,
         ...(item.workspaceId ? {workspaceId: item.workspaceId} : {}),
         ...(item.workspaceName ? {workspaceName: item.workspaceName} : {}),
@@ -1882,7 +1894,7 @@ export class ModManager {
         id: entry.id,
         name: entry.manifest.name,
         description: entry.manifest.description,
-        icon: entry.manifest.icon,
+        icon: resolveModIconFromFiles(entry.files, entry.manifest.icon),
         groupName: entry.groupName,
         permissions: entry.manifest.permissions ?? [],
         ...(newPermissions ? {newPermissions} : {}),
@@ -2215,7 +2227,9 @@ export class ModManager {
     for (const [modId, active] of mods) {
       if (active.canOpenBrowserTab) browserOpenModIds.push(modId);
 
-      const modName = this.discovered.get(modId)?.manifest.name ?? modId;
+      const discoveredMod = this.discovered.get(modId);
+      const modName = discoveredMod?.manifest.name ?? modId;
+      const folderPath = discoveredMod?.folderPath;
 
       for (const panel of active.panels.values()) {
         panels.push({
@@ -2223,7 +2237,7 @@ export class ModManager {
           modId,
           modName,
           title: panel.title,
-          icon: panel.icon,
+          icon: resolveModIcon(folderPath, panel.icon),
           badge: panel.badge,
           order: panel.order,
           mode: panel.render ? 'view' : 'html',
@@ -2239,11 +2253,17 @@ export class ModManager {
         let leftSidebar: ModRailSidebar | undefined;
 
         if (dynamicNav) {
-          leftSidebar = {mode: 'nav', nav: dynamicNav};
+          leftSidebar = {
+            mode: 'nav',
+            nav: resolveModRailNavIcons(folderPath, dynamicNav),
+          };
         } else if (page.leftSidebar) {
           leftSidebar =
             page.leftSidebar.mode === 'nav'
-              ? {mode: 'nav', nav: page.leftSidebar.nav}
+              ? {
+                  mode: 'nav',
+                  nav: resolveModRailNavIcons(folderPath, page.leftSidebar.nav),
+                }
               : {
                   mode: page.leftSidebar.render ? 'view' : 'html',
                   ...(page.leftSidebar.title
@@ -2252,8 +2272,10 @@ export class ModManager {
                 };
         }
 
-        const headerActions =
-          active.railHeaderActions.get(page.id) ?? page.headerActions;
+        const headerActions = resolveModHeaderActionIcons(
+          folderPath,
+          active.railHeaderActions.get(page.id) ?? page.headerActions,
+        );
 
         const rawActiveThread = active.railThreads.get(page.id);
         const activeThread =
@@ -2268,7 +2290,7 @@ export class ModManager {
           modId,
           modName,
           title: page.title,
-          icon: page.icon,
+          icon: resolveModIcon(folderPath, page.icon),
           badge: page.badge,
           order: page.order,
           mode: page.render ? 'view' : 'html',
@@ -2286,7 +2308,7 @@ export class ModManager {
           modName,
           title: artifact.title,
           description: artifact.description,
-          icon: artifact.icon,
+          icon: resolveModIcon(folderPath, artifact.icon),
           order: artifact.order,
           mode: artifact.render ? 'view' : 'html',
           when: artifact.when ?? 'always',
@@ -2301,7 +2323,7 @@ export class ModManager {
           modName,
           title: cmd.title,
           subtitle: cmd.subtitle,
-          icon: cmd.icon,
+          icon: resolveModIcon(folderPath, cmd.icon),
           group: cmd.group,
         });
       }
@@ -2313,7 +2335,7 @@ export class ModManager {
             modId,
             threadId,
             label: badge.label,
-            icon: badge.icon,
+            icon: resolveModIcon(folderPath, badge.icon),
             tone: badge.tone ?? 'neutral',
             tooltip: badge.tooltip,
           });
@@ -2331,7 +2353,7 @@ export class ModManager {
             modId,
             modName,
             label: menu.label,
-            icon: menu.icon,
+            icon: resolveModIcon(folderPath, menu.icon),
           });
         }
       }
@@ -2344,7 +2366,7 @@ export class ModManager {
           slot: pill.slot,
           label: pill.label,
           detail: pill.detail,
-          icon: pill.icon,
+          icon: resolveModIcon(folderPath, pill.icon),
           tone: pill.tone ?? 'neutral',
           rpcMethod: pill.rpcMethod,
           rpcPayload: pill.rpcPayload,
@@ -2354,6 +2376,7 @@ export class ModManager {
       for (const [bannerId, banner] of active.composerBanners) {
         composerBanners.push({
           ...banner,
+          icon: resolveModIcon(folderPath, banner.icon),
           id: bannerId,
           modId,
           modName,

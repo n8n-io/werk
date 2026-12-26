@@ -185,6 +185,7 @@ async function reviveWindow(state) {
     await targets(state.app.debugPort),
     state.app.rendererUrl,
   );
+
   if (!t) return;
   const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
   await cdp.send('Page.reload', {}, 5000).catch(() => {});
@@ -504,6 +505,29 @@ export async function forceQuit() {
   for (let i = 0; i < 20 && alive(pid); i++) await sleep(100);
 
   return {ok: true, killed: pid};
+}
+
+/** Quits the app as the user does, so it can put its work away first. Its data stays. */
+export async function quit() {
+  const pid = readState()?.app?.pid;
+  if (!pid || !alive(pid)) throw new WerkctlError('the app is not running');
+  const main = execFileSync('ps', ['-axo', 'pid=,command='], {encoding: 'utf8'})
+    .split('\n')
+    .find(
+      line =>
+        line.includes(`--user-data-dir=${paths.data}`) &&
+        !line.includes('--type=') &&
+        !/dev\.mjs|electron-vite|cli\.js/.test(line),
+    );
+
+  if (!main) throw new WerkctlError('no main process of the app found');
+  const app = Number.parseInt(main, 10);
+  process.kill(app, 'SIGTERM');
+  for (let i = 0; i < 150 && alive(app); i++) await sleep(100);
+  if (alive(app)) throw new WerkctlError('the app did not quit');
+  killGroup(pid, 'SIGKILL');
+
+  return {ok: true, quit: app};
 }
 
 function wipe() {

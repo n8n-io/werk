@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
@@ -254,6 +257,90 @@ test('stopping at a question ends the turn', async () => {
   const end = t.last();
   assert.equal(end?.type === 'turn.finished' && end.status, 'cancelled');
 });
+
+test('a stop that waited ends the turn before anything else is loaded', async () => {
+  const t = thread();
+  const first = t.open([callsStep(['ask', {}, 'c1'])]);
+  await first.session.handle({type: 'session.message', text: 'go'});
+  let loaded = false;
+  const second = t.open([], {
+    open: saved(first.session),
+    takeIn: async () => second.session.cancel(),
+    loadTools: async () => {
+      loaded = true;
+
+      return {tools: {}};
+    },
+  });
+
+  await second.session.resume();
+  assert.equal(loaded, false);
+  const end = t.last();
+  assert.equal(end?.type === 'turn.finished' && end.status, 'cancelled');
+});
+
+for (const decision of ['approve', 'reject'] as const)
+  test(`calls that need the same folder ask once, and share the answer in another process: ${decision}`, async () => {
+    const t = thread();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'werk-outside-')));
+    for (const name of ['a.txt', 'b.txt'])
+      writeFileSync(join(outside, name), `text of ${name}`);
+    const loadTools = async () => ({tools: {}});
+    const read = (name: string, id: string): [string, object, string] => [
+      'read_file',
+      {path: join(outside, name)},
+      id,
+    ];
+
+    const first = t.open(
+      [callsStep(read('a.txt', 'c1'), read('b.txt', 'c2'))],
+      {
+        loadTools,
+        policy: 'auto',
+      },
+    );
+
+    await first.session.handle({type: 'session.message', text: 'go'});
+    assert.equal(first.session.running, false);
+    const asked = () =>
+      t.events.filter(e => e.type === 'approval.request').length;
+
+    assert.equal(asked(), 1);
+
+    // Refused once, a later call asks again.
+    const again = decision === 'reject';
+    const second = t.open(
+      again ? [callsStep(read('a.txt', 'c3'))] : [textStep('Read both.')],
+      {
+        loadTools,
+        policy: 'auto',
+        sandbox: tempSandbox().sandbox,
+        open: saved(first.session),
+      },
+    );
+
+    await second.session.handle({
+      type: 'approval.respond',
+      requestId: t.request(),
+      decision,
+    });
+
+    await second.session.resume();
+    assert.equal(asked(), again ? 2 : 1);
+    assert.equal(
+      t.events.filter(e => e.type === 'approval.resolved').length,
+      1,
+    );
+
+    for (const [id, name] of [
+      ['c1', 'a.txt'],
+      ['c2', 'b.txt'],
+    ] as const)
+      assert.match(
+        t.resultOf(id),
+        again ? /didn't allow access/ : new RegExp(`text of ${name}`),
+      );
+  });
 
 test('a message from anywhere reaches the turn before its next model call', async () => {
   const t = thread();

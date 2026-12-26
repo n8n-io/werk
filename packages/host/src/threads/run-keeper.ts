@@ -154,17 +154,19 @@ export class RunKeeper {
     this.held.delete(id);
   }
 
-  /** Leaves every thread for the next start to pick up. */
-  async quit(): Promise<void> {
-    await Promise.allSettled([...this.held.keys()].map(id => this.quitOne(id)));
+  /** Leaves every thread: those that go on for the next start to pick up, the others for the user. */
+  async quit(goesOn: (id: string) => boolean): Promise<void> {
+    await Promise.allSettled(
+      [...this.held.keys()].map(id => this.quitOne(id, goesOn(id))),
+    );
   }
 
-  async quitOne(id: string): Promise<void> {
+  async quitOne(id: string, goesOn: boolean): Promise<void> {
     const run = this.held.get(id);
     if (!run) return;
     await run.last;
     this.drop(id);
-    await this.deps.runs.quit(id, run.owner);
+    await this.deps.runs.quit(id, run.owner, goesOn);
   }
 
   /** Tries again for a while when storage can't be reached. Losing the thread is an answer, not a failure. */

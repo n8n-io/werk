@@ -2,6 +2,7 @@ import {
   type ApprovalPolicy,
   describeProposal,
   describeRule,
+  parseConfirmAnswer,
   type PendingAction,
   type QuestionAnswer,
 } from '@n8n-werk/protocol';
@@ -70,7 +71,7 @@ async function answerQuestions(
 
     const hint =
       q.type === 'confirm'
-        ? `[y] ${q.labels?.[0] ?? 'Yes'} / [n] ${q.labels?.[1] ?? 'No'}`
+        ? `[y] ${q.labels?.[0] ?? 'Yes'} / [n] ${q.labels?.[1] ?? 'No'}, or your own answer`
         : q.type === 'choice'
           ? q.multiple
             ? 'numbers, comma-separated, or your own answer'
@@ -92,7 +93,7 @@ async function answerQuestions(
     }
 
     if (q.type === 'confirm') {
-      answers.push({yes: /^y/i.test(text)});
+      answers.push(parseConfirmAnswer(q, text));
       continue;
     }
 

@@ -91,4 +91,32 @@ describe('groupByPr', () => {
       ['none'],
     );
   });
+
+  it('ignores PRs that closed or merged before the worktree was created', () => {
+    const groups = groupByPr({
+      worktrees: [
+        {id: 'w-reused-closed', createdAt: 2000},
+        {id: 'w-reused-merged', createdAt: 2000},
+        {id: 'w-current-closed', createdAt: 1000},
+        {id: 'w-current-merged', createdAt: 1000},
+      ],
+      mainThreads: [],
+      prs: {
+        'w-reused-closed': pr({state: 'closed', closedAt: 1500}),
+        'w-reused-merged': pr({state: 'merged', closedAt: 1500}),
+        'w-current-closed': pr({state: 'closed', closedAt: 1500}),
+        'w-current-merged': pr({state: 'merged', closedAt: 1000}),
+      },
+      emptyFallback: false,
+    });
+
+    assert.deepEqual(
+      groups.map(g => [g.key, g.worktreeIds]),
+      [
+        ['none', ['w-reused-closed', 'w-reused-merged']],
+        ['merged', ['w-current-merged']],
+        ['closed', ['w-current-closed']],
+      ],
+    );
+  });
 });

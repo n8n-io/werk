@@ -1,4 +1,5 @@
-import {type MessageIntent, RESUME_MESSAGE} from '@n8n-werk/protocol';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import type {
   Bot,
   BotInput,

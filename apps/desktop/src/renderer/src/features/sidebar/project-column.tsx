@@ -184,11 +184,13 @@ function groupLabel(value: ThreadGroupBy, isGit: boolean): string {
  */
 function GroupByAction({
   value,
+  onChange,
   isGit,
   issuesConnected,
   submenu,
 }: {
   value: ThreadGroupBy;
+  onChange: (value: ThreadGroupBy) => void;
   isGit: boolean;
   issuesConnected: boolean;
   submenu?: boolean;
@@ -197,14 +199,14 @@ function GroupByAction({
 
   const items = (
     <>
-      <DropdownMenuItem onClick={() => setThreadGroupBy('place')}>
+      <DropdownMenuItem onClick={() => onChange('place')}>
         <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
         {effective === 'place' && (
           <CheckIcon size={12} className="text-muted-soft" />
         )}
       </DropdownMenuItem>
       {issuesConnected && (
-        <DropdownMenuItem onClick={() => setThreadGroupBy('status')}>
+        <DropdownMenuItem onClick={() => onChange('status')}>
           <span className="flex-1">Issue status</span>
           {effective === 'status' && (
             <CheckIcon size={12} className="text-muted-soft" />
@@ -212,7 +214,7 @@ function GroupByAction({
         </DropdownMenuItem>
       )}
       {isGit && (
-        <DropdownMenuItem onClick={() => setThreadGroupBy('pr')}>
+        <DropdownMenuItem onClick={() => onChange('pr')}>
           <span className="flex-1">PR status</span>
           {effective === 'pr' && (
             <CheckIcon size={12} className="text-muted-soft" />
@@ -558,7 +560,12 @@ export const ProjectColumn = memo(function ProjectColumn({
     [activePlacement, issues],
   );
 
-  const groupBy = useThreadGroupBy();
+  const groupBy = useThreadGroupBy(project.id);
+  const setGroupBy = useCallback(
+    (next: ThreadGroupBy) => setThreadGroupBy(project.id, next),
+    [project.id],
+  );
+
   const issuesConnected = issues?.connected === true;
   const effectiveGroupBy = effectiveThreadGroupBy(groupBy, {
     isGit,
@@ -651,6 +658,7 @@ export const ProjectColumn = memo(function ProjectColumn({
                       {showGroupBy && (
                         <GroupByAction
                           value={groupBy}
+                          onChange={setGroupBy}
                           isGit={isGit}
                           issuesConnected={issuesConnected}
                           submenu
@@ -767,6 +775,7 @@ export const ProjectColumn = memo(function ProjectColumn({
               {showGroupBy && (
                 <GroupByAction
                   value={groupBy}
+                  onChange={setGroupBy}
                   isGit={isGit}
                   issuesConnected={issuesConnected}
                 />
@@ -824,6 +833,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             </span>
             <GroupByAction
               value={groupBy}
+              onChange={setGroupBy}
               isGit={isGit}
               issuesConnected={issuesConnected}
             />
