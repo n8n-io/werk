@@ -1,4 +1,8 @@
-import {MAX_ATTACHMENTS, type MessageIntent} from '@n8n-werk/protocol';
+import {
+  MAX_ATTACHMENTS,
+  type MessageIntent,
+  parseConfirmAnswer,
+} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
@@ -5681,10 +5685,7 @@ export function App() {
         }
 
         if (q.type === 'confirm') {
-          if (typeof val === 'boolean') return {confirmed: val};
-          const s = String(val).trim().toLowerCase();
-
-          return {confirmed: /^(yes|true|y|ok|confirm|approve|sure)/.test(s)};
+          return parseConfirmAnswer(q, String(val));
         }
 
         if (q.type === 'text') {

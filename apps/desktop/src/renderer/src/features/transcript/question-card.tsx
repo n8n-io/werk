@@ -27,7 +27,7 @@ import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
-import {type Draft, type Row, rowsOf} from './question-rows';
+import {type Draft, type Row, rowsOf, typedRow} from './question-rows';
 import type {Answer} from './transcript-reducer';
 
 const initialDraft = (q: Question): Draft => ({
@@ -36,7 +36,7 @@ const initialDraft = (q: Question): Draft => ({
 });
 
 function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
-  if (q.type === 'confirm') return d.yes === undefined ? null : {yes: d.yes};
+  if (q.type === 'confirm' && d.yes !== undefined) return {yes: d.yes};
   if (q.type === 'text') return d.text.trim() ? {text: d.text} : null;
   const text = d.text.trim();
   if (d.choices.length === 0 && !text) return null;
@@ -108,7 +108,10 @@ function Pending({
   );
 
   const [step, setStep] = useState(0);
+  // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
+  // on the way to Send, or leaving it, gives back the row the keyboard chose.
   const [cursor, setCursor] = useState(0);
+  const [hovered, setHovered] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -129,10 +132,15 @@ function Pending({
     focusArrived(field ?? el, el);
   }, [step]);
 
+  const selectRow = (n: number) => {
+    setCursor(n);
+    setHovered(null);
+  };
+
   const go = (i: number) => {
     clearTimeout(timer.current);
     setQuery('');
-    setCursor(0);
+    selectRow(0);
     setStep(Math.max(0, Math.min(questions.length - 1, i)));
   };
 
@@ -154,7 +162,23 @@ function Pending({
     );
   };
 
-  const next = () => (last ? void respond(false) : go(step + 1));
+  const rows = rowsOf(q, d, query);
+  const at = Math.min(hovered ?? cursor, Math.max(0, rows.length - 1));
+
+  const typed = typedRow(q, rows, at, query);
+
+  /** The answers with a change to the open question, whose draft only lands on the next render. */
+  const answersWith = (change: Partial<Draft>) =>
+    questions.map((x, i) =>
+      toAnswer(x, i === step ? {...d, ...change} : drafts[i]!),
+    );
+
+  const next = () => {
+    const change = typed ? changeOf(typed) : {};
+    update(step, change);
+    if (last) void respond(false, answersWith(change));
+    else go(step + 1);
+  };
 
   /** Leave the open question blank and move on; after the last, send what was answered, or skip if nothing was. */
   const skipOne = () => {
@@ -171,10 +195,7 @@ function Pending({
     update(step, change);
     clearTimeout(timer.current);
     const from = step;
-    // The draft above lands on the next render, so the send works from its own copy.
-    const given = questions.map((x, i) =>
-      toAnswer(x, i === from ? {...drafts[i]!, ...change} : drafts[i]!),
-    );
+    const given = answersWith(change);
 
     timer.current = setTimeout(
       () =>
@@ -185,33 +206,36 @@ function Pending({
     );
   };
 
-  const choose = (row: Row) => {
+  /** What picking a row does to the open question's draft. */
+  function changeOf(row: Row): Partial<Draft> {
     if (row.kind === 'yes' || row.kind === 'no')
-      return picked({yes: row.kind === 'yes'});
-    if (row.kind === 'added' && many) return update(step, {text: ''});
-    setQuery('');
-    if (row.kind === 'added') return picked({text: row.value, choices: []});
-    if (row.kind === 'own')
-      return many
-        ? update(step, {text: row.value})
-        : picked({text: row.value, choices: []});
-    if (!many) return picked({choices: [row.value], text: ''});
-    update(step, {
+      return {yes: row.kind === 'yes', text: ''};
+    if (row.kind === 'added' && many) return {text: ''};
+    if (row.kind === 'own' && many) return {text: row.value};
+    if (row.kind === 'own' || row.kind === 'added')
+      return {text: row.value, choices: [], yes: undefined};
+    if (!many) return {choices: [row.value], text: ''};
+
+    return {
       choices: row.selected
         ? d.choices.filter(c => c !== row.value)
         : [...d.choices, row.value],
-    });
+    };
+  }
+
+  const choose = (row: Row) => {
+    // Also when an own answer is removed: its text left in the field would be offered, and sent, again.
+    setQuery('');
+    if (many) update(step, changeOf(row));
+    else picked(changeOf(row));
   };
 
-  const rows = rowsOf(q, d, query);
-
-  const at = Math.min(cursor, Math.max(0, rows.length - 1));
   const count = d.choices.length + (d.text.trim() ? 1 : 0);
   const submitLabel = multi ? 'Send' : 'Answer';
   const nextLabel = last ? submitLabel : 'Next';
 
   const moveCursor = (nextAt: number, fieldset: HTMLElement | null) => {
-    setCursor(nextAt);
+    selectRow(nextAt);
     fieldset?.querySelectorAll<HTMLButtonElement>('button')[nextAt]?.focus();
   };
 
@@ -299,7 +323,7 @@ function Pending({
           if (q.type === 'text') update(step, {text: value});
           else {
             setQuery(value);
-            setCursor(0);
+            selectRow(0);
           }
         }}
       />
@@ -307,6 +331,7 @@ function Pending({
       {rows.length > 0 && (
         <fieldset
           disabled={busy}
+          onMouseLeave={() => setHovered(null)}
           className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-2"
         >
           <legend className="sr-only">{q.prompt}</legend>
@@ -316,7 +341,8 @@ function Pending({
               row={row}
               round={!many}
               current={n === at}
-              onHover={() => setCursor(n)}
+              onFocus={() => selectRow(n)}
+              onHover={() => setHovered(n)}
               onPick={() => choose(row)}
             />
           ))}
@@ -348,7 +374,7 @@ function Pending({
               // Same light fill as a ticked checkbox, so finishing reads as part of picking.
               className="bg-ink text-canvas hover:bg-ink/85"
               onClick={next}
-              disabled={busy || (last && answered === 0)}
+              disabled={busy || (last && answered === 0 && !typed)}
             >
               {busy && <SpinnerIcon size={12} />}
               {nextLabel}
@@ -386,11 +412,10 @@ function QuestionInput({
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
-  if (q.type === 'confirm') return null;
   const bare =
     'bg-transparent type-small text-ink outline-none placeholder:text-muted-soft';
 
-  if (q.type === 'choice')
+  if (q.type !== 'text')
     return (
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-hairline-soft px-4 text-muted-soft">
         <SearchIcon className="size-3.5 shrink-0" aria-hidden />
@@ -434,12 +459,14 @@ function MenuRow({
   row,
   round,
   current,
+  onFocus,
   onHover,
   onPick,
 }: {
   row: Row;
   round: boolean;
   current: boolean;
+  onFocus: () => void;
   onHover: () => void;
   onPick: () => void;
 }) {
@@ -450,7 +477,7 @@ function MenuRow({
       type="button"
       aria-pressed={own ? undefined : row.selected}
       title={row.description}
-      onFocus={onHover}
+      onFocus={onFocus}
       onMouseMove={onHover}
       onClick={onPick}
       className={cn(

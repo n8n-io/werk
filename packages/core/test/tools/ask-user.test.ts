@@ -3,12 +3,13 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {
-  ApprovalPolicy,
-  ClientMsg,
-  CoreEvent,
-  PendingAction,
-  Question,
+import {
+  type ApprovalPolicy,
+  type ClientMsg,
+  type CoreEvent,
+  parseConfirmAnswer,
+  type PendingAction,
+  type Question,
 } from '@n8n-werk/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -107,6 +108,40 @@ test('questions are asked even under auto, and the answers go back to the model'
     JSON.stringify(model.doStreamCalls[0]?.prompt),
     /Asking the user/,
   );
+});
+
+test('a yes/no question can be answered in the user’s own words, but not both ways at once', async () => {
+  const answer = (a: object) =>
+    ask(
+      {questions: questions.slice(2, 3)},
+      action =>
+        ({
+          decision: 'approve',
+          revised: {...action, answers: [a]},
+        }) as ReturnType<Respond>,
+    );
+
+  const own = await answer({text: ' Keep it until March '});
+  assert.match(
+    own.finished?.output ?? '',
+    /Answer: their own answer: Keep it until March$/,
+  );
+
+  assert.equal(own.finished?.summary, 'Keep it until March');
+
+  const both = await answer({yes: true, text: 'Until March'});
+  assert.equal(both.finished?.ok, false);
+});
+
+test('typed and spoken yes/no answers pick a side only when they say just that', () => {
+  const q = questions[2]!;
+  assert.deepEqual(parseConfirmAnswer(q, 'keep it'), {yes: true});
+  assert.deepEqual(parseConfirmAnswer(q, 'Drop it'), {yes: false});
+  assert.deepEqual(parseConfirmAnswer(q, 'Y'), {yes: true});
+  assert.deepEqual(parseConfirmAnswer(q, 'no'), {yes: false});
+  assert.deepEqual(parseConfirmAnswer(q, 'yes, but until March'), {
+    text: 'yes, but until March',
+  });
 });
 
 test('confirmation labels are sent as a fixed-length array with a single item schema', async () => {
