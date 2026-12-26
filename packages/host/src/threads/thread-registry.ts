@@ -26,6 +26,7 @@ import {
 import type {
   ThreadContext,
   ThreadStatus,
+  ToolCallDetail,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {type ImageCodec, passthroughImages} from '../env';
@@ -38,6 +39,12 @@ import type {
   ThreadMeta,
   WorkspaceStore,
 } from '../stores/workspace-store';
+import {
+  extractToolCallDetail,
+  hasOmittedDetails,
+  projectEventsForView,
+  trimTailToByteBudget,
+} from '../stores/workspace/event-compaction';
 import {INITIAL_EVENT_TAIL} from '../views/workspace';
 import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
@@ -316,8 +323,13 @@ export class ThreadRegistry {
         }
 
         if (!this.loading.has(id)) {
-          // Small thread: we got every event, so populate `live` directly for instant warm hits & sends.
-          if (tail.total <= limit && tail.version !== undefined) {
+          // Small thread with no omitted details: we got every raw event, so populate `live` directly for instant warm hits & sends.
+          // Projected tails (detailsOmitted) must stay in `tailCache` so `live` never persists truncated tool details.
+          if (
+            tail.total <= limit &&
+            tail.version !== undefined &&
+            !hasOmittedDetails(tail.events)
+          ) {
             const t: LiveThread = {
               session: null,
               history: null,
@@ -380,27 +392,52 @@ export class ThreadRegistry {
     all: CoreEvent[],
     limit: number,
   ): {events: CoreEvent[]; total: number; omittedFinishedTurns: number} {
-    if (all.length <= limit) {
-      return {events: all, total: all.length, omittedFinishedTurns: 0};
-    }
-
-    let start = all.length - limit;
-
-    while (start > 0 && all[start]!.type !== 'turn.started') {
-      start--;
-    }
-
+    let start = 0;
     let omittedFinishedTurns = 0;
 
-    for (let i = 0; i < start; i++) {
-      if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+    if (all.length > limit) {
+      start = all.length - limit;
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
     }
 
+    const projected = projectEventsForView(start > 0 ? all.slice(start) : all);
+    const trimmed = trimTailToByteBudget(projected);
+    const hasEarlier = start > 0 || trimmed.events.length < projected.length;
+
     return {
-      events: start > 0 ? all.slice(start) : all,
-      total: all.length,
-      omittedFinishedTurns,
+      events: trimmed.events,
+      total: hasEarlier
+        ? Math.max(all.length, trimmed.events.length + 1)
+        : trimmed.events.length,
+      omittedFinishedTurns: omittedFinishedTurns + trimmed.omittedFinishedTurns,
     };
+  }
+
+  /** Loads full `input` / `output` / `scriptSteps` for a collapsed tool call whose details were omitted from the tail view. */
+  async getToolCallDetail(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<ToolCallDetail | null> {
+    if (seqs.length === 0) return null;
+    const want = new Set(seqs);
+    const existing = this.live.get(id);
+
+    if (existing) {
+      const matched = existing.events.filter(e => want.has(e.seq));
+
+      return extractToolCallDetail(matched);
+    }
+
+    const rows = await this.deps.store.loadThreadEventsBySeqs(id, seqs);
+
+    return extractToolCallDetail(rows);
   }
 
   /**
@@ -1046,6 +1083,7 @@ export class ThreadRegistry {
     this.outputFiles.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
+    this.tailCache.delete(id);
     this.edits.delete(id);
     this.lastStatus.delete(id);
     // The end of its turn may come after it's gone, and is then ignored: say here that it went quiet.

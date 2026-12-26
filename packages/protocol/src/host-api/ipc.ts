@@ -215,6 +215,7 @@ import type {
   ConflictState,
   DevDataState,
   EarlierEventsPage,
+  ToolCallDetail,
   FileDiff,
   GhTokenSyncResult,
   GitHubReposResult,
@@ -625,6 +626,10 @@ export const invokes = {
       z.number().int().min(0),
       z.number().int().min(1).max(20_000).optional(),
     ]),
+  ),
+  /** Loads full input/output/steps for a tool call whose oversized details were omitted from the initial tail view. */
+  getToolCallDetail: returns<ToolCallDetail | null>()(
+    z.tuple([Id, z.array(z.number().int().nonnegative()).min(1).max(10)]),
   ),
   /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
   searchThreads: returns<ThreadSummary[]>()(

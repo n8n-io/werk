@@ -19,6 +19,20 @@ import type {
 /** Cap tool output stored in renderer state so massive command/read dumps don't pin megabytes per turn. */
 const MAX_TOOL_OUTPUT_CHARS = 128 * 1024;
 
+function mergeSeqs(
+  existing: readonly number[] | undefined,
+  added: readonly number[],
+): number[] {
+  if (!existing?.length) return [...added];
+  const out = [...existing];
+
+  for (const s of added) {
+    if (!out.includes(s)) out.push(s);
+  }
+
+  return out;
+}
+
 /** A subagent's work as its parent's transcript shows it: on the `spawn_agent` call that runs it. */
 export interface AgentInfo {
   /** The thread it works for, where its transcript is saved. */
@@ -115,6 +129,10 @@ export type Item =
       scriptSteps?: ScriptStep[];
       /** The memory proposal the call made: drawn as a card at the end of its turn, live from the host. */
       memoryProposal?: MemoryProposalRef;
+      /** True when oversized input/output/scriptSteps were omitted from the initial tail and load on expand. */
+      detailsOmitted?: boolean;
+      /** Saved event seqs holding the full details for this tool call when `detailsOmitted` is true. */
+      detailSeqs?: number[];
     }
   | {
       kind: 'approval';
@@ -1021,6 +1039,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                     writing: undefined,
                     ...(item.startedAt === undefined &&
                       e.at !== undefined && {startedAt: e.at}),
+                    ...(e.detailsOmitted && {detailsOmitted: true}),
+                    ...(e.detailSeqs?.length && {
+                      detailSeqs: mergeSeqs(item.detailSeqs, e.detailSeqs),
+                    }),
                   }
                 : item,
             ),
@@ -1043,6 +1065,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             status: 'running',
             ...(e.at !== undefined && {startedAt: e.at}),
             ...(writing && {writing: true}),
+            ...(e.detailsOmitted && {detailsOmitted: true}),
+            ...(e.detailSeqs?.length && {detailSeqs: e.detailSeqs}),
           }),
         },
         dirty,
@@ -1155,6 +1179,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           ...(e.fileEdits?.length ? {fileEdits: e.fileEdits} : {}),
           ...(e.scriptSteps?.length ? {scriptSteps: e.scriptSteps} : {}),
           ...(e.memoryProposal && {memoryProposal: e.memoryProposal}),
+          ...(e.detailsOmitted && {detailsOmitted: true}),
+          ...(e.detailSeqs?.length && {
+            detailSeqs: mergeSeqs(item.detailSeqs, e.detailSeqs),
+          }),
         };
       });
 

@@ -1,4 +1,7 @@
+import {SELECTION_ID} from './workspace-file';
 import type {WorkspaceRecords} from './workspace-records';
+
+const SELECTION_HINT = {kind: 'selection', ids: [SELECTION_ID]} as const;
 
 /**
  * What's open: the project, and a thread in it or the blank one with where it will work. Kept in workspace.json, but
@@ -59,7 +62,7 @@ export class SelectionState {
     data.overview = true;
     data.board = null;
     this.check();
-    this.file.save();
+    this.file.save(SELECTION_HINT);
   }
 
   /** Opens a project's Board, closing its thread without starting a blank one. */
@@ -74,7 +77,7 @@ export class SelectionState {
     data.overview = null;
     data.board = true;
     this.check();
-    this.file.save();
+    this.file.save(SELECTION_HINT);
   }
 
   /**
@@ -100,7 +103,7 @@ export class SelectionState {
     data.overview = null;
     data.board = null;
     this.check();
-    this.file.save();
+    this.file.save(SELECTION_HINT);
   }
 
   /** Closes the thread, unsaved, when it's the open one. */
