@@ -27,7 +27,7 @@ import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
-import {type Draft, type Row, rowsOf} from './question-rows';
+import {type Draft, type Row, rowsOf, typedRow} from './question-rows';
 import type {Answer} from './transcript-reducer';
 
 const initialDraft = (q: Question): Draft => ({
@@ -157,9 +157,7 @@ function Pending({
   const rows = rowsOf(q, d, query);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 
-  /** The row what's typed would pick with Enter, so moving on with the button or ⌘↵ doesn't drop it. */
-  const typed =
-    query.trim() && rows[at] && !rows[at].selected ? rows[at] : undefined;
+  const typed = typedRow(q, rows, at, query);
 
   /** The answers with a change to the open question, whose draft only lands on the next render. */
   const answersWith = (change: Partial<Draft>) =>
@@ -324,6 +322,8 @@ function Pending({
       {rows.length > 0 && (
         <fieldset
           disabled={busy}
+          // Crossing the rows on the way to Send must not change what the typed text picks.
+          onMouseLeave={() => query && setCursor(0)}
           className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-2"
         >
           <legend className="sr-only">{q.prompt}</legend>
