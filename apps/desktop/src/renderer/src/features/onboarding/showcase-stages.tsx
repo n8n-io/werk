@@ -332,7 +332,10 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
   const [selectedInvoice, setSelectedInvoice] = useState<string>('INV-4092');
   const [terminalTab, setTerminalTab] = useState<'tests' | 'server'>('tests');
   const [annotationSent, setAnnotationSent] = useState(false);
-  const [memorySaved, setMemorySaved] = useState(false);
+  const [memoryState, setMemoryState] = useState<
+    'pending' | 'saved' | 'dismissed'
+  >('pending');
+
   const [modEnabled, setModEnabled] = useState(true);
   const [deployChecks, setDeployChecks] = useState<Record<string, boolean>>({
     tests: true,
@@ -1615,7 +1618,13 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
           <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
             <div className="flex items-center gap-2 px-4 pt-2.5 pb-2 text-[12px] font-medium text-ink">
               <BrainIcon className="size-3.5 text-muted-ink" />
-              <span>{memorySaved ? 'Remembered' : 'Remember this?'}</span>
+              <span>
+                {memoryState === 'saved'
+                  ? 'Remembered'
+                  : memoryState === 'dismissed'
+                    ? 'Dismissed'
+                    : 'Remember this?'}
+              </span>
               <span className="text-[11px] font-normal text-muted-ink">
                 · Your memory
               </span>
@@ -1630,26 +1639,33 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
               </p>
             </div>
             <div className="flex items-center justify-end gap-2 px-4 py-2">
-              {memorySaved ? (
+              {memoryState !== 'pending' ? (
                 <button
                   type="button"
-                  onClick={() => setMemorySaved(false)}
+                  onClick={() => setMemoryState('pending')}
                   className="inline-flex items-center gap-1 text-[11px] text-muted-ink hover:text-ink"
                 >
-                  <CheckIcon className="size-3" /> Saved to your memory · Undo
+                  {memoryState === 'saved' ? (
+                    <>
+                      <CheckIcon className="size-3" /> Saved to your memory ·
+                      Undo
+                    </>
+                  ) : (
+                    'Dismissed · Undo'
+                  )}
                 </button>
               ) : (
                 <>
                   <button
                     type="button"
-                    onClick={() => setMemorySaved(true)}
+                    onClick={() => setMemoryState('dismissed')}
                     className="rounded-md px-2.5 py-1 text-[11px] text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                   >
                     Dismiss
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMemorySaved(true)}
+                    onClick={() => setMemoryState('saved')}
                     className="rounded-md bg-ink px-2.5 py-1 text-[11px] font-medium text-canvas transition-opacity hover:opacity-90"
                   >
                     Remember

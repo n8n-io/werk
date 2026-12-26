@@ -9,6 +9,16 @@
 - **Harden the solution.** Spend time on edge cases, failure modes, and regressions rather than stopping at the first thing that works.
 - **Verify end-to-end.** Test the real user journey thoroughly in a live dev Electron app (and use a VM to verify cross-OS behavior when relevant).
 
+## Workspace & verification
+
+- **Monorepo layout:** `apps/desktop` (Electron + React renderer), `apps/cli`, `apps/server`, and `packages/{core,host,mcp,protocol,sandbox,telemetry,config}`.
+- **Package boundaries** (enforced by `turbo boundaries` in `turbo.json`): `protocol` cannot depend on `sandbox`/`runtime`/`app`; `sandbox` cannot depend on `runtime`/`app`; `core` cannot depend on `mcp`/`host`; `mcp` cannot depend on `host`.
+- **Verification gate:** Run `pnpm check` (`oxlint`, `oxfmt --check`, `knip`, `turbo boundaries`, and `turbo run typecheck test`) before finishing. Use `pnpm --filter <pkg> typecheck` / `test` for fast iteration, and `pnpm turbo run typecheck build` to verify production builds.
+- **Project skills (`.agents/skills/`):**
+  - `verify-werk` (`pnpm werkctl`): drive a live dev Electron build on an isolated data folder with a scripted fake model for E2E verification and screenshots.
+  - `preview`: build static offline previews of real desktop renderer components into `.n8n-werk/pages/<thread>/<name>/` for `show_page`.
+  - `diagram`: draw architecture and data-flow diagrams as interactive HTML canvases.
+
 ## Pull requests
 
 - Follow `.github/pull_request_template.md`.
