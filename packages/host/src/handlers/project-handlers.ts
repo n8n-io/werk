@@ -410,8 +410,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
         const unused = await unusedPinned(id, groupId);
         const active = store.activeThreadId;
+        const {draftRevision} = store;
         store.deleteWorkspaceGroup(id, groupId);
         if (active && unused.includes(active)) ctx.activate(id, null);
+        // A new thread open in it now starts outside it.
+        else if (!active && store.draftRevision !== draftRevision)
+          void ctx.broadcastSession(false);
         for (const threadId of unused) await destroyThread(ctx, threadId);
         ctx.broadcastWorkspace();
         const groupScope = {kind: 'group' as const, projectId: id, groupId};

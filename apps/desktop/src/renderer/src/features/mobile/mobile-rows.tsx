@@ -223,7 +223,7 @@ export const MobileBotRow = memo(function MobileBotRow({
   thread?: ThreadSummary;
   divider?: boolean;
   onOpen: (bot: Bot) => void;
-  onSettings: (bot: Bot) => void;
+  onSettings?: (bot: Bot) => void;
 }) {
   const mood = moodOf(thread);
   const stateKey = thread ? threadStateKey(thread) : null;
@@ -304,14 +304,16 @@ export const MobileBotRow = memo(function MobileBotRow({
         </div>
       </button>
 
-      <button
-        type="button"
-        aria-label={`${bot.name} settings`}
-        onClick={() => onSettings(bot)}
-        className="mr-2 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
-      >
-        <Settings2Icon size={16} />
-      </button>
+      {onSettings && (
+        <button
+          type="button"
+          aria-label={`${bot.name} settings`}
+          onClick={() => onSettings(bot)}
+          className="mr-2 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
+        >
+          <Settings2Icon size={16} />
+        </button>
+      )}
     </div>
   );
 });

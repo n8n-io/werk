@@ -35,7 +35,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
   origin: ThreadOrigin;
   onOriginChange: (origin: ThreadOrigin) => void;
   onBack: () => void;
-  onEditProject: () => void;
+  onEditProject?: () => void;
   onNewThread: () => void;
   onOpenThread: (threadId: string) => void;
   onThreadActions?: (thread: ThreadSummary) => void;
@@ -92,14 +92,16 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onEditProject}
-          aria-label="Workspace settings"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
-        >
-          <SettingsIcon size={17} strokeWidth={1.9} />
-        </button>
+        {onEditProject && (
+          <button
+            type="button"
+            onClick={onEditProject}
+            aria-label="Workspace settings"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
+          >
+            <SettingsIcon size={17} strokeWidth={1.9} />
+          </button>
+        )}
 
         <button
           type="button"

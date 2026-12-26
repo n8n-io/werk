@@ -2,6 +2,7 @@ import type {ApprovalPolicy, NetworkAccess} from '@n8n-werk/protocol';
 
 import {ChipSelect} from '@/components/chip-select';
 import {NETWORK_OPTIONS, POLICIES} from '@/features/settings';
+import {onDesktopHost} from '@/lib/host';
 
 /** What a picker that can follow a setting from elsewhere offers first: e.g. "App's (Ask first)". */
 interface Inherit<T> {
@@ -39,6 +40,10 @@ export function ApprovalsPicker({
   align?: 'start' | 'end';
 }) {
   const shown = policyOf(value ?? inherit?.value ?? 'ask');
+  // Full access is only turned on at the computer itself.
+  const offered = onDesktopHost()
+    ? POLICIES.filter(p => p.value !== 'yolo')
+    : POLICIES;
 
   return (
     <ChipSelect
@@ -70,7 +75,7 @@ export function ApprovalsPicker({
               },
             ]
           : []),
-        ...POLICIES.map(p => ({
+        ...offered.map(p => ({
           value: p.value,
           label: p.label,
           description: p.detail,

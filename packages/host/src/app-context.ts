@@ -25,6 +25,7 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
+import type {PendingAction} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
@@ -75,6 +76,7 @@ import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
 import {createGithubWriteGate} from './github-write-gate';
 import {readThemes, themesDir} from './handlers/theme-handlers';
+import type {MobileAccess} from './http/mobile-access';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
 import {projectsEnabled} from './issues/projects-flag';
@@ -199,6 +201,8 @@ export class AppContext {
   readonly checkoutWatch: CheckoutWatch;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
   places: LocalPlaces | undefined;
+  /** Serves this host to phones, when the user turns it on; only in the desktop app (`env.webClientDir`). */
+  mobile: MobileAccess | undefined;
   /** Durable threads only: a Git ref and turn history would outlive an ephemeral host. */
   readonly snapshots?: ThreadSnapshots;
   /** Long-term memory: facts every thread of every project can use, kept by the host. */
@@ -290,7 +294,7 @@ export class AppContext {
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
     string,
-    {toolName: string; callId?: string}
+    {toolName: string; callId?: string; action: PendingAction}
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
   private readonly deniedToolCalls = new Set<string>();
@@ -318,6 +322,11 @@ export class AppContext {
     }
 
     return tracker;
+  }
+
+  /** What a pending approval request asks for; undefined once it's answered. */
+  pendingApproval(requestId: string): PendingAction | undefined {
+    return this.pendingApprovals.get(requestId)?.action;
   }
 
   /** Resolves the tool or action name for a pending approval request, for telemetry. */
@@ -834,6 +843,7 @@ export class AppContext {
           this.pendingApprovals.set(event.requestId, {
             toolName,
             callId: event.callId,
+            action: event.action,
           });
         }
 

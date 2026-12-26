@@ -260,6 +260,7 @@ import {
   useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
+import {sayComputerOnly} from '@/lib/computer-only';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {
@@ -275,6 +276,7 @@ import {
   host,
   local as localApi,
   NEW_THREAD_EVENT,
+  onDesktopHost,
   OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
   OPEN_THREAD_EVENT,
@@ -454,10 +456,11 @@ export function App() {
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
+  const settingsTabs = useSettingsTabs();
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
-    useSettingsTabs(),
-    'flags',
+    settingsTabs,
+    onDesktopHost() ? 'editor' : 'flags',
   );
 
   const showingMods =
@@ -671,7 +674,9 @@ export function App() {
     rewind,
   } = useAppState({
     onSettingsLoaded: s => {
-      if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
+      // Setup adds keys, which is done on the computer itself.
+      if (!onDesktopHost() && s.models.every(m => m.keySource === 'missing'))
+        setOnboarding(true);
       // After a factory reset, setup shows even when a key in the environment already connects a model.
       void local
         ?.takeFactoryReset()
@@ -1998,6 +2003,8 @@ export function App() {
 
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = (tab?: SettingsTabId) => {
+    if (tab && onDesktopHost() && !settingsTabs.some(t => t.id === tab))
+      return sayComputerOnly();
     if (tab) setSettingsTab(tab);
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
@@ -2876,6 +2883,7 @@ export function App() {
             : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
+    if (next.page === 'bot' && onDesktopHost()) return sayComputerOnly();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
@@ -3151,9 +3159,11 @@ export function App() {
       : undefined;
 
   const desktopApi = localApi();
-  const keyFix = threadModel
+  // Keys are changed on the computer itself.
+  const keyModel = onDesktopHost() ? undefined : threadModel;
+  const keyFix = keyModel
     ? {
-        provider: threadModel.providerName,
+        provider: keyModel.providerName,
         subscriptionLabel: threadSubLabel,
         reconnectSubscription:
           threadSubProvider && threadCredential && desktopApi
@@ -3182,7 +3192,7 @@ export function App() {
         },
         openCloudSettings: () => openSettings('cloud'),
         save: async (apiKey: string) => {
-          setSettings(await host.testModelKey(threadModel.id, apiKey));
+          setSettings(await host.testModelKey(keyModel.id, apiKey));
           const last = transcript.items.findLast(item => item.kind === 'user');
 
           if (last?.kind === 'user') void send(last.text, []);
@@ -3376,11 +3386,13 @@ export function App() {
           ? {kind: 'branch' as const, label: checkoutGit.branch}
           : null;
 
-  const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
+  const openProject = (next: Project | null, tab: ProjectTabId = 'general') => {
+    if (onDesktopHost()) return sayComputerOnly();
     dispatch({
       type: 'cover',
       cover: {kind: 'project', editor: {projectId: next?.id ?? null, tab}},
     });
+  };
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});

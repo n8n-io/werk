@@ -12,6 +12,22 @@ import {
   type SyncMeta,
   type SyncThreadBatch,
 } from '@n8n-werk/host';
+import {
+  assertSameOriginMutation,
+  clearSessionCookieHeaders,
+  type Gate,
+  HttpError,
+  readForm,
+  readJson,
+  readRawBody,
+  readsForViewing,
+  redirect,
+  requestToken,
+  send,
+  sendHtml,
+  sendRawJson,
+  sessionCookieHeader,
+} from '@n8n-werk/host/http';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 import {
@@ -27,21 +43,6 @@ import {
 
 import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';
-import type {Gate} from './http';
-import {
-  assertSameOriginMutation,
-  clearSessionCookieHeaders,
-  HttpError,
-  readForm,
-  readJson,
-  readRawBody,
-  redirect,
-  requestToken,
-  send,
-  sendHtml,
-  sendRawJson,
-  sessionCookieHeader,
-} from './respond';
 import {type SignIn, SignInError} from './sign-in';
 
 /** Caps concurrent bulk sync writes so background uploads never starve live chat RPCs on the shared pool. */
@@ -103,7 +104,12 @@ export function accountGate(
       if (!found) return undefined;
       const {host, dispatcher, preview} = await hosts.get(found.accountId);
 
-      return {dispatcher, events: host.events, preview};
+      return {
+        dispatcher,
+        events: host.events,
+        preview,
+        reading: readsForViewing(host),
+      };
     },
     capabilities: () => ({signIn: signIn.provider, storageRpc: true}),
     async routes(req, res, path) {

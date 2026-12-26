@@ -12,6 +12,14 @@ import {
   threadAttachmentsDir,
 } from '@n8n-werk/host';
 import {
+  createHttpServer,
+  deviceGate,
+  DeviceStore,
+  noAppHandlers,
+  readsForViewing,
+  showOnHost,
+} from '@n8n-werk/host/http';
+import {
   CLOUD_OAUTH_ORIGINS,
   DESKTOP_OAUTH_REDIRECT_URI,
   MCP_OAUTH_CALLBACK_PATH,
@@ -22,12 +30,8 @@ import type {TelemetryClient} from '@n8n-werk/telemetry';
 import {accountGate} from './account-gate';
 import {AccountHosts} from './account-hosts';
 import {AccountDirectory} from './accounts';
-import {deviceGate} from './device-gate';
-import {DeviceStore} from './devices';
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
-import {createHttpServer} from './http';
 import {createMcpOAuthProxy} from './mcp-oauth-proxy';
-import {noAppHandlers} from './no-app';
 import {SignIn} from './sign-in';
 
 export interface CloudServer {
@@ -116,11 +120,14 @@ export async function createCloudServer(
   );
 
   const devices = new DeviceStore(config.dataDir);
+  const dispatcher = host.dispatcher(() => noAppHandlers);
   const http = createHttpServer({
     gate: deviceGate(devices, {
-      dispatcher: host.dispatcher(() => noAppHandlers),
+      dispatcher,
       events: host.events,
       preview,
+      show: showOnHost(host.context.store, dispatcher),
+      reading: readsForViewing(host),
     }),
     webDir: config.webDir,
     mcpOAuth,

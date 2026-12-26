@@ -73,6 +73,14 @@ test('a named project follows a blank thread through first send and sub-thread c
   assert.equal(membership(), undefined);
   handlers.newThread(id);
   assert.equal(ctx.store.draftGroupId, undefined);
+
+  // Deleting the project a blank thread is in moves it out, and devices showing it are told.
+  const inGroup = await handlers.newThread(id, null, undefined, null, 'g');
+  const push = t.mock.method(ctx, 'broadcastSession');
+  const {revision} = await handlers.workspaceGroupImpact(id, 'g');
+  await handlers.deleteWorkspaceGroup(id, 'g', revision);
+  assert.notEqual(ctx.store.draftRevision, inGroup);
+  assert.equal(push.mock.callCount(), 1);
 });
 
 test('a new worktree made for a named project’s blank thread joins that project', async t => {

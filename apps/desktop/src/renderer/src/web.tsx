@@ -7,6 +7,7 @@ import {PairPage} from '@/app/pair-page';
 import {finishSignIn} from '@/app/sign-in';
 import {SignInPage} from '@/app/sign-in-page';
 import {applyAccessibility} from '@/lib/accessibility';
+import {sayComputerOnly} from '@/lib/computer-only';
 import {HOST_RECONNECTED_EVENT, installHost} from '@/lib/host';
 import {applyIconTheme} from '@/lib/icon-theme';
 import {remoteHost} from '@/lib/remote-host';
@@ -18,12 +19,12 @@ import {
 
 import './styles/index.css';
 
-/** The web client's entry: the desktop renderer, talking to the cloud host that serves this page. */
+/** The web client's entry: the desktop renderer, talking to the host that serves this page: a cloud one, or the desktop app. */
 
 const LEGACY_TOKEN_KEY = 'rokura.deviceToken';
 const RELOADED_KEY = 'n8n-werk.reloadedForHost';
 const PRELOAD_RELOAD_KEY = 'n8n-werk.reloadedForAssets';
-// The cloud host serves this page, so its API is on the same origin.
+// The host serves this page, so its API is on the same origin.
 const BASE = '';
 
 type SignInMode = 'pairing' | 'google' | 'local';
@@ -41,6 +42,15 @@ window.addEventListener('vite:preloadError', event => {
 // Clear the guard only after the page has settled so a persistent broken chunk cannot cause a reload loop.
 window.setTimeout(() => sessionStorage.removeItem(reloadKey), 10_000);
 
+/** The secret of a pairing QR code (`#pair=…`), taken out of the address so it isn't kept, shared or bookmarked. */
+function takePairingSecret(): string | undefined {
+  const secret = /^#pair=([\w-]+)$/.exec(location.hash)?.[1];
+  if (secret)
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+
+  return secret;
+}
+
 function readLegacyToken(): string | null {
   try {
     return localStorage.getItem(LEGACY_TOKEN_KEY);
@@ -57,13 +67,17 @@ function clearLegacyToken(): void {
   }
 }
 
-async function readCapabilities(): Promise<{
+interface Capabilities {
   signIn: SignInMode;
   telemetryDisabled: boolean;
-}> {
+  /** The desktop app serves this page, to the user's phone. */
+  desktop: boolean;
+}
+
+async function readCapabilities(): Promise<Capabilities> {
   const caps = (await fetch(`${BASE}${API_ROUTES.capabilities}`)
     .then(r => (r.ok ? r.json() : {}))
-    .catch(() => ({}))) as {signIn?: SignInMode; telemetryDisabled?: boolean};
+    .catch(() => ({}))) as Partial<Capabilities>;
 
   return {
     signIn:
@@ -71,10 +85,14 @@ async function readCapabilities(): Promise<{
         ? caps.signIn
         : 'pairing',
     telemetryDisabled: caps.telemetryDisabled === true,
+    desktop: caps.desktop === true,
   };
 }
 
-function start(signedInEmail?: string, telemetryDisabled = false): void {
+function start(
+  {telemetryDisabled, desktop}: Capabilities,
+  signedInEmail?: string,
+): void {
   let unauthorizedCheck: Promise<void> | null = null;
   let notified = false;
 
@@ -99,8 +117,9 @@ function start(signedInEmail?: string, telemetryDisabled = false): void {
       const {signIn: provider} = await readCapabilities();
 
       emitUnexpectedWebSignOut({
-        reason:
-          'Your session is no longer active. It may have been ended from another device or reset on the server.',
+        reason: desktop
+          ? 'This device is no longer paired with your computer. Pair it again in Settings → Mobile there.'
+          : 'Your session is no longer active. It may have been ended from another device or reset on the server.',
         ...(signedInEmail && {email: signedInEmail}),
         provider,
       });
@@ -119,10 +138,13 @@ function start(signedInEmail?: string, telemetryDisabled = false): void {
         sessionStorage.setItem(RELOADED_KEY, '1');
         location.reload();
       },
+      onComputerOnly: sayComputerOnly,
       onReconnect: () => {
         window.dispatchEvent(new Event(HOST_RECONNECTED_EVENT));
       },
       telemetryDisabled,
+      desktop,
+      reconnectOnReturn: window.matchMedia('(pointer: coarse)').matches,
     }),
   );
 
@@ -130,12 +152,18 @@ function start(signedInEmail?: string, telemetryDisabled = false): void {
   void import('./main');
 }
 
+function reloadPaired(): void {
+  // POST /api/pair already set the HttpOnly session cookie.
+  clearLegacyToken();
+  location.reload();
+}
+
 /** No valid session yet: pair with a code (one person's server) or sign in (an accounts' server). */
 async function showFrontDoor(
   root: ReturnType<typeof createRoot>,
-  error?: string,
+  {error, secret}: {error?: string; secret?: string} = {},
 ): Promise<void> {
-  const {signIn: mode} = await readCapabilities();
+  const {signIn: mode, desktop} = await readCapabilities();
 
   root.render(
     <StrictMode>
@@ -144,18 +172,16 @@ async function showFrontDoor(
       ) : (
         <PairPage
           base={BASE}
-          onPaired={() => {
-            // POST /api/pair already set the HttpOnly session cookie.
-            clearLegacyToken();
-            location.reload();
-          }}
+          desktop={desktop}
+          secret={secret}
+          onPaired={reloadPaired}
         />
       )}
     </StrictMode>,
   );
 }
 
-async function boot(): Promise<void> {
+async function boot(secret?: string): Promise<void> {
   const root = createRoot(document.getElementById('root')!);
   const capsPromise = readCapabilities();
 
@@ -165,15 +191,15 @@ async function boot(): Promise<void> {
     if (signedIn) {
       // POST /auth/token already set the HttpOnly session cookie; remove any legacy localStorage token.
       clearLegacyToken();
-      const {telemetryDisabled} = await capsPromise;
+      const caps = await capsPromise;
       root.unmount();
 
-      return start(undefined, telemetryDisabled);
+      return start(caps);
     }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
 
-    return showFrontDoor(root, error);
+    return showFrontDoor(root, {error});
   }
 
   // Check session via HttpOnly cookie; if a legacy localStorage token exists, send it once so the server promotes it.
@@ -191,16 +217,16 @@ async function boot(): Promise<void> {
         account?: {email?: string};
       };
 
-      const {telemetryDisabled} = await capsPromise;
+      const caps = await capsPromise;
       root.unmount();
 
-      return start(body.account?.email, telemetryDisabled);
+      return start(caps, body.account?.email);
     }
 
     if (res.status === 401) {
       if (legacy) clearLegacyToken();
 
-      return showFrontDoor(root);
+      return showFrontDoor(root, {secret});
     }
 
     root.render(
@@ -209,7 +235,7 @@ async function boot(): Promise<void> {
           message={`The server returned ${res.status}. Your session is still saved. Try again in a moment.`}
           onRetry={() => {
             root.unmount();
-            void boot();
+            void boot(secret);
           }}
         />
       </StrictMode>,
@@ -221,7 +247,7 @@ async function boot(): Promise<void> {
           message="Check your internet connection and try again. Your session is still saved."
           onRetry={() => {
             root.unmount();
-            void boot();
+            void boot(secret);
           }}
         />
       </StrictMode>,
@@ -232,4 +258,4 @@ async function boot(): Promise<void> {
 applyAccessibility();
 applyTheme();
 applyIconTheme();
-void boot();
+void boot(takePairingSecret());

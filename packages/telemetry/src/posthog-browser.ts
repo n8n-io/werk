@@ -36,6 +36,8 @@ const POSTHOG_REQUIRED_PROPERTIES = [
 
 const IGNORED_BROWSER_EXCEPTION_PATTERNS = [
   /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i,
+  // A phone asked for what only its computer changes; it was told so (host-api/phone-calls.ts).
+  /in n8n Werk on your computer\.$/,
 ];
 
 function isIgnoredBrowserExceptionMessage(message: unknown): boolean {

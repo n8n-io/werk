@@ -276,7 +276,7 @@ export function threadHandlers(
           parent.workspaceGroupId,
         );
 
-        return;
+        return store.draftRevision;
       }
 
       const project = store.project(projectId);
@@ -311,6 +311,8 @@ export function threadHandlers(
             : 'Threads on this host run in the cloud.',
         );
       ctx.activate(projectId, null, effectiveWorktreeId, where, null, groupId);
+
+      return store.draftRevision;
     },
 
     createReviewThread(projectId, worktreeId, title) {

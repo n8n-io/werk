@@ -857,6 +857,16 @@ describe('Browser telemetry', () => {
       null,
     );
 
+    assert.equal(
+      beforeSend({
+        event: '$exception',
+        properties: {
+          $exception_message: 'Change this in n8n Werk on your computer.',
+        },
+      }),
+      null,
+    );
+
     // Real $exception events still pass through before_send.
     const kept = beforeSend({
       event: '$exception',

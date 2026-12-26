@@ -43,7 +43,7 @@ import {
 } from '@/features/settings/settings-tabs';
 import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
-import {local} from '@/lib/host';
+import {local, onDesktopHost} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
 import {shortcutHint} from '@/lib/shortcuts';
 
@@ -808,6 +808,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     SETTINGS_TABS,
     id => flags?.[id] ?? false,
     Boolean(local()),
+    onDesktopHost(),
   ).map((tab): PaletteCommand => ({
     id: `settings:${tab.id}`,
     group: 'Settings',

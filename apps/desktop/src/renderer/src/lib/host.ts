@@ -230,6 +230,10 @@ export const local = (): LocalApi | undefined => {
   return raw.capabilities?.local ? raw : undefined;
 };
 
+/** Whether this is a phone or browser using the desktop app on the user's computer, rather than a cloud host. */
+export const onDesktopHost = (): boolean =>
+  Boolean(bridgeApi().capabilities?.desktop);
+
 /**
  * Turns a `rokura-preview://` URL into one this browser can load. The Electron app registers `rokura-preview:`
  * directly; the web client loads the same files through the cloud server's `/_preview/` route.
@@ -257,10 +261,12 @@ export type TerminalApi = Pick<
 
 /**
  * Terminals where a checkout is: any host opens them on a project's cloud machine; only a host on the user's own
- * computer (the desktop app) opens them there. Undefined where there can be none, so the terminal is hidden.
+ * computer (the desktop app) opens them there. Undefined where there can be none, so the terminal is hidden: a phone
+ * using the desktop app gets none at all.
  */
 export const terminals = (placement?: Placement): TerminalApi | undefined => {
   const raw = bridgeApi();
+  if (onDesktopHost()) return undefined;
 
   return placement === 'cloud' || raw.capabilities?.local ? raw : undefined;
 };
