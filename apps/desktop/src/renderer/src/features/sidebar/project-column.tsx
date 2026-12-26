@@ -46,6 +46,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {
+  clearFreshWorktree,
+  pickFreshWorktree,
+  startsInNewWorktree,
+} from '@/features/composer/fresh-worktree';
+import {
   keptDrafts,
   useHasDraft,
   useNewThreadDraftKeys,
@@ -436,6 +441,22 @@ export const ProjectColumn = memo(function ProjectColumn({
     }
 
     const placement = activePlacement;
+    const groupId = group.id === 'default' ? undefined : group.id;
+
+    // A thread asked for under a project's own Threads row stays on the main checkout; otherwise, starting a fresh
+    // thread from another checkout clears any stale override so the worktree default applies, matching Cmd+N.
+    if (own && !plain && groupId) {
+      pickFreshWorktree(project.id, placement, false, groupId);
+    } else if (
+      startsInNewWorktree() &&
+      (workspace.activeProjectId !== project.id ||
+        workspace.activeThreadId ||
+        workspace.activeWorktreeId ||
+        (workspace.activePlacement ?? 'local') !== placement ||
+        workspace.activeDraftGroupId !== groupId)
+    ) {
+      clearFreshWorktree(project.id, placement, groupId);
+    }
 
     if (group.id !== 'default') {
       if (

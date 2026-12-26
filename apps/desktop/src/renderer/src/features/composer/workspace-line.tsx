@@ -50,9 +50,9 @@ export function WorkspaceLine({
   worktreeId,
   placement = 'local',
   placements,
-  inProject = false,
   onPlacement,
   onPlace,
+  groupId,
   onNewWorktree,
   onGoToWorktree,
   onOpenTerminal,
@@ -70,11 +70,11 @@ export function WorkspaceLine({
   placement?: Placement;
   /** Where the thread could run instead; given only while it can still change, i.e. before it starts. */
   placements?: Placement[];
-  /** The blank thread was started in a project with no worktree: it stays in the main checkout, so none is made for it. */
-  inProject?: boolean;
   onPlacement?: (placement: Placement) => void;
-  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. */
-  onPlace?: (worktreeId: string | null) => void;
+  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace?: (worktreeId: string | null, fresh?: boolean) => boolean;
+  /** The named project a blank thread is in, which a new worktree made for it joins; absent in none. */
+  groupId?: string;
   /** Opens the new worktree dialog from the place or branch picker; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** Goes to a worktree by id when picking a branch already held by one in the active-thread branch picker. */
@@ -93,7 +93,7 @@ export function WorkspaceLine({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const cloud = placement === 'cloud';
-  const freshPicked = useFreshWorktree(project.id, placement);
+  const freshPicked = useFreshWorktree(project.id, placement, groupId);
 
   const loadStatus = useCallback(() => {
     return host
@@ -334,13 +334,14 @@ export function WorkspaceLine({
       : null;
 
   // A blank thread can start in a new worktree of its own in any git workspace, even when the sidebar is collapsed.
-  const freshOffered = !!onPlace && isGit && !inProject;
+  const freshOffered = !!onPlace && isGit;
   const fresh = freshOffered
     ? {
         on: freshPicked.on,
         base: defaultBranch,
         first: freshPicked.byDefault,
-        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+        onPick: (on: boolean) =>
+          pickFreshWorktree(project.id, placement, on, groupId),
       }
     : undefined;
 

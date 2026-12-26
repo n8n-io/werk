@@ -3,7 +3,8 @@ import {useSyncExternalStore} from 'react';
 import {markFreshlyOpened} from '@/lib/archive';
 import {viewState} from '@/lib/view-state';
 
-import {appendText, hasDraftContent, type Segment} from './segments';
+import {hasDraftContent} from './join-drafts';
+import {appendText, type Segment} from './segments';
 
 export {hasDraftContent};
 

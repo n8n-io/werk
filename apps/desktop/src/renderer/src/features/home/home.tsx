@@ -519,18 +519,20 @@ function PlacePicker({
   project,
   worktreeId,
   placement,
+  groupId,
   onPlace,
   onNewWorktree,
 }: {
   project: Project;
   worktreeId: string | null;
   placement: Placement;
-  onPlace: (worktreeId: string | null) => void;
+  groupId?: string;
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   onNewWorktree?: () => void;
 }) {
   const worktrees = project.worktrees.filter(w => w.placement === placement);
   const key = `${project.id}:${placement}`;
-  const freshPicked = useFreshWorktree(project.id, placement);
+  const freshPicked = useFreshWorktree(project.id, placement, groupId);
 
   // The branch git last gave for this project and placement; undefined while it hasn't answered yet.
   const [read, setRead] = useState<{
@@ -600,7 +602,8 @@ function PlacePicker({
         on: freshPicked.on,
         base: defaultBranch,
         first: freshPicked.byDefault,
-        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+        onPick: (on: boolean) =>
+          pickFreshWorktree(project.id, placement, on, groupId),
       }
     : undefined;
 
@@ -654,6 +657,7 @@ export function NewThread({
   worktreeId,
   placement,
   groupName,
+  groupId,
   onPlace,
   onNewWorktree,
 }: {
@@ -664,8 +668,10 @@ export function NewThread({
   worktreeId: string | null;
   /** The machine it starts on; only that machine's worktrees are offered. */
   placement: Placement;
-  /** Starts the thread in a worktree instead, or the main checkout for null. */
-  onPlace: (worktreeId: string | null) => void;
+  /** The named project it's in, which a new worktree made for it joins; absent in none. */
+  groupId?: string;
+  /** Starts the thread in a worktree instead, or the main checkout for null. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   /** Opens the new worktree dialog; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
@@ -743,6 +749,7 @@ export function NewThread({
               project={project}
               worktreeId={worktreeId}
               placement={placement}
+              groupId={groupId}
               onPlace={onPlace}
               onNewWorktree={onNewWorktree}
             />

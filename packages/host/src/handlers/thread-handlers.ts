@@ -615,13 +615,7 @@ export function threadHandlers(
         let worktreeId = draftWorktreeId ?? undefined;
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
-        if (
-          !worktreeId &&
-          freshWorktree &&
-          !intent &&
-          !draftParentId &&
-          !draftGroupId
-        ) {
+        if (!worktreeId && freshWorktree && !intent && !draftParentId) {
           worktreeId =
             (await worktrees.createForNewThread(
               projectId,
@@ -634,6 +628,13 @@ export function threadHandlers(
                 return names.slug ?? names.title;
               },
             )) ?? undefined;
+
+          // Drafted in a named project, which its worktree joins, unless the project was deleted meanwhile.
+          if (
+            worktreeId &&
+            store.project(projectId)?.groups?.some(g => g.id === draftGroupId)
+          )
+            store.moveWorktreesToGroup(projectId, draftGroupId!, [worktreeId]);
         }
 
         const title =
@@ -653,7 +654,9 @@ export function threadHandlers(
           placement,
           {
             ...threadOwnSettings(settings, modelId),
-            ...(draftGroupId && {workspaceGroupId: draftGroupId}),
+            // A thread in a worktree belongs to the worktree's project.
+            ...(draftGroupId &&
+              !worktreeId && {workspaceGroupId: draftGroupId}),
             // Drafted as a sub-thread: it's listed under its parent and links back to it.
             ...(draftParentId &&
               store.thread(draftParentId) && {startedBy: draftParentId}),
