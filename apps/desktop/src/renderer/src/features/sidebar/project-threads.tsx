@@ -243,7 +243,7 @@ export function ProjectThreads({
     [localIssues, cloudIssues, project.worktrees, threads],
   );
 
-  const groupBy = useThreadGroupBy();
+  const groupBy = useThreadGroupBy(project.id);
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
   const {busy, notice, setNotice, run, reload} = git;
   // Capture the destination when the dialog opens, independently of later navigation.
