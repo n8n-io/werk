@@ -196,7 +196,7 @@ export function StartedThreadsCard({
     return {
       ...s,
       thread,
-      project: projectNameOf(s.proposal, projects),
+      project: projectNameOf(s.proposal, projects, thread?.projectId),
       state: (s.starting
         ? 'running'
         : queued

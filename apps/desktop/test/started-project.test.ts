@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type {AppProposal} from '@n8n-werk/protocol';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import {type ComponentType, createElement, type ReactNode} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 
-import {projectNameOf} from '../src/renderer/src/features/threads/started-project';
+import {
+  type NamedProject,
+  projectNameOf,
+} from '../src/renderer/src/features/threads/started-project';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
@@ -59,11 +65,13 @@ test('projectNameOf falls back to the saved name once the project is gone', () =
 });
 
 test('projectNameOf prefers the chosen place, then any place in the project, for the saved name', () => {
+  const first = queued.places[0];
+  assert.ok(first);
   const p: ThreadProposal = {
     ...queued,
     worktreeId: 'wt-1',
     places: [
-      {...queued.places[0]!, projectName: 'Any place'},
+      {...first, projectName: 'Any place'},
       {
         projectId: 'proj-1',
         projectName: 'Chosen place',
@@ -76,4 +84,93 @@ test('projectNameOf prefers the chosen place, then any place in the project, for
 
   assert.equal(projectNameOf(p, null), 'Chosen place');
   assert.equal(projectNameOf({...p, worktreeId: 'wt-gone'}, null), 'Any place');
+});
+
+test('projectNameOf prefers the thread current project when the thread moved', () => {
+  assert.equal(
+    projectNameOf(
+      queued,
+      [
+        {id: 'proj-1', name: 'Original renamed'},
+        {id: 'proj-2', name: 'Moved here'},
+      ],
+      'proj-2',
+    ),
+    'Moved here',
+  );
+});
+
+test('StartedThreadsCard renders the live project name from ThreadsProvider', async () => {
+  // Loaded dynamically so tsconfig.node.json does not need JSX/DOM settings for renderer .tsx modules.
+  const cardModule = '../src/renderer/src/features/threads/started-card.tsx';
+  const providerModule =
+    '../src/renderer/src/features/threads/threads-provider.tsx';
+
+  const [{StartedThreadsCard}, {ThreadsProvider}] = (await Promise.all([
+    import(cardModule),
+    import(providerModule),
+  ])) as [
+    {
+      StartedThreadsCard: ComponentType<{
+        started: readonly {proposal: ThreadProposal; starting?: boolean}[];
+      }>;
+    },
+    {
+      ThreadsProvider: ComponentType<{
+        threads: readonly ThreadSummary[];
+        projects: readonly NamedProject[];
+        shown: string | null;
+        children?: ReactNode;
+      }>;
+    },
+  ];
+
+  const thread: ThreadSummary = {
+    id: 'thread-1',
+    projectId: 'proj-1',
+    worktreeId: null,
+    placement: 'local',
+    title: 'Sub thread',
+    createdAt: 1,
+    updatedAt: 2,
+    status: 'running',
+    archivedAt: null,
+    unread: false,
+    interrupted: false,
+    failed: false,
+    waitingFrom: ['parent-1'],
+  };
+
+  const html = renderToStaticMarkup(
+    createElement(
+      ThreadsProvider,
+      {
+        threads: [thread],
+        projects: [{id: 'proj-1', name: 'Renamed project'}],
+        shown: 'parent-1',
+      },
+      createElement(StartedThreadsCard, {started: [{proposal: queued}]}),
+    ),
+  );
+
+  assert.match(html, /Renamed project/);
+  assert.doesNotMatch(html, /Old name/);
+
+  const movedHtml = renderToStaticMarkup(
+    createElement(
+      ThreadsProvider,
+      {
+        threads: [{...thread, projectId: 'proj-2'}],
+        projects: [
+          {id: 'proj-1', name: 'Renamed project'},
+          {id: 'proj-2', name: 'Destination project'},
+        ],
+        shown: 'parent-1',
+      },
+      createElement(StartedThreadsCard, {started: [{proposal: queued}]}),
+    ),
+  );
+
+  assert.match(movedHtml, /Destination project/);
+  assert.doesNotMatch(movedHtml, /Renamed project/);
 });
