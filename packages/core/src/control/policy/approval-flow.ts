@@ -93,6 +93,11 @@ export interface ApprovalHost {
    * it takes. Read when the card is shown.
    */
   expireAfterMs?(): number | undefined;
+  /**
+   * Called after `approval.resolved` is emitted with `approved: true`, before the approved call starts. When it
+   * returns a Promise, the call waits for it to settle before running.
+   */
+  onApprovalResolved?(): void | Promise<void>;
 }
 
 /** Why a call may not run: a one-line summary for UIs and the reason the model is given. */
@@ -630,7 +635,39 @@ export class ApprovalFlow {
           ...(changed ? {action} : {}),
         });
 
-        resolve({approved, action});
+        const finish = () => {
+          if (signal?.aborted) {
+            resolve({approved: false, note: 'Cancelled'});
+
+            return;
+          }
+
+          resolve({approved, action});
+        };
+
+        const flushed = this.host.onApprovalResolved?.();
+
+        if (flushed) {
+          const onAbortWhileFlushing = () => {
+            resolve({approved: false, note: 'Cancelled'});
+          };
+
+          signal?.addEventListener('abort', onAbortWhileFlushing, {once: true});
+          void Promise.resolve(flushed).then(
+            () => {
+              signal?.removeEventListener('abort', onAbortWhileFlushing);
+              finish();
+            },
+            () => {
+              signal?.removeEventListener('abort', onAbortWhileFlushing);
+              finish();
+            },
+          );
+
+          return;
+        }
+
+        finish();
       });
 
       emit({
