@@ -381,6 +381,7 @@ for (const quit of [false, true])
     for (const text of ['one', 'two', 'three'])
       first.context.queue.add(id, {text, attachments: []});
     first.context.queue.remove(id, first.context.queue.list(id)[1]!.id);
+    assert.equal(runningWork(first.context).queued, 2);
     if (!quit) first.context.threads.goOnAfterRestart();
     await first.host.dispose(500);
     const again = await device(fileStorage(dir), undefined, {dir, own: true});
@@ -833,10 +834,16 @@ for (const seen of [false, true])
     assert.match(JSON.stringify(history), /npm run dev/);
   });
 
-test('a parked waiting thread does not hold up a restart when idle', async () => {
+test('a parked waiting thread, and what is queued behind it, does not hold up a restart when idle', async () => {
   const {first, id} = await computer();
   await say(first, id, 'run touch here!');
   await waiting(first, id);
+  first.context.queue.add(id, {text: 'later', attachments: []});
   assert.equal(first.context.threads.status(id), 'waiting');
-  assert.deepEqual(runningWork(first.context).agents, []);
+  assert.equal(first.context.queue.list(id).length, 1);
+  assert.deepEqual(runningWork(first.context), {
+    agents: [],
+    commands: 0,
+    queued: 0,
+  });
 });
