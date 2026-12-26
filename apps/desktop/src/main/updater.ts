@@ -1,5 +1,9 @@
 import type {Handlers} from '@n8n-werk/host';
-import type {ReleaseInfo, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
+import type {
+  ReleaseInfo,
+  RunningWork,
+  UpdateState,
+} from '@n8n-werk/protocol/host-api/ipc';
 import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
 import type {AppUpdater, UpdateDownloadedEvent} from 'electron-updater';
 
@@ -8,7 +12,11 @@ import {getMainTelemetry} from './telemetry';
 
 type UpdateHandlers = Pick<
   Handlers,
-  'updateState' | 'updateCheck' | 'updateInstall'
+  | 'updateState'
+  | 'updateCheck'
+  | 'updateInstall'
+  | 'updateCancelRestart'
+  | 'updateRunningWork'
 >;
 
 /** How often a running app looks for a new release. */
@@ -19,6 +27,13 @@ const FIRST_CHECK_MS = 15_000;
 const INSTALL_SHUTDOWN_MS = 8000;
 /** Hard ceiling on macOS for Squirrel.Mac to stage and quit after windows are hidden, so a failed install never lingers. */
 const INSTALL_FORCE_EXIT_BACKSTOP_MS = 60_000;
+/** How often a restart that waits for agents looks whether they're done. */
+const IDLE_POLL_MS = 2000;
+/**
+ * How long nothing may be running before that restart goes ahead: time for the user to call it off, and for a queued
+ * message or another agent's answer to start the next turn.
+ */
+const IDLE_GRACE_MS = 10_000;
 /** Where the release list and notes come from: the public repo updates are published to (electron-builder.yml). */
 const RELEASES_URL =
   'https://api.github.com/repos/n8n-io/werk/releases?per_page=10';
@@ -123,11 +138,17 @@ export class Updater {
   private appImageUpdate?: UpdateDownloadedEvent;
   private checking = false;
   private updater?: AppUpdater;
+  /** The next look at whether agents are done, while a restart waits for them. */
+  private idleTimer?: ReturnType<typeof setTimeout>;
+  /** Counts "restart now" clicks and cancels, so one still asking the host knows it was overtaken. */
+  private nowRequest = 0;
 
   constructor(
     private readonly onChange: (state: UpdateState) => void,
     /** Stops the app cleanly (snapshots, shells) before the update replaces it. */
     private readonly beforeInstall: () => Promise<void>,
+    /** What a restart would cut short; null when that can't be told. */
+    private readonly runningWork: () => Promise<RunningWork | null>,
   ) {
     const disabledReason = Updater.disabledReason();
     this.state = {
@@ -299,86 +320,166 @@ export class Updater {
     }
   }
 
+  /** Restarts once no agent is working and no message waits for its turn: at once when that's already so. */
+  private async restartWhenIdle(): Promise<void> {
+    if (this.state.status !== 'ready' || this.state.restart) return;
+    // Told to the windows only if there's something to wait for, so an idle app just restarts.
+    this.state = {...this.state, restart: {work: null}};
+    await this.lookIfIdle(true);
+  }
+
+  /**
+   * Restarts without waiting for agents. Queued messages are lost, so when there are more than the clicked button told
+   * of (one queued just before the click), it waits instead: the windows then say so, and the next click restarts.
+   */
+  private async restartNow(toldQueued: number): Promise<void> {
+    const request = ++this.nowRequest;
+    const work = await this.runningWork().catch(() => null);
+    // Called off, or clicked again, while the host answered.
+    if (request !== this.nowRequest || this.state.status !== 'ready') return;
+
+    // A host that can't tell mustn't keep the update from installing.
+    if (!work || work.queued <= toldQueued) {
+      await this.install();
+
+      return;
+    }
+
+    this.stopWaiting();
+    this.set({restart: {work}});
+    this.idleTimer = setTimeout(() => void this.lookIfIdle(), IDLE_POLL_MS);
+  }
+
+  private cancelRestart(): void {
+    this.nowRequest++;
+    if (!this.state.restart) return;
+    this.stopWaiting();
+    this.set({});
+  }
+
+  private stopWaiting(): void {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    delete this.state.restart;
+  }
+
+  private async lookIfIdle(first = false): Promise<void> {
+    const waiting = this.state.restart;
+    const work = await this.runningWork().catch(() => null);
+    // Called off, or restarted by hand, meanwhile.
+    if (!waiting || this.state.restart !== waiting) return;
+
+    // Background commands don't hold it: a dev server never ends. A newer version may be downloading: that one, then.
+    const idle =
+      this.state.status === 'ready' &&
+      work !== null &&
+      !work.agents.length &&
+      !work.queued;
+
+    const grace = first ? 0 : IDLE_GRACE_MS;
+    const at = idle ? (waiting.at ?? Date.now() + grace) : undefined;
+
+    if (at !== undefined && Date.now() >= at) {
+      await this.install();
+
+      return;
+    }
+
+    const next = {work, ...(at !== undefined && {at})};
+    if (first || JSON.stringify(next) !== JSON.stringify(waiting))
+      this.set({restart: next});
+    this.idleTimer = setTimeout(
+      () => void this.lookIfIdle(),
+      at === undefined
+        ? IDLE_POLL_MS
+        : Math.min(IDLE_POLL_MS, Math.max(0, at - Date.now())),
+    );
+  }
+
+  /** Stops the app and restarts it into the downloaded update. */
+  private async install(): Promise<void> {
+    if (this.state.status !== 'ready' || !this.updater) return;
+    this.stopWaiting();
+    const nextVersion = this.readyVersion ?? this.state.next;
+
+    const appImageUpdate = this.appImageUpdate;
+
+    if (appImageUpdate) {
+      this.set({status: 'installing'});
+
+      try {
+        await installAppImage(
+          process.env.APPIMAGE ?? '',
+          appImageUpdate,
+          execPath => {
+            // The default executable lives on the old, temporary AppImage mount.
+            app.relaunch({execPath, args: []});
+          },
+        );
+      } catch (error) {
+        this.appImageUpdate = undefined;
+        this.readyVersion = undefined;
+        this.handleError(error as Error);
+
+        return;
+      }
+    }
+
+    if (nextVersion) {
+      getMainTelemetry().track('update_installed', {version: nextVersion});
+    }
+
+    if (!appImageUpdate) this.set({status: 'installing'});
+    // The shutdown and the bundle swap take several seconds; hide the windows so the click visibly does something.
+    for (const win of BrowserWindow.getAllWindows()) win.hide();
+    // A hung MCP server or shell mustn't keep the update from installing.
+    let shutdownTimedOut = false;
+    await Promise.race([
+      this.beforeInstall().catch(() => undefined),
+      new Promise<void>(resolve =>
+        setTimeout(() => {
+          shutdownTimedOut = true;
+          resolve();
+        }, INSTALL_SHUTDOWN_MS),
+      ),
+    ]);
+
+    // With autoInstallOnAppQuit = false on macOS, Squirrel.Mac only fetches and unpacks the staged zip after
+    // quitAndInstall() is called. Wait until nativeAutoUpdater finishes staging ShipIt before arming the
+    // force-exit fallback so we don't kill the process mid-extract.
+    let forceExitArmed = false;
+
+    const armForceExit = (delayMs = INSTALL_SHUTDOWN_MS) => {
+      if (forceExitArmed) return;
+      forceExitArmed = true;
+      setTimeout(() => app.exit(0), delayMs).unref();
+    };
+
+    if (process.platform === 'darwin' && nativeAutoUpdater) {
+      nativeAutoUpdater.once('update-downloaded', () => armForceExit());
+      nativeAutoUpdater.once('error', () => armForceExit(0));
+      setTimeout(() => armForceExit(0), INSTALL_FORCE_EXIT_BACKSTOP_MS).unref();
+    } else {
+      armForceExit();
+    }
+
+    if (appImageUpdate) app.quit();
+    else if (process.platform === 'win32')
+      // Per-user NSIS install: upgrade silently when shutdown finished cleanly; if shutdown
+      // timed out (child processes may still hold file locks), run non-silently so NSIS can
+      // surface retry/close prompts instead of failing silently.
+      this.updater.quitAndInstall(!shutdownTimedOut, true);
+    else this.updater.quitAndInstall();
+  }
+
   handlers(): UpdateHandlers {
     return {
       updateState: () => this.state,
       updateCheck: () => this.check(),
-      updateInstall: async () => {
-        if (this.state.status !== 'ready' || !this.updater) return;
-        const nextVersion = this.readyVersion ?? this.state.next;
-
-        const appImageUpdate = this.appImageUpdate;
-
-        if (appImageUpdate) {
-          this.set({status: 'installing'});
-
-          try {
-            await installAppImage(
-              process.env.APPIMAGE ?? '',
-              appImageUpdate,
-              execPath => {
-                // The default executable lives on the old, temporary AppImage mount.
-                app.relaunch({execPath, args: []});
-              },
-            );
-          } catch (error) {
-            this.appImageUpdate = undefined;
-            this.readyVersion = undefined;
-            this.handleError(error as Error);
-
-            return;
-          }
-        }
-
-        if (nextVersion) {
-          getMainTelemetry().track('update_installed', {version: nextVersion});
-        }
-
-        if (!appImageUpdate) this.set({status: 'installing'});
-        // The shutdown and the bundle swap take several seconds; hide the windows so the click visibly does something.
-        for (const win of BrowserWindow.getAllWindows()) win.hide();
-        // A hung MCP server or shell mustn't keep the update from installing.
-        let shutdownTimedOut = false;
-        await Promise.race([
-          this.beforeInstall().catch(() => undefined),
-          new Promise<void>(resolve =>
-            setTimeout(() => {
-              shutdownTimedOut = true;
-              resolve();
-            }, INSTALL_SHUTDOWN_MS),
-          ),
-        ]);
-
-        // With autoInstallOnAppQuit = false on macOS, Squirrel.Mac only fetches and unpacks the staged zip after
-        // quitAndInstall() is called. Wait until nativeAutoUpdater finishes staging ShipIt before arming the
-        // force-exit fallback so we don't kill the process mid-extract.
-        let forceExitArmed = false;
-
-        const armForceExit = (delayMs = INSTALL_SHUTDOWN_MS) => {
-          if (forceExitArmed) return;
-          forceExitArmed = true;
-          setTimeout(() => app.exit(0), delayMs).unref();
-        };
-
-        if (process.platform === 'darwin' && nativeAutoUpdater) {
-          nativeAutoUpdater.once('update-downloaded', () => armForceExit());
-          nativeAutoUpdater.once('error', () => armForceExit(0));
-          setTimeout(
-            () => armForceExit(0),
-            INSTALL_FORCE_EXIT_BACKSTOP_MS,
-          ).unref();
-        } else {
-          armForceExit();
-        }
-
-        if (appImageUpdate) app.quit();
-        else if (process.platform === 'win32')
-          // Per-user NSIS install: upgrade silently when shutdown finished cleanly; if shutdown
-          // timed out (child processes may still hold file locks), run non-silently so NSIS can
-          // surface retry/close prompts instead of failing silently.
-          this.updater.quitAndInstall(!shutdownTimedOut, true);
-        else this.updater.quitAndInstall();
-      },
+      updateInstall: (when, toldQueued = 0) =>
+        when === 'idle' ? this.restartWhenIdle() : this.restartNow(toldQueued),
+      updateCancelRestart: () => this.cancelRestart(),
+      updateRunningWork: () => this.runningWork(),
     };
   }
 }

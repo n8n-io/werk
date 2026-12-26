@@ -1,4 +1,8 @@
-import type {ReleaseInfo, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
+import type {
+  ReleaseInfo,
+  RunningWork,
+  UpdateState,
+} from '@n8n-werk/protocol/host-api/ipc';
 import {ChevronRightIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
@@ -11,7 +15,10 @@ import {
 } from '@/components/settings-group';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {SplitMenu} from '@/components/ui/split-menu';
 import {local as localApi} from '@/lib/host';
+import {restartOffer, restartProgress} from '@/lib/restart-copy';
+import {watchRunningWork} from '@/lib/running-work';
 import {cn} from '@/lib/utils';
 
 /** The app's update state, kept current by main's pushes; null where the host can't update (the web client). */
@@ -29,7 +36,26 @@ function useUpdateState(): UpdateState | null {
   return state;
 }
 
-function describe(s: UpdateState): string {
+/** What a restart would cut short, kept current while `on`. */
+function useRunningWork(on: boolean): RunningWork | null {
+  const local = localApi();
+  const [work, setWork] = useState<RunningWork | null>(null);
+
+  useEffect(
+    () => (local && on ? watchRunningWork(local, setWork) : undefined),
+    [local, on],
+  );
+
+  return work;
+}
+
+function describe(s: UpdateState, work: RunningWork | null): string {
+  if (s.restart && s.status === 'ready') {
+    const {title, detail} = restartProgress(s.restart);
+
+    return `Version ${s.next} is ready. ${title}.${detail ? ` ${detail}` : ''}`;
+  }
+
   switch (s.status) {
     case 'disabled':
       return s.disabledReason === 'not-in-applications'
@@ -42,7 +68,7 @@ function describe(s: UpdateState): string {
     case 'downloading':
       return `Downloading ${s.next ?? 'update'}… ${s.percent ?? 0}%`;
     case 'ready':
-      return `Version ${s.next} is ready. It installs when you restart.`;
+      return `Version ${s.next} is ready. ${restartOffer(work).summary}`;
     case 'installing':
       return `Installing ${s.next ?? 'the update'}… the app will reopen.`;
     case 'error':
@@ -127,6 +153,9 @@ function ReleaseRow({
 export function UpdatesTab({blurb}: {blurb: string}) {
   const local = localApi();
   const state = useUpdateState();
+  const offered = state?.status === 'ready' && !state.restart;
+  const work = useRunningWork(offered);
+  const {canWait, nowDetail} = restartOffer(offered ? work : null);
   const [checking, setChecking] = useState(() => Boolean(local));
 
   const checkForUpdates = () => {
@@ -166,22 +195,63 @@ export function UpdatesTab({blurb}: {blurb: string}) {
           <SettingsRow
             title={state ? `Version ${state.version}` : 'Updates'}
             description={
-              state ? describe(state) : 'Only the desktop app updates itself.'
+              state
+                ? describe(state, work)
+                : 'Only the desktop app updates itself.'
             }
           >
-            <Button
-              variant="outline"
-              disabled={checkDisabled}
-              onClick={checkForUpdates}
-            >
-              {checking || state?.status === 'checking'
-                ? 'Checking…'
-                : 'Check for updates'}
-            </Button>
-            {state?.status === 'ready' && (
-              <Button onClick={() => void local?.updateInstall()}>
-                Restart to update
+            {!state?.restart && !canWait && (
+              <Button
+                variant="outline"
+                disabled={checkDisabled}
+                onClick={checkForUpdates}
+              >
+                {checking || state?.status === 'checking'
+                  ? 'Checking…'
+                  : 'Check for updates'}
               </Button>
+            )}
+            {state?.restart && (
+              <Button
+                variant="outline"
+                onClick={() => void local?.updateCancelRestart()}
+              >
+                Cancel restart
+              </Button>
+            )}
+            {state?.status === 'ready' && (
+              <div className="flex">
+                <Button
+                  className={cn(canWait && 'rounded-r-none')}
+                  onClick={() =>
+                    void (state.restart
+                      ? local?.updateInstall('now', state.restart.work?.queued)
+                      : local?.updateInstall('idle'))
+                  }
+                >
+                  {state.restart
+                    ? 'Restart now'
+                    : canWait
+                      ? 'Restart when done'
+                      : 'Restart to update'}
+                </Button>
+                {canWait && (
+                  <SplitMenu
+                    align="end"
+                    items={[
+                      {
+                        label: 'Restart now',
+                        detail: nowDetail,
+                        onClick: () =>
+                          void local?.updateInstall('now', work?.queued),
+                      },
+                    ]}
+                    trigger={
+                      <Button className="group/split-trigger relative w-7 rounded-l-none px-0 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-px before:bg-surface/20 data-popup-open:bg-ink/90" />
+                    }
+                  />
+                )}
+              </div>
             )}
           </SettingsRow>
         </SettingsCard>
