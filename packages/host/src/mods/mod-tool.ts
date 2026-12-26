@@ -127,7 +127,11 @@ export interface ModAppToolOptions {
 function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   const panels = ui.panels
     .filter(p => p.modId === mod.id)
-    .map(p => `${p.title} (${p.id})`);
+    .map(p =>
+      p.surfaces?.includes('bot') && !p.railPage
+        ? `${p.title} (${p.id}, in ${p.surfaces.join(' and ')} chats)`
+        : `${p.title} (${p.id})`,
+    );
 
   const railPages = ui.railPages
     .filter(p => p.modId === mod.id)

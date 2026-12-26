@@ -42,7 +42,9 @@ import {cn} from '@/lib/utils';
 import {type PanelShortcut, panelShortcutLabel} from './panel-shortcut';
 import {
   type BarPosition,
+  BOT_PANEL_TABS,
   type BotPanelTab,
+  type BuiltInBotPanelTab,
   type BuiltInPanelTab,
   isModPanelTab,
   modPanelTabId,
@@ -67,6 +69,62 @@ const TAB_INFO: Record<
   schedules: {title: 'Schedules', icon: AlarmClockIcon},
   issue: {title: 'Issue', icon: CircleDotIcon},
 };
+
+const BOT_TAB_INFO: Record<
+  BuiltInBotPanelTab,
+  {title: string; icon: LucideIcon}
+> = {
+  requests: {title: 'Requests', icon: SendIcon},
+  folders: {title: 'Folders', icon: FolderIcon},
+};
+
+/** One tab of the panel: its icon, with its name on hover and a count over it. */
+function PanelTabIcon({
+  id,
+  title,
+  icon: Icon,
+  shortcut,
+  badge,
+  side = false,
+}: {
+  id: string;
+  title: string;
+  icon: LucideIcon;
+  shortcut?: string;
+  badge?: string | number;
+  side?: boolean;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <TabsTrigger
+            value={id}
+            aria-label={shortcut ? `${title} (${shortcut})` : title}
+            className={cn(side && 'size-8 justify-center')}
+          />
+        }
+      >
+        <Icon size={15} />
+        {badge !== undefined && badge !== '' && badge !== 0 && (
+          <span
+            aria-hidden
+            className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
+          >
+            {typeof badge === 'number' && badge > 99 ? '99+' : badge}
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent side={side ? 'left' : 'bottom'}>
+        <span>{title}</span>
+        {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+const panelsByTab = (modPanels: readonly ModPanelContribution[]) =>
+  new Map(modPanels.map(p => [modPanelTabId(p.modId, p.id), p]));
 
 const tabShortcut = (tab: PanelTab) => {
   if (isModPanelTab(tab)) return undefined;
@@ -101,9 +159,7 @@ export function PanelTabs({
   onDock?: (dock: PanelDock) => void;
 }) {
   const side = position === 'side';
-  const modPanelById = new Map(
-    modPanels.map(p => [modPanelTabId(p.modId, p.id), p]),
-  );
+  const modPanelById = panelsByTab(modPanels);
 
   return (
     <ContextMenu>
@@ -138,38 +194,17 @@ export function PanelTabs({
               : TAB_INFO[id];
 
             if (!info) return null;
-            const {title, icon: Icon} = info;
-            const shortcut = tabShortcut(id);
-            const label = shortcut ? `${title} (${shortcut})` : title;
-            const badge =
-              id === tab ? undefined : (modPanel?.badge ?? badges[id]);
 
             return (
-              <Tooltip key={id}>
-                <TooltipTrigger
-                  render={
-                    <TabsTrigger
-                      value={id}
-                      aria-label={label}
-                      className={cn(side && 'size-8 justify-center')}
-                    />
-                  }
-                >
-                  <Icon size={15} />
-                  {badge !== undefined && badge !== '' && badge !== 0 && (
-                    <span
-                      aria-hidden
-                      className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
-                    >
-                      {typeof badge === 'number' && badge > 99 ? '99+' : badge}
-                    </span>
-                  )}
-                </TooltipTrigger>
-                <TooltipContent side={side ? 'left' : 'bottom'}>
-                  <span>{title}</span>
-                  {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
-                </TooltipContent>
-              </Tooltip>
+              <PanelTabIcon
+                key={id}
+                id={id}
+                title={info.title}
+                icon={info.icon}
+                shortcut={tabShortcut(id)}
+                badge={id === tab ? undefined : (modPanel?.badge ?? badges[id])}
+                side={side}
+              />
             );
           })}
         </TabsList>
@@ -213,37 +248,44 @@ export function PanelTabs({
   );
 }
 
-/** A bot's panel tabs as icons: the requests it handed other bots, and the folders it works in. */
+/** A bot's panel tabs as icons: the requests it handed other bots, the folders it works in, and any mods added. */
 export function BotPanelTabs({
   tab,
   onTab,
+  tabs = BOT_PANEL_TABS,
+  modPanels = [],
 }: {
   tab: BotPanelTab;
   onTab: (tab: BotPanelTab) => void;
+  tabs?: readonly BotPanelTab[];
+  modPanels?: readonly ModPanelContribution[];
 }) {
+  const modPanelById = panelsByTab(modPanels);
+
   return (
     <Tabs
       value={tab}
       onValueChange={v => onTab(v as BotPanelTab)}
       className="h-full shrink-0 justify-center gap-0 px-1"
     >
-      <TabsList variant="line">
-        <Tooltip>
-          <TooltipTrigger
-            render={<TabsTrigger value="requests" aria-label="Requests" />}
-          >
-            <SendIcon size={15} />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Requests</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={<TabsTrigger value="folders" aria-label="Folders" />}
-          >
-            <FolderIcon size={15} />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Folders</TooltipContent>
-        </Tooltip>
+      <TabsList aria-label="Bot panel" variant="line">
+        {tabs.map(id => {
+          if (!isModPanelTab(id))
+            return <PanelTabIcon key={id} id={id} {...BOT_TAB_INFO[id]} />;
+
+          const panel = modPanelById.get(id);
+          if (!panel) return null;
+
+          return (
+            <PanelTabIcon
+              key={id}
+              id={id}
+              title={panel.title}
+              icon={modIcon(panel.icon)}
+              badge={id === tab ? undefined : panel.badge}
+            />
+          );
+        })}
       </TabsList>
     </Tabs>
   );
@@ -264,9 +306,9 @@ export const RightPanel = memo(function RightPanel({
   tabs,
   panels,
 }: {
-  tab: PanelTab;
-  /** The tabs available in this workspace; hidden ones are not rendered. */
-  shown?: readonly PanelTab[];
+  tab: PanelTab | BotPanelTab;
+  /** The tabs available in this workspace or bot's chat; hidden ones are not rendered. */
+  shown?: readonly (PanelTab | BotPanelTab)[];
   dock?: PanelDock;
   /** Its width on the right, or its height at the bottom. */
   size: PanelSize;
@@ -274,9 +316,9 @@ export const RightPanel = memo(function RightPanel({
   header?: ReactNode;
   /** The tab strip, when the tabs are on the side. */
   tabs?: ReactNode;
-  panels: Partial<Record<PanelTab, ReactNode>>;
+  panels: Partial<Record<PanelTab | BotPanelTab, ReactNode>>;
 }) {
-  const [opened, setOpened] = useState<ReadonlySet<PanelTab>>(
+  const [opened, setOpened] = useState<ReadonlySet<PanelTab | BotPanelTab>>(
     () => new Set([tab]),
   );
 

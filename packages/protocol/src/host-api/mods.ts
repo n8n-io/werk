@@ -262,6 +262,15 @@ export type ModUiTone = z.infer<typeof ModUiTone>;
 export const ModPanelWhen = z.enum(['always', 'git', 'thread']);
 export type ModPanelWhen = z.infer<typeof ModPanelWhen>;
 
+/** A kind of conversation a mod panel can sit beside: a regular thread, or a bot's chat. */
+export const ModPanelSurface = z.enum(['thread', 'bot']);
+export type ModPanelSurface = z.infer<typeof ModPanelSurface>;
+
+/** Where a panel shows when its mod doesn't say: bot chats are opt-in. */
+export const DEFAULT_MOD_PANEL_SURFACES: readonly ModPanelSurface[] = [
+  'thread',
+];
+
 /** Where a mod status pill can mount. */
 export const ModStatusPillSlot = z.enum([
   'windowbar',
@@ -282,6 +291,8 @@ export interface ModPanelContribution {
   order?: number;
   mode: 'view' | 'html';
   when?: ModPanelWhen;
+  /** The conversations it shows beside; regular threads only when absent. A `railPage` panel ignores it. */
+  surfaces?: ModPanelSurface[];
   /** When set, this right-sidebar panel scopes to this mod's named rail page. */
   railPage?: string;
   /** Changes when the mod starts or is reloaded, so an open panel draws again. */

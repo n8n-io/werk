@@ -23,7 +23,7 @@ import {
   PanelTopIcon,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import type {CSSProperties, ReactNode} from 'react';
+import type {CSSProperties, ReactNode, SetStateAction} from 'react';
 import {flushSync} from 'react-dom';
 
 import {AppContextMenu} from '@/components/app-context-menu';
@@ -309,21 +309,24 @@ import type {PanelShortcut} from './panel-shortcut';
 import {
   BAR_POSITIONS,
   type BarPosition,
-  BOT_PANEL_TABS,
   type BotPanelTab,
   fitMinPanelWidth,
   fitPanelDock,
   fitPanelHeight,
   fitPanelWidth,
+  isBotPanelTab,
+  modPanelSurface,
   modPanelTabId,
   PANEL_DOCKS,
   isModPanelTab,
   PANEL_TABS,
   type PanelDock,
   type PanelTab,
+  resolveBotPanelTab,
   resolvePanelTab,
   usePanelHeight,
   usePanelWidth,
+  visibleBotPanelTabs,
   visiblePanelTabs,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
@@ -398,6 +401,7 @@ export function App() {
   const isMobile = useIsMobile();
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [mobileBotSheetOpen, setMobileBotSheetOpen] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
@@ -597,11 +601,11 @@ export function App() {
     isBoolean,
   );
 
-  // Beside the requests, the folders the bot works in.
+  // Beside the requests, the folders the bot works in and the panels mods add to bot chats.
   const [botPanelTab, setBotPanelTab] = useStoredState<BotPanelTab>(
     'rokura.bot.panel.tab',
     'requests',
-    oneOf(BOT_PANEL_TABS),
+    isBotPanelTab,
   );
 
   // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
@@ -1077,6 +1081,12 @@ export function App() {
       ? workspace?.threads.find(t => t.id === threadId)
       : undefined;
 
+  // The bot whose conversation is open, if one is.
+  const openBotOf =
+    thread && botProjectIds.has(thread.projectId)
+      ? botsView?.bots.find(b => b.threadId === thread.id)
+      : undefined;
+
   // The open thread again, for the Issue tab, while it's linked to an issue.
   const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
 
@@ -1110,9 +1120,72 @@ export function App() {
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
 
-  const openableModPanels = modUi.snapshot.panels.filter(p =>
-    shownPanelTabs.includes(modPanelTabId(p.modId, p.id)),
+  const shownBotPanelTabs = visibleBotPanelTabs(
+    workspaceHasGit,
+    modUi.snapshot.panels,
   );
+
+  const activeBotPanelTab = resolveBotPanelTab(botPanelTab, shownBotPanelTabs);
+
+  // Whether the panel in front is a bot chat's. A mod's page over the chat has a panel of its own.
+  const botPanelInFront = Boolean(openBotOf) && !activeModRailForPanels;
+  const frontPanelTabs: readonly (PanelTab | BotPanelTab)[] = botPanelInFront
+    ? shownBotPanelTabs
+    : shownPanelTabs;
+
+  const openableModPanels = modUi.snapshot.panels.filter(p =>
+    frontPanelTabs.includes(modPanelTabId(p.modId, p.id)),
+  );
+
+  // A thread a mod asked to open that isn't in front yet, so what it does to the panel right after goes with that thread.
+  const modOpeningThread = useRef<string | null>(null);
+  useEffect(() => {
+    modOpeningThread.current = null;
+  }, [threadId]);
+
+  const isBotChat = (id: string | null) =>
+    Boolean(botsView?.bots.some(b => b.threadId === id));
+
+  /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
+  const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
+    (bot ? setMobileBotSheetOpen : setMobileToolsOpen)(next);
+    (bot ? setMobileToolsOpen : setMobileBotSheetOpen)(false);
+  };
+
+  /** Opens or closes the panel in front, or of the thread a mod is opening: a thread's, or a bot chat's. */
+  const setFrontPanelOpen = (next: SetStateAction<boolean>) => {
+    const opening = modOpeningThread.current;
+    const bot = opening ? isBotChat(opening) : botPanelInFront;
+
+    if (isMobile) setMobileSheet(bot, next);
+    else (bot ? setRequestsOpen : setPanelOpen)(next);
+  };
+
+  /** Brings a mod's panel to the front of the conversation it shows in. */
+  const showModPanel = (modId: string, panelId: string) => {
+    const panel = modUi.snapshot.panels.find(
+      p => p.modId === modId && p.id === panelId,
+    );
+
+    const tab = modPanelTabId(modId, panelId);
+    const open = isBotChat(modOpeningThread.current ?? threadId)
+      ? 'bot'
+      : 'thread';
+
+    const surface = panel?.railPage ? 'thread' : modPanelSurface(panel, open);
+
+    if (surface === 'bot') {
+      setBotPanelTab(tab);
+      setRequestsOpen(true);
+    } else {
+      setPanelTab(tab);
+      setPanelOpen(true);
+    }
+
+    // The mobile sheets don't wait for the conversation they belong to, so only the one in front opens.
+    if (isMobile && (panel?.railPage || surface === open))
+      setMobileSheet(surface === 'bot', true);
+  };
 
   const reviewBehind = !pageInFront('changes');
   useEffect(() => {
@@ -2009,7 +2082,12 @@ export function App() {
     useModUiEffects({
       openThread: id => {
         dispatch({type: 'leave'});
-        void host.openThread(id);
+        // Already in front: nothing will change to clear it.
+        modOpeningThread.current = id === threadId ? null : id;
+        void host.openThread(id).catch((err: unknown) => {
+          if (modOpeningThread.current === id) modOpeningThread.current = null;
+          throw err;
+        });
       },
       openFile: (path, line) => {
         dispatch({type: 'leave'});
@@ -2031,12 +2109,9 @@ export function App() {
           dispatch({type: 'leave'});
         }
 
-        setPanelTab(modPanelTabId(modId, panelId));
-        setPanelOpen(true);
+        showModPanel(modId, panelId);
       },
-      closePanel: () => {
-        setPanelOpen(false);
-      },
+      closePanel: () => setFrontPanelOpen(false),
       openModRail: (modId, pageId) => {
         const seq = ++modRailOpenSeqRef.current;
         const page = modUi.snapshot.railPages.find(
@@ -2683,12 +2758,6 @@ export function App() {
 
   const {threadsByProject, botThreads} = threadLists;
 
-  // The bot whose conversation is open, if one is.
-  const openBotOf =
-    thread && botProjectIds.has(thread.projectId)
-      ? botsView?.bots.find(b => b.threadId === thread.id)
-      : undefined;
-
   const restoreArchivedThread =
     isArchived && thread
       ? () => {
@@ -2735,6 +2804,34 @@ export function App() {
   const botRequests = openBotOf
     ? botsView?.requests?.[openBotOf.id]
     : undefined;
+
+  const botPanelHeader = (
+    <BotPanelTabs
+      tab={activeBotPanelTab}
+      onTab={setBotPanelTab}
+      tabs={shownBotPanelTabs}
+      modPanels={modUi.snapshot.panels}
+    />
+  );
+
+  const botPanelContents: Partial<Record<PanelTab | BotPanelTab, ReactNode>> =
+    openBotOf && workspace
+      ? {
+          ...panelContents,
+          requests: (
+            <BotRequestsScope
+              bot={openBotOf}
+              view={botsView}
+              threads={workspace.threads}
+            >
+              <RequestsPanel requests={botRequests} />
+            </BotRequestsScope>
+          ),
+          folders: (
+            <FoldersPanel bot={openBotOf} sources={project?.sources ?? []} />
+          ),
+        }
+      : {};
 
   const selectedTodo =
     showingTodos && todos.selectedId
@@ -2849,8 +2946,7 @@ export function App() {
 
   const openModPanel = (modId: string, panelId: string) => {
     toThread();
-    setPanelTab(modPanelTabId(modId, panelId));
-    setPanelOpen(true);
+    showModPanel(modId, panelId);
   };
 
   // What the rail marks: the page in front, else what the workspace column lists.
@@ -3820,10 +3916,10 @@ export function App() {
                 >
                   <RequestsLine
                     requests={botRequests}
-                    open={requestsOpen && botPanelTab === 'requests'}
+                    open={requestsOpen && activeBotPanelTab === 'requests'}
                     onOpen={() => {
                       const showing =
-                        requestsOpen && botPanelTab === 'requests';
+                        requestsOpen && activeBotPanelTab === 'requests';
 
                       setBotPanelTab('requests');
                       setRequestsOpen(!showing);
@@ -5993,13 +6089,13 @@ export function App() {
         }
 
         case 'toggle_panel':
-          setPanelOpen(open => !open);
+          setFrontPanelOpen(open => !open);
           break;
         case 'open_panel':
-          setPanelOpen(true);
+          setFrontPanelOpen(true);
           break;
         case 'close_panel':
-          setPanelOpen(false);
+          setFrontPanelOpen(false);
           break;
         case 'set_panel_tab':
           if (nextPanelTab) {
@@ -6974,26 +7070,10 @@ export function App() {
                     toolsSheetOpen={mobileToolsOpen}
                     onToolsSheetOpenChange={setMobileToolsOpen}
                     botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
-                    botPanelHeader={
-                      <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
-                    }
-                    botPanelBody={
-                      openBotOf &&
-                      (botPanelTab === 'folders' ? (
-                        <FoldersPanel
-                          bot={openBotOf}
-                          sources={project?.sources ?? []}
-                        />
-                      ) : (
-                        <BotRequestsScope
-                          bot={openBotOf}
-                          view={botsView}
-                          threads={workspace.threads}
-                        >
-                          <RequestsPanel requests={botRequests} />
-                        </BotRequestsScope>
-                      ))
-                    }
+                    botPanelHeader={botPanelHeader}
+                    botPanelBody={botPanelContents[activeBotPanelTab]}
+                    botSheetOpen={mobileBotSheetOpen}
+                    onBotSheetOpenChange={setMobileBotSheetOpen}
                     mainContent={mainColumn}
                   />
                 </div>
@@ -7383,33 +7463,26 @@ export function App() {
 
                     {mainColumn}
                     {requestsOpen && requestsAllowed && openBotOf && (
-                      <PanelAside
+                      <RightPanel
+                        tab={activeBotPanelTab}
+                        shown={shownBotPanelTabs}
                         dock={panelDrawnDock}
                         size={panelSize}
-                        header={
-                          <BotPanelTabs
-                            tab={botPanelTab}
-                            onTab={setBotPanelTab}
-                          />
-                        }
-                      >
-                        <div className="flex min-h-0 flex-1 flex-col pt-3">
-                          {botPanelTab === 'folders' ? (
-                            <FoldersPanel
-                              bot={openBotOf}
-                              sources={project?.sources ?? []}
-                            />
-                          ) : (
-                            <BotRequestsScope
-                              bot={openBotOf}
-                              view={botsView}
-                              threads={workspace.threads}
-                            >
-                              <RequestsPanel requests={botRequests} />
-                            </BotRequestsScope>
-                          )}
-                        </div>
-                      </PanelAside>
+                        header={botPanelHeader}
+                        panels={{
+                          ...botPanelContents,
+                          requests: (
+                            <div className="flex min-h-0 flex-1 flex-col pt-3">
+                              {botPanelContents.requests}
+                            </div>
+                          ),
+                          folders: (
+                            <div className="flex min-h-0 flex-1 flex-col pt-3">
+                              {botPanelContents.folders}
+                            </div>
+                          ),
+                        }}
+                      />
                     )}
                     {todos.inspectorOpen &&
                       todoPanelAllowed &&

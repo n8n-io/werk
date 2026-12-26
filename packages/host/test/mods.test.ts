@@ -2216,6 +2216,32 @@ test('drops only the UI items that cannot be shown, and shortens long text', asy
   await h.manager.stop();
 });
 
+test('keeps panels out of bot chats unless the mod asks for them', async () => {
+  const h = await startUiMod(`
+    const panel = {title: 'P', render: () => ({})};
+    ctx.ui.registerPanel({...panel, id: 'default'});
+    ctx.ui.registerPanel({...panel, id: 'both', surfaces: ['bot', 'thread', 'bot']});
+    ctx.ui.registerPanel({...panel, id: 'bot', surfaces: ['bot', 'nowhere']});
+    ctx.ui.registerPanel({...panel, id: 'wrong', surfaces: [{}, 'nowhere']});
+    ctx.ui.registerPanel({...panel, id: 'empty', surfaces: []});
+  `);
+
+  assert.deepEqual(
+    Object.fromEntries(
+      h.manager.uiSnapshot().panels.map(p => [p.id, p.surfaces]),
+    ),
+    {
+      default: ['thread'],
+      both: ['thread', 'bot'],
+      bot: ['bot'],
+      wrong: ['thread'],
+      empty: ['thread'],
+    },
+  );
+
+  await h.manager.stop();
+});
+
 test('caps how much UI one mod can add, while updates to what it has still work', async () => {
   const h = await startUiMod(`
     for (let i = 0; i < 100; i++) {

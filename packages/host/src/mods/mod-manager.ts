@@ -2216,6 +2216,7 @@ export class ModManager {
           order: panel.order,
           mode: panel.render ? 'view' : 'html',
           when: panel.when ?? 'always',
+          surfaces: panel.surfaces,
           ...(panel.railPage ? {railPage: panel.railPage} : {}),
           version: active.version,
         });
