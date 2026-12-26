@@ -677,6 +677,12 @@ export async function mergeWorktrees(
     if (!(await g.exists(r.path)))
       throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
     await assertNoIntegrationInProgress(r, g);
+    // The merge happens in Local, so a merge or rebase already open there would be tangled up in it, or undone.
+    const open = await g.integrationInProgress(r.repoRoot);
+    if (open)
+      throw new Error(
+        `${name(r.repoRoot)} is in the middle of a ${open}. Finish or abort it first.`,
+      );
     const dirty = (await g.changedFiles(r.path)).length > 0;
     const here = await g.currentBranch(r.repoRoot);
 
@@ -716,21 +722,27 @@ export async function mergeWorktrees(
     // Uncommitted work in the main checkout travels with it to the other branch and back.
     const moving = here !== target;
     const mainDirty = moving && (await g.changedFiles(r.repoRoot)).length > 0;
-    const sha = mainDirty
-      ? await g.stash(
-          r.repoRoot,
-          `n8n-werk: merging ${r.branch} into ${target}`,
-        )
-      : null;
+    // A detached HEAD has no branch to go back to, so the commit is kept to detach at again.
+    const from =
+      moving && !here ? await g.headCommit(r.repoRoot).catch(() => null) : null;
+
+    const stashed = `n8n-werk: merging ${r.branch} into ${target}`;
+    const sha = mainDirty ? await g.stash(r.repoRoot, stashed) : null;
+    let conflicts: string[];
 
     try {
       if (moving) await g.checkout(r.repoRoot, target);
+      conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
     } catch (err) {
-      await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
-      throw err;
+      if (!moving) throw err;
+      throw await putBackAfterFailedMerge(
+        r.repoRoot,
+        err,
+        {branch: here, commit: from},
+        {sha, message: stashed},
+        g,
+      );
     }
-
-    const conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
 
     if (conflicts.length) {
       report.conflicts.push(...conflicts.map(f => `${name(r.repoRoot)}/${f}`));
@@ -746,6 +758,71 @@ export async function mergeWorktrees(
   }
 
   return report;
+}
+
+/**
+ * Puts the main checkout back as it was after a merge failed without conflicts: undoes a merge left half done, goes
+ * back to the branch (or detached commit) it was on, and applies the stashed work. The stash is only dropped once its
+ * work is back on disk. Gives the error to throw: the merge's own once everything is back, else one that also says
+ * what wasn't put back and where the stashed work is.
+ */
+async function putBackAfterFailedMerge(
+  root: string,
+  err: unknown,
+  was: {branch: string | null; commit: string | null},
+  stash: {sha: string | null; message: string},
+  g: Git,
+): Promise<unknown> {
+  const problem = await putBack(root, was, stash.sha, g);
+  if (!problem) return err;
+  const why = err instanceof Error ? err.message : String(err);
+  const kept = stash.sha
+    ? ` Your uncommitted work is kept in the stash list as "${stash.message}" (commit ${stash.sha.slice(0, 7)}); find it with git stash list.`
+    : '';
+
+  return new Error(`${why}\n\n${problem}${kept}`, {cause: err});
+}
+
+/** The steps of `putBackAfterFailedMerge`; says what couldn't be done, or null when everything is back. */
+async function putBack(
+  root: string,
+  was: {branch: string | null; commit: string | null},
+  sha: string | null,
+  g: Git,
+): Promise<string | null> {
+  // A rejected hook stops a merge with its result staged; `integrate` aborts it, but that can fail too. Only a merge is
+  // ours to undo: anything else open here wasn't started by this attempt.
+  if ((await g.integrationInProgress(root)) === 'merge')
+    await g.abortIntegration(root, 'merge');
+  const left = await g.integrationInProgress(root);
+  if (left)
+    return `The failed merge couldn't be undone in ${name(root)}: a ${left} is still in progress; finish it or abort it with git ${left} --abort.`;
+
+  const back = was.branch ?? was.commit;
+  if (!back)
+    return `${name(root)} couldn't be switched back: the commit it was on is unknown.`;
+
+  try {
+    if (was.branch) await g.checkout(root, was.branch);
+    else await g.git(root, ['checkout', '--detach', back]);
+  } catch {
+    // git also fails a checkout whose post-checkout hook fails, after switching; only a switch that didn't happen counts.
+    const switched = was.branch
+      ? (await g.currentBranch(root)) === was.branch
+      : (await g.currentBranch(root)) === null &&
+        (await g.headCommit(root).catch(() => null)) === back;
+    if (!switched)
+      return `${name(root)} couldn't be switched back to ${was.branch ?? `commit ${back.slice(0, 7)}`}.`;
+  }
+
+  if (!sha) return null;
+  // A failed apply can leave part of the work on disk, so the stash is kept as the full copy.
+  if (!(await g.stashApply(root, sha)))
+    return `Your uncommitted work in ${name(root)} couldn't be put back in full.`;
+  // The work is back either way; a stash that wouldn't drop is only clutter.
+  await g.stashDrop(root, sha).catch(() => undefined);
+
+  return null;
 }
 
 /**
