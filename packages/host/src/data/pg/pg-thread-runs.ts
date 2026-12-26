@@ -298,33 +298,55 @@ export class PgThreadRuns implements ThreadRuns {
 
   /** Starts the thread's log, or takes in what an app from before logs left in it since. */
   private async seed(id: string, place: string, owner = ''): Promise<void> {
-    const journal = await this.saved.journal(id);
-    const known = await this.run(id);
-    if (known && !needsSeed(known, journal.length > 0)) return;
-    const {entries, open} = seedEntries(await this.saved.read(id), journal);
-    let dropped = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const journal = await this.saved.journal(id);
+      const known = await this.run(id);
+      if (known && !needsSeed(known, journal.length > 0)) return;
+      const savedData = journal.length > 0 ? await this.saved.read(id) : null;
+      const {entries, open} = savedData
+        ? seedEntries(savedData, journal)
+        : {entries: [{kind: 'seed' as const}], open: false};
 
-    await this.sql.transaction(async tx => {
-      const fresh = newRun(place);
-      await tx.query(
-        `insert into thread_runs (account_id, thread_id, place, state) values ($1, $2, $3, $4)
-         on conflict do nothing`,
-        [this.accountId, id, fresh.place, fresh.state],
-      );
+      let dropped = false;
+      let retry = false;
 
-      this.known.delete(id);
-      const {run, now} = (await this.lock(tx, id))!;
-      if (!needsSeed(run, journal.length > 0)) return;
-      // That app still adds to its journal; its thread is taken in once it lets go.
-      if (await this.leasedByOlderApp(tx, id, owner)) return;
-      await this.save(tx, id, onSeed(run, {entries: entries.length, open}));
-      await this.write(tx, id, run.nextSeq, '', entries, now);
-      if (journal.length === 0) return;
-      await this.saved.dropJournal(tx, id);
-      dropped = true;
-    });
+      await this.sql.transaction(async tx => {
+        const fresh = newRun(place);
+        await tx.query(
+          `insert into thread_runs (account_id, thread_id, place, state) values ($1, $2, $3, $4)
+           on conflict do nothing`,
+          [this.accountId, id, fresh.place, fresh.state],
+        );
 
-    if (dropped) await this.saved.journalDropped(id);
+        this.known.delete(id);
+        const {run, now} = (await this.lock(tx, id))!;
+        // That app still adds to its journal; its thread is taken in once it lets go.
+        if (await this.leasedByOlderApp(tx, id, owner)) return;
+
+        const liveJournal = await tx.query<{body: JournalEntry}>(
+          'select body from thread_journal where account_id = $1 and thread_id = $2 order by idx',
+          [this.accountId, id],
+        );
+
+        if (!needsSeed(run, liveJournal.length > 0)) return;
+
+        // If an older app changed the journal while we read outside the lock, re-read cleanly once it is settled.
+        if (liveJournal.length !== journal.length) {
+          retry = true;
+
+          return;
+        }
+
+        await this.save(tx, id, onSeed(run, {entries: entries.length, open}));
+        await this.write(tx, id, run.nextSeq, '', entries, now);
+        if (liveJournal.length === 0) return;
+        await this.saved.dropJournal(tx, id);
+        dropped = true;
+      });
+
+      if (dropped) await this.saved.journalDropped(id);
+      if (!retry) return;
+    }
   }
 
   private async write(

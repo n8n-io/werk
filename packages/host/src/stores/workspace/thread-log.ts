@@ -471,9 +471,10 @@ class FileRunStore implements LocalRunStore {
     kept: LocalRun,
     step?: {entries: readonly LogEntry[]; fold: boolean},
   ): Promise<void> {
-    const last = kept.log.at(-1);
-    // Only this process writes here, and sends no step again once the next one is saved.
-    const next = {...kept, log: last ? [last] : []};
+    // Only this process writes here, and sends no step again once the next one is saved;
+    // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
+    const keep = step ? Math.max(1, step.entries.length) : 1;
+    const next = {...kept, log: kept.log.slice(-keep)};
     if (next.run.state !== 'idle' && this.isIdle(id)) await this.log.mark(id);
 
     if (step) {

@@ -836,10 +836,12 @@ export class Session {
     const usage: Usage = open
       ? {...open.usage}
       : {inputTokens: 0, outputTokens: 0};
+
     const startedAt = open?.startedAt ?? Date.now();
     const turnStart = open
       ? (turnStarts(this.messages).at(-1) ?? 0)
       : this.messages.length;
+
     this.turnLimits = {};
     const maxSteps = options?.maxSteps ?? this.opts.maxSteps;
     this.stepBudget = stepBudgetNotes(maxSteps);
@@ -960,6 +962,10 @@ export class Session {
         );
 
         this.checkpoint();
+      } else {
+        // Drain a waiting stop or answer before loading MCP tools or condensing memory.
+        await this.opts.takeIn?.();
+        abort.signal.throwIfAborted();
       }
 
       const systemPrompt = await this.loadTools();

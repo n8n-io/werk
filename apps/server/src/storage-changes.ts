@@ -23,6 +23,8 @@ export function changedBy(
       return {scope: 'documents'};
     case 'durable.put':
       return result === true && !(args[1] as InboxItem).held ? thread : null;
+    case 'durable.take':
+      return result !== null ? thread : null;
     case 'durable.append':
       return result === 'saved' && (args[3] as RunStep).release ? thread : null;
     case 'durable.idleAppend':
@@ -49,6 +51,7 @@ export function announced(
   tell: (change: StorageChange) => void,
 ): ThreadLog {
   const {runs} = log;
+
   const told = <T>(op: string, args: readonly unknown[], result: T): T => {
     const change = changedBy(op, args, result);
     if (change) tell(change);
@@ -56,8 +59,10 @@ export function announced(
     return result;
   };
 
-  const telling: Pick<ThreadRuns, 'put' | 'append' | 'appendIdle'> = {
+  const telling: Pick<ThreadRuns, 'put' | 'take' | 'append' | 'appendIdle'> = {
     put: async (...args) => told('durable.put', args, await runs.put(...args)),
+    take: async (...args) =>
+      told('durable.take', args, await runs.take(...args)),
     append: async (...args) =>
       told('durable.append', args, await runs.append(...args)),
     appendIdle: async (...args) =>

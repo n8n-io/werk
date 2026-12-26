@@ -303,8 +303,7 @@ export class ThreadRegistry {
     const had = this.runs.owner(threadId) !== undefined;
     const known = this.live.get(threadId);
     // Asked first: a new message gives the thread its tries back.
-    const before =
-      had || known?.fresh ? null : await this.deps.store.runs.run(threadId);
+    const before = had ? null : await this.deps.store.runs.run(threadId);
 
     if (item) await this.runs.patiently(() => this.runs.put(threadId, item));
     if (!(await this.runs.take(threadId))) return null;
@@ -576,6 +575,7 @@ export class ThreadRegistry {
     const t = this.live.get(threadId);
     const steers =
       t?.handed.filter(h => h.until === 'steered' && !h.shown) ?? [];
+
     const at = steers.findIndex(h => h.item.messageId === messageId);
 
     if (at !== -1) {
@@ -593,7 +593,6 @@ export class ThreadRegistry {
     before: ThreadRun | null,
   ): Promise<boolean> {
     if (t.unsaved !== undefined) return false;
-    if (t.fresh) return true;
     if (openTurn(t)) return t.nextSeq === this.runs.nextSeq(threadId);
 
     return (
@@ -659,6 +658,7 @@ export class ThreadRegistry {
     this.append(threadId, t, 'end', {
       checkpoint: change(history, closed.history),
     });
+
     await t.writeQueue;
   }
 
@@ -712,6 +712,7 @@ export class ThreadRegistry {
     const open = openTurn(t);
     const afterMs =
       open && this.deps.approvalTimeout?.(threadId)?.(open.intent);
+
     if (afterMs === undefined) return;
 
     for (const requestId of t.asking) {
@@ -740,11 +741,20 @@ export class ThreadRegistry {
   /** Another device has the thread now: this copy stops, says nothing more and is forgotten. */
   private lose(threadId: string): void {
     const t = this.live.get(threadId);
+    this.tailCache.delete(threadId);
     if (!t) return;
     this.live.delete(threadId);
     this.lastStatus.delete(threadId);
     this.parked.delete(threadId);
+
+    for (const requestId of t.asking) {
+      const timer = this.expiries.get(requestId);
+      if (timer) clearTimeout(timer);
+      this.expiries.delete(requestId);
+    }
+
     t.session?.cancel();
+    t.session?.dispose();
     if (t.status !== 'idle') this.deps.onStatusChanged();
     this.deps.onThreadChanged(threadId);
   }
@@ -1627,8 +1637,11 @@ export class ThreadRegistry {
     return jobs;
   }
 
-  /** Whether lost commands were ended in `events`; the ones that run on another device aren't lost. */
+  /** Whether lost commands were ended in `events`; commands on another host aren't lost. */
   private async jobsLost(id: string, events: CoreEvent[]): Promise<boolean> {
+    const owner = this.deps.store.thread(id)?.owner?.hostId;
+    if (owner && owner !== this.deps.store.hostId) return false;
+
     return (
       !(await this.deps.store.runsElsewhere(id)) && this.endLostJobs(id, events)
     );
@@ -1778,6 +1791,7 @@ export class ThreadRegistry {
       .then(([latest, run]) => {
         const steps =
           run !== null && run.state !== 'idle' && run.nextSeq !== cachedSeq;
+
         if (latest === cachedVersion && !steps) return;
         const tail = this.tailCache.get(id);
         if (tail && tail.version === cachedVersion) this.tailCache.delete(id);
@@ -2103,6 +2117,7 @@ export class ThreadRegistry {
           ...step,
           ...(release && {release}),
         });
+
         // Something came in as the turn ended: the thread stays here to go on with that.
         if (seq === null) await this.runs.append(threadId, step);
         t.deferred = [];
@@ -2183,7 +2198,12 @@ export class ThreadRegistry {
   ): Promise<void> {
     const messageId = randomUUID();
     await this.runs.put(threadId, {messageId, body: null});
-    if (!(await this.runs.take(threadId))) throw new ThreadMovedError(threadId);
+
+    if (!(await this.runs.take(threadId))) {
+      await this.deps.store.runs.withdraw(threadId, messageId).catch(() => {});
+      throw new ThreadMovedError(threadId);
+    }
+
     const entries = [{kind: 'message' as const, messageId}, entry];
     const release = 'finish' as const;
     const seq = await this.runs.append(threadId, {entries, release});

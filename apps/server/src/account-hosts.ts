@@ -858,6 +858,14 @@ export class AccountHosts {
     // Tagging `origin` lets the writer ignore its own echo.
     this.publishChange(accountId, {...changed, origin});
 
+    // If a client left work for a cold cloud thread (e.g. answering a waiting cloud approval), wake its host at once.
+    if (!ctx && this.options.wake && op === 'durable.put') {
+      void target.threadLog.runs
+        .run(String(args[0]))
+        .then(run => (run?.place === 'cloud' ? this.get(accountId) : undefined))
+        .catch(() => {});
+    }
+
     return result;
   }
 

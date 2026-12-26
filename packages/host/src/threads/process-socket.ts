@@ -79,6 +79,7 @@ export class ProcessSocket {
 function isDead(path: string): Promise<boolean> {
   return new Promise(resolve => {
     const socket = connect(path);
+
     const done = (dead: boolean) => {
       socket.destroy();
       resolve(dead);
@@ -89,8 +90,9 @@ function isDead(path: string): Promise<boolean> {
     socket.once('error', (err: NodeJS.ErrnoException) =>
       done(
         err.code === 'ECONNREFUSED' ||
-          // A pipe goes away with its process, and leaves only the marker.
-          (process.platform === 'win32' && err.code === 'ENOENT'),
+          // The marker exists in `procs/`, and `open` listens before writing it: a missing socket or pipe means the
+          // process is gone (including after a reboot wiped `/tmp` on long paths, or a Windows pipe vanished).
+          err.code === 'ENOENT',
       ),
     );
   });

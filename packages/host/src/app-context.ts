@@ -1444,7 +1444,11 @@ export class AppContext {
 
     await this.threads.noteOpen(await this.store.runs.open());
 
-    for (const id of await this.store.runs.work(this.place, maxAge)) {
+    const ids = await this.store.runs.work(this.place, maxAge);
+    if (ids.some(id => !this.store.thread(id)))
+      await this.store.refreshAsync().catch(() => {});
+
+    for (const id of ids) {
       const thread = this.store.thread(id);
       if (!thread || thread.archivedAt || this.cloudHidden(thread)) continue;
       if (this.startingTurns.has(id) || this.threads.running(id)) continue;

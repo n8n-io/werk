@@ -61,6 +61,7 @@ function model(gate: () => Promise<unknown> = async () => {}) {
               command: m[2]!,
             }))
           : [];
+
       const stopped = new Promise((_, reject) => {
         abortSignal?.addEventListener('abort', () =>
           reject(abortSignal.reason),
@@ -455,6 +456,7 @@ async function computer(
   const dir = folder();
   const start = () =>
     device(fileStorage(dir), gate, {dir, own: true, scriptMode});
+
   const first = await start();
   const project = first.store.createProject({
     name: 'p',
@@ -735,5 +737,60 @@ test('going back to an earlier message in a thread that waits: the open turn goe
   assert.deepEqual(
     seqs,
     [...new Set(seqs)].sort((x, y) => x - y),
+  );
+});
+
+test('a freshly created thread answered on another device keeps that turn when the creator messages it next', async () => {
+  const {a, b, id} = await twoDevices(async () => {});
+  a.context.threads.seedEmpty(id);
+  await say(b, id, 'first from other device');
+  await idle(b, id);
+  await say(a, id, 'second from creator');
+  await idle(a, id);
+  const {history, events} = await a.store.loadThread(id);
+  assert.deepEqual(texts(events), [
+    'first from other device',
+    'second from creator',
+  ]);
+
+  assert.match(JSON.stringify(history), /first from other device/);
+  assert.match(JSON.stringify(history), /second from creator/);
+});
+
+test('opening a thread on another device does not mark its owner host background job as ended', async () => {
+  const {a, b, id} = await twoDevices(async () => {});
+  await say(a, id, 'hello');
+  await idle(a, id);
+  const saved = await a.store.loadThread(id);
+  const lastSeq = saved.events.at(-1)?.seq ?? 0;
+  const runningJob = {
+    type: 'job.updated' as const,
+    sessionId: id,
+    seq: lastSeq + 1,
+    callId: 'c1',
+    jobId: 'job-1',
+    command: 'npm run dev',
+    state: 'running' as const,
+    waiting: false,
+    startedAt: Date.now(),
+    logFile: '/tmp/job-1.log',
+  };
+
+  const version = await a.store.threadVersion(id);
+  assert.equal(
+    await a.store.runs.appendIdle(id, version, {
+      kind: 'notice',
+      events: [runningJob],
+    }),
+    true,
+  );
+
+  const beforeVersion = await b.store.threadVersion(id);
+  const viewed = await b.context.threads.events(id);
+  await b.context.threads.flush(id);
+  assert.equal(await b.store.threadVersion(id), beforeVersion);
+  assert.equal(
+    viewed.some(e => e.type === 'job.updated' && e.state === 'ended'),
+    false,
   );
 });

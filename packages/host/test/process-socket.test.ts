@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync, readdirSync, rmSync} from 'node:fs';
+import {mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
@@ -60,3 +60,16 @@ test('a process counts as dead only once it is killed, and is released once', t 
 
 test('also in a folder whose path is too long for a socket', t =>
   releasedOnce(t, 'x'.repeat(120)));
+
+test('a leftover marker whose socket disappeared (e.g. after reboot) counts as dead', async t => {
+  const top = mkdtempSync(join(tmpdir(), 'werk-procs-'));
+  const dir = join(top, 'x'.repeat(120));
+  t.after(() => rmSync(top, {recursive: true, force: true}));
+  const mine = await ProcessSocket.open(dir);
+  const ghost = 'deadbeefcafe';
+  writeFileSync(join(dir, 'procs', `${ghost}.sock`), '');
+  assert.deepEqual(await dead(mine), [ghost]);
+  assert.deepEqual(await dead(mine), []);
+  await mine.close();
+  assert.deepEqual(readdirSync(join(dir, 'procs')), []);
+});

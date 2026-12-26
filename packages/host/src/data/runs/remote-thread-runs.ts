@@ -41,7 +41,12 @@ export function remoteRuns(
       ask('put', [id, item, place], r => r.put(id, item, place)),
     take: (id, owner, place) =>
       ask('take', [id, owner, place], r => r.take(id, owner, place)),
-    renew: (id, owner) => ask('renew', [id, owner], r => r.renew(id, owner)),
+    renew: async (id, owner) => {
+      const res = await ask('renew', [id, owner], r => r.renew(id, owner));
+      if (!res) changed(id);
+
+      return res;
+    },
     append: async (id, owner, seq, step) => {
       changed(id);
 

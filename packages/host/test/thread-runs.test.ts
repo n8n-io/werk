@@ -157,15 +157,18 @@ for (const [name, make] of Object.entries(backends))
       const {runs} = storage.threadLog;
       await runs.put('t', {messageId: 'm', body: 'hi'}, 'h');
       const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
-      const first = {entries: [{...said('hi', 0), messageId: 'm'}]};
+      const first = {
+        entries: [{...said('hi', 0), messageId: 'm'}, said('more', 1)],
+      };
+
       await runs.append('t', 'h/p/1', seq, first);
       const {length} = await runs.entries('t');
       assert.equal(await runs.append('t', 'h/p/1', seq, first), 'saved');
       assert.equal((await runs.entries('t')).length, length);
-      await runs.append('t', 'h/p/1', seq + 1, end);
+      await runs.append('t', 'h/p/1', seq + 2, end);
       const version = await storage.threadLog.version('t');
-      assert.equal(await runs.append('t', 'h/p/1', seq + 1, end), 'saved');
-      assert.equal((await runs.run('t'))?.nextSeq, seq + 2);
+      assert.equal(await runs.append('t', 'h/p/1', seq + 2, end), 'saved');
+      assert.equal((await runs.run('t'))?.nextSeq, seq + 3);
       assert.equal(await storage.threadLog.version('t'), version);
     });
 
