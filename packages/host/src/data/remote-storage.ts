@@ -331,21 +331,21 @@ export async function dispatchStorageRpc(
       return storage.threadLog.leaseOwner
         ? storage.threadLog.leaseOwner(
             String(args[0]),
-            args[1] !== undefined ? Number(args[1]) : undefined,
+            args[1] != null ? Number(args[1]) : undefined,
           )
         : null;
     case 'threadLog.leaseInfo':
       if (storage.threadLog.leaseInfo) {
         return storage.threadLog.leaseInfo(
           String(args[0]),
-          args[1] !== undefined ? Number(args[1]) : undefined,
+          args[1] != null ? Number(args[1]) : undefined,
         );
       }
 
       if (storage.threadLog.leaseOwner) {
         const owner = await storage.threadLog.leaseOwner(
           String(args[0]),
-          args[1] !== undefined ? Number(args[1]) : undefined,
+          args[1] != null ? Number(args[1]) : undefined,
         );
 
         return owner ? {owner, remainingMs: 15_000} : null;
@@ -359,7 +359,7 @@ export async function dispatchStorageRpc(
     case 'threadLog.backfillSearchText':
       return storage.threadLog.backfillSearchText
         ? storage.threadLog.backfillSearchText(
-            args[0] !== undefined ? Number(args[0]) : undefined,
+            args[0] != null ? Number(args[0]) : undefined,
           )
         : 0;
 

@@ -1094,8 +1094,12 @@ export class AppContext {
       },
     });
 
-    store.onLeasedJournalRecovered(threadId => {
-      if (!this.threads.running(threadId)) {
+    store.onLeasedJournalRecovered((threadId, outcome) => {
+      // Completed turns can always be reloaded (read-only); interrupted journals require
+      // ownership to recover, so keep the readable cached view if another host owns the thread.
+      const canReload = outcome === 'completed' || store.ownsThread(threadId);
+
+      if (!this.threads.running(threadId) && canReload) {
         this.threads.discard(threadId);
         this.broadcastWorkspace();
         if (store.activeThreadId === threadId) this.broadcastSession();

@@ -319,8 +319,17 @@ export class ThreadRegistry {
         // Re-check live/loading after the storage await so a late prefetch never overwrites a running session or repopulates tailCache after get().
         const nowLive = this.live.get(id);
 
-        if (nowLive) {
+        if (
+          nowLive &&
+          (!nowLive.deferredRecovery ||
+            nowLive.session?.running ||
+            nowLive.writing)
+        ) {
           return this.sliceEventTail(nowLive.events, limit);
+        }
+
+        if (nowLive?.deferredRecovery) {
+          this.live.delete(id);
         }
 
         if (!this.loading.has(id)) {
@@ -1323,7 +1332,22 @@ export class ThreadRegistry {
     }
 
     const inflight = this.loading.get(id);
-    if (inflight) return inflight;
+
+    if (inflight) {
+      const result = await inflight;
+
+      if (!options?.holdsLease || !result.deferredRecovery) return result;
+
+      // A concurrent read without holdsLease saw our own pre-flight lease and deferred recovery;
+      // reload once with ignoreOwnLease so the interrupted turn is recovered before the new turn starts.
+      if (
+        this.live.get(id) === result &&
+        !result.session?.running &&
+        !result.writing
+      ) {
+        this.live.delete(id);
+      }
+    }
 
     const load = (async (): Promise<LiveThread> => {
       const data = await this.deps.store.loadThreadEvents(
