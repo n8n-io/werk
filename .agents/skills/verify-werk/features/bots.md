@@ -67,6 +67,13 @@ A message sent mid-turn shows as a bubble (`[data-sent]`) before its quick reply
 stays empty. `fake-small` replies too fast to screenshot that; time it with an `eval` that calls `queueMessage` and
 watches for `[data-sent]` with a MutationObserver (about 15ms).
 
+## Mod panels in a bot's chat
+
+Write a mod to `data/mods/<id>/` (`mod.json` with `ui.slots`, `host.ts`) that registers one panel with
+`surfaces: ['thread', 'bot']` and one without, then `call modsRefresh`. In the bot's chat, `click button "Show right
+panel"`: the first sits after Requests and Folders, the second only shows beside regular threads. With its tab in front,
+`call modsSetEnabled '[{"id":"<id>","enabled":false}]'` goes back to Requests.
+
 ## Gotchas
 
 - Bot rows in the sidebar open settings only on hover; open the conversation, then the header chip "Settings".

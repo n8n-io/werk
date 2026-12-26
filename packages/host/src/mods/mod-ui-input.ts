@@ -1,8 +1,10 @@
 import {
+  DEFAULT_MOD_PANEL_SURFACES,
   type ModRailHeaderAction,
   type ModRailNav,
   type ModRailNavItem,
   type ModRailNavSection,
+  ModPanelSurface,
   ModPanelWhen,
   ModStatusPillSlot,
   ModUiTone,
@@ -242,6 +244,14 @@ export function cleanRailPage(input: unknown): ModRailPageDef {
   };
 }
 
+/** The known surfaces in what a mod gave, once each; the default when none is usable. */
+function panelSurfaces(value: unknown): ModPanelSurface[] {
+  const given: unknown[] = Array.isArray(value) ? value : [value];
+  const known = ModPanelSurface.options.filter(s => given.includes(s));
+
+  return known.length > 0 ? known : [...DEFAULT_MOD_PANEL_SURFACES];
+}
+
 export function cleanPanel(input: unknown): ModPanelDef {
   const def = record(input);
   const when = ModPanelWhen.safeParse(def.when);
@@ -249,6 +259,7 @@ export function cleanPanel(input: unknown): ModPanelDef {
   return {
     ...page(def),
     when: when.success ? when.data : 'always',
+    surfaces: panelSurfaces(def.surfaces),
     ...(typeof def.railPage === 'string' && def.railPage
       ? {railPage: modUiId(def.railPage, 'railPage')}
       : {}),

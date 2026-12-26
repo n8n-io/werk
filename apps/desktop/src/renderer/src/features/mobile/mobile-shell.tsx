@@ -138,6 +138,8 @@ export function MobileShell({
   botPanelAllowed,
   botPanelHeader,
   botPanelBody,
+  botSheetOpen,
+  onBotSheetOpenChange: setBotSheetOpen,
   // Main content rendered by App
   mainContent,
 }: {
@@ -204,6 +206,8 @@ export function MobileShell({
   botPanelAllowed: boolean;
   botPanelHeader?: ReactNode;
   botPanelBody?: ReactNode;
+  botSheetOpen: boolean;
+  onBotSheetOpenChange: (open: boolean) => void;
   mainContent: ReactNode;
 }): ReactNode {
   const [tab, setTab] = useState<MobileTab>('inbox');
@@ -233,7 +237,6 @@ export function MobileShell({
     null,
   );
 
-  const [botSheetOpen, setBotSheetOpen] = useState(false);
   const [railNavOpen, setRailNavOpen] = useState(false);
   const [actionsTarget, setActionsTarget] = useState<{
     thread: ThreadSummary;
@@ -355,6 +358,7 @@ export function MobileShell({
     toolsSheetOpen,
     setToolsSheetOpen,
     botSheetOpen,
+    setBotSheetOpen,
     railNavOpen,
     actionsTarget,
     onLeaveCovers,
@@ -570,6 +574,7 @@ export function MobileShell({
     returnToProject,
     viewedProject,
     setToolsSheetOpen,
+    setBotSheetOpen,
   ]);
 
   const handleOpenProject = useCallback(
@@ -1314,7 +1319,7 @@ export function MobileShell({
           open={botSheetOpen}
           onClose={() => setBotSheetOpen(false)}
           title={openBotOf.name}
-          subtitle="Requests & folders"
+          subtitle="Bot panel"
           tall
         >
           <div className="shrink-0 border-b border-hairline-soft px-4 py-2">
