@@ -2598,6 +2598,50 @@ test('a failed observation is tried again after a pause, between turns', async (
   session.dispose();
 });
 
+test('a permanent 4xx observer failure does not schedule automatic retries', async () => {
+  const {sandbox} = tempSandbox();
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      throw new APICallError({
+        message: 'Thinking budget is not supported for this model.',
+        url: 'https://example.test/v1/generate',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseHeaders: {},
+        responseBody: 'Thinking budget is not supported for this model.',
+        isRetryable: false,
+      });
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: observer}, observeAtShare: 0, retryMs: 10},
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'hello'});
+  await session.settled();
+  await new Promise(r => setTimeout(r, 60));
+  await session.settled();
+
+  assert.equal(calls, 1);
+  const failures = events.filter(
+    (e): e is Extract<CoreEvent, {type: 'memory.updated'}> =>
+      e.type === 'memory.updated' && e.phase === 'failed',
+  );
+
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]?.retrying, undefined);
+
+  session.dispose();
+});
+
 test('memory.retry retries a failed observation on demand and clears retrying once automatic retries are exhausted', async () => {
   const {sandbox} = tempSandbox();
   let calls = 0;

@@ -785,3 +785,92 @@ test('deepseek harness maps reasoning effort and toggle to providerOptions.deeps
     thinking: {type: 'disabled'},
   });
 });
+
+test('googleThinking never emits thinkingBudget for toggle or effort models and maps max to xhigh', () => {
+  const catalog = parseCatalog({
+    google: {
+      name: 'Google',
+      npm: '@ai-sdk/google',
+      env: ['GOOGLE_GENERATIVE_AI_API_KEY'],
+      models: {
+        'gemma-4-26b-a4b-it': {
+          name: 'Gemma 4 26B A4B IT',
+          tool_call: true,
+          reasoning: true,
+          reasoning_options: [{type: 'toggle'}],
+          limit: {context: 262_144, output: 32_768},
+        },
+        'gemini-4-neon': {
+          name: 'Gemini 4 Neon',
+          tool_call: true,
+          reasoning: true,
+          reasoning_options: [
+            {type: 'effort', values: ['none', 'low', 'medium', 'high', 'max']},
+          ],
+          limit: {context: 1_000_000, output: 65_536},
+        },
+        'gemini-2.5-flash': {
+          name: 'Gemini 2.5 Flash',
+          tool_call: true,
+          reasoning: true,
+          reasoning_options: [{type: 'budget_tokens', min: 1024, max: 8192}],
+          limit: {context: 1_000_000, output: 65_536},
+        },
+      },
+    },
+  });
+
+  const gemmaOff = resolveModel(
+    {
+      ...configFromCatalog(catalog, 'google', 'gemma-4-26b-a4b-it')!,
+      effort: 'off',
+    },
+    {providers: {google: 'test-key'}},
+    {},
+  );
+
+  assert.equal(gemmaOff.providerOptions?.google, undefined);
+
+  const gemmaOn = resolveModel(
+    {
+      ...configFromCatalog(catalog, 'google', 'gemma-4-26b-a4b-it')!,
+      effort: 'on',
+    },
+    {providers: {google: 'test-key'}},
+    {},
+  );
+
+  assert.deepEqual(gemmaOn.providerOptions?.google, {
+    thinkingConfig: {includeThoughts: true},
+  });
+
+  const effortNone = resolveModel(
+    {...configFromCatalog(catalog, 'google', 'gemini-4-neon')!, effort: 'none'},
+    {providers: {google: 'test-key'}},
+    {},
+  );
+
+  assert.equal(effortNone.providerOptions?.google, undefined);
+
+  const effortMax = resolveModel(
+    {...configFromCatalog(catalog, 'google', 'gemini-4-neon')!, effort: 'max'},
+    {providers: {google: 'test-key'}},
+    {},
+  );
+
+  assert.deepEqual(effortMax.providerOptions?.google, {
+    thinkingConfig: {thinkingLevel: 'xhigh', includeThoughts: true},
+  });
+
+  const budgetModel = configFromCatalog(catalog, 'google', 'gemini-2.5-flash')!;
+  assert.deepEqual(budgetModel.reasoning?.budgets, [1024, 4096, 8192]);
+  const budgetHigh = resolveModel(
+    {...budgetModel, effort: 'high'},
+    {providers: {google: 'test-key'}},
+    {},
+  );
+
+  assert.deepEqual(budgetHigh.providerOptions?.google, {
+    thinkingConfig: {thinkingBudget: 8192, includeThoughts: true},
+  });
+});
