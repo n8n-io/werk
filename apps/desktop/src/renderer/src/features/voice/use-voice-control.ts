@@ -459,6 +459,41 @@ export function useVoiceControl(
           const trimmed = text.trim();
           if (!trimmed) return;
 
+          // First: if this transcript carries a provider itemId that belongs to an
+          // already-committed turn, update that turn directly even if a new turn has
+          // already started (e.g. a second push-to-talk press before Turn 1's transcript lands).
+          if (itemId) {
+            const committedIdx = voiceTurnsRef.current.findIndex(
+              t => t.itemId === itemId,
+            );
+
+            if (committedIdx !== -1) {
+              if (
+                final ||
+                voiceTurnsRef.current[committedIdx]!.userRequest ===
+                  '(voice request)'
+              ) {
+                const nextTurns = [...voiceTurnsRef.current];
+                nextTurns[committedIdx] = {
+                  ...nextTurns[committedIdx]!,
+                  userRequest: trimmed,
+                };
+
+                voiceTurnsRef.current = nextTurns;
+
+                if (
+                  !turnActiveRef.current &&
+                  snapshotRef.current &&
+                  clientRef.current === client
+                ) {
+                  client.updateSnapshot(withVoiceTurns(snapshotRef.current));
+                }
+              }
+
+              return;
+            }
+          }
+
           if (
             currentTurnRef.current &&
             (!itemId ||
@@ -470,32 +505,20 @@ export function useVoiceControl(
             if (itemId && !currentTurnRef.current.itemId) {
               currentTurnRef.current.itemId = itemId;
             }
-          } else if (final && voiceTurnsRef.current.length > 0) {
-            // Match late final transcripts strictly by provider itemId when available,
-            // so a failed earlier transcription can never be overwritten by a later turn.
-            let targetIdx = -1;
+          } else if (final && !itemId && voiceTurnsRef.current.length > 0) {
+            // Provider without itemIds (e.g. Gemini Live): only patch the immediately
+            // preceding turn if it also had no itemId and is still a placeholder.
+            const lastIdx = voiceTurnsRef.current.length - 1;
+            const last = voiceTurnsRef.current[lastIdx];
 
-            if (itemId) {
-              targetIdx = voiceTurnsRef.current.findIndex(
-                t => t.itemId === itemId,
-              );
-            } else {
-              const lastIdx = voiceTurnsRef.current.length - 1;
-              const last = voiceTurnsRef.current[lastIdx];
-
-              if (
-                last &&
-                !last.itemId &&
-                last.userRequest === '(voice request)'
-              ) {
-                targetIdx = lastIdx;
-              }
-            }
-
-            if (targetIdx !== -1) {
+            if (
+              last &&
+              !last.itemId &&
+              last.userRequest === '(voice request)'
+            ) {
               const nextTurns = [...voiceTurnsRef.current];
-              nextTurns[targetIdx] = {
-                ...nextTurns[targetIdx]!,
+              nextTurns[lastIdx] = {
+                ...last,
                 userRequest: trimmed,
               };
 
