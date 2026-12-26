@@ -131,9 +131,11 @@ export function useThreadTabs({
           ...(streamed !== undefined && {streamed}),
           status,
           ...(job?.state === 'running' && {jobId: job.id}),
-          ...(threadId && {threadId}),
-          ...(item.detailsOmitted && {detailsOmitted: true}),
-          ...(item.detailSeqs?.length && {detailSeqs: item.detailSeqs}),
+          // Background jobs carry their live/final output and exit code via commandState(item);
+          // only lazily hydrate tool.finished output for foreground commands without a job.
+          ...(!job && threadId && {threadId}),
+          ...(!job && item.detailsOmitted && {detailsOmitted: true}),
+          ...(!job && item.detailSeqs?.length && {detailSeqs: item.detailSeqs}),
         });
       }
     }
