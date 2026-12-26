@@ -4,6 +4,7 @@ import {useEffect} from 'react';
 import {reducedMotion} from '@/lib/accessibility';
 import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
+import type {ShortcutId} from '@/lib/shortcuts';
 import {remeasureGlide} from '@/lib/use-glide';
 
 /** The workspace as the app last showed it: the archived threads' titles, and which one was open. */
@@ -286,6 +287,7 @@ export async function archiveThreads(
 }
 
 const UNDO_DURATION = 6000;
+const UNDO_SHORTCUT: ShortcutId = 'undo-archive';
 
 function showUndo(ids: readonly string[], before: Workspace | null): void {
   const open = before?.activeThreadId;
@@ -304,6 +306,7 @@ function showUndo(ids: readonly string[], before: Workspace | null): void {
     actions: [
       {
         label: 'Undo',
+        shortcut: UNDO_SHORTCUT,
         onClick: () => {
           dismissNotice(id);
           void host

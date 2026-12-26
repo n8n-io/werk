@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
 import {
   Tooltip,
@@ -254,6 +255,12 @@ export function TabStrip({
                 icon={
                   i.kind === 'terminal' ? (
                     <TerminalIcon size={14} />
+                  ) : i.kind === 'file' ? (
+                    <FileThemeIcon
+                      name={i.menu && 'path' in i.menu ? i.menu.path : i.title}
+                      size={14}
+                      fallback={<ArtifactIcon kind="file" size={14} />}
+                    />
                   ) : (
                     <ArtifactIcon kind={i.kind} size={14} />
                   )
@@ -524,7 +531,7 @@ function Tab({
             'focus-visible:opacity-100',
             !selected &&
               !unsaved &&
-              'opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 max-md:opacity-100',
+              'opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         />
       )}

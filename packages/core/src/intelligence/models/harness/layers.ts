@@ -209,17 +209,50 @@ export const openaiCompatible: ModelHarnessLayer = {
   },
 };
 
+export const deepseek: ModelHarnessLayer = {
+  name: 'deepseek',
+  match: {
+    adapter: 'openai-compatible',
+    providerId: 'deepseek',
+  },
+  providerOptions: (config, prev) => {
+    const extra = deepseekReasoning(config);
+    if (!extra) return prev;
+
+    return {
+      ...prev,
+      deepseek: {...prev.deepseek, ...extra},
+    };
+  },
+};
+
 export const openrouter: ModelHarnessLayer = {
   name: 'openrouter',
   match: {
     adapter: 'openai-compatible',
     providerId: 'openrouter',
   },
+  providerOptions: (config, prev) => {
+    const reasoning = openrouterReasoning(config);
+    const extra: JSONObject = {
+      ...(reasoning ? {reasoning} : {}),
+      ...(config.fast && config.fastMode?.body
+        ? (config.fastMode.body as JSONObject)
+        : {}),
+    };
+
+    return Object.keys(extra).length > 0
+      ? {
+          ...prev,
+          openrouter: {...prev.openrouter, ...extra},
+        }
+      : prev;
+  },
   // OpenRouter's `user` field is a sticky-routing hint that keeps consecutive steps on the same upstream provider
   // instance so its prompt cache stays warm across the turn.
   request: (options, {cacheKey}) => ({
     ...options,
-    openaiCompatible: {user: cacheKey, ...options.openaiCompatible},
+    openrouter: {user: cacheKey, ...options.openrouter},
   }),
   imageLimits: ({images, bytes}) => ({
     images: Math.min(images, OPENROUTER_MAX_IMAGES),
@@ -245,14 +278,14 @@ export const openrouterWorkspace: ModelHarnessLayer = {
   messages: (messages, {workspaceKey, oneShot}) =>
     workspaceKey && !oneShot
       ? markWorkspace(messages, {
-          openaiCompatible: {cache_control: {type: 'ephemeral'}},
+          openrouter: {cache_control: {type: 'ephemeral'}},
         })
       : messages,
   request: (options, {cacheKey, workspaceKey}) => {
-    const {user, ...rest} = options.openaiCompatible ?? {};
+    const {user, ...rest} = options.openrouter ?? {};
     if (!workspaceKey || user !== cacheKey) return options;
 
-    return {...options, openaiCompatible: {...rest, session_id: workspaceKey}};
+    return {...options, openrouter: {...rest, session_id: workspaceKey}};
   },
 };
 
@@ -319,6 +352,14 @@ function droppingStale(options: JSONObject): JSONObject {
   };
 }
 
+const GOOGLE_THINKING_LEVELS = new Set([
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+]);
+
 function googleThinking({
   reasoning,
   effort,
@@ -326,11 +367,12 @@ function googleThinking({
   if (!reasoning || !effort) return undefined;
 
   if (reasoning.via === 'effort') {
-    if (effort === 'none' || effort === 'off') {
-      return {thinkingBudget: 0};
-    }
+    if (effort === 'none' || effort === 'off') return undefined;
+    const level = effort === 'max' ? 'xhigh' : effort;
 
-    return {thinkingLevel: effort, includeThoughts: true};
+    return GOOGLE_THINKING_LEVELS.has(level)
+      ? {thinkingLevel: level, includeThoughts: true}
+      : undefined;
   }
 
   if (reasoning.via === 'budget') {
@@ -343,5 +385,69 @@ function googleThinking({
     return undefined;
   }
 
-  return effort === 'on' ? {includeThoughts: true} : {thinkingBudget: 0};
+  return effort === 'on' ? {includeThoughts: true} : undefined;
+}
+
+function deepseekReasoning({
+  reasoning,
+  effort,
+}: ModelConfig): JSONObject | undefined {
+  if (!reasoning || !effort) return undefined;
+
+  if (reasoning.via === 'effort') {
+    if (effort === 'off' || effort === 'none') {
+      return {thinking: {type: 'disabled'}};
+    }
+
+    const mapped =
+      effort === 'minimal' || effort === 'low'
+        ? 'low'
+        : effort === 'medium' || effort === 'high'
+          ? 'high'
+          : effort === 'xhigh' || effort === 'max'
+            ? 'max'
+            : undefined;
+
+    return mapped
+      ? {thinking: {type: 'enabled'}, reasoningEffort: mapped}
+      : undefined;
+  }
+
+  if (reasoning.via === 'budget') {
+    const budget = reasoning.budgets?.[reasoning.levels.indexOf(effort)];
+
+    if (budget !== undefined) {
+      return {thinking: {type: budget > 0 ? 'enabled' : 'disabled'}};
+    }
+
+    return undefined;
+  }
+
+  return {thinking: {type: effort === 'on' ? 'enabled' : 'disabled'}};
+}
+
+function openrouterReasoning({
+  reasoning,
+  effort,
+}: ModelConfig): JSONObject | undefined {
+  if (!reasoning || !effort) return undefined;
+
+  if (reasoning.via === 'effort') {
+    if (effort === 'off') return {effort: 'none'};
+    if (effort === 'max') return {effort: 'xhigh'};
+
+    return {effort};
+  }
+
+  if (reasoning.via === 'budget') {
+    const budget = reasoning.budgets?.[reasoning.levels.indexOf(effort)];
+
+    if (budget !== undefined) {
+      return budget > 0 ? {max_tokens: budget} : {enabled: false};
+    }
+
+    return undefined;
+  }
+
+  return {enabled: effort === 'on'};
 }

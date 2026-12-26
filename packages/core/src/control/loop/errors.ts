@@ -15,17 +15,36 @@ export function errorSource(err: unknown): 'sandbox' | 'safety' | undefined {
 }
 
 /**
- * Whether the provider refused the request over thinking sent back to it: Anthropic's 400 for a block whose signature
- * no longer matches what comes before it.
+ * Whether the provider refused the request over signed thinking sent back to it: Anthropic's 400 for a thinking block
+ * whose signature no longer matches what comes before it, or Gemini's / OpenRouter's invalid or corrupted thought
+ * signature errors (which may arrive as HTTP 400 or as a streamed error).
  */
 export function staleThinking(err: unknown): boolean {
+  if (err instanceof ModelCallError) err = err.cause;
   if (RetryError.isInstance(err)) err = err.lastError;
 
-  return (
+  if (
     APICallError.isInstance(err) &&
-    err.statusCode === 400 &&
-    /thinking/i.test(err.message) &&
-    /signature|bound to a different conversation/i.test(err.message)
+    err.statusCode !== undefined &&
+    err.statusCode >= 500
+  ) {
+    return false;
+  }
+
+  const text = APICallError.isInstance(err)
+    ? `${providerMessage(err)} ${err.responseBody ?? ''}`
+    : errorMessage(err);
+
+  if (
+    /thinking/i.test(text) &&
+    /signature|bound to a different conversation/i.test(text)
+  ) {
+    return true;
+  }
+
+  return (
+    /thought[_ ]?signature/i.test(text) ||
+    /reasoning[_ ]?details.*preserved/i.test(text)
   );
 }
 
@@ -179,6 +198,12 @@ function networkReason(
       phase: true,
     };
   if (
+    codes.has('ETIMEDOUT') &&
+    (/\bread\b/i.test(text) ||
+      chain.some(e => (e as {syscall?: unknown} | null)?.syscall === 'read'))
+  )
+    return {text: 'The connection to the model provider timed out'};
+  if (
     codes.has('UND_ERR_CONNECT_TIMEOUT') ||
     codes.has('ETIMEDOUT') ||
     /connect timeout/i.test(text)
@@ -214,6 +239,26 @@ const TRANSIENT_STREAM_CODES = new Set([
   'ENOTFOUND',
   'ENETUNREACH',
 ]);
+
+const TIMEOUT_STREAM_CODES = new Set([
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ETIMEDOUT',
+]);
+
+/** Whether a transient stream/socket failure is specifically a timeout rather than a reset. */
+export function isConnectionTimeoutError(err: unknown): boolean {
+  const chain = causes(err);
+
+  for (const e of chain) {
+    const code = codeOf(e);
+    if (code && TIMEOUT_STREAM_CODES.has(code)) return true;
+  }
+
+  const text = chain.map(e => errorMessage(e)).join(' ');
+
+  return /body timeout|connect timeout|ETIMEDOUT/i.test(text);
+}
 
 const TRANSIENT_STREAM_PATTERN =
   /\bterminated\b|other side closed|socket hang up|body timeout|connect timeout|premature close|unexpected end of|stream\s+(?:was\s+)?(?:reset|closed|aborted|interrupted)/i;

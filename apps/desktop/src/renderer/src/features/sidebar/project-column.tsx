@@ -46,6 +46,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {
+  clearFreshWorktree,
+  pickFreshWorktree,
+  startsInNewWorktree,
+} from '@/features/composer/fresh-worktree';
+import {
   keptDrafts,
   useHasDraft,
   useNewThreadDraftKeys,
@@ -67,6 +72,7 @@ import {
 } from '@/features/workspace-groups/state';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
+import {pageSlice} from '@/lib/page-slice';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
 import {shortcutHint} from '@/lib/shortcuts';
@@ -80,6 +86,7 @@ import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
+import {useHiddenWorktrees} from './hidden-worktrees';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
@@ -115,7 +122,11 @@ import {
 } from './sidebar-parts';
 import {PlainStatusGroupedList} from './status-grouped-tree';
 import {ThreadGroupItems} from './thread-group-items';
-import {groupContains, groupPlaceThreads} from './thread-groups';
+import {
+  groupContains,
+  groupPlaceThreads,
+  pinnedThenRecent,
+} from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
 import {enterSidebarThreadsFromFilter} from './thread-nav';
 import {threadPlace} from './thread-place';
@@ -230,7 +241,7 @@ function GroupByAction({
             type="button"
             aria-label="Group threads"
             title="Group threads"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft hover:text-ink"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
           />
         }
       >
@@ -354,6 +365,7 @@ export const ProjectColumn = memo(function ProjectColumn({
   const {threads, signature, group, sections} = places;
   const own = useMemo(() => [...threads].sort(byRecent), [threads]);
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const {hiddenIds} = useHiddenWorktrees(project.id);
   const [naming, setNaming] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -396,29 +408,56 @@ export const ProjectColumn = memo(function ProjectColumn({
   const order = useMemo(() => {
     return sections.flatMap(({group, visibleThreads, visibleWorktrees}) => {
       if (projectsOn && folds.has('group:' + group.id)) return [];
-      const sorted = [...visibleThreads].sort(byRecent);
+      const sorted = [...visibleThreads].sort(pinnedThenRecent);
       if (plain) return sorted;
+      const shownWorktrees = visibleWorktrees.filter(w => !hiddenIds.has(w.id));
       if (home !== 'cloud')
-        return byPlace(visibleWorktrees, sorted, activePlacement);
+        return byPlace(shownWorktrees, sorted, activePlacement);
       if (project.cloud?.state !== 'ready') return sorted;
 
       return [
-        ...byPlace(visibleWorktrees, sorted, 'cloud'),
+        ...byPlace(shownWorktrees, sorted, 'cloud'),
         ...cloudFallbackThreads(project, sorted, true),
       ];
     });
-  }, [plain, home, project, activePlacement, sections, folds, projectsOn]);
+  }, [
+    plain,
+    home,
+    project,
+    activePlacement,
+    sections,
+    folds,
+    projectsOn,
+    hiddenIds,
+  ]);
 
   useArchiveOrder(order);
 
-  // Plain projects share a folder; a non-default Git project needs one of its own worktrees.
-  const startThread = (group: WorkspaceGroup) => {
+  // Plain projects share a folder; a non-default Git project starts in one of its worktrees, unless the thread is
+  // asked for as the project's `own`: then it has no worktree and works in the main checkout.
+  const startThread = (group: WorkspaceGroup, own = plain) => {
     if (plain && projectsOn) {
       selectGroup(project.id, group.id);
       reveal(group.id);
     }
 
     const placement = activePlacement;
+    const groupId = group.id === 'default' ? undefined : group.id;
+
+    // A thread asked for under a project's own Threads row stays on the main checkout; otherwise, starting a fresh
+    // thread from another checkout clears any stale override so the worktree default applies, matching Cmd+N.
+    if (own && !plain && groupId) {
+      pickFreshWorktree(project.id, placement, false, groupId);
+    } else if (
+      startsInNewWorktree() &&
+      (workspace.activeProjectId !== project.id ||
+        workspace.activeThreadId ||
+        workspace.activeWorktreeId ||
+        (workspace.activePlacement ?? 'local') !== placement ||
+        workspace.activeDraftGroupId !== groupId)
+    ) {
+      clearFreshWorktree(project.id, placement, groupId);
+    }
 
     if (group.id !== 'default') {
       if (
@@ -428,7 +467,7 @@ export const ProjectColumn = memo(function ProjectColumn({
           workspace.threads,
           placement,
           workspace.placements,
-          plain,
+          own,
         )
       )
         onOpenThread?.();
@@ -469,9 +508,7 @@ export const ProjectColumn = memo(function ProjectColumn({
       : undefined;
 
   const owner = activeThread
-    ? (activeThread.orchestratorGroupId ??
-      activeThread.workspaceGroupId ??
-      'default')
+    ? (activeThread.workspaceGroupId ?? 'default')
     : plain && projectsOn && drafting
       ? (workspace.activeDraftGroupId ??
         (workspace.activeDraftParentId &&
@@ -533,7 +570,7 @@ export const ProjectColumn = memo(function ProjectColumn({
 
   const renderPlain = ({group: target, visibleThreads}: FolderSection) => {
     const selected = !projectsOn || target.id === owner;
-    const sorted = [...visibleThreads].sort(byRecent);
+    const sorted = [...visibleThreads].sort(pinnedThenRecent);
 
     return effectiveGroupBy === 'status' ? (
       <PlainStatusGroupedList
@@ -576,7 +613,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             aria-label={`Change ${project.name}'s icon`}
             onClick={() => onEditProject(project)}
             // 24px to hover, but it takes the 16px of a row's icon, so the name lines up with the rows' text.
-            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-hairline-soft"
+            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-floor-hover"
           >
             <ProjectGlyph icon={project.icon} size={15} />
           </button>
@@ -700,7 +737,15 @@ export const ProjectColumn = memo(function ProjectColumn({
           </button>
         )}
       </div>
-      <SidebarScroll className="pt-1">
+      {/* With projects, the tree's rows fill to 4px from each edge (project-drop-zone): a 4px scrollbar lane, its
+      thumb as thick as before, and 4px of padding stand in for the usual 8px lane. */}
+      <SidebarScroll
+        className={cn(
+          'pt-1',
+          projectsOn &&
+            'pr-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:border-0',
+        )}
+      >
         {projectsOn && naming && (
           <NewProjectRow
             project={project}
@@ -792,6 +837,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             folders={{folds, setFolded, reveal, newProject}}
             home={local}
             onOpenThread={onOpenThread}
+            onNewThread={group => startThread(group, true)}
             onOpenConflicts={onOpenConflicts}
             onOpenPr={onOpenPr}
             onOpenCloudSettings={onOpenCloudSettings}
@@ -804,12 +850,6 @@ export const ProjectColumn = memo(function ProjectColumn({
                 project={project}
                 sections={sections}
                 folders={{folds, setFolded, reveal, newProject}}
-                orchestratorGroupId={
-                  activeThread?.archivedAt
-                    ? null
-                    : activeThread?.orchestratorGroupId
-                }
-                onOpenThread={onOpenThread}
                 onNewThread={startThread}
               >
                 {renderPlain}
@@ -851,14 +891,21 @@ function PlainThreadList({
   const [showAll, setShowAll] = useState(false);
   const plainGroups = useMemo(() => groupPlaceThreads(own), [own]);
 
-  const shownGroups = showAll
-    ? plainGroups
-    : plainGroups.filter(
-        (g, i) =>
-          i < LIMIT ||
-          groupContains(g, workspace.activeThreadId) ||
-          groupContains(g, workspace.activeDraftParentId ?? null),
-      );
+  const {
+    shown: shownGroups,
+    more,
+    fewer,
+  } = pageSlice(
+    plainGroups,
+    showAll ? plainGroups.length : LIMIT,
+    LIMIT,
+    g =>
+      Boolean(g.root.pinned) ||
+      groupContains(g, workspace.activeThreadId) ||
+      groupContains(g, workspace.activeDraftParentId ?? null),
+  );
+
+  if (showAll && !fewer) setShowAll(false);
 
   const list = useRef<HTMLUListElement>(null);
   useGlide(
@@ -903,13 +950,13 @@ function PlainThreadList({
           />
         </ul>
       )}
-      {plainGroups.length > LIMIT && (
+      {(more > 0 || fewer) && (
         <button
           type="button"
           onClick={() => setShowAll(v => !v)}
           className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-caption text-muted-ink hover:bg-floor-hover hover:text-body-strong"
         >
-          {showAll
+          {fewer
             ? 'Show fewer'
             : `Show ${plainGroups.length - shownGroups.length} more`}
         </button>
@@ -1065,7 +1112,18 @@ export function HomeColumn({
     });
   }, [draftKeys, projectById, normalizedQuery, projectsOn]);
 
-  const shown = activeRecent.slice(0, limit);
+  const activePage = pageSlice(activeRecent, limit, RECENT_PAGE);
+  const closedPage = pageSlice(mergedRecent, closedLimit, RECENT_PAGE);
+  const shown = activePage.shown;
+
+  if (!normalizedQuery && limit > RECENT_PAGE && !activePage.fewer) {
+    setLimit(RECENT_PAGE);
+  }
+
+  if (!normalizedQuery && closedLimit > RECENT_PAGE && !closedPage.fewer) {
+    setClosedLimit(RECENT_PAGE);
+  }
+
   const list = useRef<HTMLUListElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
   useGlide(
@@ -1189,8 +1247,8 @@ export function HomeColumn({
             )}
             {/* The chevrons sit in the project icons' column. */}
             <MoreFewer
-              more={Math.min(RECENT_PAGE, activeRecent.length - shown.length)}
-              fewer={limit > RECENT_PAGE}
+              more={activePage.more}
+              fewer={activePage.fewer}
               onMore={() => setLimit(limit + RECENT_PAGE)}
               onFewer={() => setLimit(RECENT_PAGE)}
               className="mt-px px-2"
@@ -1225,17 +1283,11 @@ export function HomeColumn({
                   {closedExpanded && (
                     <>
                       <ul className="flex flex-col gap-px">
-                        {mergedRecent
-                          .slice(0, closedLimit)
-                          .map(renderThreadRow)}
+                        {closedPage.shown.map(renderThreadRow)}
                       </ul>
                       <MoreFewer
-                        more={Math.min(
-                          RECENT_PAGE,
-                          mergedRecent.length -
-                            Math.min(closedLimit, mergedRecent.length),
-                        )}
-                        fewer={closedLimit > RECENT_PAGE}
+                        more={closedPage.more}
+                        fewer={closedPage.fewer}
                         onMore={() => setClosedLimit(n => n + RECENT_PAGE)}
                         onFewer={() => setClosedLimit(RECENT_PAGE)}
                         className="mt-px px-2"

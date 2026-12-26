@@ -36,6 +36,10 @@ const ALLOWED: Record<string, string> = {
     'git and local folders: clones skill repositories and scans local skill folders on disk',
   'mods/mod-manager.ts':
     "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
+  'mods/mod-bundle.ts':
+    "the user's mod folders on disk: packs and inspects .werkmod archives",
+  'handlers/mod-handlers.ts':
+    'blobs: .werkmod archives saved and opened via desktop file dialogs',
   'composition/bots.ts': "blobs: bots' attached files",
   'bots/move-automations.ts':
     "host: an older app's automations.json, moved into bots once",
@@ -54,14 +58,14 @@ const ALLOWED: Record<string, string> = {
 
   // Git, worktrees and the user's folders
   'git/git-host.ts': 'git',
+  'git/github-repos.ts':
+    "git and the user's folders: creates new workspace folders and clones repositories to disk",
   'git/git-locks.ts': 'git',
   'git/ref-cache.ts': 'git',
   'git/thread-commit.ts': 'git',
   'git/thread-git/local.ts': 'git',
   'triggers/git-commit-watch.ts':
     'git: watches local .git refs for commit triggers',
-  'issues/orchestrator-files.ts':
-    "read-only access to the user's project files and checkout metadata, not host records",
   'worktrees/place-machine.ts': 'worktrees',
   'worktrees/thread-project.ts': 'worktrees',
   'worktrees/worktree-service.ts': 'worktrees',
@@ -89,7 +93,6 @@ const ALLOWED: Record<string, string> = {
   'data-lock.ts': 'host: one app per data folder',
   'threads/restart-resume.ts':
     "host: which turns this computer's restart cut off, read once at the next launch",
-  'host-socket.ts': "host: the data folder's socket a local loop attaches to",
   'env.ts': 'host: data directory setup',
   'runtime.ts': 'host: local runtime environment and data folder',
   'host-id.ts': "host: this computer's id",
@@ -105,6 +108,8 @@ const ALLOWED: Record<string, string> = {
   'handlers/import-handlers.ts': "host: other apps' data, read once on import",
   'handlers/theme-handlers.ts':
     "host: the user's themes folder, which they edit by hand",
+  'handlers/icon-theme-handlers.ts':
+    "host: the user's icon-themes folder, which they install packs into by hand",
   'handlers/keymap-handlers.ts':
     "host: the user's keymap.json, which they edit by hand",
   'memory/memory-import.ts':

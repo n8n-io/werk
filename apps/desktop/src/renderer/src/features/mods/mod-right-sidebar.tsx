@@ -1,6 +1,8 @@
 import type {
   ModGroup,
   ModPermission,
+  ModSettingValue,
+  ModSettingView,
   ModView,
 } from '@n8n-werk/protocol/host-api/mods';
 import {
@@ -10,6 +12,7 @@ import {
   MoreHorizontalIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
 
@@ -38,8 +41,12 @@ import {ModCodeViewer} from './mod-code-viewer';
 const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
   'threads.deliver': 'Send messages into bot threads',
+  'threads.draft': 'Open a new thread with a prompt filled in',
+  'threads.create': 'Create and embed native Werk threads owned by this mod',
+  'threads.prompt': 'Add dynamic context to threads',
   'threads.approvals': 'Answer approval prompts',
   'threads.attachments': 'Save and read thread attachments',
+  'agent.tools': 'Register tools that agents can call in threads and bots',
   'bots.read': 'See your bots',
   'bots.events': 'React when bots change',
   'bots.prompt': 'Add instructions to bots',
@@ -47,6 +54,8 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'browser.open':
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
+  'mcp.read': 'Read data from connected MCP apps',
+  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
   network: 'Connect to the internet',
 };
 
@@ -59,7 +68,9 @@ export function ModRightSidebar({
   onApprove,
   onChangeGroup,
   onSaveSecrets,
+  onSaveSettings,
   onOpenFolder,
+  onExport,
   onRemove,
   onAskLoop,
 }: {
@@ -72,7 +83,11 @@ export function ModRightSidebar({
   onApprove: () => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   onSaveSecrets: (secrets: Record<string, string>) => Promise<void>;
+  onSaveSettings: (
+    settings: Record<string, ModSettingValue | null>,
+  ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
+  onExport?: () => Promise<{ok: true} | {ok: false; error: string}>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
 }) {
@@ -92,12 +107,149 @@ export function ModRightSidebar({
 
   const retry = retryState?.modId === mod.id ? retryState.state : null;
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [exportError, setExportError] = useState<{
+    modId: string;
+    message: string;
+  } | null>(null);
+
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
     modId: string;
     secrets: Record<string, string>;
     saved: boolean;
   }>({modId: mod.id, secrets: {}, saved: false});
+
+  const [settingDraftState, setSettingDraftState] = useState<{
+    modId: string;
+    values: Record<string, string>;
+    saved: boolean;
+    error: string | null;
+  }>({modId: mod.id, values: {}, saved: false, error: null});
+
+  const draftSettings =
+    settingDraftState.modId === mod.id ? settingDraftState.values : {};
+
+  const settingsSavedNotice =
+    settingDraftState.modId === mod.id ? settingDraftState.saved : false;
+
+  const settingsError =
+    settingDraftState.modId === mod.id ? settingDraftState.error : null;
+
+  function setDraftSetting(key: string, value: string) {
+    setSettingDraftState(prev => ({
+      modId: mod.id,
+      values: {...(prev.modId === mod.id ? prev.values : {}), [key]: value},
+      saved: false,
+      error: null,
+    }));
+  }
+
+  function flashSettingsSaved(targetModId: string) {
+    setSettingDraftState(prev => ({
+      modId: targetModId,
+      values: prev.modId === targetModId ? prev.values : {},
+      saved: true,
+      error: null,
+    }));
+
+    setTimeout(() => {
+      setSettingDraftState(prev =>
+        prev.modId === targetModId ? {...prev, saved: false} : prev,
+      );
+    }, 1800);
+  }
+
+  const hasDraftSettings = Object.keys(draftSettings).length > 0;
+
+  async function saveDraftSettings() {
+    if (!hasDraftSettings) return;
+    const byKey = new Map<string, ModSettingView>(
+      mod.settings.map(s => [s.key, s]),
+    );
+
+    const patch: Record<string, ModSettingValue | null> = {};
+
+    for (const [key, raw] of Object.entries(draftSettings)) {
+      const spec = byKey.get(key);
+      if (!spec) continue;
+
+      if (spec.type === 'number') {
+        const trimmed = raw.trim();
+
+        if (trimmed === '') {
+          patch[key] = null;
+          continue;
+        }
+
+        const parsed = Number(trimmed);
+
+        if (!Number.isFinite(parsed)) {
+          setSettingDraftState(prev => ({
+            modId: mod.id,
+            values: prev.modId === mod.id ? prev.values : {},
+            saved: false,
+            error: `"${spec.label}" must be a valid number.`,
+          }));
+
+          return;
+        }
+
+        if (spec.min !== undefined && parsed < spec.min) {
+          setSettingDraftState(prev => ({
+            modId: mod.id,
+            values: prev.modId === mod.id ? prev.values : {},
+            saved: false,
+            error: `"${spec.label}" must be at least ${spec.min}.`,
+          }));
+
+          return;
+        }
+
+        if (spec.max !== undefined && parsed > spec.max) {
+          setSettingDraftState(prev => ({
+            modId: mod.id,
+            values: prev.modId === mod.id ? prev.values : {},
+            saved: false,
+            error: `"${spec.label}" must be at most ${spec.max}.`,
+          }));
+
+          return;
+        }
+
+        patch[key] = parsed;
+      } else if (spec.type === 'string') {
+        patch[key] = raw;
+      }
+    }
+
+    if (Object.keys(patch).length === 0) return;
+    const targetModId = mod.id;
+    const result = await onSaveSettings(patch);
+
+    if (!result.ok) {
+      setSettingDraftState(prev => ({
+        modId: targetModId,
+        values: prev.modId === targetModId ? prev.values : {},
+        saved: false,
+        error: result.error,
+      }));
+
+      return;
+    }
+
+    setSettingDraftState({
+      modId: targetModId,
+      values: {},
+      saved: true,
+      error: null,
+    });
+
+    setTimeout(() => {
+      setSettingDraftState(prev =>
+        prev.modId === targetModId ? {...prev, saved: false} : prev,
+      );
+    }, 1800);
+  }
 
   const draftSecrets = draftState.modId === mod.id ? draftState.secrets : {};
   const savedNotice = draftState.modId === mod.id ? draftState.saved : false;
@@ -164,6 +316,31 @@ export function ModRightSidebar({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() =>
+                  onAskLoop(
+                    `Customize the installed mod "${mod.id}" (${mod.name}) in ${mod.folderPath}. First inspect its files and ask me what I'd like to change.`,
+                  )
+                }
+              >
+                <SparklesIcon className="size-3.5" />
+                Customize with Werk
+              </DropdownMenuItem>
+              {onExport && mod.status !== 'error' && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    setExportError(null);
+                    const res = await onExport();
+
+                    if (!res.ok) {
+                      setExportError({modId: mod.id, message: res.error});
+                    }
+                  }}
+                >
+                  <UploadIcon className="size-3.5" />
+                  Export…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => void onOpenFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open folder
@@ -185,6 +362,12 @@ export function ModRightSidebar({
         <p className="px-4 pt-0.5 pb-2.5 type-caption text-pretty break-words text-muted-ink">
           {mod.description}
         </p>
+
+        {exportError?.modId === mod.id && (
+          <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-caption text-error-ink">
+            {exportError.message}
+          </div>
+        )}
 
         {/* What needs the user: said once, above every tab. */}
         {(broken || needsReview) && (
@@ -217,7 +400,7 @@ export function ModRightSidebar({
                 </p>
               </details>
             )}
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               {broken ? (
                 <>
                   <Button
@@ -343,7 +526,9 @@ export function ModRightSidebar({
               </div>
 
               {/* Permissions */}
-              {mod.permissions.length > 0 && (
+              {(mod.permissions.length > 0 ||
+                (mod.mcp && Object.keys(mod.mcp).length > 0) ||
+                (mod.mcpSlots && mod.mcpSlots.length > 0)) && (
                 <div className="border-t border-hairline-soft pt-3.5">
                   <p className="mb-2 type-caption font-semibold text-ink">
                     What it can do
@@ -355,6 +540,347 @@ export function ModRightSidebar({
                       </li>
                     ))}
                   </ul>
+                  {mod.tools.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-1">
+                      <p className="type-caption font-medium text-ink">
+                        Agent tools (namespace{' '}
+                        <span className="font-mono">mod:{mod.id}</span>)
+                      </p>
+                      <p className="font-mono type-caption text-muted-ink">
+                        {mod.tools.join(', ')}
+                      </p>
+                    </div>
+                  )}
+                  {mod.mcp && Object.keys(mod.mcp).length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-1">
+                      <p className="type-caption font-medium text-ink">
+                        {mod.permissions.includes('mcp.write')
+                          ? 'Connected MCP tools (read & approved writes)'
+                          : 'Connected MCP tools (read-only)'}
+                      </p>
+                      <ul className="flex flex-col gap-1">
+                        {Object.entries(mod.mcp).map(([server, tools]) => (
+                          <li
+                            key={server}
+                            className="type-caption text-muted-ink"
+                          >
+                            <span className="font-mono text-ink">{server}</span>
+                            {': '}
+                            {tools.includes('*')
+                              ? mod.permissions.includes('mcp.write')
+                                ? 'all tools (writes ask first)'
+                                : 'all read-only tools'
+                              : tools.join(', ')}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {mod.mcpSlots && mod.mcpSlots.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-1.5">
+                      <p className="type-caption font-medium text-ink">
+                        Portable MCP slots
+                      </p>
+                      <ul className="flex flex-col gap-1.5">
+                        {mod.mcpSlots.map(slot => {
+                          const bound = slot.boundServers.length > 0;
+
+                          return (
+                            <li
+                              key={slot.spec.id}
+                              className="flex items-start justify-between gap-2 rounded-[5px] border border-hairline-soft bg-surface/50 px-2 py-1.5 type-caption"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-medium text-ink">
+                                    {slot.spec.label}
+                                  </span>
+                                  {slot.spec.write && (
+                                    <span className="rounded-[4px] border border-hairline bg-surface-soft px-1 py-0.25 text-[10px] text-muted-ink">
+                                      writes ask
+                                    </span>
+                                  )}
+                                </div>
+                                {slot.spec.description && (
+                                  <p className="mt-0.5 text-[11px] text-muted-ink">
+                                    {slot.spec.description}
+                                  </p>
+                                )}
+                              </div>
+                              <span
+                                className={cn(
+                                  'shrink-0 font-mono text-[10.5px]',
+                                  bound ? 'text-ink' : 'text-warning-ink',
+                                )}
+                              >
+                                {bound
+                                  ? slot.boundServers.join(', ')
+                                  : slot.spec.required
+                                    ? 'Unbound'
+                                    : 'Optional'}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Declarative settings */}
+              {mod.settings.length > 0 && (
+                <div
+                  className="border-t border-hairline-soft pt-3.5"
+                  data-mod-settings-section={mod.id}
+                >
+                  <p className="mb-2.5 type-caption font-semibold text-ink">
+                    Settings
+                  </p>
+                  <div className="flex flex-col gap-3">
+                    {mod.settings.map(setting => {
+                      if (setting.type === 'boolean') {
+                        const checked = Boolean(setting.value);
+
+                        return (
+                          <div
+                            key={setting.key}
+                            className="flex items-start justify-between gap-3 type-caption"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <label
+                                htmlFor={`mod-setting-${setting.key}`}
+                                className="text-ink"
+                              >
+                                {setting.label}
+                              </label>
+                              {setting.description && (
+                                <p className="mt-0.5 text-muted-ink">
+                                  {setting.description}
+                                </p>
+                              )}
+                            </div>
+                            <Switch
+                              id={`mod-setting-${setting.key}`}
+                              checked={checked}
+                              aria-label={setting.label}
+                              onCheckedChange={(v: boolean) => {
+                                const targetModId = mod.id;
+                                void onSaveSettings({[setting.key]: v}).then(
+                                  res => {
+                                    if (res.ok) {
+                                      flashSettingsSaved(targetModId);
+                                    } else {
+                                      setSettingDraftState(prev => ({
+                                        modId: targetModId,
+                                        values:
+                                          prev.modId === targetModId
+                                            ? prev.values
+                                            : {},
+                                        saved: false,
+                                        error: res.error,
+                                      }));
+                                    }
+                                  },
+                                );
+                              }}
+                            />
+                          </div>
+                        );
+                      }
+
+                      if (setting.type === 'select') {
+                        const current =
+                          typeof setting.value === 'string'
+                            ? setting.value
+                            : (setting.options[0]?.value ?? '');
+
+                        const currentLabel =
+                          setting.options.find(o => o.value === current)
+                            ?.label ?? current;
+
+                        return (
+                          <div
+                            key={setting.key}
+                            className="flex flex-col gap-1 type-caption"
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-ink">{setting.label}</span>
+                              <SettingsSelect
+                                small
+                                label={currentLabel}
+                                value={current}
+                                options={setting.options}
+                                onValueChange={val => {
+                                  const targetModId = mod.id;
+                                  void onSaveSettings({
+                                    [setting.key]: val,
+                                  }).then(res => {
+                                    if (res.ok) {
+                                      flashSettingsSaved(targetModId);
+                                    } else {
+                                      setSettingDraftState(prev => ({
+                                        modId: targetModId,
+                                        values:
+                                          prev.modId === targetModId
+                                            ? prev.values
+                                            : {},
+                                        saved: false,
+                                        error: res.error,
+                                      }));
+                                    }
+                                  });
+                                }}
+                              />
+                            </div>
+                            {setting.description && (
+                              <p className="text-muted-ink">
+                                {setting.description}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      const displayed =
+                        setting.key in draftSettings
+                          ? draftSettings[setting.key]!
+                          : setting.value !== undefined
+                            ? String(setting.value)
+                            : '';
+
+                      return (
+                        <div
+                          key={setting.key}
+                          className="flex flex-col gap-1 type-caption"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor={`mod-setting-${setting.key}`}
+                              className="text-ink"
+                            >
+                              {setting.label}
+                            </label>
+                            {setting.isSet && (
+                              <button
+                                type="button"
+                                aria-label={`Reset ${setting.label}`}
+                                onClick={() => {
+                                  const targetModId = mod.id;
+                                  setSettingDraftState(prev => {
+                                    if (prev.modId !== mod.id) return prev;
+                                    const next = {...prev.values};
+                                    delete next[setting.key];
+
+                                    return {
+                                      ...prev,
+                                      values: next,
+                                      error: null,
+                                    };
+                                  });
+
+                                  void onSaveSettings({
+                                    [setting.key]: null,
+                                  }).then(res => {
+                                    if (res.ok) {
+                                      flashSettingsSaved(targetModId);
+                                    } else {
+                                      setSettingDraftState(prev => ({
+                                        modId: targetModId,
+                                        values:
+                                          prev.modId === targetModId
+                                            ? prev.values
+                                            : {},
+                                        saved: false,
+                                        error: res.error,
+                                      }));
+                                    }
+                                  });
+                                }}
+                                className="cursor-pointer rounded-(--radius-xs) type-caption text-muted-ink underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                          {setting.description && (
+                            <p className="text-muted-ink">
+                              {setting.description}
+                            </p>
+                          )}
+                          <Input
+                            id={`mod-setting-${setting.key}`}
+                            type={setting.type === 'number' ? 'number' : 'text'}
+                            min={
+                              setting.type === 'number'
+                                ? setting.min
+                                : undefined
+                            }
+                            max={
+                              setting.type === 'number'
+                                ? setting.max
+                                : undefined
+                            }
+                            step={
+                              setting.type === 'number'
+                                ? setting.step
+                                : undefined
+                            }
+                            value={displayed}
+                            onChange={e =>
+                              setDraftSetting(setting.key, e.target.value)
+                            }
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' && hasDraftSettings) {
+                                e.preventDefault();
+                                void saveDraftSettings();
+                              }
+                            }}
+                            placeholder={
+                              setting.placeholder ??
+                              (setting.default !== undefined
+                                ? String(setting.default)
+                                : undefined)
+                            }
+                            className="h-8 type-caption"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {settingsError && (
+                    <p
+                      role="alert"
+                      className="mt-2 type-caption text-error-ink"
+                    >
+                      {settingsError}
+                    </p>
+                  )}
+                  {(mod.settings.some(
+                    s => s.type === 'string' || s.type === 'number',
+                  ) ||
+                    settingsSavedNotice) && (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      {mod.settings.some(
+                        s => s.type === 'string' || s.type === 'number',
+                      ) && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!hasDraftSettings}
+                          onClick={() => void saveDraftSettings()}
+                        >
+                          Save settings
+                        </Button>
+                      )}
+                      {settingsSavedNotice && (
+                        <span className="inline-flex items-center gap-1 type-caption text-success-ink">
+                          <CheckIcon size={11} />
+                          Saved
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

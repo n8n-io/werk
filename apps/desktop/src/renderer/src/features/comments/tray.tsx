@@ -232,7 +232,7 @@ function TrayRow({
           )}
         </div>
       </div>
-      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/quote:opacity-100 focus-within:opacity-100">
+      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/quote:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
         <Button
           variant="ghost"
           size="icon-xs"

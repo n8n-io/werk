@@ -283,7 +283,11 @@ export function BlockGutter({
           <MenuBtn
             icon={ArrowUpIcon}
             label="Move up"
-            disabled={index === 0}
+            disabled={
+              index === 0 ||
+              (index === 1 &&
+                editor.state.doc.child(0).type.name === 'frontmatter')
+            }
             onClick={() => moveBlock(-1)}
           />
           <MenuBtn
@@ -325,7 +329,7 @@ function MenuBtn({
       onClick={onClick}
       className={
         danger
-          ? 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1 type-small text-danger-ink hover:bg-floor-hover disabled:opacity-40'
+          ? 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1 type-small text-error-ink hover:bg-floor-hover disabled:opacity-40'
           : 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1 type-small text-ink hover:bg-floor-hover disabled:cursor-default disabled:opacity-35'
       }
     >

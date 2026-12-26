@@ -209,7 +209,7 @@ async function recoverPlan(api, cwd, env) {
     assert.deepEqual(release, releaseAt(cwd, source));
   } else {
     if (mode === 'release') assert.equal(source, head);
-    assert.equal(release.target, 'desktop');
+    assert(['desktop', 'all'].includes(release.target));
     const {previous, version, notes} = release;
     assert([repository, legacyRepository].includes(previous.repository));
     assert(versionOf(previous.tag));
@@ -302,6 +302,7 @@ export async function planRelease(api, env, cwd, legacy) {
       head,
       mode,
       await history(api, legacy, JSON.parse(env.DRAFT_TAGS)),
+      env.COMBINED_ENABLED === 'true',
     );
 
     if (candidate.skip) return {operation: 'skip', reason: candidate.skip};

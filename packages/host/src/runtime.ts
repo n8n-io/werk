@@ -30,32 +30,6 @@ export {CloudSetupError};
 
 export type Runtime = ReturnType<typeof resolveRuntime>;
 
-// No mounts, permission escalation or retargeting, even on hosts that normally disable isolation.
-function orchestrationSandbox(): Sandbox {
-  const deny = (): never => {
-    throw new Error(
-      'Project orchestrators have no filesystem or shell access.',
-    );
-  };
-
-  const reject = async () => deny();
-
-  return {
-    mounts: [],
-    description: 'Project coordination only. No checkout or commands.',
-    platform: {os: 'none', release: '', shell: 'none'},
-    resolve: deny,
-    locate: deny,
-    readFile: reject,
-    writeFile: reject,
-    exec: reject,
-    run: reject,
-    readDir: reject,
-    stat: reject,
-    readAbsolute: reject,
-  };
-}
-
 /** The model and sandbox for a thread (or a blank one) in a project, or why the agent can't run there. */
 export function resolveRuntime(
   settings: SettingsStore,
@@ -87,8 +61,7 @@ export function resolveRuntime(
   const thread = threadId ? store.thread(threadId) : undefined;
   let sandbox: Sandbox;
 
-  if (thread?.orchestratorGroupId) sandbox = orchestrationSandbox();
-  else if (placement === 'cloud') {
+  if (placement === 'cloud') {
     if (!cloud) throw new Error('This host has no cloud sandboxes.');
     // Turned off, or a missing Daytona key or GitHub token, are settings problems, not the project's: thrown so the
     // page offers Settings.

@@ -277,7 +277,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         )}
         <ChevronRightIcon
           size={12}
-          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
+          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100 [@media(hover:none)]:opacity-100"
         />
       </summary>
       {!(renderBody || open) ? null : item.tool === 'run_script' ? (
@@ -345,7 +345,9 @@ function JobStatus({job}: {job: JobInfo}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 1000);
 
     return () => clearInterval(timer);
   }, [running]);
@@ -370,8 +372,8 @@ function JobStatus({job}: {job: JobInfo}) {
             <span className="text-[11.5px]">agent is waiting</span>
           )}
           <span className="relative inline-flex size-2">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
-            <span className="relative inline-flex size-2 rounded-full bg-success" />
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success-ink opacity-60" />
+            <span className="relative inline-flex size-2 rounded-full bg-success-ink" />
           </span>
           <span className="font-mono text-[11.5px] tabular-nums">
             {clock(now - job.startedAt)}
@@ -404,6 +406,31 @@ function JobStatus({job}: {job: JobInfo}) {
   );
 }
 
+// One shared 250ms ticker for all visible RunningIndicator rows instead of N independent 100ms intervals.
+const runningClockListeners = new Set<(now: number) => void>();
+let runningClockTimer: ReturnType<typeof setInterval> | null = null;
+
+function subscribeRunningClock(fn: (now: number) => void): () => void {
+  runningClockListeners.add(fn);
+
+  if (!runningClockTimer) {
+    runningClockTimer = setInterval(() => {
+      if (document.hidden) return;
+      const now = Date.now();
+      for (const listener of runningClockListeners) listener(now);
+    }, 250);
+  }
+
+  return () => {
+    runningClockListeners.delete(fn);
+
+    if (runningClockListeners.size === 0 && runningClockTimer) {
+      clearInterval(runningClockTimer);
+      runningClockTimer = null;
+    }
+  };
+}
+
 /** A running call's spinner and elapsed seconds since it started, at the row's right end. */
 function RunningIndicator({startedAt}: {startedAt?: number}) {
   const reduced = useReducedMotion();
@@ -412,9 +439,8 @@ function RunningIndicator({startedAt}: {startedAt?: number}) {
   const [now, setNow] = useState(fallbackStart);
   useEffect(() => {
     if (reduced) return;
-    const timer = setInterval(() => setNow(Date.now()), 100);
 
-    return () => clearInterval(timer);
+    return subscribeRunningClock(setNow);
   }, [reduced]);
 
   return (

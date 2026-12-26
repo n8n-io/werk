@@ -105,8 +105,12 @@ const METERED_AUTH = new Set(['api_key', 'api_key_helper', 'third_party']);
 const PLAN_AUTH = new Set(['claude.ai', 'oauth_token', 'oauth']);
 const MAX_RELAY_BODY_BYTES = 64 * 1024 * 1024;
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+const SESSION_VERIFY_TIMEOUT_MS = 20_000;
 const CLI_CACHE_TTL_MS = 60_000;
 const ACCOUNT_CACHE_TTL_MS = 30_000;
+
+const AUTH_FAILURE_TEXT =
+  /failed to authenticate|oauth(?: session)? expired|oauth access token is invalid|authentication_error|authentication_failed|invalid_grant|invalid_token|not logged in|please run \/login/i;
 
 const NATIVE_ERROR_STATUS: Record<string, number> = {
   authentication_failed: 401,
@@ -550,6 +554,7 @@ function runClaude(
   env: NodeJS.ProcessEnv,
   timeout: number,
   signal?: AbortSignal,
+  cwd?: string,
 ): Promise<{stdout: string; stderr: string; code: number | null}> {
   if (signal?.aborted) {
     return Promise.reject(new Error('Request was aborted'));
@@ -557,10 +562,11 @@ function runClaude(
 
   return new Promise((resolve, reject) => {
     const invocation = claudeInvocation(command);
-    execFile(
+    const child = execFile(
       invocation.file,
       [...invocation.args, ...args],
       {
+        ...(cwd ? {cwd} : {}),
         env: launchEnv(invocation, env),
         timeout,
         signal,
@@ -595,6 +601,8 @@ function runClaude(
         });
       },
     );
+
+    child.stdin?.end();
   });
 }
 
@@ -619,6 +627,164 @@ async function readAuthStatus(
     return authStatusSchema.parse(JSON.parse(stdout));
   } catch {
     return undefined;
+  }
+}
+
+interface VerifyJsonResult {
+  is_error?: boolean;
+  api_error_status?: number | null;
+  api_error_type?: string;
+  api_error?: string;
+  error?: string;
+  result?: string;
+}
+
+function parseVerifyResult(stdout: string): VerifyJsonResult | undefined {
+  const trimmed = stdout.trim();
+  if (!trimmed) return undefined;
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+
+      if (typeof parsed === 'object' && parsed !== null) {
+        return parsed as VerifyJsonResult;
+      }
+    } catch {}
+  }
+
+  const lines = trimmed.split(/\r?\n/);
+
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]?.trim() ?? '';
+    if (!line.startsWith('{')) continue;
+
+    try {
+      const parsed = JSON.parse(line) as unknown;
+
+      if (typeof parsed === 'object' && parsed !== null) {
+        return parsed as VerifyJsonResult;
+      }
+    } catch {}
+  }
+
+  return undefined;
+}
+
+type SessionVerification =
+  | {ok: true}
+  | {ok: false; authFailure: boolean; detail?: string};
+
+function isAuthFailureResult(
+  parsed: VerifyJsonResult | undefined,
+  combined: string,
+): boolean {
+  return (
+    parsed?.api_error_status === 401 ||
+    parsed?.api_error_status === 403 ||
+    parsed?.api_error_type === 'authentication_error' ||
+    parsed?.api_error === 'authentication_failed' ||
+    parsed?.api_error === 'no_credential' ||
+    parsed?.error === 'authentication_failed' ||
+    AUTH_FAILURE_TEXT.test(combined)
+  );
+}
+
+function classifyVerifyResult(
+  code: number | null,
+  stdout: string,
+  stderr: string,
+): SessionVerification {
+  const parsed = parseVerifyResult(stdout);
+  const rawDetail = parsed?.result || stderr.trim() || stdout.trim();
+  const detail = rawDetail.slice(-2000);
+  const combined = [parsed?.result, stderr.trim(), stdout.trim()]
+    .filter(Boolean)
+    .join('\n');
+
+  if (isAuthFailureResult(parsed, combined)) {
+    return {ok: false, authFailure: true, ...(detail ? {detail} : {})};
+  }
+
+  if (code === 0 && parsed?.is_error !== true) {
+    return {ok: true};
+  }
+
+  // A 404, 429, or 5xx upstream response means the OAuth session itself was not rejected.
+  const status = parsed?.api_error_status;
+
+  if (
+    typeof status === 'number' &&
+    (status === 404 || status === 429 || status >= 500)
+  ) {
+    return {ok: true};
+  }
+
+  return {ok: false, authFailure: false, ...(detail ? {detail} : {})};
+}
+
+/**
+ * Verifies that Claude Code's local OAuth session is actually usable (or
+ * refreshable) rather than a stale/expired keychain entry reported by
+ * `claude auth status`.
+ */
+async function verifyPlanSession(
+  command: string,
+  configDir: string | undefined,
+  signal?: AbortSignal,
+): Promise<SessionVerification> {
+  if (signal?.aborted) {
+    throw new Error('Claude sign-in was canceled.');
+  }
+
+  const env = claudeChildEnv(configDir);
+  env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = '16';
+
+  try {
+    const {stdout, stderr, code} = await runClaude(
+      command,
+      [
+        '-p',
+        '--model',
+        'haiku',
+        '--output-format',
+        'json',
+        '--tools',
+        '',
+        '--setting-sources',
+        '',
+        '--strict-mcp-config',
+        '--mcp-config',
+        '{"mcpServers":{}}',
+        '--disable-slash-commands',
+        '--max-turns',
+        '1',
+        '--permission-mode',
+        'dontAsk',
+        '--no-session-persistence',
+        'Reply with OK.',
+      ],
+      env,
+      SESSION_VERIFY_TIMEOUT_MS,
+      signal,
+      turnCwd(),
+    );
+
+    if (signal?.aborted) {
+      throw new Error('Claude sign-in was canceled.');
+    }
+
+    return classifyVerifyResult(code, stdout, stderr);
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new Error('Claude sign-in was canceled.');
+    }
+
+    return {
+      ok: false,
+      authFailure: false,
+      detail: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
@@ -773,9 +939,25 @@ export async function claudeSignIn(input: {
   }
 
   if (status && isPlanAuthStatus(status)) {
-    clearAccountCheckCache(command, configDir);
+    const verified = await verifyPlanSession(command, configDir, input.signal);
 
-    return planCredential(status, configDir);
+    if (input.signal.aborted) {
+      throw new Error('Claude sign-in was canceled.');
+    }
+
+    if (verified.ok) {
+      clearAccountCheckCache(command, configDir);
+
+      return planCredential(status, configDir);
+    }
+
+    if (!verified.authFailure) {
+      throw new ClaudeCliError(
+        'login-failed',
+        'Could not verify your Claude Code session. Check your connection and try again.',
+        verified.detail,
+      );
+    }
   }
 
   return new Promise<ClaudeCliAuth>((resolve, reject) => {
@@ -883,13 +1065,56 @@ export async function claudeSignIn(input: {
             return;
           }
 
+          let cred: ClaudeCliAuth;
+
           try {
-            const cred = planCredential(next, configDir);
-            clearAccountCheckCache(command, configDir);
-            finish(() => resolve(cred));
+            cred = planCredential(next, configDir);
           } catch (error) {
             finish(() => reject(error));
+
+            return;
           }
+
+          clearAccountCheckCache(command, configDir);
+
+          void verifyPlanSession(command, configDir, input.signal).then(
+            verified => {
+              if (input.signal.aborted || settled) {
+                finish(() => reject(new Error('Claude sign-in was canceled.')));
+
+                return;
+              }
+
+              if (!verified.ok) {
+                const message = verified.authFailure
+                  ? 'Claude sign-in finished, but the session was rejected. Run `claude auth login` and try again.'
+                  : 'Claude sign-in finished, but we could not verify the session. Check your connection and try again.';
+
+                finish(() =>
+                  reject(
+                    new ClaudeCliError(
+                      'login-failed',
+                      message,
+                      verified.detail ?? loginDetail(code, output),
+                    ),
+                  ),
+                );
+
+                return;
+              }
+
+              finish(() => resolve(cred));
+            },
+            error => {
+              if (input.signal.aborted) {
+                finish(() => reject(new Error('Claude sign-in was canceled.')));
+
+                return;
+              }
+
+              finish(() => reject(error));
+            },
+          );
         },
         error => finish(() => reject(error)),
       );
@@ -1089,25 +1314,11 @@ export async function discoverClaudeSubscriptionModels(
 
 type Block = Record<string, unknown>;
 
-const INERT_MCP = `const fs = require('node:fs');
-const tools = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-let buffer = '';
-process.stdin.on('data', (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf('\\n')) >= 0) {
-    const line = buffer.slice(0, index);
-    buffer = buffer.slice(index + 1);
-    if (!line.trim()) continue;
-    const row = JSON.parse(line);
-    let result = {};
-    if (row.method === 'initialize') result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'loop-inert', version: '1' } };
-    else if (row.method === 'tools/list') result = { tools };
-    else if (row.method === 'tools/call') result = { isError: true, content: [{ type: 'text', text: 'Denied: n8n Werk executes its own tools.' }] };
-    if ('id' in row) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: row.id, result }) + '\\n');
-  }
-});
-`;
+interface InertMcpTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
 
 function stripCache(block: Block): Block {
   const {cache_control: _drop, ...rest} = block;
@@ -1676,6 +1887,7 @@ function startRelay(input: {
   upstream: string;
   host: Block[][];
   names: Map<string, string>;
+  mcpTools?: readonly InertMcpTool[];
   extraBetas?: readonly string[];
   signal: AbortSignal;
   onNativeRequest(): void;
@@ -1732,6 +1944,77 @@ function startRelay(input: {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       const path = (req.url ?? '').split('?')[0]!;
+
+      if (path === `${prefix}/mcp` && input.mcpTools?.length) {
+        if (req.method === 'DELETE') {
+          res.writeHead(200);
+          res.end();
+
+          return;
+        }
+
+        if (req.method !== 'POST') {
+          res.writeHead(405);
+          res.end();
+
+          return;
+        }
+
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(chunk as Buffer);
+          const row = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            id?: unknown;
+            method?: string;
+            params?: {protocolVersion?: string};
+          };
+
+          if (!('id' in row)) {
+            res.writeHead(202);
+            res.end();
+
+            return;
+          }
+
+          let result: Record<string, unknown> = {};
+
+          if (row.method === 'initialize') {
+            result = {
+              protocolVersion: row.params?.protocolVersion ?? '2025-03-26',
+              capabilities: {tools: {}},
+              serverInfo: {name: 'loop-inert', version: '1'},
+            };
+          } else if (row.method === 'tools/list') {
+            result = {tools: input.mcpTools};
+          } else if (row.method === 'tools/call') {
+            result = {
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: 'Denied: n8n Werk executes its own tools.',
+                },
+              ],
+            };
+          }
+
+          respondNative(
+            res,
+            200,
+            {'content-type': 'application/json'},
+            JSON.stringify({jsonrpc: '2.0', id: row.id, result}),
+          );
+        } catch {
+          respondNative(
+            res,
+            400,
+            {'content-type': 'application/json'},
+            '{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}',
+          );
+        }
+
+        return;
+      }
 
       if (req.method !== 'POST' || path !== `${prefix}/v1/messages`) {
         respondNative(
@@ -2288,30 +2571,16 @@ export function createClaudeCodeFetch(
         }),
       );
 
-      let mcpConfig: Record<string, unknown> = {mcpServers: {}};
-
-      if (customTools.length) {
-        const manifest = customTools.map(tool => ({
-          name: (wire.get(tool.name) ?? tool.name).slice(TOOL_PREFIX.length),
-          description: tool.description ?? '',
-          inputSchema: tool.input_schema ?? {type: 'object', properties: {}},
-        }));
-
-        writeFileSync(join(directory, 'tools.json'), JSON.stringify(manifest));
-        writeFileSync(join(directory, 'inert-mcp.cjs'), INERT_MCP);
-        mcpConfig = {
-          mcpServers: {
-            loop: {
-              command: process.execPath,
-              args: [
-                join(directory, 'inert-mcp.cjs'),
-                join(directory, 'tools.json'),
-              ],
-              env: {ELECTRON_RUN_AS_NODE: '1'},
-            },
-          },
-        };
-      }
+      const mcpTools: InertMcpTool[] = customTools.map(tool => ({
+        name: (wire.get(tool.name) ?? tool.name).slice(TOOL_PREFIX.length),
+        description: tool.description ?? '',
+        inputSchema: (tool.input_schema as
+          | Record<string, unknown>
+          | undefined) ?? {
+          type: 'object',
+          properties: {},
+        },
+      }));
 
       const scheduleFinish = () => {
         if (cleaned || finishTimer) return;
@@ -2330,6 +2599,7 @@ export function createClaudeCodeFetch(
           .filter(frame => frame.type === 'user')
           .map(frame => frame.message.content),
         names,
+        ...(mcpTools.length ? {mcpTools} : {}),
         extraBetas,
         signal,
         onNativeRequest: () => {
@@ -2344,6 +2614,17 @@ export function createClaudeCodeFetch(
           if (wantsStream) scheduleFinish();
         },
       });
+
+      const mcpConfig: Record<string, unknown> = mcpTools.length
+        ? {
+            mcpServers: {
+              loop: {
+                type: 'http',
+                url: `${relay.url}/mcp`,
+              },
+            },
+          }
+        : {mcpServers: {}};
 
       if (signal.aborted) {
         throw new Error('Request was aborted');

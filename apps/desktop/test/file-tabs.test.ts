@@ -114,3 +114,32 @@ test('Cmd/Ctrl+clicking an already-open sidebar tab promotes it so it is not rep
     ['src/a.ts', 'src/b.ts'],
   );
 });
+
+test('Changes only replaces a preview in the selected pane', () => {
+  const left = openFileTabInList([], 'a.ts', {from: 'tree', diff: 'unstaged'});
+  const right = openFileTabInList(left.tabs, 'b.ts', {diff: 'unstaged'});
+  const inPane = (tab: FileTab) => tab.id !== left.id;
+  const clicked = openFileTabInList(right.tabs, 'c.ts', {
+    from: 'tree',
+    diff: 'staged',
+    inPane,
+  });
+
+  assert.deepEqual(
+    clicked.tabs.map(t => t.path),
+    ['a.ts', 'b.ts', 'c.ts'],
+  );
+
+  const next = openFileTabInList(clicked.tabs, 'd.ts', {
+    from: 'tree',
+    diff: 'unstaged',
+    inPane,
+  });
+
+  assert.deepEqual(
+    next.tabs.map(t => t.path),
+    ['a.ts', 'b.ts', 'd.ts'],
+  );
+
+  assert.equal(next.tabs[0]?.fromTree, true);
+});

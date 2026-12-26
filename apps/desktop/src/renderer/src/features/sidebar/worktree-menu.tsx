@@ -10,6 +10,7 @@ import type {
 import {
   CloudIcon,
   CopyIcon,
+  EyeOffIcon,
   FolderOpenIcon,
   FolderInputIcon,
   GitCompareIcon,
@@ -30,17 +31,40 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {defaultGroup, assignWorktree} from '@/features/workspace-groups/state';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 
+import type {PlaceAction} from './place-actions';
 import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
 
 /**
+ * A place's git actions as menu items. In a project's tree the row's icon, which opens them, gives way to the fold
+ * chevron under the pointer, so the menu offers them too.
+ */
+function actionItems(actions: PlaceAction[] | undefined): ReactNode {
+  if (!actions?.length) return null;
+
+  return actions.map(a => (
+    <DropdownMenuItem
+      key={a.key}
+      disabled={!!a.blocked}
+      title={a.blocked}
+      onClick={a.act}
+    >
+      <a.icon size={13} />
+      {a.label}
+      {a.hint && <span className={menuMetaClass}>{a.hint}</span>}
+    </DropdownMenuItem>
+  ));
+}
+
+/**
  * A worktree's menu: new thread, rename, its folder, resolving conflicts, removing it. Its git actions (merge from,
- * rebase, merge into) are in its row's actions picker.
+ * rebase, merge into) are in its row's actions picker, and here when `actions` is given.
  */
 export function worktreeMenu({
   project,
@@ -56,12 +80,15 @@ export function worktreeMenu({
   onSwap,
   placement,
   onRename,
+  onHide,
   onRemove,
   openConflicts,
   issueId,
   onLinkIssue,
   onUnlinkIssue,
+  actions,
 }: {
+  actions?: PlaceAction[];
   project: Project;
   worktree: Worktree;
   projectsOn?: boolean;
@@ -78,6 +105,8 @@ export function worktreeMenu({
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
+  /** Hides the worktree from the sidebar without deleting its folder or threads. */
+  onHide?: () => void;
   /**
    * Removes it behind the scenes, its row saying so. Never held back by other git work: the host removes it once that's
    * done.
@@ -167,7 +196,9 @@ export function worktreeMenu({
   return sections(
     <>
       <DropdownMenuItem
-        onClick={() => void host.newThread(project.id, worktree.id)}
+        onClick={() =>
+          void host.newThread(project.id, worktree.id).catch(() => {})
+        }
         disabled={!!worktree.problem}
       >
         <ComposeIcon size={13} />
@@ -241,16 +272,41 @@ export function worktreeMenu({
         </DropdownMenuItem>
       )}
     </>,
+    actionItems(actions),
     placement === 'local' && reveal(project.id, worktree.id),
     move,
-    merged && remove,
-    openConflicts && ws && hasConflicts(ws) && (
-      <DropdownMenuItem onClick={openConflicts}>
-        <GitMergeIcon size={13} />
-        Resolve conflicts…
-      </DropdownMenuItem>
+    merged && (
+      <>
+        {onHide && (
+          <DropdownMenuItem onClick={onHide}>
+            <EyeOffIcon size={13} />
+            Hide worktree
+          </DropdownMenuItem>
+        )}
+        {remove}
+      </>
     ),
-    !merged && remove,
+    // Its git actions, when listed above, already offer it.
+    !actions?.some(a => a.key === 'resolve') &&
+      openConflicts &&
+      ws &&
+      hasConflicts(ws) && (
+        <DropdownMenuItem onClick={openConflicts}>
+          <GitMergeIcon size={13} />
+          Resolve conflicts…
+        </DropdownMenuItem>
+      ),
+    !merged && (
+      <>
+        {onHide && (
+          <DropdownMenuItem onClick={onHide}>
+            <EyeOffIcon size={13} />
+            Hide worktree
+          </DropdownMenuItem>
+        )}
+        {remove}
+      </>
+    ),
   );
 }
 
@@ -279,7 +335,9 @@ export function mainMenu({
   openConflicts,
   onNewThread,
   onNewWorktree,
+  actions,
 }: {
+  actions?: PlaceAction[];
   project: Project;
   placement: Placement;
   status: WorktreeStatus | null;
@@ -318,18 +376,22 @@ export function mainMenu({
             </DropdownMenuItem>
           )}
         </>,
+        actionItems(actions),
         pl === 'local' && folder !== null && reveal(project.id, null),
       )}
       {pl === 'cloud' && cloudItems}
-      {openConflicts && status && hasConflicts(status.current) && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={openConflicts}>
-            <GitMergeIcon size={13} />
-            Resolve conflicts…
-          </DropdownMenuItem>
-        </>
-      )}
+      {!actions?.some(a => a.key === 'resolve') &&
+        openConflicts &&
+        status &&
+        hasConflicts(status.current) && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={openConflicts}>
+              <GitMergeIcon size={13} />
+              Resolve conflicts…
+            </DropdownMenuItem>
+          </>
+        )}
     </>
   );
 }

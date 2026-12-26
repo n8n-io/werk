@@ -102,7 +102,6 @@ export function ConnectStep({
   onConnect,
   onCancelSignIn,
   onContinue,
-  onSkipConnect,
   footer,
 }: {
   provider: ProviderId;
@@ -133,9 +132,7 @@ export function ConnectStep({
   onConnect: () => void;
   onCancelSignIn: () => void;
   onContinue: () => void;
-  /** Leaves without connecting; shown as "Skip this step" unless `footer` is given. */
-  onSkipConnect?: () => void;
-  /** Replaces the skip link under the card, e.g. a way out to Settings. */
+  /** Optional secondary action shown under the card, e.g. a way out to Settings. */
   footer?: ReactNode;
 }) {
   const [revealKey, setRevealKey] = useState(false);
@@ -810,32 +807,25 @@ export function ConnectStep({
             )}
           </div>
 
-          <div className="mt-5 flex justify-center">
-            {useSubscription && busy ? (
-              <button
-                key="cancel-sign-in"
-                type="button"
-                onClick={() => {
-                  refocusSignIn.current = true;
-                  onCancelSignIn();
-                }}
-                className="text-[13px] text-muted-soft transition-colors hover:text-ink"
-              >
-                Cancel sign-in
-              </button>
-            ) : (
-              (footer ?? (
+          {(useSubscription && busy) || footer ? (
+            <div className="mt-5 flex justify-center">
+              {useSubscription && busy ? (
                 <button
+                  key="cancel-sign-in"
                   type="button"
-                  disabled={busy}
-                  onClick={onSkipConnect}
-                  className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                  onClick={() => {
+                    refocusSignIn.current = true;
+                    onCancelSignIn();
+                  }}
+                  className="text-[13px] text-muted-soft transition-colors hover:text-ink"
                 >
-                  Skip this step
+                  Cancel sign-in
                 </button>
-              ))
-            )}
-          </div>
+              ) : (
+                footer
+              )}
+            </div>
+          ) : null}
         </>
       )}
     </div>

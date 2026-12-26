@@ -77,8 +77,6 @@ import {createGithubWriteGate} from './github-write-gate';
 import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
-import {reportChildOutcome} from './issues/orchestrator-context';
-import {isPastOrchestrator} from './issues/project-members';
 import {projectsEnabled} from './issues/projects-flag';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
@@ -133,6 +131,7 @@ import {
   workspaceView,
 } from './views/workspace';
 import {WorkspaceFeed} from './workspace-feed';
+import {WorkspaceFileIndex} from './workspace/file-index';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
@@ -152,6 +151,17 @@ export interface LocalPlaces {
 }
 
 /** Everything host handlers work with: the stores, live threads, and the views pushed to clients. */
+/** Classifies a failed tool summary for telemetry without treating routine fs/network errors as app exceptions. */
+export function classifyToolError(
+  summary: string,
+): 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception' {
+  if (/unknown tool/i.test(summary)) return 'unknown_tool';
+  if (/invalid|parse|schema/i.test(summary)) return 'parse_error';
+  if (/exception|uncaught|crash/i.test(summary)) return 'exception';
+
+  return 'tool_error';
+}
+
 export class AppContext {
   /** The bundled catalog until models.dev has been fetched or read from cache. */
   catalog: Catalog = snapshotCatalog();
@@ -170,6 +180,7 @@ export class AppContext {
   readonly queue: MessageQueue;
   /** Per-thread commit attribution: which models' subagents assisted work not yet committed. */
   private readonly commitTrackers = new Map<string, CommitAttributionTracker>();
+  private readonly ensuredDirs = new Set<string>();
   /** Git changes waiting for their places' threads to finish their turns. */
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
@@ -182,6 +193,8 @@ export class AppContext {
   botEvents?: BotEvents;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
+  /** Bounded in-memory filename index shared across workspace file searches. */
+  readonly fileIndex = new WorkspaceFileIndex();
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
   readonly checkoutWatch: CheckoutWatch;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
@@ -245,7 +258,6 @@ export class AppContext {
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
   /** Includes startup and final lease release, even when the session isn't running yet or anymore. */
-  private readonly orchestratorTurns = new Map<string, Promise<void>>();
   /** Active turn write-lease heartbeat timers keyed by thread id. */
   private readonly turnLeases = new Map<
     string,
@@ -488,7 +500,6 @@ export class AppContext {
         if (
           meta &&
           !meta.reviewOf &&
-          !meta.orchestratorGroupId &&
           meta.placement === 'local' &&
           !this.bots.ofProject(meta.projectId)
         ) {
@@ -632,6 +643,7 @@ export class AppContext {
           push('mcpChanged', null);
           this.follows?.sync();
           this.botEvents?.sync();
+          this.mods?.onMcpChanged();
         },
       });
 
@@ -777,14 +789,6 @@ export class AppContext {
             this.threads.cachedEvents(threadId),
           );
 
-        if (
-          event.type === 'turn.finished' &&
-          !event.withdrawn &&
-          store.thread(threadId)?.startedBy
-        )
-          void reportChildOutcome(this, threadId).catch(err =>
-            console.warn('Could not report delegated work', err),
-          );
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
         if (this.settings.featureFlag('mods'))
@@ -854,19 +858,7 @@ export class AppContext {
               : undefined;
 
             const mcpServer = parts && parts.length >= 3 ? parts[1] : undefined;
-            const errorType:
-              | 'tool_error'
-              | 'parse_error'
-              | 'unknown_tool'
-              | 'exception' = /unknown tool/i.test(event.summary)
-              ? 'unknown_tool'
-              : /invalid|parse|schema/i.test(event.summary)
-                ? 'parse_error'
-                : /exception|uncaught|crash|enoent|eacces|econn/i.test(
-                      event.summary,
-                    )
-                  ? 'exception'
-                  : 'tool_error';
+            const errorType = classifyToolError(event.summary);
 
             this.telemetry.track('tool_failed', {
               tool_name: toolName,
@@ -979,7 +971,6 @@ export class AppContext {
           if (
             meta &&
             !meta.reviewOf &&
-            !meta.orchestratorGroupId &&
             meta.placement === 'local' &&
             !this.bots.ofProject(meta.projectId)
           ) {
@@ -1009,8 +1000,7 @@ export class AppContext {
       },
       onTurnFinished: threadId => {
         const meta = store.thread(threadId);
-        if (meta && !meta.orchestratorGroupId)
-          void this.snapshots?.request(threadId);
+        if (meta) void this.snapshots?.request(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
         const cloud = meta && store.project(meta.projectId)?.cloud;
         if (
@@ -1044,7 +1034,6 @@ export class AppContext {
         if (
           meta &&
           !meta.reviewOf &&
-          !meta.orchestratorGroupId &&
           meta.placement === 'local' &&
           !this.bots.ofProject(meta.projectId)
         ) {
@@ -1085,7 +1074,6 @@ export class AppContext {
         setImmediate(() => {
           const meta = store.thread(threadId);
           if (!meta || this.threads.running(threadId)) return;
-          if (meta.orchestratorGroupId && meta.archivedAt) return;
           const wasActive = store.activeThreadId === threadId;
           this.threads.discard(threadId);
           this.queue.clear(threadId);
@@ -1115,7 +1103,7 @@ export class AppContext {
         this.threadsIn(place).filter(id => this.threads.status(id) !== 'idle'),
       placeOf: threadId => {
         const t = store.thread(threadId);
-        if (!t || t.orchestratorGroupId) return undefined;
+        if (!t) return undefined;
         const {worktreeId} = t;
         const w = store.projectRepo.worktree(t.projectId, worktreeId);
 
@@ -1203,19 +1191,40 @@ export class AppContext {
 
     const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
 
-    const mem = await composeMemory({
-      env,
-      storage,
-      settings,
-      store,
-      events,
-      memoryModel: (projectId, threadId) =>
-        ctx.runtime(projectId, threadId).memoryModel,
-      skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
-      extraSkillRoots: () => ctx.skillSources.extraRoots(),
-      learnedFor: projectId => ctx.learnedFor(projectId),
-      telemetry: ctx.telemetry,
-    });
+    // Warm the active thread's tail in parallel with subsystem opens so the first sessionView() is instant.
+    if (store.activeThreadId) {
+      ctx.threads.prefetch(store.activeThreadId);
+    }
+
+    const todos = new TodoService(ctx);
+    const wantsMcpEvents = Boolean(
+      env.mcpEvents && ctx.mcpService && !env.ephemeral && !env.reviewProfile,
+    );
+
+    const [mem, bots, mods, , threadRoutines, follows] = await Promise.all([
+      composeMemory({
+        env,
+        storage,
+        settings,
+        store,
+        events,
+        memoryModel: (projectId, threadId) =>
+          ctx.runtime(projectId, threadId).memoryModel,
+        skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
+        extraSkillRoots: () => ctx.skillSources.extraRoots(),
+        learnedFor: projectId => ctx.learnedFor(projectId),
+        telemetry: ctx.telemetry,
+      }),
+      composeBots(ctx),
+      composeMods(ctx),
+      todos.open(),
+      composeThreadRoutines(ctx),
+      wantsMcpEvents && ctx.mcpService
+        ? import('./threads/thread-follows').then(({ThreadFollows}) =>
+            ThreadFollows.open(ctx, ctx.mcpService!, {sync: false}),
+          )
+        : Promise.resolve(undefined),
+    ]);
 
     (ctx as {memory: HostMemoryStore}).memory = mem.memory;
     (ctx as {memoryCalls: MemoryCallLog}).memoryCalls = mem.memoryCalls;
@@ -1224,24 +1233,16 @@ export class AppContext {
     (ctx as {dreamer: Dreamer}).dreamer = mem.dreamer;
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
-    (ctx as {bots: Bots}).bots = await composeBots(ctx);
-    (ctx as {mods: ModManager}).mods = await composeMods(ctx);
-    const todos = new TodoService(ctx);
-    await todos.open();
+    (ctx as {bots: Bots}).bots = bots;
+    (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
     moveOldAutomations(ctx);
     ctx.bots.start();
-    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
-      await composeThreadRoutines(ctx);
+    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;
 
-    if (
-      env.mcpEvents &&
-      ctx.mcpService &&
-      !env.ephemeral &&
-      !env.reviewProfile
-    ) {
-      const {ThreadFollows} = await import('./threads/thread-follows');
-      ctx.follows = await ThreadFollows.open(ctx, ctx.mcpService);
+    if (wantsMcpEvents && ctx.mcpService) {
+      ctx.follows = follows;
+      ctx.follows?.sync();
       const {BotEvents} = await import('./bots/bot-events');
       ctx.botEvents = await BotEvents.open(ctx, ctx.mcpService);
 
@@ -1272,7 +1273,6 @@ export class AppContext {
     return this.store.threads
       .filter(
         t =>
-          !t.orchestratorGroupId &&
           t.projectId === place.projectId &&
           t.worktreeId === place.worktreeId &&
           (place.worktreeId !== null || t.placement === place.placement),
@@ -1295,7 +1295,7 @@ export class AppContext {
   /** The repositories a thread works in, wherever it runs. */
   threadRepos(threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
-    if (!meta || meta.orchestratorGroupId) return Promise.resolve([]);
+    if (!meta) return Promise.resolve([]);
     if (this.isCloudThread(threadId))
       return this.cloud.repos(meta.projectId, threadId).catch(() => []);
 
@@ -1310,63 +1310,17 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    message: OutgoingMessage,
+    {
+      text,
+      attachments,
+      intent,
+      external,
+      edited,
+      typed,
+      firstTurn,
+    }: OutgoingMessage,
     canStart?: () => boolean,
   ): Promise<void> {
-    const meta = this.store.thread(threadId);
-
-    if (meta?.orchestratorGroupId) {
-      // Don't let a queued restart even acquire a lease while deletion drains the previous turn.
-      if (
-        !this.store
-          .project(meta.projectId)
-          ?.groups?.some(g => g.id === meta.orchestratorGroupId)
-      )
-        throw new Error('This project orchestrator is no longer active.');
-      // A turn would bring it back beside the current one.
-      if (isPastOrchestrator(this.store, meta))
-        throw new Error(
-          'This Orchestrator conversation is archived. Continue in the project’s current one.',
-        );
-      const previous = this.orchestratorTurns.get(threadId);
-
-      if (previous) {
-        if (this.threads.running(threadId))
-          throw new Error('The agent is still working.');
-        await previous;
-
-        return this.startTurn(threadId, message, canStart);
-      }
-    }
-
-    const starting = this.beginTurn(threadId, message, canStart);
-
-    if (meta?.orchestratorGroupId) {
-      const done = starting
-        .then(({finished}) => finished)
-        .catch(() => {}) // Startup failures go to the caller below.
-        .finally(() => {
-          this.orchestratorTurns.delete(threadId);
-        });
-
-      this.orchestratorTurns.set(threadId, done);
-    }
-
-    await starting;
-  }
-
-  /** The group has gone: keep the session registered until turn.finished and its writes have landed. */
-  async drainOrchestrator(threadId: string): Promise<void> {
-    this.threads.liveSession(threadId)?.cancel();
-    await this.orchestratorTurns.get(threadId);
-    await this.threads.flush(threadId);
-  }
-
-  private async beginTurn(
-    threadId: string,
-    {text, attachments, intent, external, edited, firstTurn}: OutgoingMessage,
-    canStart?: () => boolean,
-  ): Promise<{finished: Promise<void>}> {
     if (this.startingTurns.has(threadId) || this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
     }
@@ -1398,19 +1352,7 @@ export class AppContext {
         throw new Error('The agent is still working.');
       }
 
-      // A group may have disappeared or rotated to a newer conversation while the session was loading.
       const meta = this.store.thread(threadId);
-      if (
-        meta?.orchestratorGroupId &&
-        !this.store
-          .project(meta.projectId)
-          ?.groups?.some(g => g.id === meta.orchestratorGroupId)
-      )
-        throw new Error('This project orchestrator is no longer active.');
-      if (isPastOrchestrator(this.store, meta))
-        throw new Error(
-          'This Orchestrator conversation is archived. Continue in the project’s current one.',
-        );
 
       if (canStart && !canStart())
         throw new Error('This delivery is no longer ready.');
@@ -1463,7 +1405,7 @@ export class AppContext {
     this.pendingTurnTokens.set(threadId, turnToken);
 
     try {
-      const finished = withUsage(
+      void withUsage(
         {
           threadId,
           observer: createTelemetryAiObserver(this.telemetry),
@@ -1477,6 +1419,7 @@ export class AppContext {
               ...(intent ? {intent} : {}),
               ...(external ? {external} : {}),
               ...(edited ? {edited: true} : {}),
+              ...(typed ? {typed: true} : {}),
             },
             firstTurn,
           ),
@@ -1500,8 +1443,6 @@ export class AppContext {
 
           return this.releaseTurnLease(threadId, renewal);
         });
-
-      return {finished};
     } finally {
       this.startingTurns.delete(threadId);
     }
@@ -1563,7 +1504,11 @@ export class AppContext {
       readOnly.push(learned.dir);
 
       try {
-        mkdirSync(learned.stateRoot, {recursive: true});
+        if (!this.ensuredDirs.has(learned.stateRoot)) {
+          mkdirSync(learned.stateRoot, {recursive: true});
+          this.ensuredDirs.add(learned.stateRoot);
+        }
+
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
@@ -1576,7 +1521,11 @@ export class AppContext {
 
     if (bot) {
       botDir = botFolder(this.env.dataDir, bot.id);
-      mkdirSync(botDir, {recursive: true});
+
+      if (!this.ensuredDirs.has(botDir)) {
+        mkdirSync(botDir, {recursive: true});
+        this.ensuredDirs.add(botDir);
+      }
     }
 
     const runtime = resolveRuntime(

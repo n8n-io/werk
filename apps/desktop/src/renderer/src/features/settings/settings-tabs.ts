@@ -95,9 +95,10 @@ export const SETTINGS_TABS = [
     id: 'mods',
     label: 'Mods',
     icon: BlocksIcon,
-    blurb: 'Add-ons you ask n8n Werk to build.',
+    blurb:
+      'Extend n8n Werk with custom panels, rail apps, artefact tabs, MCP integrations, and agent tools.',
     keywords:
-      'mods plugins extensions add-ons hooks telegram notifications custom',
+      'mods plugins extensions add-ons hooks panels rail artefact tabs mcp tools werkmod import export telegram notifications custom',
     flag: 'mods' satisfies FeatureFlagId,
   },
   {
@@ -131,7 +132,7 @@ export const SETTINGS_TABS = [
     icon: WrenchIcon,
     blurb: 'Import from other tools, or reset n8n Werk on this computer.',
     keywords:
-      'import migrate bring over claude code codex cursor orca factory reset clear delete erase wipe all data start over onboarding setup',
+      'import migrate bring over claude code codex cursor orca t3 code t3code factory reset clear delete erase wipe all data start over onboarding setup',
     localOnly: true,
   },
 ] as const;

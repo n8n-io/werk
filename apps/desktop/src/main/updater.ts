@@ -41,6 +41,62 @@ const RELEASES_URL =
 /** How many releases Settings › Updates lists. */
 const RELEASES_SHOWN = 5;
 
+const TRANSIENT_UPDATER_CODES = new Set([
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EPIPE',
+]);
+
+const TRANSIENT_UPDATER_MESSAGE =
+  /net::ERR_|\bHttpError\b|Unable to find latest version on GitHub|Cannot find latest|GitHub answered|fetch failed|socket hang up|network timeout|timed out|\b(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPIPE|UND_ERR_)/i;
+
+/** Expected offline/network/HTTP feed-fetch failures during update checks or downloads. */
+export function isTransientUpdaterError(
+  error: Error,
+  stage: 'check' | 'download' | 'install',
+): boolean {
+  if (stage === 'install') return false;
+
+  if (
+    error.name === 'HttpError' ||
+    error.name === 'AbortError' ||
+    error.name === 'TimeoutError'
+  ) {
+    return true;
+  }
+
+  const withCode = error as Error & {
+    code?: unknown;
+    statusCode?: unknown;
+    cause?: {code?: unknown};
+  };
+
+  if (typeof withCode.statusCode === 'number' && withCode.statusCode >= 400) {
+    return true;
+  }
+
+  const code =
+    typeof withCode.code === 'string'
+      ? withCode.code
+      : typeof withCode.cause?.code === 'string'
+        ? withCode.cause.code
+        : undefined;
+
+  if (
+    code &&
+    (TRANSIENT_UPDATER_CODES.has(code) || code.startsWith('UND_ERR_'))
+  ) {
+    return true;
+  }
+
+  return TRANSIENT_UPDATER_MESSAGE.test(error.message ?? '');
+}
+
 /** The newest published releases, drafts and pre-releases left out. */
 async function fetchReleases(): Promise<ReleaseInfo[]> {
   const res = await fetch(RELEASES_URL, {
@@ -203,7 +259,10 @@ export class Updater {
 
     const telemetry = getMainTelemetry();
     telemetry.track('update_failed', {stage});
-    telemetry.captureError(e, {error_source: 'updater', handled: true});
+
+    if (!isTransientUpdaterError(e, stage)) {
+      telemetry.captureError(e, {error_source: 'updater', handled: true});
+    }
 
     // A download that's already done stays installable even if a later check or newer download fails.
     if (this.readyVersion) {
@@ -374,9 +433,15 @@ export class Updater {
     // The shutdown and the bundle swap take several seconds; hide the windows so the click visibly does something.
     for (const win of BrowserWindow.getAllWindows()) win.hide();
     // A hung MCP server or shell mustn't keep the update from installing.
+    let shutdownTimedOut = false;
     await Promise.race([
       this.beforeInstall().catch(() => undefined),
-      new Promise(resolve => setTimeout(resolve, INSTALL_SHUTDOWN_MS)),
+      new Promise<void>(resolve =>
+        setTimeout(() => {
+          shutdownTimedOut = true;
+          resolve();
+        }, INSTALL_SHUTDOWN_MS),
+      ),
     ]);
 
     // With autoInstallOnAppQuit = false on macOS, Squirrel.Mac only fetches and unpacks the staged zip after
@@ -399,6 +464,11 @@ export class Updater {
     }
 
     if (appImageUpdate) app.quit();
+    else if (process.platform === 'win32')
+      // Per-user NSIS install: upgrade silently when shutdown finished cleanly; if shutdown
+      // timed out (child processes may still hold file locks), run non-silently so NSIS can
+      // surface retry/close prompts instead of failing silently.
+      this.updater.quitAndInstall(!shutdownTimedOut, true);
     else this.updater.quitAndInstall();
   }
 

@@ -63,12 +63,14 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {blockLeave} from '@/lib/unsaved-changes';
 import {cn} from '@/lib/utils';
 
+import {NewWorkspacePage} from './new-workspace-page';
 import {projectChanged} from './project-draft';
 import {ProjectIconPicker} from './project-icon';
 import {PROJECT_TABS, type ProjectTabId} from './project-tabs';
 import {SourceIcon} from './source-icon';
 import {
   addableKinds,
+  useWslDistros,
   draftName,
   repoInput,
   sourceDetail,
@@ -392,6 +394,8 @@ function ProjectEditor({
   };
 
   if (!project) {
+    if (onLaptop) return <NewWorkspacePage onClose={onClose} />;
+
     return (
       <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
         <PageBody>
@@ -412,13 +416,14 @@ function ProjectEditor({
                 <SettingsRow
                   title="Name and icon"
                   description="Shown in the sidebar and the title bar."
+                  controlClassName="max-md:w-full"
                 >
-                  <div className="flex items-center gap-2 max-md:w-full">
+                  <div className="flex max-w-full items-center gap-2 max-md:w-full">
                     <ProjectIconPicker value={icon} onChange={setIcon} />
                     <Input
                       id="project-name"
                       aria-label="Workspace name"
-                      className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                      className="h-8 w-64 min-w-0 max-md:flex-1"
                       value={name}
                       onChange={e => setName(e.target.value)}
                       placeholder={
@@ -507,13 +512,14 @@ function ProjectEditor({
               <SettingsRow
                 title="Name and icon"
                 description="Shown in the sidebar and the title bar."
+                controlClassName="max-md:w-full"
               >
-                <div className="flex items-center gap-2 max-md:w-full">
+                <div className="flex max-w-full items-center gap-2 max-md:w-full">
                   <ProjectIconPicker value={icon} onChange={setIcon} />
                   <Input
                     id="project-name"
                     aria-label="Workspace name"
-                    className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                    className="h-8 w-64 min-w-0 max-md:flex-1"
                     value={name}
                     onChange={e => setName(e.target.value)}
                     placeholder={drafts[0]?.name ?? 'My workspace'}
@@ -837,7 +843,8 @@ function AddMenu({
   className?: string;
   variant?: 'ghost' | 'outline';
 }) {
-  const kinds = addableKinds();
+  const wslDistros = useWslDistros();
+  const kinds = addableKinds(wslDistros);
   const [typingUrl, setTypingUrl] = useState(false);
   if (kinds.length === 0) return null;
 
@@ -893,7 +900,10 @@ function AddMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {kinds.map(k => (
-          <DropdownMenuItem key={k.kind} onClick={() => void choose(k)}>
+          <DropdownMenuItem
+            key={k.key ?? k.kind}
+            onClick={() => void choose(k)}
+          >
             <SourceIcon kind={k.kind} size={13} />
             {k.label}
           </DropdownMenuItem>
@@ -930,7 +940,7 @@ function RepoUrlForm({
   return (
     <div
       className={cn(
-        'flex items-center gap-2 max-md:w-full max-md:flex-wrap',
+        'flex max-w-full grow flex-wrap items-center justify-end gap-2',
         className,
       )}
     >
@@ -939,7 +949,7 @@ function RepoUrlForm({
         value={url}
         placeholder="https://github.com/owner/repo"
         aria-label="Repository URL"
-        className="h-8 min-w-64 max-md:min-w-0 max-md:flex-1"
+        className="h-8 min-w-0 flex-1 basis-56"
         onChange={e => setUrl(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter') {

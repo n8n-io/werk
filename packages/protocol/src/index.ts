@@ -411,6 +411,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
       external: ExternalOrigin.optional(),
       /** Set when this message replaced an earlier one via rewind-and-resend. */
       edited: z.literal(true).optional(),
+      /** Set only when the user wrote the text themselves in the app's composer (see `turn.started`). */
+      typed: z.literal(true).optional(),
     })
     .refine(
       m => m.text.trim() || m.attachments?.length,
@@ -533,6 +535,12 @@ export const CoreEvent = z.discriminatedUnion('type', [
     external: ExternalOrigin.optional(),
     /** Set when the user edited a past message and rewound the thread from this turn. */
     edited: z.literal(true).optional(),
+    /**
+     * Set only when the user wrote the message themselves in the app's composer. Absent for every prompt something
+     * else wrote (another thread or agent, a bot, a schedule, a ticket or task launch, a button of the app, an outside
+     * channel) and in threads saved before it was recorded: what such a turn may not do on the user's word alone.
+     */
+    typed: z.literal(true).optional(),
     /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */
     runtime: TurnRuntime.optional(),
   }),
@@ -765,6 +773,13 @@ export const CoreEvent = z.discriminatedUnion('type', [
      * clients drop the turn and give the message back to the user. Only on `cancelled` turns.
      */
     withdrawn: z.boolean().optional(),
+    /** Provider-measured context size and the history length it covers, for restoring the budget on reload. */
+    measuredContext: z
+      .object({
+        tokens: z.number().nonnegative(),
+        messages: z.number().int().nonnegative(),
+      })
+      .optional(),
   }),
   /**
    * A subagent started working on a task for a `spawn_agent` call. Its own transcript is saved apart from the thread's;

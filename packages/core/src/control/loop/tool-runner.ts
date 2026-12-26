@@ -1,6 +1,3 @@
-import {realpathSync} from 'node:fs';
-import path from 'node:path';
-
 import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import type {ToolResultPart} from 'ai';
 
@@ -20,6 +17,7 @@ import {
   type ToolImage,
   type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
+import {fileKey} from '../capabilities/tools/file-queue.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
 import type {ApprovalFlow} from '../policy/approval-flow.ts';
 import type {ReviewProfile} from '../review-profile.ts';
@@ -32,21 +30,8 @@ const MAX_EVENT_OUTPUT = 50_000;
 /** Most calls from one model reply that run at the same time. */
 const MAX_PARALLEL_CALLS = 8;
 
-const CASE_INSENSITIVE_FS =
-  process.platform === 'darwin' || process.platform === 'win32';
-
-/** Canonical overlap key for a resolved file path (resolves symlinks when present and folds case on darwin/win32). */
-function overlapKey(resolved: string): string {
-  let canonical = resolved;
-
-  try {
-    canonical = realpathSync.native(resolved);
-  } catch {
-    // File may not exist yet (e.g. write_file creating a new file); fall back to the resolved path.
-  }
-
-  return CASE_INSENSITIVE_FS ? canonical.toLowerCase() : canonical;
-}
+/** Window to coalesce rapid parallel tool checkpoints before flushing to disk/DB. */
+const CHECKPOINT_COALESCE_MS = 250;
 
 /** A call the model made, waiting to run. */
 export interface PendingCall {
@@ -85,7 +70,14 @@ export interface ToolRunnerHost {
 
 /** Runs a model reply's tool calls for a session: approval, middleware, the tool itself, and its result as history keeps it. */
 export class ToolRunner {
+  private activeFlush: (() => void) | undefined;
+
   constructor(private readonly host: ToolRunnerHost) {}
+
+  /** Flushes any coalesced tool checkpoint immediately (e.g. before app shutdown). */
+  flushCheckpoint(): void {
+    this.activeFlush?.();
+  }
 
   /**
    * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
@@ -100,11 +92,11 @@ export class ToolRunner {
   ): Promise<ReadonlyMap<string, ToolResultMeta>> {
     const metas = new Map<string, ToolResultMeta>();
 
-    const runOne = async (call: PendingCall) => {
+    const runOne = async (call: PendingCall, onDone: () => void) => {
       const {part, meta} = await this.runTool(call, signal, usage);
       if (meta) metas.set(call.toolCallId, meta);
       pending.push(part);
-      this.host.checkpoint(pending);
+      onDone();
     };
 
     let i = 0;
@@ -143,17 +135,68 @@ export class ToolRunner {
       }
 
       if (end === i) {
-        await runOne(calls[i]!);
+        await runOne(calls[i]!, () => this.host.checkpoint(pending));
         i++;
         continue;
       }
 
-      const settled = await Promise.allSettled(calls.slice(i, end).map(runOne));
+      // Coalesce rapid completions within a parallel batch to avoid O(K^2) checkpoint
+      // serialization and per-tool fsync/DB transactions while preserving crash recovery
+      // for long-running sibling tools.
+      let dirty = false;
+      let coalesceTimer: ReturnType<typeof setTimeout> | undefined;
+      let hasCheckpointError = false;
+      let checkpointError: unknown;
+
+      const flushCheckpoint = () => {
+        if (coalesceTimer) {
+          clearTimeout(coalesceTimer);
+          coalesceTimer = undefined;
+        }
+
+        if (!dirty) return;
+        dirty = false;
+        this.host.checkpoint(pending);
+      };
+
+      const flushFromTimer = () => {
+        try {
+          flushCheckpoint();
+        } catch (err) {
+          if (!hasCheckpointError) {
+            hasCheckpointError = true;
+            checkpointError = err;
+          }
+        }
+      };
+
+      const scheduleCheckpoint = () => {
+        dirty = true;
+
+        if (!coalesceTimer) {
+          coalesceTimer = setTimeout(flushFromTimer, CHECKPOINT_COALESCE_MS);
+          coalesceTimer.unref?.();
+        }
+      };
+
+      this.activeFlush = flushCheckpoint;
+      let settled: PromiseSettledResult<void>[];
+
+      try {
+        settled = await Promise.allSettled(
+          calls.slice(i, end).map(call => runOne(call, scheduleCheckpoint)),
+        );
+      } finally {
+        this.activeFlush = undefined;
+        flushCheckpoint();
+      }
+
       const failed = settled.find(
         (s): s is PromiseRejectedResult => s.status === 'rejected',
       );
 
       if (failed) throw failed.reason;
+      if (hasCheckpointError) throw checkpointError;
       i = end;
     }
 
@@ -205,17 +248,7 @@ export class ToolRunner {
     const rawPaths =
       parsed.ok && def.policy.paths ? def.policy.paths(parsed.input) : [];
 
-    const paths = rawPaths.map(p => {
-      let resolved: string;
-
-      try {
-        resolved = this.host.opts.sandbox.resolve(p);
-      } catch {
-        resolved = path.resolve(p);
-      }
-
-      return overlapKey(resolved);
-    });
+    const paths = rawPaths.map(p => fileKey(this.host.opts.sandbox, p));
 
     // A write without explicit target paths can't be safely checked for overlap.
     if (writes && paths.length === 0) return none;
@@ -260,6 +293,7 @@ export class ToolRunner {
         id: undefined,
         ...r.meta?.spill,
         toolOutputFiles: this.host.opts.sandbox.toolOutputFiles,
+        scriptMode: Boolean(this.host.tools().run_script),
       });
 
       const finalResult = spilled === r.output ? r : {...r, output: spilled};

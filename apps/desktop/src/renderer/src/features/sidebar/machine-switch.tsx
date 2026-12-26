@@ -53,7 +53,7 @@ export function MachineSwitch({
             title={label}
             onClick={e => e.stopPropagation()}
             onPointerDown={e => e.stopPropagation()}
-            className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2 text-[11px] font-medium text-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft"
+            className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2 text-[11px] font-medium text-ink transition-colors duration-(--duration-fast) hover:bg-floor-hover"
           />
         }
       >

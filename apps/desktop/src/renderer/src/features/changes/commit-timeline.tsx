@@ -51,14 +51,14 @@ export function SectionHeading({
       {collapsible && (
         <ChevronRightIcon
           size={12}
-          className={cn('transition-transform', open && 'rotate-90')}
+          className={cn('shrink-0 transition-transform', open && 'rotate-90')}
         />
       )}
       <span className="truncate">{title}</span>
       {count !== undefined && (
         <span
           title={countTitle}
-          className="rounded-full bg-surface px-1.5 py-[1px] font-mono text-[10px] text-muted-soft tabular-nums"
+          className="text-[11px] font-normal text-muted-soft opacity-70 tabular-nums"
         >
           {count}
         </span>
@@ -69,7 +69,7 @@ export function SectionHeading({
   return (
     <div
       className={cn(
-        'flex items-center justify-between gap-2 px-1.5 whitespace-nowrap',
+        'flex min-h-6 items-center justify-between gap-1 px-2 whitespace-nowrap',
         (!collapsible || open) && 'mb-1.5',
       )}
     >
@@ -174,6 +174,7 @@ export function CommitTimeline({
                 <TooltipTrigger
                   render={
                     <SidebarAction
+                      className="-mr-1"
                       aria-label="Refresh commits"
                       onClick={onRefresh}
                     />
@@ -209,6 +210,7 @@ export function CommitTimeline({
                   <TooltipTrigger
                     render={
                       <SidebarAction
+                        className="-mr-1"
                         aria-label="Refresh commits"
                         onClick={onRefresh}
                       />
@@ -413,7 +415,7 @@ export function CompareBase({
       ) : (
         <PopoverTrigger
           title={`Change the branch to compare with (${log.base})`}
-          className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
+          className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-floor-hover hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
         >
           <span className="truncate">{log.base}</span>
           <ChevronDownIcon size={10} className="shrink-0 opacity-70" />

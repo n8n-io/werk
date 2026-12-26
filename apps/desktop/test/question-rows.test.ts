@@ -3,7 +3,10 @@ import {test} from 'node:test';
 
 import type {Question} from '@n8n-werk/protocol';
 
-import {rowsOf} from '../src/renderer/src/features/transcript/question-rows.ts';
+import {
+  rowsOf,
+  typedRow,
+} from '../src/renderer/src/features/transcript/question-rows.ts';
 
 const pickOne: Question = {
   type: 'choice',
@@ -13,7 +16,79 @@ const pickOne: Question = {
 
 const pickAny: Question = {...pickOne, multiple: true};
 
+const confirm: Question = {
+  type: 'confirm',
+  prompt: 'Should I cancel the 10 issues?',
+  labels: ['Cancel them', 'Leave them'],
+};
+
 const blank = {choices: [], text: ''};
+
+test('a yes/no question takes your own answer too', () => {
+  assert.deepEqual(
+    rowsOf(confirm, {...blank, yes: false}, '').map(r => [r.kind, r.selected]),
+    [
+      ['yes', false],
+      ['no', true],
+    ],
+  );
+
+  assert.deepEqual(
+    rowsOf(confirm, blank, 'All but WERK-23').map(r => [r.kind, r.label]),
+    [['own', 'Add “All but WERK-23”']],
+  );
+
+  assert.deepEqual(
+    rowsOf(confirm, blank, 'leave them').map(r => r.kind),
+    ['no'],
+  );
+
+  assert.deepEqual(
+    rowsOf(confirm, {choices: [], text: 'All but WERK-23'}, '').map(r => [
+      r.kind,
+      r.selected,
+    ]),
+    [
+      ['yes', false],
+      ['no', false],
+      ['added', true],
+    ],
+  );
+});
+
+test('a whole label, or a plain yes or no, comes before labels that only contain it', () => {
+  const kinds = (labels: string[], typed: string) =>
+    rowsOf({...confirm, labels}, blank, typed).map(r => r.kind);
+
+  assert.deepEqual(kinds(['Delete now', 'No'], 'no'), ['no', 'yes']);
+  assert.deepEqual(kinds(['Delete now', 'Keep'], 'no'), ['no', 'yes']);
+  assert.deepEqual(kinds(['Cancel them', 'Leave them'], 'yes'), ['yes']);
+
+  const databases: Question = {
+    ...pickOne,
+    options: [{label: 'MySQL'}, {label: 'SQL'}],
+  };
+
+  assert.deepEqual(
+    rowsOf(databases, blank, 'sql').map(r => r.label),
+    ['SQL', 'MySQL'],
+  );
+});
+
+test('moving on with text in the field picks the current row, but never ticks a pick-any option', () => {
+  const pick = (q: Question, typed: string, at = 0) =>
+    typedRow(q, rowsOf(q, blank, typed), at, typed);
+
+  assert.equal(pick(confirm, 'Only one')?.value, 'Only one');
+  assert.equal(pick(confirm, 'leave')?.kind, 'no');
+  assert.equal(pick(confirm, 'leave', 1)?.value, 'leave');
+  assert.equal(pick(confirm, ''), undefined);
+
+  assert.equal(pick(pickAny, 'Pinned')?.value, 'Pinned');
+  assert.equal(pick(pickAny, 'Everywhere'), undefined);
+  assert.equal(pick(pickAny, 'every'), undefined);
+  assert.equal(pick(pickAny, 'every', 1)?.value, 'every');
+});
 
 test('your own answer to a pick-one question stays in view, picked, once the field clears', () => {
   // Picking "Add …" clears the filter and keeps the card up for a beat: the answer must not vanish meanwhile.

@@ -39,10 +39,13 @@ export interface DesktopShell {
   /** Downloads a pending Open in Loop link once, or returns null if none was opened. */
   takeDevHubImport?(): Promise<Uint8Array | null>;
   /** Asks for one file to open; null when they cancel. */
-  pickOpenFile?(filter: {
-    name: string;
-    extensions: string[];
-  }): Promise<string | null>;
+  pickOpenFile?(
+    filter: {
+      name: string;
+      extensions: string[];
+    },
+    title?: string,
+  ): Promise<string | null>;
   /**
    * Shows a system notification. Clicking it brings the window to the front and, with `threadId`, tells the host
    * (`AppContext.notificationClicked`) so it opens that thread: a plain value rather than a callback, so it can cross

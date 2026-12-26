@@ -491,7 +491,7 @@ function Secrets({
         ))}
         <SettingsRow title="Add a secret" description="A name and its value.">
           <form
-            className="flex items-center gap-2 max-md:w-full max-md:flex-wrap"
+            className="flex max-w-full flex-wrap items-center gap-2"
             onSubmit={e => {
               e.preventDefault();
               void run({
@@ -510,7 +510,7 @@ function Secrets({
               onChange={e => setName(e.target.value)}
               placeholder="GITHUB_TOKEN"
               aria-label="Secret name"
-              className="font-mono max-md:min-w-[120px] max-md:flex-1"
+              className="w-48 min-w-[120px] flex-1 font-mono"
               spellCheck={false}
             />
             <Input
@@ -519,7 +519,7 @@ function Secrets({
               onChange={e => setValue(e.target.value)}
               placeholder="Value"
               aria-label="Secret value"
-              className="max-md:min-w-[120px] max-md:flex-1"
+              className="w-48 min-w-[120px] flex-1"
               autoComplete="off"
             />
             <Button type="submit" size="sm" disabled={!name.trim() || !value}>

@@ -66,6 +66,8 @@ export type Item =
   | {
       kind: 'user';
       id: string;
+      /** Sequence number of the `turn.started` event, stable across transcript reloads. */
+      seq?: number;
       text: string;
       threadId: string;
       attachments: Attachment[];
@@ -760,6 +762,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       const userItem: Item = {
         kind: 'user',
         id: localId(),
+        seq: e.seq,
         text: e.text,
         threadId: e.sessionId,
         attachments: e.attachments ?? [],

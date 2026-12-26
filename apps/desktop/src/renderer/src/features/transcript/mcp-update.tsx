@@ -87,7 +87,7 @@ function UpdateLink({
   return (
     <LinkMenu href={url}>
       <a
-        className="inline-flex min-w-0 items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+        className="inline-flex min-w-0 items-center gap-1 font-medium text-info-ink hover:underline"
         href={url}
         data-link-url={url}
         target="_blank"

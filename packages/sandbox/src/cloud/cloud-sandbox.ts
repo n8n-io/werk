@@ -122,6 +122,7 @@ export class CloudSandbox implements Sandbox {
   readonly description =
     'cloud sandbox: a separate Linux machine; commands cannot reach this computer, network allowed';
   readonly platform: Platform = {os: 'linux', release: '', shell: 'zsh'};
+  readonly remote = true;
   readonly git: BoxGit;
   readonly longRunning: boolean;
 

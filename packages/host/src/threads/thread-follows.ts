@@ -93,10 +93,11 @@ export class ThreadFollows {
   static async open(
     ctx: AppContext,
     service: McpService,
+    opts?: {sync?: boolean},
   ): Promise<ThreadFollows> {
     const self = new ThreadFollows(ctx, service);
     await self.inbox.load();
-    self.sync();
+    if (opts?.sync !== false) self.sync();
 
     return self;
   }

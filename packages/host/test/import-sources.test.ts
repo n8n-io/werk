@@ -138,6 +138,11 @@ test('parseJsonc reads comments and trailing commas, and leaves strings alone', 
     parseJsonc('{"a": "x // not a comment", /* b */ "c": [1, 2,], }'),
     {a: 'x // not a comment', c: [1, 2]},
   );
+
+  // A comment between the last comma and its bracket, and a string that looks like one.
+  assert.deepEqual(parseJsonc('{"a": ",]", // last\n /* one */ }'), {a: ',]'});
+  // What's left out keeps its place, so an error is where the file has it.
+  assert.throws(() => parseJsonc('{/* b */ "a" 1}'), /position 13/);
 });
 
 test('liftSecrets replaces secrets with placeholders and keeps plain values', () => {
@@ -1072,6 +1077,204 @@ test('an app whose data changed is marked unreadable, and the others still come 
     {app: 'codex', problem: 'invalid-config'},
     {app: 'cursor', problem: 'changed-format'},
     {app: 'orca', problem: 'changed-format'},
+  ]);
+});
+
+test('findSetups reads active T3 Code workspaces from the highest-version state database', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-t3-')));
+  dirs.push(home);
+
+  const folder = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  const userdata = folder('.t3', 'userdata');
+  const active = folder('code', 'active-repo');
+  const existing = folder('code', 'already-here');
+  const deleted = folder('code', 'deleted-repo');
+  const archived = folder('code', 'archived-repo');
+  const v1Only = folder('code', 'removed-in-v2');
+
+  // Frozen v1 snapshot kept beside statev2.sqlite after upgrading: must not resurrect removed projects.
+  const v1 = new DatabaseSync(join(userdata, 'state.sqlite'));
+  v1.exec(
+    'CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, deleted_at TEXT)',
+  );
+
+  v1.prepare(
+    'INSERT INTO projection_projects (project_id, workspace_root, deleted_at) VALUES (?, ?, ?)',
+  ).run('p-v1', v1Only, null);
+
+  v1.close();
+
+  // Multi-folder T3 Code project: non-repo container with discovered git repos + an explicitly added external folder.
+  const multiContainer = folder('code', 'multi-workspace');
+  const nestedRepo = folder('code', 'multi-workspace', 'svc-a');
+  mkdirSync(join(nestedRepo, '.git'));
+  const addedFolder = folder('code', 'shared-lib');
+  const malformedHost = folder('code', 'malformed-tracked');
+
+  const v2 = new DatabaseSync(join(userdata, 'statev2.sqlite'));
+  v2.exec(
+    'CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, tracked_folders_json TEXT, deleted_at TEXT, archived_at TEXT)',
+  );
+
+  const insert = v2.prepare(
+    'INSERT INTO projection_projects (project_id, workspace_root, tracked_folders_json, deleted_at, archived_at) VALUES (?, ?, ?, ?, ?)',
+  );
+
+  insert.run('p1', active, '[]', null, null);
+  insert.run('p2', existing, '[]', null, null);
+  insert.run('p3', deleted, '[]', '2026-11-01T00:00:00.000Z', null);
+  insert.run('p4', archived, '[]', null, '2026-11-02T00:00:00.000Z');
+  insert.run('p5', join(home, 'code', 'gone'), '[]', null, null);
+  insert.run(
+    'p6',
+    multiContainer,
+    JSON.stringify([
+      {path: nestedRepo, name: 'svc-a', discovered: true},
+      {path: addedFolder, name: 'shared-lib'},
+      {path: join(home, 'code', 'missing-tracked'), name: 'missing'},
+      null,
+    ]),
+    null,
+    null,
+  );
+
+  insert.run('p7', malformedHost, '{not json', null, null);
+  v2.close();
+
+  for (const platform of ['darwin', 'linux', 'win32'] as const) {
+    const found = findSetups(
+      home,
+      {servers: [], folders: [existing]},
+      platform,
+    );
+
+    assert.deepEqual(found.apps, [{id: 't3-code', name: 'T3 Code'}]);
+    assert.deepEqual(found.problems, []);
+    assert.deepEqual(
+      found.projects
+        .map(p => [p.path, p.from, p.existing])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      [
+        [active, ['t3-code'], false],
+        [existing, ['t3-code'], true],
+        [malformedHost, ['t3-code'], false],
+        [nestedRepo, ['t3-code'], false],
+        [addedFolder, ['t3-code'], false],
+      ],
+    );
+  }
+});
+
+test('findSetups reads older T3 Code v1 state.sqlite without archived_at and reports schema or db problems', () => {
+  // v1-only install (no archived_at column yet).
+  const v1Home = realpathSync(
+    mkdtempSync(join(tmpdir(), 'loop-import-t3-v1-')),
+  );
+
+  dirs.push(v1Home);
+  const v1Repo = join(v1Home, 'code', 'legacy');
+  mkdirSync(v1Repo, {recursive: true});
+  const v1Userdata = join(v1Home, '.t3', 'userdata');
+  mkdirSync(v1Userdata, {recursive: true});
+  const v1Db = new DatabaseSync(join(v1Userdata, 'state.sqlite'));
+  v1Db.exec(
+    'CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, deleted_at TEXT)',
+  );
+
+  v1Db
+    .prepare(
+      'INSERT INTO projection_projects (project_id, workspace_root, deleted_at) VALUES (?, ?, ?)',
+    )
+    .run('p1', v1Repo, null);
+
+  v1Db.close();
+
+  const v1Found = findSetups(v1Home, {servers: [], folders: []}, 'darwin');
+  assert.deepEqual(v1Found.apps, [{id: 't3-code', name: 'T3 Code'}]);
+  assert.deepEqual(v1Found.problems, []);
+  assert.deepEqual(
+    v1Found.projects.map(p => [p.path, p.from]),
+    [[v1Repo, ['t3-code']]],
+  );
+
+  // Missing state*.sqlite when userdata has other files -> changed-format.
+  const movedHome = realpathSync(
+    mkdtempSync(join(tmpdir(), 'loop-import-t3-moved-')),
+  );
+
+  dirs.push(movedHome);
+  mkdirSync(join(movedHome, '.t3', 'userdata'), {recursive: true});
+  writeFileSync(join(movedHome, '.t3', 'userdata', 'settings.json'), '{}');
+
+  const movedFound = findSetups(
+    movedHome,
+    {servers: [], folders: []},
+    'darwin',
+  );
+
+  assert.deepEqual(movedFound.apps, [
+    {id: 't3-code', name: 'T3 Code', unreadable: 'data'},
+  ]);
+
+  assert.deepEqual(movedFound.problems, [
+    {app: 't3-code', problem: 'changed-format'},
+  ]);
+
+  // Missing projection_projects table -> changed-format.
+  const schemaHome = realpathSync(
+    mkdtempSync(join(tmpdir(), 'loop-import-t3-schema-')),
+  );
+
+  dirs.push(schemaHome);
+  mkdirSync(join(schemaHome, '.t3', 'userdata'), {recursive: true});
+  new DatabaseSync(
+    join(schemaHome, '.t3', 'userdata', 'statev2.sqlite'),
+  ).close();
+
+  const schemaFound = findSetups(
+    schemaHome,
+    {servers: [], folders: []},
+    'darwin',
+  );
+
+  assert.deepEqual(schemaFound.apps, [
+    {id: 't3-code', name: 'T3 Code', unreadable: 'data'},
+  ]);
+
+  assert.deepEqual(schemaFound.problems, [
+    {app: 't3-code', problem: 'changed-format'},
+  ]);
+
+  // Corrupt statev2.sqlite -> unreadable-database.
+  const corruptHome = realpathSync(
+    mkdtempSync(join(tmpdir(), 'loop-import-t3-corrupt-')),
+  );
+
+  dirs.push(corruptHome);
+  mkdirSync(join(corruptHome, '.t3', 'userdata'), {recursive: true});
+  writeFileSync(
+    join(corruptHome, '.t3', 'userdata', 'statev2.sqlite'),
+    'not a database',
+  );
+
+  const corruptFound = findSetups(
+    corruptHome,
+    {servers: [], folders: []},
+    'darwin',
+  );
+
+  assert.deepEqual(corruptFound.apps, [
+    {id: 't3-code', name: 'T3 Code', unreadable: 'data'},
+  ]);
+
+  assert.deepEqual(corruptFound.problems, [
+    {app: 't3-code', problem: 'unreadable-database'},
   ]);
 });
 

@@ -432,7 +432,7 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
 
     // Re-running migrate() must scrub \u0000 before creating migrations 15 & 16 partial indexes.
     const ran = await migrate(pg.sql);
-    assert.deepEqual(ran, [15, 16, 17, 18]);
+    assert.deepEqual(ran, [15, 16, 17, 18, 19]);
 
     const events = await pg.sql.query<{
       idx: number;

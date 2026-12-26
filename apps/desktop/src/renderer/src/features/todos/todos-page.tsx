@@ -189,7 +189,7 @@ function TaskRow({
       }}
       className={cn(
         'group flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left transition-colors',
-        selected ? 'bg-selected/70' : 'hover:bg-hover/60',
+        selected ? 'bg-selected/70' : 'hover:bg-floor-hover/60',
       )}
     >
       {/* Leading indicator: checkbox is clickable; workflow status ring is read-only */}
@@ -204,7 +204,7 @@ function TaskRow({
           className={cn(
             'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
             task.completed
-              ? 'border-ink bg-ink text-panel'
+              ? 'border-ink bg-ink text-surface'
               : 'border-muted-soft/80 hover:border-ink',
           )}
         >
@@ -274,7 +274,7 @@ function TaskRow({
               e.stopPropagation();
               onOpenThread(task.thread!.id);
             }}
-            className="h-6 px-2 text-[11px] text-muted-ink opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+            className="h-6 px-2 text-[11px] text-muted-ink opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
           >
             Open
           </Button>
@@ -292,7 +292,7 @@ function TaskRow({
               'h-6 gap-1 px-2 text-[11px] text-muted-ink transition-opacity hover:text-ink',
               running
                 ? 'opacity-100'
-                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
             )}
           >
             {running ? <SpinnerIcon size={10} /> : <PlayIcon size={10} />}
@@ -327,7 +327,7 @@ function TasksEmptyState({
 }) {
   if (isFreshSetup && !search && filter === 'active') {
     return (
-      <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-12 text-center">
+      <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-hairline px-6 py-12 text-center">
         <InboxIcon size={22} className="mb-3 text-muted-soft" />
         <p className="text-[13.5px] font-medium text-ink">No tasks yet</p>
         <p className="mt-1 max-w-[340px] text-[12px] leading-relaxed text-muted-ink">
@@ -398,7 +398,7 @@ function TasksEmptyState({
   }
 
   return (
-    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-10 text-center">
+    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-hairline px-6 py-10 text-center">
       {icon}
       <p className="text-[13px] font-medium text-ink">{title}</p>
       <p className="mt-1 max-w-[320px] text-[12px] text-muted-ink">{detail}</p>
@@ -1019,7 +1019,7 @@ export function TodosPage({
                   <SettingsCount>{group.items.length}</SettingsCount>
                 </SettingsGroupHead>
                 <SettingsCard className="overflow-hidden p-0">
-                  <div className="divide-y divide-line">
+                  <div className="divide-y divide-hairline">
                     {group.items.map(task => (
                       <TaskRow
                         key={task.id}

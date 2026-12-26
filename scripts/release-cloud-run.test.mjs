@@ -79,6 +79,8 @@ function fixture(t) {
       commands.push([cmd, ...args]);
 
       if (cmd === 'docker') {
+        assert(args.includes('--provenance=false'));
+        assert(args.includes('--sbom=false'));
         assert(args.includes(`${image}:${source}`));
         writeFileSync(
           args[args.indexOf('--metadata-file') + 1],

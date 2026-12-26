@@ -1,4 +1,5 @@
 import {BIFROST_PROVIDER_ID} from '@n8n-werk/core';
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 
 import {AppContext} from './app-context';
 import {fileStorage} from './data/file-storage';
@@ -17,6 +18,7 @@ import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {feedbackHandlers} from './handlers/feedback-handlers';
 import {fileHandlers} from './handlers/file-handlers';
+import {iconThemeHandlers} from './handlers/icon-theme-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {issueHandlers} from './handlers/issue-handlers';
 import {keymapHandlers} from './handlers/keymap-handlers';
@@ -129,6 +131,7 @@ function hostHandlers(ctx: AppContext) {
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
     ...themeHandlers(ctx),
+    ...iconThemeHandlers(ctx),
     ...keymapHandlers(ctx),
     ...importHandlers(ctx),
     ...memoryHandlers(ctx),
@@ -208,6 +211,36 @@ const DISPOSE_SNAPSHOT_MS = 5000;
 /** How often a running host refreshes the models.dev catalog in the background. */
 const CATALOG_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Shortest wait before coming back to the app tries again, e.g. after a refresh that failed offline. */
+const EXPECTED_RPC_ERROR_PATTERNS = [
+  /sign-in (?:was cancel(?:ed|led)|timed out|didn['’]t finish)/i,
+  /sign-in (?:request has expired|callback is invalid)/i,
+  /Allow n8n Werk to use your ChatGPT plan/i,
+  /OpenAI didn['’]t approve this connection/i,
+  /Subscription sign-in is only available|sign-in requires the desktop app/i,
+  /^Enter the key again\b/i,
+  /^The agent is still working\b/i,
+  /^Folders can['’]t be attached\b/i,
+  /^No (?:OpenAI|Google|xAI) API key found\b/i,
+  /^Another worktree operation\b.*still running/i,
+];
+
+/** User-facing HostErrors, canceled/timed-out auth flows, and expected form/guardrail rejections. */
+export function isExpectedRpcError(err: unknown): boolean {
+  if (err instanceof HostError) return true;
+  if (!(err instanceof Error)) return false;
+
+  if (
+    err.name === 'HostError' ||
+    err.name === 'ClaudeCliError' ||
+    err.name === 'AbortError' ||
+    err.name === 'TimeoutError'
+  ) {
+    return true;
+  }
+
+  return EXPECTED_RPC_ERROR_PATTERNS.some(pattern => pattern.test(err.message));
+}
+
 const CATALOG_RETRY_MS = 5 * 60 * 1000;
 
 /**
@@ -222,11 +255,13 @@ export async function createHost({
   storage,
 }: HostOptions): Promise<Host> {
   const kept: Storage = {...fileStorage(env.dataDir), ...storage};
-  const settings = await SettingsStore.open(env, kept.documents);
-  const records = await WorkspaceRecords.open(
-    kept.workspace,
-    hostId(env.dataDir),
-  );
+  const [settings, records, prefetchedJournalIds] = await Promise.all([
+    SettingsStore.open(env, kept.documents),
+    WorkspaceRecords.open(kept.workspace, hostId(env.dataDir)),
+    kept.threadLog.journalIds
+      ? kept.threadLog.journalIds()
+      : Promise.resolve(null),
+  ]);
 
   const store = await WorkspaceStore.open(
     settings.takeLegacyWorkspace(),
@@ -235,6 +270,7 @@ export async function createHost({
       records,
       threadLog: kept.threadLog,
       defaultPlacement: env.cloudOnly ? 'cloud' : 'local',
+      prefetchedJournalIds,
     },
   );
 
@@ -356,6 +392,7 @@ export async function createHost({
       new Dispatcher(
         () => ({...handlers, ...app()}) as Handlers,
         (name, err) => {
+          if (isExpectedRpcError(err)) return;
           context.telemetry.captureError(err, {
             error_source: 'host_rpc',
             method: name,
@@ -400,6 +437,7 @@ export async function createHost({
         context.todos.dispose();
         context.queue.dispose();
         context.fileWatch.stop();
+        context.fileIndex.dispose();
         context.checkoutWatch.stop();
         context.dreamer.stop();
         context.scratchpad.stop();

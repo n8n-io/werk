@@ -1,7 +1,8 @@
 import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
-import {memo, useMemo} from 'react';
+import {memo, useEffect, useMemo} from 'react';
 
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
+import {pageSlice} from '@/lib/page-slice';
 
 import {
   FilterChip,
@@ -91,6 +92,14 @@ export const MobileInboxView = memo(function MobileInboxView({
     () => partitionThreads(filteredThreads),
     [filteredThreads],
   );
+
+  const recentPage = pageSlice(recent, recentLimit, RECENT_PAGE);
+
+  useEffect(() => {
+    if (filter === 'all' && recentLimit > RECENT_PAGE && !recentPage.fewer) {
+      onShowFewer();
+    }
+  }, [filter, recentLimit, recentPage.fewer, onShowFewer]);
 
   const cloudNeed = useMemo(() => sideNeed(cloudThreads), [cloudThreads]);
   const localNeed = useMemo(() => sideNeed(localThreads), [localThreads]);
@@ -245,7 +254,7 @@ export const MobileInboxView = memo(function MobileInboxView({
         <section>
           <SectionHeader label="Recent" count={recent.length} />
           <div className="flex flex-col">
-            {recent.slice(0, recentLimit).map((t, i) => (
+            {recentPage.shown.map((t, i) => (
               <MobileThreadRow
                 key={t.id}
                 thread={t}
@@ -254,21 +263,21 @@ export const MobileInboxView = memo(function MobileInboxView({
                   t.worktreeId ? worktreeNameById.get(t.worktreeId) : undefined
                 }
                 readOnly={isCloudOnly && t.placement !== 'cloud'}
-                divider={i < Math.min(recentLimit, recent.length) - 1}
+                divider={i < recentPage.shown.length - 1}
                 onOpen={onOpenThread}
                 onActions={onThreadActions}
               />
             ))}
-            {recent.length > recentLimit && (
+            {recentPage.more > 0 && (
               <button
                 type="button"
                 onClick={onShowMore}
                 className="mx-4 mt-3 min-h-[40px] rounded-lg bg-floor py-2 text-[12.5px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
               >
-                Show more ({recent.length - recentLimit} left)
+                Show more ({recent.length - recentPage.shown.length} left)
               </button>
             )}
-            {recentLimit > RECENT_PAGE && (
+            {recentPage.fewer && (
               <button
                 type="button"
                 onClick={onShowFewer}

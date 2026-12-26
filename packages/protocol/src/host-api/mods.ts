@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import {McpServerName} from '../mcp.ts';
 import type {ShowViewInput} from './views.ts';
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
@@ -24,32 +25,121 @@ export const ModSecretSpec = z.object({
 });
 export type ModSecretSpec = z.infer<typeof ModSecretSpec>;
 
+/** One selectable option for a `select` mod setting. */
+export const ModSettingOption = z.object({
+  value: z.string().min(1).max(120),
+  label: z.string().min(1).max(80),
+});
+export type ModSettingOption = z.infer<typeof ModSettingOption>;
+
+const ModSettingKey = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+
+/** One declarative setting a mod asks the user to configure in Settings → Mods. */
+export const ModSettingSpec = z.discriminatedUnion('type', [
+  z.object({
+    key: ModSettingKey,
+    type: z.literal('string'),
+    label: z.string().min(1).max(80),
+    description: z.string().max(240).optional(),
+    placeholder: z.string().max(120).optional(),
+    default: z.string().max(2000).optional(),
+  }),
+  z.object({
+    key: ModSettingKey,
+    type: z.literal('number'),
+    label: z.string().min(1).max(80),
+    description: z.string().max(240).optional(),
+    placeholder: z.string().max(120).optional(),
+    default: z.number().finite().optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    step: z.number().positive().finite().optional(),
+  }),
+  z.object({
+    key: ModSettingKey,
+    type: z.literal('boolean'),
+    label: z.string().min(1).max(80),
+    description: z.string().max(240).optional(),
+    default: z.boolean().optional(),
+  }),
+  z.object({
+    key: ModSettingKey,
+    type: z.literal('select'),
+    label: z.string().min(1).max(80),
+    description: z.string().max(240).optional(),
+    options: z.array(ModSettingOption).min(1).max(50),
+    default: z.string().min(1).max(120).optional(),
+  }),
+]);
+export type ModSettingSpec = z.infer<typeof ModSettingSpec>;
+
+export const ModSettingValue = z.union([
+  z.string().max(2000),
+  z.number().finite(),
+  z.boolean(),
+]);
+export type ModSettingValue = z.infer<typeof ModSettingValue>;
+
 /** Capabilities a mod declares in `mod.json`, shown in plain language in Settings and review cards. */
 export const ModPermission = z.enum([
   'threads.events',
   'threads.deliver',
+  'threads.draft',
+  'threads.create',
+  'threads.prompt',
   'threads.approvals',
   'threads.attachments',
+  'agent.tools',
   'bots.read',
   'bots.events',
   'bots.prompt',
   'ui.slots',
   'browser.open',
   'workspace.read',
+  'mcp.read',
+  'mcp.write',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
+
+const ModMcpServerKey = z.union([z.literal('*'), McpServerName]);
+
+/** Per-server allowlist of MCP tool names a mod may call (or `"*"` as server/tool wildcard). */
+export const ModMcpPermissions = z
+  .record(ModMcpServerKey, z.array(z.string().min(1).max(120)).min(1).max(50))
+  .refine(
+    record => Object.keys(record).length <= 20,
+    'At most 20 MCP servers may be declared.',
+  );
+export type ModMcpPermissions = z.infer<typeof ModMcpPermissions>;
+
+/** Portable logical MCP dependency declared in `mod.json` and bound to the user's connected servers. */
+export const ModMcpSlotSpec = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  label: z.string().min(1).max(80),
+  description: z.string().max(240).optional(),
+  /** Substrings or exact server names used to auto-match connected MCP servers. */
+  match: z.array(z.string().min(1).max(80)).max(10).optional(),
+  required: z.boolean().optional(),
+  multiple: z.boolean().optional(),
+  tools: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
+  write: z.boolean().optional(),
+});
+export type ModMcpSlotSpec = z.infer<typeof ModMcpSlotSpec>;
 
 /** Shape of a mod's `mod.json` manifest on disk. */
 export const ModManifest = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
   name: z.string().min(1).max(80),
   description: z.string().min(1).max(240),
-  icon: z.string().max(40).optional(),
+  icon: z.string().max(64).optional(),
   group: z.string().min(1).max(60).optional(),
   host: z.string().min(1).max(120).optional(),
+  settings: z.array(ModSettingSpec).max(30).optional(),
   secrets: z.array(ModSecretSpec).max(20).optional(),
   permissions: z.array(ModPermission).max(20).optional(),
+  mcp: ModMcpPermissions.optional(),
+  mcpSlots: z.array(ModMcpSlotSpec).max(10).optional(),
 });
 export type ModManifest = z.infer<typeof ModManifest>;
 
@@ -75,6 +165,18 @@ export interface ModSecretView {
   isSet: boolean;
 }
 
+export type ModSettingView = ModSettingSpec & {
+  /** Resolved current value (stored override, or manifest default). */
+  value?: ModSettingValue;
+  /** True when the user has explicitly saved an override differing from the manifest default. */
+  isSet: boolean;
+};
+
+export interface ModMcpSlotBindingView {
+  spec: ModMcpSlotSpec;
+  boundServers: string[];
+}
+
 export interface ModView {
   id: string;
   name: string;
@@ -91,9 +193,13 @@ export interface ModView {
   error?: string;
   errorCount: number;
   permissions: ModPermission[];
+  mcp?: Record<string, string[]>;
+  mcpSlots?: ModMcpSlotBindingView[];
+  settings: ModSettingView[];
   secrets: ModSecretView[];
   hasHost: boolean;
   rpcMethods: string[];
+  tools: string[];
   files: ModFile[];
 }
 
@@ -122,6 +228,13 @@ export const ModSetSecretsInput = z.object({
   secrets: z.record(z.string(), z.string()),
 });
 export type ModSetSecretsInput = z.infer<typeof ModSetSecretsInput>;
+
+export const ModSetSettingsInput = z.object({
+  id: ModId,
+  /** Map of setting key -> new value (`null` resets the key to its manifest default). */
+  settings: z.record(z.string(), z.union([ModSettingValue, z.null()])),
+});
+export type ModSetSettingsInput = z.infer<typeof ModSetSettingsInput>;
 
 export const ModCreateGroupInput = z.object({
   name: z.string().trim().min(1).max(60),
@@ -155,6 +268,15 @@ export type ModUiTone = z.infer<typeof ModUiTone>;
 export const ModPanelWhen = z.enum(['always', 'git', 'thread']);
 export type ModPanelWhen = z.infer<typeof ModPanelWhen>;
 
+/** A kind of conversation a mod panel can sit beside: a regular thread, or a bot's chat. */
+export const ModPanelSurface = z.enum(['thread', 'bot']);
+export type ModPanelSurface = z.infer<typeof ModPanelSurface>;
+
+/** Where a panel shows when its mod doesn't say: bot chats are opt-in. */
+export const DEFAULT_MOD_PANEL_SURFACES: readonly ModPanelSurface[] = [
+  'thread',
+];
+
 /** Where a mod status pill can mount. */
 export const ModStatusPillSlot = z.enum([
   'windowbar',
@@ -175,9 +297,62 @@ export interface ModPanelContribution {
   order?: number;
   mode: 'view' | 'html';
   when?: ModPanelWhen;
+  /** The conversations it shows beside; regular threads only when absent. A `railPage` panel ignores it. */
+  surfaces?: ModPanelSurface[];
+  /** When set, this right-sidebar panel scopes to this mod's named rail page. */
+  railPage?: string;
   /** Changes when the mod starts or is reloaded, so an open panel draws again. */
   version?: number;
 }
+
+/** One compact action button rendered in the window bar beside a mod rail page's title. */
+export interface ModRailHeaderAction {
+  id: string;
+  label: string;
+  icon?: string;
+  detail?: string;
+  tone?: ModUiTone;
+  rpcMethod: string;
+  rpcPayload?: unknown;
+}
+
+/** One navigation item in a mod rail page's native left sidebar. */
+export interface ModRailNavItem {
+  id: string;
+  label: string;
+  subtitle?: string;
+  icon?: string;
+  badge?: string | number;
+  tone?: ModUiTone;
+  active?: boolean;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  children?: ModRailNavItem[];
+  rpcMethod?: string;
+  rpcPayload?: unknown;
+}
+
+/** One section in a mod rail page's native left sidebar. */
+export interface ModRailNavSection {
+  id: string;
+  label?: string;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  items: ModRailNavItem[];
+}
+
+/** Declarative native left sidebar for a mod rail page. */
+export interface ModRailNav {
+  title?: string;
+  searchPlaceholder?: string;
+  headerActions?: ModRailHeaderAction[];
+  sections: ModRailNavSection[];
+}
+
+/** Left sidebar configuration for a full-page mod rail view. */
+export type ModRailSidebar =
+  | {mode: 'nav'; nav: ModRailNav}
+  | {mode: 'view' | 'html'; title?: string};
 
 /** A full page contributed by an active mod to the left App Rail. */
 export interface ModRailContribution {
@@ -189,7 +364,28 @@ export interface ModRailContribution {
   badge?: string | number;
   order?: number;
   mode: 'view' | 'html';
+  /** Optional left sidebar shown in Werk's native sidebar column while this rail page is active. */
+  leftSidebar?: ModRailSidebar;
+  /** Optional compact actions rendered in the top windowbar beside the page title. */
+  headerActions?: ModRailHeaderAction[];
+  /** Optional native Werk thread currently bound to this rail page. */
+  activeThread?: {threadId: string};
   /** Changes when the mod starts or is reloaded, so an open page draws again. */
+  version?: number;
+}
+
+/** A thread-scoped artefact tab contributed by an active mod (New artefact page + center tab strip + split with chat). */
+export interface ModArtifactContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  order?: number;
+  mode: 'view' | 'html';
+  when?: ModPanelWhen;
+  /** Changes when the mod starts or is reloaded, so an open artefact tab draws again. */
   version?: number;
 }
 
@@ -258,6 +454,7 @@ export interface ModUiSnapshot {
   browserOpenModIds?: string[];
   panels: ModPanelContribution[];
   railPages: ModRailContribution[];
+  artifacts?: ModArtifactContribution[];
   commands: ModCommandContribution[];
   threadBadges: ModThreadBadgeContribution[];
   threadMenus: ModMenuContribution[];
@@ -273,12 +470,13 @@ export const ModRenderContext = z.object({
   projectId: z.string().optional(),
   workspacePath: z.string().optional(),
   branch: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
 export type ModRenderContext = z.infer<typeof ModRenderContext>;
 
 export const ModUiRenderInput = z.object({
   modId: ModId,
-  kind: z.enum(['panel', 'rail']),
+  kind: z.enum(['panel', 'rail', 'artifact', 'rail-sidebar']),
   slotId: z.string().min(1).max(80),
   context: ModRenderContext.optional(),
 });
@@ -301,9 +499,246 @@ export const ModUiActionInput = z.object({
 });
 export type ModUiActionInput = z.infer<typeof ModUiActionInput>;
 
+export const ModUiErrorInput = z.object({
+  id: ModId,
+  message: z.string().min(1).max(2000),
+});
+export type ModUiErrorInput = z.infer<typeof ModUiErrorInput>;
+
+/** A new thread a mod asked to have written for the user: the place whose new-thread page opens, and its text. */
+export interface ModThreadDraft {
+  modName: string;
+  projectId: string;
+  worktreeId: string | null;
+  placement: 'local' | 'cloud';
+  prompt: string;
+}
+
 /** Live event pushed by an active host mod via `ctx.emit(event, data)`. */
 export interface ModEventPayload {
   modId: string;
   event: string;
   data?: unknown;
+}
+
+export type ModNotifyTone = 'info' | 'done' | 'warn' | 'error';
+
+/** A one-shot UI effect requested by an active mod (toast notification or navigation). */
+export type ModUiEffect =
+  | {
+      kind: 'notify';
+      modId: string;
+      modName: string;
+      id?: string;
+      title: string;
+      detail?: string;
+      tone: ModNotifyTone;
+      durationMs?: number;
+      action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
+    }
+  | {
+      kind: 'open-thread';
+      modId: string;
+      modName: string;
+      threadId: string;
+    }
+  | {
+      kind: 'open-file';
+      modId: string;
+      modName: string;
+      path: string;
+      line?: number;
+      column?: number;
+    }
+  | {
+      kind: 'open-panel';
+      modId: string;
+      modName: string;
+      panelId: string;
+    }
+  | {
+      kind: 'close-panel';
+      modId: string;
+      modName: string;
+    }
+  | {
+      kind: 'open-rail';
+      modId: string;
+      modName: string;
+      pageId: string;
+    }
+  | {
+      kind: 'open-rail-thread';
+      modId: string;
+      modName: string;
+      pageId: string;
+      threadId: string | null;
+    }
+  | {
+      kind: 'open-artifact';
+      modId: string;
+      modName: string;
+      artifactId: string;
+      title?: string;
+      instanceKey?: string;
+      params?: Record<string, unknown>;
+      split?: boolean;
+    }
+  | {
+      kind: 'open-external';
+      modId: string;
+      modName: string;
+      url: string;
+    }
+  | {
+      kind: 'dismiss-prompt';
+      modId: string;
+      modName: string;
+      requestId: string;
+    };
+
+export interface ModPickOptionView {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+/** An interactive modal prompt requested by a mod while handling a user action. */
+export type ModPromptRequest =
+  | {
+      requestId: string;
+      modId: string;
+      modName: string;
+      kind: 'confirm';
+      title: string;
+      message?: string;
+      confirmLabel?: string;
+      cancelLabel?: string;
+      destructive?: boolean;
+    }
+  | {
+      requestId: string;
+      modId: string;
+      modName: string;
+      kind: 'pick';
+      title: string;
+      message?: string;
+      placeholder?: string;
+      options: ModPickOptionView[];
+    }
+  | {
+      requestId: string;
+      modId: string;
+      modName: string;
+      kind: 'prompt';
+      title: string;
+      message?: string;
+      placeholder?: string;
+      defaultValue?: string;
+      confirmLabel?: string;
+    };
+
+export const ModPromptResponseInput = z.object({
+  requestId: z.string().min(1).max(120),
+  cancelled: z.boolean(),
+  value: z.union([z.string().max(10_000), z.boolean()]).optional(),
+});
+export type ModPromptResponseInput = z.infer<typeof ModPromptResponseInput>;
+
+/** File extension for exported mod bundles (ZIP archive with manifest + mod files). */
+export const MOD_BUNDLE_EXTENSION = 'werkmod';
+
+/** Maximum compressed or uncompressed size of a .werkmod bundle (25 MiB). */
+export const MOD_BUNDLE_MAX_BYTES = 25 * 1024 * 1024;
+
+export const ModExportInput = z.object({
+  modIds: z.array(ModId).min(1).max(100),
+  includeSettings: z.boolean().optional(),
+});
+export type ModExportInput = z.infer<typeof ModExportInput>;
+
+export interface ModExportResult {
+  /** Saved file path, or null when the user cancelled the save dialog. */
+  path: string | null;
+  count: number;
+}
+
+export type ModImportMcpState =
+  | 'connected'
+  | 'idle'
+  | 'needs-auth'
+  | 'not-configured'
+  | 'disabled'
+  | 'error';
+
+export interface ModImportMcpPreflight {
+  server: string;
+  label: string;
+  tools: string[];
+  state: ModImportMcpState;
+}
+
+export type ModImportConflict =
+  | {kind: 'identical'}
+  | {
+      kind: 'replace';
+      changedFilesCount: number;
+      totalFilesCount: number;
+    }
+  | {
+      kind: 'workspace-shadow';
+      workspaceName: string;
+    };
+
+export interface ModImportPreviewItem {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string;
+  groupName: string;
+  permissions: ModPermission[];
+  newPermissions?: ModPermission[];
+  mcp?: ModImportMcpPreflight[];
+  secrets?: ModSecretSpec[];
+  settings?: Record<string, ModSettingValue>;
+  conflict?: ModImportConflict;
+  files: ModFile[];
+}
+
+export interface ModImportPreview {
+  token: string;
+  filename: string;
+  exportedAt: string;
+  mods: ModImportPreviewItem[];
+}
+
+export const ModOpenImportInput = z
+  .object({
+    /** Optional base64-encoded .werkmod bytes (used for drag-and-drop); when omitted, opens the native file picker. */
+    base64: z.string().min(1).max(36_000_000).optional(),
+    filename: z.string().min(1).max(260).optional(),
+  })
+  .optional();
+export type ModOpenImportInput = z.infer<typeof ModOpenImportInput>;
+
+export const ModApplyImportInput = z.object({
+  token: z.string().min(1).max(120),
+  items: z
+    .array(
+      z.object({
+        id: ModId,
+        enable: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+export type ModApplyImportInput = z.infer<typeof ModApplyImportInput>;
+
+export interface ModApplyImportResult {
+  view: ModsView;
+  importedCount: number;
+  enabledCount: number;
+  /** Number of mods the user asked to enable that stayed off because a required secret is not yet set. */
+  needsSetupCount: number;
 }

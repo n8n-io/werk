@@ -77,7 +77,7 @@ export function FindingNote({
       className="rounded-[16px] border border-hairline bg-surface pt-2.5 pr-2 pb-3 pl-4 shadow-(--shadow-md)"
     >
       <div className="flex h-6 items-center gap-1.5 type-caption text-muted-soft">
-        <SparklesIcon size={12} className="text-accent-3" />
+        <SparklesIcon size={12} className="text-attention-ink" />
         <span className="font-medium text-muted-ink">Agent review</span>
         <span aria-hidden>·</span>
         <span>{lineLabel({side: 'new', ...f})}</span>

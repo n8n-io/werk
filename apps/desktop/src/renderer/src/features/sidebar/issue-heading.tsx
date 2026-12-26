@@ -63,7 +63,7 @@ export function IssueHeading({
       className={cn(
         'h-[26px]',
         dragging &&
-          'bg-surface-raised/90 shadow-xs ring-1 ring-hairline-soft select-none',
+          'bg-surface-card/90 shadow-xs ring-1 ring-hairline-soft select-none',
       )}
     >
       {/* A click on the row folds its worktrees; the issue's link keeps its own. The keyboard reaches the same through
@@ -126,7 +126,7 @@ export function IssueHeading({
                 <button
                   type="button"
                   data-need
-                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-floor-hover"
                   aria-label={`Open ${needy.title}, ${need.text}`}
                   onClick={() => {
                     onOpenThread?.();

@@ -29,7 +29,7 @@ export const Question = z
     type: z
       .enum(['choice', 'confirm', 'text'])
       .describe(
-        'choice: pick from options (the user can also type their own); confirm: yes or no; text: a typed answer.',
+        'choice: pick from options (the user can also type their own); confirm: yes or no (the user can also type their own); text: a typed answer.',
       ),
     prompt: z
       .string()
@@ -57,8 +57,6 @@ export const Question = z
       .boolean()
       .optional()
       .describe('choice: the user may pick several.'),
-    /** Project orchestrator: numbered thread titles with “place: prompt” descriptions, where place says where it starts. */
-    threadPlan: z.literal(true).optional(),
     recommended: Label.optional().describe(
       "choice: the label of the option you'd pick.",
     ),
@@ -112,8 +110,8 @@ export const Question = z
 export type Question = z.infer<typeof Question>;
 
 /**
- * The user's answer to one question: `choices` and `text` (their own option) for choice, `yes` for confirm,
- * `text` for text.
+ * The user's answer to one question: `choices` and `text` (their own option) for choice, `yes` or `text` (their own
+ * answer) for confirm, `text` for text.
  */
 export const QuestionAnswer = z.object({
   choices: z.array(Label).max(MAX_OPTIONS).optional(),
@@ -131,6 +129,22 @@ export function describeQuestions(questions: readonly Question[]): string {
     : first;
 }
 
+/**
+ * A typed or spoken answer to a confirm question: one of its labels or a plain yes or no picks that side, and anything
+ * else is the user's own answer.
+ */
+export function parseConfirmAnswer(q: Question, typed: string): QuestionAnswer {
+  const text = typed.trim();
+  const said = text.toLowerCase();
+  const side = q.labels?.findIndex(l => l.toLowerCase() === said) ?? -1;
+  if (side !== -1) return {yes: side === 0};
+  if (/^(y|yes|true|ok|okay|sure|confirm|approve)$/.test(said))
+    return {yes: true};
+  if (/^(n|no|nope|false)$/.test(said)) return {yes: false};
+
+  return {text};
+}
+
 /** An answer as text, or null when the question went unanswered. */
 export function describeAnswer(
   q: Question,
@@ -138,11 +152,8 @@ export function describeAnswer(
 ): string | null {
   if (!a) return null;
 
-  if (q.type === 'confirm') {
-    if (a.yes === undefined) return null;
-
+  if (q.type === 'confirm' && a.yes !== undefined)
     return q.labels?.[a.yes ? 0 : 1] ?? (a.yes ? 'Yes' : 'No');
-  }
 
   if (q.type === 'text') return a.text?.trim() ? a.text : null;
   const parts = [

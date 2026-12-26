@@ -19,7 +19,7 @@ export function InfoHint({
     <Tooltip>
       <TooltipTrigger
         aria-label={label}
-        className="inline-flex shrink-0 cursor-help items-center justify-center rounded-full p-0.75 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className="inline-flex shrink-0 cursor-help items-center justify-center rounded-full p-0.75 text-muted-ink transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
       >
         <InfoIcon size={size} />
       </TooltipTrigger>

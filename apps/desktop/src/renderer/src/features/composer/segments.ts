@@ -3,7 +3,7 @@ import {
   MENTION_RE,
   mentionOf,
   mentionText,
-} from '@/features/mentions/mention';
+} from '../mentions/mention';
 
 /**
  * What the message box holds: plain text runs, link chips, which stand for their full URL, image chips, which stand for
@@ -85,4 +85,19 @@ function imageTokens(text: string, keys: readonly string[]): Segment[] {
   if (at < text.length) out.push(text.slice(at));
 
   return out;
+}
+
+/** True when segments hold non-whitespace text or any chip. */
+export const hasDraftContent = (segments: readonly Segment[]): boolean =>
+  segments.some(s => (typeof s === 'string' ? s.trim() !== '' : true));
+
+/**
+ * `segments` with `text` after anything already there; the same list when `text` already stands on its own, between
+ * blank lines or the ends of the draft.
+ */
+export function appendText(segments: Segment[], text: string): Segment[] {
+  const typed = segmentsToText(segments).trim();
+  if (`\n\n${typed}\n\n`.includes(`\n\n${text}\n\n`)) return segments;
+
+  return hasDraftContent(segments) ? [...segments, '\n\n', text] : [text];
 }

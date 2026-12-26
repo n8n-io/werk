@@ -80,21 +80,32 @@ const ROOT_THEME_VARS = [
   '--color-floor',
   '--color-surface',
   '--color-surface-soft',
+  '--color-surface-card',
+  '--color-surface-strong',
   '--color-ink',
+  '--color-body',
   '--color-muted',
   '--color-muted-soft',
   '--color-hairline',
   '--color-hairline-soft',
+  '--color-hairline-strong',
   '--color-primary',
   '--color-on-primary',
   '--color-attention-ink',
   '--color-selected',
+  '--color-danger',
   '--color-success-ink',
   '--color-success-soft',
+  '--color-info-ink',
+  '--color-info-soft',
   '--color-warning-ink',
   '--color-warning-soft',
   '--color-error-ink',
   '--color-error-soft',
+  '--radius-xs',
+  '--radius-control',
+  '--radius-card',
+  '--radius-pill',
   '--font-sans',
   '--font-mono',
 ] as const;
@@ -201,6 +212,9 @@ function SandboxedModHtml({
         if (!openBrowserTab) throw new Error('Browser unavailable.');
         await openBrowserTab(threadId, url);
       },
+      reportUiError: message => {
+        void host.modsReportUiError({id: modId, message}).catch(() => {});
+      },
     });
 
     window.addEventListener('message', onMessage);
@@ -220,7 +234,12 @@ function SandboxedModHtml({
     const mo = new MutationObserver(() => pushTheme());
     mo.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-color-mode', 'data-theme', 'class'],
+      attributeFilter: [
+        'data-color-mode',
+        'data-theme',
+        'data-user-theme',
+        'class',
+      ],
     });
 
     return () => {
@@ -256,7 +275,7 @@ export function ModSlotRenderer({
   className,
 }: {
   modId: string;
-  kind: 'panel' | 'rail';
+  kind: 'panel' | 'rail' | 'artifact' | 'rail-sidebar';
   slotId: string;
   title: string;
   context?: ModRenderContext;
@@ -272,18 +291,26 @@ export function ModSlotRenderer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const paramsKey = useMemo(
+    () => (context?.params ? JSON.stringify(context.params) : ''),
+    [context?.params],
+  );
+
   const stableContext = useMemo<ModRenderContext>(
     () => ({
       threadId: context?.threadId,
       projectId: context?.projectId,
       workspacePath: context?.workspacePath,
       branch: context?.branch,
+      ...(context?.params ? {params: context.params} : {}),
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       context?.threadId,
       context?.projectId,
       context?.workspacePath,
       context?.branch,
+      paramsKey,
     ],
   );
 
@@ -302,6 +329,7 @@ export function ModSlotRenderer({
 
     return () => {
       if (request !== requestRef.current) return;
+
       if (outcome.next) {
         setRendered({result: outcome.next, threadId: stableContext.threadId});
       }

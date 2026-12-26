@@ -6,16 +6,10 @@
   height: 16px;
   border-radius: 5px;
   background:
-    linear-gradient(
-        var(--color-primary-foreground),
-        var(--color-primary-foreground)
-      )
-      center / 8px 1.5px no-repeat,
-    linear-gradient(
-        var(--color-primary-foreground),
-        var(--color-primary-foreground)
-      )
-      center / 1.5px 8px no-repeat,
+    linear-gradient(var(--color-on-primary), var(--color-on-primary)) center /
+      8px 1.5px no-repeat,
+    linear-gradient(var(--color-on-primary), var(--color-on-primary)) center /
+      1.5px 8px no-repeat,
     var(--color-primary);
   box-shadow: var(--shadow-sm);
   font-size: 0;

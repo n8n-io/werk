@@ -97,8 +97,20 @@ export function ProviderPage({
   const canDiscoverSubscription =
     c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
 
+  const isKeylessCustomOpenAICompatible =
+    c.providerId === 'custom' &&
+    c.adapter === 'openai-compatible' &&
+    Boolean(c.baseURL);
+
+  const canDiscoverOpenAICompatible =
+    !isBifrost &&
+    c.adapter === 'openai-compatible' &&
+    (c.hasKey || isKeylessCustomOpenAICompatible);
+
   const [discovering, setDiscovering] = useState(
-    (isBifrost && c.hasKey && !!c.baseURL) || canDiscoverSubscription,
+    (isBifrost && c.hasKey && !!c.baseURL) ||
+      canDiscoverSubscription ||
+      canDiscoverOpenAICompatible,
   );
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -110,7 +122,7 @@ export function ProviderPage({
   useEffect(() => {
     let cancelled = false;
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
       void (async () => {
@@ -124,7 +136,16 @@ export function ProviderPage({
           if (!cancelled) setCatalog(models);
         } catch (err) {
           if (!cancelled) {
-            setCatalog([]);
+            if (canDiscoverOpenAICompatible) {
+              const all = await host.getCatalog().catch(() => []);
+
+              if (!cancelled) {
+                setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
+              }
+            } else {
+              setCatalog([]);
+            }
+
             setDiscoveryError(ipcErrorMessage(err));
           }
         } finally {
@@ -152,13 +173,14 @@ export function ProviderPage({
     c.hasKey,
     isBifrost,
     canDiscoverSubscription,
+    canDiscoverOpenAICompatible,
   ]);
 
   const refresh = () => {
     if (refreshing || discovering) return;
     setRefreshing(true);
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)
@@ -189,7 +211,9 @@ export function ProviderPage({
   const catalogModelId = (id: string) =>
     isSubscriptionCredential(c)
       ? `${c.authKind}/${id}`
-      : `${c.providerId}/${id}`;
+      : c.providerId === 'custom'
+        ? `custom/${c.id}/${c.providerId}/${id}`
+        : `${c.providerId}/${id}`;
 
   // Show the credential picker when more than one saved credential in the same billing family can serve this model.
   const hasCredentialChoice = (m: ModelSummary) => {
@@ -414,6 +438,8 @@ export function ProviderPage({
                   ) : (
                     'Saved encrypted in your account.'
                   )
+                ) : isKeylessCustomOpenAICompatible ? (
+                  'Optional for local servers without authentication.'
                 ) : (
                   'No key saved yet.'
                 )
@@ -447,7 +473,8 @@ export function ProviderPage({
               description={
                 c.status === 'untested' &&
                 c.modelCount === 0 &&
-                c.providerId === 'custom'
+                c.providerId === 'custom' &&
+                c.adapter !== 'openai-compatible'
                   ? 'Add a custom model to check this key.'
                   : credentialStatus(c).label
               }
@@ -524,7 +551,10 @@ export function ProviderPage({
         title="Models"
         actions={
           <>
-            {(catalog.length > 0 || isBifrost || canDiscoverSubscription) && (
+            {(catalog.length > 0 ||
+              isBifrost ||
+              canDiscoverSubscription ||
+              canDiscoverOpenAICompatible) && (
               <>
                 {catalog.length > 0 && (
                   <div className="relative flex-1">
@@ -695,7 +725,9 @@ export function ProviderPage({
               description={
                 canDiscoverSubscription
                   ? 'Querying Claude Code for models available on your plan.'
-                  : 'Querying your Bifrost gateway for models allowed by this virtual key.'
+                  : isBifrost
+                    ? 'Querying your Bifrost gateway for models allowed by this virtual key.'
+                    : 'Querying this endpoint’s /models list.'
               }
             />
           )}
@@ -704,7 +736,9 @@ export function ProviderPage({
               title={
                 canDiscoverSubscription
                   ? 'Could not load models from Claude Code'
-                  : 'Could not load models from Bifrost'
+                  : isBifrost
+                    ? 'Could not load models from Bifrost'
+                    : `Could not load models from ${c.name}`
               }
               description={discoveryError}
             >
@@ -719,7 +753,9 @@ export function ProviderPage({
               description={
                 isBifrost
                   ? 'No chat models were returned by your Bifrost gateway. You can still add one by ID.'
-                  : 'Add a custom model with the ID your endpoint expects.'
+                  : canDiscoverOpenAICompatible
+                    ? 'No chat models were returned by this endpoint. You can still add one by ID.'
+                    : 'Add a custom model with the ID your endpoint expects.'
               }
             />
           )}
@@ -811,9 +847,13 @@ function EditableRow({
   }
 
   return (
-    <SettingsRow title={title} description={description}>
+    <SettingsRow
+      title={title}
+      description={description}
+      controlClassName="max-md:w-full"
+    >
       <form
-        className="flex items-center gap-2 max-md:w-full max-md:flex-wrap"
+        className="flex max-w-full flex-wrap items-center gap-2 max-md:w-full"
         onSubmit={submit}
       >
         <Input
@@ -830,7 +870,7 @@ function EditableRow({
           aria-label={title}
           autoComplete="off"
           spellCheck={false}
-          className="h-8 w-60 max-md:min-w-0 max-md:flex-1"
+          className="h-8 w-60 min-w-[140px] max-md:flex-1"
         />
         <Button
           type="button"

@@ -128,7 +128,7 @@ export interface ModelStepContext {
     names: Record<string, string>;
   }>;
   currentDeferred: () => readonly ToolNamespace[];
-  dropThinking: (from: number) => boolean;
+  dropThinking: (from: number, scope?: 'anthropic' | 'all') => boolean;
   changedFrom: (index: number) => void;
   lowerImageLimits: (err: unknown) => void;
 }
@@ -217,6 +217,7 @@ export async function runModelStep(
   tries = 1,
   firstStart?: number,
   priorWritten = '',
+  maxAttempts = MAX_MODEL_TRIES,
 ): Promise<ModelStepResult> {
   const {params, names} = await ctx.request(
     step,
@@ -261,7 +262,7 @@ export async function runModelStep(
               type: 'model.status',
               phase: 'waiting',
               attempt: 1,
-              maxAttempts: MAX_MODEL_TRIES,
+              maxAttempts,
               at: callStart,
             });
           }
@@ -287,15 +288,27 @@ export async function runModelStep(
     }
   };
 
-  const resetStallTimer = () => {
-    clearStallTimer();
+  // Lazily reschedule the stall timer instead of clearing/re-arming on every streamed token.
+  let lastStallActivityAt = 0;
 
-    if (stallCapMs > 0) {
-      stallTimer = setTimeout(() => {
+  const scheduleStallCheck = (delayMs: number) => {
+    stallTimer = setTimeout(() => {
+      stallTimer = undefined;
+      const elapsed = Date.now() - lastStallActivityAt;
+
+      if (elapsed >= stallCapMs) {
         timedOutOnStall = true;
         responseAbort.abort();
-      }, stallCapMs);
-    }
+      } else {
+        scheduleStallCheck(stallCapMs - elapsed);
+      }
+    }, delayMs);
+  };
+
+  const resetStallTimer = () => {
+    if (stallCapMs <= 0) return;
+    lastStallActivityAt = Date.now();
+    if (!stallTimer) scheduleStallCheck(stallCapMs);
   };
 
   const callSignal = AbortSignal.any([signal, responseAbort.signal]);
@@ -444,22 +457,29 @@ export async function runModelStep(
 
           const input = part.totalUsage.inputTokens ?? 0;
           const output = part.totalUsage.outputTokens ?? 0;
+          const reasoning =
+            part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0;
+
+          // Providers drop prior-turn reasoning on the next user turn, but can retain it during same-turn tool continuations.
+          const keptOutput =
+            calls.length > 0 ? output : Math.max(0, output - reasoning);
+
           usage.inputTokens += input;
           usage.outputTokens += output;
           ctx.state.lastCallAt = Date.now();
 
-          // Each call resends the whole conversation, so this call's input plus its reply is the context size.
+          // Each call resends the whole conversation, so this call's input plus its kept reply is the context size.
           if (input > 0) {
             measuredInput = input;
-            measuredOutput = output;
+            measuredOutput = keptOutput;
             ctx.emit({
               type: 'context.updated',
-              contextTokens: input + output,
+              contextTokens: input + keptOutput,
               breakdown: contextBreakdown(
                 ctx.promptSizes ?? {system: 0, rules: 0},
                 modelView(ctx.messages),
                 input,
-                output,
+                keptOutput,
               ),
               step: {
                 inputTokens: input,
@@ -549,9 +569,14 @@ export async function runModelStep(
   const retryStep = async (opts: {
     delayMs: number;
     reason?: string;
+    maxAttempts?: number;
     interruptedTool: boolean;
   }): Promise<ModelStepResult> => {
     const nextAttempt = tries + 1;
+    const nextMaxAttempts = Math.min(
+      maxAttempts,
+      opts.maxAttempts ?? maxAttempts,
+    );
 
     if (opts.interruptedTool) {
       finishDangling(
@@ -568,7 +593,7 @@ export async function runModelStep(
         type: 'model.status',
         phase: 'retrying',
         attempt: nextAttempt,
-        maxAttempts: MAX_MODEL_TRIES,
+        maxAttempts: nextMaxAttempts,
         ...(opts.reason && {reason: opts.reason}),
         delayMs: opts.delayMs,
         at: Date.now(),
@@ -597,7 +622,7 @@ export async function runModelStep(
       type: 'model.status',
       phase: 'waiting',
       attempt: nextAttempt,
-      maxAttempts: MAX_MODEL_TRIES,
+      maxAttempts: nextMaxAttempts,
       ...(opts.reason && {reason: opts.reason}),
       at: Date.now(),
     });
@@ -622,6 +647,7 @@ export async function runModelStep(
       nextAttempt,
       overallStart,
       accumulated,
+      nextMaxAttempts,
     );
   };
 
@@ -633,7 +659,7 @@ export async function runModelStep(
       !accumulated &&
       calls.length === 0 &&
       staleThinking(streamError) &&
-      ctx.dropThinking(0)
+      ctx.dropThinking(0, 'all')
     ) {
       ctx.budget.unmeasure();
 
@@ -674,21 +700,22 @@ export async function runModelStep(
     // Transient provider failure (before output or mid-stream) or mid-stream stall: retry with backoff and tell the UI.
     const now = Date.now();
     const received = lastPartAt !== undefined || Boolean(priorWritten);
-    const decision = !timedOutOnFirstResponse
-      ? decideModelRetry(streamError, {
-          tries,
-          attemptMs: now - callStart,
-          elapsedMs: now - overallStart,
-          received,
-          stalled: timedOutOnStall,
-          backoffMs: ctx.opts.retryBackoffMs,
-        })
-      : undefined;
+    const decision = decideModelRetry(streamError, {
+      tries,
+      attemptMs: now - callStart,
+      elapsedMs: now - overallStart,
+      received,
+      timedOut: timedOutOnFirstResponse && lastPartAt === undefined,
+      stalled: timedOutOnStall,
+      maxAttempts,
+      backoffMs: ctx.opts.retryBackoffMs,
+    });
 
-    if (decision?.retry) {
+    if (decision.retry) {
       return retryStep({
         delayMs: decision.delayMs,
         reason: decision.reason,
+        maxAttempts: decision.maxAttempts,
         interruptedTool: startedIds.size > 0,
       });
     }
@@ -719,7 +746,7 @@ export async function runModelStep(
     calls.length === 0 &&
     finishReason?.toLowerCase() === 'error' &&
     accumulated.trim() &&
-    tries < MAX_MODEL_TRIES
+    tries < maxAttempts
   ) {
     const schedule = ctx.opts.retryBackoffMs ?? [2_000, 4_000];
     const delayMs = schedule[tries - 1] ?? schedule.at(-1) ?? 0;

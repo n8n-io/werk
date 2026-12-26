@@ -10,6 +10,7 @@ import {
   type TelemetryClient,
   type TelemetryRuntime,
 } from '@n8n-werk/telemetry';
+import {detectNodeOsInfo} from '@n8n-werk/telemetry/os-info';
 import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 
 import type {Host, HostOptions} from './create-host';
@@ -224,17 +225,21 @@ function isLocallyOptedOut(dataDir: string): boolean {
 export function hostTelemetry({
   runtime,
   isProduction,
+  isPackaged,
   appVersion,
   dataDir,
 }: {
   runtime: TelemetryRuntime;
   isProduction: boolean;
+  /** When provided, tags desktop packaging distribution (e.g. 'dmg', 'nsis', 'appimage', 'dev'). */
+  isPackaged?: boolean;
   appVersion?: string;
   /** When provided, checks `telemetry-disabled` / `settings.json` synchronously before enabling. */
   dataDir?: string;
 }): TelemetryClient {
   const config = resolveNodeTelemetryConfig({isProduction});
   const optedOut = dataDir ? isLocallyOptedOut(dataDir) : false;
+  const osInfo = detectNodeOsInfo({isPackaged});
 
   return createTelemetryClient({
     adapter:
@@ -250,6 +255,7 @@ export function hostTelemetry({
       ...(appVersion ? {app_version: appVersion} : {}),
       platform: process.platform,
       arch: process.arch,
+      ...osInfo,
     },
     enabled: config.enabled && !optedOut,
   });

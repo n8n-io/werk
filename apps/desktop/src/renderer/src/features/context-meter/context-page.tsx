@@ -1132,7 +1132,7 @@ function CardItemRow({
               'shrink-0 text-muted-soft transition-[rotate,opacity] duration-(--duration-fast)',
               open
                 ? 'rotate-90 text-ink opacity-100'
-                : 'opacity-0 group-hover/item:opacity-100',
+                : 'opacity-0 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100',
             )}
           />
         </span>

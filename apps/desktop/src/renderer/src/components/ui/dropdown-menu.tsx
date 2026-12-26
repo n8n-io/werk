@@ -32,9 +32,9 @@ function DropdownMenuContent({
   alignOffset = 0,
   side = "bottom",
   sideOffset = 6,
+  anchor,
   className,
   positionerClassName,
-  anchor,
   ...props
 }: MenuPrimitive.Popup.Props & { positionerClassName?: string } &
   Pick<
@@ -44,12 +44,12 @@ function DropdownMenuContent({
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
-        anchor={anchor}
         className={cn("isolate z-50 outline-none", positionerClassName)}
         align={align}
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        anchor={anchor}
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
@@ -265,7 +265,7 @@ function DropdownMenuShortcut({
     <span
       data-slot="dropdown-menu-shortcut"
       className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
+        "ml-auto type-caption tracking-widest text-muted-soft group-focus/dropdown-menu-item:text-ink",
         className
       )}
       {...props}

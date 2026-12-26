@@ -36,6 +36,7 @@ import {
 import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {parseWslUncDisplay} from '@/lib/paths';
 import {shortcutHint} from '@/lib/shortcuts';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
@@ -51,6 +52,7 @@ export function WorkspaceLine({
   placements,
   onPlacement,
   onPlace,
+  groupId,
   onNewWorktree,
   onGoToWorktree,
   onOpenTerminal,
@@ -69,8 +71,10 @@ export function WorkspaceLine({
   /** Where the thread could run instead; given only while it can still change, i.e. before it starts. */
   placements?: Placement[];
   onPlacement?: (placement: Placement) => void;
-  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. */
-  onPlace?: (worktreeId: string | null) => void;
+  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace?: (worktreeId: string | null, fresh?: boolean) => boolean;
+  /** The named project a blank thread is in, which a new worktree made for it joins; absent in none. */
+  groupId?: string;
   /** Opens the new worktree dialog from the place or branch picker; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** Goes to a worktree by id when picking a branch already held by one in the active-thread branch picker. */
@@ -89,7 +93,7 @@ export function WorkspaceLine({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const cloud = placement === 'cloud';
-  const freshPicked = useFreshWorktree(project.id, placement);
+  const freshPicked = useFreshWorktree(project.id, placement, groupId);
 
   const loadStatus = useCallback(() => {
     return host
@@ -149,8 +153,12 @@ export function WorkspaceLine({
   const mainLabel = currentBranch ?? localName;
 
   const askAgentHere = async (text: string) => {
-    await host.newThread(project.id, undefined, placement);
-    await host.sendMessage({text, attachments: []});
+    try {
+      await host.newThread(project.id, undefined, placement);
+      await host.sendMessage({text, attachments: []});
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), placement});
+    }
   };
 
   const switchBranch = async (target: string, create?: boolean) => {
@@ -332,7 +340,8 @@ export function WorkspaceLine({
         on: freshPicked.on,
         base: defaultBranch,
         first: freshPicked.byDefault,
-        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+        onPick: (on: boolean) =>
+          pickFreshWorktree(project.id, placement, on, groupId),
       }
     : undefined;
 
@@ -408,8 +417,29 @@ export function WorkspaceLine({
               <span className="min-w-0 max-w-[96px] truncate">{base}</span>
             </span>
           )
-        : // The machine says itself beside the branch on Cloud.
-          !cloud && <span className="shrink-0 text-muted-soft">(Local)</span>}
+        : null}
+      {!cloud &&
+        (() => {
+          const wslDistro = project.sources
+            .map(s =>
+              s.kind === 'folder'
+                ? parseWslUncDisplay(s.path)?.distro
+                : undefined,
+            )
+            .find(Boolean);
+
+          if (wslDistro) {
+            return (
+              <span className="shrink-0 text-muted-soft">
+                (WSL · {wslDistro})
+              </span>
+            );
+          }
+
+          return !worktree ? (
+            <span className="shrink-0 text-muted-soft">(Local)</span>
+          ) : null;
+        })()}
     </>
   );
 
@@ -451,21 +481,33 @@ export function WorkspaceLine({
         }
         onSwitch={(target, create) => void switchBranch(target, create)}
         onWorktree={target =>
-          void host.createWorktree(project.id, {
-            existing: target,
-            placement,
-          })
+          void host
+            .createWorktree(project.id, {
+              existing: target,
+              placement,
+            })
+            .catch(err => setNotice({error: ipcErrorMessage(err), placement}))
         }
         onGoTo={name => {
           const w = worktrees.find(x => x.name === name);
           if (!w) return;
           if (onGoToWorktree) onGoToWorktree(w.id);
-          else void host.newThread(project.id, w.id, placement);
+          else
+            void host
+              .newThread(project.id, w.id, placement)
+              .catch(err =>
+                setNotice({error: ipcErrorMessage(err), placement}),
+              );
         }}
         onAgent={text => void askAgentHere(text)}
         onNewWorktree={() => {
           if (onNewWorktree) onNewWorktree();
-          else void host.createWorktree(project.id, {placement});
+          else
+            void host
+              .createWorktree(project.id, {placement})
+              .catch(err =>
+                setNotice({error: ipcErrorMessage(err), placement}),
+              );
         }}
         actions={branchActions}
       />
@@ -492,7 +534,7 @@ export function WorkspaceLine({
 
   return (
     <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft max-md:gap-2 max-md:px-1">
-      <p className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-hidden max-md:gap-2.5 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:[scrollbar-width:none]">
+      <p className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto whitespace-nowrap [scrollbar-width:none] max-md:gap-2.5">
         {project.sources.map(a => (
           <span
             key={a.id}

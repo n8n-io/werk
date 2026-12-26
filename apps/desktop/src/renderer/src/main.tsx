@@ -6,10 +6,12 @@ import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {applyAccessibility} from '@/lib/accessibility';
 import {host, local} from '@/lib/host';
+import {applyIconTheme} from '@/lib/icon-theme';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {telemetry, TelemetrySync} from '@/lib/telemetry';
 import {loadTerminalDefaults} from '@/lib/terminal-defaults';
 import {applyTheme} from '@/lib/theme';
+import {installTitleBarOverlaySync} from '@/lib/titlebar-overlay';
 import {loadViewState} from '@/lib/view-state';
 
 import {App} from './app/app';
@@ -18,6 +20,16 @@ import {AppErrorBoundary, StartupError} from './app/app-error-boundary';
 import './styles/index.css';
 
 document.body.dataset.platform = host.platform;
+
+const syncVisibility = () => {
+  document.documentElement.toggleAttribute(
+    'data-window-hidden',
+    document.hidden,
+  );
+};
+
+syncVisibility();
+document.addEventListener('visibilitychange', syncVisibility);
 // macOS hides the traffic lights in full screen, so the bar drops the space it keeps for them.
 local()?.onFullscreenChanged(on => {
   document.body.toggleAttribute('data-fullscreen', on);
@@ -37,6 +49,8 @@ local()?.onFrameEscape(() => {
 
 applyAccessibility();
 applyTheme();
+installTitleBarOverlaySync();
+applyIconTheme();
 showScrollbarsWhileScrolling();
 // Pre-warm local terminal appearance in the background so the first terminal tab opens immediately.
 void loadTerminalDefaults();
@@ -47,7 +61,7 @@ const root = document.getElementById('root')!;
 
 if ((window.n8nWerk ?? window.n8nLoop)?.movingData) {
   root.innerHTML =
-    '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark">Moving your data into the new storage. This takes a few seconds, once.</div>';
+    '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark;-webkit-app-region:drag">Moving your data into the new storage. This takes a few seconds, once.</div>';
 }
 
 let startupError: Error | null = null;

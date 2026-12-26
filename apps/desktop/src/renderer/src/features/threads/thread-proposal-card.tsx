@@ -26,7 +26,7 @@ import {cn} from '@/lib/utils';
 
 import {runsOn} from './runs-on';
 import {StartedThreadsCard} from './started-card';
-import {ThreadsContext} from './threads-context';
+import {ProjectsContext, ThreadsContext} from './threads-context';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
@@ -391,6 +391,7 @@ function Pending({
   proposal,
   onAnswer,
 }: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'>) {
+  const liveProjects = useContext(ProjectsContext);
   const {places, newWorktree} = proposal;
   const projects = [...new Map(places.map(p => [p.projectId, p])).values()];
   /** Where the agent suggested: its new worktree, or one of the places. */
@@ -490,7 +491,8 @@ function Pending({
     if (s === 'project')
       return projects.map(p => ({
         key: p.projectId,
-        label: p.projectName,
+        label:
+          liveProjects?.find(x => x.id === p.projectId)?.name ?? p.projectName,
         meta: p.projectId === proposal.projectId ? 'Suggested' : undefined,
         selected: p.projectId === projectId,
         pick: () => {
@@ -545,6 +547,14 @@ function Pending({
     ];
   }
 
+  // The project it would be in holds for the place suggested and that workspace's main checkout, as the host keeps it.
+  const chosen = places.find(p => keyOf(p) === place);
+  const groupName =
+    projectId === proposal.projectId &&
+    (place === suggested || (chosen && !chosen.worktreeId))
+      ? proposal.groupName
+      : undefined;
+
   const rows = rowsFor(step);
   const at = Math.min(cursor, rows.length - 1);
   const chosenRow = Math.max(
@@ -598,6 +608,11 @@ function Pending({
       </div>
 
       <Details proposal={proposal} />
+      {groupName && (
+        <p className="min-w-0 truncate px-4 type-small text-muted-soft">
+          In the project <span className="text-muted-ink">{groupName}</span>
+        </p>
+      )}
 
       <fieldset disabled={busy} className="flex min-w-0 flex-col p-1.5">
         <legend className="sr-only">{PROMPTS[step]}</legend>

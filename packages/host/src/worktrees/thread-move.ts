@@ -52,13 +52,13 @@ const defaultGroup = {
   worktreeIds: [] as string[],
 };
 
-function groupsOf(p: StoredProject) {
+export function groupsOf(p: StoredProject) {
   const groups = p.groups ?? [];
 
   return [defaultGroup, ...groups.filter(g => g.id !== 'default')];
 }
 
-function membership(groups: ReturnType<typeof groupsOf>, id: string) {
+export function membership(groups: ReturnType<typeof groupsOf>, id: string) {
   const owners = groups.filter(g => g.worktreeIds.includes(id));
   if (owners.length > 1) throw new Error('Ambiguous project membership.');
 
@@ -90,6 +90,27 @@ function resolveOne<T extends {id: string; name?: string}>(
   return matches[0];
 }
 
+/** A project by name or id; No project also goes by 'default'. */
+export const resolveGroup = (
+  groups: ReturnType<typeof groupsOf>,
+  query: string,
+) =>
+  resolveOne(groups, query, 'project', g =>
+    g.id === 'default' ? ['default', 'Default project'] : [],
+  );
+
+/** The project a thread is in: its worktree's, else the one it is marked with. */
+export function groupOfThread(
+  p: StoredProject,
+  t: {worktreeId?: string | null; workspaceGroupId?: string},
+) {
+  const groups = groupsOf(p);
+
+  return t.worktreeId
+    ? membership(groups, t.worktreeId)
+    : (groups.find(g => g.id === t.workspaceGroupId) ?? defaultGroup);
+}
+
 const branchesOf = (tree: StoredWorktree) => tree.repos.map(r => r.branch);
 
 function mountsFor(
@@ -116,12 +137,9 @@ export function threadWorktreeHost(
   const {project, worktree, machineFor, exclusive, changed} =
     worktreePlaces(ctx);
 
-  /** `membershipOnly`: for a move between projects, which a project orchestrator may make though it has no checkout. */
-  function here(membershipOnly = false) {
+  function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
-    if (t.orchestratorGroupId && !membershipOnly)
-      throw new Error('A project orchestrator cannot move to a checkout.');
     const placement = ctx.effectivePlacement(t.placement);
     const p = project(t.projectId);
     const w = t.worktreeId ? worktree(p, t.worktreeId) : undefined;
@@ -136,15 +154,6 @@ export function threadWorktreeHost(
       mainLabel,
       label: w ? nameOf(w) : mainLabel,
     };
-  }
-
-  /** A project orchestrator stays in its project: it brings a worktree in or lets one go, and moves no others. */
-  function requireOwnProject(from: string, to: string) {
-    const own = store.thread(threadId)?.orchestratorGroupId;
-    if (own && from !== own && to !== own)
-      throw new Error(
-        'A project orchestrator moves worktrees only into or out of its own project.',
-      );
   }
 
   return {
@@ -197,9 +206,7 @@ export function threadWorktreeHost(
     },
 
     async plan(input) {
-      const {p, w, placement, mainLabel, label} = here(
-        input.action === 'move_to_project',
-      );
+      const {t, p, w, placement, mainLabel, label} = here();
 
       if (input.action === 'move_to_project') {
         requireProjects(ctx);
@@ -219,13 +226,10 @@ export function threadWorktreeHost(
           );
         const groups = groupsOf(p);
         const from = membership(groups, tree.id);
-        const to = resolveOne(groups, input.to, 'project', g =>
-          g.id === 'default' ? ['default', 'Default project'] : [],
-        );
+        const to = resolveGroup(groups, input.to);
 
         if (from.id === to.id)
           throw new Error('That worktree is already in this project.');
-        requireOwnProject(from.id, to.id);
 
         return {
           action: input.action,
@@ -248,6 +252,16 @@ export function threadWorktreeHost(
       const changes = await placeChanges(m.g, checkouts);
 
       if (input.action === 'create') {
+        if (input.project !== undefined) requireProjects(ctx);
+        // The project asked for, else the one this thread is in.
+        const group =
+          input.project !== undefined
+            ? resolveGroup(groupsOf(p), input.project)
+            : projectsEnabled(ctx)
+              ? groupOfThread(p, t)
+              : undefined;
+
+        const named = group && group.id !== 'default' ? group : undefined;
         const g = m.g;
         const branch =
           input.branch?.trim() || `werk/${randomUUID().slice(0, 8)}`;
@@ -293,7 +307,10 @@ export function threadWorktreeHost(
           base,
           ...(input.existing && {existing: true}),
           from: label,
+          // The project goes in groupName, not here: `to` has no room for a long name after a long branch.
           to: `a new worktree on ${branch}`,
+          ...(group && {groupId: group.id}),
+          ...(named && {groupName: named.name.slice(0, 200)}),
           changes,
         };
       }
@@ -339,7 +356,7 @@ export function threadWorktreeHost(
       if (proposal.action === 'move_to_project') {
         requireProjects(ctx);
         await store.refresh();
-        const {p} = here(true);
+        const {p} = here();
         if (p.id !== proposal.workspaceId)
           throw new Error('The thread changed workspaces. Use show again.');
         const tree = worktree(p, proposal.worktreeId);
@@ -357,7 +374,6 @@ export function threadWorktreeHost(
           throw new Error(
             'The worktree or projects changed since approval was requested. Use show again.',
           );
-        requireOwnProject(from.id, to.id);
         store.moveWorktreesToGroup(p.id, to.id, [tree.id]);
         ctx.broadcastWorkspace();
 
@@ -370,6 +386,7 @@ export function threadWorktreeHost(
         const {p: proj, w: fromW, placement, mainLabel, label} = here();
         const m = machineFor(proj.id, placement);
         let target: StoredWorktree | undefined;
+        let inProject: string | undefined;
 
         if (proposal.action === 'create') {
           const roots = await requireRoots(m);
@@ -410,6 +427,24 @@ export function threadWorktreeHost(
             },
             isBotWork(ctx, t.id) ? 'bot' : 'agent',
           );
+
+          // The project approved for it, else the one this thread is in, so a worktree made from a named project
+          // stays there. Read now, after Git: a project deleted since approval, or meanwhile, leaves it in No project.
+          if (projectsEnabled(ctx)) {
+            const now = project(proj.id);
+            const owner =
+              proposal.groupId === undefined
+                ? groupOfThread(now, store.thread(threadId) ?? t)
+                : groupsOf(now).find(x => x.id === proposal.groupId);
+
+            if (owner && owner.id !== 'default')
+              store.moveWorktreesToGroup(proj.id, owner.id, [id]);
+            inProject = !owner
+              ? `The project ${proposal.groupName ?? proposal.groupId} is gone, so the new worktree is in No project.`
+              : owner.id === 'default'
+                ? 'The new worktree is in No project.'
+                : `The new worktree is in the project ${owner.name}.`;
+          }
 
           target = worktree(project(proj.id), id);
         } else if (proposal.worktreeId) {
@@ -468,6 +503,7 @@ export function threadWorktreeHost(
 
         return [
           `This thread now works in ${where}, on ${branch}${proposal.action === 'create' && proposal.base ? `, started from ${proposal.base}` : ''}. Its folders: ${mounts.map(x => `${x.name} → ${x.path}`).join(', ')}.`,
+          ...(inProject ? [inProject] : []),
           ...notes,
           `Every path and command from here on is in this folder. Paths into ${label} are refused now; use the ones above. Background commands already running stay where they started.`,
         ].join('\n');

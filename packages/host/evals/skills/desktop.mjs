@@ -191,12 +191,13 @@ function setup(app) {
 
   ctl('doctor');
   assert.ok(
-    existsSync(
-      join(
-        app.home,
-        'Library/Application Support/n8n Werk Dev/embedded-pg/PG_VERSION',
-      ),
-    ) ||
+    existsSync(join(launched.stateDir, 'data', 'embedded-pg', 'PG_VERSION')) ||
+      existsSync(
+        join(
+          app.home,
+          'Library/Application Support/n8n Werk Dev/embedded-pg/PG_VERSION',
+        ),
+      ) ||
       existsSync(
         join(
           app.home,

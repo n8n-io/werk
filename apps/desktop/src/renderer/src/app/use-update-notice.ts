@@ -1,10 +1,12 @@
 import type {LocalApi, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
-import {useEffect} from 'react';
+import {useEffect, useState} from 'react';
 
 import {useLatest} from '@/lib/hooks';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {restartOffer, restartProgress} from '@/lib/restart-copy';
 import {watchRunningWork} from '@/lib/running-work';
+
+import {updateLabel} from './update-label';
 
 const NOTICE = 'update-ready';
 
@@ -21,6 +23,7 @@ export function useUpdateNotice(
   local: LocalApi | undefined,
   onReleaseNotes: () => void,
 ) {
+  const [label, setLabel] = useState<string | null>(null);
   const releaseNotes = useLatest(onReleaseNotes);
 
   useEffect(() => {
@@ -123,6 +126,7 @@ export function useUpdateNotice(
 
     const offer = (s: UpdateState) => {
       if (gone) return;
+      setLabel(updateLabel(s));
 
       if (s.restart) {
         endOffer();
@@ -158,4 +162,6 @@ export function useUpdateNotice(
       endOffer();
     };
   }, [local, releaseNotes]);
+
+  return local ? label : null;
 }

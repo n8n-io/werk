@@ -43,7 +43,7 @@ export interface UseRightPanelOptions {
   panelBadges: Partial<Record<PanelTab, number>>;
   barPosition: BarPosition;
   setBarPosition: (position: BarPosition) => void;
-  panelDock: PanelDock;
+  panelDock?: PanelDock;
   setPanelDock: (dock: PanelDock) => void;
   workspaceGitKnown: boolean;
   workspaceHasGit: boolean;
@@ -63,7 +63,7 @@ export interface UseRightPanelOptions {
   workspace: Workspace | null | undefined;
   localPlace: Place | null;
   changes: SourceControlProps['changes'];
-  diffs: ReturnType<typeof useFileDiffs>;
+  diffs: ReturnType<typeof useFileDiffs>['diffs'];
   statuses: SourceControlProps['statuses'];
   review: SourceControlProps['comments'];
   viewed: SourceControlProps['viewed'];

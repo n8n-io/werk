@@ -55,6 +55,9 @@ import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
+
+const EMPTY_COMMENTS: ReviewApi['comments'] = [];
+const EMPTY_DRAFTS: ReviewApi['drafts'] = [];
 import {anchor} from './anchors';
 import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
@@ -204,18 +207,68 @@ export function ChangesPage({
     [changes, isBranchScope],
   );
 
+  // Pre-index review comments, drafts, and comment numbers once per render instead of O(files * comments) inside fileCard().
+  const commentNumbers = useMemo(
+    () => new Map(comments.map((c, i) => [c.id, i + 1])),
+    [comments],
+  );
+
+  const commentsByPath = useMemo(() => {
+    const map = new Map<string, typeof comments>();
+
+    for (const c of comments) {
+      if (isBranchScope ? c.stage !== 'branch' : c.stage === 'branch') continue;
+      let list = map.get(c.path);
+
+      if (!list) {
+        list = [];
+        map.set(c.path, list);
+      }
+
+      list.push(c);
+    }
+
+    return map;
+  }, [comments, isBranchScope]);
+
+  const drafts = useMemo(
+    () =>
+      review.drafts.filter(d =>
+        isBranchScope ? !d.stage || d.stage === 'branch' : !d.stage,
+      ),
+    [review.drafts, isBranchScope],
+  );
+
+  const draftsByPath = useMemo(() => {
+    const map = new Map<string, typeof drafts>();
+
+    for (const d of drafts) {
+      let list = map.get(d.path);
+
+      if (!list) {
+        list = [];
+        map.set(d.path, list);
+      }
+
+      list.push(d);
+    }
+
+    return map;
+  }, [drafts]);
+
   // The guide is the user's call; opening its tab is what makes it, never a turn ending. So is an agent review.
   const openMode = (next: ReviewMode) => {
     onMode(next);
-    if (next === 'guide' && !review.guide && own.length > 0)
+    if (
+      next === 'guide' &&
+      !review.guide &&
+      own.length > 0 &&
+      review.diffsLoaded
+    )
       review.generateGuide();
   };
 
   const earlierAsks = unrecordedAsks(review.asks);
-
-  const drafts = review.drafts.filter(d =>
-    isBranchScope ? !d.stage || d.stage === 'branch' : !d.stage,
-  );
 
   const tree = useMemo(() => buildTree(changes), [changes]);
   const {additions, deletions} = totalStats(changes, diffs);
@@ -237,7 +290,7 @@ export function ChangesPage({
   const isOpen = (path: string) =>
     folds.has(path)
       ? !folds.get(path)
-      : !viewed.has(path) || drafts.some(d => d.path === path);
+      : !viewed.has(path) || draftsByPath.has(path);
 
   const viewedCount = changes.filter(c => viewed.has(c.path)).length;
   const allViewed = viewedCount === changes.length;
@@ -465,7 +518,7 @@ export function ChangesPage({
             <div className={ACTIONS}>
               <AgentReview
                 review={review}
-                disabled={changes.length === 0}
+                disabled={changes.length === 0 || !review.diffsLoaded}
                 target={
                   isBranchScope
                     ? scope?.pr
@@ -624,14 +677,10 @@ export function ChangesPage({
         open={isOpen(path)}
         onToggleOpen={() => toggleOpen(path)}
         onToggleViewed={canReview ? () => toggleViewed(path) : undefined}
-        comments={comments.filter(c =>
-          isBranchScope
-            ? c.path === path && c.stage === 'branch'
-            : c.path === path && c.stage !== 'branch',
-        )}
-        commentNumbers={new Map(comments.map((c, i) => [c.id, i + 1]))}
+        comments={commentsByPath.get(path) ?? EMPTY_COMMENTS}
+        commentNumbers={commentNumbers}
         reviewing={comments.length > 0}
-        drafts={drafts.filter(d => d.path === path)}
+        drafts={draftsByPath.get(path) ?? EMPTY_DRAFTS}
         onStartDraft={canReview ? d => review.startDraft(path, d) : undefined}
         onChangeDraft={review.changeDraft}
         onCancelDraft={review.cancelDraft}
@@ -699,6 +748,41 @@ const MOUNT_MARGIN = '1200px 0px';
  * Passes the nearest scrolling ancestor as `root` so `rootMargin` actually applies (with `root: null`, an inner
  * `overflow-y: auto` container clips targets to its exact box with 0px margin).
  */
+interface SharedNearObserver {
+  observer: IntersectionObserver;
+  callbacks: Map<Element, (intersecting: boolean) => void>;
+}
+
+const sharedNearObservers = new WeakMap<Element, SharedNearObserver>();
+let viewportNearObserver: SharedNearObserver | undefined;
+
+function getSharedNearObserver(
+  scroller: Element,
+  root: Element | null,
+): SharedNearObserver {
+  const existing = root ? sharedNearObservers.get(root) : viewportNearObserver;
+  if (existing) return existing;
+
+  const callbacks = new Map<Element, (intersecting: boolean) => void>();
+  const observer = new IntersectionObserver(
+    entries => {
+      // Ignore callbacks while the scroll container is hidden (e.g. an inactive tab with display:none).
+      if (scroller.clientHeight === 0) return;
+
+      for (const entry of entries) {
+        callbacks.get(entry.target)?.(entry.isIntersecting);
+      }
+    },
+    {root, rootMargin: MOUNT_MARGIN},
+  );
+
+  const created: SharedNearObserver = {observer, callbacks};
+  if (root) sharedNearObservers.set(root, created);
+  else viewportNearObserver = created;
+
+  return created;
+}
+
 function useNearView(
   ref: RefObject<HTMLElement | null>,
   active: boolean,
@@ -721,18 +805,26 @@ function useNearView(
         ? null
         : scroller;
 
-    const observer = new IntersectionObserver(
-      entries => {
-        // Ignore callbacks while the scroll container is hidden (e.g. an inactive tab with display:none).
-        if (scroller.clientHeight === 0) return;
-        setNear(entries.some(e => e.isIntersecting));
-      },
-      {root, rootMargin: MOUNT_MARGIN},
-    );
+    const shared = getSharedNearObserver(scroller, root);
+    shared.callbacks.set(el, setNear);
+    shared.observer.observe(el);
 
-    observer.observe(el);
+    return () => {
+      shared.observer.unobserve(el);
+      shared.callbacks.delete(el);
 
-    return () => observer.disconnect();
+      if (shared.callbacks.size === 0) {
+        shared.observer.disconnect();
+
+        if (root) {
+          if (sharedNearObservers.get(root) === shared) {
+            sharedNearObservers.delete(root);
+          }
+        } else if (viewportNearObserver === shared) {
+          viewportNearObserver = undefined;
+        }
+      }
+    };
   }, [ref, active]);
 
   return active && near;
@@ -1172,7 +1264,7 @@ function OpenFileButton({path}: {path: string}) {
             <button
               type="button"
               aria-label="View whole file"
-              className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
+              className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
               onClick={() => openFile(path)}
             />
           }
@@ -1701,7 +1793,7 @@ export function ReviewMenu({
                           size="icon-xs"
                           aria-label="Delete comment"
                           title="Delete comment"
-                          className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 hover:text-error-ink focus-visible:opacity-100"
+                          className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-error-ink focus-visible:opacity-100"
                           onClick={() =>
                             review.setComments(
                               comments.filter(item => item.id !== c.id),

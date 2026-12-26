@@ -1,5 +1,6 @@
 // Unit tests for werkctl's pure helpers: argument parsing, accessibility lookups, key parsing, script format.
 import assert from 'node:assert/strict';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {
@@ -235,5 +236,122 @@ test('liveServer: only local MCP servers are allowed in the app under test', asy
   assert.ok(
     !SERVICE_ENV.test('ANTHROPIC_API_KEY') &&
       MODEL_ENV.test('ANTHROPIC_API_KEY'),
+  );
+});
+
+test('realDataDir resolves macOS, Linux, and Windows user data folders', async () => {
+  const {realDataDir} = await import('../lib/instance.mjs');
+
+  assert.equal(
+    realDataDir({
+      platform: 'darwin',
+      home: '/Users/dev',
+      env: {},
+      exists: p => p.endsWith('n8n Werk'),
+    }),
+    join('/Users/dev', 'Library', 'Application Support', 'n8n Werk'),
+  );
+
+  assert.equal(
+    realDataDir({
+      platform: 'linux',
+      home: '/home/dev',
+      env: {XDG_CONFIG_HOME: '/home/dev/.xdg'},
+      exists: () => false,
+    }),
+    join('/home/dev/.xdg', 'n8n Loop'),
+  );
+
+  assert.equal(
+    realDataDir({
+      platform: 'linux',
+      home: '/home/dev',
+      env: {},
+      exists: p => p.endsWith('n8n Werk'),
+    }),
+    join('/home/dev', '.config', 'n8n Werk'),
+  );
+
+  assert.equal(
+    realDataDir({
+      platform: 'win32',
+      home: '/Users/dev',
+      env: {APPDATA: '/Users/dev/AppData/Roaming'},
+      exists: p => p.endsWith('n8n Werk'),
+    }),
+    join('/Users/dev/AppData/Roaming', 'n8n Werk'),
+  );
+});
+
+test('prependPath uses the given delimiter and updates case-insensitive Path keys', async () => {
+  const {prependPath} = await import('../lib/instance.mjs');
+
+  const posixEnv = {PATH: '/usr/bin'};
+  prependPath(posixEnv, ['/a/.bin', '/b/.bin'], ':');
+  assert.equal(posixEnv.PATH, '/a/.bin:/b/.bin:/usr/bin');
+
+  const winEnv = {Path: 'C:\\Windows\\System32'};
+  prependPath(winEnv, ['C:\\repo\\.bin'], ';');
+  assert.equal(winEnv.Path, 'C:\\repo\\.bin;C:\\Windows\\System32');
+  assert.equal('PATH' in winEnv, false);
+});
+
+test('classifyPgProcess verifies PostgreSQL executable and sandbox data dir', async () => {
+  const {classifyPgProcess} = await import('../lib/instance.mjs');
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/opt/pg/bin/postgres\0-D\0/tmp/sandbox/data/embedded-pg\0',
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'linux',
+    }),
+    'owned',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/usr/bin/node\0-D\0/tmp/sandbox/data/embedded-pg\0',
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'linux',
+    }),
+    'other',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '"C:\\pg\\bin\\postgres.exe" -D "C:\\Temp\\sandbox\\data\\embedded-pg"',
+      pgDir: 'C:\\Temp\\sandbox\\data\\embedded-pg',
+      platform: 'win32',
+    }),
+    'owned',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '"C:\\pg\\bin\\postgres.exe" -D "C:\\Temp\\other\\embedded-pg"',
+      pgDir: 'C:\\Temp\\sandbox\\data\\embedded-pg',
+      platform: 'win32',
+    }),
+    'other',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      exe: '/Users/dev/Application Support/n8n Werk/node_modules/pg/bin/postgres',
+      liveCwd: '/tmp/sandbox/data/embedded-pg',
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'darwin',
+    }),
+    'owned',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/opt/pg/bin/postgres',
+      liveCwd: undefined,
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'darwin',
+    }),
+    'unknown',
   );
 });

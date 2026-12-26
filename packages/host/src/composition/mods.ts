@@ -4,9 +4,121 @@ import type {AppContext} from '../app-context';
 import type {StoredBot} from '../bots/bots';
 import {ModManager} from '../mods/mod-manager';
 import {ModStore} from '../mods/mod-store';
-import type {ModBotInfo} from '../mods/types';
+import type {
+  ModBotInfo,
+  ModCreatedThreadInfo,
+  ModCreateThreadInput,
+  ModDraftThreadInput,
+} from '../mods/types';
 import {saveAttachment} from '../threads/attachments';
 import {botFolder} from './bots';
+
+function resolveDefaultModProjectId(ctx: AppContext): string | undefined {
+  const botProjectIds = new Set((ctx.bots.all?.() ?? []).map(b => b.projectId));
+  const isNonBotProject = (id: string) =>
+    !botProjectIds.has(id) &&
+    !ctx.bots.ofProject(id) &&
+    !ctx.store.project(id)?.botId;
+
+  const recentThread = [...(ctx.store.threads ?? [])]
+    .filter(t => isNonBotProject(t.projectId))
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+
+  return (
+    recentThread?.projectId ??
+    (ctx.store.projects ?? []).find(p => isNonBotProject(p.id))?.id
+  );
+}
+
+/** Creates a native Werk thread owned by a mod in the chosen or default workspace. */
+export function createModThread(
+  ctx: AppContext,
+  input: ModCreateThreadInput,
+): ModCreatedThreadInfo {
+  const projectId = input.projectId ?? resolveDefaultModProjectId(ctx);
+
+  if (!projectId) {
+    throw new Error(
+      'threads.create: no workspace available to create a thread in.',
+    );
+  }
+
+  const project = ctx.store.project(projectId);
+
+  if (!project || ctx.bots.ofProject(projectId)) {
+    throw new Error(
+      `threads.create: no workspace available with id "${projectId}".`,
+    );
+  }
+
+  const placement = ctx.env.cloudOnly ? 'cloud' : 'local';
+  const title = input.title?.trim() || 'New mod thread';
+  const thread = ctx.store.createThread(
+    projectId,
+    title,
+    input.modelId,
+    undefined,
+    placement,
+  );
+
+  return {
+    id: thread.id,
+    title: thread.title,
+    projectId: thread.projectId,
+    ...(input.groupKey ? {groupKey: input.groupKey} : {}),
+    updatedAt: thread.updatedAt,
+  };
+}
+
+/** Asks the clients to open a new thread's page with the mod's text in it. The user sends it, or doesn't. */
+export function draftModThread(
+  ctx: AppContext,
+  input: ModDraftThreadInput,
+  modName: string,
+): void {
+  const thread = input.threadId ? ctx.store.thread(input.threadId) : undefined;
+
+  if (input.threadId && !thread)
+    throw new Error(`There is no thread with id ${input.threadId}.`);
+
+  let projectId = input.projectId ?? thread?.projectId;
+
+  if (!projectId) {
+    projectId = resolveDefaultModProjectId(ctx);
+  }
+
+  if (!projectId) {
+    throw new Error(
+      'threads.draft: no workspace available to start a thread in.',
+    );
+  }
+
+  const project = ctx.store.project(projectId);
+  if (!project || ctx.bots.ofProject(projectId))
+    throw new Error(
+      `There is no workspace a thread can start in: ${projectId}.`,
+    );
+
+  // Where the thread named works, if it's in that workspace and its worktree is still there; else the main checkout.
+  const near = thread?.projectId === projectId ? thread : undefined;
+  const worktree = project.worktrees?.find(
+    w =>
+      w.id === near?.worktreeId &&
+      (!ctx.env.cloudOnly || w.placement === 'cloud'),
+  );
+
+  ctx.events.push('modThreadDraft', {
+    modName,
+    projectId,
+    worktreeId: worktree?.id ?? null,
+    placement: worktree
+      ? (worktree.placement ?? 'local')
+      : ctx.env.cloudOnly
+        ? 'cloud'
+        : (near?.placement ?? 'local'),
+    prompt: input.prompt,
+  });
+}
 
 export function toModBotInfo(bot: StoredBot): ModBotInfo {
   return {
@@ -52,7 +164,10 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     changed: () => ctx.events.push('modsChanged', null),
     uiChanged: () => ctx.events.push('modsUiChanged', null),
     emitEvent: payload => ctx.events.push('modEvent', payload),
-    stageHtml: html => ctx.previewStage.page(html),
+    uiEffect: effect => ctx.events.push('modUiEffect', effect),
+    promptRequest: request => ctx.events.push('modPromptRequest', request),
+    hasThread: threadId => Boolean(ctx.store.thread(threadId)),
+    stageHtml: (html, opts) => ctx.previewStage.page(html, opts),
     projects: () => {
       const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
 
@@ -132,14 +247,101 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         },
         ctx.env.images,
       ),
+    draftThread: (input, modName) => draftModThread(ctx, input, modName),
+    createThread: input => createModThread(ctx, input),
+    threadMeta: threadId => {
+      const t = ctx.store.thread(threadId);
+      if (!t) return undefined;
+
+      return {
+        id: t.id,
+        title: t.title,
+        projectId: t.projectId,
+        updatedAt: t.updatedAt,
+      };
+    },
+    mcp: {
+      listServers: () => ctx.mcpService?.listServerNames() ?? [],
+      server: name => {
+        if (!ctx.mcpService) {
+          return {
+            name,
+            state: 'not-configured',
+            signedIn: false,
+            tools: [],
+          };
+        }
+
+        const status = ctx.mcpService.server(name);
+
+        if (!status) {
+          return {
+            name,
+            state: 'not-configured',
+            signedIn: false,
+            tools: [],
+          };
+        }
+
+        return {
+          name: status.name,
+          state: status.state,
+          signedIn: status.signedIn,
+          ...(status.error ? {error: status.error} : {}),
+          tools: ctx.mcpService.toolDetails(name),
+        };
+      },
+      call: (server, tool, args, signal, opts) => {
+        if (!ctx.mcpService) {
+          return Promise.resolve({
+            ok: false,
+            text: '',
+            error: 'MCP is not available in this host.',
+          });
+        }
+
+        return ctx.mcpService.callToolRaw(server, tool, args, signal, {
+          readOnlyOnly: opts?.readOnlyOnly ?? true,
+        });
+      },
+      listResources: (server, signal) => {
+        if (!ctx.mcpService) {
+          return Promise.resolve({
+            ok: false,
+            resources: [],
+            error: 'MCP is not available in this host.',
+          });
+        }
+
+        return ctx.mcpService.listResourcesRaw(server, signal);
+      },
+      readResource: (server, uri, signal) => {
+        if (!ctx.mcpService) {
+          return Promise.resolve({
+            ok: false,
+            uri,
+            error: 'MCP is not available in this host.',
+          });
+        }
+
+        return ctx.mcpService.readResourceRaw(server, uri, signal);
+      },
+    },
     workspaceDirs: threadId => {
       const bot = ctx.bots.ofThread(threadId);
-      if (!bot) return [];
-      const project = ctx.store.project(bot.projectId);
-      const own = botFolder(ctx.env.dataDir, bot.id);
-      if (!project) return [{name: bot.id, path: own}];
 
-      return ctx.store.mounts(bot.projectId, threadId);
+      if (bot) {
+        const project = ctx.store.project(bot.projectId);
+        const own = botFolder(ctx.env.dataDir, bot.id);
+        if (!project) return [{name: bot.id, path: own}];
+
+        return ctx.store.mounts(bot.projectId, threadId);
+      }
+
+      const thread = ctx.store.thread(threadId);
+      if (!thread) return [];
+
+      return ctx.store.mounts(thread.projectId, threadId);
     },
   });
 }

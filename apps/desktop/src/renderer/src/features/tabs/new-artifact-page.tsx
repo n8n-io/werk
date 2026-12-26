@@ -58,6 +58,8 @@ export function NewArtifactPage({
   onOpenExplorer,
   modPanels = [],
   onOpenModPanel,
+  modArtifacts = [],
+  onOpenModArtifact,
 }: {
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
@@ -72,7 +74,10 @@ export function NewArtifactPage({
   onOpenArtifact: (group: string) => void;
   /** Absent where the project's files aren't at hand, as in the cloud. */
   onOpenExplorer?: () => void;
-  /** Mods can't open tabs, so theirs open in the side panel. */
+  /** Thread-scoped mod artefact tabs (open in the tab strip, splittable with chat). */
+  modArtifacts?: ModPanelChoice[];
+  onOpenModArtifact?: (id: string) => void;
+  /** Mod right/bottom sidebar panels. */
   modPanels?: ModPanelChoice[];
   onOpenModPanel?: (id: string) => void;
 }) {
@@ -146,15 +151,26 @@ export function NewArtifactPage({
     run: () => onOpenArtifact(a.group),
   }));
 
-  const mods: Item[] = onOpenModPanel
-    ? modPanels.map(p => ({
-        key: `mod:${p.id}`,
-        icon: p.icon,
-        title: p.title,
-        note: `${p.modName} · side panel`,
-        run: () => onOpenModPanel(p.id),
-      }))
-    : [];
+  const mods: Item[] = [
+    ...(onOpenModArtifact
+      ? modArtifacts.map(a => ({
+          key: `mod-artifact:${a.id}`,
+          icon: a.icon,
+          title: a.title,
+          note: `${a.modName} · tab`,
+          run: () => onOpenModArtifact(a.id),
+        }))
+      : []),
+    ...(onOpenModPanel
+      ? modPanels.map(p => ({
+          key: `mod:${p.id}`,
+          icon: p.icon,
+          title: p.title,
+          note: `${p.modName} · side panel`,
+          run: () => onOpenModPanel(p.id),
+        }))
+      : []),
+  ];
 
   const found = (i: Item) => matches(i.title) || matches(i.note);
 

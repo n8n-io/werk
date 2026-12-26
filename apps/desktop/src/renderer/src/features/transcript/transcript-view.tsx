@@ -306,10 +306,20 @@ function TurnClock({startedAt}: {startedAt: number}) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1_000);
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    const waitMs = Math.max(0, TURN_CLOCK_AFTER_MS - (Date.now() - startedAt));
+    const startId = setTimeout(() => {
+      setNow(Date.now());
+      intervalId = setInterval(() => {
+        if (!document.hidden) setNow(Date.now());
+      }, 15_000);
+    }, waitMs);
 
-    return () => clearInterval(id);
-  }, []);
+    return () => {
+      clearTimeout(startId);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [startedAt]);
 
   const elapsedMs = Math.max(0, now - startedAt);
   if (elapsedMs < TURN_CLOCK_AFTER_MS) return null;
@@ -357,7 +367,9 @@ function ModelStatusNote({
       return () => clearTimeout(id);
     }
 
-    const id = setInterval(() => setNow(Date.now()), 1_000);
+    const id = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 1_000);
 
     return () => clearInterval(id);
   }, [reduced, status.at, status.phase, status.attempt]);
@@ -377,7 +389,7 @@ function ModelStatusNote({
         : 'retrying';
 
     return (
-      <span className="inline-flex items-center gap-1.5 text-warn tabular-nums">
+      <span className="inline-flex items-center gap-1.5 text-warning-ink tabular-nums">
         <span aria-hidden="true" className="text-muted-soft">
           ·
         </span>
@@ -1153,8 +1165,9 @@ export function TranscriptView({
         return;
       }
 
-      scroller.scrollTop = scroller.scrollHeight;
-      follow.sync();
+      const h = scroller.scrollHeight;
+      scroller.scrollTop = h;
+      follow.sync(h);
 
       return;
     }
@@ -1312,6 +1325,10 @@ export function TranscriptView({
 
   const outerPeers = useContext(BotPeersContext);
   const peers = bot?.peers ?? outerPeers;
+  const continueStopped = useMemo(
+    () => (running || !onContinue ? undefined : {lastId: stopId, onContinue}),
+    [running, onContinue, stopId],
+  );
 
   return (
     <InBotContext.Provider value={isBot}>
@@ -1328,13 +1345,7 @@ export function TranscriptView({
           <BotPeersContext.Provider value={peers}>
             <ExpandedContext.Provider value={expanded}>
               <ResumeContext.Provider value={running ? undefined : onResume}>
-                <ContinueStoppedContext.Provider
-                  value={
-                    running || !onContinue
-                      ? undefined
-                      : {lastId: stopId, onContinue}
-                  }
-                >
+                <ContinueStoppedContext.Provider value={continueStopped}>
                   <RetryContext.Provider value={running ? undefined : onRetry}>
                     <CondenseContext.Provider
                       value={running ? undefined : onCondense}
@@ -1397,7 +1408,7 @@ export function TranscriptView({
                                                     loadingEarlierEvents
                                                   }
                                                   onClick={handleLoadEarlier}
-                                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface-raised px-3 py-1 type-small text-muted-ink transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-default disabled:opacity-60"
+                                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface-card px-3 py-1 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink disabled:cursor-default disabled:opacity-60"
                                                 >
                                                   {loadingEarlierEvents && (
                                                     <SpinnerIcon size={12} />
@@ -2906,8 +2917,8 @@ function BotStatusLine({
                 'type-body',
                 awaiting || reduced || !isRotatingWords(words)
                   ? 'text-muted-ink'
-                  : // Light passing over the words, left to right, while it works.
-                    'animate-shimmer bg-[linear-gradient(90deg,var(--color-muted-soft)_0%,var(--color-muted-soft)_40%,var(--color-ink)_50%,var(--color-muted-soft)_60%,var(--color-muted-soft)_100%)] bg-size-[250%_100%] bg-clip-text text-transparent',
+                  : // Composited opacity pulse instead of non-composited background-position shimmer.
+                    'animate-thinking text-muted-ink',
               )}
             >
               {text}
@@ -3060,7 +3071,8 @@ function BotWork({
           }}
           className={cn(
             'cursor-pointer type-caption text-muted-soft transition-opacity duration-(--duration-fast) hover:text-ink focus-visible:opacity-100',
-            !open && 'opacity-0 group-hover/turn:opacity-100',
+            !open &&
+              'opacity-0 group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         >
           {open ? 'Hide work' : 'Show work'}
@@ -3307,7 +3319,7 @@ function TurnFooter({
         <MemoryChip summary={memory} onRetry={onRetryMemory} />
       )}
       {memoryAlwaysVisible && hasMeta && (
-        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100">
           <Dot />
         </span>
       )}
@@ -3322,17 +3334,14 @@ function TurnFooter({
       {at !== undefined && (
         <time
           dateTime={new Date(at).toISOString()}
-          title={new Date(at).toLocaleString(undefined, {
-            dateStyle: 'full',
-            timeStyle: 'short',
-          })}
-          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100"
+          title={FULL_DATE_FMT.format(at)}
+          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100"
         >
           {finishedAt(at)}
         </time>
       )}
       {!memoryAlwaysVisible && memory && hasMeta && (
-        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100">
           <Dot />
         </span>
       )}
@@ -3344,18 +3353,29 @@ function TurnFooter({
   );
 }
 
+const FULL_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'full',
+  timeStyle: 'short',
+});
+
+const MEDIUM_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+const RELATIVE_TIME_FMT = new Intl.RelativeTimeFormat(undefined, {
+  numeric: 'auto',
+});
+
 /** "just now", "5 minutes ago" or "3 hours ago" within the last day; otherwise a plain date and time. */
 function finishedAt(ms: number): string {
   const minutes = Math.floor((Date.now() - ms) / 60_000);
   if (minutes < 1) return 'just now';
-  const rtf = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
-  if (minutes < 60) return rtf.format(-minutes, 'minute');
-  if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), 'hour');
+  if (minutes < 60) return RELATIVE_TIME_FMT.format(-minutes, 'minute');
+  if (minutes < 24 * 60)
+    return RELATIVE_TIME_FMT.format(-Math.floor(minutes / 60), 'hour');
 
-  return new Date(ms).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  return MEDIUM_DATE_FMT.format(ms);
 }
 
 /** Faint until hovered, so it doesn't compete with the conversation. */
@@ -3367,7 +3387,7 @@ function ForkButton({onClick}: {onClick: () => void}) {
           render={<button type="button" />}
           onClick={onClick}
           aria-label="Start a new thread from this point"
-          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60"
+          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60 [@media(hover:none)]:opacity-60"
         >
           <ForkIcon size={12} />
         </TooltipTrigger>

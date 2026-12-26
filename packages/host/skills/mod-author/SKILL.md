@@ -13,7 +13,10 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
    - **Workspace mod** (shared in a repo): `<workspace>/.n8n-werk/mods/<id>/` (legacy `.n8n-loop/mods/<id>/` is also scanned; stays in `needs-review` until the user approves it in Settings → Mods).
 3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
 4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (for user mods; workspace mods require user approval in Settings → Mods).
-5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`). If reload or RPC reports an error, fix the file and reload again in the same turn.
+5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`).
+6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors, and captures dark/light PNG screenshots — never spin up a throwaway localhost server.
+7. Read runtime logs and HTML iframe errors with `werk_mods` `action: "logs"` (`id`, optional `limit`, `clear`) instead of adding temporary debug RPC methods.
+8. Once verified, you can open a rail page or panel directly for the user with `werk_mods` `action: "open"` (`id`, optional `kind`, `slotId`). If reload, RPC, check, or logs report an error, fix the file and reload again in the same turn.
 
 ## Manifest (`mod.json`)
 
@@ -38,7 +41,12 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 ```
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
-- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `threads.events`, `threads.deliver`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
+- `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
+- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
+- `settings`: optional array of declarative settings (`type: "string" | "number" | "boolean" | "select"`) rendered automatically in **Settings → Mods** and read via `ctx.settings.get(key)` / `ctx.settings.onChange(fn)`.
+- `mcp` / `mcpSlots` (optional, used with `mcp.read` and optional `mcp.write`):
+  - Prefer portable `mcpSlots` (`[{id, label, match?: ["n8n"], required?, multiple?, tools?: ["*"], write?: true}]`) over hardcoded personal server names so the mod can be shared cleanly as a `.werkmod` bundle.
+  - `mcp` also accepts static server maps or `{"*": ["*"]}` for dynamic discovery. Mutating MCP tools require `mcp.write` and automatically prompt the user for approval via Werk's native confirm dialog.
 - `secrets`: keys must match `/^[A-Z][A-Z0-9_]{0,63}$/`. **Never** ask the user to paste secrets into chat or hardcode them in files. Declare them in `mod.json`, read them via `ctx.secrets.get('KEY')`, and tell the user to enter them in **Settings → Mods** (where they are stored encrypted).
 
 ## Host entrypoint (`host.ts`)
@@ -120,34 +128,51 @@ export default {
 
 - `ctx.storage`: `get(key)`, `set(key, val)`, `delete(key)`, `all()`
 - `ctx.secrets`: `get(key)`, `has(key)`
+- `ctx.settings`: `get(key)` (stored value or manifest default), `all()`, `onChange(fn)` (fires live when the user edits settings in Settings → Mods, without restarting the mod)
+- `ctx.tools.register({name, description, inputSchema?, readOnly?, run})` (needs `agent.tools`): register first-class agent tools exposed in the tool catalog under namespace `mod:<modId>` (callable via `find_tools`/`call_tool` and `run_script`'s `call('mod:<id>', name, args)`; `readOnly: true` runs without approval, mutating tools follow the thread's approval policy)
 - `ctx.rpc.handle(method, fn)`: register an RPC handler (callable from UI slots, regular threads, and bots via `werk_mods` `action: "rpc"` — pair with `ctx.extendBotPrompt` to tell a bot which mod id, method, and payload shape to call)
 - `ctx.emit(event, data?)`: push a live update to mounted UI slots (automatically re-renders declarative `render()` panels and delivers to `window.n8nWerkMod.onEvent` in HTML slots)
 - `ctx.ui`:
-  - `registerPanel({id, title, icon?, badge?, order?, when?, render? | htmlFile? | renderHtml?})`: also listed on the New artefact page, under From mods
-  - `registerRailPage({id, title, icon?, badge?, order?, render? | htmlFile? | renderHtml?})`
-  - `registerCommand({id, title, subtitle?, icon?, group?, run})`
+  - `registerPanel({id, title, icon?, badge?, order?, when?, surfaces?, railPage?, render? | htmlFile? | renderHtml?})`: right/bottom sidebar panel (set `railPage: '<pageId>'` to scope a contextual right sidebar panel to a full-page rail view). It shows beside regular threads only; pass `surfaces: ['thread', 'bot']` to show it in bot chats too, next to Requests and Folders, or `['bot']` for bot chats alone. `context.threadId` is the bot's conversation there; `ctx.bots.ofThread(threadId)` (needs `bots.read`) says which bot
+  - `registerRailPage({id, title, icon?, badge?, order?, leftSidebar?, headerActions?, render? | htmlFile? | renderHtml?})`: full-page rail view with optional native left sidebar (`leftSidebar: {mode: 'nav', nav: {title?, searchPlaceholder?, headerActions?, sections}}` or custom ViewSpec/HTML slot), live `ctx.ui.setRailSidebar(pageId, nav | null)`, `ctx.ui.setRailHeaderActions(pageId, actions)`, and embedded native Werk threads via `ctx.ui.setRailThread(pageId, threadId | null)`
+  - `registerArtifact({id, title, description?, icon?, order?, when?, render? | htmlFile? | renderHtml?})`: thread-scoped center artefact tab listed on the New artefact page, splittable side-by-side with Chat, openable with parameterized instances via `ctx.ui.openArtifact(artifactId, {title?, instanceKey?, params?, split?})`
+  - `registerCommand({id, title, subtitle?, icon?, group?, run})`: also what a key can run. A mod can't take keys itself; with Vim-style navigation on, the user gives the command one in `keymap.json` (Settings → Editor → Keyboard): `"map": {"Space m r": "mod:<mod id>/<command id>"}`
   - `registerThreadMenu({id, label, icon?, run})`: a thread's right-click menu
   - `registerWorkspaceMenu({id, label, icon?, run})`: the workspace's ••• menu; `run` gets `{projectId, workspacePath}`
   - `registerSourceControlMenu({id, label, run})`: the menu beside Commit in Source Control, without an icon; `run` gets `{projectId, threadId?, branch?}`. For the folder, use `ctx.threads.workspaceDirs(threadId)`, since a thread can work in a worktree. It can't stop or change a commit
   - `setThreadBadge(threadId, {id?, label, icon?, tone?, tooltip?} | null)`: on the thread's sidebar row and its board card. The sidebar has room for one, the most urgent by `tone`, then "+2", so keep labels short
   - `setStatusPill(id, {slot, label, detail?, icon?, tone?, rpcMethod?, rpcPayload?} | null)`
   - `setComposerBanner(id, {text, detail?, icon?, tone?, threadId?, action?: {label, rpcMethod, rpcPayload?}} | null)`: a message above the message box, for something that needs the user now. Clear it with `null` once it's dealt with; the button doesn't clear it. The method receives `rpcPayload` with `threadId` and `projectId` added.
+  - `notify({id?, title, detail?, tone?, durationMs?, action?: {label, rpcMethod, rpcPayload?}})`: show a native toast notification (works anytime, including timers and event hooks)
+  - `openThread(threadId)`, `openFile(path, {line?, column?}?)`, `openPanel(panelId)`, `closePanel()`, `openRailPage(pageId)`, `openArtifact(artifactId, opts?)`, `openExternal(url)` (cross-platform http(s) browser opener — never shell out to `/usr/bin/open`)
+  - `confirm({title, message?, confirmLabel?, cancelLabel?, destructive?})` → `Promise<boolean>`, `pick({title, message?, placeholder?, options})` → `Promise<string | null>`, `prompt({title, message?, placeholder?, defaultValue?, confirmLabel?})` → `Promise<string | null>`: native interactive dialogs (only while handling a command, menu item, or RPC call)
 - `ctx.workspace`: `projects()` (id, name, dirs), `threads(projectId?)` (id, title, projectId, branch, running, updatedAt)
-- `ctx.onThreadEvent(fn)`, `ctx.onTurnFinished(fn)`, `ctx.onBotEvent(fn)`, `ctx.extendBotPrompt(fn)`
+- `ctx.mcp` (needs `mcp.read`, plus `mcp.write` for approval-gated writes): `servers()`, `slot(slotId)` (resolves server names bound to a portable `mcpSlots` entry), `status(server)`, `call(server, tool, args?, {timeoutMs?, signal?})`, `listResources(server)`, `readResource(server, uri)`, `onChange(fn)`
+- `ctx.onThreadEvent(fn)`, `ctx.onTurnFinished(fn)`, `ctx.onBotEvent(fn)`, `ctx.extendBotPrompt(fn)`, `ctx.extendThreadPrompt(fn)` (needs `threads.prompt`: injects dynamic context into threads)
 - `ctx.bots`: `all()`, `get(id)`, `ofThread(threadId)`, `deliver(threadId, {text, attachments?, external?})`
-- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`
+- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, projectId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, projectId?, threadId?, modelId?, mcpServers?})` (defaults to the most recent workspace when `projectId`/`threadId` are omitted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `projectId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
 - `ctx.log`: `info(...)`, `warn(...)`, `error(...)`
 
 ## Choosing between ViewSpec and sandboxed HTML
 
 - **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches n8n Werk's native chrome automatically. Buttons invoke mod RPC via element-level `on: {press: {action: 'rpc', params: {method: '...', payload: ...}}}`.
 - **Use `htmlFile: 'panel.html'` or `renderHtml(context)`** when you need custom layouts, dense multi-pane dashboards (like a tmux-style sidebar or interactive controls), or live streaming updates without full re-renders.
+  - **Local static assets work out of the box**: relative paths like `<link rel="stylesheet" href="styles.css">`, `<script src="app.js">`, or `<img src="assets/logo.webp">` are served from the mod's folder (relative to `htmlFile`, or the mod root for `renderHtml`). Keep CSS, JS, and images in separate files instead of inlining giant monoliths or base64-encoding images into JSON. (`mod.json`, `.ts`/`.tsx` files, the host entrypoint, dot-files, and `node_modules` are never served to the iframe.)
   - n8n Werk injects `window.n8nWerkMod` (with `window.n8nLoopMod` kept as a legacy alias) with:
     - `window.n8nWerkMod.context` (`{projectId, threadId, workspacePath, branch}`)
     - `await window.n8nWerkMod.rpc(method, payload)`
     - `await window.n8nWerkMod.openBrowserTab(url)` requires `browser.open`. Use it on a user action: it opens or focuses a tab in the current local desktop thread using the signed-in browser session without another prompt. Only HTTP(S) URLs on `localhost`, `127.0.0.1` or `[::1]` without credentials are accepted. Feature-detect the method and handle navigation errors.
     - `window.n8nWerkMod.onEvent((event, data) => { ... })`
-  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-muted-ink`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-accent`, `--color-accent-ink`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+  - **Built-in Werk UI Kit & Lucide icons**: HTML slots automatically include `.werk-btn`, `.werk-btn-primary`, `.werk-btn-ghost`, `.werk-btn-danger`, `.werk-input`, `.werk-select`, `.werk-textarea`, `.werk-card`, `.werk-badge`, `.werk-tabs`, `.werk-tab`, `.werk-modal`, `.werk-empty`, `.werk-skeleton`, `.werk-kbd`, plus `window.n8nWerkMod.icon(name, {size?})` and `<werk-icon name="workflow"></werk-icon>` — no need to bundle giant icon packs or hand-roll basic form chrome.
+  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-surface-card`, `--color-surface-strong`, `--color-ink`, `--color-body`, `--color-muted`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-hairline-strong`, `--color-primary`, `--color-on-primary`, `--color-attention-ink`, `--color-selected`, `--color-danger`, `--color-success-ink`, `--color-success-soft`, `--color-info-ink`, `--color-info-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--radius-xs`, `--radius-control`, `--radius-card`, `--radius-pill`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+
+## Runtime & Sandbox Constraints
+
+- **Iframe sandbox & CSP**: HTML slots run inside `<iframe sandbox="allow-scripts allow-forms">` with CSP `default-src rokura-preview: data: blob: 'unsafe-inline' 'unsafe-eval'`. Direct `fetch()` calls to external URLs from the HTML iframe are blocked — do all network/API calls in `host.ts` and expose them via `ctx.rpc.handle(...)`.
+- **Storage**: Because the iframe has an opaque origin, `localStorage` and `sessionStorage` are in-memory shims that reset on reload. Persist state in `host.ts` with `ctx.storage`.
+- **Keyboard shortcuts**: Keys work inside a focused HTML iframe as normal DOM events. Global app shortcuts require `ctx.ui.registerCommand` (and optional user bindings in `keymap.json`).
+- **Writing files to `userDir`**: The personal mods folder (`<userDir>`, e.g. `~/Library/Application Support/n8n Werk/mods/`) is outside the workspace shell sandbox, so shell commands like `cp` or `mkdir` into it may be blocked or prompt for approval. Prefer `fs.write` / `fs.edit` to create and update files in `<userDir>/<id>/`.
+- **Multi-file reloads**: `werk_mods` `action: "reload"` tracks sibling `.ts`/`.js`/`.json` files in the mod folder and force-restarts the mod when `id` is passed.
 
 ## Good practices
 

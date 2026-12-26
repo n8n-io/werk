@@ -28,7 +28,17 @@ export function send(
   body: unknown,
   req?: IncomingMessage,
 ): void {
-  const raw = Buffer.from(JSON.stringify(body), 'utf8');
+  sendRawJson(res, status, JSON.stringify(body), req);
+}
+
+/** Sends a pre-serialized JSON string with the same compression and headers as `send()`. */
+export function sendRawJson(
+  res: ServerResponse,
+  status: number,
+  json: string,
+  req?: IncomingMessage,
+): void {
+  const raw = Buffer.from(json, 'utf8');
   const acceptEncoding = String(req?.headers['accept-encoding'] ?? '');
   const useGzip =
     raw.length >= GZIP_THRESHOLD && /\bgzip\b/i.test(acceptEncoding);

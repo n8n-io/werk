@@ -70,6 +70,10 @@ const UNAVAILABLE_TEXT: Record<
     title: 'On the default branch',
     detail: 'Switch to a feature branch before creating a pull request.',
   },
+  'detached-head': {
+    title: 'Detached HEAD',
+    detail: 'Check out a branch to view or create a pull request.',
+  },
 };
 
 export interface PrGlanceSummary {
@@ -133,7 +137,7 @@ function prStateMeta(
     icon: GitPullRequestIcon,
     label: 'Open',
     iconClass: 'text-diff-insert-ink',
-    pillClass: 'bg-diff-insert-bg text-diff-insert-ink',
+    pillClass: 'bg-diff-insert-line text-diff-insert-ink',
   };
 }
 

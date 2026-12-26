@@ -198,7 +198,13 @@ export class Session {
   /** The running step's tool results before they join `messages`, so context-window notes include them live. */
   private pendingResults: readonly ToolResultPart[] = [];
 
-  constructor({id, history, firstSeq, ...opts}: SessionOptions) {
+  constructor({
+    id,
+    history,
+    initialContextTokens,
+    firstSeq,
+    ...opts
+  }: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
 
@@ -220,6 +226,22 @@ export class Session {
       acceptsImages: () =>
         (this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS).image,
     });
+
+    if (typeof initialContextTokens === 'number') {
+      if (this.messages.length > 0 && initialContextTokens > 0) {
+        this.budget.measure(initialContextTokens, this.messages.length);
+      }
+    } else if (
+      initialContextTokens &&
+      initialContextTokens.tokens > 0 &&
+      initialContextTokens.messages > 0 &&
+      initialContextTokens.messages <= this.messages.length
+    ) {
+      this.budget.measure(
+        initialContextTokens.tokens,
+        initialContextTokens.messages,
+      );
+    }
 
     this.memory = new MemoryScheduler({
       opts: this.opts,
@@ -275,7 +297,9 @@ export class Session {
         compactAt: this.memory.compactsAt(),
         compactions: this.memory.compactions(),
       })),
-      ...(this.jobs ? [jobNotes(this.jobs)] : []),
+      ...(this.jobs
+        ? [jobNotes(this.jobs, () => Boolean(this.tools.run_script))]
+        : []),
       ...(this.opts.notes ?? []),
     ];
 
@@ -348,6 +372,7 @@ export class Session {
           msg.edited,
           options,
           msg.external,
+          msg.typed,
         );
 
         return;
@@ -597,6 +622,11 @@ export class Session {
     return true;
   }
 
+  /** Flushes any pending coalesced tool checkpoints before shutdown marks the journal closed. */
+  flushPendingCheckpoints(): void {
+    this.runner.flushCheckpoint();
+  }
+
   cancel(): void {
     this.abort?.abort();
     this.approvals.cancelAll();
@@ -641,8 +671,11 @@ export class Session {
    * Takes the thinking out of the history from `from` on, once what it was signed against is no longer what the model
    * is sent; the next checkpoint covers it. Returns whether there was any.
    */
-  private dropThinking(from: number): boolean {
-    const changed = dropSignedThinking(this.messages, from);
+  private dropThinking(
+    from: number,
+    scope: 'anthropic' | 'all' = 'anthropic',
+  ): boolean {
+    const changed = dropSignedThinking(this.messages, from, scope);
     if (changed === -1) return false;
     this.changedFrom(changed);
 
@@ -656,6 +689,7 @@ export class Session {
     edited?: true,
     options?: TurnOptions,
     external?: ExternalOrigin,
+    typed?: true,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -727,6 +761,14 @@ export class Session {
         usage,
         durationMs: result.durationMs,
         ...(withdrawn ? {withdrawn} : {}),
+        ...(this.budget.contextTokens > 0 && this.budget.measuredMessages > 0
+          ? {
+              measuredContext: {
+                tokens: this.budget.contextTokens,
+                messages: this.budget.measuredMessages,
+              },
+            }
+          : {}),
       });
 
       // A full window needs observations to continue from, however small the last measured call was.
@@ -750,6 +792,7 @@ export class Session {
       ...(intent ? {intent} : {}),
       ...(external ? {external} : {}),
       ...(edited ? {edited: true} : {}),
+      ...(typed ? {typed: true} : {}),
       ...(runtime ? {runtime} : {}),
     });
 
@@ -1704,7 +1747,7 @@ export class Session {
         emit: event => this.emit(event),
         request: (s, hint, partial) => this.request(s, hint, partial),
         currentDeferred: () => this.currentDeferred(),
-        dropThinking: from => this.dropThinking(from),
+        dropThinking: (from, scope) => this.dropThinking(from, scope),
         changedFrom: index => this.changedFrom(index),
         lowerImageLimits: err => this.lowerImageLimits(err),
       },

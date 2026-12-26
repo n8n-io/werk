@@ -12,6 +12,7 @@ export const ImportAppId = z.enum([
   'gemini-cli',
   'opencode',
   'orca',
+  't3-code',
 ]);
 export type ImportAppId = z.infer<typeof ImportAppId>;
 

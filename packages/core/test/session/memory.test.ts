@@ -2598,6 +2598,50 @@ test('a failed observation is tried again after a pause, between turns', async (
   session.dispose();
 });
 
+test('a permanent 4xx observer failure does not schedule automatic retries', async () => {
+  const {sandbox} = tempSandbox();
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      throw new APICallError({
+        message: 'Thinking budget is not supported for this model.',
+        url: 'https://example.test/v1/generate',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseHeaders: {},
+        responseBody: 'Thinking budget is not supported for this model.',
+        isRetryable: false,
+      });
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: observer}, observeAtShare: 0, retryMs: 10},
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'hello'});
+  await session.settled();
+  await new Promise(r => setTimeout(r, 60));
+  await session.settled();
+
+  assert.equal(calls, 1);
+  const failures = events.filter(
+    (e): e is Extract<CoreEvent, {type: 'memory.updated'}> =>
+      e.type === 'memory.updated' && e.phase === 'failed',
+  );
+
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]?.retrying, undefined);
+
+  session.dispose();
+});
+
 test('memory.retry retries a failed observation on demand and clears retrying once automatic retries are exhausted', async () => {
   const {sandbox} = tempSandbox();
   let calls = 0;
@@ -4292,4 +4336,50 @@ test('a turn recovers from a second context overflow once it has added enough si
 
   assert.equal(result.status, 'completed', result.error);
   assert.equal(observer.calls.length, 2);
+});
+
+test('a reloaded session seeded with initialContextTokens reports the provider measurement on resume', async () => {
+  const {sandbox} = tempSandbox();
+  const memory = memoryModel(
+    '<observations>\n* 🔴 saved note\n</observations>',
+  );
+
+  const first = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('One.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: memory.model}, observeAtShare: 0},
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await first.handle({type: 'session.message', text: 'turn one'});
+  await first.settled();
+  const savedHistory = [...first.history];
+  first.dispose();
+
+  const events: CoreEvent[] = [];
+  const reloaded = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Two.')]}),
+    history: savedHistory,
+    initialContextTokens: 473_350,
+    contextWindow: 1_000_000,
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 0.2,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await reloaded.handle({type: 'session.message', text: 'turn two'});
+  await reloaded.settled();
+  reloaded.dispose();
+
+  const resumed = events.find(
+    e => e.type === 'memory.updated' && e.phase === 'resumed',
+  );
+
+  assert.ok(resumed && resumed.type === 'memory.updated');
+  assert.equal(resumed.tokensBefore, 473_350);
 });

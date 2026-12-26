@@ -18,7 +18,11 @@ import {
   type ProviderId,
   type ProviderRow,
 } from './connect-step';
-import {defaultModel, MAJOR_PROVIDERS, providerForKey} from './default-model';
+import {
+  defaultModel,
+  MAJOR_PROVIDERS,
+  providerToSwitchTo,
+} from './default-model';
 
 /** The providers shown in the segmented picker; the rest sit behind "All providers". */
 const PINNED: readonly {
@@ -347,11 +351,10 @@ export function useModelConnect({
   const handleKeyChange = useCallback(
     (v: string) => {
       setApiKey(v);
-      const detected = providerForKey(v);
+      const detected = providerToSwitchTo(v, provider);
 
       if (
         detected &&
-        detected !== provider &&
         (detected !== 'openrouter' ||
           catalogProviders.some(c => c.id === 'openrouter'))
       ) {
@@ -590,8 +593,7 @@ export function useModelConnect({
           providerId: 'custom',
           adapter: 'openai-compatible',
           baseURL: baseURL.trim(),
-          // Local servers rarely check the key, but a credential needs one.
-          apiKey: apiKey.trim() || 'local',
+          apiKey: apiKey.trim() || undefined,
         };
       } else if (provider === BIFROST) {
         credentialInput = {
@@ -643,16 +645,33 @@ export function useModelConnect({
       setCredentialId(credential.id);
 
       if (provider === LOCAL) {
+        const discovered = await host
+          .discoverCredentialModels(credential.id)
+          .catch(() => []);
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        setCatalog(discovered);
+        setModelId(discovered[0]?.id ?? '');
         outcome = 'pick-model';
 
         return;
       }
 
+      const catalogProvider =
+        provider === BIFROST
+          ? undefined
+          : (await host.getCatalog()).find(p => p.id === provider);
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
       const models =
         provider === BIFROST
           ? await host.discoverCredentialModels(credential.id)
-          : ((await host.getCatalog()).find(p => p.id === provider)?.models ??
-            []);
+          : catalogProvider?.adapter === 'openai-compatible'
+            ? await host
+                .discoverCredentialModels(credential.id)
+                .catch(() => catalogProvider.models)
+            : (catalogProvider?.models ?? []);
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -718,15 +737,17 @@ export function useModelConnect({
   /** Enables the model picked on the model step and makes it the default. */
   const chooseModel = useCallback(async (): Promise<boolean> => {
     let ok = false;
+    const attempt = ++attemptRef.current;
 
     await run(async () => {
       if (!credentialId || !modelId.trim()) return;
+      const pickedId = modelId.trim();
       const name = await enableModel(
         provider === LOCAL
           ? {
               kind: 'custom',
-              name: modelId.trim(),
-              modelId: modelId.trim(),
+              name: pickedId,
+              modelId: pickedId,
               credentialId,
               contextWindow: LOCAL_CONTEXT,
               reasoning: [],
@@ -735,13 +756,54 @@ export function useModelConnect({
         credentialId,
       );
 
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      if (provider === LOCAL) {
+        const afterTest = await host.testCredential(credentialId);
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        onSettings(afterTest);
+
+        const checked = await waitForCheck(credentialId, attempt);
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+        if (checked?.status === 'error' || checked?.status === 'checking') {
+          const addedModel = afterTest.models.find(
+            m => m.credentialId === credentialId && m.modelId === pickedId,
+          );
+
+          if (addedModel) {
+            onSettings(
+              await host.settings({
+                type: 'settings.removeModel',
+                modelId: addedModel.id,
+              }),
+            );
+          }
+
+          throw new Error(
+            checked.status === 'checking'
+              ? 'The connection test timed out. Try another model.'
+              : (checked.statusMessage ??
+                  'This model did not respond. Try another model.'),
+          );
+        }
+      }
+
       // Finished: the URL and key lock, so typing there can't drop the provider just set up.
       if (mountedRef.current) setConnectedModel(name);
       ok = true;
     });
 
     return ok;
-  }, [run, credentialId, modelId, enableModel, provider]);
+  }, [
+    run,
+    credentialId,
+    modelId,
+    enableModel,
+    provider,
+    onSettings,
+    waitForCheck,
+  ]);
 
   /** Continuing on a connection brought back from earlier makes its model the default again. */
   const makeConnectionDefault = useCallback(async () => {
@@ -766,13 +828,7 @@ export function useModelConnect({
     [settings.credentials],
   );
 
-  /** Drops any connection still in flight, e.g. when leaving the screen. */
-  const abandon = useCallback(() => {
-    attemptRef.current += 1;
-  }, []);
-
   return {
-    abandon,
     provider,
     providerInfo,
     authMode,

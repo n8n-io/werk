@@ -5,6 +5,7 @@ import {
 import {ExternalLinkIcon} from 'lucide-react';
 import {useEffect, useRef, useState, useLayoutEffect} from 'react';
 
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {FileIcon, XIcon} from '@/components/icons';
 import {ImageMenu} from '@/components/image-menu';
 import {Markdown} from '@/components/markdown';
@@ -57,7 +58,11 @@ export function AttachmentChip({
   const label = (
     <>
       <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface ring-1 ring-hairline">
-        <FileIcon size={15} className="text-muted-ink" />
+        <FileThemeIcon
+          name={name}
+          size={15}
+          fallback={<FileIcon size={15} className="text-muted-ink" />}
+        />
       </span>
       <span className="flex min-w-0 flex-col items-start text-left leading-tight">
         <span className="max-w-full truncate type-small font-medium text-ink">
@@ -113,7 +118,7 @@ export function AttachmentChip({
           type="button"
           onClick={onRemove}
           title={`Remove ${name}`}
-          className="absolute top-0.5 right-0.5 hidden rounded-full bg-ink/70 p-0.5 text-surface group-hover/chip:block focus-visible:block max-md:block"
+          className="absolute top-0.5 right-0.5 hidden rounded-full bg-ink/70 p-0.5 text-surface group-hover/chip:block focus-visible:block max-md:block [@media(hover:none)]:block"
         >
           <XIcon size={12} />
         </button>
@@ -180,7 +185,11 @@ function FileViewer({
       className="flex h-[calc(100dvh-6rem)] w-[calc(100vw-6rem)] max-w-none flex-col gap-0 overflow-hidden p-0 max-md:h-[100dvh] max-md:w-screen max-md:rounded-none max-md:border-0 sm:max-w-none"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline bg-surface-soft pr-2 pl-4">
-        <FileIcon size={15} className="shrink-0 text-muted-ink" />
+        <FileThemeIcon
+          name={name}
+          size={15}
+          fallback={<FileIcon size={15} className="shrink-0 text-muted-ink" />}
+        />
         <DialogTitle className="min-w-0 flex-1 truncate type-small font-medium text-ink">
           {name}
         </DialogTitle>

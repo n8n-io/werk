@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import {scrubNulJson} from './pg-helpers';
+import {sanitizePgJson} from './pg-helpers';
 import type {Sql} from './sql';
 
 interface Migration {
@@ -10,14 +10,14 @@ interface Migration {
   before?: (tx: Sql) => Promise<void>;
 }
 
-interface NulScrubTarget {
+interface JsonScrubTarget {
   name: string;
-  jsonCol: 'body' | 'data';
+  jsonCol: 'body' | 'data' | 'entry' | 'metadata';
   pkCols: readonly string[];
   hasHash: boolean;
 }
 
-const THREAD_EVENTS_TARGET: NulScrubTarget = {
+const THREAD_EVENTS_TARGET: JsonScrubTarget = {
   name: 'thread_events',
   jsonCol: 'body',
   pkCols: ['account_id', 'thread_id', 'idx'],
@@ -28,7 +28,7 @@ const THREAD_EVENTS_TARGET: NulScrubTarget = {
  * Tables scrubbed in migration 17. `thread_events` is already scrubbed by migration 15 before its partial indexes
  * are built (which reject new `\u0000` inserts thereafter), so it does not need a second scan here.
  */
-const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
+const REMAINING_NUL_TARGETS: readonly JsonScrubTarget[] = [
   {
     name: 'thread_messages',
     jsonCol: 'body',
@@ -55,16 +55,46 @@ const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
   },
 ];
 
+const SURROGATE_SCRUB_TARGETS: readonly JsonScrubTarget[] = [
+  ...REMAINING_NUL_TARGETS,
+  {
+    name: 'memory_proposals',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'log_entries',
+    jsonCol: 'entry',
+    pkCols: ['account_id', 'stream', 'seq'],
+    hasHash: false,
+  },
+  {
+    name: 'org_events',
+    jsonCol: 'metadata',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'scratchpad_entries',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+];
+
 const SCRUB_BATCH = 500;
 
 /**
- * Scrubs legacy `\u0000` escapes from JSON columns in bounded batches before Postgres evaluates `->>`
- * (e.g. partial index builds or `memory_api` views). Runs inside the caller's migration transaction so
- * temporarily relaxing FORCE RLS is invisible to other sessions and rolls back automatically on error.
+ * Scrubs legacy `\u0000` and/or unpaired UTF-16 surrogate escapes from JSON columns in bounded batches before
+ * Postgres evaluates `->>`, `#>`, or `::jsonb` (e.g. partial index builds, thread recovery, or `memory_api` views).
+ * Runs inside the caller's migration transaction so temporarily relaxing FORCE RLS is invisible to other sessions
+ * and rolls back automatically on error.
  */
-async function scrubNulBodies(
+async function scrubJsonBodies(
   tx: Sql,
-  targets: readonly NulScrubTarget[],
+  targets: readonly JsonScrubTarget[],
+  mode: 'nul' | 'unsafe' = 'nul',
 ): Promise<void> {
   for (const {name} of targets) {
     await tx.exec(`alter table ${name} no force row level security`);
@@ -75,7 +105,14 @@ async function scrubNulBodies(
     let cursor: (string | number)[] | null = null;
 
     for (;;) {
-      const params: (string | number)[] = ['\\u0000'];
+      const params: (string | number)[] =
+        mode === 'unsafe' ? ['\\u0000', '\\ud', '\\uD'] : ['\\u0000'];
+
+      const matchClause =
+        mode === 'unsafe'
+          ? `(strpos(${jsonCol}::text, $1) > 0 or strpos(${jsonCol}::text, $2) > 0 or strpos(${jsonCol}::text, $3) > 0)`
+          : `strpos(${jsonCol}::text, $1) > 0`;
+
       let cursorClause = '';
 
       if (cursor) {
@@ -91,7 +128,7 @@ async function scrubNulBodies(
       const rows = await tx.query<Record<string, string | number>>(
         `select ${pkList}, ${jsonCol}::text as raw_json
          from ${name}
-         where strpos(${jsonCol}::text, $1) > 0
+         where ${matchClause}
            ${cursorClause}
          order by ${pkList}
          limit ${SCRUB_BATCH}`,
@@ -102,7 +139,7 @@ async function scrubNulBodies(
 
       for (const row of rows) {
         const raw = String(row.raw_json);
-        const cleaned = scrubNulJson(raw);
+        const cleaned = sanitizePgJson(raw);
         if (cleaned === raw) continue;
 
         const pkValues = pkCols.map(c => row[c]!);
@@ -1951,7 +1988,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 15,
     name: 'thread_events_turn_finished_idx',
-    before: tx => scrubNulBodies(tx, [THREAD_EVENTS_TARGET]),
+    before: tx => scrubJsonBodies(tx, [THREAD_EVENTS_TARGET], 'unsafe'),
     sql: `
       -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
       -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
@@ -1974,7 +2011,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 17,
     name: 'scrub_nul_in_thread_bodies',
-    before: tx => scrubNulBodies(tx, REMAINING_NUL_TARGETS),
+    before: tx => scrubJsonBodies(tx, REMAINING_NUL_TARGETS, 'nul'),
   },
   {
     id: 18,
@@ -2009,6 +2046,11 @@ const MIGRATIONS: readonly Migration[] = [
           or visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
         );
     `,
+  },
+  {
+    id: 19,
+    name: 'scrub_lone_surrogates_in_json_bodies',
+    before: tx => scrubJsonBodies(tx, SURROGATE_SCRUB_TARGETS, 'unsafe'),
   },
 ];
 

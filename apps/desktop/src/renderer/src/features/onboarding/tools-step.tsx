@@ -778,14 +778,6 @@ export function ToolsStep({
               : 'Continue to n8n Werk'
             : 'Continue'}
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onContinue}
-          className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-        >
-          Skip this step
-        </button>
       </div>
     </div>
   );

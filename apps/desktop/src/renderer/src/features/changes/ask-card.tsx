@@ -35,7 +35,7 @@ function Answer({turn, pending}: {turn: ReviewAskReply; pending: boolean}) {
   return (
     <div className="mt-3 border-t border-hairline pt-2.5 pr-2">
       <div className="flex h-6 items-center gap-1.5 type-caption">
-        <SparklesIcon size={12} className="text-accent-3" />
+        <SparklesIcon size={12} className="text-attention-ink" />
         <span className="font-medium text-muted-ink">Answer</span>
       </div>
       {pending ? (
@@ -147,7 +147,7 @@ export function AskCard({
         )}
         <span aria-hidden>·</span>
         <span>Question</span>
-        <span className="ml-auto flex items-center opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100">
+        <span className="ml-auto flex items-center opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           {onMakeComment && (
             <Button
               variant="ghost"

@@ -1,7 +1,12 @@
-import type {MessageIntent} from '@n8n-werk/protocol';
+import {
+  MAX_ATTACHMENTS,
+  type MessageIntent,
+  parseConfirmAnswer,
+} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {ModRenderContext} from '@n8n-werk/protocol/host-api/mods';
 import type {
   BranchPr,
   ChangeStage,
@@ -22,7 +27,7 @@ import {
   PanelTopIcon,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import type {CSSProperties, ReactNode} from 'react';
+import type {CSSProperties, ReactNode, SetStateAction} from 'react';
 import {flushSync} from 'react-dom';
 
 import {AppContextMenu} from '@/components/app-context-menu';
@@ -59,6 +64,7 @@ import {
   useBots,
 } from '@/features/bots';
 import {computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {showBrowserPeek} from '@/features/browser/agent-ask';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
@@ -111,8 +117,11 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
+import {clearFreshWorktree} from '@/features/composer/fresh-worktree';
 import {
+  fillDraft,
   keptDrafts,
+  replaceDraft,
   resetNewThread,
   useHasDraft,
 } from '@/features/composer/kept-drafts';
@@ -153,16 +162,20 @@ import {
   ModRightSidebar,
   ModUiContext,
   openModTab,
+  runModCommand,
   useModNotices,
   useMods,
   useModUi,
 } from '@/features/mods';
+import {ModPromptDialog} from '@/features/mods/mod-prompt-dialog';
+import {ModRailSidebar} from '@/features/mods/mod-rail-sidebar';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
   type Edge,
   keptFront,
   paneBodyStyle,
+  PaneDragProvider,
   PaneFrames,
   type ShownPane,
   type TabDrag,
@@ -242,7 +255,6 @@ import type {
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
-import {OrchestratorPanel} from '@/features/workspace-groups/orchestrator-panel';
 import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
   defaultGroup,
@@ -257,6 +269,7 @@ import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {
   clearSteppedSidebarRow,
+  COMPOSER_INPUT,
   focusComposerIn,
   isSteppedSidebarRowFocused,
   isSteppingSidebarRow,
@@ -272,6 +285,7 @@ import {
   OPEN_THREAD_EVENT,
   terminals,
 } from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
@@ -299,18 +313,24 @@ import type {PanelShortcut} from './panel-shortcut';
 import {
   BAR_POSITIONS,
   type BarPosition,
-  BOT_PANEL_TABS,
   type BotPanelTab,
+  fitMinPanelWidth,
+  fitPanelDock,
   fitPanelHeight,
+  fitPanelWidth,
+  isBotPanelTab,
+  modPanelSurface,
   modPanelTabId,
   PANEL_DOCKS,
   isModPanelTab,
   PANEL_TABS,
   type PanelDock,
   type PanelTab,
+  resolveBotPanelTab,
   resolvePanelTab,
   usePanelHeight,
   usePanelWidth,
+  visibleBotPanelTabs,
   visiblePanelTabs,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
@@ -323,11 +343,14 @@ import {useAppState} from './use-app-state';
 import {useCheckoutGit} from './use-checkout-git';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
+import {useModThreadDraft} from './use-mod-thread-draft';
+import {useModUiEffects} from './use-mod-ui-effects';
 import {
   isHubPage,
   type NavLocation,
   type useNavHistory,
 } from './use-nav-history';
+import {useNextNeedy} from './use-next-needy';
 import {usePlace} from './use-place';
 import {useRightPanel} from './use-right-panel';
 import {useScrollFade} from './use-scroll-fade';
@@ -340,7 +363,7 @@ import {
 import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
-import {Navigation, WindowBar} from './window-bar';
+import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
 function paletteNames(projects: Project[]) {
   const byId = new Map(projects.map(p => [p.id, p]));
@@ -382,6 +405,7 @@ export function App() {
   const isMobile = useIsMobile();
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [mobileBotSheetOpen, setMobileBotSheetOpen] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
@@ -538,6 +562,29 @@ export function App() {
     oneOf(PANEL_DOCKS),
   );
 
+  // The rail and, when it's open, the sidebar: what the page and the panel can't use.
+  const leftWidth = railWidth + (isSidebarOpen('main') ? sidebarDrawnWidth : 0);
+  const panelDrawnDock = useWindowWidth(windowWidth =>
+    fitPanelDock(panelDock, windowWidth, leftWidth),
+  );
+
+  // With room only at the bottom, there's nowhere to move it to.
+  const canMovePanel = useWindowWidth(
+    windowWidth => fitPanelDock('right', windowWidth, leftWidth) === 'right',
+  );
+
+  const panelDrawnWidth = useWindowWidth(windowWidth =>
+    fitPanelWidth(panelWidth.width, windowWidth, leftWidth),
+  );
+
+  const todoPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 320, windowWidth, leftWidth),
+  );
+
+  const modPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 340, windowWidth, leftWidth),
+  );
+
   const panelHeight = usePanelHeight();
   // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
   const panelDrawnHeight = useWindowHeight(windowHeight =>
@@ -558,11 +605,11 @@ export function App() {
     isBoolean,
   );
 
-  // Beside the requests, the folders the bot works in.
+  // Beside the requests, the folders the bot works in and the panels mods add to bot chats.
   const [botPanelTab, setBotPanelTab] = useStoredState<BotPanelTab>(
     'rokura.bot.panel.tab',
     'requests',
-    oneOf(BOT_PANEL_TABS),
+    isBotPanelTab,
   );
 
   // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
@@ -618,6 +665,7 @@ export function App() {
     queued,
     botQueueState,
     sending,
+    chimed,
     restored,
     clearRestored,
     draft,
@@ -870,20 +918,8 @@ export function App() {
   useGroupNavigation(workspace, projectsOn);
   const currentProject = workspace?.projects.find(p => p.id === projectId);
   const thread = workspace?.threads.find(t => t.id === session?.threadId);
-  const orchestratorGroup =
-    projectsOn && thread?.orchestratorGroupId
-      ? currentProject?.groups?.find(g => g.id === thread.orchestratorGroupId)
-      : undefined;
-
-  const orchestratorId = orchestratorGroup ? thread?.id : undefined;
   const rawGroupPage = useGroupPage(currentProject?.id);
   const groupPage = projectsOn ? rawGroupPage : null;
-
-  useEffect(() => {
-    if (!projectsOn && thread?.orchestratorGroupId && currentProject) {
-      void host.newThread(currentProject.id);
-    }
-  }, [projectsOn, thread?.orchestratorGroupId, currentProject]);
 
   const overviewGroup = useWorkspaceGroup(
     groupPage ? currentProject : undefined,
@@ -897,16 +933,9 @@ export function App() {
   // Project details have their own panel so visiting them never changes the thread's saved tab or visibility.
   const detailsVisibility = useState(false);
   const detailsSelection = useState<PanelTab>('pulls');
-  const orchestratorVisibility = useState(true);
   const [panelOpen, setPanelOpen] = details
     ? detailsVisibility
-    : orchestratorId
-      ? orchestratorVisibility
-      : threadVisibility;
-
-  useEffect(() => {
-    if (orchestratorId) setPanelOpen(true);
-  }, [orchestratorId, setPanelOpen]);
+    : threadVisibility;
 
   const [panelTab, setPanelTab] = details ? detailsSelection : threadSelection;
 
@@ -1031,7 +1060,7 @@ export function App() {
       !!currentProject &&
       (placeWorktreeId === null ||
         (placement === 'local' && hasLocalWorktrees)),
-    `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
+    `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}|${where.gitThreads.filter(t => t.status !== 'idle').length}`,
   );
 
   // Source Control and Ports only appear in workspaces that have git.
@@ -1056,8 +1085,26 @@ export function App() {
       ? workspace?.threads.find(t => t.id === threadId)
       : undefined;
 
+  // The bot whose conversation is open, if one is.
+  const openBotOf =
+    thread && botProjectIds.has(thread.projectId)
+      ? botsView?.bots.find(b => b.threadId === thread.id)
+      : undefined;
+
   // The open thread again, for the Issue tab, while it's linked to an issue.
   const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
+
+  const currentFrontCover = frontCover(view);
+  const railCoverForPanels =
+    currentFrontCover?.kind === 'mod' ? currentFrontCover : null;
+
+  const activeModRailForPanels = railCoverForPanels
+    ? (modUi.snapshot.railPages.find(
+        p =>
+          p.modId === railCoverForPanels.modId &&
+          p.id === railCoverForPanels.pageId,
+      ) ?? null)
+    : null;
 
   const shownPanelTabs = visiblePanelTabs(
     workspaceHasGit,
@@ -1070,13 +1117,79 @@ export function App() {
       workspaceHasGit &&
       !usesProjectThreads(currentProject),
     ),
+    activeModRailForPanels
+      ? {modId: activeModRailForPanels.modId, id: activeModRailForPanels.id}
+      : null,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
 
-  const openableModPanels = modUi.snapshot.panels.filter(p =>
-    shownPanelTabs.includes(modPanelTabId(p.modId, p.id)),
+  const shownBotPanelTabs = visibleBotPanelTabs(
+    workspaceHasGit,
+    modUi.snapshot.panels,
   );
+
+  const activeBotPanelTab = resolveBotPanelTab(botPanelTab, shownBotPanelTabs);
+
+  // Whether the panel in front is a bot chat's. A mod's page over the chat has a panel of its own.
+  const botPanelInFront = Boolean(openBotOf) && !activeModRailForPanels;
+  const frontPanelTabs: readonly (PanelTab | BotPanelTab)[] = botPanelInFront
+    ? shownBotPanelTabs
+    : shownPanelTabs;
+
+  const openableModPanels = modUi.snapshot.panels.filter(p =>
+    frontPanelTabs.includes(modPanelTabId(p.modId, p.id)),
+  );
+
+  // A thread a mod asked to open that isn't in front yet, so what it does to the panel right after goes with that thread.
+  const modOpeningThread = useRef<string | null>(null);
+  useEffect(() => {
+    modOpeningThread.current = null;
+  }, [threadId]);
+
+  const isBotChat = (id: string | null) =>
+    Boolean(botsView?.bots.some(b => b.threadId === id));
+
+  /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
+  const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
+    (bot ? setMobileBotSheetOpen : setMobileToolsOpen)(next);
+    (bot ? setMobileToolsOpen : setMobileBotSheetOpen)(false);
+  };
+
+  /** Opens or closes the panel in front, or of the thread a mod is opening: a thread's, or a bot chat's. */
+  const setFrontPanelOpen = (next: SetStateAction<boolean>) => {
+    const opening = modOpeningThread.current;
+    const bot = opening ? isBotChat(opening) : botPanelInFront;
+
+    if (isMobile) setMobileSheet(bot, next);
+    else (bot ? setRequestsOpen : setPanelOpen)(next);
+  };
+
+  /** Brings a mod's panel to the front of the conversation it shows in. */
+  const showModPanel = (modId: string, panelId: string) => {
+    const panel = modUi.snapshot.panels.find(
+      p => p.modId === modId && p.id === panelId,
+    );
+
+    const tab = modPanelTabId(modId, panelId);
+    const open = isBotChat(modOpeningThread.current ?? threadId)
+      ? 'bot'
+      : 'thread';
+
+    const surface = panel?.railPage ? 'thread' : modPanelSurface(panel, open);
+
+    if (surface === 'bot') {
+      setBotPanelTab(tab);
+      setRequestsOpen(true);
+    } else {
+      setPanelTab(tab);
+      setPanelOpen(true);
+    }
+
+    // The mobile sheets don't wait for the conversation they belong to, so only the one in front opens.
+    if (isMobile && (panel?.railPage || surface === open))
+      setMobileSheet(surface === 'bot', true);
+  };
 
   const reviewBehind = !pageInFront('changes');
   useEffect(() => {
@@ -1097,6 +1210,7 @@ export function App() {
     projectId,
     worktreeId: placeWorktreeId,
     artifacts,
+    modArtifacts: modUi.snapshot.artifacts ?? [],
     items: transcript.items,
     running: transcript.running,
     setActiveTabId,
@@ -1295,6 +1409,7 @@ export function App() {
   }, [threadId]);
 
   const openFileTab = fileTabs.open;
+  const revealFileLine = fileTabs.revealLine;
   const openCommandTab = commandTabs.open;
   const revealPath = tabs.revealPath;
   const openInSplit = panes.openInSplit;
@@ -1427,7 +1542,7 @@ export function App() {
       if (
         at instanceof HTMLElement &&
         box?.contains(at) &&
-        at.matches('[data-composer-input]')
+        at.matches(COMPOSER_INPUT)
       )
         return;
 
@@ -1465,8 +1580,9 @@ export function App() {
       // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given. A
       // folder's tab says it's a folder and where its files are, and the right panel opens on the tree with it open.
       openFile: threadId
-        ? (path, split) => {
+        ? (path, split, line) => {
             const show = (id: string) => {
+              if (line) revealFileLine(id, line);
               if (split) openInSplit(id, split);
               else setActiveTabId(id);
             };
@@ -1523,6 +1639,7 @@ export function App() {
       commentsRevision,
       openArtifactTab,
       openFileTab,
+      revealFileLine,
       openCommandTab,
       openProjectFile,
       openInSplit,
@@ -1606,20 +1723,13 @@ export function App() {
   const draftProjectId = threadId ? null : session?.projectId;
   const gitAt = useMemo<Checkout | null>(
     () =>
-      readOnlyLocal || orchestratorId
+      readOnlyLocal
         ? null
         : (threadId ??
           (draftProjectId && !cloudHere
             ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
-    [
-      readOnlyLocal,
-      orchestratorId,
-      threadId,
-      draftProjectId,
-      cloudHere,
-      placeWorktreeId,
-    ],
+    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -1651,9 +1761,7 @@ export function App() {
   );
 
   const sourceControlOpen =
-    !orchestratorId &&
-    (isMobile ? mobileToolsOpen : panelOpen) &&
-    activePanelTab === 'changes';
+    (isMobile ? mobileToolsOpen : panelOpen) && activePanelTab === 'changes';
 
   const changesPageOpen = view.page.kind === 'changes';
   const branchCheckoutKey = gitAt
@@ -1715,7 +1823,7 @@ export function App() {
     [effectiveChangesScope, branchLog?.base, branchLog?.head],
   );
 
-  const diffs = useFileDiffs(
+  const {diffs, ready: diffsReady} = useFileDiffs(
     readOnlyLocal
       ? null
       : (session?.threadId ?? (activeDiffScope ? gitAt : null)),
@@ -1736,6 +1844,7 @@ export function App() {
       [effectiveChangesScope, branchChanges, changes],
     ),
     activeDiffScope,
+    diffsReady,
   );
 
   const review = reviewState.comments;
@@ -1811,11 +1920,8 @@ export function App() {
                 ? !session?.threadId &&
                   !workspace?.overview &&
                   !(boardOn && workspace?.board)
-                : (workspace?.threads.some(
-                    t =>
-                      t.id === l.thread &&
-                      (projectsOn || !t.orchestratorGroupId),
-                  ) ?? false))) &&
+                : (workspace?.threads.some(t => t.id === l.thread) ??
+                  false))) &&
         (tab === null || l.thread !== session?.threadId || tabs.tabOpen(tab)) &&
         (!projectEditor?.projectId ||
           (workspace?.projects.some(p => p.id === projectEditor.projectId) ??
@@ -1848,22 +1954,32 @@ export function App() {
     toggleTerminal(): void;
     close(): void;
     newThread(): void;
+    newSubThread(): void;
+    archiveThread(): void;
     newTab(): void;
     split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
     pickWorkspace(n: number): void;
+    nextNeedy(): void;
     panel(action: PanelShortcut): boolean;
+    newWorktree(): void;
+    modContext(): ModRenderContext;
   }>({
     toggleTerminal: () => {},
     close: () => {},
     newThread: () => {},
+    newSubThread: () => {},
+    archiveThread: () => {},
     newTab: () => {},
     split: () => {},
     settings: () => {},
     cycleTab: () => {},
     pickWorkspace: () => {},
+    nextNeedy: () => {},
     panel: () => false,
+    newWorktree: () => {},
+    modContext: () => ({}),
   });
 
   const {palette, quickOpen, setQuickOpen} = useAppShortcuts({
@@ -1877,6 +1993,8 @@ export function App() {
     },
     onPanelKey: action => keys.current.panel(action),
     onNewKey: () => keys.current.newThread(),
+    onNewSubThreadKey: () => keys.current.newSubThread(),
+    onArchiveThreadKey: () => keys.current.archiveThread(),
     onNewTabKey: () => {
       flushSync(followFrame);
       keys.current.newTab();
@@ -1890,32 +2008,53 @@ export function App() {
       flushSync(followFrame);
       keys.current.cycleTab(step);
     },
+    onNextNeedy: () => keys.current.nextNeedy(),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
   });
 
   // Vim-style navigation, off unless chosen in Settings. Set up after the shortcuts above, so theirs run first.
   const vimMode = useVimMode();
 
-  useVimNavigation(vimMode, {
-    openPalette: () => {
-      setQuickOpen(false);
-      palette.current?.open();
+  useVimNavigation(
+    vimMode,
+    {
+      openPalette: () => {
+        setQuickOpen(false);
+        palette.current?.open();
+      },
+      switchThread: () => {
+        setQuickOpen(false);
+        palette.current?.close();
+        palette.current?.toggle(THREADS_PAGE);
+      },
+      newThread: () => keys.current.newThread(),
+      findFile: () => {
+        // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
+        if (!canQuickOpen) return;
+        palette.current?.close();
+        setQuickOpen(true);
+      },
+      toggleTerminal: () => keys.current.toggleTerminal(),
+      toggleSidebar: () => toggleSidebarIn('main'),
+      nextTab: () => keys.current.cycleTab(1),
+      previousTab: () => keys.current.cycleTab(-1),
+      newWorktree: () => keys.current.newWorktree(),
     },
-    switchThread: () => {
-      setQuickOpen(false);
-      palette.current?.close();
-      palette.current?.toggle(THREADS_PAGE);
+    {
+      title: (modId, commandId) =>
+        modUi.snapshot.commands.find(
+          c => c.modId === modId && c.id === commandId,
+        )?.title,
+      run: (modId, commandId) =>
+        runModCommand(
+          modUi.snapshot,
+          modId,
+          commandId,
+          keys.current.modContext(),
+          modsOn,
+        ),
     },
-    newThread: () => keys.current.newThread(),
-    findFile: () => {
-      // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
-      if (!canQuickOpen) return;
-      palette.current?.close();
-      setQuickOpen(true);
-    },
-    toggleTerminal: () => keys.current.toggleTerminal(),
-    toggleSidebar: () => toggleSidebarIn('main'),
-  });
+  );
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   const findView = JSON.stringify([
@@ -1941,7 +2080,104 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
-  useUpdateNotice(local, () => openSettings('updates'));
+  const updateLabel = useUpdateNotice(local, () => openSettings('updates'));
+  useModThreadDraft();
+  const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
+    useModUiEffects({
+      openThread: id => {
+        dispatch({type: 'leave'});
+        // Already in front: nothing will change to clear it.
+        modOpeningThread.current = id === threadId ? null : id;
+        void host.openThread(id).catch((err: unknown) => {
+          if (modOpeningThread.current === id) modOpeningThread.current = null;
+          throw err;
+        });
+      },
+      openFile: (path, line) => {
+        dispatch({type: 'leave'});
+        const id = openFileTab(path);
+        setActiveTabId(id);
+        if (line !== undefined) revealFileLine(id, line);
+      },
+      openModPanel: (modId, panelId) => {
+        const panel = modUi.snapshot.panels.find(
+          p => p.modId === modId && p.id === panelId,
+        );
+
+        if (panel?.railPage) {
+          dispatch({
+            type: 'cover',
+            cover: {kind: 'mod', modId, pageId: panel.railPage},
+          });
+        } else {
+          dispatch({type: 'leave'});
+        }
+
+        showModPanel(modId, panelId);
+      },
+      closePanel: () => setFrontPanelOpen(false),
+      openModRail: (modId, pageId) => {
+        const seq = ++modRailOpenSeqRef.current;
+        const page = modUi.snapshot.railPages.find(
+          p => p.modId === modId && p.id === pageId,
+        );
+
+        setPinnedModRail(null);
+        dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+
+        const tid = page?.activeThread?.threadId;
+
+        if (tid) {
+          void host
+            .openThread(tid)
+            .then(() => {
+              const cur = frontCover(modRailNavRef.current.view);
+
+              if (
+                modRailOpenSeqRef.current !== seq ||
+                (cur != null &&
+                  (cur.kind !== 'mod' ||
+                    cur.modId !== modId ||
+                    cur.pageId !== pageId))
+              ) {
+                return;
+              }
+
+              setPinnedModRail({modId, pageId, threadId: tid});
+              dispatch({type: 'leave'});
+            })
+            .catch(() => {});
+        }
+      },
+      openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+        const seq = ++modRailOpenSeqRef.current;
+
+        if (targetThreadId === null) {
+          setPinnedModRail(null);
+          dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+        } else {
+          void host
+            .openThread(targetThreadId)
+            .then(() => {
+              if (modRailOpenSeqRef.current !== seq) return;
+              setPinnedModRail({modId, pageId, threadId: targetThreadId});
+              dispatch({type: 'leave'});
+            })
+            .catch(() => {});
+        }
+      },
+      openModArtifact: input => {
+        dispatch({type: 'leave'});
+        const id = tabs.modArtifactTabs.open(input);
+
+        if (input.split && !split) {
+          panes.splitOff(id, panes.chatPane, 'right');
+        } else {
+          setActiveTabId(id);
+        }
+      },
+    });
+
   useInterviewPrompt({
     ready: Boolean(local && settings && workspace && session),
     onboarding,
@@ -2005,6 +2241,26 @@ export function App() {
     void host.coverThread(threadCovered);
   }, [threadCovered]);
 
+  const botConversations = useMemo(
+    () => new Map(botsView?.bots.map(b => [b.id, b.threadId])),
+    [botsView?.bots],
+  );
+
+  const needy = useNextNeedy({
+    threads: workspace?.threads,
+    chimed,
+    botThreads: botConversations,
+    watchingId: threadCovered ? null : (workspace?.activeThreadId ?? null),
+  });
+
+  const openNextNeedy = () => {
+    const id = needy.take()?.target.id;
+    if (!id) return;
+    // Already open under a page: nothing new is shown, so the page has to be left here.
+    if (id === session?.threadId) dispatch({type: 'leave'});
+    void host.openThread(id);
+  };
+
   const showingNewThread =
     Boolean(session && !session.threadId && !session.error) &&
     transcript.items.length === 0 &&
@@ -2026,7 +2282,7 @@ export function App() {
       if (
         at instanceof HTMLElement &&
         box?.contains(at) &&
-        at.matches('[data-composer-input]')
+        at.matches(COMPOSER_INPUT)
       )
         return;
       focusComposerIn(box);
@@ -2074,9 +2330,9 @@ export function App() {
   );
 
   // Along the axis the panel resizes on: its width on the right, its height (as drawn) at the bottom.
-  const panelAxis = panelDock === 'bottom' ? panelHeight : panelWidth;
+  const panelAxis = panelDrawnDock === 'bottom' ? panelHeight : panelWidth;
   const panelAxisSize =
-    panelDock === 'bottom' ? panelDrawnHeight : panelWidth.width;
+    panelDrawnDock === 'bottom' ? panelDrawnHeight : panelDrawnWidth;
 
   const panelSize = useMemo(
     () => ({
@@ -2142,6 +2398,7 @@ export function App() {
     [runInTerminal],
   );
 
+  const {focus: focusedPane, putIn} = panes;
   const onOpenDiffFile = useCallback(
     (
       path: string,
@@ -2149,17 +2406,40 @@ export function App() {
       base?: string,
       newTab?: boolean,
       split?: Edge,
+      targetPane?: string,
     ) => {
+      const pane = targetPane ?? focusedPane;
       const id = openFileTab(path, {
-        ...(newTab || split ? {} : {from: 'tree', keep: isFileTabDirty}),
+        from: newTab || split ? undefined : 'tree',
+        keep: isFileTabDirty,
+        inPane: tab => paneOfTab.current(tab.id)?.id === pane,
         diff: stage,
         base,
       });
 
-      if (split) openInSplit(id, split);
-      else setActiveTabId(id);
+      if (split) openInSplit(id, split, pane);
+      else {
+        // A click activates an existing diff where it lives. Only a drop moves it.
+        if (
+          explorerKey &&
+          (targetPane !== undefined || !paneOfTab.current(id))
+        ) {
+          putIn(id, {key: explorerKey, pane});
+        }
+
+        setActiveTabId(id);
+      }
     },
-    [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
+    [
+      focusedPane,
+      setActiveTabId,
+      openFileTab,
+      openInSplit,
+      isFileTabDirty,
+      paneOfTab,
+      explorerKey,
+      putIn,
+    ],
   );
 
   const onViewAllChanges = useCallback(() => {
@@ -2210,6 +2490,16 @@ export function App() {
     [openInBrowserTab],
   );
 
+  const [pinnedModRail, setPinnedModRail] = useState<{
+    modId: string;
+    pageId: string;
+    threadId: string;
+  } | null>(null);
+
+  const modRailOpenSeqRef = useRef(0);
+  const modRailNavRef = useRef({view, threadId});
+  modRailNavRef.current = {view, threadId};
+
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
     ? (modUi.snapshot.railPages.find(
@@ -2248,14 +2538,14 @@ export function App() {
     workspace,
     explorerKey,
     isMobile,
-    mobileToolsOpen: mobileToolsOpen && !orchestratorId,
+    mobileToolsOpen,
     activePanelTab,
     setPanelTab,
     shownPanelTabs,
     panelBadges,
     barPosition,
     setBarPosition,
-    panelDock,
+    panelDock: canMovePanel ? panelDock : undefined,
     setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
@@ -2467,20 +2757,13 @@ export function App() {
     )
       return 'cloud-setup';
 
-    return hasItems || orchestratorId ? 'transcript' : 'new-thread';
+    return hasItems ? 'transcript' : 'new-thread';
   })();
 
   const {threadsByProject, botThreads} = threadLists;
 
-  // The bot whose conversation is open, if one is.
-  const openBotOf =
-    thread && botProjectIds.has(thread.projectId)
-      ? botsView?.bots.find(b => b.threadId === thread.id)
-      : undefined;
-
-  // An archived conversation of a live project's Orchestrator is history: opened from its panel, never restored.
   const restoreArchivedThread =
-    isArchived && thread && !orchestratorGroup
+    isArchived && thread
       ? () => {
           void archiveThreads([thread.id], false);
           showNotice({
@@ -2492,19 +2775,14 @@ export function App() {
       : undefined;
 
   const forkArchivedThread =
-    isArchived &&
-    thread &&
-    !openBotOf &&
-    !orchestratorGroup &&
-    !readOnlyLocal &&
-    finishedTurns > 0
+    isArchived && thread && !openBotOf && !readOnlyLocal && finishedTurns > 0
       ? () => {
           void fork(finishedTurns);
         }
       : undefined;
 
   const deleteArchivedThread =
-    isArchived && thread && !openBotOf && !orchestratorGroup
+    isArchived && thread && !openBotOf
       ? () => {
           void host.deleteThread(thread.id);
           showNotice({
@@ -2516,15 +2794,48 @@ export function App() {
       : undefined;
 
   // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
+  // A full-page mod rail view gets a right sidebar whenever it registers panels scoped to that rail page.
+  const modRailHasRightPanels =
+    showingModPage && Boolean(activeModRailPage) && shownPanelTabs.length > 0;
+
   const panelAllowed =
-    (showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
-    !openBotOf;
+    ((showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
+      !openBotOf) ||
+    modRailHasRightPanels;
 
   // Its panel lists the requests it handed other bots instead.
   const requestsAllowed = showingThreadArea && Boolean(openBotOf);
   const botRequests = openBotOf
     ? botsView?.requests?.[openBotOf.id]
     : undefined;
+
+  const botPanelHeader = (
+    <BotPanelTabs
+      tab={activeBotPanelTab}
+      onTab={setBotPanelTab}
+      tabs={shownBotPanelTabs}
+      modPanels={modUi.snapshot.panels}
+    />
+  );
+
+  const botPanelContents: Partial<Record<PanelTab | BotPanelTab, ReactNode>> =
+    openBotOf && workspace
+      ? {
+          ...panelContents,
+          requests: (
+            <BotRequestsScope
+              bot={openBotOf}
+              view={botsView}
+              threads={workspace.threads}
+            >
+              <RequestsPanel requests={botRequests} />
+            </BotRequestsScope>
+          ),
+          folders: (
+            <FoldersPanel bot={openBotOf} sources={project?.sources ?? []} />
+          ),
+        }
+      : {};
 
   const selectedTodo =
     showingTodos && todos.selectedId
@@ -2541,12 +2852,22 @@ export function App() {
   const modPanelAllowed = showingMods && Boolean(selectedMod);
 
   function askLoopAboutMod(prompt: string) {
-    const targetProjectId = project?.id ?? listedWorkspace.projects[0]?.id;
+    const targetProjectId =
+      (project && !botProjectIds.has(project.id) ? project.id : undefined) ??
+      listedWorkspace.projects[0]?.id;
+
     if (!targetProjectId) return;
     dispatch({type: 'uncover', kind: 'rail'});
-    void host.newThread(targetProjectId).then(() => {
-      void host.sendMessage({text: prompt, attachments: []});
-    });
+    void host
+      .newThread(targetProjectId)
+      .then(() => host.sendMessage({text: prompt, attachments: []}))
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't start the thread",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
   }
 
   const rightOpen =
@@ -2594,13 +2915,42 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
+    const seq = ++modRailOpenSeqRef.current;
+    const page = modUi.snapshot.railPages.find(
+      p => p.modId === modId && p.id === pageId,
+    );
+
+    setPinnedModRail(null);
     dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+
+    const tid = page?.activeThread?.threadId;
+
+    if (tid) {
+      void host
+        .openThread(tid)
+        .then(() => {
+          const cur = frontCover(modRailNavRef.current.view);
+
+          if (
+            modRailOpenSeqRef.current !== seq ||
+            (cur != null &&
+              (cur.kind !== 'mod' ||
+                cur.modId !== modId ||
+                cur.pageId !== pageId))
+          ) {
+            return;
+          }
+
+          setPinnedModRail({modId, pageId, threadId: tid});
+          dispatch({type: 'leave'});
+        })
+        .catch(() => {});
+    }
   };
 
   const openModPanel = (modId: string, panelId: string) => {
     toThread();
-    setPanelTab(modPanelTabId(modId, panelId));
-    setPanelOpen(true);
+    showModPanel(modId, panelId);
   };
 
   // What the rail marks: the page in front, else what the workspace column lists.
@@ -2771,7 +3121,8 @@ export function App() {
           else if (t?.status === 'running') working++;
           else if (t?.failed) failed++;
           else if (t?.interrupted) interrupted++;
-          else if (t?.unread) unread++;
+          // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
+          else if (t?.unread && !b.muted) unread++;
         }
 
         if (waiting > 0)
@@ -2850,7 +3201,39 @@ export function App() {
               />
             ),
           }
-        : null;
+        : (() => {
+            const sidebarPage =
+              (showingModPage ? activeModRailPage : null) ??
+              (pinnedModRail &&
+              showingThreadArea &&
+              threadId === pinnedModRail.threadId
+                ? (modUi.snapshot.railPages.find(
+                    p =>
+                      p.modId === pinnedModRail.modId &&
+                      p.id === pinnedModRail.pageId,
+                  ) ?? null)
+                : null);
+
+            if (!sidebarPage?.leftSidebar) return null;
+
+            return {
+              title:
+                sidebarPage.leftSidebar.mode === 'nav'
+                  ? (sidebarPage.leftSidebar.nav.title ?? sidebarPage.title)
+                  : (sidebarPage.leftSidebar.title ?? sidebarPage.title),
+              label: sidebarPage.title,
+              back: false,
+              content: (
+                <ModRailSidebar
+                  page={sidebarPage}
+                  context={{
+                    threadId: threadId ?? undefined,
+                    projectId: projectId ?? undefined,
+                  }}
+                />
+              ),
+            };
+          })();
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -2948,7 +3331,19 @@ export function App() {
     />
   );
 
-  const newThread = (targetProjectId?: string) => {
+  /** The named project the open place is in: its worktree's, or the blank page's own. */
+  const placeGroupId = !projectsOn
+    ? undefined
+    : placeWorktreeId
+      ? project?.groups?.find(
+          g => g.id !== 'default' && g.worktreeIds.includes(placeWorktreeId),
+        )?.id
+      : session.threadId
+        ? undefined
+        : workspace.activeDraftGroupId;
+
+  /** `here` keeps the open worktree, whatever Settings › Agent › "Start new threads in" says. */
+  const startThread = (targetProjectId?: string, here = false) => {
     const target =
       typeof targetProjectId === 'string'
         ? listedWorkspace.projects.find(p => p.id === targetProjectId)
@@ -2958,11 +3353,33 @@ export function App() {
 
     if (!target) return;
     const nextPlacement = workspace.local === false ? 'cloud' : placement;
-    const nextWorktree =
-      target.id === project?.id ? (placeWorktreeId ?? undefined) : undefined;
 
     // The main checkout belongs to the Default project: with another one selected, the thread starts in its worktrees.
     const group = projectsOn ? selectedGroup(target) : defaultGroup;
+
+    // Already on a named project's blank page, which is no worktree's.
+    if (here && placeGroupId && !placeWorktreeId) {
+      dispatch({type: 'to-thread'});
+      void host.newThread(target.id, null, nextPlacement, null, placeGroupId);
+
+      return;
+    }
+
+    // Set to start in a new worktree, it leaves the open one for the main checkout's blank page, which makes it.
+    const fresh = !here && settings?.startThreadsIn === 'worktree';
+
+    const nextWorktree =
+      target.id === project?.id && !fresh
+        ? (placeWorktreeId ?? undefined)
+        : undefined;
+
+    // A place picked on that page before and never sent from doesn't outlive leaving it.
+    const groupId = group.id === 'default' ? undefined : group.id;
+    if (
+      fresh &&
+      (session.threadId || placeWorktreeId || placeGroupId !== groupId)
+    )
+      clearFreshWorktree(target.id, nextPlacement, groupId);
 
     if (!nextWorktree && group.id !== 'default') {
       if (
@@ -2982,7 +3399,67 @@ export function App() {
     }
 
     dispatch({type: 'to-thread'});
-    void host.newThread(target.id, nextWorktree, nextPlacement);
+    void host.newThread(target.id, nextWorktree, nextPlacement).catch(err =>
+      showNotice({
+        tone: 'error',
+        title: "Couldn't open the thread",
+        lines: [ipcErrorMessage(err)],
+      }),
+    );
+  };
+
+  const newThread = (targetProjectId?: string) => startThread(targetProjectId);
+
+  /**
+   * Changes where the blank thread on screen starts: a worktree, or the main checkout for null, `fresh` when that page
+   * is to make it a new worktree. False when it stays where it is.
+   */
+  const placeThread = (id: string | null, fresh = false): boolean => {
+    if (!project) return false;
+
+    if (id !== null) {
+      void host.newThread(project.id, id, placement).catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't switch place",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
+
+      return true;
+    }
+
+    // Picking a new worktree is about this thread, so what's typed for it comes along to the page that makes it.
+    if (
+      placeWorktreeId &&
+      fresh &&
+      !attachments.moveDraft(
+        newThreadKey(project.id, null, placement, null, placeGroupId),
+      )
+    ) {
+      showNotice({
+        id: 'draft-files',
+        tone: 'warning',
+        title: 'Too many files to move this draft',
+        lines: [
+          `Another unsent draft there has files too, and a message takes up to ${MAX_ATTACHMENTS}. Remove some from either draft and try again.`,
+        ],
+      });
+
+      return false;
+    }
+
+    void host
+      .newThread(project.id, null, placement, null, placeGroupId)
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't switch place",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
+
+    return true;
   };
 
   // The path's place step, for a git checkout only: a project without git never reads of branches.
@@ -2990,16 +3467,15 @@ export function App() {
     ? project?.worktrees.find(w => w.id === placeWorktreeId)
     : undefined;
 
-  const placeStep =
-    !place || orchestratorId
-      ? null
-      : placeWorktree
-        ? {kind: 'worktree' as const, label: placeWorktree.name}
-        : placement === 'cloud'
-          ? {kind: 'cloud' as const, label: checkoutGit?.branch ?? 'Cloud'}
-          : checkoutGit?.git && checkoutGit.branch
-            ? {kind: 'branch' as const, label: checkoutGit.branch}
-            : null;
+  const placeStep = !place
+    ? null
+    : placeWorktree
+      ? {kind: 'worktree' as const, label: placeWorktree.name}
+      : placement === 'cloud'
+        ? {kind: 'cloud' as const, label: checkoutGit?.branch ?? 'Cloud'}
+        : checkoutGit?.git && checkoutGit.branch
+          ? {kind: 'branch' as const, label: checkoutGit.branch}
+          : null;
 
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
     dispatch({
@@ -3068,7 +3544,24 @@ export function App() {
 
   const editProject = () => project && openProject(project);
 
+  /** Where the user is, as a mod's command, panel or page is told. */
+  const modContext: ModRenderContext = {
+    threadId: session.threadId ?? undefined,
+    projectId: project?.id,
+    workspacePath:
+      project?.sources[0]?.kind === 'folder'
+        ? project.sources[0].path
+        : undefined,
+    branch: checkoutGit?.git ? (checkoutGit.branch ?? undefined) : undefined,
+  };
+
   keys.current = {
+    modContext: () => modContext,
+    newWorktree: () => {
+      if (!project || !canNewWorktree(project.id)) return;
+      dispatch({type: 'to-thread'});
+      requestNewWorktree(project.id);
+    },
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {
       if (!showingThreadArea || !shells) return;
@@ -3082,12 +3575,56 @@ export function App() {
       if (showingTab && activeTabId) {
         if (!isPinned(activeTabId)) closeStripTab(activeTabId);
       } else if (shownPage) shownPage.close();
-      else if (!split && showingStrip && session.threadId && project)
+      else if (
+        !split &&
+        showingStrip &&
+        session.threadId &&
+        project &&
+        !botProjectIds.has(project.id)
+      )
         newThread();
     },
-    // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
+    // Cmd+N starts a new thread in the open one's project, from wherever the user is: on its branch or worktree, or in
+    // a new worktree when Settings says so.
     newThread: () => {
-      if (project) newThread();
+      if (listedWorkspace.projects.length > 0) newThread();
+    },
+    // Cmd+Shift+N starts a sub-thread under the open thread when it can take one.
+    newSubThread: () => {
+      if (
+        !thread ||
+        thread.startedBy ||
+        thread.archivedAt ||
+        thread.privateTo ||
+        openBotOf
+      )
+        return;
+      dispatch({type: 'to-thread'});
+      void host
+        .newThread(
+          thread.projectId,
+          thread.worktreeId,
+          thread.placement ?? 'local',
+          thread.id,
+        )
+        .catch(err =>
+          showNotice({
+            tone: 'error',
+            title: "Couldn't open the sub-thread",
+            lines: [ipcErrorMessage(err)],
+          }),
+        );
+    },
+    // Cmd+Shift+A archives the open thread (with an Undo toast).
+    archiveThread: () => {
+      if (
+        !thread ||
+        thread.archivedAt ||
+        openBotOf ||
+        botProjectIds.has(thread.projectId)
+      )
+        return;
+      void archiveThreads([thread.id]);
     },
     // Cmd+T opens the new-artefact tab, from the chat or any other tab.
     newTab: () => {
@@ -3108,6 +3645,7 @@ export function App() {
       const at = Math.max(0, everyStop.indexOf(frontStop));
       goToStop(everyStop[(at + step + everyStop.length) % everyStop.length]!);
     },
+    nextNeedy: openNextNeedy,
     pickWorkspace: n => {
       const target = listedWorkspace.projects[n - 1];
       if (!target) return;
@@ -3116,8 +3654,7 @@ export function App() {
     },
     panel: action => {
       // Not in a bot's conversation, which has no files panel.
-      if (!panelAllowed || (orchestratorId && action !== 'toggle'))
-        return false;
+      if (!panelAllowed) return false;
       if (
         action !== 'toggle' &&
         action !== 'search' &&
@@ -3167,7 +3704,7 @@ export function App() {
   };
 
   const workspaceLine =
-    project && !openBotOf && !orchestratorId ? (
+    project && !openBotOf ? (
       <WorkspaceLine
         project={project}
         sourceNames={sourceNames}
@@ -3176,23 +3713,28 @@ export function App() {
         // Only a blank thread can still change where it runs.
         placements={session.threadId ? undefined : workspace.placements}
         onPlacement={p =>
-          void host.newThread(
-            project.id,
-            undefined,
-            p,
-            null,
-            projectsOn &&
-              !session.threadId &&
-              workspace.activeProjectId === project.id
-              ? workspace.activeDraftGroupId
-              : undefined,
-          )
+          void host
+            .newThread(
+              project.id,
+              undefined,
+              p,
+              null,
+              projectsOn &&
+                !session.threadId &&
+                workspace.activeProjectId === project.id
+                ? workspace.activeDraftGroupId
+                : undefined,
+            )
+            .catch(err =>
+              showNotice({
+                tone: 'error',
+                title: "Couldn't switch place",
+                lines: [ipcErrorMessage(err)],
+              }),
+            )
         }
-        onPlace={
-          session.threadId
-            ? undefined
-            : id => void host.newThread(project.id, id ?? undefined, placement)
-        }
+        onPlace={session.threadId ? undefined : placeThread}
+        groupId={placeGroupId}
         onNewWorktree={
           canNewWorktree(project.id)
             ? () => requestNewWorktree(project.id)
@@ -3221,7 +3763,6 @@ export function App() {
   const conflictBlocked = Boolean(
     !readOnlyLocal &&
     !openBotOf &&
-    !orchestratorId &&
     conflicts.active &&
     conflicts.state &&
     place,
@@ -3306,15 +3847,9 @@ export function App() {
           projectId: session.projectId,
           threadId: session.threadId,
         }}
-        placeholder={
-          orchestratorId
-            ? 'Message the orchestrator…'
-            : openBotOf
-              ? `Message ${openBotOf.name}…`
-              : undefined
-        }
+        placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
         // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
-        sameHint={Boolean(openBotOf || orchestratorId)}
+        sameHint={Boolean(openBotOf)}
         bot={Boolean(openBotOf)}
         disabled={!ready}
         running={transcript.running}
@@ -3322,7 +3857,7 @@ export function App() {
         whileRunning={settings?.messageWhileRunning}
         sending={sending}
         suggestion={
-          orchestratorId || settings?.promptSuggestions === false
+          settings?.promptSuggestions === false
             ? null
             : session.promptSuggestion
         }
@@ -3330,11 +3865,21 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files) => void send(withComments(text), files)}
+        onSend={(text, files, typed) =>
+          void send(withComments(text), files, undefined, undefined, typed)
+        }
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
-            ? (text, files) => void queue(withComments(text), files)
+            ? (text, files, typed) =>
+                void queue(
+                  withComments(text),
+                  files,
+                  undefined,
+                  undefined,
+                  undefined,
+                  typed,
+                )
             : undefined
         }
         onBtw={session.threadId ? askBtw : undefined}
@@ -3354,7 +3899,6 @@ export function App() {
               session={session}
               onSettings={setSettings}
               openModelSignal={modelPickerTick}
-              hideNetwork={Boolean(orchestratorId)}
               onAddModel={() => {
                 setSettingsTab('models');
                 openSettings();
@@ -3376,10 +3920,10 @@ export function App() {
                 >
                   <RequestsLine
                     requests={botRequests}
-                    open={requestsOpen && botPanelTab === 'requests'}
+                    open={requestsOpen && activeBotPanelTab === 'requests'}
                     onOpen={() => {
                       const showing =
-                        requestsOpen && botPanelTab === 'requests';
+                        requestsOpen && activeBotPanelTab === 'requests';
 
                       setBotPanelTab('requests');
                       setRequestsOpen(!showing);
@@ -3422,8 +3966,7 @@ export function App() {
                   onAction={(id, action) => void actOnQueued(id, action)}
                   onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
                 />
-                {!orchestratorId &&
-                  placeWorktreeId === null &&
+                {placeWorktreeId === null &&
                   !readOnlyLocal &&
                   currentProject && (
                     <StaleBranchTab
@@ -3447,33 +3990,29 @@ export function App() {
                       onRefresh={checkoutGit?.reload}
                     />
                   )}
-                {!orchestratorId && (
-                  <ChangesBar
-                    // A commit queued behind one thread's run mustn't go off in another thread.
-                    key={session.threadId ?? 'new'}
-                    changes={changes}
-                    diffs={diffs}
-                    git={git}
-                    running={transcript.running}
-                    onOpen={openChanges}
-                    // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-                    onAskAgent={({text, intent}) => void askAgent(text, intent)}
-                    agentCommitAsked={
-                      agentCommitAsked !== null &&
-                      agentCommitAsked === session.threadId
-                    }
-                    onAgentCommitSeen={() => setAgentCommitAsked(null)}
-                    onCommitted={() => closePage('changes')}
-                    threadId={session.threadId}
-                  />
-                )}
+                <ChangesBar
+                  // A commit queued behind one thread's run mustn't go off in another thread.
+                  key={session.threadId ?? 'new'}
+                  changes={changes}
+                  diffs={diffs}
+                  git={git}
+                  running={transcript.running}
+                  onOpen={openChanges}
+                  // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+                  onAskAgent={({text, intent}) => void askAgent(text, intent)}
+                  agentCommitAsked={
+                    agentCommitAsked !== null &&
+                    agentCommitAsked === session.threadId
+                  }
+                  onAgentCommitSeen={() => setAgentCommitAsked(null)}
+                  onCommitted={() => closePage('changes')}
+                  threadId={session.threadId}
+                />
                 {/* Last, so the app's own bars stay stacked together above it. */}
-                {!orchestratorId && (
-                  <ModComposerBanner
-                    threadId={session.threadId}
-                    projectId={session.projectId}
-                  />
-                )}
+                <ModComposerBanner
+                  threadId={session.threadId}
+                  projectId={session.projectId}
+                />
               </>
             )}
             {contextOpen && session.contextWindow ? (
@@ -3533,8 +4072,9 @@ export function App() {
       projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
       currentProjectId: project?.id ?? null,
       switchProject: id => {
+        if (botProjectIds.has(id)) return;
         toThread();
-        void host.newThread(id);
+        void host.newThread(id).catch((err: unknown) => console.error(err));
       },
       files: explorerKey
         ? {
@@ -3566,17 +4106,7 @@ export function App() {
       modCommands: modUi.snapshot.commands,
       modPanels: openableModPanels,
       modRailPages: modUi.snapshot.railPages,
-      modContext: {
-        threadId: session.threadId ?? undefined,
-        projectId: project?.id,
-        workspacePath:
-          project?.sources[0]?.kind === 'folder'
-            ? project.sources[0].path
-            : undefined,
-        branch: checkoutGit?.git
-          ? (checkoutGit.branch ?? undefined)
-          : undefined,
-      },
+      modContext,
       openModPanel,
       openModRail,
       cycleTab:
@@ -3584,12 +4114,28 @@ export function App() {
           ? step => keys.current.cycleTab(step)
           : undefined,
       newThread:
-        project && !botProjectIds.has(project.id)
+        listedWorkspace.projects.length > 0
           ? () => {
               toThread();
               newThread();
             }
           : undefined,
+      newSubThread:
+        thread &&
+        !thread.startedBy &&
+        !thread.archivedAt &&
+        !thread.privateTo &&
+        !openBotOf
+          ? () => keys.current.newSubThread()
+          : undefined,
+      archiveThread:
+        thread &&
+        !thread.archivedAt &&
+        !openBotOf &&
+        !botProjectIds.has(thread.projectId)
+          ? () => keys.current.archiveThread()
+          : undefined,
+      nextNeedy: needy.next ? openNextNeedy : undefined,
       newWorktree:
         project && canNewWorktree(project.id)
           ? () => {
@@ -3611,7 +4157,9 @@ export function App() {
       toggleSidebar,
       // The mobile layout has no docked panel to move.
       panelDock:
-        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
+        !isMobile && canMovePanel && (panelAllowed || requestsAllowed)
+          ? panelDock
+          : undefined,
       setPanelDock: dock => {
         setPanelDock(dock);
         // Moving it shows it, so the user sees where it went.
@@ -3952,7 +4500,10 @@ export function App() {
 
   const stripItems = new Map(openItems.map(i => [i.id, i]));
 
-  const voiceSnapshot: VoiceAppSnapshot = (() => {
+  let cachedVoiceSnapshot: VoiceAppSnapshot | null = null;
+
+  const getVoiceSnapshot = (): VoiceAppSnapshot => {
+    if (cachedVoiceSnapshot) return cachedVoiceSnapshot;
     const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
     const pendingItem = [...transcript.items]
       .reverse()
@@ -4186,9 +4737,10 @@ export function App() {
           }
         : null;
 
-    return {
+    const snapshot: VoiceAppSnapshot = {
       activeProjectId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
+      activeCheckoutKey: explorerKey ?? null,
       activeThreadId: session.threadId ?? null,
       activeThreadTitle: thread?.title ?? null,
       activeThreadRunning: transcript.running || sending,
@@ -4202,7 +4754,7 @@ export function App() {
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
       panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
-      panelDock,
+      panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,
       effort:
@@ -4290,10 +4842,14 @@ export function App() {
         efforts: m.reasoning?.levels,
       })),
     };
-  })();
+
+    cachedVoiceSnapshot = snapshot;
+
+    return snapshot;
+  };
 
   const voiceBridge: VoiceAppBridge = {
-    getSnapshot: () => voiceSnapshot,
+    getSnapshot: getVoiceSnapshot,
     openThread: async id => {
       toThread();
       await host.openThread(id);
@@ -4323,7 +4879,15 @@ export function App() {
       }
 
       toThread();
-      const targetId = projectId ?? project?.id;
+      const targetId =
+        projectId ??
+        (project && !botProjectIds.has(project.id)
+          ? project.id
+          : listedWorkspace.projects[0]?.id);
+
+      if (targetId && botProjectIds.has(targetId)) {
+        throw new Error('A bot has just the one conversation.');
+      }
 
       if (targetId) {
         await host.newThread(targetId);
@@ -4493,6 +5057,10 @@ export function App() {
       requestManageWorktrees(targetId);
     },
     switchProject: async projectId => {
+      if (botProjectIds.has(projectId)) {
+        throw new Error('A bot has just the one conversation.');
+      }
+
       toThread();
       await host.newThread(projectId);
     },
@@ -4634,7 +5202,7 @@ export function App() {
         running: transcript.running || sending,
         status: thread?.status ?? (transcript.running ? 'running' : 'idle'),
         messages: msgs.slice(-limit),
-        pendingApproval: voiceSnapshot.pendingApproval,
+        pendingApproval: getVoiceSnapshot().pendingApproval,
         changesCount: changes.length + branchChanges.length,
       };
     },
@@ -4646,8 +5214,8 @@ export function App() {
         );
 
       const candidates = [
-        ...(voiceSnapshot.visibleTabs ?? []),
-        ...(voiceSnapshot.openTabs ?? []),
+        ...(getVoiceSnapshot().visibleTabs ?? []),
+        ...(getVoiceSnapshot().openTabs ?? []),
       ];
 
       const targetTab = opts?.tab
@@ -4657,7 +5225,7 @@ export function App() {
             t => t.id,
             t => `${t.title} ${t.kind} ${t.detail ?? ''}`,
           )
-        : voiceSnapshot.activeTab;
+        : getVoiceSnapshot().activeTab;
 
       if (!targetTab) {
         if (showingChanges) {
@@ -4670,7 +5238,7 @@ export function App() {
               view: 'changes',
               files: allChanges.slice(0, 20).map(c => c.path),
               totalFiles: allChanges.length,
-              activeSelection: voiceSnapshot.activeSelection ?? null,
+              activeSelection: getVoiceSnapshot().activeSelection ?? null,
             },
           };
         }
@@ -4688,10 +5256,10 @@ export function App() {
 
         return {
           ok: true,
-          summary: `Currently on ${voiceSnapshot.activeView}`,
+          summary: `Currently on ${getVoiceSnapshot().activeView}`,
           data: {
-            activeView: voiceSnapshot.activeView,
-            activeViewDetail: voiceSnapshot.activeViewDetail ?? null,
+            activeView: getVoiceSnapshot().activeView,
+            activeViewDetail: getVoiceSnapshot().activeViewDetail ?? null,
           },
         };
       }
@@ -4704,8 +5272,8 @@ export function App() {
             kind: 'chat',
             threadId: session.threadId ?? null,
             title: thread?.title ?? null,
-            activeThreadContext: voiceSnapshot.activeThreadContext ?? null,
-            composerState: voiceSnapshot.composerState ?? null,
+            activeThreadContext: getVoiceSnapshot().activeThreadContext ?? null,
+            composerState: getVoiceSnapshot().composerState ?? null,
           },
         };
       }
@@ -4901,6 +5469,141 @@ export function App() {
         },
       };
     },
+    readCurrentView: async () => {
+      const snap = getVoiceSnapshot();
+      const openDialog = document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [data-slot="dialog-content"]',
+      );
+
+      const modalTitle =
+        openDialog
+          ?.querySelector('h1, h2, h3, [data-slot="dialog-title"]')
+          ?.textContent?.trim() ?? null;
+
+      if (snap.activeView === 'changes') {
+        const allDiffChanges = [...changes, ...branchChanges];
+
+        return {
+          ok: true,
+          summary: `Changes view (${allDiffChanges.length} files)`,
+          data: {
+            view: 'changes',
+            totalFiles: allDiffChanges.length,
+            files: allDiffChanges.slice(0, 25).map(c => c.path),
+            modalTitle,
+          },
+        };
+      }
+
+      if (snap.activeTab && voiceBridge.readActiveTab) {
+        const tabRes = await voiceBridge.readActiveTab({});
+
+        return {
+          ...tabRes,
+          data: {
+            view: snap.activeView,
+            ...tabRes.data,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        summary: `Active view: ${snap.activeView}${snap.activeViewDetail ? ` (${snap.activeViewDetail})` : ''}`,
+        data: {
+          view: snap.activeView,
+          detail: snap.activeViewDetail ?? null,
+          panelOpen: snap.panelOpen,
+          panelTab: snap.panelTab,
+          modalTitle,
+        },
+      };
+    },
+    setComposerDraft: ({text, mode = 'replace'}) => {
+      if (mode === 'clear' || !text.trim()) {
+        replaceDraft(draftKey, '');
+
+        return {ok: true, summary: 'Cleared composer draft'};
+      }
+
+      if (mode === 'append') {
+        fillDraft(draftKey, text);
+
+        return {ok: true, summary: 'Appended to composer draft', data: {text}};
+      }
+
+      replaceDraft(draftKey, text);
+
+      return {ok: true, summary: 'Updated composer draft', data: {text}};
+    },
+    gitAction: async ({action, message}) => {
+      if (!git.state) {
+        return {
+          ok: false,
+          summary: 'No git repository for the active thread',
+        };
+      }
+
+      if (action === 'status') {
+        return {
+          ok: true,
+          summary: `${git.state.uncommitted} uncommitted, ${git.state.unpushed} unpushed`,
+          data: {
+            uncommitted: git.state.uncommitted,
+            uncommittedPaths: git.state.uncommittedPaths.slice(0, 25),
+            unpushed: git.state.unpushed,
+            canPush: git.state.canPush,
+            hasRemote: git.state.hasRemote,
+          },
+        };
+      }
+
+      if (action === 'stage_all') {
+        const paths = git.state.uncommittedPaths;
+
+        if (paths.length === 0) {
+          return {ok: true, summary: 'Nothing to stage'};
+        }
+
+        await git.stage(paths);
+
+        return {
+          ok: true,
+          summary: `Staged ${paths.length} file${paths.length === 1 ? '' : 's'}`,
+          data: {staged: paths.length},
+        };
+      }
+
+      if (action === 'commit') {
+        const msg = message?.trim();
+
+        if (!msg) {
+          return {
+            ok: false,
+            summary: 'Missing commit message',
+          };
+        }
+
+        await git.commitStaged(msg);
+
+        return {ok: true, summary: `Committed: ${msg}`};
+      }
+
+      if (action === 'push') {
+        await git.push();
+
+        return {ok: true, summary: 'Pushed commits'};
+      }
+
+      if (action === 'pull') {
+        await git.pull();
+
+        return {ok: true, summary: 'Pulled latest changes'};
+      }
+
+      return {ok: false, summary: `Unsupported git action: ${String(action)}`};
+    },
     respondToApproval: ({requestId, approved, note, remember, threadId}) => {
       const pending =
         transcript.items.find(
@@ -4982,10 +5685,7 @@ export function App() {
         }
 
         if (q.type === 'confirm') {
-          if (typeof val === 'boolean') return {confirmed: val};
-          const s = String(val).trim().toLowerCase();
-
-          return {confirmed: /^(yes|true|y|ok|confirm|approve|sure)/.test(s)};
+          return parseConfirmAnswer(q, String(val));
         }
 
         if (q.type === 'text') {
@@ -5273,7 +5973,7 @@ export function App() {
             return {
               ok: false,
               summary: 'No tab to close',
-              detail: `You are currently on ${voiceSnapshot.activeView}, not a thread tab.`,
+              detail: `You are currently on ${getVoiceSnapshot().activeView}, not a thread tab.`,
             };
           }
 
@@ -5390,13 +6090,13 @@ export function App() {
         }
 
         case 'toggle_panel':
-          setPanelOpen(open => !open);
+          setFrontPanelOpen(open => !open);
           break;
         case 'open_panel':
-          setPanelOpen(true);
+          setFrontPanelOpen(true);
           break;
         case 'close_panel':
-          setPanelOpen(false);
+          setFrontPanelOpen(false);
           break;
         case 'set_panel_tab':
           if (nextPanelTab) {
@@ -5576,6 +6276,128 @@ export function App() {
         setThemePreference(theme);
       }
     },
+    runTerminalCommand: async ({
+      command,
+      submit,
+      tab,
+      newTab,
+      projectId: targetProjectId,
+      threadId: targetThreadId,
+      checkoutKey: targetCheckoutKey,
+    }) => {
+      if (!place || !shells || !explorerKey) {
+        return {
+          ok: false,
+          summary: 'Terminal unavailable',
+          detail: 'Open a local project thread to use the terminal.',
+        };
+      }
+
+      if (
+        (targetCheckoutKey && explorerKey !== targetCheckoutKey) ||
+        (targetProjectId && project?.id !== targetProjectId) ||
+        (targetThreadId && session.threadId !== targetThreadId)
+      ) {
+        return {
+          ok: false,
+          summary: 'Active checkout changed before terminal command ran',
+          detail:
+            'Switch back to the original thread or checkout and repeat the terminal command.',
+        };
+      }
+
+      let target = undefined as (typeof tabs.toolTabs)[number] | undefined;
+
+      if (newTab) {
+        target = await shells.openTerminalTab(place, explorerKey);
+      } else if (tab) {
+        const q = tab.trim().toLowerCase();
+        const exactMatches = tabs.toolTabs.filter(
+          t => t.id.toLowerCase() === q || t.title.trim().toLowerCase() === q,
+        );
+
+        if (exactMatches.length === 1) {
+          target = exactMatches[0];
+        } else if (exactMatches.length > 1) {
+          const liveExact = exactMatches.filter(t => !t.exited);
+
+          if (liveExact.length === 1) {
+            target = liveExact[0];
+          } else {
+            return {
+              ok: false,
+              summary: `Multiple terminals named "${tab}"`,
+              detail: 'Focus the exact terminal tab you want to use.',
+            };
+          }
+        } else {
+          const partialMatches = tabs.toolTabs.filter(t =>
+            t.title.trim().toLowerCase().includes(q),
+          );
+
+          if (partialMatches.length === 1) {
+            target = partialMatches[0];
+          } else if (partialMatches.length > 1) {
+            return {
+              ok: false,
+              summary: `Ambiguous terminal name: ${tab}`,
+              detail: `Matching terminals: ${partialMatches.map(t => t.title).join(', ')}`,
+            };
+          }
+        }
+
+        if (!target) {
+          const names = tabs.toolTabs.map(t => t.title);
+
+          return {
+            ok: false,
+            summary: `Terminal not found: ${tab}`,
+            detail: names.length
+              ? `Open terminals: ${names.join(', ')}`
+              : 'No terminal tabs are open.',
+          };
+        }
+
+        if (target.exited) {
+          return {
+            ok: false,
+            summary: `Terminal "${target.title}" has exited`,
+            detail: 'Open a new terminal tab to run commands.',
+          };
+        }
+      } else {
+        target =
+          tabs.toolTabs.find(t => t.id === activeTabId && !t.exited) ??
+          [...tabs.toolTabs].reverse().find(t => !t.exited);
+
+        if (!target) {
+          target = await shells.openTerminalTab(place, explorerKey);
+        }
+      }
+
+      toThread();
+      selectTab(target.id);
+      await shells.terminalWrite(
+        target.terminalId,
+        submit ? `${command}\r` : command,
+      );
+
+      const preview =
+        command.length > 42 ? `${command.slice(0, 42)}...` : command;
+
+      return {
+        ok: true,
+        summary: submit
+          ? `Ran in ${target.title}: "${preview}"`
+          : `Typed in ${target.title}: "${preview}"`,
+        data: {
+          tabId: target.id,
+          title: target.title,
+          command,
+          submitted: submit,
+        },
+      };
+    },
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
     },
@@ -5752,7 +6574,8 @@ export function App() {
       dispatch({type: 'uncover', kind}),
     openPage,
     closePage,
-    newThread: project ? newThread : undefined,
+    newThread: listedWorkspace.projects.length > 0 ? newThread : undefined,
+    placeThread,
     showFiles: () => showFiles(),
     openModPanel,
     showTab: setActiveTabId,
@@ -5781,11 +6604,10 @@ export function App() {
         !showingProjectPage &&
         !showSettings &&
         editingProject === undefined &&
-        (orchestratorGroup ||
-          (restoreArchivedThread && deleteArchivedThread)) && (
+        restoreArchivedThread &&
+        deleteArchivedThread && (
           <ArchivedThreadBar
             key={thread.id}
-            orchestrator={Boolean(orchestratorGroup)}
             archivedAt={archivedAt}
             retentionDays={settings.archiveRetentionDays}
             onRestore={restoreArchivedThread}
@@ -5846,7 +6668,12 @@ export function App() {
                 // from here, and its indicator says so.
                 {...TRANSCRIPT_TARGET}
                 tabIndex={vimMode ? -1 : undefined}
-                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
+                className={cn(
+                  'min-h-0 flex-1 outline-none',
+                  mainKind === 'mod'
+                    ? 'overflow-hidden'
+                    : 'overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]',
+                )}
               >
                 <MainPage
                   kind={mainKind}
@@ -5856,6 +6683,7 @@ export function App() {
                   setSettings={setSettings}
                   session={session}
                   project={project}
+                  placeGroupId={placeGroupId}
                   thread={thread}
                   editingProject={editingProject}
                   projectTab={projectTab}
@@ -5875,17 +6703,7 @@ export function App() {
                         }
                       : null
                   }
-                  modContext={{
-                    threadId: session.threadId ?? undefined,
-                    projectId: project?.id,
-                    workspacePath:
-                      project?.sources[0]?.kind === 'folder'
-                        ? project.sources[0].path
-                        : undefined,
-                    branch: checkoutGit?.git
-                      ? (checkoutGit.branch ?? undefined)
-                      : undefined,
-                  }}
+                  modContext={modContext}
                   scratchpad={scratchpad}
                   memory={memory}
                   memoryView={memoryView}
@@ -5986,25 +6804,45 @@ export function App() {
                   answer={answer}
                   fork={fork}
                   rewind={rewind}
-                  modPanels={orchestratorId ? [] : openableModPanels}
+                  modPanels={openableModPanels}
+                  modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                    if (a.when === 'git') return workspaceHasGit;
+                    if (a.when === 'thread')
+                      return scheduleThread !== undefined;
+
+                    return true;
+                  })}
                   nav={mainNav}
                 />
               </div>
             </BackdropHostContext.Provider>
 
             {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
-              capture the page every second or so, and capturing a page that's on screen makes it blink. */}
-            {tabs.peekBrowser &&
-              !chatCovered &&
-              !peekInView &&
-              !showingProjectPage &&
-              project &&
-              hasItems && (
+              capture the page every second or so, and capturing a page that's on screen makes it blink. Not while
+              an approval or question card waits in the chat (including relayed asks in bot chats), whose buttons it
+              would cover. */}
+            {showBrowserPeek({
+              hasPeek: Boolean(tabs.peekBrowser),
+              chatCovered,
+              peekInView,
+              ask: tabs.browserAsk,
+              relayedAskWaiting: Boolean(
+                (openBotOf &&
+                  botWaitingMap.get(openBotOf.id)?.delegatedWaiting.length) ||
+                botRequests?.some(r => r.state === 'needs-you'),
+              ),
+              showingProjectPage,
+              hasProject: Boolean(project),
+              hasItems,
+            }) &&
+              tabs.peekBrowser && (
                 // Lined up with the composer's right edge, just above it.
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
                   <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
                     <BrowserPeek
                       tab={tabs.peekBrowser}
+                      minimized={tabs.peekMinimized}
+                      onToggleMinimized={tabs.togglePeekMinimized}
                       onOpen={() => selectTab(tabs.peekBrowser!.id)}
                       onClose={tabs.closePeek}
                     />
@@ -6048,10 +6886,10 @@ export function App() {
             project &&
             !session.error &&
             !isArchived &&
-            (hasItems || opening || orchestratorId) &&
+            (hasItems || opening) &&
             (readOnlyLocal ? (
               <ComposerDock bot={false} className="pb-4 max-md:pb-3">
-                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted">
+                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted-ink">
                   <LaptopIcon className="size-4 shrink-0 text-muted-soft" />
                   <div className="min-w-0 flex-1">
                     <p className="type-caption font-medium text-ink">
@@ -6073,6 +6911,7 @@ export function App() {
           place={place}
           tabs={tabs}
           artifacts={artifacts}
+          modContext={modContext}
           slotOf={slotOf}
           onFocusTab={panes.focusOn}
           // An artifact's panel takes the app's sidebar while its tab is the only thing in view; with the area split
@@ -6119,7 +6958,13 @@ export function App() {
               session={session}
               place={where}
               local={Boolean(local)}
-              modPanels={orchestratorId ? [] : openableModPanels}
+              modPanels={openableModPanels}
+              modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                if (a.when === 'git') return workspaceHasGit;
+                if (a.when === 'thread') return scheduleThread !== undefined;
+
+                return true;
+              })}
               nav={mainNav}
             />
           </div>
@@ -6145,19 +6990,6 @@ export function App() {
   const usageTotalLabel =
     totalSpend > 0 ? `$${totalSpend.toFixed(totalSpend >= 10 ? 0 : 2)}` : null;
 
-  const orchestratorPanel =
-    orchestratorGroup && project && thread ? (
-      <OrchestratorPanel
-        items={transcript.items}
-        todos={todos}
-        key={thread.id}
-        project={project}
-        group={orchestratorGroup}
-        thread={thread}
-        workspace={workspace}
-      />
-    ) : null;
-
   const shell = (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
@@ -6170,100 +7002,88 @@ export function App() {
               <AppContextMenu />
             </ThreadCommentsContext.Provider>
             {isMobile ? (
-              <MobileShell
-                workspace={workspace}
-                listedWorkspace={listedWorkspace}
-                threadsByProject={threadsByProject}
-                project={project}
-                thread={thread}
-                place={place}
-                placeLabel={placeStep?.label ?? null}
-                botsView={botsView}
-                botThreads={botThreads}
-                openBotOf={openBotOf}
-                memoryPendingCount={memory.pending.length}
-                usageTotalLabel={usageTotalLabel}
-                showSettings={showSettings && !railNav}
-                settingsTab={settingsTab}
-                onSettingsTab={t => {
-                  setSettingsProvider(null);
-                  setSettingsTab(t);
-                }}
-                railNav={rail ? railNav : null}
-                showingUsage={showingUsage}
-                editingProject={editingProject}
-                projectTab={projectTab}
-                onProjectTab={selectProjectTab}
-                hubTitle={hubTitle}
-                showingChanges={showingChanges}
-                showingConflicts={showingConflicts}
-                showingContext={showingContextPage}
-                showingNewArtifact={showingNewArtifact}
-                onNewThread={newThread}
-                onOpenThread={() => dispatch({type: 'to-thread'})}
-                readOnly={readOnlyLocal}
-                hasGit={workspaceHasGit && !orchestratorId}
-                onNewProject={() => openProject(null)}
-                onEditProject={openProject}
-                onOpenBot={openBot}
-                onNewBot={() => openHub({page: 'bot', id: null})}
-                onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
-                onOpenMemory={openMemory}
-                onOpenScratchpad={openScratchpad}
-                onOpenSettings={openSettings}
-                onOpenUsage={() =>
-                  dispatch({type: 'cover', cover: {kind: 'usage'}})
-                }
-                onOpenPalette={() => palette.current?.open()}
-                onLeaveCovers={() => {
-                  dispatch({type: 'leave'});
-                  if (showingChanges) closePage('changes');
-                  if (showingConflicts) closePage('conflicts');
-                  if (showingContextPage) closePage('context');
-                  if (showingNewArtifact) closePage('new-artifact');
-                }}
-                onOpenConflicts={openConflicts}
-                onOpenTerminal={target => void openArtifactsAt(target)}
-                onReviewAll={() => openPage({kind: 'changes', all: true})}
-                onOpenContext={() => openPage({kind: 'context'})}
-                artifacts={orchestratorId ? undefined : artifacts}
-                onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
-                changesCount={readOnlyLocal ? 0 : changes.length}
-                conflictsCount={
-                  readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
-                }
-                panelAllowed={panelAllowed && !readOnlyLocal}
-                orchestratorPanel={orchestratorPanel}
-                shownPanelTabs={orchestratorId ? [] : shownPanelTabs}
-                activePanelTab={activePanelTab}
-                onPanelTab={setPanelTab}
-                panels={panelContents}
-                sourceControl={panelContents.changes}
-                toolsSheetOpen={mobileToolsOpen}
-                onToolsSheetOpenChange={setMobileToolsOpen}
-                botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
-                botPanelHeader={
-                  <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
-                }
-                botPanelBody={
-                  openBotOf &&
-                  (botPanelTab === 'folders' ? (
-                    <FoldersPanel
-                      bot={openBotOf}
-                      sources={project?.sources ?? []}
-                    />
-                  ) : (
-                    <BotRequestsScope
-                      bot={openBotOf}
-                      view={botsView}
-                      threads={workspace.threads}
-                    >
-                      <RequestsPanel requests={botRequests} />
-                    </BotRequestsScope>
-                  ))
-                }
-                mainContent={mainColumn}
-              />
+              <div className="flex h-full flex-col overflow-hidden">
+                <DesktopDragBar />
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <MobileShell
+                    workspace={workspace}
+                    listedWorkspace={listedWorkspace}
+                    threadsByProject={threadsByProject}
+                    project={project}
+                    thread={thread}
+                    place={place}
+                    placeLabel={placeStep?.label ?? null}
+                    botsView={botsView}
+                    botThreads={botThreads}
+                    openBotOf={openBotOf}
+                    memoryPendingCount={memory.pending.length}
+                    usageTotalLabel={usageTotalLabel}
+                    showSettings={showSettings && !railNav}
+                    settingsTab={settingsTab}
+                    onSettingsTab={t => {
+                      setSettingsProvider(null);
+                      setSettingsTab(t);
+                    }}
+                    railNav={rail ? railNav : null}
+                    showingUsage={showingUsage}
+                    editingProject={editingProject}
+                    projectTab={projectTab}
+                    onProjectTab={selectProjectTab}
+                    hubTitle={hubTitle}
+                    showingChanges={showingChanges}
+                    showingConflicts={showingConflicts}
+                    showingContext={showingContextPage}
+                    showingNewArtifact={showingNewArtifact}
+                    onNewThread={newThread}
+                    onOpenThread={() => dispatch({type: 'to-thread'})}
+                    readOnly={readOnlyLocal}
+                    hasGit={workspaceHasGit}
+                    onNewProject={() => openProject(null)}
+                    onEditProject={openProject}
+                    onOpenBot={openBot}
+                    onNewBot={() => openHub({page: 'bot', id: null})}
+                    onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
+                    onOpenMemory={openMemory}
+                    onOpenScratchpad={openScratchpad}
+                    onOpenSettings={openSettings}
+                    onOpenUsage={() =>
+                      dispatch({type: 'cover', cover: {kind: 'usage'}})
+                    }
+                    onOpenPalette={() => palette.current?.open()}
+                    onLeaveCovers={() => {
+                      dispatch({type: 'leave'});
+                      if (showingChanges) closePage('changes');
+                      if (showingConflicts) closePage('conflicts');
+                      if (showingContextPage) closePage('context');
+                      if (showingNewArtifact) closePage('new-artifact');
+                    }}
+                    onOpenConflicts={openConflicts}
+                    onOpenTerminal={target => void openArtifactsAt(target)}
+                    onReviewAll={() => openPage({kind: 'changes', all: true})}
+                    onOpenContext={() => openPage({kind: 'context'})}
+                    artifacts={artifacts}
+                    onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
+                    changesCount={readOnlyLocal ? 0 : changes.length}
+                    conflictsCount={
+                      readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
+                    }
+                    panelAllowed={panelAllowed && !readOnlyLocal}
+                    shownPanelTabs={shownPanelTabs}
+                    activePanelTab={activePanelTab}
+                    onPanelTab={setPanelTab}
+                    panels={panelContents}
+                    sourceControl={panelContents.changes}
+                    toolsSheetOpen={mobileToolsOpen}
+                    onToolsSheetOpenChange={setMobileToolsOpen}
+                    botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
+                    botPanelHeader={botPanelHeader}
+                    botPanelBody={botPanelContents[activeBotPanelTab]}
+                    botSheetOpen={mobileBotSheetOpen}
+                    onBotSheetOpenChange={setMobileBotSheetOpen}
+                    mainContent={mainColumn}
+                  />
+                </div>
+              </div>
             ) : (
               <div
                 data-sidebar={columnShown ? 'open' : 'hidden'}
@@ -6292,10 +7112,12 @@ export function App() {
                   Skip to main content
                 </button>
                 <WindowBar
+                  updateLabel={updateLabel}
+                  onUpdate={() => openSettings('updates')}
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
-                  panelDock={panelDock}
+                  panelDock={panelDrawnDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
@@ -6334,8 +7156,11 @@ export function App() {
                     modPage={
                       activeModRailPage
                         ? {
+                            modId: activeModRailPage.modId,
+                            modName: activeModRailPage.modName,
                             title: activeModRailPage.title,
                             icon: activeModRailPage.icon,
+                            headerActions: activeModRailPage.headerActions,
                           }
                         : null
                     }
@@ -6377,7 +7202,12 @@ export function App() {
                     board={boardOpen && !front}
                     projectSettings={editingProject ?? undefined}
                     project={project}
-                    place={placeStep && {...placeStep, onNewThread: newThread}}
+                    place={
+                      placeStep && {
+                        ...placeStep,
+                        onNewThread: () => startThread(undefined, true),
+                      }
+                    }
                     tabs={
                       place && (
                         <TabPath
@@ -6393,15 +7223,13 @@ export function App() {
                           covered={chatCovered || threadPages.length > 0}
                           onConversation={toChat}
                           // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
-                          onNewThread={
-                            openBotOf || orchestratorId ? undefined : newThread
-                          }
+                          onNewThread={openBotOf ? undefined : newThread}
                           boardStages={
-                            !boardOn || openBotOf || orchestratorId || !project
+                            !boardOn || openBotOf || !project
                               ? undefined
                               : projectBoardStages(project.board)
                           }
-                          archivable={!openBotOf && !orchestratorId}
+                          archivable={!openBotOf}
                           archivedAt={archivedAt}
                           // A bot's reminders are its routines, shown with the bot.
                           schedules={
@@ -6468,10 +7296,23 @@ export function App() {
                       void host.openBoard(p.id);
                     }}
                     onEditProject={openProject}
-                    onTodos={openTodos}
-                    onMemory={openMemory}
-                    onScratchpad={openScratchpad}
-                    onSettings={() => openSettings()}
+                    // A rail button closes its page when the rail marks it as the page in front.
+                    onTodos={() =>
+                      railView.kind === 'todos' ? closeRail() : openTodos()
+                    }
+                    onMemory={() =>
+                      railView.kind === 'memory' ? closeRail() : openMemory()
+                    }
+                    onScratchpad={() =>
+                      railView.kind === 'scratchpad'
+                        ? closeRail()
+                        : openScratchpad()
+                    }
+                    onSettings={() =>
+                      railView.kind === 'settings'
+                        ? closeRail()
+                        : openSettings()
+                    }
                     onAccountSettings={() => openSettings('cloud')}
                     onOpenModRail={openModRail}
                   />
@@ -6615,7 +7456,7 @@ export function App() {
                     // With the panel docked at the bottom, the page and the panel stack instead of sitting side by side.
                     className={cn(
                       'relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]',
-                      panelDock === 'bottom' && 'flex-col',
+                      panelDrawnDock === 'bottom' && 'flex-col',
                     )}
                     {...(canAttach ? drop.handlers : {})}
                   >
@@ -6630,43 +7471,37 @@ export function App() {
 
                     {mainColumn}
                     {requestsOpen && requestsAllowed && openBotOf && (
-                      <PanelAside
-                        dock={panelDock}
+                      <RightPanel
+                        tab={activeBotPanelTab}
+                        shown={shownBotPanelTabs}
+                        dock={panelDrawnDock}
                         size={panelSize}
-                        header={
-                          <BotPanelTabs
-                            tab={botPanelTab}
-                            onTab={setBotPanelTab}
-                          />
-                        }
-                      >
-                        <div className="flex min-h-0 flex-1 flex-col pt-3">
-                          {botPanelTab === 'folders' ? (
-                            <FoldersPanel
-                              bot={openBotOf}
-                              sources={project?.sources ?? []}
-                            />
-                          ) : (
-                            <BotRequestsScope
-                              bot={openBotOf}
-                              view={botsView}
-                              threads={workspace.threads}
-                            >
-                              <RequestsPanel requests={botRequests} />
-                            </BotRequestsScope>
-                          )}
-                        </div>
-                      </PanelAside>
+                        header={botPanelHeader}
+                        panels={{
+                          ...botPanelContents,
+                          requests: (
+                            <div className="flex min-h-0 flex-1 flex-col pt-3">
+                              {botPanelContents.requests}
+                            </div>
+                          ),
+                          folders: (
+                            <div className="flex min-h-0 flex-1 flex-col pt-3">
+                              {botPanelContents.folders}
+                            </div>
+                          ),
+                        }}
+                      />
                     )}
                     {todos.inspectorOpen &&
                       todoPanelAllowed &&
                       selectedTodo && (
                         <PanelAside
-                          dock={panelDock}
-                          size={{
-                            ...panelSize,
-                            width: Math.max(panelSize.width, 320),
-                          }}
+                          dock={panelDrawnDock}
+                          size={
+                            panelDrawnDock === 'bottom'
+                              ? panelSize
+                              : {...panelSize, width: todoPanelDrawnWidth}
+                          }
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
@@ -6710,11 +7545,12 @@ export function App() {
                       )}
                     {mods.inspectorOpen && modPanelAllowed && selectedMod && (
                       <PanelAside
-                        dock={panelDock}
-                        size={{
-                          ...panelSize,
-                          width: Math.max(panelSize.width, 340),
-                        }}
+                        dock={panelDrawnDock}
+                        size={
+                          panelDrawnDock === 'bottom'
+                            ? panelSize
+                            : {...panelSize, width: modPanelDrawnWidth}
+                        }
                       >
                         <ModRightSidebar
                           mod={selectedMod}
@@ -6731,7 +7567,20 @@ export function App() {
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }
+                          onSaveSettings={nextSettings =>
+                            mods.setSettings(selectedMod.id, nextSettings)
+                          }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
+                          onExport={async () => {
+                            const res = await mods.exportMods(
+                              [selectedMod.id],
+                              false,
+                            );
+
+                            return res.ok
+                              ? {ok: true as const}
+                              : {ok: false as const, error: res.error};
+                          }}
                           onRemove={async () => {
                             await mods.remove(selectedMod.id);
                             mods.selectMod(null, false);
@@ -6740,23 +7589,17 @@ export function App() {
                         />
                       </PanelAside>
                     )}
-                    {panelOpen &&
-                      panelAllowed &&
-                      (orchestratorPanel ? (
-                        <PanelAside dock={panelDock} size={panelSize}>
-                          {orchestratorPanel}
-                        </PanelAside>
-                      ) : (
-                        <RightPanel
-                          tab={activePanelTab}
-                          shown={shownPanelTabs}
-                          dock={panelDock}
-                          size={panelSize}
-                          header={rightPanelHeader}
-                          tabs={rightPanelTabs}
-                          panels={panelContents}
-                        />
-                      ))}
+                    {panelOpen && panelAllowed && (
+                      <RightPanel
+                        tab={activePanelTab}
+                        shown={shownPanelTabs}
+                        dock={panelDrawnDock}
+                        size={panelSize}
+                        header={rightPanelHeader}
+                        tabs={rightPanelTabs}
+                        panels={panelContents}
+                      />
+                    )}
                   </div>
                 </div>
               </div>
@@ -6788,12 +7631,13 @@ export function App() {
                   : undefined
               }
             />
+            <ModPromptDialog request={modPrompt} onRespond={respondModPrompt} />
             {vimMode && <VimIndicator />}
             {voiceControlOn && (
               <VoiceHud
                 voice={voice}
                 bridge={voiceBridge}
-                snapshot={voiceSnapshot}
+                snapshot={getVoiceSnapshot()}
                 onOpenModelsSettings={() => openSettings('models')}
               />
             )}
@@ -6804,11 +7648,14 @@ export function App() {
               projects={listedWorkspace.projects}
               currentProjectId={project?.id ?? null}
               onSwitchProject={id => {
+                if (botProjectIds.has(id)) return;
                 toThread();
-                void host.newThread(id);
+                void host
+                  .newThread(id)
+                  .catch((err: unknown) => console.error(err));
               }}
               places={
-                project
+                project && !botProjectIds.has(project.id)
                   ? quickOpenPlaces(
                       project.worktrees,
                       checkoutGit?.git ? checkoutGit.branch : null,
@@ -6817,13 +7664,13 @@ export function App() {
               }
               currentWorktreeId={placeWorktreeId}
               onSwitchPlace={worktreeId => {
-                if (!project) return;
+                if (!project || botProjectIds.has(project.id)) return;
                 toThread();
                 void returnToPlace(workspace.threads, {
                   projectId: project.id,
                   worktreeId,
                   placement: 'local',
-                });
+                }).catch((err: unknown) => console.error(err));
               }}
               onOpen={path => {
                 toThread();
@@ -6837,11 +7684,7 @@ export function App() {
                 thread && canExport() ? () => openExport(thread.id) : undefined
               }
             />
-            <ImportDialog
-              projects={workspace.projects}
-              activeProjectId={workspace.activeProjectId}
-              settings={settings}
-            />
+            <ImportDialog projects={workspace.projects} settings={settings} />
             <UnexpectedSignOutDialog />
           </MentionDirectoryContext.Provider>
         </OpenMcpSettingsContext.Provider>
@@ -6853,7 +7696,9 @@ export function App() {
     <ModUiContext.Provider value={modUiValue}>
       <McpIconsContext.Provider value={mcpIcons}>
         <Navigation params={navigation} historyRef={navHistoryRef}>
-          {shell}
+          <PaneDragProvider enabled={stripsShown && !isMobile}>
+            {shell}
+          </PaneDragProvider>
         </Navigation>
       </McpIconsContext.Provider>
     </ModUiContext.Provider>
