@@ -1,5 +1,10 @@
 import type {CoreEventInput} from '@n8n-werk/protocol';
-import type {LanguageModel, ModelMessage} from 'ai';
+import {
+  APICallError,
+  type LanguageModel,
+  type ModelMessage,
+  RetryError,
+} from 'ai';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
 import {textLength} from '../../intelligence/context/context-breakdown.ts';
@@ -92,6 +97,19 @@ const MID_TURN_MIN_COVER_SHARE = 0.2;
 
 /** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
 const MAX_OBSERVER_RETRIES = 3;
+
+const PERMANENT_OBSERVER_STATUSES = new Set([400, 401, 403, 404, 422]);
+
+/** Permanent 4xx rejections (bad request/auth/model) will fail identically on retry, so skip automatic retries. */
+function isPermanentObserverError(err: unknown): boolean {
+  const unwrapped = RetryError.isInstance(err) ? err.lastError : err;
+
+  return (
+    APICallError.isInstance(unwrapped) &&
+    unwrapped.statusCode !== undefined &&
+    PERMANENT_OBSERVER_STATUSES.has(unwrapped.statusCode)
+  );
+}
 
 /**
  * After the Reflector fails, how long observations go without asking it again, so each one isn't held up by another
@@ -427,11 +445,12 @@ export class MemoryScheduler {
       ...(force && {forced: true}),
     });
 
-    const failed = (error: string, takenBack = false) => {
+    const failed = (error: string, takenBack = false, retryable = true) => {
       if (turn?.aborted) return;
       if (!takenBack) this.observeFailures++;
       const durationMs = Date.now() - startedAt;
       const retrying =
+        retryable &&
         !this.compactionOnly &&
         !takenBack &&
         this.observeFailures <= MAX_OBSERVER_RETRIES;
@@ -476,7 +495,9 @@ export class MemoryScheduler {
         if (written) this.observeFailures = 0;
         else failed('The turn it covered was taken back meanwhile', true);
       })
-      .catch(err => failed(errorMessage(err)))
+      .catch(err =>
+        failed(errorMessage(err), false, !isPermanentObserverError(err)),
+      )
       .finally(() => {
         this.observing = undefined;
       });

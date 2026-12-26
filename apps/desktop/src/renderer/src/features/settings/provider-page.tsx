@@ -97,8 +97,13 @@ export function ProviderPage({
   const canDiscoverSubscription =
     c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
 
+  const canDiscoverOpenAICompatible =
+    !isBifrost && c.adapter === 'openai-compatible' && c.hasKey;
+
   const [discovering, setDiscovering] = useState(
-    (isBifrost && c.hasKey && !!c.baseURL) || canDiscoverSubscription,
+    (isBifrost && c.hasKey && !!c.baseURL) ||
+      canDiscoverSubscription ||
+      canDiscoverOpenAICompatible,
   );
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -110,7 +115,7 @@ export function ProviderPage({
   useEffect(() => {
     let cancelled = false;
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
       void (async () => {
@@ -124,7 +129,16 @@ export function ProviderPage({
           if (!cancelled) setCatalog(models);
         } catch (err) {
           if (!cancelled) {
-            setCatalog([]);
+            if (canDiscoverOpenAICompatible) {
+              const all = await host.getCatalog().catch(() => []);
+
+              if (!cancelled) {
+                setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
+              }
+            } else {
+              setCatalog([]);
+            }
+
             setDiscoveryError(ipcErrorMessage(err));
           }
         } finally {
@@ -152,13 +166,14 @@ export function ProviderPage({
     c.hasKey,
     isBifrost,
     canDiscoverSubscription,
+    canDiscoverOpenAICompatible,
   ]);
 
   const refresh = () => {
     if (refreshing || discovering) return;
     setRefreshing(true);
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)
@@ -189,7 +204,9 @@ export function ProviderPage({
   const catalogModelId = (id: string) =>
     isSubscriptionCredential(c)
       ? `${c.authKind}/${id}`
-      : `${c.providerId}/${id}`;
+      : c.providerId === 'custom'
+        ? `custom/${c.id}/${c.providerId}/${id}`
+        : `${c.providerId}/${id}`;
 
   // Show the credential picker when more than one saved credential in the same billing family can serve this model.
   const hasCredentialChoice = (m: ModelSummary) => {
@@ -524,7 +541,10 @@ export function ProviderPage({
         title="Models"
         actions={
           <>
-            {(catalog.length > 0 || isBifrost || canDiscoverSubscription) && (
+            {(catalog.length > 0 ||
+              isBifrost ||
+              canDiscoverSubscription ||
+              canDiscoverOpenAICompatible) && (
               <>
                 {catalog.length > 0 && (
                   <div className="relative flex-1">
@@ -811,9 +831,13 @@ function EditableRow({
   }
 
   return (
-    <SettingsRow title={title} description={description}>
+    <SettingsRow
+      title={title}
+      description={description}
+      controlClassName="max-md:w-full"
+    >
       <form
-        className="flex items-center gap-2 max-md:w-full max-md:flex-wrap"
+        className="flex max-w-full flex-wrap items-center gap-2 max-md:w-full"
         onSubmit={submit}
       >
         <Input
@@ -830,7 +854,7 @@ function EditableRow({
           aria-label={title}
           autoComplete="off"
           spellCheck={false}
-          className="h-8 w-60 max-md:min-w-0 max-md:flex-1"
+          className="h-8 w-60 min-w-[140px] max-md:flex-1"
         />
         <Button
           type="button"

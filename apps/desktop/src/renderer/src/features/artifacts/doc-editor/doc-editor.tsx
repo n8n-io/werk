@@ -523,7 +523,7 @@ export function DocEditor({
                 />
               </div>
               {imageError && (
-                <p className="type-caption text-danger-ink">{imageError}</p>
+                <p className="type-caption text-error-ink">{imageError}</p>
               )}
             </div>
             <DialogFooter>

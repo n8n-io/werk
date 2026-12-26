@@ -26,6 +26,7 @@ import {keepDismissed} from './mod-banner';
 export const EMPTY_MOD_UI: ModUiSnapshot = {
   panels: [],
   railPages: [],
+  artifacts: [],
   commands: [],
   threadBadges: [],
   threadMenus: [],
@@ -106,9 +107,15 @@ export function useModUi(enabled = true): ModUiContextValue {
 
   const slotKey = (snap: ModUiSnapshot) =>
     [
-      ...snap.panels.map(p => `p:${p.modId}:${p.id}:${p.title}:${p.version}`),
+      ...snap.panels.map(
+        p => `p:${p.modId}:${p.id}:${p.title}:${p.railPage ?? ''}:${p.version}`,
+      ),
       ...snap.railPages.map(
-        p => `r:${p.modId}:${p.id}:${p.title}:${p.version}`,
+        p =>
+          `r:${p.modId}:${p.id}:${p.title}:${p.leftSidebar?.mode ?? ''}:${p.version}`,
+      ),
+      ...(snap.artifacts ?? []).map(
+        a => `a:${a.modId}:${a.id}:${a.title}:${a.version}`,
       ),
     ].join('|');
 

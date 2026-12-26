@@ -12,6 +12,7 @@ import type {
 import {
   ChevronRightIcon,
   CloudIcon,
+  EyeOffIcon,
   FolderGit2Icon,
   GitBranchIcon,
   InfoIcon,
@@ -142,6 +143,12 @@ export interface PlaceShared {
   outsideCount?: number;
   /** Opens the picker that adds them. */
   onImportWorktrees?: () => void;
+  /** Tracked worktrees hidden from the sidebar on this placement; 0 hides the line. */
+  hiddenCount?: number;
+  /** Opens Manage worktrees on the Hidden tab. */
+  onManageHidden?: () => void;
+  /** Hides a worktree from the sidebar without deleting it from disk. */
+  onHideWorktree?: (worktreeId: string) => void;
 }
 
 /** A worktree being made: what its row shows until it lands. */
@@ -788,6 +795,9 @@ export function PlaceTree({
                     ? pr
                     : undefined,
                 onRename: () => onRenaming(w.id),
+                onHide: shared.onHideWorktree
+                  ? () => shared.onHideWorktree!(w.id)
+                  : undefined,
                 onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
                 issueId,
@@ -1176,6 +1186,26 @@ export function PlaceTree({
           </span>
         </button>
       ) : null}
+      {!inStatus && shared.hiddenCount && shared.onManageHidden ? (
+        <button
+          type="button"
+          onClick={shared.onManageHidden}
+          title="Worktrees hidden from the sidebar"
+          className="group flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-left type-caption text-muted-soft outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          <span className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-soft/80 transition-colors duration-(--duration-fast) group-hover:text-ink">
+            <EyeOffIcon size={12} aria-hidden />
+          </span>
+          <span className="min-w-0 truncate">
+            {shared.hiddenCount}{' '}
+            {shared.hiddenCount === 1 ? 'worktree' : 'worktrees'} hidden
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
+            Manage
+            <ChevronRightIcon size={11} aria-hidden />
+          </span>
+        </button>
+      ) : null}
       {finishedEntries.length > 0 && (
         // The hairline stays at full strength; only what's under it fades, so it matches the sidebar's other dividers. It
         // runs out to the column's left edge like theirs, but stops at the list's scrollbar lane on the right.
@@ -1497,7 +1527,7 @@ function SwapInfo({
         render={
           <button
             type="button"
-            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-amber-700 dark:text-amber-500 hover:bg-hairline-soft cursor-pointer aria-disabled:cursor-help"
+            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-warning-ink hover:bg-floor-hover cursor-pointer aria-disabled:cursor-help"
             aria-label={onReview ? 'Review swap with ' + main : reason}
             aria-disabled={!onReview}
             onClick={onReview}

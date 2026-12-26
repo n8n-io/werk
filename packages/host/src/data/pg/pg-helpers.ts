@@ -52,27 +52,42 @@ export const nextVersion = async (sql: Sql): Promise<number> => {
   return Number(rows[0]!.v);
 };
 
-function replaceNul(value: unknown, changed: {value: boolean}): unknown {
-  if (typeof value === 'string') {
-    if (!value.includes('\0')) return value;
-    changed.value = true;
+const UNSAFE_PG_JSON_RE = /\\u(?:0000|d[89a-f][0-9a-f]{2})/i;
+const LONE_SURROGATE_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-    return value.replaceAll('\0', '\uFFFD');
+function sanitizePgString(text: string, changed: {value: boolean}): string {
+  let out = text;
+
+  if (out.includes('\0')) {
+    out = out.replaceAll('\0', '\uFFFD');
   }
 
+  LONE_SURROGATE_RE.lastIndex = 0;
+
+  if (LONE_SURROGATE_RE.test(out)) {
+    LONE_SURROGATE_RE.lastIndex = 0;
+    out = out.replace(LONE_SURROGATE_RE, '\uFFFD');
+  }
+
+  if (out !== text) changed.value = true;
+
+  return out;
+}
+
+function sanitizePgValue(value: unknown, changed: {value: boolean}): unknown {
+  if (typeof value === 'string') return sanitizePgString(value, changed);
+
   if (Array.isArray(value)) {
-    return value.map(item => replaceNul(item, changed));
+    return value.map(item => sanitizePgValue(item, changed));
   }
 
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
 
     for (const [k, v] of Object.entries(value)) {
-      const nextKey = k.includes('\0')
-        ? ((changed.value = true), k.replaceAll('\0', '\uFFFD'))
-        : k;
-
-      out[nextKey] = replaceNul(v, changed);
+      const nextKey = sanitizePgString(k, changed);
+      out[nextKey] = sanitizePgValue(v, changed);
     }
 
     return out;
@@ -82,25 +97,30 @@ function replaceNul(value: unknown, changed: {value: boolean}): unknown {
 }
 
 /**
- * Replaces NUL (`\u0000`) escapes in a JSON string with U+FFFD without touching literal `\\u0000` text.
- * Postgres's `json` type accepts `\u0000` on insert, but `->>` and partial-index predicates over it fail with
- * `unsupported Unicode escape sequence`.
+ * Replaces NUL (`\u0000`) and unpaired UTF-16 surrogate (`\ud800`–`\udfff`) escapes in a JSON string with U+FFFD
+ * without touching literal `\\u0000` / `\\ud83d` text or valid surrogate pairs.
+ * Postgres's `json` type accepts both on insert, but `->>`, `#>`, `::jsonb`, and partial-index predicates over it
+ * fail with `unsupported Unicode escape sequence` (NUL) or `invalid input syntax for type json` (lone surrogates).
  */
-export function scrubNulJson(json: string): string {
-  if (!json.includes('\\u0000')) return json;
+export function sanitizePgJson(json: string): string {
+  if (!json.includes('\\u') || !UNSAFE_PG_JSON_RE.test(json)) return json;
 
   const changed = {value: false};
-  const scrubbed = replaceNul(JSON.parse(json) as unknown, changed);
+  const scrubbed = sanitizePgValue(JSON.parse(json) as unknown, changed);
 
   return changed.value ? JSON.stringify(scrubbed) : json;
 }
 
+/** Alias kept for compatibility with earlier migration helpers and tests. */
+export const scrubNulJson = sanitizePgJson;
+
 /**
- * A row's body as JSON, with NUL in its strings (and keys) saved as U+FFFD. Tool output can have NUL
- * (e.g. `git ls-files -z`), and Postgres can't read any field out of a `json` value holding `\u0000`.
+ * A row's body as JSON, with NUL and unpaired UTF-16 surrogates in its strings (and keys) saved as U+FFFD.
+ * Tool output or sliced text can have NUL (e.g. `git ls-files -z`) or lone surrogates (e.g. an emoji cut in half),
+ * and Postgres rejects both when evaluating `->>`, `#>`, `::jsonb`, or partial-index predicates over `json`.
  */
 export function bodyJson(value: unknown): string {
-  return scrubNulJson(JSON.stringify(value));
+  return sanitizePgJson(JSON.stringify(value));
 }
 
 /** Default tenant id used by local Postgres databases and single-tenant tests. */

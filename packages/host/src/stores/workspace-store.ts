@@ -114,6 +114,7 @@ export class WorkspaceStore {
       records?: WorkspaceRecords;
       threadLog?: ThreadLog;
       defaultPlacement?: 'local' | 'cloud';
+      prefetchedJournalIds?: readonly string[] | null;
     } = {},
   ): Promise<WorkspaceStore> {
     const file = backends.records ?? (await WorkspaceRecords.inFolder(dataDir));
@@ -131,9 +132,14 @@ export class WorkspaceStore {
     const clearInterruptedIds = new Set<string>();
 
     // When the backend can list journaled threads in one query, skip N+1 per-thread journal checks for clean threads.
-    const journaled = files.log.journalIds
-      ? new Set(await files.log.journalIds())
-      : null;
+    const journaled =
+      backends.prefetchedJournalIds !== undefined
+        ? backends.prefetchedJournalIds
+          ? new Set(backends.prefetchedJournalIds)
+          : null
+        : files.log.journalIds
+          ? new Set(await files.log.journalIds())
+          : null;
 
     // How these ended isn't settled yet; whoever picks them up says so.
     const open = new Set((await files.log.runs.open()).map(r => r.id));

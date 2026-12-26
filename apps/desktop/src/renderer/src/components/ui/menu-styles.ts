@@ -8,8 +8,9 @@ export const floatShadowClass =
   "shadow-[0_8px_28px_rgba(20,20,40,0.12),0_1px_3px_rgba(0,0,0,0.06)]";
 
 /** The floating panel: rounded, outlined, lifted with a soft shadow. */
-export const menuPopupClass =
-  "max-h-(--available-height) min-w-44 max-w-80 origin-(--transform-origin) overflow-y-auto rounded-(--radius-md) border border-hairline bg-surface p-1 text-ink shadow-[0_8px_28px_rgba(20,20,40,0.12),0_1px_3px_rgba(0,0,0,0.06)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95";
+export const menuPopupClass = `
+  max-h-(--available-height) min-w-44 max-w-80 origin-(--transform-origin) overflow-y-auto rounded-(--radius-md) border border-hairline bg-surface p-1 text-ink ${floatShadowClass} outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95
+`.trim();
 
 /**
  * A row in the panel. Icons sit muted and the row turns ink when highlighted (by keyboard or pointer).

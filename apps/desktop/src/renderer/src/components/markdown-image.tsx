@@ -253,7 +253,7 @@ function WorkspaceImage({
       alt={alt ?? ''}
       title={title}
       className={cn(
-        'block max-w-full rounded-[6px] border border-hairline-soft bg-surface shadow-(--shadow-xs)',
+        'block max-w-full rounded-[6px] border border-hairline-soft bg-surface shadow-(--shadow-sm)',
         !openFile && !isInline && 'my-2',
         className,
       )}

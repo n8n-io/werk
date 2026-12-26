@@ -20,6 +20,7 @@ import {
   LocalThreadRuns,
 } from '../../data/runs/local-thread-runs';
 import {foldThread, type LogEntry} from '../../data/runs/log-entry';
+import {onReplaced} from '../../data/runs/run-rules';
 import type {ThreadRuns, ThreadWriter} from '../../data/runs/thread-runs';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {
@@ -92,6 +93,8 @@ export interface ThreadLog {
     version?: number;
     size?: number;
   }>;
+  /** Same payload as `readEventTail`, returned as pre-serialized JSON to avoid parse→stringify on RPC servers. */
+  readEventTailRaw?(id: string, limit: number): Promise<string | null>;
   /** Reads up to `limit` saved events with `seq < beforeSeq` (ascending by idx) plus total count. */
   readEventsBefore?(
     id: string,
@@ -258,9 +261,25 @@ export class FileThreadLog implements ThreadLog {
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
+        ...MARK,
         history: packHistory(data.history),
         events: compactEvents(data.events),
       }),
+    );
+  }
+
+  /** Marks the thread's file, so that an app from before logs saving it later can be told by the mark being gone. */
+  async mark(id: string): Promise<void> {
+    if (!(await this.savedWithoutLog(id))) return;
+    await this.replace(id, await this.read(id));
+  }
+
+  async savedWithoutLog(id: string): Promise<boolean> {
+    const path = this.threadFile(id);
+    await waitForPath(path);
+
+    return (
+      existsSync(path) && !readFileSync(path, 'utf8').startsWith(MARK_TEXT)
     );
   }
 
@@ -390,6 +409,10 @@ export class FileThreadLog implements ThreadLog {
   }
 }
 
+/** First in each thread file. Apps from before logs leave it out when they save. */
+const MARK = {log: true};
+const MARK_TEXT = '{"log":true';
+
 /** A step as one line of `<id>.log.jsonl`: its entries, and the run it made. */
 interface LoggedStep {
   entries: readonly LogEntry[];
@@ -421,10 +444,17 @@ class FileRunStore implements LocalRunStore {
     }
 
     const last = (await this.steps(id)).at(-1)?.kept;
+    const ahead = last && (!kept || kept.run.nextSeq < last.run.nextSeq);
+    if (ahead) kept = last;
 
-    if (last && (!kept || kept.run.nextSeq < last.run.nextSeq)) {
-      kept = last;
-      if (last.run.foldedSeq === last.run.nextSeq) await this.fold(id, last);
+    if (kept && (ahead || kept.run.state !== 'idle')) {
+      if (await this.replacedByOlderApp(id)) {
+        kept = {...kept, run: onReplaced(kept.run)};
+        await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
+        this.setAside(id);
+      } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
+        await this.fold(id, kept);
+      }
     }
 
     if (kept) this.loaded.set(id, kept);
@@ -440,6 +470,7 @@ class FileRunStore implements LocalRunStore {
     const last = kept.log.at(-1);
     // Only this process writes here, and sends no step again once the next one is saved.
     const next = {...kept, log: last ? [last] : []};
+    if (next.run.state !== 'idle' && this.isIdle(id)) await this.log.mark(id);
 
     if (step) {
       const line: LoggedStep = {entries: step.entries, kept: next};
@@ -449,6 +480,25 @@ class FileRunStore implements LocalRunStore {
     if (step?.fold) await this.fold(id, next);
     else await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
     this.loaded.set(id, next);
+  }
+
+  private isIdle(id: string): boolean {
+    return (this.loaded.get(id)?.run.state ?? 'idle') === 'idle';
+  }
+
+  /** An app from before logs saved the thread, or started a turn in it, since the turn left open here. */
+  private async replacedByOlderApp(id: string): Promise<boolean> {
+    return (
+      (await this.log.savedWithoutLog(id)) ||
+      (await this.log.journal(id)).length > 0
+    );
+  }
+
+  /** Keeps the steps of a turn that was replaced, where they can still be rescued by hand. */
+  private setAside(id: string): void {
+    const steps = this.stepsFile(id);
+    if (existsSync(steps))
+      renameSync(steps, join(this.dir, `${id}.replaced-${Date.now()}.jsonl`));
   }
 
   /** The thread's file takes in all steps, and `kept` says so. Doing it twice gives the same. */

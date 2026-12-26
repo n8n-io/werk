@@ -126,11 +126,11 @@ export function desktopShell(
       return result.canceled || !result.filePath ? null : result.filePath;
     },
     takeDevHubImport,
-    async pickOpenFile(filter) {
+    async pickOpenFile(filter, title = 'Import thread') {
       const win = window.browserWindow;
       if (!win) return null;
       const result = await dialog.showOpenDialog(win, {
-        title: 'Import thread',
+        title,
         properties: ['openFile'],
         filters: [filter],
       });

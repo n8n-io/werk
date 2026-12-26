@@ -164,7 +164,7 @@ export class PgThreadRuns implements ThreadRuns {
     owner: string,
     place: string,
   ): Promise<{seq: number; inbox: InboxItem[]} | null> {
-    await this.seed(id, place);
+    await this.seed(id, place, owner);
 
     return this.sql.transaction(async tx => {
       const locked = await this.lock(tx, id);
@@ -297,7 +297,7 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   /** Starts the thread's log, or takes in what an app from before logs left in it since. */
-  private async seed(id: string, place: string): Promise<void> {
+  private async seed(id: string, place: string, owner = ''): Promise<void> {
     const journal = await this.saved.journal(id);
     const known = await this.run(id);
     if (known && !needsSeed(known, journal.length > 0)) return;
@@ -316,7 +316,7 @@ export class PgThreadRuns implements ThreadRuns {
       const {run, now} = (await this.lock(tx, id))!;
       if (!needsSeed(run, journal.length > 0)) return;
       // That app still adds to its journal; its thread is taken in once it lets go.
-      if (await this.leasedByOlderApp(tx, id)) return;
+      if (await this.leasedByOlderApp(tx, id, owner)) return;
       await this.save(tx, id, onSeed(run, {entries: entries.length, open}));
       await this.write(tx, id, run.nextSeq, '', entries, now);
       if (journal.length === 0) return;
@@ -495,7 +495,10 @@ export class PgThreadRuns implements ThreadRuns {
 
     if (!rows[0]) return null;
     // Read once the row is ours: waiting for it can take longer than an owner's time.
-    const [clock] = await tx.query<{now: string}>(`select ${NOW}::text as now`);
+    // The setting tells the triggers on the older tables that this transaction goes through the log.
+    const [clock] = await tx.query<{now: string}>(
+      `select ${NOW}::text as now, set_config('app.thread_writer', 'log', true)`,
+    );
 
     return {run: toRun(rows[0]), now: Number(clock!.now)};
   }
@@ -545,7 +548,7 @@ export class PgThreadRuns implements ThreadRuns {
   private async leasedByOlderApp(
     tx: Sql,
     id: string,
-    owner = '',
+    owner: string,
   ): Promise<boolean> {
     const rows = await tx.query<{owner: string}>(
       `select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > ${NOW}`,

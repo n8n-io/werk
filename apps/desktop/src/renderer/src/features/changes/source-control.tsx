@@ -1281,7 +1281,7 @@ export const SourceControl = memo(function SourceControl({
               <button
                 type="button"
                 onClick={openHereConflicts}
-                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-attention px-2 py-0.5 text-[11.5px] font-medium text-on-attention transition-opacity hover:opacity-90"
+                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-ink px-2 py-0.5 text-[11.5px] font-medium text-surface transition-colors hover:bg-ink/85"
               >
                 Resolve
               </button>
@@ -1694,7 +1694,7 @@ export const SourceControl = memo(function SourceControl({
                           <button
                             type="button"
                             onClick={onViewAll}
-                            className="inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium whitespace-nowrap text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+                            className="inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium whitespace-nowrap text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                           >
                             View all
                           </button>
@@ -1796,7 +1796,7 @@ export const SourceControl = memo(function SourceControl({
                         <button
                           type="button"
                           onClick={() => onReviewBranch(base)}
-                          className="-mr-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1 text-[11px] font-medium text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+                          className="-mr-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1 text-[11px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                         >
                           <SparklesIcon
                             size={11}
@@ -1808,7 +1808,7 @@ export const SourceControl = memo(function SourceControl({
                         <button
                           type="button"
                           onClick={onViewAll}
-                          className="-mr-1.5 inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+                          className="-mr-1.5 inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                         >
                           View all
                         </button>
@@ -2195,7 +2195,7 @@ const FileRow = memo(function FileRow({
         </span>
       )}
       {hasActions && (
-        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100">
+        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
           {onStage && (
             <SidebarAction
               title="Stage"
@@ -2242,7 +2242,7 @@ const FileRow = memo(function FileRow({
           className={cn(
             'shrink-0 transition-opacity',
             hasActions &&
-              'group-focus-within/file:opacity-0 group-hover/file:opacity-0',
+              'group-focus-within/file:opacity-0 group-hover/file:opacity-0 [@media(hover:none)]:opacity-100!',
           )}
         >
           <DiffMeter

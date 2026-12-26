@@ -186,7 +186,7 @@ export function EditableUserMessage({
                 setDraft(text);
                 setEditing(true);
               }}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted-soft opacity-0 transition-[color,opacity,background-color] duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-60 hover:bg-floor-hover hover:text-ink hover:opacity-100 focus-visible:opacity-100"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted-soft opacity-0 transition-[color,opacity,background-color] duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-60 [@media(hover:none)]:opacity-60 hover:bg-floor-hover hover:text-ink hover:opacity-100 focus-visible:opacity-100"
             >
               <PencilIcon size={13} />
             </TooltipTrigger>

@@ -314,8 +314,10 @@ jobs:
     if: >-
       always() && !cancelled() && needs.plan.result == 'success' &&
       (needs.plan.outputs.operation == 'cloud' ||
-       (needs.plan.outputs.operation == 'publish' && needs.plan.outputs.target == 'all' &&
-        needs.draft.result == 'success' && needs.draft.outputs.live == 'false'))
+       (needs.plan.outputs.target == 'all' &&
+        needs.draft.result == 'success' && needs.draft.outputs.live == 'false' &&
+        (needs.plan.outputs.operation == 'publish' ||
+         (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true'))))
     runs-on: ubuntu-latest
     environment: release-cloud
     permissions:
@@ -353,8 +355,7 @@ jobs:
       always() && !cancelled() && needs.plan.result == 'success' &&
       needs.draft.result == 'success' &&
       (needs.plan.outputs.operation == 'publish' ||
-       (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true' &&
-        needs.plan.outputs.target == 'desktop')) &&
+       (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true')) &&
       (needs.plan.outputs.target == 'desktop' || needs.draft.outputs.live == 'true' ||
        needs.cloud.result == 'success')
     runs-on: ubuntu-latest

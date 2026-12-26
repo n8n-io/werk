@@ -416,13 +416,14 @@ function ProjectEditor({
                 <SettingsRow
                   title="Name and icon"
                   description="Shown in the sidebar and the title bar."
+                  controlClassName="max-md:w-full"
                 >
-                  <div className="flex items-center gap-2 max-md:w-full">
+                  <div className="flex max-w-full items-center gap-2 max-md:w-full">
                     <ProjectIconPicker value={icon} onChange={setIcon} />
                     <Input
                       id="project-name"
                       aria-label="Workspace name"
-                      className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                      className="h-8 w-64 min-w-0 max-md:flex-1"
                       value={name}
                       onChange={e => setName(e.target.value)}
                       placeholder={
@@ -511,13 +512,14 @@ function ProjectEditor({
               <SettingsRow
                 title="Name and icon"
                 description="Shown in the sidebar and the title bar."
+                controlClassName="max-md:w-full"
               >
-                <div className="flex items-center gap-2 max-md:w-full">
+                <div className="flex max-w-full items-center gap-2 max-md:w-full">
                   <ProjectIconPicker value={icon} onChange={setIcon} />
                   <Input
                     id="project-name"
                     aria-label="Workspace name"
-                    className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                    className="h-8 w-64 min-w-0 max-md:flex-1"
                     value={name}
                     onChange={e => setName(e.target.value)}
                     placeholder={drafts[0]?.name ?? 'My workspace'}
@@ -938,7 +940,7 @@ function RepoUrlForm({
   return (
     <div
       className={cn(
-        'flex items-center gap-2 max-md:w-full max-md:flex-wrap',
+        'flex max-w-full grow flex-wrap items-center justify-end gap-2',
         className,
       )}
     >
@@ -947,7 +949,7 @@ function RepoUrlForm({
         value={url}
         placeholder="https://github.com/owner/repo"
         aria-label="Repository URL"
-        className="h-8 min-w-64 max-md:min-w-0 max-md:flex-1"
+        className="h-8 min-w-0 flex-1 basis-56"
         onChange={e => setUrl(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter') {

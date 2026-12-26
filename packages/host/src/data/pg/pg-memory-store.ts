@@ -483,7 +483,7 @@ export class PgMemoryStore implements MemoryStore {
       await tx.query(
         `delete from log_entries where account_id = $1 and stream = $2
            and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb = $3::jsonb`,
-        [this.accountId, HISTORY_LOG, JSON.stringify(scope)],
+        [this.accountId, HISTORY_LOG, bodyJson(scope)],
       );
 
       return entries.length;

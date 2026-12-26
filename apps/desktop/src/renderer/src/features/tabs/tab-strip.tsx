@@ -531,7 +531,7 @@ function Tab({
             'focus-visible:opacity-100',
             !selected &&
               !unsaved &&
-              'opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 max-md:opacity-100',
+              'opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         />
       )}

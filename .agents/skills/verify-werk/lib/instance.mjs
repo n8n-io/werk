@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {homedir} from 'node:os';
-import {join} from 'node:path';
+import {delimiter, join} from 'node:path';
 
 import {appTarget, Cdp, targets} from './cdp.mjs';
 import {
@@ -67,11 +67,30 @@ export function liveServer(name, config) {
   return local ? null : `${name} runs ${config?.command ?? '?'}`;
 }
 
-const REAL_DATA = existsSync(
-  join(homedir(), 'Library', 'Application Support', 'n8n Werk'),
-)
-  ? join(homedir(), 'Library', 'Application Support', 'n8n Werk')
-  : join(homedir(), 'Library', 'Application Support', 'n8n Loop');
+export function realDataDir({
+  platform = process.platform,
+  home = homedir(),
+  env = process.env,
+  exists = existsSync,
+} = {}) {
+  let appData;
+  if (platform === 'darwin')
+    appData = join(home, 'Library', 'Application Support');
+  else if (platform === 'win32')
+    appData = env.APPDATA || join(home, 'AppData', 'Roaming');
+  else appData = env.XDG_CONFIG_HOME || join(home, '.config');
+
+  const werk = join(appData, 'n8n Werk');
+
+  return exists(werk) ? werk : join(appData, 'n8n Loop');
+}
+
+export function prependPath(env, dirs, sep = delimiter) {
+  const key = Object.keys(env).find(k => k.toLowerCase() === 'path') ?? 'PATH';
+  env[key] = [...dirs, env[key]].filter(Boolean).join(sep);
+}
+
+const REAL_DATA = realDataDir();
 
 // oxlint-disable-next-line no-control-regex
 const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');
@@ -79,7 +98,7 @@ const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');
 export function logTail(lines = 40, file = paths.appLog) {
   try {
     return stripAnsi(readFileSync(file, 'utf8'))
-      .split('\n')
+      .split(/\r?\n/)
       .filter(l => l.trim())
       .slice(-lines);
   } catch {
@@ -114,7 +133,7 @@ function git(args) {
 function checkoutInfo() {
   return {
     head: git(['rev-parse', '--short', 'HEAD']),
-    dirty: git(['status', '--porcelain']).split('\n').filter(Boolean).length,
+    dirty: git(['status', '--porcelain']).split(/\r?\n/).filter(Boolean).length,
   };
 }
 
@@ -198,7 +217,215 @@ export async function reload(state = requireState()) {
   return waitReady(state, 60_000, before);
 }
 
+function splitCommandArgs(cmd) {
+  const args = [];
+  let current = '';
+  let quote = null;
+
+  for (const ch of cmd) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        args.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+
+  if (current) args.push(current);
+
+  return args;
+}
+
+function isPostgresExecutable(exe) {
+  const base = exe.replaceAll('\\', '/').split('/').pop()?.toLowerCase() ?? '';
+
+  return (
+    base === 'postgres' ||
+    base === 'postgres.exe' ||
+    base === 'postmaster' ||
+    base === 'postmaster.exe'
+  );
+}
+
+function extractPgDataDir(args) {
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-D' || arg === '--pgdata') return args[i + 1] ?? null;
+    if (arg.startsWith('-D') && arg.length > 2) return arg.slice(2);
+    if (arg.startsWith('--pgdata=')) return arg.slice('--pgdata='.length);
+  }
+
+  return null;
+}
+
+/**
+ * Classifies whether a process command/cwd belongs to PostgreSQL running on `pgDir`.
+ * Returns `'owned'`, `'other'`, or `'unknown'` when exact ownership cannot be established.
+ */
+export function classifyPgProcess({
+  argv,
+  cmd,
+  exe,
+  liveCwd,
+  pgDir,
+  platform = process.platform,
+}) {
+  const norm = s => {
+    const cleaned = s.replaceAll('\\', '/').replace(/\/+$/, '');
+
+    return platform === 'win32' || platform === 'darwin'
+      ? cleaned.toLowerCase()
+      : cleaned;
+  };
+
+  const candidates = [...new Set([pgDir, real(pgDir)])]
+    .filter(Boolean)
+    .map(norm);
+
+  let parsedArgv = argv ?? null;
+
+  if (!parsedArgv && cmd) {
+    if (cmd.includes('\0')) {
+      parsedArgv = cmd.split('\0').filter(Boolean);
+    } else if (
+      cmd.includes('"') ||
+      cmd.includes("'") ||
+      /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cmd.trim())
+    ) {
+      parsedArgv = splitCommandArgs(cmd);
+    }
+  }
+
+  if (parsedArgv?.length) {
+    if (!isPostgresExecutable(parsedArgv[0])) return 'other';
+    const dataArg = extractPgDataDir(parsedArgv);
+    if (!dataArg) return 'unknown';
+
+    return candidates.includes(norm(dataArg)) ? 'owned' : 'other';
+  }
+
+  const executable = exe?.trim() || cmd?.trim();
+
+  if (executable && liveCwd) {
+    if (!isPostgresExecutable(executable)) return 'other';
+
+    return candidates.includes(norm(liveCwd)) ||
+      candidates.includes(norm(real(liveCwd)))
+      ? 'owned'
+      : 'other';
+  }
+
+  return 'unknown';
+}
+
+function inspectPgProcess(pid, pgDir) {
+  if (process.platform === 'linux') {
+    try {
+      const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+
+      return classifyPgProcess({cmd, pgDir, platform: 'linux'});
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      const cmd = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`,
+        ],
+        {encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore']},
+      ).trim();
+
+      return cmd
+        ? classifyPgProcess({cmd, pgDir, platform: 'win32'})
+        : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  try {
+    const comm = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+
+    if (!comm) return 'unknown';
+    if (!isPostgresExecutable(comm)) return 'other';
+
+    const lsofOut = execFileSync(
+      'lsof',
+      ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'],
+      {encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+
+    const cwdLine = lsofOut.split(/\r?\n/).find(l => l.startsWith('n'));
+    const liveCwd = cwdLine ? cwdLine.slice(1) : undefined;
+
+    return classifyPgProcess({exe: comm, liveCwd, pgDir});
+  } catch {
+    return 'unknown';
+  }
+}
+
+function sandboxPgStatus() {
+  const pgDir = join(paths.data, 'embedded-pg');
+  let pid;
+
+  try {
+    const parsed = Number(
+      readFileSync(join(pgDir, 'postmaster.pid'), 'utf8')
+        .split(/\r?\n/, 1)[0]
+        ?.trim(),
+    );
+
+    if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
+  } catch {
+    return {status: 'none'};
+  }
+
+  if (!pid || !alive(pid)) return {status: 'none'};
+
+  return {status: inspectPgProcess(pid, pgDir), pid};
+}
+
 function killGroup(pid, signal) {
+  if (process.platform === 'win32') {
+    const treeKill = force => {
+      const args = ['/pid', String(pid), '/T'];
+      if (force) args.push('/F');
+      execFileSync('taskkill', args, {stdio: 'ignore'});
+    };
+
+    try {
+      treeKill(signal === 'SIGKILL');
+    } catch {
+      if (signal !== 'SIGKILL') {
+        try {
+          treeKill(true);
+        } catch {}
+      }
+      // Do not fall back to killing only the parent PID on Windows: that would hide orphaned
+      // child processes (Electron/PostgreSQL) from the alive check.
+    }
+
+    return;
+  }
+
   try {
     process.kill(-pid, signal);
   } catch {
@@ -208,7 +435,7 @@ function killGroup(pid, signal) {
   }
 }
 
-/** Stops only the processes recorded in state.json. */
+/** Stops only the processes recorded in state.json (and the sandbox's verified embedded Postgres if still running). */
 export async function stopProcesses(state) {
   // Dead pids are skipped: the OS may have handed them to someone else's process since.
   const pids = [state?.app?.pid, state?.fake?.pid].filter(
@@ -220,12 +447,30 @@ export async function stopProcesses(state) {
   for (const pid of pids.filter(alive)) killGroup(pid, 'SIGKILL');
   await sleep(200);
 
-  return pids.filter(alive);
+  const left = pids.filter(alive);
+  const pg = sandboxPgStatus();
+
+  if (pg.status === 'owned') {
+    killGroup(pg.pid, 'SIGTERM');
+    for (let i = 0; i < 20 && alive(pg.pid); i++) await sleep(250);
+
+    if (alive(pg.pid)) {
+      killGroup(pg.pid, 'SIGKILL');
+      await sleep(200);
+    }
+
+    if (alive(pg.pid) && !left.includes(pg.pid)) left.push(pg.pid);
+  } else if (pg.status === 'unknown' && !left.includes(pg.pid)) {
+    // Ownership cannot be verified: never signal an unverified PID, and keep the sandbox intact.
+    left.push(pg.pid);
+  }
+
+  return left;
 }
 
 function wipe() {
   for (const dir of [paths.data, paths.home, paths.repos, paths.fakeDir])
-    rmSync(dir, {recursive: true, force: true});
+    rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
 }
 
 /** Starts the fake model and the dev build, waits for the window. Seeding is done by the caller. */
@@ -238,7 +483,15 @@ export async function launch({fresh = false, show = false} = {}) {
       return {ok: true, already: true, state: previous, doctor: report};
   }
 
-  if (previous) await stopProcesses(previous);
+  const left = await stopProcesses(previous ?? {});
+
+  if (left.length > 0) {
+    throw new WerkctlError(
+      `could not stop previous sandbox processes (pids: ${left.join(', ')}); refusing to launch`,
+      {stillAlive: left},
+    );
+  }
+
   if (fresh) wipe();
 
   for (const dir of [
@@ -265,6 +518,7 @@ export async function launch({fresh = false, show = false} = {}) {
     ],
     {
       detached: true,
+      windowsHide: true,
       stdio: [
         'ignore',
         openSync(paths.fakeLog, 'a'),
@@ -298,13 +552,13 @@ export async function launch({fresh = false, show = false} = {}) {
       key !== 'N8N_LOOP_LOCAL_PG_URL'
     )
       delete env[key];
-  env.PATH = [
+  prependPath(env, [
     join(desktop, 'node_modules', '.bin'),
     join(CHECKOUT, 'node_modules', '.bin'),
-    env.PATH,
-  ].join(':');
+  ]);
 
   env.N8N_WERK_HOME = paths.home;
+  env.N8N_WERK_DEV_PG_DIR = join(paths.data, 'embedded-pg');
   env.ELECTRON_ENABLE_LOGGING = '1';
   env.TELEMETRY_DISABLED = '1';
   env.DO_NOT_TRACK = '1';
@@ -325,7 +579,13 @@ export async function launch({fresh = false, show = false} = {}) {
       `--user-data-dir=${paths.data}`,
       ...ELECTRON_ARGS,
     ],
-    {cwd: desktop, env, detached: true, stdio: ['ignore', log, log]},
+    {
+      cwd: desktop,
+      env,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', log, log],
+    },
   );
 
   app.unref();
@@ -414,8 +674,10 @@ export async function doctor() {
 
   let realTouched = false;
 
+  const realSettingsPath = join(REAL_DATA, 'settings.json');
+
   try {
-    const realSettings = readFileSync(join(REAL_DATA, 'settings.json'), 'utf8');
+    const realSettings = readFileSync(realSettingsPath, 'utf8');
     realTouched =
       realSettings.includes(`127.0.0.1:${state.fake.port}`) ||
       realSettings.includes('"fake-main"');
@@ -425,8 +687,8 @@ export async function doctor() {
     'your data untouched',
     !realTouched,
     realTouched
-      ? `${REAL_DATA}/settings.json mentions the fake model`
-      : `no fake model in ${REAL_DATA}/settings.json`,
+      ? `${realSettingsPath} mentions the fake model`
+      : `no fake model in ${realSettingsPath}`,
   );
 
   const live = [];
@@ -511,21 +773,30 @@ export function logs({tail = 60, grep, file = 'app'} = {}) {
 export async function cleanup({keepData = false} = {}) {
   const state = readState();
   const left = state ? await stopProcesses(state) : [];
+  const shouldWipe = !keepData && left.length === 0;
 
-  if (!keepData) wipe();
+  if (shouldWipe) wipe();
   if (state)
     writeState({
       ...state,
-      app: {...state.app, pid: null},
-      fake: {...state.fake, pid: null},
+      app: {
+        ...state.app,
+        pid: left.includes(state.app?.pid) ? state.app.pid : null,
+      },
+      fake: {
+        ...state.fake,
+        pid: left.includes(state.fake?.pid) ? state.fake.pid : null,
+      },
       stoppedAt: new Date().toISOString(),
     });
 
   return {
     ok: left.length === 0,
-    stopped: [state?.app?.pid, state?.fake?.pid].filter(Boolean),
+    stopped: [state?.app?.pid, state?.fake?.pid].filter(
+      pid => pid && !left.includes(pid),
+    ),
     stillAlive: left,
-    removed: keepData ? [] : [paths.data, paths.home, paths.repos],
+    removed: shouldWipe ? [paths.data, paths.home, paths.repos] : [],
     ...(existsSync(paths.logs) ? {logs: paths.logs} : {}),
   };
 }

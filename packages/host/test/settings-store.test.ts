@@ -2682,7 +2682,7 @@ test('credentialProbe picks the latest everyday OpenAI model instead of gpt-5.5 
 
     const probe = store.credentialProbe(chatgptId, catalog);
     assert.ok(probe);
-    assert.equal(probe.config.modelId, 'gpt-6.3-astra');
+    assert.equal(probe.config.modelId, 'gpt-6-luna');
   } finally {
     rmSync(tmp, {recursive: true, force: true});
   }
@@ -2775,6 +2775,7 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-6-sol'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-5.6-luna'), true);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.3-codex'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra-healthcare'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.6'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.5'), false);

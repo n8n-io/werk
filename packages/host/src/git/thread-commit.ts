@@ -712,6 +712,10 @@ export async function stage(
     );
   }
 
+  if (files.every(f => f.content === null)) return;
+  // Pathspecs, `--path` included, are relative to the folder, but a cache entry's name is relative to the top.
+  const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+
   for (const f of files) {
     if (f.content === null) continue;
     const blob = localGit.tempPath(root);
@@ -732,7 +736,12 @@ export async function stage(
 
       await git(
         root,
-        ['update-index', '--add', '--cacheinfo', `${mode},${sha},${f.rel}`],
+        [
+          'update-index',
+          '--add',
+          '--cacheinfo',
+          `${mode},${sha},${prefix}${f.rel}`,
+        ],
         env,
       );
     } finally {

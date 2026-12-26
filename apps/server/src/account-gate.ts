@@ -39,6 +39,7 @@ import {
   requestToken,
   send,
   sendHtml,
+  sendRawJson,
   sessionCookieHeader,
 } from './respond';
 import {type SignIn, SignInError} from './sign-in';
@@ -502,10 +503,26 @@ export function accountGate(
         }
 
         try {
+          const decodedArgs = decodeWire(body.args) as unknown[];
+
+          if (body.op === 'threadLog.readEventTail') {
+            const rawJson = await hosts.storageRpcRaw(
+              found.accountId,
+              body.op,
+              decodedArgs,
+            );
+
+            if (rawJson !== null) {
+              sendRawJson(res, 200, `{"ok":true,"value":${rawJson}}`, req);
+
+              return true;
+            }
+          }
+
           const value = await hosts.storageRpc(
             found.accountId,
             body.op,
-            decodeWire(body.args) as unknown[],
+            decodedArgs,
             origin,
           );
 

@@ -309,7 +309,7 @@ export function RawHtmlView({
 
       <div
         className={cn(
-          'absolute top-1 right-1 flex items-center gap-0.5 rounded-[6px] border border-hairline bg-surface-card/90 p-0.5 opacity-0 shadow-(--shadow-sm) backdrop-blur-sm transition-opacity group-hover/html:opacity-100',
+          'absolute top-1 right-1 flex items-center gap-0.5 rounded-[6px] border border-hairline bg-surface-card/90 p-0.5 opacity-0 shadow-(--shadow-sm) backdrop-blur-sm transition-opacity group-hover/html:opacity-100 [@media(hover:none)]:opacity-100',
           (isSelected || editing) && 'opacity-100',
         )}
       >
@@ -332,7 +332,7 @@ export function RawHtmlView({
           type="button"
           title="Delete HTML block"
           onClick={() => deleteNode()}
-          className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-ink hover:bg-floor-hover hover:text-danger-ink"
+          className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-ink hover:bg-floor-hover hover:text-error-ink"
         >
           <Trash2Icon size={12} />
         </button>
@@ -395,7 +395,7 @@ export function WorkspaceImageView({
           base={markdownBase}
           className="my-0 max-h-[480px] object-contain"
         />
-        <div className="absolute top-2 right-2 flex items-center gap-1 rounded-[6px] border border-hairline bg-surface-card/90 p-0.5 opacity-0 shadow-(--shadow-sm) backdrop-blur-sm transition-opacity group-hover/img:opacity-100">
+        <div className="absolute top-2 right-2 flex items-center gap-1 rounded-[6px] border border-hairline bg-surface-card/90 p-0.5 opacity-0 shadow-(--shadow-sm) backdrop-blur-sm transition-opacity group-hover/img:opacity-100 [@media(hover:none)]:opacity-100">
           <button
             type="button"
             title="Edit image source"
@@ -411,7 +411,7 @@ export function WorkspaceImageView({
             type="button"
             title="Remove image"
             onClick={() => deleteNode()}
-            className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-ink hover:bg-floor-hover hover:text-danger-ink"
+            className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-ink hover:bg-floor-hover hover:text-error-ink"
           >
             <Trash2Icon size={12} />
           </button>

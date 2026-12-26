@@ -16,6 +16,7 @@ const ADAPTER_BY_NPM: Record<string, AdapterId> = {
   '@ai-sdk/google': 'google',
   '@ai-sdk/google-vertex': 'google-vertex',
   '@ai-sdk/openai-compatible': 'openai-compatible',
+  '@ai-sdk/deepseek': 'openai-compatible',
   // OpenRouter's own SDK wraps an OpenAI-compatible API (models.dev lists its endpoint).
   '@openrouter/ai-sdk-provider': 'openai-compatible',
 };
@@ -100,6 +101,7 @@ interface RawOption {
   type?: string;
   values?: string[];
   min?: number;
+  max?: number;
 }
 
 /** Reduces models.dev `reasoning_options` to one control: effort levels beat budgets beat a toggle. */
@@ -120,7 +122,9 @@ export function reasoningControl(
 
   if (budget) {
     const min = Math.max(1024, num(budget.min));
-    const cap = maxOutput > 0 ? Math.max(min, maxOutput - 1) : Infinity;
+    const outputCap = maxOutput > 0 ? maxOutput - 1 : Infinity;
+    const budgetMax = num(budget.max) > 0 ? num(budget.max) : Infinity;
+    const cap = Math.max(min, Math.min(outputCap, budgetMax));
 
     return {
       via: 'budget',

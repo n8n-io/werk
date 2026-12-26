@@ -12,6 +12,7 @@ import {
   MoreHorizontalIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
 
@@ -41,6 +42,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
   'threads.deliver': 'Send messages into bot threads',
   'threads.draft': 'Open a new thread with a prompt filled in',
+  'threads.create': 'Create and embed native Werk threads owned by this mod',
   'threads.prompt': 'Add dynamic context to threads',
   'threads.approvals': 'Answer approval prompts',
   'threads.attachments': 'Save and read thread attachments',
@@ -53,6 +55,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
   'mcp.read': 'Read data from connected MCP apps',
+  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
   network: 'Connect to the internet',
 };
 
@@ -67,6 +70,7 @@ export function ModRightSidebar({
   onSaveSecrets,
   onSaveSettings,
   onOpenFolder,
+  onExport,
   onRemove,
   onAskLoop,
 }: {
@@ -83,6 +87,7 @@ export function ModRightSidebar({
     settings: Record<string, ModSettingValue | null>,
   ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
+  onExport?: () => Promise<{ok: true} | {ok: false; error: string}>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
 }) {
@@ -102,6 +107,11 @@ export function ModRightSidebar({
 
   const retry = retryState?.modId === mod.id ? retryState.state : null;
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [exportError, setExportError] = useState<{
+    modId: string;
+    message: string;
+  } | null>(null);
+
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
     modId: string;
@@ -306,6 +316,31 @@ export function ModRightSidebar({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() =>
+                  onAskLoop(
+                    `Customize the installed mod "${mod.id}" (${mod.name}) in ${mod.folderPath}. First inspect its files and ask me what I'd like to change.`,
+                  )
+                }
+              >
+                <SparklesIcon className="size-3.5" />
+                Customize with Werk
+              </DropdownMenuItem>
+              {onExport && mod.status !== 'error' && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    setExportError(null);
+                    const res = await onExport();
+
+                    if (!res.ok) {
+                      setExportError({modId: mod.id, message: res.error});
+                    }
+                  }}
+                >
+                  <UploadIcon className="size-3.5" />
+                  Export…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => void onOpenFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open folder
@@ -327,6 +362,12 @@ export function ModRightSidebar({
         <p className="px-4 pt-0.5 pb-2.5 type-caption text-pretty break-words text-muted-ink">
           {mod.description}
         </p>
+
+        {exportError?.modId === mod.id && (
+          <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-caption text-error-ink">
+            {exportError.message}
+          </div>
+        )}
 
         {/* What needs the user: said once, above every tab. */}
         {(broken || needsReview) && (
@@ -359,7 +400,7 @@ export function ModRightSidebar({
                 </p>
               </details>
             )}
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               {broken ? (
                 <>
                   <Button

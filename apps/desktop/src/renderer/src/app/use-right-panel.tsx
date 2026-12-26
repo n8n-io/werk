@@ -43,7 +43,7 @@ export interface UseRightPanelOptions {
   panelBadges: Partial<Record<PanelTab, number>>;
   barPosition: BarPosition;
   setBarPosition: (position: BarPosition) => void;
-  panelDock: PanelDock;
+  panelDock?: PanelDock;
   setPanelDock: (dock: PanelDock) => void;
   workspaceGitKnown: boolean;
   workspaceHasGit: boolean;

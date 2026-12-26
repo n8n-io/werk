@@ -19,8 +19,13 @@ function setup(cloudOnly = false) {
   const ctx = {
     env: {cloudOnly},
     events: {push: (_name: string, payload: unknown) => pushed.push(payload)},
-    bots: {ofProject: (id: string) => (id === 'bot-place' ? {} : undefined)},
+    bots: {
+      all: () => [{projectId: 'bot-place'}],
+      ofProject: (id: string) => (id === 'bot-place' ? {} : undefined),
+    },
     store: {
+      projects,
+      threads,
       thread: (id: string) => threads.find(t => t.id === id),
       project: (id: string) => projects.find(p => p.id === id),
     },
@@ -61,16 +66,36 @@ test('a cloud-only host opens it in the cloud checkout', () => {
   assert.deepEqual(pushed, [at('app', null, 'cloud')]);
 });
 
+test('a draft without projectId or threadId defaults to the most recent non-bot workspace', () => {
+  const {ctx, pushed} = setup();
+  draftModThread(ctx, {prompt: 'p'}, 'M');
+
+  assert.deepEqual(pushed, [at('app', null, 'local')]);
+});
+
 test('a draft is refused without a workspace a thread can start in', () => {
   const {ctx, pushed} = setup();
 
   for (const input of [
-    {},
     {threadId: 'gone'},
     {projectId: 'gone'},
     {projectId: 'bot-place'},
   ])
     assert.throws(() => draftModThread(ctx, {prompt: 'p', ...input}, 'M'));
 
+  // Also throws when no non-bot workspaces exist at all
+  const emptyCtx = {
+    env: {cloudOnly: false},
+    events: {push: () => {}},
+    bots: {all: () => [], ofProject: () => undefined},
+    store: {
+      projects: [],
+      threads: [],
+      thread: () => undefined,
+      project: () => undefined,
+    },
+  } as unknown as AppContext;
+
+  assert.throws(() => draftModThread(emptyCtx, {prompt: 'p'}, 'M'));
   assert.equal(pushed.length, 0);
 });

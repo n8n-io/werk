@@ -97,8 +97,8 @@ export function PanelTabs({
   modPanels?: readonly ModPanelContribution[];
   position: BarPosition;
   onPosition: (position: BarPosition) => void;
-  dock: PanelDock;
-  onDock: (dock: PanelDock) => void;
+  dock?: PanelDock;
+  onDock?: (dock: PanelDock) => void;
 }) {
   const side = position === 'side';
   const modPanelById = new Map(
@@ -189,21 +189,25 @@ export function PanelTabs({
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Panel</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={dock}
-            onValueChange={v => onDock(v as PanelDock)}
-          >
-            <DropdownMenuRadioItem value="right">
-              On the right
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="bottom">
-              At the bottom
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+        {dock && onDock && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Panel</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={dock}
+                onValueChange={v => onDock(v as PanelDock)}
+              >
+                <DropdownMenuRadioItem value="right">
+                  On the right
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="bottom">
+                  At the bottom
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );

@@ -2,6 +2,7 @@ import {z} from 'zod';
 
 import {decideWrite} from '../../policy/approval-policy.ts';
 import {clip, toolFromDef, ok} from './define-tool.ts';
+import {inFileTurn} from './file-queue.ts';
 
 export const writeFile = toolFromDef({
   description:
@@ -21,8 +22,9 @@ export const writeFile = toolFromDef({
     };
   },
   files: ({path}) => [path],
-  async run({path: p, content}, {sandbox}) {
-    await sandbox.writeFile(p, content);
+  async run({path: p, content}, {sandbox, signal}) {
+    // No read, but an edit that read before this write must not land after it with the old text.
+    await inFileTurn(sandbox, p, signal, () => sandbox.writeFile(p, content));
 
     return ok(`Wrote ${p}.`, `Wrote ${p}`);
   },

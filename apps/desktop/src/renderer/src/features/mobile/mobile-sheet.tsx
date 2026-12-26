@@ -199,7 +199,7 @@ export function MobileSheet({
         aria-hidden
         onClick={onClose}
         className={cn(
-          'fixed inset-0 bg-black/50 backdrop-blur-[2px] transition-opacity duration-180',
+          'fixed inset-0 bg-overlay backdrop-blur-[2px] transition-opacity duration-180',
           visible ? 'opacity-100' : 'opacity-0',
         )}
       />

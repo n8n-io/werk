@@ -19,6 +19,8 @@ export interface Sql {
   close(): Promise<void>;
 }
 
+import {bodyJson} from './pg-helpers';
+
 /** A query parameter as Postgres's text format takes it. */
 export function param(value: SqlValue): string | null {
   if (value === null) return null;
@@ -26,5 +28,5 @@ export function param(value: SqlValue): string | null {
   if (typeof value === 'boolean') return value ? 't' : 'f';
   if (typeof value === 'number') return String(value);
 
-  return JSON.stringify(value);
+  return bodyJson(value);
 }

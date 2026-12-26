@@ -1006,7 +1006,7 @@ export function MobileShell({
                   className={cn(
                     'flex h-9 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors',
                     conflictsCount > 0
-                      ? 'bg-attention-soft text-attention-ink'
+                      ? 'bg-accent-2 text-attention-ink'
                       : changesCount > 0
                         ? 'bg-floor text-ink ring-1 ring-inset ring-hairline-soft'
                         : 'bg-floor text-muted-ink hover:text-ink',

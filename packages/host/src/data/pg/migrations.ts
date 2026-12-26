@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import {scrubNulJson} from './pg-helpers';
+import {sanitizePgJson} from './pg-helpers';
 import type {Sql} from './sql';
 
 interface Migration {
@@ -10,14 +10,14 @@ interface Migration {
   before?: (tx: Sql) => Promise<void>;
 }
 
-interface NulScrubTarget {
+interface JsonScrubTarget {
   name: string;
-  jsonCol: 'body' | 'data';
+  jsonCol: 'body' | 'data' | 'entry' | 'metadata';
   pkCols: readonly string[];
   hasHash: boolean;
 }
 
-const THREAD_EVENTS_TARGET: NulScrubTarget = {
+const THREAD_EVENTS_TARGET: JsonScrubTarget = {
   name: 'thread_events',
   jsonCol: 'body',
   pkCols: ['account_id', 'thread_id', 'idx'],
@@ -28,7 +28,7 @@ const THREAD_EVENTS_TARGET: NulScrubTarget = {
  * Tables scrubbed in migration 17. `thread_events` is already scrubbed by migration 15 before its partial indexes
  * are built (which reject new `\u0000` inserts thereafter), so it does not need a second scan here.
  */
-const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
+const REMAINING_NUL_TARGETS: readonly JsonScrubTarget[] = [
   {
     name: 'thread_messages',
     jsonCol: 'body',
@@ -55,16 +55,46 @@ const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
   },
 ];
 
+const SURROGATE_SCRUB_TARGETS: readonly JsonScrubTarget[] = [
+  ...REMAINING_NUL_TARGETS,
+  {
+    name: 'memory_proposals',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'log_entries',
+    jsonCol: 'entry',
+    pkCols: ['account_id', 'stream', 'seq'],
+    hasHash: false,
+  },
+  {
+    name: 'org_events',
+    jsonCol: 'metadata',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'scratchpad_entries',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+];
+
 const SCRUB_BATCH = 500;
 
 /**
- * Scrubs legacy `\u0000` escapes from JSON columns in bounded batches before Postgres evaluates `->>`
- * (e.g. partial index builds or `memory_api` views). Runs inside the caller's migration transaction so
- * temporarily relaxing FORCE RLS is invisible to other sessions and rolls back automatically on error.
+ * Scrubs legacy `\u0000` and/or unpaired UTF-16 surrogate escapes from JSON columns in bounded batches before
+ * Postgres evaluates `->>`, `#>`, or `::jsonb` (e.g. partial index builds, thread recovery, or `memory_api` views).
+ * Runs inside the caller's migration transaction so temporarily relaxing FORCE RLS is invisible to other sessions
+ * and rolls back automatically on error.
  */
-async function scrubNulBodies(
+async function scrubJsonBodies(
   tx: Sql,
-  targets: readonly NulScrubTarget[],
+  targets: readonly JsonScrubTarget[],
+  mode: 'nul' | 'unsafe' = 'nul',
 ): Promise<void> {
   for (const {name} of targets) {
     await tx.exec(`alter table ${name} no force row level security`);
@@ -75,7 +105,14 @@ async function scrubNulBodies(
     let cursor: (string | number)[] | null = null;
 
     for (;;) {
-      const params: (string | number)[] = ['\\u0000'];
+      const params: (string | number)[] =
+        mode === 'unsafe' ? ['\\u0000', '\\ud', '\\uD'] : ['\\u0000'];
+
+      const matchClause =
+        mode === 'unsafe'
+          ? `(strpos(${jsonCol}::text, $1) > 0 or strpos(${jsonCol}::text, $2) > 0 or strpos(${jsonCol}::text, $3) > 0)`
+          : `strpos(${jsonCol}::text, $1) > 0`;
+
       let cursorClause = '';
 
       if (cursor) {
@@ -91,7 +128,7 @@ async function scrubNulBodies(
       const rows = await tx.query<Record<string, string | number>>(
         `select ${pkList}, ${jsonCol}::text as raw_json
          from ${name}
-         where strpos(${jsonCol}::text, $1) > 0
+         where ${matchClause}
            ${cursorClause}
          order by ${pkList}
          limit ${SCRUB_BATCH}`,
@@ -102,7 +139,7 @@ async function scrubNulBodies(
 
       for (const row of rows) {
         const raw = String(row.raw_json);
-        const cleaned = scrubNulJson(raw);
+        const cleaned = sanitizePgJson(raw);
         if (cleaned === raw) continue;
 
         const pkValues = pkCols.map(c => row[c]!);
@@ -1951,7 +1988,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 15,
     name: 'thread_events_turn_finished_idx',
-    before: tx => scrubNulBodies(tx, [THREAD_EVENTS_TARGET]),
+    before: tx => scrubJsonBodies(tx, [THREAD_EVENTS_TARGET], 'unsafe'),
     sql: `
       -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
       -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
@@ -1974,7 +2011,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 17,
     name: 'scrub_nul_in_thread_bodies',
-    before: tx => scrubNulBodies(tx, REMAINING_NUL_TARGETS),
+    before: tx => scrubJsonBodies(tx, REMAINING_NUL_TARGETS, 'nul'),
   },
   {
     id: 18,
@@ -2012,6 +2049,11 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     id: 19,
+    name: 'scrub_lone_surrogates_in_json_bodies',
+    before: tx => scrubJsonBodies(tx, SURROGATE_SCRUB_TARGETS, 'unsafe'),
+  },
+  {
+    id: 20,
     name: 'durable_threads',
     sql: `
       create table if not exists thread_runs (
@@ -2083,6 +2125,34 @@ const MIGRATIONS: readonly Migration[] = [
       create policy find_work on thread_runs for select using (current_setting('app.find_work', true) = 'on');
       drop policy if exists find_work on thread_inbox;
       create policy find_work on thread_inbox for select using (current_setting('app.find_work', true) = 'on');
+
+      -- An app or server from before logs saves the conversation without asking who runs the thread. While somebody does,
+      -- it is refused; otherwise what it saved is the conversation from then on, and a turn left open in the log is over.
+      -- On a computer one app at a time has the database, so there an owner still on record is one that died.
+      create or replace function thread_saved_without_log() returns trigger language plpgsql as $fn$
+      begin
+        if current_setting('app.thread_writer', true) = 'log' then return null; end if;
+        if new.account_id <> 'local' and exists (
+          select 1 from thread_runs
+          where account_id = new.account_id and thread_id = new.thread_id
+            and owner_until > floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+        ) then
+          raise exception 'This thread was continued somewhere else.';
+        end if;
+        update thread_runs set state = 'idle', owner = null, owner_until = 0, folded_seq = next_seq
+          where account_id = new.account_id and thread_id = new.thread_id and state <> 'idle';
+        return null;
+      end $fn$;
+
+      drop trigger if exists saved_without_log on thread_logs;
+      create trigger saved_without_log after update of version on thread_logs
+        for each row when (new.version is distinct from old.version) execute function thread_saved_without_log();
+      drop trigger if exists first_saved_without_log on thread_logs;
+      create trigger first_saved_without_log after insert on thread_logs
+        for each row when (new.version > 0) execute function thread_saved_without_log();
+      drop trigger if exists saved_without_log on thread_journal;
+      create trigger saved_without_log after insert on thread_journal
+        for each row execute function thread_saved_without_log();
     `,
   },
 ];

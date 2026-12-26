@@ -277,7 +277,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         )}
         <ChevronRightIcon
           size={12}
-          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
+          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100 [@media(hover:none)]:opacity-100"
         />
       </summary>
       {!(renderBody || open) ? null : item.tool === 'run_script' ? (
@@ -372,8 +372,8 @@ function JobStatus({job}: {job: JobInfo}) {
             <span className="text-[11.5px]">agent is waiting</span>
           )}
           <span className="relative inline-flex size-2">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
-            <span className="relative inline-flex size-2 rounded-full bg-success" />
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success-ink opacity-60" />
+            <span className="relative inline-flex size-2 rounded-full bg-success-ink" />
           </span>
           <span className="font-mono text-[11.5px] tabular-nums">
             {clock(now - job.startedAt)}

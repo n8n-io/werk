@@ -97,7 +97,7 @@ function ThreadGroupItem({
           aria-expanded={open}
           aria-label={open ? 'Collapse sub-threads' : 'Expand sub-threads'}
           // In a project's tree the count at the row's end is the fold, and titles keep one column.
-          className="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-hairline-soft hover:text-ink in-[.project-tree]:hidden"
+          className="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink in-[.project-tree]:hidden"
         >
           <ChevronDownIcon
             size={10}

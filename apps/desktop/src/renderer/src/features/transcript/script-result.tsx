@@ -932,7 +932,9 @@ function OpenFileButton({
         onClick={() => openFile(path)}
         className={cn(
           'shrink-0 cursor-pointer rounded-(--radius-sm) px-1.5 py-px text-[11px] text-muted-soft transition-opacity hover:bg-surface-strong hover:text-ink',
-          visible ? 'opacity-100' : 'opacity-0 group-hover/r:opacity-100',
+          visible
+            ? 'opacity-100'
+            : 'opacity-0 group-hover/r:opacity-100 [@media(hover:none)]:opacity-100',
         )}
       >
         Open

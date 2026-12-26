@@ -26,7 +26,7 @@ import {cn} from '@/lib/utils';
 
 import {runsOn} from './runs-on';
 import {StartedThreadsCard} from './started-card';
-import {ThreadsContext} from './threads-context';
+import {ProjectsContext, ThreadsContext} from './threads-context';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
@@ -391,6 +391,7 @@ function Pending({
   proposal,
   onAnswer,
 }: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'>) {
+  const liveProjects = useContext(ProjectsContext);
   const {places, newWorktree} = proposal;
   const projects = [...new Map(places.map(p => [p.projectId, p])).values()];
   /** Where the agent suggested: its new worktree, or one of the places. */
@@ -490,7 +491,8 @@ function Pending({
     if (s === 'project')
       return projects.map(p => ({
         key: p.projectId,
-        label: p.projectName,
+        label:
+          liveProjects?.find(x => x.id === p.projectId)?.name ?? p.projectName,
         meta: p.projectId === proposal.projectId ? 'Suggested' : undefined,
         selected: p.projectId === projectId,
         pick: () => {

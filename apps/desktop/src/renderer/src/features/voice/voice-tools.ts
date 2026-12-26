@@ -14,54 +14,6 @@ export interface RealtimeFunctionTool {
 export const VOICE_TOOLS: RealtimeFunctionTool[] = [
   {
     type: 'function',
-    name: 'get_app_state',
-    description:
-      'Get the latest live state of n8n Werk: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
-    parameters: {type: 'object', properties: {}},
-  },
-  {
-    type: 'function',
-    name: 'read_thread',
-    description:
-      "Read recent messages, running tool status, errors, pending approvals, and file change count in the active thread or in another thread (by thread_id or query) without switching away from the user's current view.",
-    parameters: {
-      type: 'object',
-      properties: {
-        limit: {
-          type: 'number',
-          description: 'How many recent items to read (default 6, max 15).',
-        },
-        thread_id: {
-          type: 'string',
-          description:
-            'Optional exact thread ID to read in the background without switching.',
-        },
-        query: {
-          type: 'string',
-          description:
-            'Optional thread title or keywords to read in the background without switching.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    name: 'read_active_tab',
-    description:
-      'Inspect what is currently shown in the active tab (or a named visible tab): file content or highlighted code selection, diff hunk, terminal scrollback output, browser URL/title, artifact/code-guide details, or code review/conflicts summary.',
-    parameters: {
-      type: 'object',
-      properties: {
-        tab: {
-          type: 'string',
-          description:
-            'Optional tab title/kind (e.g. a split-pane tab beside Chat). Omit to inspect the currently focused tab.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
     name: 'switch_thread',
     description:
       'Switch to an existing thread by ID or title, step to the next/previous thread in the list, or jump to a waiting, unread, or failed thread.',
@@ -97,142 +49,15 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
   },
   {
     type: 'function',
-    name: 'search_threads',
-    description:
-      'Search threads by keyword or filter by status (waiting, running, failed, unread, or all) without switching away.',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: {
-          type: 'string',
-          description: 'Optional keywords to match in thread titles.',
-        },
-        status: {
-          type: 'string',
-          enum: ['all', 'waiting', 'running', 'failed', 'unread'],
-          description: 'Optional status filter (defaults to all).',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    name: 'new_thread',
-    description:
-      'Start a new thread in the current project or a named project, optionally in a fresh git worktree, and optionally send an initial prompt right away.',
-    parameters: {
-      type: 'object',
-      properties: {
-        project: {
-          type: 'string',
-          description: 'Project ID or name. Defaults to the active project.',
-        },
-        fresh_worktree: {
-          type: 'boolean',
-          description: 'Create a fresh git worktree for this thread.',
-        },
-        prompt: {
-          type: 'string',
-          description:
-            'Initial message/task to send immediately after opening the new thread.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    name: 'manage_thread',
-    description:
-      'Manage a thread: rename, archive, unarchive/restore, delete, fork, export problem report, or import a thread.',
-    parameters: {
-      type: 'object',
-      properties: {
-        action: {
-          type: 'string',
-          enum: [
-            'rename',
-            'archive',
-            'unarchive',
-            'delete',
-            'fork',
-            'export',
-            'import',
-          ],
-        },
-        thread: {
-          type: 'string',
-          description:
-            'Optional thread ID or title. Defaults to the currently open thread.',
-        },
-        title: {
-          type: 'string',
-          description: 'New title when action is rename.',
-        },
-        confirmed: {
-          type: 'boolean',
-          description:
-            'Must be true when action is delete, after the user explicitly confirmed deleting that exact thread.',
-        },
-      },
-      required: ['action'],
-    },
-  },
-  {
-    type: 'function',
-    name: 'new_worktree',
-    description:
-      'Open the New Worktree dialog for the current or named git project.',
-    parameters: {
-      type: 'object',
-      properties: {
-        project: {
-          type: 'string',
-          description: 'Project ID or name. Defaults to the active project.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    name: 'manage_worktrees',
-    description:
-      'Open the Worktree Manager for the current or named git project.',
-    parameters: {
-      type: 'object',
-      properties: {
-        project: {
-          type: 'string',
-          description: 'Project ID or name. Defaults to the active project.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    name: 'switch_project',
-    description: 'Switch to a different project/workspace by ID or name.',
-    parameters: {
-      type: 'object',
-      properties: {
-        project: {
-          type: 'string',
-          description: 'Project ID or name to switch to.',
-        },
-      },
-      required: ['project'],
-    },
-  },
-  {
-    type: 'function',
     name: 'send_message',
     description:
-      'Send a message or prompt to the active thread (or a specific thread). If the thread is already running, it steers or queues the message.',
+      'Send a chat message or coding-agent task prompt to the active thread (or a specific thread) in Chat. If the thread is already running, it steers or queues the message for the thread agent. Do NOT use this to type/run shell commands in Terminal (use run_terminal_command), to draft text without sending (use run_app_script with app.composer.setDraft), or as a workaround for unsupported UI actions.',
     parameters: {
       type: 'object',
       properties: {
         text: {
           type: 'string',
-          description: 'The exact message or task prompt to send.',
+          description: 'The exact message or task prompt to send to Chat.',
         },
         thread: {
           type: 'string',
@@ -257,6 +82,38 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
         },
       },
       required: ['text'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'run_terminal_command',
+    description:
+      'Type or run a shell command directly in an n8n Werk Terminal tab (NOT in Chat). Reuses the active or open terminal tab, or opens a new terminal tab if none is open. Use this whenever the user asks to type or run a command in the terminal.',
+    parameters: {
+      type: 'object',
+      properties: {
+        command: {
+          type: 'string',
+          description:
+            'The exact text or shell command to type into the terminal.',
+        },
+        submit: {
+          type: 'boolean',
+          description:
+            'Whether to press Enter to execute the command (default true). Pass false to only type it into the terminal without pressing Enter.',
+        },
+        tab: {
+          type: 'string',
+          description:
+            'Optional terminal tab title to target. Omit to use the active or most recent open terminal tab (or open a new one).',
+        },
+        new_tab: {
+          type: 'boolean',
+          description:
+            'If true, open a fresh terminal tab before typing or running the command.',
+        },
+      },
+      required: ['command'],
     },
   },
   {
@@ -313,193 +170,23 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
   },
   {
     type: 'function',
-    name: 'navigate_view',
+    name: 'run_app_script',
     description:
-      'Navigate to any n8n Werk view or page: conversation (chat), changes (code review/diff), context, board, overview, bots, todos (tasks), memory, scratchpad, settings (with optional tab), usage, or new_artifact (new tab picker).',
+      'Run a short async JavaScript body using the `app` API to inspect or control n8n Werk (views, tabs, UI layout, threads/worktrees, composer drafts, git, bots, models/settings, or multi-step chains). Always return a compact result object.',
     parameters: {
       type: 'object',
       properties: {
-        view: {
+        title: {
           type: 'string',
-          enum: [
-            'conversation',
-            'changes',
-            'context',
-            'board',
-            'overview',
-            'bots',
-            'todos',
-            'memory',
-            'scratchpad',
-            'settings',
-            'usage',
-            'new_artifact',
-          ],
+          description: 'Short 2-5 word label shown in the Voice HUD.',
         },
-        settings_tab: {
-          type: 'string',
-          enum: [
-            'editor',
-            'accessibility',
-            'terminal',
-            'shortcuts',
-            'models',
-            'agent',
-            'mcp',
-            'skills',
-            'mods',
-            'cloud',
-            'updates',
-            'flags',
-          ],
-          description:
-            'Settings tab when view is settings (editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, mods, cloud, updates, flags).',
-        },
-        project: {
+        code: {
           type: 'string',
           description:
-            'Optional project name/ID when opening board or overview.',
+            'Async JS function body using `app` (no wrapper function needed; top-level `await` and `return` work).',
         },
       },
-      required: ['view'],
-    },
-  },
-  {
-    type: 'function',
-    name: 'control_ui',
-    description:
-      'Control n8n Werk UI layout, tabs, panes, files, terminal, and browser: toggle/open/close sidebar or side panel, switch panel tab, dock panel right or bottom, step next/previous tab, switch or close a tab by name, split pane right or down, toggle/open terminal, open browser URL, open/create/search files, or open command palette.',
-    parameters: {
-      type: 'object',
-      properties: {
-        action: {
-          type: 'string',
-          enum: [
-            'toggle_sidebar',
-            'open_sidebar',
-            'close_sidebar',
-            'toggle_terminal',
-            'open_terminal',
-            'open_browser',
-            'next_tab',
-            'previous_tab',
-            'switch_tab',
-            'close_tab',
-            'split_right',
-            'split_down',
-            'focus_other_pane',
-            'go_back',
-            'go_forward',
-            'toggle_panel',
-            'open_panel',
-            'close_panel',
-            'set_panel_tab',
-            'dock_panel_right',
-            'dock_panel_bottom',
-            'open_file',
-            'create_file',
-            'search_files',
-            'open_command_palette',
-          ],
-        },
-        url: {
-          type: 'string',
-          description: 'URL to open when action is open_browser.',
-        },
-        path: {
-          type: 'string',
-          description:
-            'File path or filename to search/open when action is open_file.',
-        },
-        tab: {
-          type: 'string',
-          description:
-            'Tab title, kind, or "chat" when action is switch_tab or close_tab.',
-        },
-        panel_tab: {
-          type: 'string',
-          enum: [
-            'pulls',
-            'changes',
-            'files',
-            'agents',
-            'ports',
-            'scripts',
-            'schedules',
-            'issue',
-          ],
-        },
-      },
-      required: ['action'],
-    },
-  },
-  {
-    type: 'function',
-    name: 'open_bot',
-    description:
-      'Open a specific n8n Werk bot conversation by name or ID, and optionally send it a message.',
-    parameters: {
-      type: 'object',
-      properties: {
-        bot: {type: 'string', description: 'Bot name or ID.'},
-        message: {
-          type: 'string',
-          description: 'Optional message to send to the bot after opening it.',
-        },
-      },
-      required: ['bot'],
-    },
-  },
-  {
-    type: 'function',
-    name: 'set_model',
-    description:
-      'Switch the active AI model, reasoning effort level, or subagent model/effort for n8n Werk.',
-    parameters: {
-      type: 'object',
-      properties: {
-        model: {type: 'string', description: 'Model ID or partial name.'},
-        effort: {
-          type: 'string',
-          description: 'Reasoning effort level (low, medium, high, max).',
-        },
-        subagent_model: {
-          type: 'string',
-          description:
-            'Subagent model ID or partial name, or "default" to reset.',
-        },
-        subagent_effort: {
-          type: 'string',
-          description:
-            'Subagent reasoning effort level, or "default" to reset.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    name: 'update_settings',
-    description:
-      'Change thread/app approval policy (read-only, ask, auto, yolo), network access (off, git, full), or color theme (light, dark, system).',
-    parameters: {
-      type: 'object',
-      properties: {
-        policy: {
-          type: 'string',
-          enum: ['read-only', 'ask', 'auto', 'yolo'],
-          description: 'Approval policy for the active thread or app.',
-        },
-        network: {
-          type: 'string',
-          enum: ['off', 'git', 'full'],
-          description: 'Network access level for the active thread.',
-        },
-        theme: {
-          type: 'string',
-          enum: ['light', 'dark', 'system'],
-          description: 'Light, dark, or system appearance.',
-        },
-      },
+      required: ['title', 'code'],
     },
   },
   {
@@ -578,6 +265,10 @@ export function describeVoiceToolCall(
         : 'Switching project...';
     case 'send_message':
       return 'Sending message...';
+    case 'run_terminal_command':
+      return args.submit === false
+        ? 'Typing in terminal...'
+        : 'Running in terminal...';
     case 'stop_turn':
       return 'Stopping the current run...';
     case 'respond_to_approval':
@@ -667,6 +358,10 @@ export function describeVoiceToolCall(
       return 'Updating model...';
     case 'update_settings':
       return 'Updating settings...';
+    case 'run_app_script':
+      return typeof args.title === 'string' && args.title.trim()
+        ? `${args.title.trim()}...`
+        : 'Running app script...';
     case 'end_voice_session':
       return 'Closing voice control...';
     default:
@@ -701,6 +396,11 @@ export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
     snapshot.sidebarOpen,
     snapshot.panelOpen,
     snapshot.panelTab,
+    snapshot.recentVoiceTurns?.length ?? 0,
+    snapshot.recentVoiceTurns?.[snapshot.recentVoiceTurns.length - 1]
+      ?.userRequest ?? null,
+    snapshot.recentVoiceTurns?.[snapshot.recentVoiceTurns.length - 1]
+      ?.assistantReply ?? null,
   ]);
 }
 
@@ -774,6 +474,20 @@ export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
 
   if (snapshot.activeThreadContext?.lastError) {
     parts.push(`lastError=${snapshot.activeThreadContext.lastError}`);
+  }
+
+  if (snapshot.recentVoiceTurns && snapshot.recentVoiceTurns.length > 0) {
+    const recent = snapshot.recentVoiceTurns
+      .slice(-4)
+      .map(t => {
+        const acts = t.actions.map(a => a.summary).join('; ');
+        const r = t.assistantReply ? ` => ${t.assistantReply}` : '';
+
+        return `"${t.userRequest}" (${acts || 'no tool'}${r})`;
+      })
+      .join(' ; ');
+
+    parts.push(`recentVoiceRequests=[${recent}]`);
   }
 
   return parts.join(' | ');
@@ -931,12 +645,29 @@ export function buildVoiceInstructions(
     '- When a tool fails, state why in a few plain words and name the closest match if one exists ("No thread named billing. Try Invoice sync?").',
     '- Stay aligned with the active context (Active view/page, Active tab, and Active thread below): resolve "this", "here", "this tab", "this file", "this page", "this thread", "close it", or "fix this" against what is currently active right now.',
     '- If the user dictates a task or prompt about what they are looking at (for example, "fix this file", "explain this diff", "check this page", "fix the file on the right"), include the active/visible file path, selected line range, tab, or view context in the send_message prompt so the thread agent knows what they mean.',
-    '- When the user asks about what is currently on screen in a file, diff, terminal, browser, or artifact tab ("explain these lines", "why did that fail?", "summarize this page"), call read_active_tab to inspect it directly.',
+    '- Use the direct tools (switch_thread, send_message, run_terminal_command, stop_turn, respond_to_approval, answer_question, end_voice_session) for instant single-step actions. Use run_app_script for everything else: UI/view/tab navigation, reading what is on screen (app.view.read() / app.ui.readTab()), composer drafting without sending (app.composer.setDraft()), thread management (create/rename/archive/delete/fork/search), git status/stage/commit/push/pull, worktrees, bots, model/settings changes, or chaining multiple steps in one turn.',
     '- When pending review comments/quotes or a composer draft exist and the user says to send them ("send my comments", "send my draft"), pass include_pending_comments or include_draft to send_message.',
     '- If the user asks to open or switch to a view, tab, or thread that is already active, say so briefly instead of running a redundant switch.',
-    '- If the user dictates a task or prompt, call send_message immediately with a clean prompt. If only one waiting/failed thread exists and they say "open what failed" or "take me to what is waiting", jump straight there without asking.',
+    '- Respect the exact action requested: use run_terminal_command whenever the user asks to type or run something in the terminal (never send_message). Use send_message only when the user wants to send a message or coding-agent task prompt to Chat.',
+    '- Be strictly honest about capabilities and outcomes: only claim you can do actions you have a tool for. If an action has no matching tool, say plainly that you cannot do it—never silently queue a Chat message as a workaround, and never claim a Chat send_message fulfilled a direct UI or terminal request.',
+    '- Distinguish this voice session from the Chat thread: when the user asks what they previously asked YOU to do or what you just did, answer from your voice conversation history and "Recent voice requests in this session" below—do NOT call read_thread and do NOT summarize unrelated Chat thread history. Only call read_thread when the user asks about the Chat thread itself.',
+    '- If the user dictates a Chat task or prompt for the coding agent, call send_message immediately with a clean prompt. If only one waiting/failed thread exists and they say "open what failed" or "take me to what is waiting", jump straight there without asking.',
     '- Approve/reject pending approvals immediately with respond_to_approval; answer pending question cards with answer_question.',
-    '- Chain multi-step requests in one turn when needed (for example, switch_project then navigate_view, or new_thread with prompt).',
+    '- For multi-step requests, chain them in a single run_app_script call rather than multiple sequential tool calls.',
+    '',
+    'run_app_script `app` API (async JS body; use await + return):',
+    '- app.state() -> live snapshot (activeView, activeTab, openTabs, composerState, activeSelection, pendingApproval, threads, projects, bots, models, recentVoiceTurns)',
+    '- app.view.read() -> reads what is currently on screen (active tab, changes summary, active view)',
+    '- app.view.navigate(view, {settingsTab?, project?}) -> view: conversation|changes|context|board|overview|bots|todos|memory|scratchpad|settings|usage|new_artifact',
+    '- app.ui.control(action, {url?, path?, tab?, panelTab?}) -> toggle_sidebar|open_sidebar|close_sidebar|toggle_terminal|open_terminal|open_browser|next_tab|previous_tab|switch_tab|close_tab|split_right|split_down|focus_other_pane|go_back|go_forward|toggle_panel|open_panel|close_panel|set_panel_tab|dock_panel_right|dock_panel_bottom|open_file|create_file|search_files|open_command_palette',
+    '- app.ui.readTab(tab?), app.ui.openBot(bot, message?), app.ui.switchProject(project)',
+    '- app.threads: list() -> [{id, title, status, failed, unread}], search(query?, status?) -> matching thread array, switch(idOrQueryOrOpts), read(idOrOpts?), create({project?, freshWorktree?, prompt?}), send(text, {thread?, mode?, includeDraft?, includePendingComments?}), stop(thread?), rename(title, thread?), archive(thread?), unarchive(thread), delete(thread?, confirmed?), fork(thread?), export(thread?), import()',
+    '- app.terminal: open(), run(command, {submit?, tab?, newTab?}), read(tab?)',
+    '- app.composer: get(), setDraft(text), appendDraft(text), clearDraft()',
+    '- app.git: status(), stageAll(), commit(message), push(), pull()',
+    '- app.approval: respond(approvedOrDecision, {note?, remember?}), answerQuestion(answers?, {skip?})',
+    '- app.worktrees: create(project?), manage(project?)',
+    '- app.settings: setModel({model?, effort?, subagentModel?, subagentEffort?}), update({policy?, network?, theme?})',
     spokenReplies
       ? '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say only "Bye."'
       : '- When the user says stop listening, close voice, or goodbye, call end_voice_session immediately.',
@@ -980,8 +711,35 @@ export function buildVoiceInstructions(
     `- Policy: ${snapshot.policy ?? 'default'}, network: ${snapshot.network ?? 'default'}`,
     `- Threads summary: ${waitingThreads.length} waiting, ${runningThreads.length} running, ${failedThreads.length} failed${attentionParts.length ? ` (${attentionParts.join('; ')})` : ''}`,
     `- Pending approval/question: ${pendingBlock}`,
+    ...(snapshot.recentVoiceTurns && snapshot.recentVoiceTurns.length > 0
+      ? [
+          '',
+          'Recent voice requests in this session (what the user asked YOU, separate from the Chat thread):',
+          ...snapshot.recentVoiceTurns.map(turn => {
+            const acts =
+              turn.actions.length > 0
+                ? turn.actions
+                    .map(
+                      a =>
+                        `${a.tool} (${a.ok ? a.summary : `failed: ${a.summary}`})`,
+                    )
+                    .join('; ')
+                : 'no tool called';
+
+            const replyPart = turn.assistantReply
+              ? ` | You replied: "${turn.assistantReply}"`
+              : '';
+
+            return `- User asked: "${turn.userRequest}" -> ${acts}${replyPart}`;
+          }),
+        ]
+      : []),
     ...(threadCtxLines.length
-      ? ['', 'Active thread context:', ...threadCtxLines]
+      ? [
+          '',
+          'Active Chat thread context (coding agent conversation, NOT your voice session):',
+          ...threadCtxLines,
+        ]
       : []),
     '',
     'Open tabs in active thread:',

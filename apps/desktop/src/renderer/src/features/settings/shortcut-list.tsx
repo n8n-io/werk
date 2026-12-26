@@ -118,12 +118,12 @@ export function ShortcutList({
                   onFocus={() => onHover(entry.id)}
                   onBlur={() => onHover(null)}
                   className={cn(
-                    'flex w-full cursor-pointer items-center justify-between gap-4 border-b border-hairline-soft bg-transparent px-4 py-2.5 text-left text-ink transition-colors duration-100 last:border-b-0 hover:bg-floor-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
+                    'flex w-full cursor-pointer flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline-soft bg-transparent px-4 py-2.5 text-left text-ink transition-colors duration-100 last:border-b-0 hover:bg-floor-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
                     isSelected &&
                       'bg-[color-mix(in_srgb,var(--color-primary)_10%,var(--color-surface))] hover:bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-surface))]',
                   )}
                 >
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
                     <span className="type-small font-medium text-ink">
                       {entry.label}
                     </span>

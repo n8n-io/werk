@@ -646,16 +646,33 @@ export function useModelConnect({
       setCredentialId(credential.id);
 
       if (provider === LOCAL) {
+        const discovered = await host
+          .discoverCredentialModels(credential.id)
+          .catch(() => []);
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        setCatalog(discovered);
+        setModelId(discovered[0]?.id ?? '');
         outcome = 'pick-model';
 
         return;
       }
 
+      const catalogProvider =
+        provider === BIFROST
+          ? undefined
+          : (await host.getCatalog()).find(p => p.id === provider);
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
       const models =
         provider === BIFROST
           ? await host.discoverCredentialModels(credential.id)
-          : ((await host.getCatalog()).find(p => p.id === provider)?.models ??
-            []);
+          : catalogProvider?.adapter === 'openai-compatible'
+            ? await host
+                .discoverCredentialModels(credential.id)
+                .catch(() => catalogProvider.models)
+            : (catalogProvider?.models ?? []);
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 

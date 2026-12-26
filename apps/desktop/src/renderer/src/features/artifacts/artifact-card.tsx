@@ -95,7 +95,7 @@ function InlinePage({
         <IconButton
           label="Open in a tab"
           onClick={onOpen}
-          className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+          className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Maximize2Icon size={12} />
         </IconButton>
@@ -258,7 +258,7 @@ export function ArtifactCard({callId}: {callId: string}) {
                     onClick={() => onDraft(choiceText(page, v, count))}
                     className={cn(
                       pillClass,
-                      'opacity-0 transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100',
+                      'opacity-0 transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
                     )}
                   >
                     Choose

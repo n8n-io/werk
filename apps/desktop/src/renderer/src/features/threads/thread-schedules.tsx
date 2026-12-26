@@ -187,12 +187,12 @@ function ScheduleRow({
           className={cn(
             'type-caption text-muted-ink tabular-nums',
             paused && 'text-muted-soft',
-            'group-focus-within/row:invisible group-hover/row:invisible',
+            'group-focus-within/row:invisible group-hover/row:invisible [@media(hover:none)]:visible!',
           )}
         >
           {paused ? 'Paused' : nextRunLabel(routine.at, now)}
         </span>
-        <span className="absolute right-0 hidden items-center gap-0.5 group-focus-within/row:flex group-hover/row:flex">
+        <span className="absolute right-0 hidden items-center gap-0.5 group-focus-within/row:flex group-hover/row:flex [@media(hover:none)]:static [@media(hover:none)]:ml-2 [@media(hover:none)]:flex">
           {!paused && (
             <RowButton
               label={busy ?? 'Run now'}

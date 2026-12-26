@@ -46,6 +46,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {
+  clearFreshWorktree,
+  pickFreshWorktree,
+  startsInNewWorktree,
+} from '@/features/composer/fresh-worktree';
+import {
   keptDrafts,
   useHasDraft,
   useNewThreadDraftKeys,
@@ -80,6 +85,7 @@ import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
+import {useHiddenWorktrees} from './hidden-worktrees';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
@@ -234,7 +240,7 @@ function GroupByAction({
             type="button"
             aria-label="Group threads"
             title="Group threads"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft hover:text-ink"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
           />
         }
       >
@@ -358,6 +364,7 @@ export const ProjectColumn = memo(function ProjectColumn({
   const {threads, signature, group, sections} = places;
   const own = useMemo(() => [...threads].sort(byRecent), [threads]);
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const {hiddenIds} = useHiddenWorktrees(project.id);
   const [naming, setNaming] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -402,16 +409,26 @@ export const ProjectColumn = memo(function ProjectColumn({
       if (projectsOn && folds.has('group:' + group.id)) return [];
       const sorted = [...visibleThreads].sort(pinnedThenRecent);
       if (plain) return sorted;
+      const shownWorktrees = visibleWorktrees.filter(w => !hiddenIds.has(w.id));
       if (home !== 'cloud')
-        return byPlace(visibleWorktrees, sorted, activePlacement);
+        return byPlace(shownWorktrees, sorted, activePlacement);
       if (project.cloud?.state !== 'ready') return sorted;
 
       return [
-        ...byPlace(visibleWorktrees, sorted, 'cloud'),
+        ...byPlace(shownWorktrees, sorted, 'cloud'),
         ...cloudFallbackThreads(project, sorted, true),
       ];
     });
-  }, [plain, home, project, activePlacement, sections, folds, projectsOn]);
+  }, [
+    plain,
+    home,
+    project,
+    activePlacement,
+    sections,
+    folds,
+    projectsOn,
+    hiddenIds,
+  ]);
 
   useArchiveOrder(order);
 
@@ -424,6 +441,22 @@ export const ProjectColumn = memo(function ProjectColumn({
     }
 
     const placement = activePlacement;
+    const groupId = group.id === 'default' ? undefined : group.id;
+
+    // A thread asked for under a project's own Threads row stays on the main checkout; otherwise, starting a fresh
+    // thread from another checkout clears any stale override so the worktree default applies, matching Cmd+N.
+    if (own && !plain && groupId) {
+      pickFreshWorktree(project.id, placement, false, groupId);
+    } else if (
+      startsInNewWorktree() &&
+      (workspace.activeProjectId !== project.id ||
+        workspace.activeThreadId ||
+        workspace.activeWorktreeId ||
+        (workspace.activePlacement ?? 'local') !== placement ||
+        workspace.activeDraftGroupId !== groupId)
+    ) {
+      clearFreshWorktree(project.id, placement, groupId);
+    }
 
     if (group.id !== 'default') {
       if (
@@ -579,7 +612,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             aria-label={`Change ${project.name}'s icon`}
             onClick={() => onEditProject(project)}
             // 24px to hover, but it takes the 16px of a row's icon, so the name lines up with the rows' text.
-            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-hairline-soft"
+            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-floor-hover"
           >
             <ProjectGlyph icon={project.icon} size={15} />
           </button>

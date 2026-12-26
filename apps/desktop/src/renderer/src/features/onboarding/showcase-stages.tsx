@@ -971,7 +971,7 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                                 selected ? 'fill-selected' : 'fill-surface',
                               )}
                               stroke={
-                                selected ? node.accent : 'var(--hairline)'
+                                selected ? node.accent : 'var(--color-hairline)'
                               }
                               strokeWidth={selected ? 1.75 : 1}
                             />

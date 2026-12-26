@@ -41,18 +41,18 @@ export interface NoticeProps {
 }
 
 const DOT_HALO: Record<Exclude<NoticeTone, 'busy'>, string> = {
-  done: 'bg-emerald-500 ring-emerald-500/20 dark:bg-emerald-400 dark:ring-emerald-400/25',
-  info: 'bg-sky-500 ring-sky-500/20 dark:bg-sky-400 dark:ring-sky-400/25',
-  warning: 'bg-warning-ink ring-warning-ink/20 dark:ring-warning-ink/25',
-  error: 'bg-rose-500 ring-rose-500/20 dark:bg-rose-400 dark:ring-rose-400/25',
+  done: 'bg-success-ink ring-success-ink/20',
+  info: 'bg-info-ink ring-info-ink/20',
+  warning: 'bg-warning-ink ring-warning-ink/20',
+  error: 'bg-error-ink ring-error-ink/20',
 };
 
 const DOT_SOLID: Record<NoticeTone, string> = {
-  done: 'bg-emerald-500 dark:bg-emerald-400',
-  info: 'bg-sky-500 dark:bg-sky-400',
+  done: 'bg-success-ink',
+  info: 'bg-info-ink',
   warning: 'bg-warning-ink',
-  error: 'bg-rose-500 dark:bg-rose-400',
-  busy: 'bg-sky-500 dark:bg-sky-400',
+  error: 'bg-error-ink',
+  busy: 'bg-info-ink',
 };
 
 /** Existing app button colors: ink-filled primary, hairline outline secondary, faint red danger. */

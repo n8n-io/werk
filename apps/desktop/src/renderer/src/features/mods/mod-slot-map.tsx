@@ -122,7 +122,7 @@ function SlotKeycap({
             aria-hidden="true"
             className={cn(
               'shrink-0 text-[9.5px] font-semibold leading-none tabular-nums',
-              isPrimary ? 'text-on-cta/85' : 'text-cta',
+              isPrimary ? 'text-on-cta/85' : 'text-attention-ink',
             )}
           >
             {modCount}
@@ -217,7 +217,7 @@ function InteractiveMockRow({
                   aria-hidden="true"
                   className={cn(
                     'shrink-0 text-[10px] font-semibold leading-none tabular-nums',
-                    isPrimary ? 'text-on-cta/85' : 'text-cta',
+                    isPrimary ? 'text-on-cta/85' : 'text-attention-ink',
                   )}
                 >
                   {modCount}
@@ -262,7 +262,7 @@ function InteractiveMockRow({
 function AppWindowCanvas(keyProps: KeyProps) {
   return (
     <div className="overflow-x-auto rounded-[7px] border border-hairline bg-surface/50">
-      <div className="min-w-[560px]">
+      <div className="min-w-[640px]">
         {/* Window bar */}
         <div className="flex h-8 items-center justify-between border-b border-hairline-soft bg-surface/60 px-2.5">
           <div className="flex items-center gap-1.5">

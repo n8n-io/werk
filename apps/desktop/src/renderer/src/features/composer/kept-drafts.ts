@@ -3,7 +3,8 @@ import {useSyncExternalStore} from 'react';
 import {markFreshlyOpened} from '@/lib/archive';
 import {viewState} from '@/lib/view-state';
 
-import {appendText, hasDraftContent, type Segment} from './segments';
+import {hasDraftContent} from './join-drafts';
+import {appendText, type Segment} from './segments';
 
 export {hasDraftContent};
 
@@ -222,6 +223,12 @@ export function fillDraft(key: string, text: string): void {
   const next = appendText(had, text);
   if (next !== had) keptDrafts.set(key, next);
 
+  window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
+}
+
+/** Replaces (or clears when empty) the draft text for `key` and refreshes any open composer box. */
+export function replaceDraft(key: string, text: string): void {
+  keptDrafts.set(key, text ? [text] : []);
   window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
 }
 

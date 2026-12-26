@@ -616,7 +616,7 @@ export function ModelEffortPicker({
                                       ? 'text-ink opacity-70 hover:opacity-100'
                                       : at === active
                                         ? 'text-muted-ink opacity-60 hover:text-ink hover:opacity-100!'
-                                        : 'text-muted-ink opacity-0 group-hover/model-row:opacity-70 hover:text-ink hover:opacity-100!',
+                                        : 'text-muted-ink opacity-0 group-hover/model-row:opacity-70 [@media(hover:none)]:opacity-70 hover:text-ink hover:opacity-100!',
                                   )}
                                 >
                                   <StarIcon

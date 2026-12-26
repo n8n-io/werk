@@ -15,6 +15,7 @@ import {
   GitForkIcon,
   Loader2Icon,
   PlugIcon,
+  RotateCwIcon,
 } from 'lucide-react';
 import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -55,16 +56,28 @@ export function StartError({
   standalone,
   onOpenSettings,
   onEditProject,
+  onRetry,
+  onNewThread,
 }: {
   error: string;
   /** Replaces the plain alert, e.g. the API key card that fixes the error in place. */
   card?: ReactNode;
   /** The card says it all and has the only way out, e.g. deleting a broken worktree: no heading, no settings or project button. */
   standalone?: boolean;
-  source: 'project' | 'settings' | 'cloud' | null;
+  source: 'project' | 'settings' | 'cloud' | 'thread' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
+  onRetry?: () => void;
+  onNewThread?: () => void;
 }) {
+  const isLoadFailure = source === 'thread' || source === null;
+  const heading =
+    source === 'thread'
+      ? "Couldn't open this thread"
+      : source === null
+        ? 'Something went wrong'
+        : 'Almost ready to build';
+
   return (
     // Laid out like the new thread greeting, so a setup gap reads as a step, not a crash.
     <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col items-center justify-center gap-5 px-6 py-10 text-center">
@@ -76,7 +89,7 @@ export function StartError({
         <>
           <div className="flex max-w-[440px] flex-col gap-1.5">
             <h1 className="text-[20px] leading-tight font-normal text-ink">
-              Almost ready to build
+              {heading}
             </h1>
             {!card && <p className="type-small text-muted-ink">{error}</p>}
           </div>
@@ -91,6 +104,23 @@ export function StartError({
           Workspace settings
           <ArrowRightIcon />
         </Button>
+      ) : isLoadFailure ? (
+        <div className="flex items-center gap-2">
+          {onRetry && (
+            <Button
+              onClick={onRetry}
+              className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
+            >
+              <RotateCwIcon />
+              Try again
+            </Button>
+          )}
+          {onNewThread && (
+            <Button variant="outline" onClick={onNewThread}>
+              New thread
+            </Button>
+          )}
+        </div>
       ) : (
         <Button
           onClick={onOpenSettings}
@@ -519,18 +549,20 @@ function PlacePicker({
   project,
   worktreeId,
   placement,
+  groupId,
   onPlace,
   onNewWorktree,
 }: {
   project: Project;
   worktreeId: string | null;
   placement: Placement;
-  onPlace: (worktreeId: string | null) => void;
+  groupId?: string;
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   onNewWorktree?: () => void;
 }) {
   const worktrees = project.worktrees.filter(w => w.placement === placement);
   const key = `${project.id}:${placement}`;
-  const freshPicked = useFreshWorktree(project.id, placement);
+  const freshPicked = useFreshWorktree(project.id, placement, groupId);
 
   // The branch git last gave for this project and placement; undefined while it hasn't answered yet.
   const [read, setRead] = useState<{
@@ -600,7 +632,8 @@ function PlacePicker({
         on: freshPicked.on,
         base: defaultBranch,
         first: freshPicked.byDefault,
-        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+        onPick: (on: boolean) =>
+          pickFreshWorktree(project.id, placement, on, groupId),
       }
     : undefined;
 
@@ -654,6 +687,7 @@ export function NewThread({
   worktreeId,
   placement,
   groupName,
+  groupId,
   onPlace,
   onNewWorktree,
 }: {
@@ -664,8 +698,10 @@ export function NewThread({
   worktreeId: string | null;
   /** The machine it starts on; only that machine's worktrees are offered. */
   placement: Placement;
-  /** Starts the thread in a worktree instead, or the main checkout for null. */
-  onPlace: (worktreeId: string | null) => void;
+  /** The named project it's in, which a new worktree made for it joins; absent in none. */
+  groupId?: string;
+  /** Starts the thread in a worktree instead, or the main checkout for null. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   /** Opens the new worktree dialog; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
@@ -743,6 +779,7 @@ export function NewThread({
               project={project}
               worktreeId={worktreeId}
               placement={placement}
+              groupId={groupId}
               onPlace={onPlace}
               onNewWorktree={onNewWorktree}
             />

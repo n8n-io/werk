@@ -169,7 +169,7 @@ function BarButton({
       onMouseDown={e => e.preventDefault()}
       onClick={onClick}
       className={cn(
-        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-ink/10 hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5',
+        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5',
         pressed && 'bg-ink/10 text-ink',
       )}
     >

@@ -147,6 +147,8 @@ export function onIdleAppend(
  */
 export const onReplaced = (run: ThreadRun): ThreadRun => ({
   ...run,
+  owner: null,
+  ownerUntil: 0,
   state: 'idle',
   foldedSeq: run.nextSeq,
 });

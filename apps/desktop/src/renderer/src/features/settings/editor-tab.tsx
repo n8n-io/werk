@@ -206,7 +206,7 @@ function ThemePicker() {
           The app's colours and surfaces.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {tiles.map(t => {
           const on = t.id === themeId;
 
@@ -327,7 +327,7 @@ function FileIconThemePicker() {
           Icons for files and folders in the explorer and quick open.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {tiles.map(t => {
           const on = t.id === iconThemeId;
 
@@ -466,7 +466,7 @@ function RailPicker() {
           Show just the icons, or each workspace's name under its icon.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {railOptions.map(option => {
           const on = option.names === railNames;
 

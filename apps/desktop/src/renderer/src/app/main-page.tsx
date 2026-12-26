@@ -5,7 +5,10 @@ import type {
   BotRoutine,
   BotsView,
 } from '@n8n-werk/protocol/host-api/bots';
-import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
+import type {
+  ModArtifactContribution,
+  ModPanelContribution,
+} from '@n8n-werk/protocol/host-api/mods';
 import type {
   AppSettings,
   Project,
@@ -147,6 +150,7 @@ interface Props {
   modPage?: {modId: string; pageId: string; title: string} | null;
   /** The mod panels that can be opened now. */
   modPanels: readonly ModPanelContribution[];
+  modArtifacts?: readonly ModArtifactContribution[];
   modContext?: {
     threadId?: string;
     projectId?: string;
@@ -209,6 +213,8 @@ interface Props {
   send: Send;
   askAgent: (text: string, intent?: MessageIntent) => Promise<void>;
   answer: Answer;
+  /** The named project the open place is in; absent in none. */
+  placeGroupId?: string;
   fork(turns: number): Promise<unknown>;
   rewind(turns: number, text: string): Promise<unknown>;
   nav: {
@@ -227,6 +233,8 @@ interface Props {
     closePage(kind: ThreadPage['kind']): void;
     /** Starts a new thread where the open one works; absent without a project. */
     newThread?: () => void;
+    /** Changes where the blank thread on screen starts: a worktree, or the main checkout for null. Returns false when it can't. `fresh` is for a new worktree of its own. */
+    placeThread(worktreeId: string | null, fresh?: boolean): boolean;
     showFiles(): void;
     /** Opens a mod's panel beside the conversation. */
     openModPanel(modId: string, panelId: string): void;
@@ -600,6 +608,14 @@ export function MainPage(props: Props): ReactNode {
               )
             }
             onEditProject={nav.editProject}
+            onRetry={
+              session.threadId
+                ? () => {
+                    void host.openThread(session.threadId!).catch(() => {});
+                  }
+                : undefined
+            }
+            onNewThread={nav.newThread}
           />
         )
       );
@@ -627,7 +643,11 @@ export function MainPage(props: Props): ReactNode {
           <BotHello
             bot={bot}
             waiting={
-              <ThreadsProvider threads={workspace.threads} shown={null}>
+              <ThreadsProvider
+                threads={workspace.threads}
+                projects={workspace.projects}
+                shown={null}
+              >
                 <StartedThreadsWaiting
                   sources={props.botWaitingMap.get(bot.id)?.delegatedWaiting}
                 />
@@ -673,12 +693,10 @@ export function MainPage(props: Props): ReactNode {
                     : workspace.activeDraftGroupId),
               )?.name
             }
-            onPlace={id => {
-              if (botProjectIds.has(project.id)) return;
-              void host
-                .newThread(project.id, id ?? undefined, placement)
-                .catch((err: unknown) => console.error(err));
-            }}
+            groupId={props.placeGroupId}
+            onPlace={(id, fresh) =>
+              botProjectIds.has(project.id) ? false : nav.placeThread(id, fresh)
+            }
             onNewWorktree={
               canNewWorktree(project.id)
                 ? () => requestNewWorktree(project.id)
@@ -712,6 +730,7 @@ export function NewArtifact({
   local,
   nav,
   modPanels,
+  modArtifacts = [],
 }: Pick<
   Props,
   | 'tabs'
@@ -722,6 +741,7 @@ export function NewArtifact({
   | 'local'
   | 'nav'
   | 'modPanels'
+  | 'modArtifacts'
 >) {
   const threadId = session.threadId ?? null;
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
@@ -816,6 +836,30 @@ export function NewArtifact({
         if (open) showTab(open.id);
         else showNew(artifactTabs.open({group, n: null, page: 0}));
       })}
+      modArtifacts={modArtifacts.map(a => {
+        const Icon = modIcon(a.icon);
+
+        return {
+          id: `${a.modId}:${a.id}`,
+          title: a.title,
+          modName: a.modName,
+          icon: <Icon size={16} />,
+        };
+      })}
+      onOpenModArtifact={leaving((id: string) => {
+        const artifact = modArtifacts.find(a => `${a.modId}:${a.id}` === id);
+
+        if (artifact) {
+          showNew(
+            tabs.modArtifactTabs.open({
+              modId: artifact.modId,
+              artifactId: artifact.id,
+              title: artifact.title,
+              icon: artifact.icon,
+            }),
+          );
+        }
+      })}
       modPanels={modPanels.map(p => {
         const Icon = modIcon(p.icon);
 
@@ -873,7 +917,11 @@ function Transcript({
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>
-      <ThreadsProvider threads={workspace.threads} shown={session.threadId}>
+      <ThreadsProvider
+        threads={workspace.threads}
+        projects={workspace.projects}
+        shown={session.threadId}
+      >
         <LiveTranscriptView
           store={transcriptStore}
           threadId={session.threadId}

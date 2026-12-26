@@ -22,7 +22,7 @@ import {
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  useLayoutEffect,
+  useEffect,
   useRef,
   useState,
 } from 'react';
@@ -191,8 +191,10 @@ export function PlaceHeader({
   const nameRef = useRef<HTMLButtonElement>(null);
   const [truncated, setTruncated] = useState(false);
 
-  // Measure overflow so we know whether the branch tooltip has clipped text to reveal.
-  useLayoutEffect(() => {
+  // Measure overflow asynchronously via ResizeObserver (avoids forced synchronous layout reflow during commit).
+  const hasTitle = Boolean(title);
+
+  useEffect(() => {
     const el = nameRef.current;
 
     if (!el || !branchTooltip) {
@@ -201,13 +203,16 @@ export function PlaceHeader({
       return;
     }
 
-    const measure = () => setTruncated(el.scrollWidth > el.clientWidth + 1);
-    measure();
+    const measure = () => {
+      const next = el.scrollWidth > el.clientWidth + 1;
+      setTruncated(prev => (prev === next ? prev : next));
+    };
+
     const ro = new ResizeObserver(measure);
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [branchTooltip, name, title, shortName, alias, renaming]);
+  }, [branchTooltip, name, hasTitle, shortName, alias, renaming]);
 
   // A shortened name keeps the full branch in its tooltip, truncated or not.
   const showBranchTooltip =
@@ -371,7 +376,7 @@ export function PlaceHeader({
         fold ? 'h-[26px] in-[.project-tree]:h-7' : 'mb-px h-[30px]',
         twoLines && 'h-auto min-h-[42px] in-[.project-tree]:h-auto',
         dragging &&
-          'bg-surface-raised/90 shadow-xs ring-1 ring-hairline-soft select-none',
+          'bg-surface-card/90 shadow-xs ring-1 ring-hairline-soft select-none',
       )}
     >
       {/* A click on the row folds its group or starts a new thread in the place; its own controls keep theirs.
@@ -698,7 +703,7 @@ function ConflictBadge({
       aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
-      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 type-caption text-attention-ink tabular-nums hover:bg-hairline-soft"
+      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 type-caption text-attention-ink tabular-nums hover:bg-floor-hover"
     >
       <GitMergeIcon size={11} />
       {status.conflicts || '!'}

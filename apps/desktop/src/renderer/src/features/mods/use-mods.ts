@@ -1,4 +1,10 @@
-import type {ModSettingValue, ModsView} from '@n8n-werk/protocol/host-api/mods';
+import type {
+  ModApplyImportResult,
+  ModImportPreview,
+  ModOpenImportInput,
+  ModSettingValue,
+  ModsView,
+} from '@n8n-werk/protocol/host-api/mods';
 import {useCallback, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
@@ -27,6 +33,24 @@ export interface ModsState {
   createGroup: (name: string) => Promise<void>;
   setGroupEnabled: (id: string, enabled: boolean) => Promise<void>;
   openFolder: (id?: string) => Promise<void>;
+  exportMods: (
+    modIds: string[],
+    includeSettings?: boolean,
+  ) => Promise<
+    {ok: true; count: number; cancelled: boolean} | {ok: false; error: string}
+  >;
+  openImport: (
+    input?: ModOpenImportInput,
+  ) => Promise<
+    {ok: true; preview: ModImportPreview | null} | {ok: false; error: string}
+  >;
+  applyImport: (
+    token: string,
+    items: Array<{id: string; enable: boolean}>,
+  ) => Promise<
+    {ok: true; result: ModApplyImportResult} | {ok: false; error: string}
+  >;
+  discardImport: (token: string) => void;
 }
 
 export function useMods(active: boolean): ModsState {
@@ -141,6 +165,51 @@ export function useMods(active: boolean): ModsState {
       run(() => host.modsSetGroupEnabled({id, enabled})),
     openFolder: async id => {
       await host.modsOpenFolder(id);
+    },
+    exportMods: async (modIds, includeSettings = false) => {
+      try {
+        const res = await host.modsExport({modIds, includeSettings});
+        setError(null);
+
+        return {
+          ok: true as const,
+          count: res.count,
+          cancelled: res.path === null,
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+
+        return {ok: false as const, error: message};
+      }
+    },
+    openImport: async input => {
+      try {
+        const preview = await host.modsOpenImport(input);
+        setError(null);
+
+        return {ok: true as const, preview};
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+
+        return {ok: false as const, error: message};
+      }
+    },
+    applyImport: async (token, items) => {
+      try {
+        const result = await host.modsApplyImport({token, items});
+        setView(result.view);
+        setError(null);
+
+        return {ok: true as const, result};
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+
+        return {ok: false as const, error: message};
+      }
+    },
+    discardImport: token => {
+      void host.modsDiscardImport(token).catch(() => {});
     },
   };
 }
