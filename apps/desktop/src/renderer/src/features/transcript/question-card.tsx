@@ -224,7 +224,8 @@ function Pending({
   }
 
   const choose = (row: Row) => {
-    if (row.kind !== 'added' || !many) setQuery('');
+    // Also when an own answer is removed: its text left in the field would be offered, and sent, again.
+    setQuery('');
     if (many) update(step, changeOf(row));
     else picked(changeOf(row));
   };
