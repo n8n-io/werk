@@ -1136,18 +1136,29 @@ export function App() {
     frontPanelTabs.includes(modPanelTabId(p.modId, p.id)),
   );
 
-  /** Opens or closes the panel in front: a thread's, or a bot chat's. */
-  const setFrontPanelOpen = (next: SetStateAction<boolean>) => {
-    if (isMobile)
-      (botPanelInFront ? setMobileBotSheetOpen : setMobileToolsOpen)(next);
-    else (botPanelInFront ? setRequestsOpen : setPanelOpen)(next);
-  };
-
-  // A thread a mod asked to open that isn't in front yet, so a panel it opens right after goes with that thread.
+  // A thread a mod asked to open that isn't in front yet, so what it does to the panel right after goes with that thread.
   const modOpeningThread = useRef<string | null>(null);
   useEffect(() => {
     modOpeningThread.current = null;
   }, [threadId]);
+
+  const isBotChat = (id: string | null) =>
+    Boolean(botsView?.bots.some(b => b.threadId === id));
+
+  /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
+  const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
+    (bot ? setMobileBotSheetOpen : setMobileToolsOpen)(next);
+    (bot ? setMobileToolsOpen : setMobileBotSheetOpen)(false);
+  };
+
+  /** Opens or closes the panel in front, or of the thread a mod is opening: a thread's, or a bot chat's. */
+  const setFrontPanelOpen = (next: SetStateAction<boolean>) => {
+    const opening = modOpeningThread.current;
+    const bot = opening ? isBotChat(opening) : botPanelInFront;
+
+    if (isMobile) setMobileSheet(bot, next);
+    else (bot ? setRequestsOpen : setPanelOpen)(next);
+  };
 
   /** Brings a mod's panel to the front of the conversation it shows in. */
   const showModPanel = (modId: string, panelId: string) => {
@@ -1156,8 +1167,7 @@ export function App() {
     );
 
     const tab = modPanelTabId(modId, panelId);
-    const heading = modOpeningThread.current ?? threadId;
-    const open = botsView?.bots.some(b => b.threadId === heading)
+    const open = isBotChat(modOpeningThread.current ?? threadId)
       ? 'bot'
       : 'thread';
 
@@ -1173,7 +1183,7 @@ export function App() {
 
     // The mobile sheets don't wait for the conversation they belong to, so only the one in front opens.
     if (isMobile && (panel?.railPage || surface === open))
-      (surface === 'bot' ? setMobileBotSheetOpen : setMobileToolsOpen)(true);
+      setMobileSheet(surface === 'bot', true);
   };
 
   const reviewBehind = !pageInFront('changes');
