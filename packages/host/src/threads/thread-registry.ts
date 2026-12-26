@@ -1066,6 +1066,32 @@ export class ThreadRegistry {
     this.jobs.get(id)?.stopAll();
   }
 
+  /**
+   * Drops a cached deferred-recovery snapshot (and any cached event tail) once a remote write lease ends,
+   * without disturbing a newer local session, an in-flight load, or running background jobs.
+   */
+  invalidateDeferred(id: string): boolean {
+    if (this.loading.has(id)) return false;
+    const existing = this.live.get(id);
+
+    if (existing) {
+      if (
+        !existing.deferredRecovery ||
+        existing.session?.running ||
+        existing.writing
+      ) {
+        return false;
+      }
+
+      this.live.delete(id);
+      this.tailCache.delete(id);
+
+      return true;
+    }
+
+    return this.tailCache.delete(id);
+  }
+
   discard(id: string): void {
     const busy = (this.live.get(id)?.status ?? 'idle') !== 'idle';
     this.stopJobs(id);

@@ -1095,16 +1095,27 @@ export class AppContext {
     });
 
     store.onLeasedJournalRecovered((threadId, outcome) => {
-      // Completed turns can always be reloaded (read-only); interrupted journals require
-      // ownership to recover, so keep the readable cached view if another host owns the thread.
-      const canReload = outcome === 'completed' || store.ownsThread(threadId);
+      // Never disturb a turn that is starting or running locally.
+      if (this.isStartingTurn(threadId) || this.threads.running(threadId)) {
+        this.broadcastWorkspace();
 
-      if (!this.threads.running(threadId) && canReload) {
-        this.threads.discard(threadId);
-        this.broadcastWorkspace();
-        if (store.activeThreadId === threadId) this.broadcastSession();
-      } else {
-        this.broadcastWorkspace();
+        return;
+      }
+
+      // Completed turns can always refresh a stale deferred cache (read-only); interrupted
+      // journals require ownership to recover, so keep the readable cached view if another host owns it.
+      const canReload = outcome === 'completed' || store.ownsThread(threadId);
+      const invalidated = canReload
+        ? this.threads.invalidateDeferred(threadId)
+        : false;
+
+      this.broadcastWorkspace();
+
+      if (
+        store.activeThreadId === threadId &&
+        (invalidated || (outcome === 'interrupted' && canReload))
+      ) {
+        this.broadcastSession();
       }
     });
 
