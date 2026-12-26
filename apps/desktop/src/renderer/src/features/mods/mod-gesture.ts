@@ -4,8 +4,8 @@ const ACTIVATION_MS = 5_000;
 const USED_UP_MS = 500;
 
 export interface GestureChecks {
-  /** Electron's record of real presses in the frame, once each. Absent in a browser. */
-  take?: () => Promise<boolean>;
+  /** Electron's record of real presses in the frame, once each; null when it saw no input. Absent in a browser. */
+  take?: () => Promise<boolean | null>;
   /** The browser says the user just pressed something in this window or a frame in it. */
   active: () => boolean;
   /** The frame has the keyboard, as it does once pressed. */
@@ -20,17 +20,18 @@ export interface GestureChecks {
 /**
  * Whether the user just pressed something in a mod's frame, without asking the frame. One press answers yes once.
  *
- * On desktop Electron's record settles it. It misses touch and screen readers, whose presses only show as the
- * browser's user activation. That one covers the whole window for 5 seconds, so there it counts only when neither a
- * press in Werk's own page nor one already used can be where it came from.
+ * On desktop Electron's record settles it when it saw any input. It misses touch and screen readers, whose presses only
+ * show as the browser's user activation. That one covers the whole window for 5 seconds, so there it counts only when
+ * neither a press in Werk's own page nor one already used can be where it came from.
  *
  * In a browser there is only the activation, and opening a window uses it up. A frame that takes the focus right after
  * a press elsewhere in Werk can still open one link with it.
  */
 export async function userGesture(checks: GestureChecks): Promise<boolean> {
-  const recorded = (await checks.take?.()) ?? false;
+  const recorded = (await checks.take?.()) ?? null;
+  if (recorded === false) return false;
 
-  if (!recorded) {
+  if (recorded === null) {
     if (!checks.active() || !checks.focused()) return false;
     if (checks.sinceUse() < (checks.take ? ACTIVATION_MS : USED_UP_MS))
       return false;
@@ -57,7 +58,7 @@ if (typeof window !== 'undefined') {
 
 /** `userGesture` for a mounted frame, loaded with `nonce`; `app` is the desktop app, when this runs in it. */
 export function frameGesture(
-  app: {takeFrameGesture(nonce: string): Promise<boolean>} | undefined,
+  app: {takeFrameGesture(nonce: string): Promise<boolean | null>} | undefined,
   frame: HTMLIFrameElement | null,
   nonce: string,
 ): Promise<boolean> {

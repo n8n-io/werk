@@ -27,6 +27,10 @@ ${link('mousedown', 'onmousedown="event.preventDefault()"')}
 ${link('stops', 'onclick="event.stopPropagation()"')}
 ${link('stops-now', 'onclick="event.stopImmediatePropagation()"')}
 ${link('stops-prevents', 'onclick="event.stopPropagation(); event.preventDefault()"')}
+${link('stops-then-prevents')}
+${link('stops-then-returns-false')}
+${link('stops-twice')}
+<div id="row">${link('row-stops')}</div>
 ${link('prevents', 'onclick="event.preventDefault()"')}
 ${link('returns-false', 'onclick="return false"')}
 ${link('window-prevents')}
@@ -42,6 +46,16 @@ shadow.attachShadow({mode: 'open'}).innerHTML = '<a href="${HREF}">shadow</a>';
 addEventListener('click', e => {
   if (e.target.id === 'window-prevents') e.preventDefault();
 });
+const on = (id, ...handlers) => {
+  for (const handler of handlers)
+    document.getElementById(id).addEventListener('click', handler);
+};
+const stop = e => e.stopPropagation();
+on('stops-then-prevents', stop, e => e.preventDefault());
+on('stops-then-returns-false', stop);
+document.getElementById('stops-then-returns-false').onclick = () => false;
+on('stops-twice', stop, stop);
+document.getElementById('row').addEventListener('click', stop, true);
 </script>`;
 
 const APP_PAGE = `<!doctype html><script>
@@ -112,6 +126,8 @@ for (const type of [chromium, firefox]) {
       '#mousedown',
       '#stops',
       '#stops-now',
+      '#stops-twice',
+      '#row-stops',
       '#svg text',
       '#shadow a',
       '#scripted',
@@ -125,6 +141,8 @@ for (const type of [chromium, firefox]) {
       '#prevents',
       '#returns-false',
       '#stops-prevents',
+      '#stops-then-prevents',
+      '#stops-then-returns-false',
       '#window-prevents',
       '#editable',
       '#anchor',

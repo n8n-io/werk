@@ -1822,8 +1822,10 @@ export const invokes = {
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */
   setTitleBarOverlay: returns()(z.tuple([TitleBarOverlayAppearanceInput])),
-  /** Whether the user just pressed something in the frame loaded with this nonce. Each press counts once. */
-  takeFrameGesture: returns<boolean>()(z.tuple([z.string().min(1).max(200)])),
+  /** Whether the user just pressed something in the frame loaded with this nonce, once per press; null if no input was seen. */
+  takeFrameGesture: returns<boolean | null>()(
+    z.tuple([z.string().min(1).max(200)]),
+  ),
   /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
   /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */

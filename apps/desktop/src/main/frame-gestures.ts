@@ -2,6 +2,18 @@ import type {WebContents, WebFrameMain} from 'electron';
 
 /** How long a press can still be claimed: long enough for a busy frame to answer it, short enough to be about it. */
 const CLAIM_MS = 2_000;
+/** Longer than Chromium counts input as the user's activation (5 seconds, from a little after it's seen here). */
+const ACTIVATION_MS = 6_000;
+
+/** Keys Chromium doesn't count as an activation. Screen readers press some of them to activate a link. */
+const INERT_KEYS = new Set([
+  'Shift',
+  'Control',
+  'Alt',
+  'Meta',
+  'CapsLock',
+  'Escape',
+]);
 
 /** Input the app's own page got. Anything else went to a frame inside it. */
 const OWN_PRESS = new Set([
@@ -25,18 +37,24 @@ type Frame = Pick<WebFrameMain, 'url' | 'parent'>;
  */
 export class FrameGestures {
   private last: {frame: Frame; at: number} | null = null;
+  /** When any input that Chromium may count as an activation was last seen, in a frame or not. */
+  private seenAt = -Infinity;
 
   constructor(private readonly now: () => number = Date.now) {}
 
   watch(contents: WebContents): void {
     contents.on('before-mouse-event', (_e, mouse) => {
+      if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') return;
+      this.seenAt = this.now();
       if (mouse.type !== 'mouseUp') return;
       if (mouse.button === 'left' || mouse.button === 'middle')
         this.pressed(contents.focusedFrame);
     });
 
     contents.on('before-input-event', (_e, input) => {
-      if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+      if (input.type !== 'keyDown' || INERT_KEYS.has(input.key)) return;
+      this.seenAt = this.now();
+      if (input.isAutoRepeat) return;
       if (input.key === 'Enter' || input.key === ' ')
         this.pressed(contents.focusedFrame);
     });
@@ -51,19 +69,24 @@ export class FrameGestures {
     this.last = frame && {frame, at: this.now()};
   }
 
-  /** Uses up the last press, if it was just made in the frame loaded with this nonce or in one inside it. */
-  take(nonce: string): boolean {
+  /**
+   * Uses up the last press, if it was just made in the frame loaded with this nonce or in one inside it. False when
+   * there is none to use though input was seen lately: typing, a button still held down, a press already used. Null
+   * when no input was seen, so an activation the browser reports is from what Electron doesn't show: touch or a
+   * screen reader.
+   */
+  take(nonce: string): boolean | null {
     const last = this.last;
-    if (!last || this.now() - last.at > CLAIM_MS) return false;
 
-    for (let f: Frame | null = last.frame; f; f = f.parent) {
-      if (nonceOf(f) !== nonce) continue;
-      this.last = null;
+    if (last && this.now() - last.at <= CLAIM_MS)
+      for (let f: Frame | null = last.frame; f; f = f.parent) {
+        if (nonceOf(f) !== nonce) continue;
+        this.last = null;
 
-      return true;
-    }
+        return true;
+      }
 
-    return false;
+    return this.now() - this.seenAt < ACTIVATION_MS ? false : null;
   }
 }
 

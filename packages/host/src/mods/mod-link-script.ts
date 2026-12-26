@@ -26,20 +26,29 @@ export const MOD_LINK_SCRIPT = `(function(request) {
         var modified = e.button === 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.download;
         request('open-link', null, { url: link.url, modified: modified }).catch(function(err) { console.warn(err.message); });
       }
-      // Last of all handlers, so a mod's own can prevent it.
-      window.addEventListener(e.type, follow, { once: true });
-      // A handler that stops the click on its way (a link in a clickable row) still leaves the link to be followed:
-      // a microtask runs once that handler is done, before the browser would act on the click.
-      ['stopPropagation', 'stopImmediatePropagation'].forEach(function(name) {
-        var stop = e[name];
-        e[name] = function() {
-          stop.call(e);
-          queueMicrotask(function() {
-            window.removeEventListener(e.type, follow);
-            follow();
-          });
-        };
+      // The mod's own handlers may prevent the click, so this comes after the last of them: at the window, or where one
+      // of them stopped it (a link in a clickable row). That ends with the handlers there, ours the last added.
+      var ended = new AbortController();
+      function last(ev) {
+        if (ev === e && (ev.currentTarget === window || ev.cancelBubble)) follow();
+      }
+      e.composedPath().forEach(function(node) {
+        node.addEventListener(e.type, last, { signal: ended.signal });
+        if (node !== window) node.addEventListener(e.type, last, { capture: true, signal: ended.signal });
       });
+      setTimeout(function() { ended.abort(); });
+      // No handler runs after one that stops the click at once, or at the window on its way down, so ours can't: a
+      // microtask runs once that handler is done, before the browser would act on the click.
+      var stopNow = e.stopImmediatePropagation;
+      e.stopImmediatePropagation = function() {
+        stopNow.call(e);
+        queueMicrotask(follow);
+      };
+      var stop = e.stopPropagation;
+      e.stopPropagation = function() {
+        stop.call(e);
+        if (e.currentTarget === window && e.eventPhase === 1) queueMicrotask(follow);
+      };
     }
     window.addEventListener('click', watch, true);
     window.addEventListener('auxclick', watch, true);

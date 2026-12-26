@@ -194,6 +194,15 @@ function contents() {
       // Electron sends this one only for the page's own input.
       if (frame === app) events.emit('input-event', {}, {type: 'mouseUp'});
     },
+    mouseDown: (frame: {url: string; parent: unknown}) => {
+      events.focusedFrame = frame;
+      events.emit(
+        'before-mouse-event',
+        {},
+        {type: 'mouseDown', button: 'left'},
+      );
+    },
+    move: () => events.emit('before-mouse-event', {}, {type: 'mouseMove'}),
     key: (frame: {url: string; parent: unknown}, input: object) => {
       events.focusedFrame = frame;
       events.emit('before-input-event', {}, {type: 'keyDown', ...input});
@@ -208,7 +217,7 @@ function contents() {
 
 test('a press counts once, for the frame it was made in', () => {
   const {gestures, click, mod, other, inner} = contents();
-  assert.equal(gestures.take('one'), false);
+  assert.equal(gestures.take('one'), null, 'no input seen');
   click(mod);
   assert.equal(gestures.take('two'), false);
   assert.equal(gestures.take('one'), true);
@@ -246,6 +255,26 @@ test('Enter and Space count, other keys, repeats and old presses do not', () => 
   assert.equal(gestures.take('one'), false);
 });
 
+test('typing, a held button and a used press leave no room for an activation', () => {
+  const {gestures, mod, key, click, mouseDown, wait} = contents();
+  key(mod, {key: 'a'});
+  assert.equal(gestures.take('one'), false, 'typing');
+  wait(6_000);
+  assert.equal(gestures.take('one'), null, 'long after it');
+  mouseDown(mod);
+  assert.equal(gestures.take('one'), false, 'before the button is let go');
+  click(mod);
+  assert.equal(gestures.take('one'), true);
+  assert.equal(gestures.take('one'), false, 'the press was used');
+});
+
+test('input that is no activation leaves touch and screen readers their link', () => {
+  const {gestures, mod, key, move} = contents();
+  move();
+  for (const name of ['Control', 'Alt', 'Escape']) key(mod, {key: name});
+  assert.equal(gestures.take('one'), null);
+});
+
 /** A desktop window whose activation is on and whose frame has the focus: only the clocks can refuse. */
 function activation() {
   let now = 0;
@@ -256,7 +285,7 @@ function activation() {
     own,
     at: (ms: number) => (now = ms),
     checks: {
-      take: async () => false,
+      take: async (): Promise<boolean | null> => null,
       active: () => true,
       focused: () => true,
       sinceOwnPress: () => now - own.at,
@@ -276,6 +305,12 @@ test("without Electron's record, the activation counts only when it can't be Wer
   at(5_000);
   assert.equal(await userGesture(checks), true);
   assert.equal(await userGesture(checks), false);
+});
+
+test("the activation doesn't count when Electron saw input that isn't a press to use", async () => {
+  const {checks} = activation();
+  assert.equal(await userGesture({...checks, take: async () => false}), false);
+  assert.equal(await userGesture(checks), true);
 });
 
 test("a press in Electron's record needs no more proof, and can't count again as an activation", async () => {
