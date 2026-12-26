@@ -144,12 +144,13 @@ test('a host on other storage keeps everything there and nothing in the data fol
 
   const usageDir = join(dataDir, 'usage');
   assert.deepEqual(existsSync(usageDir) ? readdirSync(usageDir) : [], []);
-  // Only this computer's own id stays in the folder (with the project and an empty threads folder made up front).
+  // Only this computer's own id and its process's socket stay in the folder (with the project and an empty threads
+  // folder made up front).
   assert.deepEqual(
     readdirSync(dataDir)
       .filter(f => f !== 'project')
       .sort(),
-    ['host-id', 'threads'],
+    ['host-id', 'procs', 'threads'],
   );
 
   assert.deepEqual(readdirSync(join(dataDir, 'threads')), []);

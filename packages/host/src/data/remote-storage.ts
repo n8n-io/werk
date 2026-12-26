@@ -382,6 +382,9 @@ export async function dispatchStorageRpc(
     }
 
     case 'threadLog.acquireLease':
+      // Only apps from before runs ask for one, so whatever this computer still runs is from an app that is gone.
+      await storage.threadLog.runs.disown(String(args[1]));
+
       return storage.threadLog.acquireLease
         ? storage.threadLog.acquireLease(
             String(args[0]),

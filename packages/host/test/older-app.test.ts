@@ -16,6 +16,7 @@ import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
 import {migrate} from '../src/data/pg/migrations.ts';
 import {pgStorage} from '../src/data/pg/pg-storage.ts';
 import type {Sql} from '../src/data/pg/sql.ts';
+import {dispatchStorageRpc} from '../src/data/remote-storage.ts';
 import {foldThread, type LogEntry} from '../src/data/runs/log-entry.ts';
 import {
   FileThreadLog,
@@ -155,6 +156,23 @@ describe('a database an older app went on with', () => {
     await assert.rejects(older(), /continued somewhere else/);
     assert.equal((await storage().runs.run('t'))?.state, 'running');
     await sql.query('update thread_runs set owner_until = 0');
+    await older();
+    assert.equal((await storage().runs.run('t'))?.state, 'idle');
+  });
+
+  test('in the cloud it goes on after a crash of the newer app on the same computer', async () => {
+    const {sql, storage, older} = await database('acct');
+    await cutOff(storage());
+    const ask = (host: string) =>
+      dispatchStorageRpc(
+        pgStorage(sql, {accountId: 'acct'}),
+        'threadLog.acquireLease',
+        ['t', host, 45_000],
+      );
+
+    assert.equal(await ask('other'), false);
+    await assert.rejects(older(), /continued somewhere else/);
+    assert.equal(await ask(PLACE), true);
     await older();
     assert.equal((await storage().runs.run('t'))?.state, 'idle');
   });

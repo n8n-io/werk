@@ -24,6 +24,16 @@ writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 
 const env = testEnv(dir);
 
+/** The store as the app opens it once it knows that whoever ran the thread died. */
+async function reopened(id: string) {
+  const {WorkspaceStore} = await load();
+  const store = await WorkspaceStore.open(null, dir);
+  const owner = (await store.runs.run(id))?.owner;
+  if (owner) await store.runs.disown(owner.slice(0, owner.lastIndexOf('/')));
+
+  return store;
+}
+
 async function load() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
 
@@ -220,7 +230,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   await new Promise(r => setTimeout(r, 50));
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
-  const restarted = await WorkspaceStore.open(null, dir);
+  const restarted = await reopened(thread.id);
   assert.deepEqual(
     (await restarted.runs.open()).map(o => o.id),
     [thread.id],
@@ -393,9 +403,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     {flag: 'a'},
   );
 
-  const data = await (
-    await WorkspaceStore.open(null, dir)
-  ).loadThread(thread.id);
+  const data = await (await reopened(thread.id)).loadThread(thread.id);
 
   assert.equal(data.history.length, 3);
   assert.match(
