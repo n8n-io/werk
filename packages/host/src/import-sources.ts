@@ -721,6 +721,76 @@ function orcaProjects(profilesDir: string, report: Report): string[] {
   });
 }
 
+const T3_STATE_DB = /^state(?:v(\d+))?\.sqlite$/;
+
+/**
+ * The active project workspaces in T3 Code, read from its highest-version state database in `~/.t3/userdata`.
+ * Picking the newest `state*.sqlite` avoids resurrecting deleted or archived projects from a frozen v1 snapshot
+ * kept alongside `statev2.sqlite` after an upgrade.
+ */
+function t3CodeProjects(userdataDir: string, report: Report): string[] {
+  let entries: string[];
+
+  try {
+    entries = readdirSync(userdataDir);
+  } catch {
+    return [];
+  }
+
+  const databases = entries
+    .flatMap(entry => {
+      const match = T3_STATE_DB.exec(entry);
+      if (!match) return [];
+      const file = path.join(userdataDir, entry);
+      if (!exists(file)?.isFile()) return [];
+
+      return [{file, version: match[1] ? Number(match[1]) : 1}];
+    })
+    .sort((a, b) => b.version - a.version);
+
+  const latest = databases[0];
+
+  if (!latest) {
+    if (entries.some(e => !e.startsWith('.'))) report('changed-format');
+
+    return [];
+  }
+
+  const rows = readSqlite(
+    latest.file,
+    db => {
+      const columns = new Set(
+        (
+          db.prepare('PRAGMA table_info(projection_projects)').all() as {
+            name?: unknown;
+          }[]
+        ).map(c => c.name),
+      );
+
+      if (!columns.has('workspace_root')) {
+        report('changed-format');
+
+        return [];
+      }
+
+      const filters: string[] = [];
+      if (columns.has('deleted_at')) filters.push('deleted_at IS NULL');
+      if (columns.has('archived_at')) filters.push('archived_at IS NULL');
+
+      const where = filters.length > 0 ? ` WHERE ${filters.join(' AND ')}` : '';
+
+      return db
+        .prepare(`SELECT workspace_root FROM projection_projects${where}`)
+        .all() as {workspace_root?: unknown}[];
+    },
+    report,
+  );
+
+  return (rows ?? []).flatMap(row =>
+    typeof row.workspace_root === 'string' ? [row.workspace_root] : [],
+  );
+}
+
 const APP_NAMES: Record<ImportAppId, string> = {
   'claude-code': 'Claude Code',
   'claude-desktop': 'Claude Desktop',
@@ -732,6 +802,7 @@ const APP_NAMES: Record<ImportAppId, string> = {
   'gemini-cli': 'Gemini CLI',
   opencode: 'opencode',
   orca: 'Orca',
+  't3-code': 'T3 Code',
 };
 
 function readStandardServers(file: string, report: Report): Json {
@@ -922,6 +993,21 @@ function appReaders(
           servers: [],
           dialect: 'standard',
           projects: orcaProjects(profiles, report),
+          skillDirs: [],
+        };
+      },
+    ],
+    [
+      't3-code',
+      // Only workspaces: T3 Code delegates MCP servers and skills to the underlying agents (Claude Code, Codex, etc.).
+      report => {
+        const userdata = at('.t3', 'userdata');
+        if (!exists(userdata)?.isDirectory()) return undefined;
+
+        return {
+          servers: [],
+          dialect: 'standard',
+          projects: t3CodeProjects(userdata, report),
           skillDirs: [],
         };
       },

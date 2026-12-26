@@ -131,7 +131,7 @@ export const SETTINGS_TABS = [
     icon: WrenchIcon,
     blurb: 'Import from other tools, or reset n8n Werk on this computer.',
     keywords:
-      'import migrate bring over claude code codex cursor orca factory reset clear delete erase wipe all data start over onboarding setup',
+      'import migrate bring over claude code codex cursor orca t3 code t3code factory reset clear delete erase wipe all data start over onboarding setup',
     localOnly: true,
   },
 ] as const;
