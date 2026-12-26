@@ -1110,20 +1110,41 @@ test('findSetups reads active T3 Code workspaces from the highest-version state 
 
   v1.close();
 
+  // Multi-folder T3 Code project: non-repo container with discovered git repos + an explicitly added external folder.
+  const multiContainer = folder('code', 'multi-workspace');
+  const nestedRepo = folder('code', 'multi-workspace', 'svc-a');
+  mkdirSync(join(nestedRepo, '.git'));
+  const addedFolder = folder('code', 'shared-lib');
+  const malformedHost = folder('code', 'malformed-tracked');
+
   const v2 = new DatabaseSync(join(userdata, 'statev2.sqlite'));
   v2.exec(
-    'CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, deleted_at TEXT, archived_at TEXT)',
+    'CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, tracked_folders_json TEXT, deleted_at TEXT, archived_at TEXT)',
   );
 
   const insert = v2.prepare(
-    'INSERT INTO projection_projects (project_id, workspace_root, deleted_at, archived_at) VALUES (?, ?, ?, ?)',
+    'INSERT INTO projection_projects (project_id, workspace_root, tracked_folders_json, deleted_at, archived_at) VALUES (?, ?, ?, ?, ?)',
   );
 
-  insert.run('p1', active, null, null);
-  insert.run('p2', existing, null, null);
-  insert.run('p3', deleted, '2026-11-01T00:00:00.000Z', null);
-  insert.run('p4', archived, null, '2026-11-02T00:00:00.000Z');
-  insert.run('p5', join(home, 'code', 'gone'), null, null);
+  insert.run('p1', active, '[]', null, null);
+  insert.run('p2', existing, '[]', null, null);
+  insert.run('p3', deleted, '[]', '2026-11-01T00:00:00.000Z', null);
+  insert.run('p4', archived, '[]', null, '2026-11-02T00:00:00.000Z');
+  insert.run('p5', join(home, 'code', 'gone'), '[]', null, null);
+  insert.run(
+    'p6',
+    multiContainer,
+    JSON.stringify([
+      {path: nestedRepo, name: 'svc-a', discovered: true},
+      {path: addedFolder, name: 'shared-lib'},
+      {path: join(home, 'code', 'missing-tracked'), name: 'missing'},
+      null,
+    ]),
+    null,
+    null,
+  );
+
+  insert.run('p7', malformedHost, '{not json', null, null);
   v2.close();
 
   for (const platform of ['darwin', 'linux', 'win32'] as const) {
@@ -1142,6 +1163,9 @@ test('findSetups reads active T3 Code workspaces from the highest-version state 
       [
         [active, ['t3-code'], false],
         [existing, ['t3-code'], true],
+        [malformedHost, ['t3-code'], false],
+        [nestedRepo, ['t3-code'], false],
+        [addedFolder, ['t3-code'], false],
       ],
     );
   }

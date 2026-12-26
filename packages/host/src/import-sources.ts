@@ -773,6 +773,10 @@ function t3CodeProjects(userdataDir: string, report: Report): string[] {
         return [];
       }
 
+      const select = columns.has('tracked_folders_json')
+        ? 'workspace_root, tracked_folders_json'
+        : 'workspace_root';
+
       const filters: string[] = [];
       if (columns.has('deleted_at')) filters.push('deleted_at IS NULL');
       if (columns.has('archived_at')) filters.push('archived_at IS NULL');
@@ -780,15 +784,35 @@ function t3CodeProjects(userdataDir: string, report: Report): string[] {
       const where = filters.length > 0 ? ` WHERE ${filters.join(' AND ')}` : '';
 
       return db
-        .prepare(`SELECT workspace_root FROM projection_projects${where}`)
-        .all() as {workspace_root?: unknown}[];
+        .prepare(`SELECT ${select} FROM projection_projects${where}`)
+        .all() as {workspace_root?: unknown; tracked_folders_json?: unknown}[];
     },
     report,
   );
 
-  return (rows ?? []).flatMap(row =>
-    typeof row.workspace_root === 'string' ? [row.workspace_root] : [],
-  );
+  const folders: string[] = [];
+
+  for (const row of rows ?? []) {
+    if (typeof row.workspace_root === 'string')
+      folders.push(row.workspace_root);
+
+    if (typeof row.tracked_folders_json === 'string') {
+      try {
+        const tracked = JSON.parse(row.tracked_folders_json) as unknown;
+
+        if (Array.isArray(tracked)) {
+          for (const entry of tracked) {
+            if (isObject(entry) && typeof entry.path === 'string')
+              folders.push(entry.path);
+          }
+        }
+      } catch {
+        // Malformed tracked_folders_json never drops workspace_root or breaks the scan.
+      }
+    }
+  }
+
+  return folders;
 }
 
 const APP_NAMES: Record<ImportAppId, string> = {
