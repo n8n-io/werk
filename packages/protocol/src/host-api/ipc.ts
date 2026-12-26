@@ -210,6 +210,7 @@ import type {
   BranchPr,
   BtwEvent,
   CatalogProviderSummary,
+  DetectedLocalProvider,
   CloudProgressEvent,
   ConflictState,
   DevDataState,
@@ -428,6 +429,8 @@ export const invokes = {
   /** Re-fetches the models.dev catalog now, bypassing the on-disk cache, and returns the updated list. */
   refreshCatalog: returns<CatalogProviderSummary[]>()(none),
   getProviders: returns<ProviderSummary[]>()(none),
+  /** Probes well-known local inference servers (Ollama, LM Studio) on this machine. */
+  detectLocalProviders: returns<DetectedLocalProvider[]>()(none),
   addCredential: returns<AppSettings>()(z.tuple([CredentialInput])),
   updateCredential: returns<AppSettings>()(z.tuple([Id, CredentialUpdate])),
   removeCredential: returns<AppSettings>()(z.tuple([Id])),

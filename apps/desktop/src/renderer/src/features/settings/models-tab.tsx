@@ -8,6 +8,7 @@ import type {
 import type {
   AppSettings,
   CredentialSummary,
+  DetectedLocalProvider,
   FavoriteModel,
   ModelSummary,
   ProviderSummary,
@@ -47,7 +48,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {
   bifrostRoute,
@@ -99,7 +100,7 @@ export type Run = (action: () => Promise<unknown>) => Promise<void>;
 const CUSTOM = 'custom';
 
 /** How many providers to connect are listed before "Show all"; models.dev has a couple of hundred. */
-const PREVIEW_COUNT = 6;
+const PREVIEW_COUNT = 8;
 
 const effortLabel = (model: ModelSummary, level: string) =>
   model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
@@ -558,6 +559,14 @@ export function ModelsTab({
   onSave: Save;
 }) {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [detectedLocal, setDetectedLocal] = useState<DetectedLocalProvider[]>(
+    [],
+  );
+
+  const [connectingLocalId, setConnectingLocalId] = useState<string | null>(
+    null,
+  );
+
   const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [connectingApiKeyOnly, setConnectingApiKeyOnly] = useState(false);
@@ -574,6 +583,15 @@ export function ModelsTab({
       })
       .catch(() => {});
 
+    if (local()) {
+      host
+        .detectLocalProviders()
+        .then(found => {
+          if (!cancelled) setDetectedLocal(found);
+        })
+        .catch(() => {});
+    }
+
     return () => {
       cancelled = true;
     };
@@ -585,7 +603,15 @@ export function ModelsTab({
 
     try {
       await host.refreshCatalog();
-      setProviders(await host.getProviders());
+      const [nextProviders, nextLocal] = await Promise.all([
+        host.getProviders(),
+        local()
+          ? host.detectLocalProviders().catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      setProviders(nextProviders);
+      setDetectedLocal(nextLocal);
       setError(null);
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -655,6 +681,10 @@ export function ModelsTab({
   }
 
   const connectedIds = new Set(settings.credentials.map(c => c.providerId));
+  const detectedByProvider = new Map<string, DetectedLocalProvider>(
+    detectedLocal.filter(s => s.running).map(s => [s.providerId, s] as const),
+  );
+
   const q = query.trim().toLowerCase();
   const available = providers
     .filter(
@@ -662,12 +692,38 @@ export function ModelsTab({
         !connectedIds.has(p.id) &&
         (!q || `${p.name} ${p.id}`.toLowerCase().includes(q)),
     )
-    // The recommended provider leads, so it's never hidden behind "Show all".
-    .sort(
-      (a, b) =>
+    // Recommended provider leads, followed by any running local servers detected on this machine.
+    .sort((a, b) => {
+      const recDiff =
         Number(b.id === RECOMMENDED_PROVIDER) -
-        Number(a.id === RECOMMENDED_PROVIDER),
-    );
+        Number(a.id === RECOMMENDED_PROVIDER);
+
+      if (recDiff !== 0) return recDiff;
+
+      return (
+        Number(detectedByProvider.has(b.id)) -
+        Number(detectedByProvider.has(a.id))
+      );
+    });
+
+  const quickConnectLocal = async (server: DetectedLocalProvider) => {
+    setConnectingLocalId(server.providerId);
+
+    try {
+      await onCredentials.add({
+        name: server.name,
+        providerId: server.providerId,
+        baseURL: server.baseURL,
+      });
+
+      setQuery('');
+      setError(null);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setConnectingLocalId(null);
+    }
+  };
 
   const shown = q || showAll ? available : available.slice(0, PREVIEW_COUNT);
 
@@ -863,6 +919,7 @@ export function ModelsTab({
           <SettingsCard>
             {shown.map(p => {
               const recommended = suggesting && p.id === RECOMMENDED_PROVIDER;
+              const detected = detectedByProvider.get(p.id);
 
               return (
                 <SettingsRow
@@ -870,6 +927,7 @@ export function ModelsTab({
                   className={cn(
                     'min-h-14 py-3',
                     suggesting &&
+                      !detected &&
                       quietOthers(available, p.id) &&
                       'opacity-60 grayscale transition-[opacity,filter] duration-(--duration-fast) focus-within:opacity-100 focus-within:grayscale-0 hover:opacity-100 hover:grayscale-0',
                   )}
@@ -885,20 +943,42 @@ export function ModelsTab({
                           Recommended
                         </Badge>
                       )}
+                      {detected && (
+                        <Badge
+                          variant="outline"
+                          className="h-[19px] gap-1 rounded-full border-transparent bg-success-soft px-2 text-[11px] font-medium text-success-ink"
+                        >
+                          <span className="size-1.5 rounded-full bg-success-ink" />
+                          Running
+                        </Badge>
+                      )}
                     </span>
                   }
                   description={
-                    p.id === 'bifrost'
-                      ? 'AI gateway · discovers allowed models'
-                      : `${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`
+                    detected
+                      ? `Detected locally · ${detected.modelCount} ${detected.modelCount === 1 ? 'model' : 'models'} ready`
+                      : p.id === 'bifrost'
+                        ? 'AI gateway · discovers allowed models'
+                        : p.id === 'ollama'
+                          ? 'Local models · discovers installed models'
+                          : p.id === 'lmstudio'
+                            ? 'Local models · discovers loaded models'
+                            : `${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`
                   }
                 >
                   <Button
                     size="xs"
-                    variant={recommended ? 'default' : 'outline'}
-                    onClick={() => setConnecting(p.id)}
+                    variant={recommended || detected ? 'default' : 'outline'}
+                    disabled={connectingLocalId === p.id}
+                    onClick={() => {
+                      if (detected) {
+                        void quickConnectLocal(detected);
+                      } else {
+                        setConnecting(p.id);
+                      }
+                    }}
                   >
-                    Connect
+                    {connectingLocalId === p.id ? 'Connecting…' : 'Connect'}
                   </Button>
                 </SettingsRow>
               );

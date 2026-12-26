@@ -8,6 +8,10 @@ import {
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
   discoverOpenAICompatibleModels,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
+  localProviderDef,
   listProviders,
   type ModelConfig,
   ModelUnavailableError,
@@ -259,9 +263,12 @@ function startOpenAICompatibleCredentialCheck(
     probe?.keys ??
     (target.apiKey
       ? {model: target.apiKey}
-      : target.providerId === 'custom'
+      : isKeylessOpenAICompatible(target.providerId, target.adapter)
         ? {keyless: true}
         : {});
+
+  const usesLocalTimeout =
+    isLocalProvider(target.providerId) || isLocalBaseURL(oaiBaseURL);
 
   settings.setCredentialCheck(id, 'checking');
 
@@ -330,9 +337,10 @@ function startOpenAICompatibleCredentialCheck(
 
       for (const candidate of candidates) {
         try {
-          await testModelConnection(
-            resolveModel(minimalReasoning(candidate), keys, {}),
-          );
+          await testModelConnection({
+            ...resolveModel(minimalReasoning(candidate), keys, {}),
+            ...(usesLocalTimeout ? {timeoutMs: 60_000} : {}),
+          });
 
           settings.setCredentialCheck(id, {
             ok: true,
@@ -405,10 +413,13 @@ export function startCredentialCheck(
       target.adapter === 'openai-compatible' &&
       !target.authKind &&
       target.providerId !== BIFROST_PROVIDER_ID &&
-      (target.apiKey || target.providerId === 'custom')
+      (target.apiKey ||
+        isKeylessOpenAICompatible(target.providerId, target.adapter))
     ) {
       const oaiBaseURL =
-        target.baseURL ?? ctx.catalog[target.providerId]?.baseURL;
+        target.baseURL ??
+        ctx.catalog[target.providerId]?.baseURL ??
+        localProviderDef(target.providerId)?.defaultBaseURL;
 
       if (oaiBaseURL) {
         startOpenAICompatibleCredentialCheck(ctx, id, target, oaiBaseURL);
@@ -596,12 +607,14 @@ export function startCredentialCheck(
     target.adapter === 'openai-compatible' &&
     !target.authKind &&
     target.providerId !== BIFROST_PROVIDER_ID &&
-    (probe.keys.model || target.providerId === 'custom')
+    (probe.keys.model ||
+      isKeylessOpenAICompatible(target.providerId, target.adapter))
   ) {
     const oaiBaseURL =
       probe.config.baseURL ??
       target.baseURL ??
-      ctx.catalog[target.providerId]?.baseURL;
+      ctx.catalog[target.providerId]?.baseURL ??
+      localProviderDef(target.providerId)?.defaultBaseURL;
 
     if (oaiBaseURL) {
       startOpenAICompatibleCredentialCheck(ctx, id, target, oaiBaseURL, probe);

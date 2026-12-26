@@ -1,4 +1,4 @@
-import type {CustomModelPrice} from '@n8n-werk/protocol';
+import type {CustomModelPrice, ModelCapabilities} from '@n8n-werk/protocol';
 import type {LanguageModel, streamText} from 'ai';
 
 import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';
@@ -50,6 +50,8 @@ export interface ModelConfig {
   credentialId?: string;
   /** Custom models: the price the user entered. Catalog models are priced from the catalog instead. */
   price?: CustomModelPrice;
+  /** Detected or user-configured capabilities (tools, vision, pdf, reasoning, structuredOutput, streaming). */
+  capabilities?: ModelCapabilities;
 }
 
 /** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
@@ -281,6 +283,7 @@ export interface CustomModelInput {
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
   reasoning: string[] | 'toggle';
   price?: CustomModelPrice;
+  capabilities?: ModelCapabilities;
 }
 
 /** Builds a config for a model the user described by hand. `id` must be unique among their models. */
@@ -310,6 +313,7 @@ export function configFromCustom(
     reasoning,
     effort: defaultEffort(reasoning),
     ...(input.price ? {price: input.price} : {}),
+    ...(input.capabilities ? {capabilities: input.capabilities} : {}),
   };
 }
 
@@ -335,7 +339,7 @@ export function modelFastMode(
 
 export function modelInputs(
   catalog: Catalog,
-  config: Pick<ModelConfig, 'providerId' | 'modelId'>,
+  config: Pick<ModelConfig, 'providerId' | 'modelId' | 'capabilities'>,
 ): ModelInputs {
   const input =
     catalog[config.providerId]?.models.find(m => m.id === config.modelId)
@@ -344,9 +348,14 @@ export function modelInputs(
       ? bifrostModelLookup(catalog, config.modelId).model?.input
       : undefined);
 
-  if (!input) return {...DEFAULT_MODEL_INPUTS};
+  const fallback = input
+    ? {image: input.includes('image'), pdf: input.includes('pdf')}
+    : {...DEFAULT_MODEL_INPUTS};
 
-  return {image: input.includes('image'), pdf: input.includes('pdf')};
+  return {
+    image: config.capabilities?.vision ?? fallback.image,
+    pdf: config.capabilities?.pdf ?? fallback.pdf,
+  };
 }
 
 /** What `--model` picks when it names only a provider. */

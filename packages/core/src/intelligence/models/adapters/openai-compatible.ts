@@ -146,7 +146,10 @@ export function withMaxCompletionTokensFallback(
 }
 
 export const openaiCompatible: Adapter = {
-  create(id, {apiKey, baseURL, headers, providerName}) {
+  create(
+    id,
+    {apiKey, baseURL, headers, supportsStructuredOutputs, providerName},
+  ) {
     if (!baseURL) throw new Error(`${providerName} needs a base URL.`);
 
     return createOpenAICompatible({
@@ -154,6 +157,8 @@ export const openaiCompatible: Adapter = {
       apiKey,
       baseURL,
       headers,
+      includeUsage: true,
+      supportsStructuredOutputs: supportsStructuredOutputs ?? false,
       transformRequestBody: ensureJsonInPrompt,
       fetch: withMaxCompletionTokensFallback(guardedFetch),
     })(id);

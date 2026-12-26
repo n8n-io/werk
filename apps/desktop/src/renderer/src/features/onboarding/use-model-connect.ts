@@ -3,6 +3,7 @@ import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import type {
   AppSettings,
   CatalogModelSummary,
+  DetectedLocalProvider,
   ProviderSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -74,6 +75,16 @@ const LOCAL_CONTEXT = 32_768;
 const isMajor = (id: ProviderId) =>
   (MAJOR_PROVIDERS as readonly string[]).includes(id);
 
+const isLocalProvider = (id: ProviderId) =>
+  id === 'ollama' || id === 'lmstudio';
+
+const defaultLocalURL = (id: ProviderId): string =>
+  id === 'lmstudio'
+    ? 'http://localhost:1234/v1'
+    : id === 'ollama'
+      ? 'http://localhost:11434/v1'
+      : '';
+
 /** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
 const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
   local() && (id === 'anthropic' || id === 'openai') && mode === 'subscription'
@@ -89,6 +100,7 @@ interface Connection {
   /** The settings id of the enabled model, to make it the default again. */
   defaultModelId: string | null;
   connectedAccount: ClaudeSessionInfo | null;
+  baseURL?: string;
 }
 
 const providerRow = (p: ProviderSummary): ProviderRow => ({
@@ -140,6 +152,10 @@ export function useModelConnect({
     [],
   );
 
+  const [detectedLocal, setDetectedLocal] = useState<DetectedLocalProvider[]>(
+    [],
+  );
+
   const [showOthers, setShowOthers] = useState(false);
   /** The provider picked from the full list, kept alongside the pinned ones. */
   const [extra, setExtra] = useState<ProviderId | null>(null);
@@ -181,6 +197,13 @@ export function useModelConnect({
     const desktopApi = local();
 
     if (desktopApi) {
+      void host
+        .detectLocalProviders()
+        .then(found => {
+          if (active) setDetectedLocal(found);
+        })
+        .catch(() => {});
+
       void desktopApi
         .subscriptionCliStatus('anthropic')
         .then(status => {
@@ -254,12 +277,39 @@ export function useModelConnect({
   }, [pinnedRows, extra, catalogProviders]);
 
   const allProviders = useMemo<ProviderRow[]>(() => {
-    const others = catalogProviders.filter(
-      p => !PINNED.some(x => x.id === p.id),
+    const detectedMap = new Map<string, DetectedLocalProvider>(
+      detectedLocal.filter(s => s.running).map(s => [s.providerId, s] as const),
     );
 
-    return [...pinnedRows, ...others.map(providerRow), CUSTOM_ROW];
-  }, [pinnedRows, catalogProviders]);
+    const others = catalogProviders
+      .filter(p => !PINNED.some(x => x.id === p.id))
+      .sort(
+        (a, b) => Number(detectedMap.has(b.id)) - Number(detectedMap.has(a.id)),
+      )
+      .map((p): ProviderRow => {
+        const det = detectedMap.get(p.id);
+
+        if (det) {
+          return {
+            id: p.id,
+            name: p.name,
+            detail: `Running · ${det.modelCount} ${det.modelCount === 1 ? 'model' : 'models'}`,
+          };
+        }
+
+        if (p.id === 'ollama') {
+          return {id: p.id, name: p.name, detail: 'Local models · Ollama'};
+        }
+
+        if (p.id === 'lmstudio') {
+          return {id: p.id, name: p.name, detail: 'Local models · LM Studio'};
+        }
+
+        return providerRow(p);
+      });
+
+    return [...pinnedRows, ...others, CUSTOM_ROW];
+  }, [pinnedRows, catalogProviders, detectedLocal]);
 
   /** Changing the URL or key after connecting drops the saved credential so Connect starts over. */
   const resetConnection = useCallback(() => {
@@ -303,6 +353,11 @@ export function useModelConnect({
           connectedModel,
           defaultModelId,
           connectedAccount,
+          ...(provider === BIFROST
+            ? {baseURL: bifrostBaseURL}
+            : isLocalProvider(provider) || provider === LOCAL
+              ? {baseURL: localBaseURL}
+              : {}),
         });
       } else {
         resetConnection();
@@ -321,6 +376,14 @@ export function useModelConnect({
       setConnectedModel(next?.connectedModel ?? null);
       setDefaultModelId(next?.defaultModelId ?? null);
       setConnectedAccount(next?.connectedAccount ?? null);
+
+      if (next?.baseURL !== undefined) {
+        if (id === BIFROST) setBifrostBaseURL(next.baseURL);
+        else if (isLocalProvider(id) || id === LOCAL)
+          setLocalBaseURL(next.baseURL);
+      }
+
+      return Boolean(next);
     },
     [
       provider,
@@ -332,6 +395,8 @@ export function useModelConnect({
       connectedModel,
       defaultModelId,
       connectedAccount,
+      bifrostBaseURL,
+      localBaseURL,
       resetConnection,
     ],
   );
@@ -339,13 +404,23 @@ export function useModelConnect({
   const pickProvider = useCallback(
     (id: ProviderId, clearKey = true, mode = authMode, restore = true) => {
       if (id === provider) return;
-      switchConnection(id, mode, restore);
+      const restored = switchConnection(id, mode, restore);
       setProvider(id);
       if (clearKey) setApiKey('');
+
+      if (!restored) {
+        if (isLocalProvider(id)) {
+          const det = detectedLocal.find(s => s.running && s.providerId === id);
+          setLocalBaseURL(det?.baseURL ?? defaultLocalURL(id));
+        } else if (id === LOCAL) {
+          setLocalBaseURL('');
+        }
+      }
+
       if (!PINNED.some(p => p.id === id)) setExtra(id);
       else if (id === 'openrouter' || id === BIFROST) setExtra(null);
     },
-    [provider, authMode, switchConnection],
+    [provider, authMode, switchConnection, detectedLocal],
   );
 
   const handleKeyChange = useCallback(
@@ -440,7 +515,7 @@ export function useModelConnect({
    */
   const waitForCheck = useCallback(
     async (id: string, attempt: number) => {
-      const deadline = Date.now() + 40_000;
+      const startedAt = Date.now();
 
       for (;;) {
         if (!mountedRef.current || attemptRef.current !== attempt) {
@@ -454,8 +529,16 @@ export function useModelConnect({
         }
 
         const credential = s.credentials.find(c => c.id === id);
+        // Local servers may cold-load a model (host allows 60s per candidate, up to 3 candidates).
+        const timeoutMs =
+          credential?.isLocal || isLocalProvider(provider) || provider === LOCAL
+            ? 190_000
+            : 40_000;
 
-        if (credential?.status !== 'checking' || Date.now() > deadline) {
+        if (
+          credential?.status !== 'checking' ||
+          Date.now() > startedAt + timeoutMs
+        ) {
           onSettings(s);
 
           return credential;
@@ -464,7 +547,7 @@ export function useModelConnect({
         await new Promise(r => setTimeout(r, 300));
       }
     },
-    [onSettings],
+    [onSettings, provider],
   );
 
   const isSubscriptionProvider =
@@ -595,6 +678,13 @@ export function useModelConnect({
           baseURL: baseURL.trim(),
           apiKey: apiKey.trim() || undefined,
         };
+      } else if (isLocalProvider(provider)) {
+        credentialInput = {
+          name: providerInfo.name,
+          providerId: provider,
+          baseURL: baseURL.trim() || defaultLocalURL(provider),
+          apiKey: apiKey.trim() || undefined,
+        };
       } else if (provider === BIFROST) {
         credentialInput = {
           name: 'Bifrost',
@@ -644,7 +734,7 @@ export function useModelConnect({
 
       setCredentialId(credential.id);
 
-      if (provider === LOCAL) {
+      if (provider === LOCAL || isLocalProvider(provider)) {
         const discovered = await host
           .discoverCredentialModels(credential.id)
           .catch(() => []);
@@ -742,8 +832,11 @@ export function useModelConnect({
     await run(async () => {
       if (!credentialId || !modelId.trim()) return;
       const pickedId = modelId.trim();
+      const inDiscoveredCatalog = catalog.some(m => m.id === pickedId);
+      const isLocalLike = provider === LOCAL || isLocalProvider(provider);
+      const effectiveProviderId = provider === LOCAL ? 'custom' : provider;
       const name = await enableModel(
-        provider === LOCAL
+        isLocalLike && !inDiscoveredCatalog
           ? {
               kind: 'custom',
               name: pickedId,
@@ -752,13 +845,18 @@ export function useModelConnect({
               contextWindow: LOCAL_CONTEXT,
               reasoning: [],
             }
-          : {kind: 'catalog', providerId: provider, modelId, credentialId},
+          : {
+              kind: 'catalog',
+              providerId: effectiveProviderId,
+              modelId: pickedId,
+              credentialId,
+            },
         credentialId,
       );
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
-      if (provider === LOCAL) {
+      if (isLocalLike) {
         const afterTest = await host.testCredential(credentialId);
         if (!mountedRef.current || attemptRef.current !== attempt) return;
         onSettings(afterTest);
@@ -799,6 +897,7 @@ export function useModelConnect({
     run,
     credentialId,
     modelId,
+    catalog,
     enableModel,
     provider,
     onSettings,

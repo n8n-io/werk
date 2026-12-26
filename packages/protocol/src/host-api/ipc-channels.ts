@@ -8,6 +8,7 @@ export const invokeChannels = {
   getCatalog: 'catalog:list',
   refreshCatalog: 'catalog:refresh',
   getProviders: 'provider:list',
+  detectLocalProviders: 'provider:detect-local',
   addCredential: 'credential:add',
   updateCredential: 'credential:update',
   removeCredential: 'credential:remove',

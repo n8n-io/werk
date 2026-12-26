@@ -10,9 +10,12 @@ import {
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  detectLocalProviders,
   discoverOpenAICompatibleModels,
   inspectClaudeCliSession,
+  isLocalProvider,
   listProviders,
+  localProviderDef,
   minimalReasoning,
   resolveModel,
   testModelConnection,
@@ -39,6 +42,7 @@ type SettingsHandlers = Pick<
   | 'getCatalog'
   | 'refreshCatalog'
   | 'getProviders'
+  | 'detectLocalProviders'
   | 'addCredential'
   | 'updateCredential'
   | 'removeCredential'
@@ -282,9 +286,18 @@ export function settingsHandlers(
           modelCount: ctx.catalog[id]?.models.length ?? 0,
           docUrl:
             ctx.catalog[id]?.docUrl ??
+            localProviderDef(id)?.docUrl ??
             (id === BIFROST_PROVIDER_ID ? BIFROST_DOC_URL : undefined),
+          ...(isLocalProvider(id) ? {local: true} : {}),
         }),
       );
+    },
+
+    async detectLocalProviders() {
+      if (ctx.env.cloudOnly) return [];
+      await ctx.refreshCatalog();
+
+      return detectLocalProviders(ctx.catalog);
     },
 
     addCredential: credential =>
@@ -499,7 +512,7 @@ export function settingsHandlers(
             : catalogModels);
 
         return models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          ({
             id,
             name,
             contextWindow,
@@ -507,6 +520,16 @@ export function settingsHandlers(
             cost,
             releaseDate,
             lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
           }),
         );
       }
@@ -559,7 +582,7 @@ export function settingsHandlers(
               : catalogModels);
 
         return models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          ({
             id,
             name,
             contextWindow,
@@ -567,6 +590,16 @@ export function settingsHandlers(
             cost,
             releaseDate,
             lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
           }),
         );
       }
@@ -606,7 +639,7 @@ export function settingsHandlers(
         const models = discovered ?? catalogModels;
 
         return models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          ({
             id,
             name,
             contextWindow,
@@ -614,6 +647,16 @@ export function settingsHandlers(
             cost,
             releaseDate,
             lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
           }),
         );
       } else {
