@@ -904,9 +904,11 @@ export function TodosPage({
   const defaultPlannedFor =
     view === 'today' ? 'today' : view === 'tomorrow' ? 'tomorrow' : null;
 
-  const activeSourceLabel = view.startsWith('source:')
-    ? sourceById.get(view.slice('source:'.length) as TodoSourceId)?.label
+  const activeSource = view.startsWith('source:')
+    ? sourceById.get(view.slice('source:'.length) as TodoSourceId)
     : undefined;
+
+  const activeSourceLabel = activeSource?.label;
 
   return (
     <Page wide>
@@ -992,6 +994,30 @@ export function TodosPage({
           </div>
         )}
 
+        {/* Active source warning / sync error banner */}
+        {activeSource?.error && (
+          <div
+            role="status"
+            className={cn(
+              'mb-3 flex items-start justify-between gap-3 rounded-lg px-3 py-2 text-[12px] leading-relaxed',
+              activeSource.connectionState === 'connected'
+                ? 'bg-warning-soft text-warning-ink'
+                : 'bg-error-soft text-error-ink',
+            )}
+          >
+            <span className="min-w-0">{activeSource.error}</span>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setSourcesOpen(true)}
+              className="shrink-0"
+            >
+              Sources
+            </Button>
+          </div>
+        )}
+
         {/* Loading / Empty / Grouped task cards */}
         {loading && !snapshot ? (
           <div className="flex items-center justify-center py-16 text-[12.5px] text-muted-soft">
@@ -1024,7 +1050,7 @@ export function TodosPage({
                       <TaskRow
                         key={task.id}
                         task={task}
-                        capabilities={sourceById.get(task.source)?.capabilities}
+                        capabilities={task.capabilities}
                         selected={selectedId === task.id}
                         running={runningId === task.id}
                         onSelect={() => selectTask(task.id, true)}

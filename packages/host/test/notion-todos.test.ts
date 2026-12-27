@@ -141,11 +141,31 @@ function fakeMcp(
 
 const json = (v: unknown): Reply => ({ok: true, text: JSON.stringify(v)});
 
+/** Extract the required top-level data object from a notion-query-data-sources call. */
+function queryData(args: Record<string, unknown>): Record<string, unknown> {
+  assert.ok(
+    args.data && typeof args.data === 'object',
+    'notion-query-data-sources requires a top-level data object',
+  );
+
+  return args.data as Record<string, unknown>;
+}
+
 /** The page and properties of each status write, in order. */
 function updates(calls: Array<{tool: string; args: Record<string, unknown>}>) {
   return calls
     .filter(c => c.tool === 'notion-update-page')
-    .map(c => c.args.data as {page_id: string; properties: unknown});
+    .map(c => {
+      assert.equal(
+        c.args.data,
+        undefined,
+        'notion-update-page takes top-level args, not a data wrapper',
+      );
+
+      assert.equal(c.args.command, 'update_properties');
+
+      return c.args as {page_id: string; properties: unknown};
+    });
 }
 
 const workspace = {
@@ -164,7 +184,7 @@ const workspace = {
           text: '<page></page>',
         }),
   'notion-query-data-sources': (args: Record<string, unknown>) =>
-    args.data_source_url === SOURCE
+    queryData(args).data_source_url === SOURCE
       ? json(ROWS)
       : {ok: false, text: '', error: 'unknown data source'},
 };
@@ -257,8 +277,12 @@ describe('notion todo sync', () => {
     await TODO_ADAPTERS.notion.sync(mcp, config);
 
     const query = calls.find(c => c.tool === 'notion-query-data-sources');
-    assert.equal(query?.args.data_source_url, SOURCE);
-    assert.equal(query?.args.mode, 'rows');
+    assert.equal(
+      query ? queryData(query.args).data_source_url : undefined,
+      SOURCE,
+    );
+
+    assert.equal(query ? queryData(query.args).mode : undefined, 'rows');
     assert.ok(!('query' in (query?.args ?? {})));
     assert.deepEqual(
       calls.filter(c => c.tool === 'notion-fetch').map(c => c.args.id),
@@ -392,7 +416,7 @@ describe('notion todo sync', () => {
     assert.deepEqual(
       calls
         .filter(c => c.tool === 'notion-query-data-sources')
-        .map(c => c.args.data_source_url),
+        .map(c => queryData(c.args).data_source_url),
       [SOURCE],
     );
 
@@ -482,7 +506,7 @@ describe('notion todo sync', () => {
           return json({...DATABASE_FETCH, text});
         },
         'notion-query-data-sources': args => {
-          const url = String(args.data_source_url);
+          const url = String(queryData(args).data_source_url);
           const key = url.slice(13, 21) + url.slice(-12);
 
           return json({
@@ -530,6 +554,7 @@ describe('notion todo sync', () => {
       sixDatabases.error ?? '',
       /only the first 5 databases the search found were read/,
     );
+
     assert.doesNotMatch(sixDatabases.error ?? '', /data sources|rows|shown/);
 
     // The sixth database, unread, may hold the tasks the first five don't.
@@ -544,6 +569,7 @@ describe('notion todo sync', () => {
       sixtyRows.error ?? '',
       /only 50 of your 60 assigned tasks are shown/,
     );
+
     assert.doesNotMatch(sixtyRows.error ?? '', /data sources|rows|databases/);
   });
 
@@ -598,7 +624,7 @@ describe('notion todo sync', () => {
     const {mcp, calls} = fakeMcp({
       ...workspace,
       'notion-query-data-sources': args =>
-        args.start_cursor === 'page-2'
+        queryData(args).start_cursor === 'page-2'
           ? json({...ROWS, has_more: false})
           : json({
               has_more: true,
@@ -611,7 +637,7 @@ describe('notion todo sync', () => {
     const queries = calls.filter(c => c.tool === 'notion-query-data-sources');
 
     assert.equal(queries.length, 2);
-    assert.equal(queries[1]!.args.start_cursor, 'page-2');
+    assert.equal(queryData(queries[1]!.args).start_cursor, 'page-2');
     assert.equal(res.error, undefined);
     assert.equal(res.items.length, 3);
   });
@@ -623,7 +649,7 @@ describe('notion todo sync', () => {
         json({
           ...ROWS,
           has_more: true,
-          next_cursor: `after-${String(args.start_cursor ?? '0')}`,
+          next_cursor: `after-${String(queryData(args).start_cursor ?? '0')}`,
         }),
     });
 
@@ -715,7 +741,7 @@ describe('notion todo sync', () => {
       ...workspace,
       'notion-fetch': () => json({...DATABASE_FETCH, text}),
       'notion-query-data-sources': args =>
-        args.data_source_url === SOURCE
+        queryData(args).data_source_url === SOURCE
           ? json(ROWS)
           : {ok: false, text: '', error: 'timed out'},
     });
@@ -1493,7 +1519,7 @@ describe('notion todo status options', () => {
     assert.deepEqual(
       calls
         .filter(c => c.tool === 'notion-query-data-sources')
-        .map(c => c.args.data_source_url),
+        .map(c => queryData(c.args).data_source_url),
       [SOURCE],
     );
 
@@ -1677,5 +1703,311 @@ describe('notion todo status options', () => {
       ),
       [{Status: 'TO_DO'}, {Status: 'SHIPPED_TO_PROD'}, {Status: 'DONE_BY_QA'}],
     );
+  });
+});
+
+describe('notion official MCP protocol and URL scopes', () => {
+  it('parses official Notion MCP status groups object, sends server-side me filter, and extracts due/priority/team/assignee', async () => {
+    const dbFetch = {
+      metadata: {type: 'database'},
+      title: 'Tasks',
+      url: DB,
+      text: [
+        `<database url="${DB}">`,
+        `<data-source url="${SOURCE}" database-url="${DB}">`,
+        '<data-source-state>',
+        JSON.stringify({
+          name: 'Engineering Tasks',
+          schema: {
+            Name: {name: 'Name', type: 'title'},
+            Assign: {name: 'Assign', type: 'person'},
+            'Due Date': {name: 'Due Date', type: 'date'},
+            Priority: {
+              name: 'Priority',
+              type: 'select',
+              options: [{name: 'P0'}, {name: 'P1'}],
+            },
+            Status: {
+              name: 'Status',
+              type: 'status',
+              groups: {
+                to_do: [{name: 'Backlog'}, {name: 'Next'}],
+                in_progress: [{name: 'In progress'}],
+                complete: [{name: 'Done'}, {name: 'Canceled'}],
+              },
+            },
+          },
+        }),
+        '</data-source-state>',
+        '</data-source>',
+        '</database>',
+      ].join('\n'),
+    };
+
+    const {mcp, calls} = fakeMcp({
+      'notion-get-self': () =>
+        json({
+          workspace: {id: 'w', name: 'n8n'},
+          user: {id: ME, type: 'person', name: 'Riqwan'},
+        }),
+      'notion-search': () => json(SEARCH),
+      'notion-fetch': () => json(dbFetch),
+      'notion-query-data-sources': args => {
+        const d = queryData(args);
+        assert.equal(d.mode, 'rows');
+        assert.equal(d.data_source_url, SOURCE);
+        assert.deepEqual(d.filter, {
+          type: 'group',
+          operator: 'or',
+          filters: [
+            {
+              type: 'property',
+              property: 'Assign',
+              propertyType: 'person',
+              operator: 'person_contains',
+              value: {type: 'relative', value: 'me'},
+            },
+          ],
+        });
+
+        return json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(1),
+              Name: 'Ship Notion sync',
+              Assign: `["user://${ME}"]`,
+              Status: 'Next',
+              'date:Due Date:start': '2026-12-30T09:00:00.000Z',
+              Priority: 'P0',
+            },
+          ],
+        });
+      },
+      'notion-update-page': () => json({ok: true}),
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: 'assigned-to-me',
+    });
+
+    assert.equal(synced.connectionState, 'connected');
+    assert.equal(synced.error, undefined);
+    assert.equal(synced.items.length, 1);
+
+    const item = synced.items[0]!;
+    assert.equal(item.title, 'Ship Notion sync');
+    assert.equal(item.remoteDue, '2026-12-30');
+    assert.equal(item.priority, 'P0');
+    assert.equal(item.team, 'Engineering Tasks');
+    assert.equal(item.assignee, 'Riqwan');
+    assert.equal(item.remoteStatus?.label, 'Next');
+    assert.equal(item.remoteStatus?.type, 'unstarted');
+    assert.deepEqual(
+      item.statusOptions?.map(o => [o.label, o.type]),
+      [
+        ['Backlog', 'backlog'],
+        ['Next', 'unstarted'],
+        ['In progress', 'started'],
+        ['Done', 'completed'],
+        ['Canceled', 'canceled'],
+      ],
+    );
+
+    const updated = await TODO_ADAPTERS.notion.update!(
+      mcp,
+      {id: 'notion', enabled: true},
+      item,
+      {completed: true},
+    );
+
+    assert.equal(updated?.remoteStatus?.label, 'Done');
+    assert.deepEqual(updates(calls), [
+      {
+        page_id: item.externalId,
+        command: 'update_properties',
+        properties: {Status: 'Done'},
+      },
+    ]);
+  });
+
+  it('keeps readOnly status properties read-only and refuses to write them', async () => {
+    const dbFetch = {
+      text: [
+        `<data-source url="${SOURCE}">`,
+        '<data-source-state>',
+        JSON.stringify({
+          name: 'Synced DB',
+          schema: {
+            Name: {type: 'title'},
+            Assignee: {type: 'person'},
+            Status: {
+              type: 'status',
+              readOnly: true,
+              groups: {to_do: [{name: 'Open'}], complete: [{name: 'Done'}]},
+            },
+          },
+        }),
+        '</data-source-state>',
+        '</data-source>',
+      ].join('\n'),
+    };
+
+    const {mcp} = fakeMcp({
+      ...workspace,
+      'notion-fetch': () => json(dbFetch),
+      'notion-query-data-sources': () =>
+        json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(1),
+              Name: 'Synced row',
+              Assignee: `["user://${ME}"]`,
+              Status: 'Open',
+            },
+          ],
+        }),
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: 'assigned-to-me',
+    });
+
+    assert.equal(synced.items.length, 1);
+    assert.deepEqual(synced.items[0]!.statusOptions, []);
+    assert.equal(synced.items[0]!.statusProperty, undefined);
+  });
+
+  it('syncs a specific Notion database URL directly without searching for task', async () => {
+    const roadmapDb =
+      'https://app.notion.com/p/99999999999999999999999999999999';
+
+    const roadmapSrc = 'collection://99999999-9999-4999-8999-999999999999';
+    const {mcp, calls} = fakeMcp({
+      'notion-get-self': () =>
+        json({user: {id: ME, type: 'person', name: 'Riqwan'}}),
+      'notion-fetch': args => {
+        assert.equal(args.id, roadmapDb);
+
+        return json({
+          text: [
+            `<data-source url="${roadmapSrc}">`,
+            '<data-source-state>',
+            JSON.stringify({
+              name: 'Product Roadmap',
+              schema: {
+                Name: {type: 'title'},
+                Owner: {type: 'person'},
+                Status: {
+                  type: 'status',
+                  groups: {
+                    to_do: [{name: 'Planned'}],
+                    complete: [{name: 'Shipped'}],
+                  },
+                },
+              },
+            }),
+            '</data-source-state>',
+            '</data-source>',
+          ].join('\n'),
+        });
+      },
+      'notion-query-data-sources': args => {
+        const d = queryData(args);
+        assert.equal(d.mode, 'rows');
+        assert.equal(d.data_source_url, roadmapSrc);
+
+        return json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(7),
+              Name: 'Q1 launch',
+              Owner: `["user://${ME}"]`,
+              Status: 'Planned',
+            },
+          ],
+        });
+      },
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: roadmapDb,
+    });
+
+    assert.equal(synced.connectionState, 'connected');
+    assert.equal(synced.error, undefined);
+    assert.ok(!calls.some(c => c.tool === 'notion-search'));
+    assert.equal(synced.items.length, 1);
+    assert.equal(synced.items[0]!.title, 'Q1 launch');
+    assert.equal(synced.items[0]!.team, 'Product Roadmap');
+  });
+
+  it('syncs a Notion saved view URL using mode: view and keeps schema status options', async () => {
+    const viewUrl =
+      'https://www.notion.so/n8n/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?v=1234567890abcdef1234567890abcdef';
+
+    const {mcp} = fakeMcp({
+      'notion-fetch': args => {
+        assert.equal(
+          args.id,
+          'https://www.notion.so/n8n/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        );
+
+        return json({
+          text: [
+            `<data-source url="${SOURCE}">`,
+            '<data-source-state>',
+            JSON.stringify({
+              name: 'My View DB',
+              schema: {
+                Name: {type: 'title'},
+                Status: {
+                  type: 'status',
+                  groups: {to_do: [{name: 'Todo'}], complete: [{name: 'Done'}]},
+                },
+              },
+            }),
+            '</data-source-state>',
+            '</data-source>',
+          ].join('\n'),
+        });
+      },
+      'notion-query-data-sources': args => {
+        const d = queryData(args);
+        assert.equal(d.mode, 'view');
+        assert.equal(d.view_url, viewUrl);
+
+        return json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(8),
+              Name: 'From saved view',
+              Status: 'Todo',
+            },
+          ],
+        });
+      },
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: viewUrl,
+    });
+
+    assert.equal(synced.connectionState, 'connected');
+    assert.equal(synced.items.length, 1);
+    assert.equal(synced.items[0]!.title, 'From saved view');
+    assert.equal(synced.items[0]!.team, 'My View DB');
+    assert.equal(synced.items[0]!.statusOptions?.length, 2);
   });
 });

@@ -450,9 +450,17 @@ function TodoRightSidebarBody({
           <div className="flex flex-col">
             <DetailRow label="Status">
               {statusReadOnly ? (
-                <span className="truncate text-ink">
-                  {task.remoteStatus?.label ??
-                    (task.completed ? 'Completed' : 'Open')}
+                <span
+                  className="inline-flex min-w-0 items-center gap-1.5 text-ink"
+                  title="Status can't be edited from n8n Werk for this item"
+                >
+                  <span className="truncate">
+                    {task.remoteStatus?.label ??
+                      (task.completed ? 'Completed' : 'Open')}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-muted-soft">
+                    (read-only)
+                  </span>
                 </span>
               ) : hasWorkflowStatus ? (
                 <SettingsSelect
