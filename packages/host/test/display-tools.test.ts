@@ -16,7 +16,7 @@ import {pageTools} from '../src/canvas/page.ts';
 import {viewTools} from '../src/canvas/view-tools.ts';
 import {displayTools} from '../src/composition/tools.ts';
 
-function makeDisplay(directView: boolean) {
+function makeDisplay(directView: boolean, canAskUser = true) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-display-'));
 
   return displayTools({
@@ -30,6 +30,7 @@ function makeDisplay(directView: boolean) {
       choices: new ThemeChoices(path.join(dir, 'themes.json')),
     }),
     directView,
+    canAskUser,
   });
 }
 
@@ -95,6 +96,14 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
 
   const displaySection = provider.sections?.find(s => s.title === 'Display');
   assert.match(displaySection?.body ?? '', /show_view.*direct tool/);
+  assert.match(displaySection?.body ?? '', /ask_user/);
+});
+
+test('unattended sessions omit ask_user guidance from Display', () => {
+  const provider = makeDisplay(false, false);
+  const displaySection = provider.sections?.find(s => s.title === 'Display');
+
+  assert.doesNotMatch(displaySection?.body ?? '', /ask_user/);
 });
 
 test('show_page attaches inspector screenshots to ToolResult.images for dir previews', async () => {

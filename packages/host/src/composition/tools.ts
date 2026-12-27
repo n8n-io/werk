@@ -618,6 +618,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
         }),
         directView: Boolean(ctx.bots.ofThread(threadId)),
+        canAskUser: !store.thread(threadId)?.unattended,
       }),
       commentTools({threadDir: store.attachmentsDir(threadId)}),
       ...(env.desktop?.browser
@@ -678,11 +679,13 @@ export function displayTools({
   view,
   page,
   directView,
+  canAskUser = true,
 }: {
   guide: ToolProvider;
   view: ToolProvider;
   page: ToolProvider;
   directView: boolean;
+  canAskUser?: boolean;
 }): ToolProvider {
   const deferredTools = {
     ...guide.tools,
@@ -703,7 +706,11 @@ export function displayTools({
       "- `show_page` with `html` (in the tool catalog's `display` namespace): renders inline inside the reply at chat width, auto-sized, following the app's light or dark theme via the canvas kit, with a pop-out button. Load the `canvas` skill before calling it so you use the kit's helpers and theme variables instead of raw colours. Fits flows, diagrams (including Mermaid: raw markdown ```mermaid fences do not render in chat), charts, and visual explanations.",
       "- `show_page` with `dir` (in the tool catalog's `display` namespace): renders as a thumbnail card (or side-by-side `pages[]` tabs) that opens full size in a tab or split pane from static files built into this thread's pages folder (sandboxed, no network). Load the `prototype` skill before calling it. Fits interactive prototypes, real component renders, before/after UI options, and rich standalone HTML pages.",
       "- `show_code_guide` (in the tool catalog's `display` namespace): opens a side-by-side interactive code walkthrough with snapshotted files, ordered line-range notes, a jump navigator, and optional per-step diagrams. Fits explaining an implementation or walking through source files.",
-      "- `ask_user`: a blocking mid-turn question card that waits for the user's answer before you continue. Fits decisions or missing details you need before acting.",
+      ...(canAskUser
+        ? [
+            "- `ask_user`: a blocking mid-turn question card that waits for the user's answer before you continue. Fits decisions or missing details you need before acting.",
+          ]
+        : []),
       'When you show a card, page, or guide, keep the surrounding text short and avoid repeating what the visual already shows.',
     ].join('\n'),
   };

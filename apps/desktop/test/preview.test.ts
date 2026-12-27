@@ -790,3 +790,40 @@ test('pageTools stores local-sandbox previews locally only, and uploads cloud-sa
     'expected CAS asset in blobs',
   );
 });
+
+test('previewSrc normalizes legacy rokura-preview:// URLs for desktop and rewrites both schemes for web', async () => {
+  const {previewSrc} = await import('../src/renderer/src/lib/host.ts');
+  const origWindow = (globalThis as {window?: unknown}).window;
+
+  try {
+    (globalThis as {window: unknown}).window = {
+      n8nWerk: {capabilities: {local: true}},
+    };
+
+    assert.equal(
+      previewSrc('rokura-preview://stage/123/file.png'),
+      'werk-preview://stage/123/file.png',
+    );
+
+    assert.equal(
+      previewSrc('werk-preview://mod/foo/index.html'),
+      'werk-preview://mod/foo/index.html',
+    );
+
+    (globalThis as {window: unknown}).window = {
+      n8nWerk: {capabilities: {local: false}},
+    };
+
+    assert.equal(
+      previewSrc('rokura-preview://stage/123/file.png'),
+      '/_preview/stage/123/file.png',
+    );
+
+    assert.equal(
+      previewSrc('werk-preview://mod/foo/index.html'),
+      '/_preview/mod/foo/index.html',
+    );
+  } finally {
+    (globalThis as {window?: unknown}).window = origWindow;
+  }
+});
