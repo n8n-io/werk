@@ -279,6 +279,8 @@ export class CloudSyncEngine {
   private readonly conflictedThreads = new Set<string>();
   /** Durable map of threadId -> Cloud base event count for conflicts whose Cloud copy was forked locally and whose local revision is awaiting upload. */
   private readonly pendingConflictBases = new Map<string, number>();
+  /** Monotonic per-thread upload generation so a stale remote fetch started before an upload completed is discarded. */
+  private readonly threadUploadGen = new Map<string, number>();
   private pendingRemoteResync = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
@@ -887,6 +889,22 @@ export class CloudSyncEngine {
 
     try {
       if (typeof scope === 'object' && 'threadId' in scope) {
+        if (this.conflictedThreads.has(scope.threadId)) {
+          return;
+        }
+
+        if (
+          this.dirtyThreads.has(scope.threadId) ||
+          this.inflightThreads.has(scope.threadId) ||
+          this.pendingConflictBases.has(scope.threadId)
+        ) {
+          this.pendingRemoteResync = true;
+
+          return;
+        }
+
+        const uploadGenBefore = this.threadUploadGen.get(scope.threadId) ?? 0;
+
         const res = await this.postJson<{
           version: 1;
           threads: Record<string, ThreadData>;
@@ -894,17 +912,21 @@ export class CloudSyncEngine {
 
         if (this.stopped) return;
 
-        // If local has unsent, in-flight, or conflicted edits for this thread, do not overwrite it with the remote copy.
+        // If an upload or conflict recovery completed during the fetch, or a new local edit arrived,
+        // discard this potentially stale response so it cannot overwrite the newer local state.
         if (this.conflictedThreads.has(scope.threadId)) {
           return;
         }
+
+        const uploadCompletedDuringFetch =
+          (this.threadUploadGen.get(scope.threadId) ?? 0) !== uploadGenBefore;
 
         const hasLocalEdit =
           this.dirtyThreads.has(scope.threadId) ||
           this.inflightThreads.has(scope.threadId) ||
           this.pendingConflictBases.has(scope.threadId);
 
-        if (hasLocalEdit) {
+        if (hasLocalEdit || uploadCompletedDuringFetch) {
           this.pendingRemoteResync = true;
 
           return;
@@ -1007,6 +1029,10 @@ export class CloudSyncEngine {
               i + THREAD_FETCH_BATCH_SIZE,
             );
 
+            const gensBefore = new Map(
+              batchIds.map(id => [id, this.threadUploadGen.get(id) ?? 0]),
+            );
+
             const res = await this.postJson<{
               version: 1;
               threads: Record<string, ThreadData>;
@@ -1014,7 +1040,7 @@ export class CloudSyncEngine {
 
             if (this.stopped) break;
 
-            // Re-check dirty/in-flight/conflicted after the async fetch so edits made while fetching are never overwritten.
+            // Re-check dirty/in-flight/conflicted and upload generation after the async fetch so stale responses never overwrite newer local state.
             const fetched: Record<string, ThreadData> = {};
 
             for (const [id, data] of Object.entries(res.threads ?? {})) {
@@ -1023,7 +1049,9 @@ export class CloudSyncEngine {
               if (
                 this.dirtyThreads.has(id) ||
                 this.inflightThreads.has(id) ||
-                this.pendingConflictBases.has(id)
+                this.pendingConflictBases.has(id) ||
+                (this.threadUploadGen.get(id) ?? 0) !==
+                  (gensBefore.get(id) ?? 0)
               ) {
                 this.pendingRemoteResync = true;
                 continue;
@@ -1147,6 +1175,7 @@ export class CloudSyncEngine {
 
         for (const id of [...acceptedIds, ...unchangedIds]) {
           this.conflictedThreads.delete(id);
+          this.threadUploadGen.set(id, (this.threadUploadGen.get(id) ?? 0) + 1);
 
           if (this.pendingConflictBases.delete(id)) {
             clearedPendingConflict = true;
