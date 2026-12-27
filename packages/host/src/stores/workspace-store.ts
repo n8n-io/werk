@@ -22,7 +22,7 @@ import type {
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
-import {ProjectNotFoundError} from '../dispatcher';
+import {ProjectNotFoundError, WorktreeNotFoundError} from '../dispatcher';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
 import type {JournalEntry} from '../threads/thread-recovery';
@@ -294,7 +294,7 @@ export class WorkspaceStore {
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }

@@ -15,7 +15,7 @@ import {
   type MachineFile,
 } from '@n8n-werk/sandbox';
 
-import {ProjectNotFoundError} from '../dispatcher';
+import {ProjectNotFoundError, WorktreeNotFoundError} from '../dispatcher';
 import type {HostEnv} from '../env';
 import {Git, git} from '../git/git';
 import {repoKey} from '../git/thread-repos';
@@ -247,7 +247,7 @@ export class CloudThreads {
     const machine = this.machine(projectId);
     if (!worktreeId) return machine;
     const worktree = this.store.projectRepo.worktree(projectId, worktreeId);
-    if (!worktree) throw new Error('Worktree not found.');
+    if (!worktree) throw new WorktreeNotFoundError();
     if (worktree.placement !== 'cloud')
       throw new Error('This worktree is on this computer, not in the cloud.');
 

@@ -19,6 +19,7 @@ import type {
   WorktreeCopy,
 } from '@n8n-werk/protocol/host-api/types';
 
+import {WorktreeNotFoundError} from '../../dispatcher';
 import {
   normalizeSources,
   type StoredWorktree,
@@ -326,7 +327,7 @@ export class ProjectRepo {
   renameWorktree(projectId: string, worktreeId: string, name: string): void {
     this.file.refresh();
     const worktree = this.worktree(projectId, worktreeId);
-    if (!worktree) throw new Error('Worktree not found.');
+    if (!worktree) throw new WorktreeNotFoundError();
     const trimmed = name.trim();
     if (trimmed) worktree.name = trimmed;
     else delete worktree.name;

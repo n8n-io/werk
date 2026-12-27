@@ -52,6 +52,7 @@ export {
   type DispatchOptions,
   type Handlers,
   ProjectNotFoundError,
+  WorktreeNotFoundError,
 } from './dispatcher.ts';
 export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
 export {

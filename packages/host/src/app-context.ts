@@ -71,6 +71,7 @@ import {isPgStorage} from './data/pg/pg-storage';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import {watchThreadAt} from './dir-watch';
+import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
@@ -2032,7 +2033,7 @@ export class AppContext {
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }
