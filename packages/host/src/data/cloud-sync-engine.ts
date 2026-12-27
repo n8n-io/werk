@@ -43,6 +43,7 @@ const SMALL_BLOB_BATCH_CONCURRENCY = 2;
 /** Concurrent large-blob uploads/downloads. */
 const LARGE_BLOB_CONCURRENCY = 4;
 /** Initial retry delay (ms) when offline or encountering transient server errors. */
+const PENDING_CONFLICTS_DOC = 'sync-pending-conflicts.json';
 const RETRY_BASE_MS = 15_000;
 /** Max retry delay (ms) when offline. */
 const RETRY_MAX_MS = 60_000;
@@ -276,6 +277,8 @@ export class CloudSyncEngine {
   private readonly inflightThreads = new Set<string>();
   /** Threads whose shorter local revision was rejected by Cloud because another device changed the thread; protected from remote overwrite without retry-looping. */
   private readonly conflictedThreads = new Set<string>();
+  /** Durable map of threadId -> Cloud base event count for conflicts whose Cloud copy was forked locally and whose local revision is awaiting upload. */
+  private readonly pendingConflictBases = new Map<string, number>();
   private pendingRemoteResync = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
@@ -445,6 +448,9 @@ export class CloudSyncEngine {
     this.opts.onState('syncing');
 
     try {
+      // Restore any conflict recoveries that did not finish uploading before the previous app exit.
+      await this.loadPendingConflicts();
+
       // Phase 1 (<1s): Sync workspaces, settings, bots, API keys, MCP servers immediately in both directions.
       const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
       if (this.stopped) return;
@@ -548,11 +554,18 @@ export class CloudSyncEngine {
         );
 
       const downloadThreadIds = sortNewest(
-        toDownload.threadIds,
+        toDownload.threadIds.filter(id => !this.pendingConflictBases.has(id)),
         remoteManifest,
       );
 
-      const uploadThreadIds = sortNewest(toUpload.threadIds, localManifest);
+      const pendingConflictUploadIds = [
+        ...this.pendingConflictBases.keys(),
+      ].filter(id => !toUpload.threadIds.includes(id));
+
+      const uploadThreadIds = sortNewest(
+        [...toUpload.threadIds, ...pendingConflictUploadIds],
+        localManifest,
+      );
 
       const syncingThreadIds = new Set<string>([
         ...downloadThreadIds,
@@ -650,14 +663,35 @@ export class CloudSyncEngine {
       }
 
       if (uploadThreadIds.length > 0 && !this.stopped) {
-        await this.uploadThreadIds(uploadThreadIds, 'merge', sentIds => {
+        const conflictUploads = uploadThreadIds.filter(id =>
+          this.pendingConflictBases.has(id),
+        );
+
+        const regularUploads = uploadThreadIds.filter(
+          id => !this.pendingConflictBases.has(id),
+        );
+
+        const onUploaded = (sentIds: string[]) => {
           for (const id of sentIds) syncingThreadIds.delete(id);
           doneThreads += sentIds.length;
           emitThreadProgress(
             `Syncing ${doneThreads} of ${totalThreads} threads…`,
             'upload',
           );
-        });
+        };
+
+        if (conflictUploads.length > 0 && !this.stopped) {
+          await this.uploadThreadIds(
+            conflictUploads,
+            'merge',
+            onUploaded,
+            true,
+          );
+        }
+
+        if (regularUploads.length > 0 && !this.stopped) {
+          await this.uploadThreadIds(regularUploads, 'merge', onUploaded);
+        }
       }
 
       // Phase 5: Background blobs (attachments, previews, subagent logs).
@@ -1098,12 +1132,23 @@ export class CloudSyncEngine {
 
         const unchangedIds = result?.unchangedIds ?? [];
 
+        let clearedPendingConflict = false;
+
         for (const id of [...acceptedIds, ...unchangedIds]) {
           this.conflictedThreads.delete(id);
+
+          if (this.pendingConflictBases.delete(id)) {
+            clearedPendingConflict = true;
+          }
+
           this.syncedThreadCounts.set(
             id,
             chunk.threads[id]?.events?.length ?? 0,
           );
+        }
+
+        if (clearedPendingConflict) {
+          await this.savePendingConflicts();
         }
 
         // If Cloud rejected a shorter local revision because another device changed the thread concurrently,
@@ -1402,15 +1447,51 @@ export class CloudSyncEngine {
         createdFork = true;
       }
 
-      // Local thread stays untouched; record Cloud's current length as the base so the next upload of `id` succeeds.
+      // Local thread stays untouched; durably persist Cloud's current length as the base so even across a restart,
+      // startup sync will not overwrite the local revision and the next upload of `id` succeeds.
       this.conflictedThreads.delete(id);
       this.syncedThreadCounts.set(id, remoteLen);
+      this.pendingConflictBases.set(id, remoteLen);
       this.dirtyThreads.add(id);
     }
+
+    await this.savePendingConflicts();
 
     if (createdFork) {
       await this.opts.onRemoteApplied('all');
     }
+  }
+
+  private async loadPendingConflicts(): Promise<void> {
+    const raw = await this.opts.storage.documents.read(PENDING_CONFLICTS_DOC);
+    if (!raw) return;
+
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+      for (const [id, base] of Object.entries(parsed)) {
+        if (typeof base === 'number' && Number.isFinite(base)) {
+          this.pendingConflictBases.set(id, base);
+          this.syncedThreadCounts.set(id, base);
+          this.dirtyThreads.add(id);
+        }
+      }
+    } catch {
+      // Ignore corrupt local checkpoint.
+    }
+  }
+
+  private async savePendingConflicts(): Promise<void> {
+    if (this.pendingConflictBases.size === 0) {
+      await this.opts.storage.documents.write(PENDING_CONFLICTS_DOC, '{}');
+
+      return;
+    }
+
+    await this.opts.storage.documents.write(
+      PENDING_CONFLICTS_DOC,
+      JSON.stringify(Object.fromEntries(this.pendingConflictBases)),
+    );
   }
 
   private async downloadBlobs(

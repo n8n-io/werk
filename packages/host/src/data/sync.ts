@@ -1087,7 +1087,11 @@ export async function exportSyncMeta(
   const documents: Record<string, string> = {};
 
   for (const name of docNames) {
-    if (name === 'storage-gc.json' || name.startsWith('linear-cache/'))
+    if (
+      name === 'storage-gc.json' ||
+      name === 'sync-pending-conflicts.json' ||
+      name.startsWith('linear-cache/')
+    )
       continue;
     const text = await source.documents.read(name);
     if (text === undefined) continue;
@@ -1217,7 +1221,11 @@ export async function importSyncMeta(
   }
 
   for (const [name, rawText] of Object.entries(meta.documents)) {
-    if (name.startsWith('linear-cache/')) continue;
+    if (
+      name === 'sync-pending-conflicts.json' ||
+      name.startsWith('linear-cache/')
+    )
+      continue;
     const text =
       name === 'auth.json' && encrypt
         ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
