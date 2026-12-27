@@ -26,6 +26,8 @@ export interface SearchSelectOption {
   alwaysShown?: boolean;
   /** Shown before the label, e.g. a branch icon. */
   icon?: ReactNode;
+  /** A second, muted line under the label explaining the choice. */
+  description?: string;
   /** Muted text after the label, e.g. "default" or an age. */
   meta?: string;
 }
@@ -100,10 +102,16 @@ export function SearchSelect({
         item: SearchSelectOption,
         current: SearchSelectOption,
       ) => item.value === current.value}
-      filter={(option: SearchSelectOption, query) =>
-        option.alwaysShown ||
-        option.label.toLowerCase().includes(query.trim().toLowerCase())
-      }
+      filter={(option: SearchSelectOption, query) => {
+        const q = query.trim().toLowerCase();
+
+        return (
+          option.alwaysShown ||
+          [option.label, option.description].some(field =>
+            field?.toLowerCase().includes(q),
+          )
+        );
+      }}
       autoHighlight
     >
       <Combobox.Trigger
@@ -172,12 +180,24 @@ export function SearchSelect({
                       <Combobox.Item
                         key={option.value}
                         value={option}
-                        className={selectItemClass}
+                        className={cn(
+                          selectItemClass,
+                          option.description && 'h-auto items-start py-1.5',
+                        )}
                       >
                         {option.icon}
-                        <span className="min-w-0 flex-1 truncate">
-                          {option.label}
-                        </span>
+                        {option.description ? (
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate">{option.label}</span>
+                            <span className="type-caption text-muted-ink">
+                              {option.description}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="min-w-0 flex-1 truncate">
+                            {option.label}
+                          </span>
+                        )}
                         {option.meta && (
                           <span className={menuMetaClass}>{option.meta}</span>
                         )}
