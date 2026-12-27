@@ -920,17 +920,20 @@ export class SettingsStore {
   }
 
   /**
-   * The latest rates its endpoint listed for an enabled model it discovered (a LiteLLM proxy's own prices), which a
-   * saved model may predate or have outlived; undefined for any other model, which keeps its own.
+   * A model with the rates it should be priced at: for one an OpenAI-compatible endpoint lists (a LiteLLM proxy's own
+   * prices), only what its connection's discovery lists now, so a price saved from an earlier endpoint or an older
+   * listing never outlives it; any other model keeps its own.
    */
-  private discoveredPrice(m: ModelConfig): ModelConfig['price'] {
-    if (m.source !== 'catalog' || m.adapter !== 'openai-compatible') return;
-    if (!m.credentialId) return;
+  private withDiscoveredPrice(m: ModelConfig): ModelConfig {
+    if (m.source !== 'catalog' || m.adapter !== 'openai-compatible') return m;
+    if (!m.credentialId) return m;
     const cost = this.discoveredByCredential
       .get(m.credentialId)
       ?.get(m.modelId)?.cost;
 
-    return cost && endpointPrice(cost);
+    const {price: _saved, ...rest} = m;
+
+    return cost ? {...rest, price: endpointPrice(cost)} : rest;
   }
 
   private isExcludedCatalogModel(
@@ -976,12 +979,8 @@ export class SettingsStore {
       const c = this.data.credentials.find(c => c.id === m.credentialId);
       if (this.isExcludedCatalogModel(m, c)) continue;
       const fastMode = modelFastMode(this.catalog, m);
-      const price = this.discoveredPrice(m);
-      models.set(m.id, {
-        ...m,
-        ...(fastMode && {fastMode}),
-        ...(price && {price}),
-      });
+      const priced = this.withDiscoveredPrice(m);
+      models.set(m.id, fastMode ? {...priced, fastMode} : priced);
     }
 
     for (const c of this.data.credentials) {
