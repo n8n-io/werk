@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {userInfo} from 'node:os';
 
 export interface PostmasterShmRef {
+  pid: number;
   key: number;
   shmid: number;
 }
@@ -43,8 +44,10 @@ function isPidAlive(pid: number): boolean {
 export function parsePostmasterShm(
   pidFileContent: string,
 ): PostmasterShmRef | null {
-  const line = pidFileContent.split(/\r?\n/)[6]?.trim();
-  if (!line) return null;
+  const lines = pidFileContent.split(/\r?\n/);
+  const pid = Number(lines[0]?.trim());
+  const line = lines[6]?.trim();
+  if (!Number.isInteger(pid) || pid <= 0 || !line) return null;
 
   const match = /^(\d+)\s+(\d+)$/.exec(line);
   if (!match) return null;
@@ -61,7 +64,7 @@ export function parsePostmasterShm(
     return null;
   }
 
-  return {key: key >>> 0, shmid};
+  return {pid, key: key >>> 0, shmid};
 }
 
 /**
@@ -306,6 +309,8 @@ export function removeOrphanedShmSegment(
 
   if (
     !shm ||
+    !Number.isInteger(shm.pid) ||
+    shm.pid <= 0 ||
     !Number.isInteger(shm.shmid) ||
     shm.shmid < 0 ||
     !Number.isInteger(shm.key) ||
@@ -326,7 +331,7 @@ export function removeOrphanedShmSegment(
     typeof process.getuid === 'function' ? process.getuid() : null;
 
   const seg = listSysvShmSegments(platform).find(
-    s => s.id === shm.shmid && s.key === shm.key >>> 0,
+    s => s.id === shm.shmid && s.key === shm.key >>> 0 && s.cpid === shm.pid,
   );
 
   if (

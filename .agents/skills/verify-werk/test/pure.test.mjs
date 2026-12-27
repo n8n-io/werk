@@ -371,13 +371,14 @@ test('parsePostmasterShm extracts key and shmid (including 0) from postmaster.pi
   ].join('\n');
 
   assert.deepEqual(parsePostmasterShm(sample), {
+    pid: 43885,
     key: 241362930,
     shmid: 191496203,
   });
 
   assert.deepEqual(
     parsePostmasterShm('1\n/tmp/pg\n3\n4\n5\n6\n241362930 0\nready\n'),
-    {key: 241362930, shmid: 0},
+    {pid: 1, key: 241362930, shmid: 0},
   );
 
   assert.equal(parsePostmasterShm('43885\n/tmp/embedded-pg\n'), null);

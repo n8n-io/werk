@@ -151,8 +151,12 @@ function normalizeDirKey(dir) {
 }
 
 function parsePostmasterShm(pidContent) {
-  const line = pidContent.split(/\r?\n/)[6]?.trim();
-  const match = line ? /^(\d+)\s+(\d+)$/.exec(line) : null;
+  const lines = pidContent.split(/\r?\n/);
+  const pid = Number(lines[0]?.trim());
+  const line = lines[6]?.trim();
+  if (!Number.isInteger(pid) || pid <= 0 || !line) return null;
+
+  const match = /^(\d+)\s+(\d+)$/.exec(line);
   if (!match) return null;
 
   const key = Number(match[1]);
@@ -167,7 +171,7 @@ function parsePostmasterShm(pidContent) {
     return null;
   }
 
-  return {key: key >>> 0, shmid};
+  return {pid, key: key >>> 0, shmid};
 }
 
 function isSysvShmExhaustedError(text) {
@@ -327,6 +331,8 @@ function removeShmId(id) {
 function removeOrphanedShmSegment(shm) {
   if (
     !shm ||
+    !Number.isInteger(shm.pid) ||
+    shm.pid <= 0 ||
     !Number.isInteger(shm.shmid) ||
     shm.shmid < 0 ||
     !Number.isInteger(shm.key) ||
@@ -348,7 +354,7 @@ function removeOrphanedShmSegment(shm) {
     typeof process.getuid === 'function' ? process.getuid() : null;
 
   const seg = listSysvShmSegments().find(
-    s => s.id === shm.shmid && s.key === shm.key >>> 0,
+    s => s.id === shm.shmid && s.key === shm.key >>> 0 && s.cpid === shm.pid,
   );
 
   if (!seg || !isOrphanedPostgresSegment(seg, currentUser, currentUid)) {

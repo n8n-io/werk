@@ -353,6 +353,7 @@ test('parsePostmasterShm extracts key and shmid (including shmid 0) from postmas
   ].join('\n');
 
   assert.deepEqual(parsePostmasterShm(sample), {
+    pid: 43885,
     key: 241362930,
     shmid: 191496203,
   });
@@ -369,6 +370,7 @@ test('parsePostmasterShm extracts key and shmid (including shmid 0) from postmas
   ].join('\n');
 
   assert.deepEqual(parsePostmasterShm(zeroIdSample), {
+    pid: 43885,
     key: 241362930,
     shmid: 0,
   });

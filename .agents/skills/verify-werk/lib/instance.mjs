@@ -385,8 +385,12 @@ function inspectPgProcess(pid, pgDir) {
 const PG_SHMEM_HEADER_SIZES = new Set([56, 40]);
 
 export function parsePostmasterShm(pidContent) {
-  const line = pidContent.split(/\r?\n/)[6]?.trim();
-  const match = line ? /^(\d+)\s+(\d+)$/.exec(line) : null;
+  const lines = pidContent.split(/\r?\n/);
+  const pid = Number(lines[0]?.trim());
+  const line = lines[6]?.trim();
+  if (!Number.isInteger(pid) || pid <= 0 || !line) return null;
+
+  const match = /^(\d+)\s+(\d+)$/.exec(line);
   if (!match) return null;
 
   const key = Number(match[1]);
@@ -401,12 +405,14 @@ export function parsePostmasterShm(pidContent) {
     return null;
   }
 
-  return {key: key >>> 0, shmid};
+  return {pid, key: key >>> 0, shmid};
 }
 
 function removeOrphanedShmSegment(shm) {
   if (
     !shm ||
+    !Number.isInteger(shm.pid) ||
+    shm.pid <= 0 ||
     !Number.isInteger(shm.shmid) ||
     shm.shmid < 0 ||
     !Number.isInteger(shm.key) ||
@@ -454,7 +460,7 @@ function removeOrphanedShmSegment(shm) {
           mode === '600' &&
           dtime > 0 &&
           !markedDest &&
-          cpid > 0 &&
+          cpid === shm.pid &&
           !alive(cpid) &&
           (lpid <= 0 || !alive(lpid));
 
@@ -491,7 +497,7 @@ function removeOrphanedShmSegment(shm) {
           !mode.startsWith('D') &&
           dtime !== '' &&
           dtime !== 'no-entry' &&
-          cpid > 0 &&
+          cpid === shm.pid &&
           !alive(cpid) &&
           (lpid <= 0 || !alive(lpid));
 
