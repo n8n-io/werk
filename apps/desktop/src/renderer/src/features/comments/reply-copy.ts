@@ -278,10 +278,30 @@ export function serializeFileChipFragment(fragment: DocumentFragment): {
   box.append(fragment);
   for (const img of box.querySelectorAll('[data-file-path] img')) img.remove();
   for (const button of box.querySelectorAll('button')) button.remove();
-  const plain = markdown(box).replace(/^\n+|\n+$/g, '');
+
+  // When a single file chip holds all selected text, copy its raw path without Markdown backticks.
+  const code = singleCode(box);
+  const plain = code
+    ? ((code instanceof HTMLElement ? code.dataset.filePath : undefined) ??
+      code.textContent ??
+      '')
+    : markdown(box).replace(/^\n+|\n+$/g, '');
+
   expandFileChips(box);
 
   return {plain, html: box.innerHTML};
+}
+
+/** Expands any shortened file chips in `range` to their full paths, falling back to `fallback` when none are touched. */
+export function expandRangeFilePaths(range: Range, fallback: string): string {
+  const el = elementOf(range.commonAncestorContainer);
+  const inside = el?.closest<HTMLElement>('[data-file-path]');
+  if (inside?.dataset.filePath) return inside.dataset.filePath;
+
+  const fragment = range.cloneContents();
+  if (!fragment.querySelector('[data-file-path]')) return fallback;
+
+  return serializeFileChipFragment(fragment).plain || fallback;
 }
 
 function backticks(text: string, min: number): string {

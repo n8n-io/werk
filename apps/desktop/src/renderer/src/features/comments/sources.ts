@@ -8,6 +8,7 @@ import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 import {describeQuote, type QuoteWhere} from '@/lib/comments-message';
 
 import type {QuoteSource} from './offer';
+import {expandRangeFilePaths} from './reply-copy';
 
 type Anchor = NonNullable<SavedQuote['anchor']>;
 
@@ -45,7 +46,7 @@ export function sourceOf(range: Range): QuoteSource | null {
   const el = elementOf(range.commonAncestorContainer);
   if (!el || el.closest('[data-quote-ui], input, textarea')) return null;
   const raw = range.toString();
-  const text = tidy(raw);
+  const text = tidy(expandRangeFilePaths(range, raw));
   if (!text) return null;
   const anchor = anchorOf(range, raw);
 

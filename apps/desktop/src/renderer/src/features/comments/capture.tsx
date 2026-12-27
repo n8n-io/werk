@@ -48,7 +48,7 @@ import {
   placePill,
   visibleBounds,
 } from './position';
-import {copyReplySelection, serializeFileChipFragment} from './reply-copy';
+import {copyReplySelection, expandRangeFilePaths} from './reply-copy';
 import {sourceOf} from './sources';
 import {
   trayItems,
@@ -110,18 +110,6 @@ function visibleSelection(picked: Picked): {rect: Box; bounds: Box} | null {
   return rect ? {rect, bounds} : null;
 }
 
-function expandedQuoteText(range: Range): string {
-  const common = range.commonAncestorContainer;
-  const el = common instanceof Element ? common : common.parentElement;
-  const inside = el?.closest<HTMLElement>('[data-file-path]');
-  if (inside?.dataset.filePath) return inside.dataset.filePath;
-
-  const fragment = range.cloneContents();
-  if (!fragment.querySelector('[data-file-path]')) return range.toString();
-
-  return serializeFileChipFragment(fragment).plain || range.toString();
-}
-
 function fromDom(): Picked | null {
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -129,9 +117,10 @@ function fromDom(): Picked | null {
   const source = sourceOf(range);
   if (!source) return null;
 
+  const raw = range.toString();
   const picked: Picked = {
     rect: () => range.getBoundingClientRect(),
-    text: expandedQuoteText(range),
+    text: expandRangeFilePaths(range, raw),
     source,
     range,
     clear: () => getSelection()?.removeAllRanges(),
