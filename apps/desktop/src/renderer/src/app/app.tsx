@@ -2456,9 +2456,9 @@ export function App() {
   );
 
   const openAgentBrowserUrl = useCallback(
-    async (url: string): Promise<string | null> => {
+    async (url: string, targetThreadId: string): Promise<string | null> => {
       if (!local) return null;
-      const id = await browserTabs.open('mod');
+      const id = await browserTabs.open('mod', targetThreadId);
       if (!id) return null;
       await local.browserNavigate(id, url);
 
@@ -2471,9 +2471,22 @@ export function App() {
     closeTabNowRef.current(id);
   }, []);
 
+  const runningThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.status !== 'idle') ids.add(t.id);
+    }
+
+    if (transcript.running && threadId) ids.add(threadId);
+
+    return ids;
+  }, [workspace?.threads, transcript.running, threadId]);
+
   const agentPanes = useAgentPanes({
     threadId,
     running: transcript.running,
+    runningThreadIds,
     cloudThread,
     targetWorkspaceId: targetWorkspaceForOpening(),
     canSplit: !isMobile,
@@ -2491,6 +2504,7 @@ export function App() {
     fileTabs: fileTabs.tabs,
     commandTabs: commandTabs.tabs,
     browserTabs: browserTabs.tabs,
+    allBrowserTabs: browserTabs.allTabs,
     toolTabs: tabs.toolTabs,
     modSnapshot: modUi.snapshot,
     isPinned: isPinnedTab,
@@ -2501,7 +2515,9 @@ export function App() {
     openProjectFile,
     revealFileLine,
     openModArtifactTab: tabs.modArtifactTabs.open,
+    canOpenBrowser: Boolean(local),
     openBrowserUrl: openAgentBrowserUrl,
+    closeBrowserTab: browserTabs.close,
     closeTabNow: closeTabFromAgent,
     leaveOverlay: leavePage,
   });

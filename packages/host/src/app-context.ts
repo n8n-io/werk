@@ -2014,6 +2014,12 @@ export class AppContext {
   /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
   private readonly agentLayoutActionAt = new Map<string, number>();
 
+  /** Latest active thread (or null when none is selected) reported by each connected renderer client, used to assign pane commands to one client. */
+  private readonly paneClients = new Map<
+    string,
+    {threadId: string | null; canOpenBrowser: boolean; seenAt: number}
+  >();
+
   /** Pending renderer acknowledgments for host-issued PaneCommands. */
   private readonly pendingPaneAcks = new Map<
     string,
@@ -2025,7 +2031,52 @@ export class AppContext {
 
   private paneReqSeq = 0;
 
-  /** Dispatches a PaneCommand to the renderer and waits for its acknowledgment. */
+  /** Picks one client for a PaneCommand: prefers a client showing the target thread, otherwise one background client (desktop first). */
+  private selectPaneClient(
+    threadId: string,
+  ): {clientId: string; background: boolean} | null {
+    const staleBefore = Date.now() - 60_000;
+
+    let active: {
+      clientId: string;
+      canOpenBrowser: boolean;
+      seenAt: number;
+    } | null = null;
+
+    let bg: {clientId: string; canOpenBrowser: boolean; seenAt: number} | null =
+      null;
+
+    for (const [clientId, info] of this.paneClients) {
+      if (info.seenAt < staleBefore) {
+        this.paneClients.delete(clientId);
+        continue;
+      }
+
+      if (info.threadId === threadId) {
+        if (
+          !active ||
+          (info.canOpenBrowser && !active.canOpenBrowser) ||
+          (info.canOpenBrowser === active.canOpenBrowser &&
+            info.seenAt > active.seenAt)
+        ) {
+          active = {clientId, ...info};
+        }
+      } else if (
+        !bg ||
+        (info.canOpenBrowser && !bg.canOpenBrowser) ||
+        (info.canOpenBrowser === bg.canOpenBrowser && info.seenAt > bg.seenAt)
+      ) {
+        bg = {clientId, ...info};
+      }
+    }
+
+    if (active) return {clientId: active.clientId, background: false};
+    if (bg) return {clientId: bg.clientId, background: true};
+
+    return null;
+  }
+
+  /** Dispatches a PaneCommand to one assigned renderer client and waits for its acknowledgment. */
   dispatchPaneCommand(
     command: PaneCommand,
   ): Promise<{ok: boolean; error?: string}> {
@@ -2038,8 +2089,21 @@ export class AppContext {
         ? 35_000
         : 5_000;
 
+    const assigned = this.selectPaneClient(command.threadId);
+
+    const dispatchedEntry = assigned
+      ? this.paneClients.get(assigned.clientId)
+      : undefined;
+
     return new Promise(resolve => {
       const timer = setTimeout(() => {
+        if (
+          assigned &&
+          this.paneClients.get(assigned.clientId) === dispatchedEntry
+        ) {
+          this.paneClients.delete(assigned.clientId);
+        }
+
         this.pendingPaneAcks.delete(requestId);
         resolve({
           ok: false,
@@ -2049,7 +2113,12 @@ export class AppContext {
       }, timeoutMs);
 
       this.pendingPaneAcks.set(requestId, {resolve, timer});
-      this.events.push('paneCommand', {...command, requestId});
+      this.events.push('paneCommand', {
+        ...command,
+        requestId,
+        background: assigned?.background ?? false,
+        ...(assigned ? {targetClientId: assigned.clientId} : {}),
+      });
     });
   }
 
@@ -2061,7 +2130,26 @@ export class AppContext {
     pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
   }
 
-  setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
+  setThreadLayout(threadId: string | null, layout: ThreadUiLayout): void {
+    if (layout.clientId) {
+      this.paneClients.delete(layout.clientId);
+
+      if (!layout.disconnected) {
+        this.paneClients.set(layout.clientId, {
+          threadId,
+          canOpenBrowser: Boolean(layout.canOpenBrowser),
+          seenAt: Date.now(),
+        });
+
+        if (this.paneClients.size > 32) {
+          const oldest = this.paneClients.keys().next().value;
+          if (oldest) this.paneClients.delete(oldest);
+        }
+      }
+    }
+
+    if (!threadId || layout.disconnected) return;
+
     // Refresh insertion order for true LRU eviction.
     this.threadLayouts.delete(threadId);
     this.threadLayouts.set(threadId, layout);
