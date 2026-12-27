@@ -1,11 +1,11 @@
 import {isLucideIconName} from './icons.ts';
-import type {ProjectColor, ProjectIcon} from './types.ts';
+import type {WorkspaceColor, WorkspaceIcon} from './types.ts';
 
 /**
  * The first icon set a project's glyph was picked from, which the renderer draws; ids are stored, so never rename one.
  * Some (`book`, `pen`, `gamepad`) are also Lucide names but keep drawing the icon they always did.
  */
-export const PROJECT_GLYPHS = [
+export const WORKSPACE_GLYPHS = [
   'stack',
   'box',
   'package',
@@ -47,9 +47,9 @@ export const PROJECT_GLYPHS = [
   'feather',
   'gem',
 ] as const;
-export type ProjectGlyphId = (typeof PROJECT_GLYPHS)[number];
+export type WorkspaceGlyphId = (typeof WORKSPACE_GLYPHS)[number];
 
-const FIRST_GLYPHS = new Set<string>(PROJECT_GLYPHS);
+const FIRST_GLYPHS = new Set<string>(WORKSPACE_GLYPHS);
 
 /** Whether `glyph` is a single emoji (a flag or ZWJ sequence counts as one). */
 export function isEmojiGlyph(glyph: string): boolean {
@@ -64,17 +64,17 @@ export function isEmojiGlyph(glyph: string): boolean {
 }
 
 /** Whether a project icon can use `glyph`: one of the original ids, any Lucide icon name (kebab-case), or an emoji. */
-export function isProjectGlyph(glyph: string): boolean {
+export function isWorkspaceGlyph(glyph: string): boolean {
   return (
     FIRST_GLYPHS.has(glyph) || isLucideIconName(glyph) || isEmojiGlyph(glyph)
   );
 }
 
 /** `stack` is the icon of a project without one, so a random pick is never it. */
-const RANDOM_GLYPHS = PROJECT_GLYPHS.filter(g => g !== 'stack');
+const RANDOM_GLYPHS = WORKSPACE_GLYPHS.filter(g => g !== 'stack');
 
 /** Gray reads as "no icon picked" and white disappears on a light sidebar. */
-const RANDOM_COLORS: ProjectColor[] = [
+const RANDOM_COLORS: WorkspaceColor[] = [
   'red',
   'orange',
   'yellow',
@@ -108,10 +108,10 @@ export function leastUsed<T>(
  * An icon for a new project the user didn't pick one for: a random glyph in a random color, preferring those the other
  * projects (`taken`) use least, so projects made together are easy to tell apart.
  */
-export function randomProjectIcon(
-  taken: readonly (ProjectIcon | undefined)[] = [],
+export function randomWorkspaceIcon(
+  taken: readonly (WorkspaceIcon | undefined)[] = [],
   random: () => number = Math.random,
-): ProjectIcon {
+): WorkspaceIcon {
   return {
     glyph: leastUsed(
       RANDOM_GLYPHS,

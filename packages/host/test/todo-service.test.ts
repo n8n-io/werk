@@ -286,7 +286,7 @@ describe('TodoService', () => {
     const created = await svc.create({
       title: 'Draft launch notes',
       plannedFor: 'today',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
     });
 
     assert.equal(created.source, 'local');
@@ -483,7 +483,7 @@ describe('TodoService', () => {
     assert.equal(reviewMe.dismissed, true);
     assert.equal(reviewMe.linkedThreadId, 'thread-old');
     assert.equal(reviewMe.plannedFor, 'today');
-    assert.equal(reviewMe.projectId, 'proj-a');
+    assert.equal(reviewMe.workspaceId, 'proj-a');
     assert.deepEqual(reviewMe.checklist, [
       {id: 'c1', text: 'Check tests', done: true},
     ]);
@@ -540,17 +540,17 @@ describe('TodoService', () => {
 
     const task = await svc.create({
       title: 'Audit auth middleware',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
     });
 
     const started = await svc.runInLoop(task.id);
     assert.ok(started.thread);
-    assert.equal(started.thread.projectId, 'proj-a');
+    assert.equal(started.thread.workspaceId, 'proj-a');
     assert.equal(queued.length, 1);
 
     // Inline workspace edit is blocked while thread is attached
     await assert.rejects(
-      () => svc.update({id: task.id, projectId: 'proj-b'}),
+      () => svc.update({id: task.id, workspaceId: 'proj-b'}),
       /locked/i,
     );
 
@@ -570,13 +570,13 @@ describe('TodoService', () => {
     // Moving while idle without a worktree succeeds
     threads.get(started.thread.id)!.worktreeId = null;
     const moved = await svc.moveThread(task.id, 'proj-b');
-    assert.equal(moved.thread?.projectId, 'proj-b');
+    assert.equal(moved.thread?.workspaceId, 'proj-b');
 
     // Unlinking detaches thread and unlocks workspace
     const unlinked = await svc.unlinkThread(task.id);
     assert.equal(unlinked.thread, null);
-    const repicked = await svc.update({id: task.id, projectId: 'proj-a'});
-    assert.equal(repicked.projectId, 'proj-a');
+    const repicked = await svc.update({id: task.id, workspaceId: 'proj-a'});
+    assert.equal(repicked.workspaceId, 'proj-a');
   });
 
   it('starts local and synced tasks directly in a named project or Default', async () => {

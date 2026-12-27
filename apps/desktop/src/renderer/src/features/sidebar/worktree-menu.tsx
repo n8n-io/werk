@@ -2,7 +2,7 @@ import type {
   BranchPr,
   BranchStatus,
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
   Worktree,
   WorktreeStatus,
@@ -89,7 +89,7 @@ export function worktreeMenu({
   actions,
 }: {
   actions?: PlaceAction[];
-  project: Project;
+  project: Workspace;
   worktree: Worktree;
   projectsOn?: boolean;
   /** Its branches, as shown. */
@@ -338,7 +338,7 @@ export function mainMenu({
   actions,
 }: {
   actions?: PlaceAction[];
-  project: Project;
+  project: Workspace;
   placement: Placement;
   status: WorktreeStatus | null;
   /** Local's folder, for its folder items. */
@@ -405,7 +405,7 @@ export function cloudMenuItems({
   onOpenCloudSettings,
   onError,
 }: {
-  project: Project;
+  project: Workspace;
   busy: boolean;
   onOpenPreview: () => void;
   onEditSecrets: () => void;
@@ -468,7 +468,7 @@ function reveal(projectId: string, worktreeId: string | null): ReactNode {
     <DropdownMenuItem
       onClick={() =>
         void local
-          .openPlace({projectId, worktreeId}, 'reveal')
+          .openPlace({workspaceId: projectId, worktreeId}, 'reveal')
           .catch(err => alert(ipcErrorMessage(err)))
       }
     >

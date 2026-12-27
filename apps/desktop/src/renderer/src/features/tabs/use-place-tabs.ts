@@ -34,14 +34,14 @@ export function usePlaceTabs(
     // A push is newer than whatever the first fetch returns, so once one arrives the fetch is ignored.
     let pushed = false;
     const off = api.onTabsChanged(p => {
-      if (p.projectId !== projectId || p.worktreeId !== worktreeId) return;
+      if (p.workspaceId !== projectId || p.worktreeId !== worktreeId) return;
       if ((p.placement ?? 'local') !== placement) return;
       pushed = true;
       setKnown({at, tabs: p.tabs});
     });
 
     api
-      .getTabs({projectId, worktreeId, placement})
+      .getTabs({workspaceId: projectId, worktreeId, placement})
       .then(list => live && !pushed && setKnown({at, tabs: list}))
       .catch(() => undefined);
 

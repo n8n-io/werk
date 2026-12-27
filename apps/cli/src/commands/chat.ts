@@ -8,8 +8,8 @@ import type {CliOptions} from '../args.ts';
 import {askCard} from '../host/cards.ts';
 import type {Note} from '../host/notify.ts';
 import {remoteSignInHint} from '../host/oauth.ts';
-import {ensureProject} from '../host/project.ts';
 import {type CardEvent, cancelTurn, followTurn} from '../host/turn.ts';
+import {ensureWorkspace} from '../host/workspace.ts';
 import {createRenderer, lastTurns} from '../render.ts';
 
 export interface ChatIo {
@@ -66,13 +66,13 @@ export async function chat(
     );
 
     if (!thread) throw new Error(`No thread ${id}.`);
-    projectId = thread.projectId;
+    projectId = thread.workspaceId;
     write(`Resuming "${thread.title}"\n`);
     const {events} = await client.invoke('threadEventsSince', id, -1);
     for (const event of lastTurns(events, HISTORY_TURNS)) render.event(event);
     render.breakLine();
   } else {
-    const project = await ensureProject(client, options.cwd);
+    const project = await ensureWorkspace(client, options.cwd);
     projectId = project.id;
     write(`n8n Werk in ${project.name}. /help for help.\n`);
   }
@@ -203,7 +203,7 @@ export async function chat(
         await client.invoke('messageThread', id, {text, attachments: []});
       else {
         await client.invoke('startThread', {
-          projectId,
+          workspaceId: projectId,
           id,
           text,
           attachments: [],

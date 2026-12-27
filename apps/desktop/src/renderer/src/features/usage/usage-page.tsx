@@ -2,7 +2,7 @@ import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
   AppSettings,
   UsageHourlyEntry,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
@@ -20,8 +20,8 @@ import {Page, PageHeader, PageTitle} from '@/components/page';
 import {Pager} from '@/components/pager';
 import {usePage} from '@/components/use-page';
 import {BotFace} from '@/features/bots/bot-face';
-import {ProjectGlyph} from '@/features/projects';
 import {isSubscriptionCredential} from '@/features/settings/credential-state';
+import {ProjectGlyph} from '@/features/workspaces';
 import {subscriptionCostNote, usd, usdCents} from '@/lib/cost';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
@@ -142,7 +142,7 @@ interface UsageProps {
   hourlyEntries?: readonly UsageHourlyEntry[] | null;
   error: string | null;
   hourlyError?: string | null;
-  workspace: Workspace;
+  workspace: AppState;
   bots: readonly Bot[];
   settings?: AppSettings | null;
   onClose?: () => void;
@@ -246,14 +246,16 @@ function Explorer({
   const hourly = isHourlyRange(range);
 
   const userProjects = useMemo(() => {
-    const botProjectIds = new Set(bots.map(b => b.projectId));
+    const botProjectIds = new Set(bots.map(b => b.workspaceId));
 
-    return workspace.projects.filter(p => !p.botId && !botProjectIds.has(p.id));
-  }, [workspace.projects, bots]);
+    return workspace.workspaces.filter(
+      p => !p.botId && !botProjectIds.has(p.id),
+    );
+  }, [workspace.workspaces, bots]);
 
   const lookup = useMemo(() => {
     const byId = new Map(bots.map(b => [b.id, b]));
-    const projects = new Map(workspace.projects.map(p => [p.id, p]));
+    const projects = new Map(workspace.workspaces.map(p => [p.id, p]));
     const threads = new Map(workspace.threads.map(t => [t.id, t]));
     const models = new Map<string, string>();
     for (const e of entries)

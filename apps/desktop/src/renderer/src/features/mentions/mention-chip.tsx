@@ -3,7 +3,7 @@ import type {ReactElement} from 'react';
 
 import {FileThemeIcon} from '@/components/file-theme-icon';
 import {BotFace} from '@/features/bots/bot-face';
-import {ProjectGlyph} from '@/features/projects/project-icon';
+import {ProjectGlyph} from '@/features/workspaces/project-icon';
 
 import {type Mention, mentionText} from './mention';
 import {

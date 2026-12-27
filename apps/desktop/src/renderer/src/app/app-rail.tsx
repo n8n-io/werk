@@ -2,7 +2,7 @@ import type {
   KeepAwakeMode,
   KeepAwakeState,
 } from '@n8n-werk/protocol/host-api/ipc';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
@@ -58,10 +58,10 @@ import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
 import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
-import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
+import {ProjectTile} from '@/features/workspaces';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
 import {useStableCallback} from '@/lib/hooks';
@@ -91,7 +91,7 @@ export type RailView =
   | {kind: 'none'};
 
 const moveProject = (id: string, index: number) =>
-  void host.moveProject(id, index);
+  void host.moveWorkspace(id, index);
 
 /** Above this many workspaces, only the icons in view (plus overscan) mount in the rail. */
 const VIRTUALIZE_RAIL_OVER = 40;
@@ -102,7 +102,7 @@ const RAIL_LABELED_ROW_HEIGHT = 72;
 
 interface AppRailProps {
   view: RailView;
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
   /** True when the workspace thread list is capped, so project-wide actions must query the host. */
@@ -118,10 +118,10 @@ interface AppRailProps {
   onBots: () => void;
   onProject: (id: string) => void;
   onNewProject: () => void;
-  onNewThreadInProject: (project: Project) => void;
-  onOpenProjectOverview: (project: Project) => void;
-  onOpenProjectBoard: (project: Project) => void;
-  onEditProject: (project: Project) => void;
+  onNewThreadInProject: (project: Workspace) => void;
+  onOpenProjectOverview: (project: Workspace) => void;
+  onOpenProjectBoard: (project: Workspace) => void;
+  onEditProject: (project: Workspace) => void;
   onTodos: () => void;
   onMemory: () => void;
   onScratchpad: () => void;
@@ -326,7 +326,10 @@ const Rail = memo(function Rail({
                 <ContextMenuItem
                   onClick={() =>
                     void local()
-                      ?.openPlace({projectId: p.id, worktreeId: null}, 'reveal')
+                      ?.openPlace(
+                        {workspaceId: p.id, worktreeId: null},
+                        'reveal',
+                      )
                       .catch((err: unknown) =>
                         notify(ipcErrorMessage(err), 'error'),
                       )
@@ -351,7 +354,7 @@ const Rail = memo(function Rail({
                       let offset = 0;
 
                       for (;;) {
-                        const page = await host.listProjectThreads(p.id, {
+                        const page = await host.listWorkspaceThreads(p.id, {
                           limit: 1000,
                           offset,
                         });
@@ -396,7 +399,7 @@ const Rail = memo(function Rail({
                     `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
                   )
                 ) {
-                  void host.deleteProject(p.id);
+                  void host.deleteWorkspace(p.id);
                 }
               }}
             >

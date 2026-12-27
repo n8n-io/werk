@@ -90,7 +90,7 @@ test('a window served over a port runs a turn, with bytes intact and streamed ev
   port1.on('message', data => server.receive(data));
   const win = windowSide(port2);
 
-  await win.peer.call('createProject', [
+  await win.peer.call('createWorkspace', [
     {name: 'demo', sources: [{kind: 'folder', path: work}]},
   ]);
 

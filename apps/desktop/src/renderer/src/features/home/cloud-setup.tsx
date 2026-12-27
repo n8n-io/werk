@@ -1,5 +1,5 @@
 import type {
-  Project,
+  Workspace,
   SecretFileChoice,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -75,7 +75,7 @@ export function CloudSetup({
   connected,
   onOpenSettings,
 }: {
-  project: Project;
+  project: Workspace;
   /** A cloud provider is connected in Settings → Cloud. */
   connected: boolean;
   onOpenSettings: () => void;
@@ -274,7 +274,7 @@ export function CloudPreviewDialog({
   project,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   onClose: () => void;
 }) {
   const [port, setPort] = useState('3000');
@@ -345,7 +345,7 @@ export function CloudSecretsDialog({
   project,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   onClose: () => void;
 }) {
   const secrets = useSecretFiles(project.id, project.cloud?.secretFiles ?? []);

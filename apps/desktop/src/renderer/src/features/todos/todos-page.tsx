@@ -5,7 +5,7 @@ import type {
   TodoSourceStatus,
   TodoStatusType,
 } from '@n8n-werk/protocol/host-api/todos';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -604,7 +604,7 @@ export function TodosPage({
   onOpenMcpSettings,
 }: {
   todos: TodosState;
-  projects: Project[];
+  projects: Workspace[];
   defaultProjectId?: string | null;
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
@@ -840,7 +840,7 @@ export function TodosPage({
     try {
       const updated = await todos.runInLoop(
         task.id,
-        task.projectId ?? defaultProjectId ?? projects[0]?.id,
+        task.workspaceId ?? defaultProjectId ?? projects[0]?.id,
       );
 
       selectTask(updated.id, true);

@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 import {BROWSER_APP, BotInput, BotRoutineInput, type Bot} from './bots.ts';
-import {ProjectIconInput} from './inputs.ts';
+import {WorkspaceIconInput} from './inputs.ts';
 import {BotTriggerInput, LoopWhen} from './triggers.ts';
 
 export const BOT_SHARE_FORMAT = 'n8n-werk-bot';
@@ -19,7 +19,7 @@ const PortableBot = BotInput.pick({
   access: true,
 }).extend({
   job: BotInput.shape.job.default(''),
-  icon: ProjectIconInput.strip().optional(),
+  icon: WorkspaceIconInput.strip().optional(),
   mcpServers: BotInput.shape.mcpServers.default([]),
   routines: z
     .array(BotRoutineInput.pick({prompt: true, schedule: true, enabled: true}))

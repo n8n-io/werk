@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {leavesProject} from '../src/renderer/src/app/leaves-project.ts';
-import {projectChanged} from '../src/renderer/src/features/projects/project-draft.ts';
+import {projectChanged} from '../src/renderer/src/features/workspaces/project-draft.ts';
 import {
   blockLeave,
   leaveBlocked,

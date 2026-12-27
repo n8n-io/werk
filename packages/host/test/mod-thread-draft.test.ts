@@ -35,12 +35,12 @@ function setup(cloudOnly = false) {
 }
 
 const at = (
-  projectId: string,
+  workspaceId: string,
   worktreeId: string | null,
   placement: string,
 ) => ({
   modName: 'M',
-  projectId,
+  workspaceId,
   worktreeId,
   placement,
   prompt: 'p',

@@ -149,7 +149,13 @@ function NewTask({
     let task = created;
 
     try {
-      task ??= await todos.create({source: 'local', projectId, title, notes});
+      task ??= await todos.create({
+        source: 'local',
+        workspaceId: projectId,
+        title,
+        notes,
+      });
+
       setCreated(task);
       await link([task]);
       close();

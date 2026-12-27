@@ -25,7 +25,7 @@ test("reordering a workspace's projects stores the order, with unknown ids ignor
   });
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: dir}],
   });
@@ -50,7 +50,7 @@ test("reordering a workspace's projects stores the order, with unknown ids ignor
   assert.deepEqual(
     ctx
       .workspace()
-      .projects.find(p => p.id === id)
+      .workspaces.find(p => p.id === id)
       ?.groups?.map(g => g.id),
     ['default', 'c', 'a', 'b'],
   );

@@ -4,18 +4,18 @@ import {basename, join} from 'node:path';
 
 import type {AgentStore} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
-import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
   HookTrigger,
-  ProjectHook,
-  ProjectScript,
+  WorkspaceHook,
+  WorkspaceScript,
   UpdateHookInput,
   UpdateScriptInput,
 } from '@n8n-werk/protocol/host-api/scripts';
 import type {
-  Project,
+  Workspace,
   RepoIdentity,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
@@ -27,7 +27,6 @@ import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
 import type {JournalEntry} from '../threads/thread-recovery';
 import type {TurnHistory} from '../threads/turn-history';
-import {ProjectRepo} from './workspace/project-repo';
 import {SelectionState} from './workspace/selection-state';
 import {type ThreadDirs, ThreadFiles} from './workspace/thread-files';
 import {
@@ -47,6 +46,7 @@ import type {
   WorktreeSource,
 } from './workspace/types';
 import {WorkspaceRecords} from './workspace/workspace-records';
+import {WorkspaceRepo} from './workspace/workspace-repo';
 
 export type {
   History,
@@ -59,12 +59,12 @@ export type {
 } from './workspace/types';
 
 /**
- * The host's workspace: projects (ProjectRepo), thread metadata (ThreadIndex) and what's open (SelectionState), kept
+ * The host's workspace: projects (WorkspaceRepo), thread metadata (ThreadIndex) and what's open (SelectionState), kept
  * together in workspace.json, and each thread's own files (ThreadFiles). Its methods are the operations that span them.
  */
 export class WorkspaceStore {
   readonly file: WorkspaceRecords;
-  readonly projectRepo: ProjectRepo;
+  readonly projectRepo: WorkspaceRepo;
   readonly threadIndex: ThreadIndex;
   readonly selection: SelectionState;
   readonly files: ThreadFiles;
@@ -87,7 +87,7 @@ export class WorkspaceStore {
     defaultPlacement?: 'local' | 'cloud',
   ) {
     this.file = file;
-    this.projectRepo = new ProjectRepo(this.file);
+    this.projectRepo = new WorkspaceRepo(this.file);
     this.threadIndex = new ThreadIndex(this.file);
     this.selection = new SelectionState(this.file, defaultPlacement);
     this.file.onReload = () => this.selection.check();
@@ -234,7 +234,7 @@ export class WorkspaceStore {
     return this.threadIndex.get(id);
   }
 
-  toPublicProject(p: StoredProject): Project {
+  toPublicProject(p: StoredProject): Workspace {
     return this.projectRepo.toPublic(p);
   }
 
@@ -260,10 +260,10 @@ export class WorkspaceStore {
 
   /** A checkout's folders, whether or not a thread works in it: the worktree's copies of git folders, if it is one. */
   checkoutMounts(place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
   }): {name: string; path: string}[] {
-    const project = this.project(place.projectId);
+    const project = this.project(place.workspaceId);
     if (!project) throw new ProjectNotFoundError();
     const worktree = place.worktreeId
       ? project.worktrees?.find(w => w.id === place.worktreeId)
@@ -439,7 +439,7 @@ export class WorkspaceStore {
     this.threadIndex.setProject(threadId, projectId);
   }
 
-  createProject(input: ProjectInput, opts?: {botId?: string}): StoredProject {
+  createProject(input: WorkspaceInput, opts?: {botId?: string}): StoredProject {
     return this.projectRepo.create(input, opts);
   }
 
@@ -458,18 +458,21 @@ export class WorkspaceStore {
     this.projectRepo.bindFolder(projectId, sourceId, path);
   }
 
-  updateProject(id: string, input: ProjectInput): boolean {
+  updateProject(id: string, input: WorkspaceInput): boolean {
     return this.projectRepo.update(id, input);
   }
 
-  addProjectScript(projectId: string, input: CreateScriptInput): ProjectScript {
+  addProjectScript(
+    projectId: string,
+    input: CreateScriptInput,
+  ): WorkspaceScript {
     return this.projectRepo.addScript(projectId, input);
   }
 
   updateProjectScript(
     projectId: string,
     input: UpdateScriptInput,
-  ): ProjectScript {
+  ): WorkspaceScript {
     return this.projectRepo.updateScript(projectId, input);
   }
 
@@ -477,11 +480,11 @@ export class WorkspaceStore {
     this.projectRepo.removeScript(projectId, scriptId);
   }
 
-  addProjectHook(projectId: string, input: CreateHookInput): ProjectHook {
+  addProjectHook(projectId: string, input: CreateHookInput): WorkspaceHook {
     return this.projectRepo.addHook(projectId, input);
   }
 
-  updateProjectHook(projectId: string, input: UpdateHookInput): ProjectHook {
+  updateProjectHook(projectId: string, input: UpdateHookInput): WorkspaceHook {
     return this.projectRepo.updateHook(projectId, input);
   }
 
@@ -492,7 +495,7 @@ export class WorkspaceStore {
   setProjectScripts(
     projectId: string,
     items: readonly {id?: string; name: string; command: string}[],
-  ): {scripts: ProjectScript[]; removedIds: string[]} {
+  ): {scripts: WorkspaceScript[]; removedIds: string[]} {
     return this.projectRepo.setScripts(projectId, items);
   }
 
@@ -504,7 +507,7 @@ export class WorkspaceStore {
       command: string;
       enabled: boolean;
     }[],
-  ): {hooks: ProjectHook[]; removedIds: string[]} {
+  ): {hooks: WorkspaceHook[]; removedIds: string[]} {
     return this.projectRepo.setHooks(projectId, items);
   }
 

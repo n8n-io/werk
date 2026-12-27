@@ -12,7 +12,7 @@ import {HostTerminals, type ShellTarget} from '../src/terminals/host-terminals';
 const root = mkdtempSync(join(tmpdir(), 'loop-terminals-'));
 after(() => rmSync(root, {recursive: true, force: true}));
 
-const place = {projectId: 'p1', worktreeId: null};
+const place = {workspaceId: 'p1', worktreeId: null};
 const request = (nonce: string) => `\x1b]7799;loop-git-credential=${nonce}\x07`;
 
 test("a shell's credential requests are taken out of its output, even split across chunks", () => {

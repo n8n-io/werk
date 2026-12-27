@@ -263,7 +263,10 @@ export function createLinearCache(
       if (saved) {
         void request
           .then(() =>
-            ctx.events.push('projectLinearChanged', {projectId, groupId}),
+            ctx.events.push('projectLinearChanged', {
+              workspaceId: projectId,
+              groupId,
+            }),
           )
           .catch(() => {});
       }
@@ -320,6 +323,9 @@ export async function refreshLinearAfterProgress(
   for (const group of ctx.store.project(projectId)?.groups ?? []) {
     if (!group.issueIds.length && !group.linearProjectIds.length) continue;
     await projectLinear(ctx, projectId, group.id, 'refresh').catch(() => {});
-    ctx.events.push('projectLinearChanged', {projectId, groupId: group.id});
+    ctx.events.push('projectLinearChanged', {
+      workspaceId: projectId,
+      groupId: group.id,
+    });
   }
 }

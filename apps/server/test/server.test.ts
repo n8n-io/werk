@@ -119,7 +119,7 @@ test('serves portable calls and refuses desktop-only ones', async () => {
 test('projects are repositories, never folders on the server', async () => {
   const {token} = await pair();
 
-  const folder = await call(token, 'createProject', [
+  const folder = await call(token, 'createWorkspace', [
     {name: 'Mine', sources: [{kind: 'folder', path: dir}]},
   ]);
 
@@ -132,21 +132,21 @@ test('projects are repositories, never folders on the server', async () => {
   };
 
   await call(token, 'updateSettings', [{gitToken: null}]);
-  const tokenless = await call(token, 'createProject', [input]);
+  const tokenless = await call(token, 'createWorkspace', [input]);
   assert.equal(tokenless.ok, false);
   assert.match(tokenless.error!, /need a GitHub token.*Settings → Cloud/);
 
   await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
-  const repo = await call(token, 'createProject', [input]);
+  const repo = await call(token, 'createWorkspace', [input]);
 
   assert.equal(repo.ok, true, repo.error);
   const ws = (await call(token, 'getWorkspace')).value as {
-    projects: {name: string}[];
+    workspaces: {name: string}[];
     placements: string[];
     activePlacement: string;
   };
 
-  assert.ok(ws.projects.some(p => p.name === 'Repo'));
+  assert.ok(ws.workspaces.some(p => p.name === 'Repo'));
   assert.deepEqual(ws.placements, ['cloud']);
   assert.equal(ws.activePlacement, 'cloud');
 });
@@ -195,7 +195,7 @@ test('pushes stream to paired devices', async () => {
 
   // Any change to the workspace pushes the new view.
   await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
-  await call(token, 'createProject', [
+  await call(token, 'createWorkspace', [
     {name: 'Pushed', sources: [{kind: 'repo', url: 'https://github.com/o/p'}]},
   ]);
 

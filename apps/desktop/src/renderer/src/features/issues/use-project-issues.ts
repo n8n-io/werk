@@ -1,6 +1,6 @@
 import type {
   Placement,
-  ProjectIssues,
+  WorkspaceIssues,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -27,7 +27,7 @@ const FRESH_MS = 5_000;
  * for once however many read them.
  */
 interface Entry {
-  data: ProjectIssues | null;
+  data: WorkspaceIssues | null;
   listeners: Set<() => void>;
   readers: number;
   loading: Promise<void> | null;
@@ -47,11 +47,14 @@ const cacheKeyOf = (projectId: string, placement: Placement) =>
     ? `rokura.projectIssues.cloud.${projectId}`
     : `rokura.projectIssues.${projectId}`;
 
-function cached(projectId: string, placement: Placement): ProjectIssues | null {
+function cached(
+  projectId: string,
+  placement: Placement,
+): WorkspaceIssues | null {
   try {
     const saved = localStorage.getItem(cacheKeyOf(projectId, placement));
 
-    return saved ? (JSON.parse(saved) as ProjectIssues) : null;
+    return saved ? (JSON.parse(saved) as WorkspaceIssues) : null;
   } catch {
     return null;
   }
@@ -93,13 +96,13 @@ function load(projectId: string, placement: Placement): Promise<void> {
   entry.loadedAt = Date.now();
 
   entry.loading = host
-    .getProjectIssues(projectId, placement, [...entry.extras])
+    .getWorkspaceIssues(projectId, placement, [...entry.extras])
     .then(next => {
       entry.data = next;
 
       try {
         // Keep the sidebar reload cache small: omit full markdown descriptions and skip writes when unchanged.
-        const slim: ProjectIssues = {
+        const slim: WorkspaceIssues = {
           ...next,
           issues: Object.fromEntries(
             Object.entries(next.issues).map(([id, item]) => [
@@ -175,12 +178,12 @@ export function useProjectIssues(
   threads: readonly ThreadSummary[],
   enabled = true,
   extra: string | null = null,
-): ProjectIssues | null {
+): WorkspaceIssues | null {
   /** The project read, or null while off. */
   const pid = enabled ? projectId : null;
   const linked = pid
     ? linkedIssueIds(
-        threads.filter(t => t.projectId === pid && t.placement === placement),
+        threads.filter(t => t.workspaceId === pid && t.placement === placement),
       )
     : '';
 
@@ -236,8 +239,8 @@ export function useProjectIssues(
 
 /** What a project's sidebar tree knows of its issues: each machine's, and the issue each worktree shows. */
 export interface SidebarIssues {
-  local: ProjectIssues | null;
-  cloud: ProjectIssues | null;
+  local: WorkspaceIssues | null;
+  cloud: WorkspaceIssues | null;
   /** By worktree id: the issue of its oldest linked thread. */
   worktrees: Record<string, string | null>;
 }

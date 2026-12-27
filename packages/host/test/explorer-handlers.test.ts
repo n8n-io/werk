@@ -313,8 +313,12 @@ test('listDir and watchCheckout handle deleted project folders and missing workt
   rmSync(app, {recursive: true, force: true});
 
   assert.deepEqual(await host.handlers.listDir('app'), []);
-  await host.handlers.watchCheckout({projectId, worktreeId: null});
-  await host.handlers.watchCheckout({projectId, worktreeId: 'wt-missing'});
+  await host.handlers.watchCheckout({workspaceId: projectId, worktreeId: null});
+  await host.handlers.watchCheckout({
+    workspaceId: projectId,
+    worktreeId: 'wt-missing',
+  });
+
   host.handlers.unwatchCheckout();
 
   await host.dispose(0);

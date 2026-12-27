@@ -1,4 +1,4 @@
-import type {SessionInfo, Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {SessionInfo, AppState} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useMemo} from 'react';
 
 import {useConflicts} from '@/features/conflicts';
@@ -9,12 +9,12 @@ import {placeKey, rememberPlaceView, usesLocalCheckout} from '@/lib/places';
  * and the checkout's conflicts. A blank thread works where the draft does.
  */
 export function usePlace(
-  workspace: Workspace | null,
+  workspace: AppState | null,
   session: SessionInfo | null,
   running: boolean,
 ) {
   const threadId = session?.threadId ?? null;
-  const projectId = session?.projectId ?? null;
+  const projectId = session?.workspaceId ?? null;
   const thread = threadId
     ? workspace?.threads.find(t => t.id === threadId)
     : undefined;
@@ -28,7 +28,7 @@ export function usePlace(
     : (workspace?.activeWorktreeId ?? null);
 
   const project = projectId
-    ? workspace?.projects.find(p => p.id === projectId)
+    ? workspace?.workspaces.find(p => p.id === projectId)
     : undefined;
 
   const rawWorktree = rawWorktreeId
@@ -56,8 +56,8 @@ export function usePlace(
   // What the open place shows now, so going back to it from another place returns here rather than to a new thread.
   // Read from the workspace alone, whose selection changes all at once, so a thread is never noted in a stale place.
   useEffect(() => {
-    if (!workspace?.activeProjectId) return;
-    const {activeProjectId, activeThreadId} = workspace;
+    if (!workspace?.activeWorkspaceId) return;
+    const {activeWorkspaceId: activeProjectId, activeThreadId} = workspace;
 
     // Overview and Board aren't a place's new thread view: what's remembered for the place stays as it was.
     if (workspace.overview || workspace.board) return;
@@ -65,7 +65,7 @@ export function usePlace(
     if (activeThreadId === null) {
       rememberPlaceView(
         {
-          projectId: activeProjectId,
+          workspaceId: activeProjectId,
           worktreeId: workspace.activeWorktreeId,
           placement: workspace.activePlacement ?? 'local',
         },
@@ -87,7 +87,7 @@ export function usePlace(
 
     rememberPlaceView(
       {
-        projectId: open.projectId,
+        workspaceId: open.workspaceId,
         worktreeId: open.worktreeId ?? null,
         placement: open.placement ?? 'local',
       },
@@ -100,7 +100,7 @@ export function usePlace(
     () =>
       (workspace?.gitJobs ?? []).filter(
         j =>
-          j.projectId === projectId &&
+          j.workspaceId === projectId &&
           ((j.worktreeId === worktreeId &&
             (worktreeId !== null || j.placement === placement)) ||
             (j.also?.includes(worktreeId) &&
@@ -120,7 +120,7 @@ export function usePlace(
 
     return (workspace?.threads ?? []).filter(
       t =>
-        t.projectId === projectId &&
+        t.workspaceId === projectId &&
         ids.has(t.worktreeId ?? null) &&
         (t.worktreeId !== null || t.placement === placement),
     );
@@ -137,7 +137,7 @@ export function usePlace(
           t.id !== threadId &&
           t.archivedAt === null &&
           t.status !== 'idle' &&
-          t.projectId === projectId &&
+          t.workspaceId === projectId &&
           (t.worktreeId ?? null) === worktreeId &&
           (worktreeId !== null || t.placement === placement),
       ) ?? null
@@ -146,7 +146,7 @@ export function usePlace(
 
   // One object per checkout, so effects keyed on it run when it changes, not on every render.
   const place = useMemo(
-    () => (projectId ? {projectId, worktreeId, placement} : null),
+    () => (projectId ? {workspaceId: projectId, worktreeId, placement} : null),
     [projectId, worktreeId, placement],
   );
 
@@ -154,7 +154,7 @@ export function usePlace(
   const conflictPlace = useMemo(
     () =>
       validProjectId && !localOnCloud
-        ? {projectId: validProjectId, worktreeId}
+        ? {workspaceId: validProjectId, worktreeId}
         : null,
     [validProjectId, worktreeId, localOnCloud],
   );

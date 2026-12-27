@@ -55,7 +55,7 @@ interface Options {
   explorerKey: string | null;
   /** The checkout its terminals open in: this computer's, or the project's cloud machine. */
   place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
     placement?: Placement;
   } | null;

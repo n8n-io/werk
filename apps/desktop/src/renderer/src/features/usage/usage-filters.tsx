@@ -1,5 +1,5 @@
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 import {CpuIcon, FolderIcon, LayersIcon, XIcon} from 'lucide-react';
 import {type ReactNode, useMemo} from 'react';
 
@@ -8,7 +8,7 @@ import {
   SettingsSelect,
 } from '@/components/settings-select';
 import {BotFace} from '@/features/bots/bot-face';
-import {ProjectGlyph} from '@/features/projects';
+import {ProjectGlyph} from '@/features/workspaces';
 import {usdCents} from '@/lib/cost';
 
 import {type Slice} from './aggregate';
@@ -40,13 +40,13 @@ export function UsageFilterBar({
   bots: readonly Slice[];
   models: readonly Slice[];
   kinds: ReadonlyMap<UsageKind, {cost: number; calls: number}>;
-  workspaceProjects: Workspace['projects'];
+  workspaceProjects: AppState['workspaces'];
   workspaceBots: readonly Bot[];
   projectId: string | null;
   botId: string | null;
   modelName: string | null;
   kind: UsageKind | null;
-  projectIcon: (id: string) => Workspace['projects'][number]['icon'];
+  projectIcon: (id: string) => AppState['workspaces'][number]['icon'];
   projectName: (id: string) => string;
   botName: (id: string) => string;
   renderBotFace: (id: string, size: number) => ReactNode;

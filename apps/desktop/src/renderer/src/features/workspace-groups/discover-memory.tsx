@@ -3,7 +3,7 @@ import type {
   ProjectMemoryDiscovery,
 } from '@n8n-werk/protocol/host-api/memory-discovery';
 import type {
-  Project,
+  Workspace,
   ThreadSummary,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
@@ -39,9 +39,9 @@ export function ProjectMemory({
   threads,
   threadCount,
 }: {
-  project: Project;
+  project: Workspace;
   group: Pick<WorkspaceGroup, 'id' | 'name'>;
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** Every thread, to name the one a memory came from. */
   threads: readonly ThreadSummary[];
   /** How many threads the project has; with none there is nothing to review. */

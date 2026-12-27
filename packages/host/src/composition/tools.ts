@@ -45,7 +45,7 @@ import {NEW_THREAD_TITLE} from '../stores/workspace/thread-index';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
-import {threadProjectHost} from '../worktrees/thread-project';
+import {threadWorkspaceHost} from '../worktrees/thread-workspace';
 import {saveBot, usableApps} from './bots';
 import {toModBotInfo} from './mods';
 
@@ -389,7 +389,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             worktree: threadWorktreeHost(ctx, threadId),
             // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
             // bot's conversation stays in its own place.
-            ...(!isBot && {project: threadProjectHost(ctx, threadId)}),
+            ...(!isBot && {project: threadWorkspaceHost(ctx, threadId)}),
             threads: threadStarterHost(ctx, threadId),
             ...(settings.featureFlag('mods') && {
               mods: modAppTool(ctx.mods, {

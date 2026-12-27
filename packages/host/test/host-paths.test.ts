@@ -17,8 +17,8 @@ import {testEnv} from './host-env.ts';
  * file, so they mean nothing more on another machine than a name would.
  */
 const HOST_BINDINGS = [
-  /^projects\.\d+\.sources\.\d+\.path$/,
-  /^projects\.\d+\.worktrees\.\d+\.(path|repos\.\d+\.(path|repoRoot))$/,
+  /^workspaces\.\d+\.sources\.\d+\.path$/,
+  /^workspaces\.\d+\.worktrees\.\d+\.(path|repos\.\d+\.(path|repoRoot))$/,
   /^sources\.\d+\.path$/,
   /^folders\.\d+\.path$/,
 ];
@@ -111,7 +111,7 @@ test('portable calls send and return no host paths beyond the declared project b
     return result;
   };
 
-  await call('createProject', {
+  await call('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });

@@ -7,7 +7,7 @@ import {
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
-import {ProjectTile} from '@/features/projects/project-icon';
+import {ProjectTile} from '@/features/workspaces/project-icon';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 

@@ -127,7 +127,7 @@ test('StartedThreadsCard renders the live project name from ThreadsProvider', as
 
   const thread: ThreadSummary = {
     id: 'thread-1',
-    projectId: 'proj-1',
+    workspaceId: 'proj-1',
     worktreeId: null,
     placement: 'local',
     title: 'Sub thread',
@@ -160,7 +160,7 @@ test('StartedThreadsCard renders the live project name from ThreadsProvider', as
     createElement(
       ThreadsProvider,
       {
-        threads: [{...thread, projectId: 'proj-2'}],
+        threads: [{...thread, workspaceId: 'proj-2'}],
         projects: [
           {id: 'proj-1', name: 'Renamed project'},
           {id: 'proj-2', name: 'Destination project'},

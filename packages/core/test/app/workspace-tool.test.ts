@@ -7,7 +7,7 @@ import {
   placesWorked,
   projectAppTool,
   type ProjectHost,
-} from '../../src/control/capabilities/app/project-tool.ts';
+} from '../../src/control/capabilities/app/workspace-tool.ts';
 
 test('writes, working folders and cd targets count; reads and relative cds do not', () => {
   assert.deepEqual(

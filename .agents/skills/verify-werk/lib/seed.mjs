@@ -225,7 +225,7 @@ export async function seedProject(cdp, name, {files} = {}) {
   const dir = join(paths.repos, name);
   const ws0 = await call(cdp, 'getWorkspace');
 
-  if (ws0.projects.some(p => p.name === name))
+  if (ws0.workspaces.some(p => p.name === name))
     throw new WerkctlError(`project "${name}" exists already`, {path: dir});
 
   mkdirSync(dir, {recursive: true});
@@ -244,12 +244,12 @@ export async function seedProject(cdp, name, {files} = {}) {
     'Initial commit',
   ]);
 
-  await call(cdp, 'createProject', [
+  await call(cdp, 'createWorkspace', [
     {name, sources: [{kind: 'folder', path: dir}]},
   ]);
 
   const ws = await call(cdp, 'getWorkspace');
-  const project = ws.projects.find(p => p.name === name);
+  const project = ws.workspaces.find(p => p.name === name);
 
   return {project: project?.id, name, path: dir};
 }
@@ -306,7 +306,7 @@ export async function seedScale(cdp, sizes = {}) {
   for (let p = 0; p < n.projects; p++) {
     const name = `scale-${p}`;
 
-    if (workspace.projects.some(x => x.name === name)) continue;
+    if (workspace.workspaces.some(x => x.name === name)) continue;
     // seedProject copies a folder into repos/<name>, so build the files beside it first.
     const source = join(paths.repos, '.scale-source', name);
 

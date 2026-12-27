@@ -33,7 +33,7 @@ const scan: ImportScan = {
     {id: 'morph', name: 'morph', from: ['claude-code', 'cursor']},
     {id: 'notion', name: 'notion', from: ['cursor']},
   ],
-  projects: [
+  workspaces: [
     {id: '/p/app', name: 'app', from: ['claude-code'], path: '/p/app'},
   ],
   skills: [{id: 'hex', name: 'hex', from: ['cursor']}],
@@ -51,14 +51,14 @@ test('emptyChoices starts with no apps selected and nothing queued to import', (
   assert.equal(choices.apps.size, 0);
   assert.deepEqual(toSelection(scan, choices), {
     connections: [],
-    projects: [],
+    workspaces: [],
     skills: [],
   });
 
   const withClaude = {...choices, apps: new Set(['claude-code'] as const)};
   assert.deepEqual(toSelection(scan, withClaude), {
     connections: ['morph'],
-    projects: ['/p/app'],
+    workspaces: ['/p/app'],
     skills: [],
   });
 });
@@ -69,7 +69,7 @@ test('everything found is chosen to start with, from the apps that have somethin
   assert.deepEqual([...appsWithItems(scan)].sort(), ['claude-code', 'cursor']);
   assert.deepEqual(toSelection(scan, choices), {
     connections: ['linear', 'morph', 'notion'],
-    projects: ['/p/app'],
+    workspaces: ['/p/app'],
     skills: ['hex'],
   });
 });
@@ -84,7 +84,7 @@ test('leaving an app out drops what only it has', () => {
 
   assert.deepEqual(toSelection(scan, choices), {
     connections: ['morph'],
-    projects: ['/p/app'],
+    workspaces: ['/p/app'],
     skills: [],
   });
 });
@@ -94,7 +94,7 @@ test('a kind switched off, or an item left out, is not imported', () => {
 
   const choices = {
     ...all,
-    kinds: {...all.kinds, projects: false},
+    kinds: {...all.kinds, workspaces: false},
     skipped: {...all.skipped, connections: new Set(['notion'])},
   };
 
@@ -105,7 +105,7 @@ test('a kind switched off, or an item left out, is not imported', () => {
 
   assert.deepEqual(toSelection(scan, choices), {
     connections: ['linear', 'morph'],
-    projects: [],
+    workspaces: [],
     skills: ['hex'],
   });
 });
@@ -143,7 +143,7 @@ test('what n8n Werk already has is shown last and never selected', () => {
     hasNewItems({
       ...mixed,
       connections: mixed.connections.filter(c => c.existing),
-      projects: [],
+      workspaces: [],
       skills: [],
     }),
     false,
@@ -162,7 +162,7 @@ test('previews and the notice read naturally', () => {
 
   const nothing = {
     connections: 0,
-    projects: 0,
+    workspaces: 0,
     skills: 0,
     signIns: 0,
     problems: [],
@@ -171,7 +171,7 @@ test('previews and the notice read naturally', () => {
   assert.equal(importNotice(nothing), undefined);
 
   assert.deepEqual(
-    importNotice({...nothing, connections: 13, projects: 11, skills: 1}),
+    importNotice({...nothing, connections: 13, workspaces: 11, skills: 1}),
     {
       tone: 'done',
       title: 'Imported 13 connections, 11 workspaces and 1 skill.',
@@ -237,7 +237,7 @@ test('workspaces of the same name are told apart by as few folders as it takes',
 test('nextSkippedProjects pre-selects up to 5 new projects and leaves older ones unchecked', () => {
   const many: ImportScan = {
     ...scan,
-    projects: [
+    workspaces: [
       {
         id: '/p/existing',
         name: 'existing',
@@ -261,7 +261,7 @@ test('nextSkippedProjects pre-selects up to 5 new projects and leaves older ones
   assert.deepEqual([...skipped], ['/p/repo-6', '/p/repo-7', '/p/repo-8']);
 
   // Fewer than or equal to 5 fresh projects selects all of them.
-  const few: ImportScan = {...many, projects: many.projects.slice(0, 6)};
+  const few: ImportScan = {...many, workspaces: many.workspaces.slice(0, 6)};
   assert.equal(untouched(few).size, 0);
 });
 
@@ -291,7 +291,7 @@ test('appBreakdown summarizes new items per app and falls back when all are alre
 test('nextSkippedProjects keeps explicit choices and caps newly exposed projects', () => {
   const multiApp: ImportScan = {
     ...scan,
-    projects: [
+    workspaces: [
       {id: '/p/a1', name: 'a1', from: ['claude-code'], path: '/p/a1'},
       {id: '/p/a2', name: 'a2', from: ['claude-code'], path: '/p/a2'},
       ...Array.from({length: 8}, (_, i) => ({

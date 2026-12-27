@@ -327,7 +327,7 @@ export class McpService {
     const servers = this.plan(project, files).map(p => this.status(p));
 
     return {
-      projectId: project?.id ?? null,
+      workspaceId: project?.id ?? null,
       projectFile: project ? (projectMcpFiles(project.dirs)[0] ?? null) : null,
       untrustedFiles: this.untrusted(files).map(f => ({
         file: f.file,
@@ -1409,7 +1409,7 @@ export class McpService {
 
   /** Trusts only the exact current files the client displayed, never a stale or foreign path. */
   private trustFiles(req: McpTrustRequest, project: McpProject | null): void {
-    if (!project || req.projectId !== project.id)
+    if (!project || req.workspaceId !== project.id)
       throw new Error('Project not found.');
     if (req.worktreeId !== undefined && req.worktreeId !== project.worktreeId)
       throw new Error('Worktree does not match the current project checkout.');

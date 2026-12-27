@@ -167,7 +167,7 @@ export function importPreview(
   settings: SettingsStore,
   bundle: ReadBundle,
   token: string,
-  matchedProjectIds: string[] = [],
+  matchedWorkspaceIds: string[] = [],
 ): ThreadImportPreview {
   const {manifest, runtime} = bundle;
   const model = importModel(settings, runtime);
@@ -184,7 +184,7 @@ export function importPreview(
     theirModel: runtime?.model.name ?? null,
     ourModel: model && {id: model.id, name: model.name},
     runtime: runtime ?? null,
-    matchedProjectIds,
+    matchedWorkspaceIds,
   };
 }
 

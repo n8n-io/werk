@@ -53,13 +53,13 @@ import {
 
 const ICONS: Record<ImportKind, LucideIcon> = {
   connections: PlugIcon,
-  projects: FolderIcon,
+  workspaces: FolderIcon,
   skills: SparklesIcon,
 };
 
 const KIND_LABELS: Record<ImportKind, string> = {
   connections: 'Connections',
-  projects: 'Workspaces',
+  workspaces: 'Workspaces',
   skills: 'Skills',
 };
 
@@ -246,7 +246,7 @@ export function ImportPicker({
 
   const useful = appsWithNewItems(scan);
   const apps = detectedApps(scan);
-  const hints = folderHints(scan.projects);
+  const hints = folderHints(scan.workspaces);
   const visibleApps = showAllApps ? apps : apps.slice(0, MAX_VISIBLE_APPS);
 
   const hiddenApps = apps.length - visibleApps.length;
@@ -275,7 +275,7 @@ export function ImportPicker({
   const selection = toSelection(scan, choices);
   const totalSelected =
     selection.connections.length +
-    selection.projects.length +
+    selection.workspaces.length +
     selection.skills.length;
 
   const toggleApp = (id: ImportAppId) =>
@@ -288,10 +288,10 @@ export function ImportPicker({
         apps,
         skipped: {
           ...c.skipped,
-          projects: nextSkippedProjects(
+          workspaces: nextSkippedProjects(
             scan,
             apps,
-            c.skipped.projects,
+            c.skipped.workspaces,
             explicitProjects,
           ),
         },
@@ -307,10 +307,10 @@ export function ImportPicker({
         apps,
         skipped: {
           ...c.skipped,
-          projects: nextSkippedProjects(
+          workspaces: nextSkippedProjects(
             scan,
             apps,
-            c.skipped.projects,
+            c.skipped.workspaces,
             explicitProjects,
           ),
         },
@@ -318,7 +318,7 @@ export function ImportPicker({
     });
 
   const toggleItem = (kind: ImportKind, id: string) => {
-    if (kind === 'projects') {
+    if (kind === 'workspaces') {
       setExplicitProjects(prev => new Set(prev).add(id));
     }
 
@@ -339,10 +339,10 @@ export function ImportPicker({
   };
 
   const toggleKindAll = (kind: ImportKind) => {
-    if (kind === 'projects') {
-      const shownIds = newItems(shownItems(scan, 'projects', choices.apps)).map(
-        item => item.id,
-      );
+    if (kind === 'workspaces') {
+      const shownIds = newItems(
+        shownItems(scan, 'workspaces', choices.apps),
+      ).map(item => item.id);
 
       setExplicitProjects(prev => new Set([...prev, ...shownIds]));
     }
@@ -577,7 +577,7 @@ export function ImportPicker({
                           !choices.skipped[k.id].has(item.id);
 
                         const activity =
-                          k.id === 'projects' && !item.existing
+                          k.id === 'workspaces' && !item.existing
                             ? formatRelativeActivity(item.lastActiveAt)
                             : undefined;
 
@@ -600,7 +600,7 @@ export function ImportPicker({
                               {k.id === 'connections' && (
                                 <McpLogo server={item.name} size={14} />
                               )}
-                              {k.id === 'projects' && (
+                              {k.id === 'workspaces' && (
                                 <FolderIcon className="size-3.5" />
                               )}
                               {k.id === 'skills' && (

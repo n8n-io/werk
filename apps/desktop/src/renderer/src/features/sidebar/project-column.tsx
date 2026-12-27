@@ -1,9 +1,9 @@
 import type {
   BranchPr,
   Placement,
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -62,7 +62,6 @@ import {
   type SidebarIssues,
   useProjectIssues,
 } from '@/features/issues/use-project-issues';
-import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
 import {
   defaultGroup,
@@ -70,6 +69,7 @@ import {
   selectGroup,
   useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
+import {ProjectGlyph, type ProjectTabId} from '@/features/workspaces';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {pageSlice} from '@/lib/page-slice';
@@ -265,7 +265,7 @@ function GroupByAction({
  * What Local threads go by in Home, from the git state last read for the project (Home doesn't ask git for every
  * project): the branch Local had checked out, Local itself when unknown, nothing in a project without git.
  */
-function localBranchOf(project: Project): string | null {
+function localBranchOf(project: Workspace): string | null {
   const status = cachedWorktreeStatus(project.id, 'local');
   if (status) return status.git ? (status.branch ?? 'Local') : null;
 
@@ -273,7 +273,7 @@ function localBranchOf(project: Project): string | null {
 }
 
 /** Only worktree threads have a stable branch association; their PR, as the sidebar last read it, says if it merged or closed. */
-function recentState(thread: ThreadSummary, project: Project | undefined) {
+function recentState(thread: ThreadSummary, project: Workspace | undefined) {
   if (!project || !thread.worktreeId) return {};
   const worktree = project.worktrees.find(w => w.id === thread.worktreeId);
   if (!worktree) return {finished: 'deleted'};
@@ -292,7 +292,7 @@ function recentState(thread: ThreadSummary, project: Project | undefined) {
 }
 
 /** What Cloud threads go by in Home: the branch the project's cloud machine had checked out when last read. */
-function cloudBranchOf(project: Project): string | null {
+function cloudBranchOf(project: Workspace): string | null {
   return cachedWorktreeStatus(project.id, 'cloud')?.branch ?? null;
 }
 
@@ -304,7 +304,7 @@ const RECENT_PAGE = 15;
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
 
-function useProjectThreads(project: Project, all: ThreadSummary[]) {
+function useProjectThreads(project: Workspace, all: ThreadSummary[]) {
   const projectsOn = useFeatureFlag('projects');
   const selected = useWorkspaceGroup(project);
   const group = projectsOn ? selected : defaultGroup;
@@ -350,11 +350,11 @@ export const ProjectColumn = memo(function ProjectColumn({
   onOpenTerminal,
   onOpenCloudSettings,
 }: {
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   /** Pinned under the list: the usage card. */
   footer?: ReactNode;
-  onEditProject: (project: Project, tab?: ProjectTabId) => void;
+  onEditProject: (project: Workspace, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
   onOpenPr?: (target: {place: Place; pr: BranchPr; branch: string}) => void;
@@ -452,7 +452,7 @@ export const ProjectColumn = memo(function ProjectColumn({
       pickFreshWorktree(project.id, placement, false, groupId);
     } else if (
       startsInNewWorktree() &&
-      (workspace.activeProjectId !== project.id ||
+      (workspace.activeWorkspaceId !== project.id ||
         workspace.activeThreadId ||
         workspace.activeWorktreeId ||
         (workspace.activePlacement ?? 'local') !== placement ||
@@ -489,15 +489,15 @@ export const ProjectColumn = memo(function ProjectColumn({
   const groupPage = useGroupPage(project.id);
   const overviewOpen =
     !groupPage &&
-    workspace.activeProjectId === project.id &&
+    workspace.activeWorkspaceId === project.id &&
     Boolean(workspace.overview);
 
   const boardOpen =
-    workspace.activeProjectId === project.id && Boolean(workspace.board);
+    workspace.activeWorkspaceId === project.id && Boolean(workspace.board);
 
   // The new thread view, open in this project, keeps the New thread button lit.
   const drafting =
-    workspace.activeProjectId === project.id &&
+    workspace.activeWorkspaceId === project.id &&
     workspace.activeThreadId === null &&
     !workspace.overview &&
     !workspace.board;
@@ -505,7 +505,8 @@ export const ProjectColumn = memo(function ProjectColumn({
   const activeThread =
     plain && projectsOn
       ? workspace.threads.find(
-          t => t.id === workspace.activeThreadId && t.projectId === project.id,
+          t =>
+            t.id === workspace.activeThreadId && t.workspaceId === project.id,
         )
       : undefined;
 
@@ -680,7 +681,7 @@ export const ProjectColumn = memo(function ProjectColumn({
                       <DropdownMenuItem
                         onClick={() =>
                           onOpenTerminal({
-                            projectId: project.id,
+                            workspaceId: project.id,
                             worktreeId: null,
                           })
                         }
@@ -885,8 +886,8 @@ function PlainThreadList({
   onOpenThread,
   newThread,
 }: {
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   own: ThreadSummary[];
   placement: Placement;
   groupId: string;
@@ -980,7 +981,7 @@ function PlainThreadList({
  * sidebar order), newest first in each.
  */
 function byPlace(
-  worktrees: Project['worktrees'],
+  worktrees: Workspace['worktrees'],
   threads: ThreadSummary[],
   side: Placement,
 ): ThreadSummary[] {
@@ -1010,8 +1011,8 @@ export function HomeColumn({
   onNewThread,
   onOpenThread,
 }: {
-  workspace: Workspace;
-  projectById: ReadonlyMap<string, Project>;
+  workspace: AppState;
+  projectById: ReadonlyMap<string, Workspace>;
   /** The live (unarchived) threads. */
   threads: ThreadSummary[];
   footer?: ReactNode;
@@ -1035,7 +1036,7 @@ export function HomeColumn({
       if (t.automationId) return false;
 
       if (normalizedQuery) {
-        const projectName = projectById.get(t.projectId)?.name ?? '';
+        const projectName = projectById.get(t.workspaceId)?.name ?? '';
 
         return (
           t.title.toLowerCase().includes(normalizedQuery) ||
@@ -1053,7 +1054,7 @@ export function HomeColumn({
     const merged: ThreadSummary[] = [];
 
     for (const t of recent) {
-      const state = recentState(t, projectById.get(t.projectId));
+      const state = recentState(t, projectById.get(t.workspaceId));
       states.set(t.id, state);
       if (state.finished) merged.push(t);
       else active.push(t);
@@ -1075,12 +1076,12 @@ export function HomeColumn({
   const draftKeys = useNewThreadDraftKeys();
 
   const drafting =
-    workspace.activeProjectId !== null &&
+    workspace.activeWorkspaceId !== null &&
     workspace.activeThreadId === null &&
     !workspace.overview &&
     !workspace.board
       ? newThreadKey(
-          workspace.activeProjectId,
+          workspace.activeWorkspaceId,
           workspace.activeWorktreeId ?? null,
           workspace.activePlacement,
           workspace.activeDraftParentId,
@@ -1142,7 +1143,7 @@ export function HomeColumn({
   );
 
   const renderThreadRow = (t: ThreadSummary) => {
-    const project = projectById.get(t.projectId);
+    const project = projectById.get(t.workspaceId);
     const place = threadPlace(
       t,
       project,
@@ -1183,7 +1184,7 @@ export function HomeColumn({
             // The new thread view keeps the button lit.
             <NewThreadAction
               active={
-                workspace.activeProjectId !== null &&
+                workspace.activeWorkspaceId !== null &&
                 workspace.activeThreadId === null &&
                 !workspace.overview &&
                 !workspace.board
@@ -1330,7 +1331,7 @@ const RecentThreadRow = memo(function RecentThreadRow({
 }: {
   thread: ThreadSummary;
   active: boolean;
-  project: Project | undefined;
+  project: Workspace | undefined;
   /** Where the thread works: its worktree's name, Cloud, or the branch Local has checked out. */
   place: string | undefined;
   finished: ReturnType<typeof recentState>['finished'];
@@ -1389,8 +1390,8 @@ export const HiddenPlaces = memo(function HiddenPlaces({
   project,
   workspace,
 }: {
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
 }): ReactNode {
   const places = useProjectThreads(project, workspace.threads);
 

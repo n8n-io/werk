@@ -7,12 +7,12 @@ import type {
   ImportSelection,
 } from '@n8n-werk/protocol/host-api/imports';
 
-export type ImportKind = 'connections' | 'projects' | 'skills';
+export type ImportKind = 'connections' | 'workspaces' | 'skills';
 
 /** The kinds of thing an import brings over, in the order shown. MCP servers are "connections" to the user. */
 export const IMPORT_KINDS: {id: ImportKind; one: string; many: string}[] = [
   {id: 'connections', one: 'connection', many: 'connections'},
-  {id: 'projects', one: 'workspace', many: 'workspaces'},
+  {id: 'workspaces', one: 'workspace', many: 'workspaces'},
   {id: 'skills', one: 'skill', many: 'skills'},
 ];
 
@@ -49,8 +49,8 @@ export function detectedApps(scan: ImportScan): ImportApp[] {
 export function emptyChoices(): ImportChoices {
   return {
     apps: new Set(),
-    kinds: {connections: true, projects: true, skills: true},
-    skipped: {connections: new Set(), projects: new Set(), skills: new Set()},
+    kinds: {connections: true, workspaces: true, skills: true},
+    skipped: {connections: new Set(), workspaces: new Set(), skills: new Set()},
   };
 }
 
@@ -68,7 +68,7 @@ export function nextSkippedProjects(
   explicitProjects: ReadonlySet<string>,
   limit = DEFAULT_PROJECT_LIMIT,
 ): Set<string> {
-  const fresh = newItems(shownItems(scan, 'projects', apps));
+  const fresh = newItems(shownItems(scan, 'workspaces', apps));
   const next = new Set<string>();
 
   for (const id of previousSkipped) {
@@ -158,7 +158,7 @@ export function toSelection(
 
   return {
     connections: ids('connections'),
-    projects: ids('projects'),
+    workspaces: ids('workspaces'),
     skills: ids('skills'),
   };
 }

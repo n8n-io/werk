@@ -5,7 +5,7 @@ import type {
   N8nWerkApi,
 } from '@n8n-werk/protocol/host-api/ipc';
 import {previewHttpUrl} from '@n8n-werk/protocol/host-api/preview';
-import type {Placement, Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {Placement, AppState} from '@n8n-werk/protocol/host-api/types';
 import {
   type WorkspaceUpdate,
   workspaceClient,
@@ -14,7 +14,7 @@ import {
 interface RendererWorkspaceBridge {
   api: N8nWerkApi;
   client: ReturnType<typeof workspaceClient>;
-  listeners: Set<(ws: Workspace) => void>;
+  listeners: Set<(ws: AppState) => void>;
   off: () => void;
 }
 
@@ -96,7 +96,7 @@ function getRendererWorkspace(): RendererWorkspaceBridge | null {
   rendererWorkspace?.off();
 
   const client = workspaceClient(cursor => api.getWorkspaceChanges(cursor));
-  const listeners = new Set<(ws: Workspace) => void>();
+  const listeners = new Set<(ws: AppState) => void>();
   const off = api.onWorkspaceUpdate(update => {
     void client.received(update).then(ws => {
       for (const listener of Array.from(listeners)) {
@@ -138,7 +138,7 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
       const bridge = getRendererWorkspace();
 
       if (bridge) {
-        return (listener: (ws: Workspace) => void) => {
+        return (listener: (ws: AppState) => void) => {
           bridge.listeners.add(listener);
 
           return () => {

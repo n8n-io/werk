@@ -46,7 +46,7 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -134,7 +134,7 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
 
   host.context.settings.update({gitToken: 'ghp_test'});
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -163,7 +163,7 @@ test('without a GitHub token, nothing touches a cloud machine: no placement, thr
   });
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -198,7 +198,7 @@ test('without a GitHub token, nothing touches a cloud machine: no placement, thr
 
   await assert.rejects(
     async () =>
-      cloudOnly.handlers.createProject({
+      cloudOnly.handlers.createWorkspace({
         name: 'Remote',
         sources: [{kind: 'repo', url: 'https://example.com/acme/app.git'}],
       }),
@@ -222,7 +222,7 @@ test('with the cloud flag off, cloud stays hidden even with a sandbox set up, un
 
   host.context.settings.update({gitToken: 'ghp_test'});
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -262,7 +262,7 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -328,7 +328,7 @@ test('quitting stops the cloud machines', async () => {
 
   host.context.settings.update({gitToken: 'ghp_test'});
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -356,7 +356,7 @@ test('a repository known only by URL is a project for cloud threads', async () =
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const ctx = host.context;
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'Remote',
     sources: [{kind: 'repo', url: `https://example.com/acme/app.git`}],
   });
@@ -395,7 +395,7 @@ test('project with legacy stuck setting-up box (no setupThreadId) self-heals to 
   });
 
   host.context.settings.update({gitToken: 'ghp_test'});
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'Legacy',
     sources: [{kind: 'repo', url: origin}],
   });
@@ -409,7 +409,7 @@ test('project with legacy stuck setting-up box (no setupThreadId) self-heals to 
     setupThreadId: undefined,
   });
 
-  const pub = ctx.workspace().projects.find(p => p.id === projectId);
+  const pub = ctx.workspace().workspaces.find(p => p.id === projectId);
   assert.equal(pub?.cloud?.state, 'ready');
   host.dispose();
 });

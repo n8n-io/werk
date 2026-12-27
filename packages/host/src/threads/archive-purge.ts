@@ -181,9 +181,9 @@ async function forceRemoveLocalWorktreeFallback(
       }
     }
 
-    ctx.places?.closePlace({projectId, worktreeId});
+    ctx.places?.closePlace({workspaceId: projectId, worktreeId});
   } else {
-    ctx.terminals.closePlace({projectId, worktreeId});
+    ctx.terminals.closePlace({workspaceId: projectId, worktreeId});
   }
 
   await ctx.mcp?.closeWorktree?.(projectId, worktreeId);

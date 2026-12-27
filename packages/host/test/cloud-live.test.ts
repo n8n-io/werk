@@ -60,7 +60,7 @@ test(
       gitToken: env.GIT_TOKEN,
     });
 
-    await h.createProject({
+    await h.createWorkspace({
       name: 'Live',
       sources: [{kind: 'folder', path: work}],
     });

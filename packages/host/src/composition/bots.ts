@@ -71,9 +71,9 @@ export async function saveBot(
 function syncBotProjectSources(
   store: AppContext['store'],
   env: AppContext['env'],
-  bot: Pick<StoredBot, 'id' | 'name' | 'projectId' | 'folders' | 'icon'>,
+  bot: Pick<StoredBot, 'id' | 'name' | 'workspaceId' | 'folders' | 'icon'>,
 ) {
-  const project = store.project(bot.projectId);
+  const project = store.project(bot.workspaceId);
   if (!project) return false;
 
   const own = botFolder(env.dataDir, bot.id);
@@ -91,7 +91,7 @@ function syncBotProjectSources(
     folderSources.find(s => s.name === bot.id && s.path)?.id ??
     folderSources.find(s => s.name === bot.id)?.id;
 
-  return store.updateProject(bot.projectId, {
+  return store.updateProject(bot.workspaceId, {
     name: bot.name,
     // The folders it works in, then its own; a folder it already had keeps its id.
     sources: placeSources(own, env.cloudOnly ? [] : bot.folders).map(s => {
@@ -177,7 +177,7 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
     },
     syncPlace: (bot, previous) => {
       const sourcesChanged = syncBotProjectSources(store, env, bot);
-      if (sourcesChanged) void ctx.mcp?.closeProject?.(bot.projectId);
+      if (sourcesChanged) void ctx.mcp?.closeProject?.(bot.workspaceId);
 
       const thread = store.thread(bot.threadId);
       const policyChanged = Boolean(
@@ -242,9 +242,9 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
       if (ctx.threads.status(bot.threadId) === 'running')
         ctx.threads.liveSession(bot.threadId)?.cancel();
 
-      if (store.project(bot.projectId)) {
-        void ctx.mcp?.closeProject?.(bot.projectId);
-        for (const threadId of store.deleteProject(bot.projectId))
+      if (store.project(bot.workspaceId)) {
+        void ctx.mcp?.closeProject?.(bot.workspaceId);
+        for (const threadId of store.deleteProject(bot.workspaceId))
           ctx.threads.discard(threadId);
       }
 
@@ -352,10 +352,10 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
   // Backfill botId on existing bot projects so clients never mistake them for user workspaces before bots load.
   const allBots = bots.all();
 
-  if (allBots.some(b => store.project(b.projectId)?.botId !== b.id)) {
+  if (allBots.some(b => store.project(b.workspaceId)?.botId !== b.id)) {
     store.file.batch(() => {
       for (const bot of allBots) {
-        store.setProjectBotId(bot.projectId, bot.id);
+        store.setProjectBotId(bot.workspaceId, bot.id);
       }
     });
   }
@@ -363,7 +363,7 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
   // Self-heal any bot project that accumulated duplicate folder sources or lacks a local binding for its own folder.
   if (!env.cloudOnly) {
     for (const bot of bots.all()) {
-      const project = store.project(bot.projectId);
+      const project = store.project(bot.workspaceId);
       if (!project) continue;
       const own = botFolder(env.dataDir, bot.id);
       const hasOwnBound = project.sources.some(
@@ -421,9 +421,9 @@ export function propagateBotPolicy(
 }
 
 /** How a bot's own upkeep calls are tagged in the usage ledger: as the bot's, in its conversation. */
-const botUsage = (bot: Pick<StoredBot, 'id' | 'projectId' | 'threadId'>) => ({
+const botUsage = (bot: Pick<StoredBot, 'id' | 'workspaceId' | 'threadId'>) => ({
   botId: bot.id,
-  projectId: bot.projectId,
+  projectId: bot.workspaceId,
   threadId: bot.threadId,
 });
 

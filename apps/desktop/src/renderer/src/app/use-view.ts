@@ -1,7 +1,7 @@
 import {useEffect, useReducer} from 'react';
 
 import {type HubView, isHubView} from '@/features/hub';
-import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+import {PROJECT_TABS, type ProjectTabId} from '@/features/workspaces';
 import {useStableCallback} from '@/lib/hooks';
 import {leaveBlocked} from '@/lib/unsaved-changes';
 

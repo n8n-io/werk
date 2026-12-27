@@ -1,5 +1,5 @@
 import type {ThreadImportPreview} from '@n8n-werk/protocol/host-api/thread-bundle';
-import type {AppSettings, Project} from '@n8n-werk/protocol/host-api/types';
+import type {AppSettings, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -45,7 +45,7 @@ function workspacePrompt(matchCount: number, repoLabel: string): string {
 }
 
 /** The folder an imported thread's `$project` paths would point at: the project's first folder on this computer. */
-const folderOf = (p: Project) =>
+const folderOf = (p: Workspace) =>
   p.sources.find(s => s.kind === 'folder')?.path ?? null;
 
 /** Import thread: what the picked file is, which project it runs against, and how their setup differs from ours. */
@@ -53,7 +53,7 @@ export function ImportDialog({
   projects,
   settings,
 }: {
-  projects: Project[];
+  projects: Workspace[];
   settings: AppSettings | null | undefined;
 }) {
   const {importing} = useBundleState();
@@ -79,12 +79,12 @@ function ImportContent({
   settings,
 }: {
   preview: ThreadImportPreview;
-  projects: Project[];
+  projects: Workspace[];
   settings: AppSettings | null | undefined;
 }) {
   // Imports go into a user workspace's Local checkout, so it needs a non-bot folder on this computer.
   const choices = projects.filter(p => !p.botId && folderOf(p));
-  const matchedIds = new Set(preview.matchedProjectIds);
+  const matchedIds = new Set(preview.matchedWorkspaceIds);
   const matches = choices.filter(p => matchedIds.has(p.id));
   const others = choices.filter(p => !matchedIds.has(p.id));
   // Preselect only when a single local workspace matches the bundle's repository; otherwise require an explicit pick.

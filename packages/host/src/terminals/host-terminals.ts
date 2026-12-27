@@ -26,7 +26,7 @@ const TERMINAL_ENV = {
 };
 
 export interface HostPlace {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
 }
 
@@ -59,7 +59,7 @@ interface Running {
   timer: NodeJS.Timeout | null;
 }
 
-const key = (p: HostPlace) => `${p.projectId}\0${p.worktreeId ?? ''}`;
+const key = (p: HostPlace) => `${p.workspaceId}\0${p.worktreeId ?? ''}`;
 
 /**
  * Terminal tabs whose shells run on a machine the host reaches (a project's cloud machine), and the shells. Any client
@@ -165,7 +165,7 @@ export class HostTerminals {
 
   closeProject(projectId: string): void {
     for (const {place} of Array.from(this.places.values()))
-      if (place.projectId === projectId) this.closePlace(place);
+      if (place.workspaceId === projectId) this.closePlace(place);
   }
 
   snapshot(id: string): TerminalSnapshot | null {
@@ -332,7 +332,7 @@ export class HostTerminals {
   }
 
   private set(place: HostPlace, tabs: ToolTab[]): void {
-    const p = {projectId: place.projectId, worktreeId: place.worktreeId};
+    const p = {workspaceId: place.workspaceId, worktreeId: place.worktreeId};
     if (tabs.length) this.places.set(key(p), {place: p, tabs});
     else this.places.delete(key(p));
     this.events.onTabs({...p, placement: 'cloud', tabs});

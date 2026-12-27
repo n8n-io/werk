@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 import {
   applyWorkspaceDelta,
   diffWorkspace,
@@ -20,11 +20,11 @@ const KEPT = 200;
 export class WorkspaceFeed {
   readonly epoch: string;
   private seq = 0;
-  private last: Workspace | null = null;
+  private last: AppState | null = null;
   private kept: WorkspaceDelta[] = [];
 
   constructor(
-    private readonly view: () => Workspace,
+    private readonly view: () => AppState,
     private readonly push: (update: WorkspaceUpdate) => void,
     epoch: string = randomUUID(),
   ) {
@@ -44,7 +44,7 @@ export class WorkspaceFeed {
   /** The way from a window's cursor to the workspace as it is now. */
   since(cursor: WorkspaceCursor | null): WorkspaceChanges {
     this.changed();
-    const last = this.last as Workspace;
+    const last = this.last as AppState;
 
     if (cursor?.epoch === this.epoch) {
       if (cursor.seq === this.seq) return [];
@@ -73,10 +73,10 @@ export class WorkspaceFeed {
     if (!rawDiff) return null;
 
     const diff: Omit<WorkspaceDelta, 'kind' | 'base' | 'cursor'> = {
-      ...(rawDiff.projects && {
-        projects: {
-          ...rawDiff.projects,
-          put: rawDiff.projects.put.map(p => structuredClone(p)),
+      ...(rawDiff.workspaces && {
+        workspaces: {
+          ...rawDiff.workspaces,
+          put: rawDiff.workspaces.put.map(p => structuredClone(p)),
         },
       }),
       ...(rawDiff.threads && {

@@ -762,7 +762,7 @@ export function App() {
         ? workspace
         : {
             ...workspace,
-            projects: workspace.workspaces.filter(
+            workspaces: workspace.workspaces.filter(
               p => !botProjectIds.has(p.id),
             ),
             threads: workspace.threads.filter(
@@ -777,7 +777,7 @@ export function App() {
     () =>
       listed && {
         ...listed,
-        activeProjectId: null,
+        activeWorkspaceId: null,
         activeThreadId: null,
         overview: false,
         board: false,

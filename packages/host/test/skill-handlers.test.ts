@@ -94,7 +94,7 @@ describe('skillHandlers with MCP skills', () => {
       }),
     );
 
-    const view = await handlers.skills({projectId: 'p1'});
+    const view = await handlers.skills({workspaceId: 'p1'});
     assert.deepEqual(
       view.skills.map(s => ({
         name: s.name,
@@ -164,7 +164,7 @@ describe('skillHandlers with MCP skills', () => {
     );
 
     const view = await handlers.skills({
-      projectId: 'p1',
+      workspaceId: 'p1',
       threadId: 'bot-thread',
     });
 

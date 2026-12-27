@@ -438,7 +438,7 @@ test('per-app botGate read and ask controls stay intact when bot policy is synce
 test('syncPlace reuses an unbound bot folder source id and composeBots heals duplicate bot folder sources on startup', async () => {
   const s = await setup();
   const bot = s.bots.save(null, s.baseInput);
-  const project = s.store.project(bot.projectId)!;
+  const project = s.store.project(bot.workspaceId)!;
   const originalSource = project.sources[0]!;
   assert.equal(originalSource.kind, 'folder');
 
@@ -446,7 +446,7 @@ test('syncPlace reuses an unbound bot folder source id and composeBots heals dup
   project.sources = [{...originalSource, path: ''}];
   s.bots.save(bot.id, {...s.baseInput, name: 'Mira Synced'});
 
-  const afterSync = s.store.project(bot.projectId)!;
+  const afterSync = s.store.project(bot.workspaceId)!;
   assert.equal(afterSync.sources.length, 1);
   assert.equal(afterSync.sources[0]!.id, originalSource.id);
   assert.equal(afterSync.sources[0]!.kind, 'folder');
@@ -467,7 +467,7 @@ test('syncPlace reuses an unbound bot folder source id and composeBots heals dup
   await s.bots.flush();
   await composeBots(s.ctx);
 
-  const healed = s.store.project(bot.projectId)!;
+  const healed = s.store.project(bot.workspaceId)!;
   assert.equal(healed.sources.length, 1);
   assert.equal(healed.sources[0]!.id, originalSource.id);
 });

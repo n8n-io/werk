@@ -260,7 +260,7 @@ export async function executeVoiceTool(
         ok: true,
         summary: 'Checked n8n Werk state',
         data: {
-          activeProjectId: snap.activeProjectId,
+          activeProjectId: snap.activeWorkspaceId,
           activeProject: snap.activeProjectName,
           activeThreadId: snap.activeThreadId,
           activeThread: snap.activeThreadTitle,
@@ -609,7 +609,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.newThread({
-        projectId: project?.id ?? anchor.activeProjectId ?? undefined,
+        projectId: project?.id ?? anchor.activeWorkspaceId ?? undefined,
         freshWorktree,
         prompt,
       });
@@ -773,7 +773,7 @@ export async function executeVoiceTool(
         };
       }
 
-      if (!project && !anchor.activeProjectId) {
+      if (!project && !anchor.activeWorkspaceId) {
         return {
           ok: false,
           summary: 'No project selected',
@@ -794,7 +794,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.newWorktree(
-        project?.id ?? anchor.activeProjectId ?? undefined,
+        project?.id ?? anchor.activeWorkspaceId ?? undefined,
       );
 
       return {
@@ -847,7 +847,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.manageWorktrees(
-        project?.id ?? anchor.activeProjectId ?? undefined,
+        project?.id ?? anchor.activeWorkspaceId ?? undefined,
       );
 
       return {
@@ -1058,7 +1058,7 @@ export async function executeVoiceTool(
         submit,
         tab,
         newTab,
-        projectId: anchor.activeProjectId ?? undefined,
+        projectId: anchor.activeWorkspaceId ?? undefined,
         threadId: anchor.activeThreadId ?? undefined,
         checkoutKey: anchor.activeCheckoutKey ?? undefined,
       });
@@ -1238,7 +1238,7 @@ export async function executeVoiceTool(
       if (
         (view === 'board' || view === 'overview') &&
         !project &&
-        !snap.activeProjectId
+        !snap.activeWorkspaceId
       ) {
         return {
           ok: false,

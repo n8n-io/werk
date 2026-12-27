@@ -8,8 +8,8 @@ import {setImmediate} from 'node:timers/promises';
 import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context';
-import {projectHandlers} from '../src/handlers/project-handlers';
 import {projectTaskStarter} from '../src/handlers/todo-handlers';
+import {workspaceHandlers} from '../src/handlers/workspace-handlers';
 import {createLinearTriggers} from '../src/issues/linear-triggers';
 import {projectCatchUpHandlers} from '../src/issues/project-catch-up';
 import {projectLauncher} from '../src/issues/project-launch';
@@ -54,7 +54,7 @@ test('projects feature flag off blocks group handlers, catch-up, launches, outco
       activate() {},
     } as unknown as AppContext;
 
-    const handlers = projectHandlers(ctx);
+    const handlers = workspaceHandlers(ctx);
     const group = {
       id: 'g',
       name: 'Launch',

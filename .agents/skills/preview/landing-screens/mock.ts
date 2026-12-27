@@ -4,7 +4,7 @@ import type {
   AppSettings,
   SessionInfo,
   UsageReport,
-  Workspace,
+  AppState,
   WorktreeStatus,
 } from '@shared/types';
 
@@ -22,11 +22,11 @@ const repo = (path: string, branch: string) => ({
   returnBranch: null,
 });
 
-let workspace: Workspace = {
-  activeProjectId: 'relay',
+let workspace: AppState = {
+  activeWorkspaceId: 'relay',
   activeThreadId: 't1',
   activeWorktreeId: null,
-  projects: [
+  workspaces: [
     {
       id: 'relay',
       name: 'Relay',
@@ -86,7 +86,7 @@ let workspace: Workspace = {
 
 function thread(
   id: string,
-  projectId: string,
+  workspaceId: string,
   worktreeId: string | null,
   title: string,
   ago: number,
@@ -94,7 +94,7 @@ function thread(
 ) {
   return {
     id,
-    projectId,
+    workspaceId,
     worktreeId,
     branch: null,
     title,
@@ -473,9 +473,9 @@ const approval: CoreEvent[] = [
 
 const session = (
   threadId: string | null,
-  projectId = 'relay',
+  workspaceId = 'relay',
 ): SessionInfo => ({
-  projectId,
+  workspaceId,
   threadId,
   modelLabel: 'Claude Opus 4.5 · Medium',
   modelId: 'claude-opus-4-5',
@@ -540,7 +540,7 @@ const usage: UsageReport = {
     ['t1', 't2', 't3', 't4'].map((threadId, j) => ({
       day: usageDay(spend.length - 1 - i),
       threadId,
-      projectId: 'relay',
+      workspaceId: 'relay',
       calls: 12 + j * 3,
       approximate: false,
       usage: {
@@ -567,14 +567,14 @@ const push = (name: string, value: unknown) => {
 
 const later = <T>(v: T) => new Promise<T>(r => setTimeout(() => r(v), 60));
 
-const show = (threadId: string | null, projectId: string) => {
+const show = (threadId: string | null, workspaceId: string) => {
   workspace = {
     ...workspace,
-    activeProjectId: projectId,
+    activeWorkspaceId: workspaceId,
     activeThreadId: threadId,
   };
 
-  current = session(threadId, projectId);
+  current = session(threadId, workspaceId);
   push('onWorkspaceChanged', workspace);
   push('onSessionChanged', current);
 };
@@ -690,12 +690,12 @@ const api: Record<string, unknown> = {
   mcp: () => later({servers: []}),
   openThread: (id: string) => {
     const t = workspace.threads.find(x => x.id === id);
-    show(id, t?.projectId ?? 'relay');
+    show(id, t?.workspaceId ?? 'relay');
 
     return later(undefined);
   },
-  newThread: (projectId: string) => {
-    show(null, projectId);
+  newThread: (workspaceId: string) => {
+    show(null, workspaceId);
 
     return later(undefined);
   },

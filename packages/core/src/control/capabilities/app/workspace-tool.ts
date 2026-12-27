@@ -24,10 +24,10 @@ import {fail, ok} from '../tools/define-tool.ts';
 type Proposal = Extract<AppProposal, {domain: 'project'}>;
 
 /** What a move or project creation would be, worked out by the host before the user is asked. */
-export type ProjectPlan = Omit<Proposal, 'domain' | 'reason'>;
+export type WorkspacePlan = Omit<Proposal, 'domain' | 'reason'>;
 
 /** What the agent asks `werk_workspace` to plan. */
-export type ProjectPlanInput =
+export type WorkspacePlanInput =
   | {action: 'move'; to: string}
   | {
       action: 'create';
@@ -86,7 +86,7 @@ export interface ProjectHost {
   /** The project this thread is in and the user's other projects, as text for the agent. */
   show(): string;
   /** The move or project creation a call would make; throws, saying why, when it can't be made. */
-  plan(input: ProjectPlanInput): ProjectPlan | Promise<ProjectPlan>;
+  plan(input: WorkspacePlanInput): WorkspacePlan | Promise<WorkspacePlan>;
   /** Applies the move or project creation the user approved, mid-turn; returns what the agent should know after. */
   apply(proposal: Proposal): Promise<string>;
   /**

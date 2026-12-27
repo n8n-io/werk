@@ -10,7 +10,7 @@ import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {remoteSignInHint} from '../host/oauth.ts';
-import {projectFor} from '../host/project.ts';
+import {workspaceFor} from '../host/workspace.ts';
 
 type Write = (text: string) => void;
 
@@ -35,7 +35,7 @@ function listedThreads(
         !t.reviewOf &&
         !t.automationId &&
         !t.privateTo &&
-        (!projectId || t.projectId === projectId),
+        (!projectId || t.workspaceId === projectId),
     )
     .toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -49,7 +49,7 @@ export async function threads(
   const workspace = await client.invoke('getWorkspace');
   const project = options.all
     ? undefined
-    : projectFor(workspace.projects, options.cwd);
+    : workspaceFor(workspace.workspaces, options.cwd);
 
   if (!options.all && !project) {
     write(
@@ -70,11 +70,11 @@ export async function threads(
     return 0;
   }
 
-  const names = new Map(workspace.projects.map(p => [p.id, p.name]));
+  const names = new Map(workspace.workspaces.map(p => [p.id, p.name]));
 
   for (const t of list)
     write(
-      `${t.id}  ${when(t.updatedAt)}  ${t.status === 'idle' ? '      ' : t.status.padEnd(6)}  ${options.all ? `[${names.get(t.projectId) ?? '?'}] ` : ''}${t.title}\n`,
+      `${t.id}  ${when(t.updatedAt)}  ${t.status === 'idle' ? '      ' : t.status.padEnd(6)}  ${options.all ? `[${names.get(t.workspaceId) ?? '?'}] ` : ''}${t.title}\n`,
     );
 
   if (!list.length) write('No threads yet.\n');

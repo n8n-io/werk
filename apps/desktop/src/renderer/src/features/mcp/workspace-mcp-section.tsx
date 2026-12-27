@@ -80,7 +80,7 @@ export function WorkspaceMcpSection({
     try {
       await send({
         type: 'mcp.trust',
-        projectId,
+        workspaceId: projectId,
         files: view.untrustedFiles.map(({file, hash}) => ({file, hash})),
       });
 

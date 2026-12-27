@@ -632,7 +632,7 @@ describe('archived thread auto-purge', () => {
         JSON.stringify({drafts: {[thread.id]: 'unsent'}}),
       );
 
-      host.handlers.deleteProject(project.id);
+      host.handlers.deleteWorkspace(project.id);
       // Wait briefly for fire-and-forget async blob/draft cleanup in deleteProject.
       await new Promise(resolve => setTimeout(resolve, 100));
 

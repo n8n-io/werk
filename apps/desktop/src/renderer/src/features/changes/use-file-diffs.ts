@@ -101,7 +101,7 @@ export function useFileDiffs(
     typeof at === 'string'
       ? at
       : at && scope
-        ? `place:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`
+        ? `place:${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`
         : null;
 
   // A new head (an amend or rebase can keep every count) is another diff, loaded afresh rather than kept.

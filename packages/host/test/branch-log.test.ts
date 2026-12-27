@@ -407,7 +407,7 @@ test("a worktree's place stages, commits and pushes on the worktree's branch, an
     .project(projectId)!
     .worktrees!.find(w => w.id === worktreeId)!.repos[0]!.path;
 
-  const at = {projectId, worktreeId};
+  const at = {workspaceId: projectId, worktreeId};
   const main = git(app, 'rev-parse', 'HEAD');
   writeFileSync(join(wt, 'a.txt'), 'two\n');
   writeFileSync(join(app, 'a.txt'), 'local edit\n');
@@ -445,7 +445,7 @@ test('pushChanges publishes a branch cut from origin/main under its own name, ne
   writeFileSync(join(wt, 'a.txt'), 'two\n');
   git(wt, 'commit', '-qam', 'on feat');
 
-  await host.handlers.pushChanges({projectId, worktreeId}, []);
+  await host.handlers.pushChanges({workspaceId: projectId, worktreeId}, []);
 
   assert.equal(git(origin, 'rev-parse', 'main'), main);
   assert.equal(git(origin, 'rev-parse', 'feat'), git(wt, 'rev-parse', 'HEAD'));

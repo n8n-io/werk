@@ -3,9 +3,9 @@ import type {
   BranchPr,
   OutsideWorktree,
   Placement,
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
   WorkspaceGroup,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -103,8 +103,8 @@ export function ProjectThreads({
   onOpenPr,
   onOpenCloudSettings,
 }: {
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   threads: ThreadSummary[];
   sections: FolderSection[];
   group: WorkspaceGroup;
@@ -129,7 +129,7 @@ export function ProjectThreads({
   const openConflicts = onOpenConflicts
     ? (worktreeId: string | null, placement?: Placement) =>
         onOpenConflicts({
-          projectId: project.id,
+          workspaceId: project.id,
           worktreeId,
           ...(placement === 'cloud' && {placement}),
         })
@@ -145,7 +145,7 @@ export function ProjectThreads({
       ) =>
         onOpenPr({
           place: {
-            projectId: project.id,
+            workspaceId: project.id,
             worktreeId,
             ...(placement === 'cloud' && {placement}),
           },
@@ -154,7 +154,7 @@ export function ProjectThreads({
         })
     : undefined;
 
-  const active = workspace.activeProjectId === project.id;
+  const active = workspace.activeWorkspaceId === project.id;
 
   // The place a new thread is being started in: 'local', 'cloud' or a worktree's id. While a thread is open, its own
   // row is the lit one, so no place is.
@@ -636,7 +636,7 @@ export function ProjectThreads({
   /** The project's first bound folder: Local's path, where its terminal opens. */
   const folder =
     project.sources.find(
-      (a): a is Extract<Project['sources'][number], {kind: 'folder'}> =>
+      (a): a is Extract<Workspace['sources'][number], {kind: 'folder'}> =>
         a.kind === 'folder' && Boolean(a.path),
     )?.path ?? null;
 
@@ -677,7 +677,7 @@ export function ProjectThreads({
         activity: git.activity?.at === key ? git.activity : null,
         jobs: workspace.gitJobs.filter(
           j =>
-            j.projectId === project.id &&
+            j.workspaceId === project.id &&
             (key === 'local' || key === 'cloud'
               ? j.placement === key &&
                 (j.worktreeId === null || Boolean(j.also?.includes(null)))
@@ -894,7 +894,7 @@ function FallbackThreads({
   onOpenThread,
 }: {
   threads: ThreadSummary[];
-  project: Project;
+  project: Workspace;
   cloudReady: boolean;
   activeThreadId: string | null;
   onOpenThread?: () => void;

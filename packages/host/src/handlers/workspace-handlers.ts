@@ -11,7 +11,7 @@ import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
 import {memoryScopeKey} from '@n8n-werk/protocol';
-import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import {CloudSetupError} from '../cloud/cloud';
@@ -34,24 +34,24 @@ import {
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {destroyThread, pruneThreadDrafts} from '../threads/archive-purge';
 import {threadOwnSettings} from '../threads/thread-defaults';
-import {listProjectThreadsView} from '../views/workspace';
+import {listWorkspaceThreadsView} from '../views/workspace';
 import {listWslDistros, toWslUncPath} from '../wsl/wsl';
 
-type ProjectHandlers = Pick<
+type WorkspaceHandlers = Pick<
   Handlers,
   | 'getWorkspace'
   | 'getWorkspaceChanges'
-  | 'listProjectThreads'
+  | 'listWorkspaceThreads'
   | 'pickFolders'
   | 'listGitHubRepos'
   | 'cloneGitHubRepo'
   | 'createWorkspaceFolder'
   | 'wslDistros'
-  | 'createProject'
-  | 'createPersonalProject'
-  | 'updateProject'
-  | 'deleteProject'
-  | 'moveProject'
+  | 'createWorkspace'
+  | 'createPersonalWorkspace'
+  | 'updateWorkspace'
+  | 'deleteWorkspace'
+  | 'moveWorkspace'
   | 'moveThreadToGroup'
   | 'moveWorktreesToGroup'
   | 'reorderWorkspaceGroups'
@@ -99,7 +99,10 @@ const personalFolder = (homeDir: string) => {
  * Projects need a folder or a repository: it is where shell commands run. A cloud-only host has no folders of its own
  * to offer, so its projects are repositories.
  */
-function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
+function requireFolder(
+  input: WorkspaceInput,
+  cloudOnly = false,
+): WorkspaceInput {
   if (input.sources.length === 0)
     throw new Error(
       cloudOnly
@@ -120,7 +123,7 @@ function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
  */
 async function bindExisting(
   store: WorkspaceStore,
-  input: ProjectInput,
+  input: WorkspaceInput,
 ): Promise<string | undefined> {
   const [only, ...rest] = input.sources;
   if (rest.length > 0 || only?.kind !== 'folder') return;
@@ -132,7 +135,7 @@ async function bindExisting(
   return unbound.projectId;
 }
 
-export function projectHandlers(ctx: AppContext): ProjectHandlers {
+export function workspaceHandlers(ctx: AppContext): WorkspaceHandlers {
   const {store} = ctx;
   const deleting = new Set<string>();
 
@@ -226,8 +229,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       return ctx.workspaceFeed.since(cursor);
     },
 
-    listProjectThreads(projectId, opts) {
-      return listProjectThreadsView(ctx, projectId, opts);
+    listWorkspaceThreads(workspaceId, opts) {
+      return listWorkspaceThreadsView(ctx, workspaceId, opts);
     },
 
     async pickFolders(defaultPath) {
@@ -262,7 +265,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       return createWorkspaceFolder(ctx.env.dataDir, input);
     },
 
-    async createProject(input) {
+    async createWorkspace(input) {
       const checked = requireFolder(input, ctx.env.cloudOnly);
       // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
       const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
@@ -294,7 +297,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     // Opens the project on the Personal folder, making both when they don't exist yet.
-    createPersonalProject() {
+    createPersonalWorkspace() {
       if (ctx.env.cloudOnly)
         throw new Error(
           'This host runs every thread in the cloud; add a project from a git repository instead.',
@@ -348,7 +351,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.activate(project.id, null);
     },
 
-    updateProject(id, input) {
+    updateWorkspace(id, input) {
       const memoryWas = Boolean(
         store.projects.find(p => p.id === id)?.memoryOff,
       );
@@ -478,12 +481,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.broadcastWorkspace();
     },
 
-    moveProject(id, index) {
+    moveWorkspace(id, index) {
       store.moveProject(id, index);
       ctx.broadcastWorkspace();
     },
 
-    deleteProject(id) {
+    deleteWorkspace(id) {
       const wasActive = store.activeProjectId === id;
       const project = store.project(id);
       const threadsBefore = store.threads.filter(t => t.projectId === id);

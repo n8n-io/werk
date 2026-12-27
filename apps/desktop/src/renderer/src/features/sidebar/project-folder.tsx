@@ -1,4 +1,7 @@
-import type {Project, WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
+import type {
+  Workspace,
+  WorkspaceGroup,
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CornerDownLeftIcon,
   CopyIcon,
@@ -73,7 +76,7 @@ export function ProjectFolders({
   onNewThread,
   children,
 }: {
-  project: Project;
+  project: Workspace;
   sections: FolderSection[];
   folders: FolderState;
   /** A Git workspace: its projects hold worktrees, so + offers one beside a thread. */
@@ -162,7 +165,7 @@ function ProjectFolder({
   sortable,
   children,
 }: {
-  project: Project;
+  project: Workspace;
   /** How a named project reorders among the others. */
   sortable?: {
     ref: (el: HTMLElement | null) => void;
@@ -457,7 +460,7 @@ export function NewProjectRow({
   onClose,
   onEscape,
 }: {
-  project: Project;
+  project: Workspace;
   inputRef: RefObject<HTMLInputElement | null>;
   onClose: () => void;
   onEscape: () => void;
@@ -485,7 +488,7 @@ export function NewProjectRow({
       // A new project starts with one empty pinned thread: open it, ready for the first message.
       const first = (await host.getWorkspace()).threads.find(
         t =>
-          t.projectId === project.id && t.workspaceGroupId === id && t.pinned,
+          t.workspaceId === project.id && t.workspaceGroupId === id && t.pinned,
       );
 
       if (first) void host.openThread(first.id);

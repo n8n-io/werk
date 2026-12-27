@@ -193,5 +193,5 @@ export interface ThreadImportPreview {
   /** Their settings at export, to compare with ours; null when the bundle doesn't have them. */
   runtime: BundleRuntime | null;
   /** Local non-bot workspaces whose folder sources match the bundle's repositories. */
-  matchedProjectIds: string[];
+  matchedWorkspaceIds: string[];
 }

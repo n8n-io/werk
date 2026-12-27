@@ -10,7 +10,7 @@ import {
 import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AppSettings,
-  Project,
+  Workspace,
   ThreadSummary,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
@@ -70,7 +70,7 @@ import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {usePage} from '@/components/use-page';
-import {ProjectGlyph} from '@/features/projects';
+import {ProjectGlyph} from '@/features/workspaces';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -295,10 +295,10 @@ export function ScopeMemory({
   actions,
 }: {
   /** The workspace the project is in. */
-  project: Project;
+  project: Workspace;
   group: Pick<WorkspaceGroup, 'id' | 'name'>;
   /** Every workspace, to name the one a thread ran in. */
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** To name the thread a memory came from. */
   threads: readonly ThreadSummary[];
   /** More the page offers for this memory, in the toolbar left of "Add memory" and in the empty state. */
@@ -368,7 +368,7 @@ export type ScopeActions = (where: 'toolbar' | 'empty') => ReactNode;
 interface ThreadLookup {
   title: (id: string) => string | undefined;
   /** The project the thread ran in, when it still exists. */
-  projectOf: (id: string) => Project | undefined;
+  projectOf: (id: string) => Workspace | undefined;
   open: (id: string) => void;
 }
 
@@ -376,13 +376,15 @@ const ThreadsContext = createContext<ThreadLookup | null>(null);
 
 function useThreadLookup(
   threads: readonly ThreadSummary[],
-  projects: readonly Project[],
+  projects: readonly Workspace[],
   onOpenThread: (threadId: string) => void,
 ): ThreadLookup {
   return useMemo(() => {
     const titles = new Map(threads.map(t => [t.id, t.title]));
     const byId = new Map(projects.map(p => [p.id, p]));
-    const projectOf = new Map(threads.map(t => [t.id, byId.get(t.projectId)]));
+    const projectOf = new Map(
+      threads.map(t => [t.id, byId.get(t.workspaceId)]),
+    );
 
     return {
       title: id => titles.get(id),

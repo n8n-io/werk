@@ -811,6 +811,7 @@ async function putBack(
       ? (await g.currentBranch(root)) === was.branch
       : (await g.currentBranch(root)) === null &&
         (await g.headCommit(root).catch(() => null)) === back;
+
     if (!switched)
       return `${name(root)} couldn't be switched back to ${was.branch ?? `commit ${back.slice(0, 7)}`}.`;
   }

@@ -615,7 +615,7 @@ async function run() {
   const bySize = [...sizes].sort((a, b) => a[1] - b[1]);
   const biggest = bySize.at(-1)[0];
   const threadOf = id => ws.threads.find(t => t.id === id);
-  const project = name => ws.projects.find(p => p.name === name);
+  const project = name => ws.workspaces.find(p => p.name === name);
   const loop_ = project('Loop');
   const n8n = project('n8n');
   result.data = {
@@ -725,8 +725,8 @@ async function run() {
   // Everything else that does real work per call.
   if (want('misc')) {
     const n8nThread =
-      ws.threads.find(t => t.projectId === n8n?.id && !t.archivedAt) ||
-      ws.threads.find(t => t.projectId === n8n?.id);
+      ws.threads.find(t => t.workspaceId === n8n?.id && !t.archivedAt) ||
+      ws.threads.find(t => t.workspaceId === n8n?.id);
 
     const b = JSON.stringify(biggest);
     ops.push(
@@ -867,7 +867,7 @@ async function run() {
   // A terminal printing fast: every chunk is pushed to the renderer unbatched.
   if (want('terminal') && loop_) {
     try {
-      const place = JSON.stringify({projectId: loop_.id, worktreeId: null});
+      const place = JSON.stringify({workspaceId: loop_.id, worktreeId: null});
       // Owned by a new thread's page in the project, as the terminal button there opens it.
       const owner = JSON.stringify(`new:${loop_.id}`);
       const tab = await js(

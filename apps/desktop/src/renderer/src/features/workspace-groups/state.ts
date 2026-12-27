@@ -1,7 +1,7 @@
 import type {
-  Project,
-  WorkspaceGroup,
   Workspace,
+  WorkspaceGroup,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useSyncExternalStore} from 'react';
 
@@ -59,13 +59,13 @@ export function forgetGroup(projectId: string, groupId: string): void {
 }
 
 /** The project selected in a workspace, read now: for a handler. A component uses `useWorkspaceGroup`. */
-export function selectedGroup(project: Project): WorkspaceGroup {
+export function selectedGroup(project: Workspace): WorkspaceGroup {
   const id = choices()[project.id] ?? 'default';
 
   return project.groups?.find(g => g.id === id) ?? defaultGroup;
 }
 
-export function useWorkspaceGroup(project?: Project): WorkspaceGroup {
+export function useWorkspaceGroup(project?: Workspace): WorkspaceGroup {
   return useSyncExternalStore(subscribe, () =>
     project ? selectedGroup(project) : defaultGroup,
   );
@@ -108,7 +108,7 @@ export function restoreGroupPage(
 }
 
 export function useGroupNavigation(
-  workspace: Workspace | null | undefined,
+  workspace: AppState | null | undefined,
   enabled = true,
 ): void {
   useEffect(() => {
@@ -128,8 +128,8 @@ export function useGroupNavigation(
     };
   }, []);
 
-  const project = workspace?.projects.find(
-    p => p.id === workspace.activeProjectId,
+  const project = workspace?.workspaces.find(
+    p => p.id === workspace.activeWorkspaceId,
   );
 
   const thread = workspace?.activeThreadId

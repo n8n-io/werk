@@ -50,7 +50,11 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers: h, context: ctx} = host;
-  await h.createProject({name: 'App', sources: [{kind: 'folder', path: work}]});
+  await h.createWorkspace({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
   const projectId = ctx.store.activeProjectId!;
 
   // Secret candidates: the ignored .env.local, not the template.
@@ -67,7 +71,7 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
   });
 
   assert.equal(
-    ctx.workspace().projects.find(p => p.id === projectId)?.cloud?.state,
+    ctx.workspace().workspaces.find(p => p.id === projectId)?.cloud?.state,
     'ready',
   );
 

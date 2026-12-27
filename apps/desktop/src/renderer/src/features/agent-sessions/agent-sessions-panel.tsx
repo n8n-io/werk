@@ -314,7 +314,7 @@ export function AgentSessionsPanel(props: {
       await api.importAgentSession(
         session.filePath,
         session.agent,
-        place.projectId,
+        place.workspaceId,
       );
 
       setOpen(null);
@@ -330,7 +330,7 @@ export function AgentSessionsPanel(props: {
   const trimmedQuery = query.trim();
   const matchSearchKey =
     place && trimmedQuery
-      ? `${place.projectId}:${place.worktreeId ?? ''}:${scope}:${trimmedQuery}`
+      ? `${place.workspaceId}:${place.worktreeId ?? ''}:${scope}:${trimmedQuery}`
       : '';
 
   const matches = useMemo(

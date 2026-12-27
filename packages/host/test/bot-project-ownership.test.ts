@@ -171,7 +171,7 @@ test('composeBots stamps botId on new bots and safely backfills legacy bot proje
             id: 'bot-pre-upgrade',
             name: 'Pre-Upgrade Bot',
             job: 'Monitor things.',
-            projectId: legacyProject.id,
+            workspaceId: legacyProject.id,
             threadId: legacyThread.id,
             mcpServers: [],
             access: {},
@@ -194,7 +194,7 @@ test('composeBots stamps botId on new bots and safely backfills legacy bot proje
 
     // Creating a new bot stamps botId immediately.
     const created = bots.save(null, sampleBotInput);
-    assert.equal(store.project(created.projectId)?.botId, created.id);
+    assert.equal(store.project(created.workspaceId)?.botId, created.id);
 
     // Persisted to workspace.json cleanly.
     await store.file.flush();
@@ -208,7 +208,7 @@ test('composeBots stamps botId on new bots and safely backfills legacy bot proje
     );
 
     assert.equal(
-      persisted.projects.find(p => p.id === created.projectId)?.botId,
+      persisted.projects.find(p => p.id === created.workspaceId)?.botId,
       created.id,
     );
 
@@ -254,12 +254,12 @@ test('workspaceView falls back to ctx.bots when a bot project has not been stamp
     queue: {list: () => []} as unknown as AppContext['queue'],
     bots: {
       all: () => [
-        {id: 'bot-unstamped', projectId: unstampedBotProject.id} as never,
+        {id: 'bot-unstamped', workspaceId: unstampedBotProject.id} as never,
       ],
     },
   });
 
-  const byId = new Map(view.projects.map(p => [p.id, p]));
+  const byId = new Map(view.workspaces.map(p => [p.id, p]));
   assert.equal(byId.get(userProject.id)?.botId, undefined);
   assert.equal(byId.get(unstampedBotProject.id)?.botId, 'bot-unstamped');
   assert.equal(byId.get(stampedBotProject.id)?.botId, 'bot-stamped');

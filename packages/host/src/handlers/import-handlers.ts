@@ -120,7 +120,7 @@ export function importHandlers(
   return {
     scanImports() {
       if (ctx.env.cloudOnly)
-        return {apps: [], connections: [], projects: [], skills: []};
+        return {apps: [], connections: [], workspaces: [], skills: []};
       const found = scan(ctx);
 
       for (const {app, problem} of found.problems)
@@ -138,7 +138,7 @@ export function importHandlers(
         connections: found.servers.map(s =>
           item(s.name, s.name, s.from, s.existing),
         ),
-        projects: found.projects.map(p => ({
+        workspaces: found.projects.map(p => ({
           ...item(p.path, path.basename(p.path), p.from, p.existing),
           path: p.path,
           ...(p.lastActiveAt !== undefined && {lastActiveAt: p.lastActiveAt}),
@@ -157,7 +157,7 @@ export function importHandlers(
       const found = scan(ctx);
       const result: ImportResult = {
         connections: 0,
-        projects: 0,
+        workspaces: 0,
         skills: 0,
         signIns: 0,
         problems: [],
@@ -182,7 +182,7 @@ export function importHandlers(
       // New servers' tools reach every session from its next message.
       if (result.connections > 0) ctx.threads.invalidateAll();
 
-      const folders = wanted(selection.projects);
+      const folders = wanted(selection.workspaces);
 
       for (const {path: folder} of found.projects.filter(
         p => !p.existing && folders.has(p.path),
@@ -197,7 +197,7 @@ export function importHandlers(
             console.error('Repo identity refresh failed:', err),
           );
 
-          result.projects++;
+          result.workspaces++;
         } catch (err) {
           result.problems.push({
             name: path.basename(folder),
@@ -206,7 +206,7 @@ export function importHandlers(
         }
       }
 
-      if (result.projects > 0) ctx.broadcastWorkspace();
+      if (result.workspaces > 0) ctx.broadcastWorkspace();
 
       const skills = wanted(selection.skills);
       const skillsDir = path.join(ctx.env.homeDir, '.agents', 'skills');

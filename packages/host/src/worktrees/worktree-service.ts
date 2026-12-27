@@ -113,7 +113,7 @@ export function projectGitHubSlug(p: StoredProject): string | null {
 
 /** A main checkout (`worktreeId` null, on the given placement) or one of a project's worktrees. */
 interface Place {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   placement?: Placement;
 }
@@ -204,7 +204,7 @@ export function worktreePlaces(ctx: AppContext) {
       ...(job.also ?? [])
         .filter(id => id !== place.worktreeId)
         .map(worktreeId => ({
-          projectId: place.projectId,
+          workspaceId: place.workspaceId,
           worktreeId,
           placement: place.placement,
         })),
@@ -214,7 +214,7 @@ export function worktreePlaces(ctx: AppContext) {
       let n = 0;
 
       for (const p of places) {
-        n += threadsIn(p.projectId, p.worktreeId, p.placement).filter(
+        n += threadsIn(p.workspaceId, p.worktreeId, p.placement).filter(
           t => ctx.threads.status(t.id) !== 'idle',
         ).length;
       }
@@ -228,7 +228,7 @@ export function worktreePlaces(ctx: AppContext) {
     const [label, placeName] = await Promise.all([
       job.label().catch(() => 'Git update'),
       typeof job.place === 'function'
-        ? job.place().catch(() => project(place.projectId).name)
+        ? job.place().catch(() => project(place.workspaceId).name)
         : Promise.resolve(job.place),
     ]);
 
@@ -320,16 +320,16 @@ export function worktreePlaces(ctx: AppContext) {
     if (ctx.env.cloudOnly) return 'cloud';
 
     return place.worktreeId
-      ? placementOf(worktree(project(place.projectId), place.worktreeId))
+      ? placementOf(worktree(project(place.workspaceId), place.worktreeId))
       : (place.placement ?? defaultPlacement());
   }
 
   /** The git checkouts a place works in: the machine's main checkouts, or the worktree's copies of them. */
   async function checkoutsOf(
-    place: {projectId: string; worktreeId: string | null},
+    place: {workspaceId: string; worktreeId: string | null},
     m: PlaceMachine,
   ): Promise<string[]> {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
 
     return place.worktreeId
       ? worktree(p, place.worktreeId).repos.map(r => r.path)
@@ -475,16 +475,16 @@ export function worktreeService(ctx: AppContext) {
   ) {
     const placement = placeOf(place);
 
-    return exclusive(place.projectId, placement, async () => {
-      assertIdle(place.projectId, [place.worktreeId], placement);
-      const m = machineFor(place.projectId, placement);
+    return exclusive(place.workspaceId, placement, async () => {
+      assertIdle(place.workspaceId, [place.worktreeId], placement);
+      const m = machineFor(place.workspaceId, placement);
       const checkouts = await checkoutsOf(place, m);
 
       try {
         await fn(checkouts, m.g);
       } finally {
         changed(
-          threadsIn(place.projectId, place.worktreeId, placement).map(
+          threadsIn(place.workspaceId, place.worktreeId, placement).map(
             t => t.id,
           ),
         );
@@ -507,15 +507,23 @@ export function worktreeService(ctx: AppContext) {
 
     if (m.placement === 'local' && !w.adopted) {
       await ctx.scripts.runHooksForTrigger(
-        {projectId, worktreeId, placement: 'local'},
+        {workspaceId: projectId, worktreeId, placement: 'local'},
         'worktree:archive',
       );
 
-      ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
+      ctx.scripts.stopPlace({
+        workspaceId: projectId,
+        worktreeId,
+        placement: 'local',
+      });
     }
 
     if (w.adopted)
-      ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
+      ctx.scripts.stopPlace({
+        workspaceId: projectId,
+        worktreeId,
+        placement: 'local',
+      });
 
     // One added from disk isn't n8n Werk's to delete: it only leaves the sidebar, its folder and branch stay.
     const removed = w.adopted
@@ -528,8 +536,8 @@ export function worktreeService(ctx: AppContext) {
 
     // Its folders are gone, so its tabs, and the shells working there, go too.
     if (m.placement === 'local')
-      ctx.places?.closePlace({projectId, worktreeId});
-    else ctx.terminals.closePlace({projectId, worktreeId});
+      ctx.places?.closePlace({workspaceId: projectId, worktreeId});
+    else ctx.terminals.closePlace({workspaceId: projectId, worktreeId});
     const threads = threadsIn(projectId, worktreeId);
     const activeThread = store.activeThreadId;
 
@@ -599,7 +607,7 @@ export function worktreeService(ctx: AppContext) {
     const fireLandHook = () => {
       if (m.placement === 'local') {
         void ctx.scripts.runHooksForTrigger(
-          {projectId, worktreeId: null, placement: 'local'},
+          {workspaceId: projectId, worktreeId: null, placement: 'local'},
           'worktree:land',
         );
       }
@@ -913,7 +921,7 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const open: Handlers['openPlace'] = async place => {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
     const w = place.worktreeId ? worktree(p, place.worktreeId) : undefined;
     if (placeOf(place) === 'cloud')
       throw new Error("A cloud place's folders are on its machine.");
@@ -1106,7 +1114,7 @@ export function worktreeService(ctx: AppContext) {
         // Its setup is whoever made it's business: the hooks are for worktrees n8n Werk makes.
         if (placement === 'local' && !input.adopt) {
           void ctx.scripts.runHooksForTrigger(
-            {projectId, worktreeId: id, placement: 'local'},
+            {workspaceId: projectId, worktreeId: id, placement: 'local'},
             'worktree:create',
           );
         }
@@ -1330,7 +1338,7 @@ export function worktreeService(ctx: AppContext) {
 
           if (placement === 'local') {
             void ctx.scripts.runHooksForTrigger(
-              {projectId, worktreeId: id, placement: 'local'},
+              {workspaceId: projectId, worktreeId: id, placement: 'local'},
               'worktree:create',
             );
           }
@@ -1477,34 +1485,37 @@ export function worktreeService(ctx: AppContext) {
       place: nameOf(w),
     };
 
-    return nowOrQueued({projectId, worktreeId, placement}, job, () =>
-      exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        assertIdle(projectId, [worktreeId]);
-        const repos = w.repos.map(r => ({...r}));
-        const remoteBases = repos
-          .filter((r): r is typeof r & {baseBranch: string} =>
-            Boolean(r.baseBranch?.startsWith('origin/')),
-          )
-          .map(r => ({root: r.repoRoot, branch: r.baseBranch}));
+    return nowOrQueued(
+      {workspaceId: projectId, worktreeId, placement},
+      job,
+      () =>
+        exclusive(projectId, placement, async () => {
+          const m = machineFor(projectId, placement);
+          assertIdle(projectId, [worktreeId]);
+          const repos = w.repos.map(r => ({...r}));
+          const remoteBases = repos
+            .filter((r): r is typeof r & {baseBranch: string} =>
+              Boolean(r.baseBranch?.startsWith('origin/')),
+            )
+            .map(r => ({root: r.repoRoot, branch: r.baseBranch}));
 
-        if (remoteBases.length > 0) {
-          await wt.fetchRemoteBranches(remoteBases, m.g);
-        }
+          if (remoteBases.length > 0) {
+            await wt.fetchRemoteBranches(remoteBases, m.g);
+          }
 
-        const report = await wt.syncWorktrees(
-          repos,
-          input.strategy,
-          {commit: input.commit},
-          m.g,
-        );
+          const report = await wt.syncWorktrees(
+            repos,
+            input.strategy,
+            {commit: input.commit},
+            m.g,
+          );
 
-        if (repos.some((r, i) => r.baseCommit !== w.repos[i]?.baseCommit)) {
-          store.updateWorktreeRepos(projectId, worktreeId, repos);
-        }
+          if (repos.some((r, i) => r.baseCommit !== w.repos[i]?.baseCommit)) {
+            store.updateWorktreeRepos(projectId, worktreeId, repos);
+          }
 
-        return synced(report, nameOf(w), 'Brought the base branch in.');
-      }),
+          return synced(report, nameOf(w), 'Brought the base branch in.');
+        }),
     );
   };
 
@@ -1525,7 +1536,7 @@ export function worktreeService(ctx: AppContext) {
     };
 
     return nowOrQueued(
-      {projectId, worktreeId: null, placement: effective},
+      {workspaceId: projectId, worktreeId: null, placement: effective},
       job,
       () =>
         exclusive(projectId, effective, async () => {
@@ -1554,7 +1565,7 @@ export function worktreeService(ctx: AppContext) {
     };
 
     return nowOrQueued(
-      {projectId, worktreeId: null, placement: effective},
+      {workspaceId: projectId, worktreeId: null, placement: effective},
       job,
       () =>
         exclusive(projectId, effective, async () => {
@@ -1777,8 +1788,13 @@ export function worktreeService(ctx: AppContext) {
       place: nameOf(w),
     };
 
-    return nowOrQueued({projectId, worktreeId, placement}, job, () =>
-      exclusive(projectId, placement, () => land(projectId, worktreeId, input)),
+    return nowOrQueued(
+      {workspaceId: projectId, worktreeId, placement},
+      job,
+      () =>
+        exclusive(projectId, placement, () =>
+          land(projectId, worktreeId, input),
+        ),
     );
   };
 
@@ -1798,7 +1814,7 @@ export function worktreeService(ctx: AppContext) {
     };
 
     return nowOrQueued(
-      {projectId, worktreeId: null, placement: effective},
+      {workspaceId: projectId, worktreeId: null, placement: effective},
       job,
       () =>
         exclusive(projectId, effective, async () => {
@@ -1839,7 +1855,7 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const conflictState: Handlers['getConflicts'] = async place => {
-    const m = machineFor(place.projectId, placeOf(place));
+    const m = machineFor(place.workspaceId, placeOf(place));
 
     return conflicts.conflictState(await checkoutsOf(place, m), m.g);
   };

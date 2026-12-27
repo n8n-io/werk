@@ -7,9 +7,9 @@ import {
   HookTriggerSchema,
 } from './host-api/scripts.ts';
 import {
-  MAX_PROJECT_IMAGE_CHARS,
-  PROJECT_COLORS,
-  PROJECT_IMAGE_DATA_URL_RE,
+  MAX_WORKSPACE_IMAGE_CHARS,
+  WORKSPACE_COLORS,
+  WORKSPACE_IMAGE_DATA_URL_RE,
 } from './host-api/types.ts';
 
 export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
@@ -41,16 +41,16 @@ const ProposalChange = z.object({
 export type ProposalChange = z.infer<typeof ProposalChange>;
 
 /** Validated patch applied to a workspace when a `project` update proposal is approved. */
-const ProjectUpdatePatch = z.object({
+const WorkspaceUpdatePatch = z.object({
   name: z.string().max(200).optional(),
   icon: z
     .object({
       glyph: z.string().max(64),
-      color: z.enum(PROJECT_COLORS),
+      color: z.enum(WORKSPACE_COLORS),
       image: z
         .string()
-        .max(MAX_PROJECT_IMAGE_CHARS)
-        .regex(PROJECT_IMAGE_DATA_URL_RE, 'Not a supported image.')
+        .max(MAX_WORKSPACE_IMAGE_CHARS)
+        .regex(WORKSPACE_IMAGE_DATA_URL_RE, 'Not a supported image.')
         .optional(),
       background: z.boolean().optional(),
     })
@@ -104,7 +104,7 @@ const ProjectUpdatePatch = z.object({
     .optional(),
 });
 
-export type ProjectUpdatePatch = z.infer<typeof ProjectUpdatePatch>;
+export type WorkspaceUpdatePatch = z.infer<typeof WorkspaceUpdatePatch>;
 
 /** A place a new thread can run: a project's main checkout or one of its worktrees, on this computer or in its Cloud. */
 const ThreadPlace = z.object({
@@ -198,6 +198,8 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** Move this thread to an existing workspace, register a new workspace, or update a workspace's settings. */
     action: z.enum(['move', 'create', 'update']).default('move'),
     /** move, update: the workspace id. */
+    workspaceId: z.string().optional(),
+    /** Legacy persisted alias for workspaceId. */
     projectId: z.string().optional(),
     /** The workspace the thread is in now (or being edited) and the target workspace's name. */
     from: z.string().max(200),
@@ -221,7 +223,7 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** update: what changes, in words, one row per setting, for the card. */
     changes: z.array(ProposalChange).max(30).optional(),
     /** update: the validated patch to apply to the workspace on approval. */
-    update: ProjectUpdatePatch.optional(),
+    update: WorkspaceUpdatePatch.optional(),
     /** Why the agent offers the move, creation, or settings change, in its words. */
     reason: z.string().max(500).optional(),
   }),

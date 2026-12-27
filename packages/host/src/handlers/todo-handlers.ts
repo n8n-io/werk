@@ -1,4 +1,4 @@
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -95,7 +95,7 @@ export function projectTaskStarter(
         if (
           !project ||
           status.git ||
-          !usesProjectThreads(project) ||
+          !usesWorkspaceThreads(project) ||
           project.cloud?.state === 'ready'
         )
           throw new Error(

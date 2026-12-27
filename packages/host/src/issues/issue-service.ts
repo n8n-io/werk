@@ -6,7 +6,7 @@ import type {
   LinearIssue,
   LinearStatus,
   Placement,
-  ProjectIssues,
+  WorkspaceIssues,
   ProjectTicketPlan,
 } from '@n8n-werk/protocol/host-api/types';
 
@@ -67,7 +67,7 @@ function isNotFoundError(msg: string | undefined): boolean {
 }
 
 /** What's shown when Linear can't be asked: nothing, and no error. */
-const disconnected = (): ProjectIssues => ({
+const disconnected = (): WorkspaceIssues => ({
   issues: {},
   statuses: {},
   connected: false,
@@ -148,11 +148,11 @@ export interface IssueService {
   groupLinearIssues(
     ...args: InvokeArgs<'groupLinearIssues'>
   ): Promise<InvokeResult<'groupLinearIssues'>>;
-  getProjectIssues(
+  getWorkspaceIssues(
     projectId: string,
     placement?: Placement,
     include?: readonly string[],
-  ): Promise<ProjectIssues>;
+  ): Promise<WorkspaceIssues>;
   setThreadIssue(threadId: string, issue: string | null): void;
   listRecentIssues(query?: string): Promise<LinearIssue[]>;
 }
@@ -194,7 +194,7 @@ class Expiring<T> {
 /**
  * Links threads to Linear issues and reads those issues, through the Linear MCP connection the Todos feature uses. It
  * only reads Linear. Links found automatically are saved when a project's issues are asked for (see
- * `getProjectIssues`); the renderer asks about once a minute while the window is focused.
+ * `getWorkspaceIssues`); the renderer asks about once a minute while the window is focused.
  */
 export function issueService(
   ctx: IssueContext,
@@ -386,7 +386,7 @@ export function issueService(
     return changed.some(Boolean);
   }
 
-  const getProjectIssues: IssueService['getProjectIssues'] = async (
+  const getWorkspaceIssues: IssueService['getWorkspaceIssues'] = async (
     projectId,
     placement = 'local',
     include = [],
@@ -557,7 +557,7 @@ export function issueService(
   };
 
   return {
-    getProjectIssues,
+    getWorkspaceIssues,
     setThreadIssue,
     listRecentIssues,
     groupLinearIssues,

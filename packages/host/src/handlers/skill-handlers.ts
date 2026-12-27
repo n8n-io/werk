@@ -100,11 +100,11 @@ export function skillHandlers(
   | 'dismissDetectedSkillSource'
 > {
   return {
-    async skills({projectId, worktreeId, threadId}) {
-      return skillsFor(ctx, projectId, worktreeId, threadId);
+    async skills({workspaceId, worktreeId, threadId}) {
+      return skillsFor(ctx, workspaceId, worktreeId, threadId);
     },
-    async openSkill({projectId, worktreeId, file, action}) {
-      const view = await skillsFor(ctx, projectId, worktreeId);
+    async openSkill({workspaceId, worktreeId, file, action}) {
+      const view = await skillsFor(ctx, workspaceId, worktreeId);
       // Only files the listing shows, so the renderer can't open arbitrary paths.
       const match = [...view.skills, ...view.problems].find(
         s => s.file === file,

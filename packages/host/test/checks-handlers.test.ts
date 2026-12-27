@@ -119,8 +119,8 @@ async function setup() {
     host,
     app,
     worktree,
-    main: {projectId, worktreeId: null},
-    feat: {projectId, worktreeId},
+    main: {workspaceId: projectId, worktreeId: null},
+    feat: {workspaceId: projectId, worktreeId},
   };
 }
 

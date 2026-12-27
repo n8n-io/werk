@@ -14,7 +14,7 @@ interface Folder {
   path: string;
 }
 
-const key = (p: Place) => `${p.projectId}\0${p.worktreeId ?? ''}`;
+const key = (p: Place) => `${p.workspaceId}\0${p.worktreeId ?? ''}`;
 
 /**
  * The tabs beside threads, kept per checkout; each belongs to the thread it was opened in, which alone shows it. They
@@ -114,7 +114,7 @@ export class Tabs {
   closeProject(projectId: string): void {
     // closePlace deletes from the map, so iterate a copy
     for (const {place} of Array.from(this.places.values()))
-      if (place.projectId === projectId) this.closePlace(place);
+      if (place.workspaceId === projectId) this.closePlace(place);
   }
 
   /** Marks the tab whose shell ended by itself. */

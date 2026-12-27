@@ -79,23 +79,23 @@ export function describeRule(rule: PermissionRule): string {
 }
 
 /** The rules that apply in a project: all but the folder rules saved for other projects. */
-export const rulesForProject = (
+export const rulesForWorkspace = (
   rules: readonly PermissionRule[],
-  projectId: string,
+  workspaceId: string,
 ): PermissionRule[] =>
   rules.filter(
     r =>
       r.match.kind !== 'external' ||
       !r.match.project ||
-      r.match.project === projectId,
+      r.match.project === workspaceId,
   );
 
-/** The folders outside the workspace a project's threads may always use. */
+/** The folders outside the workspace a workspace's threads may always use. */
 export const allowedFolders = (
   rules: readonly PermissionRule[],
-  projectId: string,
+  workspaceId: string,
 ): string[] =>
-  rulesForProject(rules, projectId).flatMap(r =>
+  rulesForWorkspace(rules, workspaceId).flatMap(r =>
     r.decision === 'allow' && r.match.kind === 'external'
       ? [r.match.directory]
       : [],

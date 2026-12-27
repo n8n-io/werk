@@ -111,7 +111,7 @@ async function workingHost() {
     if (e.type === 'turn.finished') finish();
   });
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });

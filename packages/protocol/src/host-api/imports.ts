@@ -50,7 +50,7 @@ export interface ImportScan {
   /** The agents found, including ones with nothing to bring over. */
   apps: ImportApp[];
   connections: ImportItem[];
-  projects: ImportItem[];
+  workspaces: ImportItem[];
   skills: ImportItem[];
 }
 
@@ -59,7 +59,7 @@ const Ids = z.array(z.string().min(1).max(4096)).max(1000);
 /** The items to import, by id, as a scan listed them. */
 export const ImportSelection = z.strictObject({
   connections: Ids,
-  projects: Ids,
+  workspaces: Ids,
   skills: Ids,
 });
 export type ImportSelection = z.infer<typeof ImportSelection>;
@@ -67,7 +67,7 @@ export type ImportSelection = z.infer<typeof ImportSelection>;
 /** How many of each were imported, and what couldn't be. */
 export interface ImportResult {
   connections: number;
-  projects: number;
+  workspaces: number;
   skills: number;
   /** How many of the connections may ask the user to sign in. */
   signIns: number;

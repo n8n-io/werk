@@ -165,14 +165,14 @@ test('loop boots a host on a free folder, and a second connect attaches over hos
 
   const work = join(dataDir, 'project');
   mkdirSync(work);
-  await first.client.invoke('createProject', {
+  await first.client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
   await changed;
   const workspace = await second.client.invoke('getWorkspace');
-  assert.ok(workspace.projects.some(p => p.name === 'demo'));
+  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
 
   await second.close();
   await first.close();

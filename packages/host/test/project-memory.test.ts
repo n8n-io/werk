@@ -14,7 +14,7 @@ import {
 import type {AppContext} from '../src/app-context.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryHandlers} from '../src/handlers/memory-handlers.ts';
-import {projectHandlers} from '../src/handlers/project-handlers.ts';
+import {workspaceHandlers} from '../src/handlers/workspace-handlers.ts';
 import {
   flushGroupMemoryCleanup,
   projectMemoryScopes,
@@ -532,7 +532,7 @@ test('nobody reads a pending proposal: not the context, a search, or another thr
 test('deleting a named project deletes its memory and pending proposals, and nothing else', async () => {
   const {store, id, memory, scope, ctx} = await fixture();
   const workspace: MemoryScope = {kind: 'project', projectId: id};
-  const handlers = projectHandlers(ctx);
+  const handlers = workspaceHandlers(ctx);
   const kept = await memory.apply(scope('b'), add('B stays'), 'user');
   const gone = await memory.apply(scope('a'), add('A goes'), 'user');
   await memory.apply(workspace, add('Workspace stays'), 'user');
@@ -622,7 +622,7 @@ test('a failed group memory cleanup on delete is recorded and retried at startup
     return realDelete(s);
   };
 
-  const handlers = projectHandlers(ctx);
+  const handlers = workspaceHandlers(ctx);
   const impact = await handlers.workspaceGroupImpact(id, 'a');
   await assert.rejects(async () => {
     await handlers.deleteWorkspaceGroup(id, 'a', impact.revision);

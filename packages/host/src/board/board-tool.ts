@@ -1,6 +1,6 @@
 import {appTool, type ToolProvider} from '@n8n-werk/core';
 import type {AppProposal} from '@n8n-werk/protocol';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -155,7 +155,7 @@ export function boardToolProvider(
           try {
             if (input.action === 'status') {
               const p = resolveProject(input.project);
-              const stages = projectBoardStages(p.board);
+              const stages = workspaceBoardStages(p.board);
               const cards = ctx.store.threads
                 .filter(t => t.projectId === p.id && !t.archivedAt && t.board)
                 .map(t => {
@@ -200,7 +200,7 @@ export function boardToolProvider(
               if (input.title) {
                 const p = resolveProject(input.project);
                 const res = await svc.sendToBoard({
-                  projectId: p.id,
+                  workspaceId: p.id,
                   title: input.title,
                   ...(input.prompt && {prompt: input.prompt}),
                   ...(input.stage && {stageId: input.stage}),
@@ -225,7 +225,7 @@ export function boardToolProvider(
               const project = ctx.store.project(thread.projectId);
               const stageName =
                 (project
-                  ? projectBoardStages(project.board).find(
+                  ? workspaceBoardStages(project.board).find(
                       s => s.id === res.stageId,
                     )?.name
                   : undefined) ?? res.stageId;
@@ -257,7 +257,7 @@ export function boardToolProvider(
             const thread = requireManageableThread(tid);
             const project = ctx.store.project(thread.projectId);
             if (!project) return fail('Project not found.');
-            const stages = projectBoardStages(project.board);
+            const stages = workspaceBoardStages(project.board);
 
             const curIdx = thread.board
               ? stages.findIndex(s => s.id === thread.board!.stageId)

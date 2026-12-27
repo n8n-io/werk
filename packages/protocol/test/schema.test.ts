@@ -280,7 +280,7 @@ test('repository MCP trust proposals carry the checkout and exact file hashes', 
       domain: 'mcp',
       request: {
         type: 'mcp.trust',
-        projectId: 'p1',
+        workspaceId: 'p1',
         worktreeId: 'w1',
         files: [{file: '/repo/.mcp.json', hash: 'a'.repeat(64)}],
       },

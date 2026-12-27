@@ -42,7 +42,7 @@ function capLine(line: string): string {
 }
 
 function placeKey(place: Place): string {
-  return `${place.projectId}:${place.worktreeId ?? 'local'}`;
+  return `${place.workspaceId}:${place.worktreeId ?? 'local'}`;
 }
 
 interface ActiveRun {
@@ -106,7 +106,7 @@ export class ScriptRunner {
     place: Place,
     input: {id: string; kind: 'script' | 'hook'},
   ): ScriptRunState {
-    const project = this.store.project(place.projectId);
+    const project = this.store.project(place.workspaceId);
     if (!project) throw new Error('Project not found.');
 
     const command =
@@ -143,7 +143,7 @@ export class ScriptRunner {
     entry.child = null;
     entry.state.status = 'stopped';
     entry.state.finishedAt = Date.now();
-    this.notifyNow(place.projectId);
+    this.notifyNow(place.workspaceId);
 
     return true;
   }
@@ -185,7 +185,7 @@ export class ScriptRunner {
       changed = true;
     }
 
-    if (changed) this.notifyNow(place.projectId);
+    if (changed) this.notifyNow(place.workspaceId);
   }
 
   /** Stops all running scripts/hooks across every checkout of `projectId` and clears their state. */
@@ -214,7 +214,7 @@ export class ScriptRunner {
   }
 
   /**
-   * Runs every enabled hook on `place.projectId` matching `trigger`.
+   * Runs every enabled hook on `place.workspaceId` matching `trigger`.
    * Event-driven runs for the same `(place, hookId)` are queued FIFO rather than killing an in-flight run.
    * For `worktree:archive`, awaits completion (bounded by timeout) so cleanup finishes before the folder disappears.
    */
@@ -223,7 +223,7 @@ export class ScriptRunner {
     trigger: HookTrigger,
     extraEnv?: Record<string, string>,
   ): Promise<void> {
-    const project = this.store.project(place.projectId);
+    const project = this.store.project(place.workspaceId);
     const matching = (project?.hooks ?? []).filter(
       h => h.enabled && h.trigger === trigger && h.command.trim().length > 0,
     );
@@ -371,7 +371,7 @@ export class ScriptRunner {
     if (!cwd)
       throw new Error('No local folder is available for this workspace.');
 
-    const project = this.store.project(place.projectId);
+    const project = this.store.project(place.workspaceId);
     const rootFolder = project?.sources.find(s => s.kind === 'folder')?.path;
 
     const key = `${placeKey(place)}::${id}`;
@@ -491,7 +491,7 @@ export class ScriptRunner {
         appendToPartial(parts[parts.length - 1] ?? '');
       }
 
-      this.notifyThrottled(place.projectId);
+      this.notifyThrottled(place.workspaceId);
     };
 
     child.stdout?.on('data', appendChunk);
@@ -527,14 +527,14 @@ export class ScriptRunner {
         entry.state.finishedAt = Date.now();
       }
 
-      this.notifyNow(place.projectId);
+      this.notifyNow(place.workspaceId);
       resolveDone(entry.state);
     };
 
     child.on('error', err => finish(null, err));
     child.on('close', code => finish(code));
 
-    this.notifyNow(place.projectId);
+    this.notifyNow(place.workspaceId);
 
     return entry;
   }

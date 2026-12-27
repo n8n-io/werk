@@ -110,7 +110,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   function placementOf(place: Place): Placement {
     if (ctx.env.cloudOnly) return 'cloud';
     if (!place.worktreeId) return place.placement ?? 'local';
-    const w = project(place.projectId).worktrees?.find(
+    const w = project(place.workspaceId).worktrees?.find(
       x => x.id === place.worktreeId,
     );
 
@@ -121,7 +121,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
 
   /** The place's repository folder on this machine: the first of its folders that is one. */
   async function repoDir(place: Place): Promise<string | null> {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
     const w = place.worktreeId
       ? p.worktrees?.find(x => x.id === place.worktreeId)
       : undefined;

@@ -131,7 +131,7 @@ export function usePlaceStatus(
 ) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
   const [reloads, setReloads] = useState(0);
-  const projectId = place?.projectId;
+  const projectId = place?.workspaceId;
   const pl = place?.placement;
 
   useEffect(() => {

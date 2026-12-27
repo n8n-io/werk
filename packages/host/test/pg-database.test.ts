@@ -94,7 +94,7 @@ async function turn(
   );
 
   if (host.context.store.projects.length === 0)
-    await client.invoke('createProject', {
+    await client.invoke('createWorkspace', {
       name: 'demo',
       sources: [{kind: 'folder', path: work}],
     });

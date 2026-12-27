@@ -289,7 +289,7 @@ test('renderer UI chrome avoids raw 6-digit hex colors outside explicit allowlis
     // Bot & project avatar/icon palettes
     'features/bots/bot-face.tsx',
     'features/bots/bot-palette.ts',
-    'features/projects/project-icon.tsx',
+    'features/workspaces/project-icon.tsx',
     'features/tabs/tab-marks.ts',
     // Data charts, usage breakdown, and link-preview brand colors
     'features/context-meter/context-meter.tsx',

@@ -4,11 +4,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {MAX_PROJECT_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
+import {MAX_WORKSPACE_IMAGE_CHARS as MAX_PROJECT_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
-import {threadProjectHost} from '../src/worktrees/thread-project.ts';
+import {threadWorkspaceHost as threadProjectHost} from '../src/worktrees/thread-workspace.ts';
 
 async function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-project-'));
@@ -106,10 +106,10 @@ test('plan names both projects and refuses the one the thread is in', async () =
   const host = threadProjectHost(ctx, thread.id);
 
   assert.deepEqual(
-    {...(await host.plan({action: 'move', to: 'ROKURA'})), projectId: '…'},
+    {...(await host.plan({action: 'move', to: 'ROKURA'})), workspaceId: '…'},
     {
       action: 'move',
-      projectId: '…',
+      workspaceId: '…',
       from: 'Data Exploration',
       to: 'rokura',
       folders: [rokuraDir],
@@ -585,13 +585,13 @@ test('update supports custom image icons from relative/absolute paths and data U
 
 test('update adds, updates, removes, and validates workspace scripts and hooks', async () => {
   const {store, ctx, data, thread} = await setup();
-  const removedItems: Array<{projectId: string; id: string}> = [];
+  const removedItems: Array<{workspaceId: string; id: string}> = [];
   const pushedEvents: Array<{type: string; payload: unknown}> = [];
   let commitRefreshes = 0;
 
   (ctx as unknown as Record<string, unknown>).scripts = {
     removeItem: (projectId: string, id: string) =>
-      removedItems.push({projectId, id}),
+      removedItems.push({workspaceId: projectId, id}),
   };
 
   (ctx as unknown as Record<string, unknown>).events = {
@@ -633,7 +633,7 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
   assert.equal(savedHooks[0]?.enabled, true);
   assert.equal(commitRefreshes, 1);
   assert.deepEqual(pushedEvents, [
-    {type: 'scriptsChanged', payload: {projectId: data.id}},
+    {type: 'scriptsChanged', payload: {workspaceId: data.id}},
   ]);
 
   const shown = host.show();
@@ -702,7 +702,7 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
   assert.equal(afterEditScripts[0]?.command, 'pnpm desktop');
   assert.equal(afterEditHooks[0]?.id, hookId);
   assert.equal(afterEditHooks[0]?.enabled, false);
-  assert.deepEqual(removedItems, [{projectId: data.id, id: testId}]);
+  assert.deepEqual(removedItems, [{workspaceId: data.id, id: testId}]);
   assert.equal(commitRefreshes, 2);
 
   // 4. Validation errors.
@@ -751,8 +751,8 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
   assert.equal(store.project(data.id)?.scripts, undefined);
   assert.equal(store.project(data.id)?.hooks, undefined);
   assert.deepEqual(removedItems, [
-    {projectId: data.id, id: testId},
-    {projectId: data.id, id: devId},
-    {projectId: data.id, id: hookId},
+    {workspaceId: data.id, id: testId},
+    {workspaceId: data.id, id: devId},
+    {workspaceId: data.id, id: hookId},
   ]);
 });

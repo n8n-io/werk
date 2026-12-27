@@ -20,7 +20,7 @@ import {
   type McpUpdateCard,
   memoryMarks,
   type PermissionRule,
-  rulesForProject,
+  rulesForWorkspace,
   type TurnStatus,
 } from '@n8n-werk/protocol';
 import type {
@@ -855,7 +855,7 @@ export class ThreadRegistry {
       permissions: {
         rules: () => [
           ...(ownRules()?.rules() ?? []),
-          ...rulesForProject(this.deps.settings.rules, meta.projectId),
+          ...rulesForWorkspace(this.deps.settings.rules, meta.projectId),
         ],
         // A folder outside the workspace is allowed for this project, not every project.
         remember: rules => {

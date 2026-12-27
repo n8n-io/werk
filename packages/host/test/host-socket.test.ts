@@ -34,14 +34,14 @@ test('a host served on host.sock answers calls and pushes, owner-only, replacing
 
   const work = join(dataDir, 'project');
   mkdirSync(work);
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
   await changed;
   const workspace = await client.invoke('getWorkspace');
-  assert.ok(workspace.projects.some(p => p.name === 'demo'));
+  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
   await assert.rejects(
     client.invoke('noSuchCall' as never),
     /Unknown call: noSuchCall/,

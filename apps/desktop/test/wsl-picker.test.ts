@@ -5,7 +5,7 @@ import {
   sortWslDistros,
   wslPickerMode,
   type WslDistroOption,
-} from '../src/renderer/src/features/projects/wsl-picker-pure.ts';
+} from '../src/renderer/src/features/workspaces/wsl-picker-pure.ts';
 
 const UBUNTU: WslDistroOption = {
   name: 'Ubuntu',

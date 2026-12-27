@@ -10,7 +10,7 @@ export function useModThreadDraft() {
   useEffect(
     () =>
       host.onModThreadDraft(
-        ({modName, projectId, worktreeId, placement, prompt}) => {
+        ({modName, workspaceId: projectId, worktreeId, placement, prompt}) => {
           const open = async () => {
             await host.newThread(projectId, worktreeId ?? undefined, placement);
 

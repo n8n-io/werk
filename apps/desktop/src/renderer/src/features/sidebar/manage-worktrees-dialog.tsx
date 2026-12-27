@@ -2,7 +2,7 @@ import type {
   BranchPr,
   OutsideWorktree,
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
   Worktree,
   WorktreeStatus,
@@ -154,7 +154,7 @@ export function ManageWorktreesDialog({
   onHideWorktrees,
   onUnhideWorktrees,
 }: {
-  project: Project;
+  project: Workspace;
   placement: Placement;
   threads: ThreadSummary[];
   status: WorktreeStatus | null;

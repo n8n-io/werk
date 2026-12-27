@@ -32,7 +32,7 @@ test('scriptsHandlers creates, updates, runs, stops, and deletes scripts and hoo
   const changed: string[] = [];
   events.subscribe((name, payload) => {
     if (name === 'scriptsChanged') {
-      changed.push((payload as {projectId: string}).projectId);
+      changed.push((payload as {workspaceId: string}).workspaceId);
     }
   });
 
@@ -42,13 +42,13 @@ test('scriptsHandlers creates, updates, runs, stops, and deletes scripts and hoo
   });
 
   const place: Place = {
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: null,
     placement: 'local',
   };
 
   const runner = new ScriptRunner(store, projectId =>
-    events.push('scriptsChanged', {projectId}),
+    events.push('scriptsChanged', {workspaceId: projectId}),
   );
 
   const ctx = {store, scripts: runner, events} as unknown as AppContext;
@@ -210,13 +210,13 @@ test('runHooksForTrigger queues burst events FIFO without killing in-flight hook
   });
 
   const place: Place = {
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: null,
     placement: 'local',
   };
 
   const runner = new ScriptRunner(store, projectId =>
-    events.push('scriptsChanged', {projectId}),
+    events.push('scriptsChanged', {workspaceId: projectId}),
   );
 
   const ctx = {store, scripts: runner, events} as unknown as AppContext;

@@ -94,7 +94,7 @@ async function launch(restart) {
     const workspace = await call(cdp, 'getWorkspace');
 
     if (restart) {
-      assert(workspace.projects.some(p => p.name === 'Smoke'));
+      assert(workspace.workspaces.some(p => p.name === 'Smoke'));
       console.log('Project persisted across AppImage restart');
 
       return;
@@ -103,15 +103,15 @@ async function launch(restart) {
     console.log('Renderer and local server ready');
     await seedFake(cdp, port);
     await call(cdp, 'updateSettings', [{sandbox: true, network: 'git'}]);
-    await call(cdp, 'createProject', [
+    await call(cdp, 'createWorkspace', [
       {name: 'Smoke', sources: [{kind: 'folder', path: folder}]},
     ]);
 
-    const {id: projectId} = (await call(cdp, 'getWorkspace')).projects.find(
+    const {id: projectId} = (await call(cdp, 'getWorkspace')).workspaces.find(
       p => p.name === 'Smoke',
     );
 
-    const place = {projectId, worktreeId: null};
+    const place = {workspaceId: projectId, worktreeId: null};
     const tab = await call(cdp, 'openTerminalTab', [place, 'new:' + projectId]);
     // As in the renderer, the first size report starts the PTY.
     await call(cdp, 'terminalResize', [tab.terminalId, 100, 30]);
@@ -161,7 +161,11 @@ async function launch(restart) {
 
     assert(response.ok, await response.text());
     const id = await call(cdp, 'startThread', [
-      {projectId, text: 'Verify command isolation', attachments: []},
+      {
+        workspaceId: projectId,
+        text: 'Verify command isolation',
+        attachments: [],
+      },
     ]);
 
     try {

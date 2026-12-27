@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {
-  Project,
+  Workspace,
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -41,7 +41,7 @@ const t = (
   extra: Partial<ThreadSummary> = {},
 ): ThreadSummary => ({
   id,
-  projectId: 'p',
+  workspaceId: 'p',
   worktreeId: null,
   placement: 'local',
   title: id,
@@ -97,22 +97,22 @@ test('the latest thread is the newest one the sidebar lists there', () => {
     t('archived', 9, {archivedAt: 9}),
     t('run', 8, {automationId: 'a'}),
     t('new', 5),
-    t('other-project', 7, {projectId: 'q'}),
+    t('other-project', 7, {workspaceId: 'q'}),
     t('worktree', 6, {worktreeId: 'w'}),
   ];
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: null})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: null})?.id,
     'new',
   );
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: 'w'})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: 'w'})?.id,
     'worktree',
   );
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'r', worktreeId: null}),
+    latestThreadIn(threads, {workspaceId: 'r', worktreeId: null}),
     null,
   );
 });
@@ -125,13 +125,13 @@ test("a main checkout is one per placement; a worktree's placement doesn't matte
   ];
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: null})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: null})?.id,
     'local',
   );
 
   assert.equal(
     latestThreadIn(threads, {
-      projectId: 'p',
+      workspaceId: 'p',
       worktreeId: null,
       placement: 'cloud',
     })?.id,
@@ -139,21 +139,21 @@ test("a main checkout is one per placement; a worktree's placement doesn't matte
   );
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: 'w'})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: 'w'})?.id,
     'cloud-wt',
   );
 
   assert.ok(
     samePlace(
-      {projectId: 'p', worktreeId: 'w', placement: 'cloud'},
-      {projectId: 'p', worktreeId: 'w'},
+      {workspaceId: 'p', worktreeId: 'w', placement: 'cloud'},
+      {workspaceId: 'p', worktreeId: 'w'},
     ),
   );
 
   assert.ok(
     !samePlace(
-      {projectId: 'p', worktreeId: null, placement: 'cloud'},
-      {projectId: 'p', worktreeId: null},
+      {workspaceId: 'p', worktreeId: null, placement: 'cloud'},
+      {workspaceId: 'p', worktreeId: null},
     ),
   );
 });
@@ -168,14 +168,14 @@ test('opening a place goes to its latest thread, or starts one there', async () 
     },
   };
 
-  await openPlace([t('a', 1)], {projectId: 'p', worktreeId: null});
+  await openPlace([t('a', 1)], {workspaceId: 'p', worktreeId: null});
   await openPlace([t('a', 1)], {
-    projectId: 'p',
+    workspaceId: 'p',
     worktreeId: null,
     placement: 'cloud',
   });
 
-  await openPlace([], {projectId: 'p', worktreeId: 'w'});
+  await openPlace([], {workspaceId: 'p', worktreeId: 'w'});
 
   assert.deepEqual(calls, [
     ['open', 'a'],
@@ -191,18 +191,18 @@ test('returning to a removed worktree falls back to the main checkout, while ope
     n8nWerk: {
       openThread: async (...a: unknown[]) => void calls.push(['open', ...a]),
       newThread: async (
-        projectId: string,
+        workspaceId: string,
         worktreeId?: string,
         placement?: string,
       ) => {
-        calls.push(['new', projectId, worktreeId, placement]);
+        calls.push(['new', workspaceId, worktreeId, placement]);
         if (worktreeId === 'wt-gone') throw new Error('Worktree not found.');
       },
       setViewState: async () => {},
     },
   };
 
-  const gone = {projectId: 'p', worktreeId: 'wt-gone'};
+  const gone = {workspaceId: 'p', worktreeId: 'wt-gone'};
   rememberPlaceView(gone, null);
   await returnToProject([], 'p');
   await returnToPlace([], gone);
@@ -240,7 +240,7 @@ test('cloud-only sidebar never returns blank when cloud git is not ready and kee
     ],
     createdAt: 0,
     updatedAt: 0,
-  } as unknown as Project;
+  } as unknown as Workspace;
 
   // Synced project with local worktrees is not plain even before cloud sandbox git is ready.
   assert.equal(isPlainProject(null, project), false);
@@ -300,7 +300,7 @@ test('unbound synced project with a remote repo or cloud machine is not treated 
     worktrees: [],
     createdAt: 0,
     updatedAt: 0,
-  } as unknown as Project;
+  } as unknown as Workspace;
 
   assert.equal(isPlainProject(null, withRemote), false);
 
@@ -311,7 +311,7 @@ test('unbound synced project with a remote repo or cloud machine is not treated 
     worktrees: [],
     createdAt: 0,
     updatedAt: 0,
-  } as unknown as Project;
+  } as unknown as Workspace;
 
   assert.equal(isPlainProject(null, plainFolder), true);
 });
@@ -336,7 +336,7 @@ test('plain folders stay plain with projects and list each thread in its own pro
     groups: [group],
     createdAt: 0,
     cloud: null,
-  } satisfies Project;
+  } satisfies Workspace;
 
   const legacy = t('legacy', 1);
   const assigned = t('assigned', 2, {workspaceGroupId: group.id});
@@ -377,7 +377,7 @@ test('a blank thread in a project other than Default starts in one of its worktr
       placement: 'local',
       problem: null,
       ...extra,
-    }) as Project['worktrees'][number];
+    }) as Workspace['worktrees'][number];
 
   const trees = [
     wt('broken', {problem: 'gone'}),
@@ -474,7 +474,7 @@ test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
 
   for (let i = 0; i < total; i++) {
     rememberPlaceView(
-      {projectId: `proj-${i}`, worktreeId: null},
+      {workspaceId: `proj-${i}`, worktreeId: null},
       `thread-${i}`,
     );
   }
@@ -482,12 +482,12 @@ test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
   // Refresh an older surviving entry so it moves to the end and survives the next eviction.
   const keepIdx = total - MAX_PLACE_VIEWS;
   rememberPlaceView(
-    {projectId: `proj-${keepIdx}`, worktreeId: null},
+    {workspaceId: `proj-${keepIdx}`, worktreeId: null},
     `thread-${keepIdx}-updated`,
   );
 
   rememberPlaceView(
-    {projectId: 'proj-extra', worktreeId: null},
+    {workspaceId: 'proj-extra', worktreeId: null},
     'thread-extra',
   );
 
@@ -527,7 +527,7 @@ test('a new thread page in the main checkout lights only the project it was star
 });
 
 test('placesSignature reacts to workspace source additions, removals, edits, and order', () => {
-  const base = (sources: Project['sources']): Project => ({
+  const base = (sources: Workspace['sources']): Workspace => ({
     id: 'p',
     name: 'Multi',
     sources,
@@ -536,7 +536,7 @@ test('placesSignature reacts to workspace source additions, removals, edits, and
     cloud: null,
   });
 
-  const repoA: Project['sources'][number] = {
+  const repoA: Workspace['sources'][number] = {
     id: 's1',
     kind: 'folder',
     name: 'repo-a',
@@ -544,7 +544,7 @@ test('placesSignature reacts to workspace source additions, removals, edits, and
     problem: null,
   };
 
-  const repoB: Project['sources'][number] = {
+  const repoB: Workspace['sources'][number] = {
     id: 's2',
     kind: 'folder',
     name: 'repo-b',
@@ -552,7 +552,7 @@ test('placesSignature reacts to workspace source additions, removals, edits, and
     problem: null,
   };
 
-  const skills: Project['sources'][number] = {
+  const skills: Workspace['sources'][number] = {
     id: 's3',
     kind: 'folder',
     name: 'skills',
@@ -560,7 +560,7 @@ test('placesSignature reacts to workspace source additions, removals, edits, and
     problem: null,
   };
 
-  const remote: Project['sources'][number] = {
+  const remote: Workspace['sources'][number] = {
     id: 's4',
     kind: 'repo',
     name: 'remote-api',

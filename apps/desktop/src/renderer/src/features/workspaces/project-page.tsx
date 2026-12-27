@@ -1,13 +1,13 @@
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   DEFAULT_WORKTREE_COPY,
-  type Project,
-  type ProjectIcon,
+  type Workspace,
+  type WorkspaceIcon,
   type WorktreeCopy,
   type WorktreeLocation,
   worktreeCopyPatterns,
 } from '@n8n-werk/protocol/host-api/types';
+import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
 import {
   CircleAlertIcon,
   FolderGit2Icon,
@@ -153,7 +153,7 @@ const splitPatterns = (s: string) =>
 
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 interface ProjectPageProps {
-  project?: Project;
+  project?: Workspace;
   tab?: ProjectTabId;
   onClose: () => void;
 }
@@ -178,8 +178,8 @@ function ProjectEditor({
 }: ProjectPageProps & {onReset: () => void}) {
   const [name, setName] = useState(project?.name ?? '');
   // A new project starts with a random icon, shown here so it can be changed or reset before creating.
-  const [icon, setIcon] = useState<ProjectIcon | null>(() =>
-    project ? (project.icon ?? null) : randomProjectIcon(),
+  const [icon, setIcon] = useState<WorkspaceIcon | null>(() =>
+    project ? (project.icon ?? null) : randomWorkspaceIcon(),
   );
 
   const [warnShared, setWarnShared] = useState(
@@ -353,8 +353,8 @@ function ProjectEditor({
     setSaving(true);
 
     try {
-      if (project) await host.updateProject(project.id, input);
-      else await host.createProject(input);
+      if (project) await host.updateWorkspace(project.id, input);
+      else await host.createWorkspace(input);
       setInitial(input);
       leave();
     } catch (err) {
@@ -378,7 +378,7 @@ function ProjectEditor({
     setDeleting(true);
 
     try {
-      await host.deleteProject(project.id);
+      await host.deleteWorkspace(project.id);
       allowLeave.current = true;
       onClose();
       allowLeave.current = false;

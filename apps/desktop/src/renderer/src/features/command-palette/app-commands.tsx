@@ -221,7 +221,7 @@ export function threadSearchCommand(
     openThread(id: string): void;
   },
 ): PaletteCommand {
-  const project = opts.projectName(t.projectId) ?? 'Threads';
+  const project = opts.projectName(t.workspaceId) ?? 'Threads';
   const place = opts.placeName?.(t);
   const age = ago(t.updatedAt);
   const where = [project, place].filter(Boolean).join(' / ');
@@ -636,8 +636,8 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const t of open)
     newest.set(
-      t.projectId,
-      Math.max(newest.get(t.projectId) ?? 0, t.updatedAt),
+      t.workspaceId,
+      Math.max(newest.get(t.workspaceId) ?? 0, t.updatedAt),
     );
 
   const rank = (id: string) =>
@@ -645,22 +645,26 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   const sorted = open.sort(
     (x, y) =>
-      rank(y.projectId) - rank(x.projectId) ||
-      (x.projectId < y.projectId ? -1 : x.projectId > y.projectId ? 1 : 0) ||
+      rank(y.workspaceId) - rank(x.workspaceId) ||
+      (x.workspaceId < y.workspaceId
+        ? -1
+        : x.workspaceId > y.workspaceId
+          ? 1
+          : 0) ||
       y.updatedAt - x.updatedAt,
   );
 
   const byProject = new Map<string, PaletteCommand[]>();
 
   for (const t of sorted) {
-    const project = a.projectName(t.projectId) ?? 'Threads';
+    const project = a.projectName(t.workspaceId) ?? 'Threads';
     // Where it works, so two threads with the same title in different worktrees can be told apart. The project is
     // the group's heading, so only a search, which drops the headings, needs it on the row.
     const place = a.placeName?.(t);
     const age = ago(t.updatedAt);
     const where = [project, place].filter(Boolean).join(' / ');
-    const rows = byProject.get(t.projectId) ?? [];
-    byProject.set(t.projectId, rows);
+    const rows = byProject.get(t.workspaceId) ?? [];
+    byProject.set(t.workspaceId, rows);
     rows.push({
       id: `thread:${t.id}`,
       group: project,

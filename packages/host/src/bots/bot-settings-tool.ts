@@ -263,7 +263,7 @@ function userAsked(events: readonly CoreEvent[]): boolean {
 function inputOf(bot: StoredBot): BotInput {
   const {
     id: _id,
-    projectId: _p,
+    workspaceId: _p,
     threadId: _t,
     createdAt: _c,
     updatedAt: _u,

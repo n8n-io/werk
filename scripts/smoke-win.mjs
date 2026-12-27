@@ -119,7 +119,7 @@ async function launch(restart) {
     const workspace = await call(cdp, 'getWorkspace');
 
     if (restart) {
-      const proj = workspace.projects.find(p => p.name === 'Smoke');
+      const proj = workspace.workspaces.find(p => p.name === 'Smoke');
       assert(proj, 'Expected Smoke project after restart');
       assert(
         proj.worktrees.some(
@@ -139,15 +139,15 @@ async function launch(restart) {
 
     console.log('Renderer and local server ready on Windows');
     await seedFake(cdp, port);
-    await call(cdp, 'createProject', [
+    await call(cdp, 'createWorkspace', [
       {name: 'Smoke', sources: [{kind: 'folder', path: folder}]},
     ]);
 
-    const {id: projectId} = (await call(cdp, 'getWorkspace')).projects.find(
+    const {id: projectId} = (await call(cdp, 'getWorkspace')).workspaces.find(
       p => p.name === 'Smoke',
     );
 
-    const place = {projectId, worktreeId: null};
+    const place = {workspaceId: projectId, worktreeId: null};
     const tab = await call(cdp, 'openTerminalTab', [place, `new:${projectId}`]);
     await call(cdp, 'terminalResize', [tab.terminalId, 100, 30]);
     await call(cdp, 'terminalWrite', [
@@ -172,7 +172,7 @@ async function launch(restart) {
     );
 
     const afterWt = await call(cdp, 'getWorkspace');
-    const createdWt = afterWt.projects
+    const createdWt = afterWt.workspaces
       .find(p => p.id === projectId)
       ?.worktrees.find(w => w.id === wtResult.worktreeId);
 
@@ -218,7 +218,7 @@ async function launch(restart) {
 
     await call(cdp, 'startThread', [
       {
-        projectId,
+        workspaceId: projectId,
         text: 'create windows agent proof',
         attachments: [],
         policy: 'yolo',

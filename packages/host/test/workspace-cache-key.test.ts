@@ -115,7 +115,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
       const root = folder(`${name}.ts`);
       const before = new Set(host.context.store.projects.map(p => p.id));
 
-      await client.invoke('createProject', {
+      await client.invoke('createWorkspace', {
         name,
         sources: [{kind: 'folder', path: root}],
       });
@@ -173,7 +173,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
 
       return turn(id, text, () =>
         client.invoke('startThread', {
-          projectId,
+          workspaceId: projectId,
           id,
           text,
           attachments: [],
@@ -260,7 +260,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
       routines: [],
     });
 
-    roots.set(savedBot.projectId, rootOf(one));
+    roots.set(savedBot.workspaceId, rootOf(one));
 
     const botTurn = await turn(savedBot.threadId, 'bot check', () =>
       client.invoke('messageThread', savedBot.threadId, {
@@ -269,7 +269,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
       }),
     );
 
-    assert.equal(botTurn.key, savedBot.projectId);
+    assert.equal(botTurn.key, savedBot.workspaceId);
     assert.ok(!titles(botTurn.parts[0]).includes('Bots'));
     assert.ok(titles(botTurn.parts[1]).includes('Bots'));
 

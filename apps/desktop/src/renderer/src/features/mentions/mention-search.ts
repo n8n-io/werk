@@ -93,7 +93,7 @@ export function mentionSections(
   query: string,
   files: readonly string[],
 ): MentionSection[] {
-  const botPlaces = new Set(dir.bots.map(b => b.projectId));
+  const botPlaces = new Set(dir.bots.map(b => b.workspaceId));
   const projectName = new Map(dir.projects.map(p => [p.id, p.name]));
 
   const threads = dir.threads
@@ -103,8 +103,8 @@ export function mentionSections(
         !t.reviewOf &&
         !t.privateTo &&
         t.id !== scope.threadId &&
-        !botPlaces.has(t.projectId) &&
-        (scope.chat === 'bot' || t.projectId === scope.projectId),
+        !botPlaces.has(t.workspaceId) &&
+        (scope.chat === 'bot' || t.workspaceId === scope.projectId),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map((t): MentionRow => ({
@@ -115,7 +115,7 @@ export function mentionSections(
       },
       meta:
         scope.chat === 'bot'
-          ? `${projectName.get(t.projectId) ?? ''} · ${relativeTime(t.updatedAt)}`
+          ? `${projectName.get(t.workspaceId) ?? ''} · ${relativeTime(t.updatedAt)}`
           : relativeTime(t.updatedAt),
     }));
 
@@ -135,7 +135,7 @@ export function mentionSections(
     }));
 
   const bots = dir.bots
-    .filter(b => b.projectId !== scope.projectId)
+    .filter(b => b.workspaceId !== scope.projectId)
     .map((b): MentionRow => ({
       mention: {kind: 'bot', target: loopTarget('bot', b.id), label: b.name},
       meta: b.job.split('\n')[0],

@@ -173,7 +173,7 @@ test(
 
     // Ada's GitHub token is hers: Bob's account still has none, so his host won't take a project.
     await call(ada.token, 'updateSettings', [{gitToken: 'ghp_ada'}]);
-    const refused = await call(bob.token, 'createProject', [
+    const refused = await call(bob.token, 'createWorkspace', [
       {
         name: 'Bob repo',
         sources: [{kind: 'repo', url: 'https://github.com/b/r'}],
@@ -183,7 +183,7 @@ test(
     assert.equal(refused.ok, false);
     assert.match(refused.error!, /need a GitHub token/);
 
-    const made = await call(ada.token, 'createProject', [
+    const made = await call(ada.token, 'createWorkspace', [
       {
         name: 'Ada repo',
         sources: [{kind: 'repo', url: 'https://github.com/a/r'}],
@@ -194,9 +194,9 @@ test(
     const names = async (token: string) =>
       (
         (await call(token, 'getWorkspace')).value as {
-          projects: {name: string}[];
+          workspaces: {name: string}[];
         }
-      ).projects.map(p => p.name);
+      ).workspaces.map(p => p.name);
 
     assert.ok((await names(ada.token)).includes('Ada repo'));
     assert.ok(!(await names(bob.token)).includes('Ada repo'));
@@ -290,10 +290,10 @@ test(
 
     // Host reloads and sees the uploaded project and git token.
     const ws = (await call(user.token, 'getWorkspace')).value as {
-      projects: {id: string; name: string}[];
+      workspaces: {id: string; name: string}[];
     };
 
-    assert.ok(ws.projects.some(p => p.id === 'proj-local-1'));
+    assert.ok(ws.workspaces.some(p => p.id === 'proj-local-1'));
 
     const settings = (await call(user.token, 'getSettings')).value as {
       daytona: {hasGitToken: boolean};
@@ -309,14 +309,14 @@ test(
     assert.equal(down.status, 200);
     const downloaded = (await down.json()) as {
       version: number;
-      collections: {projects: {id: string}[]};
+      collections: {workspaces: {id: string}[]};
       documents: Record<string, string>;
       threads: Record<string, string>;
     };
 
     assert.equal(downloaded.version, 1);
     assert.ok(
-      downloaded.collections.projects.some(p => p.id === 'proj-local-1'),
+      downloaded.collections.workspaces.some(p => p.id === 'proj-local-1'),
     );
 
     assert.ok(downloaded.threads['thread-local-1']);

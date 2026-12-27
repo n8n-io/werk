@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 import {checkRules, decideMcp, fail, type Middleware} from '@n8n-werk/core';
 import type {BeforeCall, McpService} from '@n8n-werk/mcp';
-import {rulesForProject, type CoreEvent} from '@n8n-werk/protocol';
+import {rulesForWorkspace, type CoreEvent} from '@n8n-werk/protocol';
 import {accessIn, type Bot} from '@n8n-werk/protocol/host-api/bots';
 import {
   MAX_GATHERED,
@@ -194,7 +194,7 @@ export class BotEvents {
 
     return (
       thread &&
-      thread.projectId === b.projectId &&
+      thread.projectId === b.workspaceId &&
       !thread.archivedAt &&
       (!thread.owner || thread.owner.hostId === this.ctx.store.hostId) &&
       b.mcpServers.includes(when.name) &&
@@ -439,7 +439,7 @@ export class BotEvents {
         throw new Error('Read not available.');
       const rules = [
         ...(b.rules ?? []),
-        ...rulesForProject(this.ctx.settings.rules, b.projectId),
+        ...rulesForWorkspace(this.ctx.settings.rules, b.workspaceId),
       ];
 
       const decision =

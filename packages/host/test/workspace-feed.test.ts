@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 import type {WorkspaceUpdate} from '@n8n-werk/protocol/host-api/workspace-delta';
 import {WorkspaceMirror} from '@n8n-werk/protocol/host-api/workspace-delta';
 
@@ -12,11 +12,11 @@ import {connectInMemory, createHost} from '../src/index.ts';
 import {WorkspaceFeed} from '../src/workspace-feed.ts';
 import {testEnv} from './host-env.ts';
 
-const view = (titles: string[]): Workspace =>
+const view = (titles: string[]): AppState =>
   ({
-    projects: [],
+    workspaces: [],
     threads: titles.map((title, i) => ({id: `t${i}`, title})),
-    activeProjectId: null,
+    activeWorkspaceId: null,
     activeThreadId: null,
     activeWorktreeId: null,
     activePlacement: 'local',
@@ -70,7 +70,7 @@ test('a window that fell behind gets the changes it missed, or the whole workspa
   );
 
   assert.deepEqual(
-    (mirror.receive(missed) as Workspace).threads.map(
+    (mirror.receive(missed) as AppState).threads.map(
       (t: {title: string}) => t.title,
     ),
     ['a', 'b', 'c'],
@@ -129,13 +129,13 @@ test('a window over the wire keeps its copy from the pushes as a real host chang
     if (mirror.receive(u) === 'stale') gaps.push(u.kind);
   });
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const projectId = mirror.workspace!.projects[0]!.id;
-  await client.invoke('updateProject', projectId, {
+  const projectId = mirror.workspace!.workspaces[0]!.id;
+  await client.invoke('updateWorkspace', projectId, {
     name: 'Renamed',
     sources: [{kind: 'folder', path: work}],
   });
@@ -147,7 +147,7 @@ test('a window over the wire keeps its copy from the pushes as a real host chang
   );
 
   assert.deepEqual(gaps, []);
-  assert.equal(mirror.workspace!.projects[0]!.name, 'Renamed');
+  assert.equal(mirror.workspace!.workspaces[0]!.name, 'Renamed');
   assert.deepEqual(mirror.workspace, await client.invoke('getWorkspace'));
   client.close();
 });

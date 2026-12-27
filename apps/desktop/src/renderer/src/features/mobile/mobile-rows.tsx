@@ -1,5 +1,5 @@
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronRightIcon,
   ClockIcon,
@@ -11,8 +11,8 @@ import {memo, type ReactNode} from 'react';
 
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
-import {ProjectTile} from '@/features/projects';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
+import {ProjectTile} from '@/features/workspaces';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
@@ -30,7 +30,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   onActions,
 }: {
   thread: ThreadSummary;
-  project?: Project;
+  project?: Workspace;
   worktreeName?: string;
   showProject?: boolean;
   readOnly?: boolean;
@@ -157,7 +157,7 @@ export const MobileProjectRow = memo(function MobileProjectRow({
   onOpen,
   onNewThread,
 }: {
-  project: Project;
+  project: Workspace;
   threadCount: number;
   statusDot: string | null;
   divider?: boolean;

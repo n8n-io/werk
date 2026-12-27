@@ -143,7 +143,7 @@ export async function runVoiceAppScript(
       const s = opts.bridge.getSnapshot();
 
       return {
-        activeProjectId: s.activeProjectId,
+        activeProjectId: s.activeWorkspaceId,
         activeProjectName: s.activeProjectName,
         activeThreadId: s.activeThreadId,
         activeThreadTitle: s.activeThreadTitle,

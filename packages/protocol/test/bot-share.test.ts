@@ -15,7 +15,7 @@ import type {Bot} from '../src/host-api/bots.ts';
 function sampleBot(extra: Record<string, unknown> = {}): Bot {
   return {
     id: 'bot-123',
-    projectId: 'proj-bot-123',
+    workspaceId: 'proj-bot-123',
     threadId: 'thread-456',
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_500_000,
@@ -114,7 +114,7 @@ test('exportBotShare strips machine-local, runtime, sensitive, and extra fields'
 
   for (const forbidden of [
     'id',
-    'projectId',
+    'workspaceId',
     'threadId',
     'createdAt',
     'updatedAt',

@@ -63,7 +63,7 @@ test('a pasted file sent over a JSON transport arrives with its bytes intact', a
     {remote: true, json: true},
   );
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });

@@ -3,7 +3,7 @@ import type {
   BranchPr,
   GitJob,
   Placement,
-  Project,
+  Workspace,
   RepoBranchStatus,
   ThreadSummary,
   Worktree,
@@ -111,8 +111,8 @@ interface PlaceProps {
 /** What a project's places share, whichever machine they're on. */
 export interface PlaceShared {
   /** Git operations still need every checkout, even when only one group is drawn. */
-  project: Project;
-  visibleWorktrees: Project['worktrees'];
+  project: Workspace;
+  visibleWorktrees: Workspace['worktrees'];
   groupId: string;
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
@@ -718,7 +718,7 @@ export function PlaceTree({
                         (pl !== 'cloud' ||
                           Boolean(
                             latestThreadIn(threads, {
-                              projectId: project.id,
+                              workspaceId: project.id,
                               worktreeId: w.id,
                               placement: pl,
                             }),

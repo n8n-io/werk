@@ -215,13 +215,13 @@ export class LoopTriggerSource implements TriggerSource {
   gitFinished(outcome: GitJobOutcome): void {
     if (!this.emit) return;
     const {job, error} = outcome;
-    const project = this.deps.projectName(job.projectId);
+    const project = this.deps.projectName(job.workspaceId);
 
     this.emit({
       source: 'loop',
       type: 'git.finished',
       at: this.now(),
-      fields: {outcome: error ? 'failed' : 'ok', project: job.projectId},
+      fields: {outcome: error ? 'failed' : 'ok', project: job.workspaceId},
       summary: `${job.label} on ${job.place} ${error ? 'failed' : 'worked'}`,
       details: [
         ...(project ? [{label: 'Project', value: project}] : []),

@@ -27,7 +27,6 @@ import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {modHandlers} from './handlers/mod-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
-import {projectHandlers} from './handlers/project-handlers';
 import {scratchpadHandlers} from './handlers/scratchpad-handlers';
 import {scriptsHandlers} from './handlers/scripts-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
@@ -40,6 +39,7 @@ import {projectTaskStarter, todoHandlers} from './handlers/todo-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {voiceHandlers} from './handlers/voice-handlers';
+import {workspaceHandlers} from './handlers/workspace-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
 import {ticketPlan, validateProjectTicket} from './issues/issue-service';
@@ -82,7 +82,7 @@ function hostHandlers(ctx: AppContext) {
 
   return {
     ...settingsHandlers(ctx),
-    ...projectHandlers(ctx),
+    ...workspaceHandlers(ctx),
     ...threads,
     // A diff opened in the window goes ahead of background git, such as a project switch's refreshes. Agent reviews
     // read theirs through the plain calls below, at normal priority.

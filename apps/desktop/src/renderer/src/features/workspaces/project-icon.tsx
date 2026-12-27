@@ -1,12 +1,12 @@
 import {LUCIDE_ICON_NAMES} from '@n8n-werk/protocol/host-api/icons';
-import type {ProjectGlyphId} from '@n8n-werk/protocol/host-api/project-icons';
 import {
-  MAX_PROJECT_IMAGE_CHARS,
-  PROJECT_COLORS,
-  PROJECT_ICON_RASTER_SIZE,
-  type ProjectColor,
-  type ProjectIcon,
+  MAX_WORKSPACE_IMAGE_CHARS,
+  WORKSPACE_COLORS,
+  WORKSPACE_ICON_RASTER_SIZE,
+  type WorkspaceColor,
+  type WorkspaceIcon,
 } from '@n8n-werk/protocol/host-api/types';
+import type {WorkspaceGlyphId} from '@n8n-werk/protocol/host-api/workspace-icons';
 import {
   Anchor,
   BookOpen,
@@ -76,7 +76,7 @@ import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 /** Fixed hues, like Linear's, so a project keeps its color across themes. */
-const COLOR_HEX: Record<ProjectColor, string> = {
+const COLOR_HEX: Record<WorkspaceColor, string> = {
   red: '#d9534f',
   orange: '#e0803a',
   yellow: '#d4a72c',
@@ -97,7 +97,7 @@ const COLOR_HEX: Record<ProjectColor, string> = {
 };
 
 /** Colors too pale for white on top: a tile of one gets a dark glyph, and white also gets an outline. */
-const LIGHT_COLORS = new Set<ProjectColor>(['blush', 'white']);
+const LIGHT_COLORS = new Set<WorkspaceColor>(['blush', 'white']);
 /** Dark glyph on a pale tile; the outline keeps a white tile or swatch visible on light surfaces. */
 const ON_LIGHT = '#2b2622';
 const HAIRLINE = 'inset 0 0 0 1px rgb(0 0 0 / 0.14)';
@@ -105,7 +105,7 @@ const HAIRLINE = 'inset 0 0 0 1px rgb(0 0 0 / 0.14)';
 type GlyphComponent = LucideIcon | typeof StackIcon;
 
 /** The first icon set, one drawing per id the protocol lists; stored ids keep these drawings even where a Lucide icon has the same name. */
-const GLYPHS: Record<ProjectGlyphId, GlyphComponent> = {
+const GLYPHS: Record<WorkspaceGlyphId, GlyphComponent> = {
   stack: StackIcon,
   box: Box,
   package: Package,
@@ -149,7 +149,7 @@ const GLYPHS: Record<ProjectGlyphId, GlyphComponent> = {
 };
 
 /** Search keywords per glyph so searching by concept (e.g. "ai", "api", "mobile") finds matching icons. */
-const GLYPH_KEYWORDS: Record<ProjectGlyphId, string> = {
+const GLYPH_KEYWORDS: Record<WorkspaceGlyphId, string> = {
   stack: 'layers project default workspace',
   box: 'package cube container',
   package: 'npm bundle library module',
@@ -197,7 +197,7 @@ const glyphComponent = (id: string): GlyphComponent | undefined => {
   const key = id.trim().toLowerCase();
 
   return Object.hasOwn(GLYPHS, key)
-    ? GLYPHS[key as ProjectGlyphId]
+    ? GLYPHS[key as WorkspaceGlyphId]
     : lucideIcon(key);
 };
 
@@ -215,7 +215,7 @@ interface GlyphOption {
  * the first set already draws (book-open is `book`) isn't offered twice; its search words go to that first-set icon.
  */
 const GLYPH_OPTIONS: GlyphOption[] = (() => {
-  const first = Object.entries(GLYPHS) as [ProjectGlyphId, GlyphComponent][];
+  const first = Object.entries(GLYPHS) as [WorkspaceGlyphId, GlyphComponent][];
   const lucideNameOf = new Map<GlyphComponent, string>();
 
   for (const name of LUCIDE_ICON_NAMES) {
@@ -293,7 +293,7 @@ function searchGlyphs(needle: string): GlyphOption[] {
 const GLYPH_PAGE = 96;
 
 const colorOf = (color: string | undefined) =>
-  COLOR_HEX[color as ProjectColor] ?? COLOR_HEX.gray;
+  COLOR_HEX[color as WorkspaceColor] ?? COLOR_HEX.gray;
 
 /** How much of a background tile the icon inside it fills. */
 const TILE_INSET = 0.72;
@@ -308,7 +308,7 @@ export function ProjectGlyph({
   size = 14,
   className,
 }: {
-  icon: ProjectIcon | undefined;
+  icon: WorkspaceIcon | undefined;
   size?: number;
   className?: string;
 }) {
@@ -345,7 +345,7 @@ export function ProjectTile({
   active = false,
   className,
 }: {
-  icon: ProjectIcon | undefined;
+  icon: WorkspaceIcon | undefined;
   size?: number;
   active?: boolean;
   className?: string;
@@ -429,7 +429,7 @@ function GlyphMark({
   colorOverride,
   strokeWidth,
 }: {
-  icon: ProjectIcon;
+  icon: WorkspaceIcon;
   size: number;
   onTile?: boolean;
   colorOverride?: string;
@@ -518,7 +518,7 @@ async function iconImage(file: File): Promise<string> {
 
   if (file.type === 'image/svg+xml') {
     const url = await readAsDataUrl(file);
-    if (url.length > MAX_PROJECT_IMAGE_CHARS)
+    if (url.length > MAX_WORKSPACE_IMAGE_CHARS)
       throw new Error('That SVG is too large; keep it under 150 KB.');
 
     return url;
@@ -527,7 +527,7 @@ async function iconImage(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(
     1,
-    PROJECT_ICON_RASTER_SIZE / Math.max(bitmap.width, bitmap.height),
+    WORKSPACE_ICON_RASTER_SIZE / Math.max(bitmap.width, bitmap.height),
   );
 
   const canvas = document.createElement('canvas');
@@ -540,7 +540,7 @@ async function iconImage(file: File): Promise<string> {
   bitmap.close();
 
   const url = canvas.toDataURL('image/png');
-  if (url.length > MAX_PROJECT_IMAGE_CHARS)
+  if (url.length > MAX_WORKSPACE_IMAGE_CHARS)
     throw new Error('That image is too large to save as a workspace icon.');
 
   return url;
@@ -551,9 +551,9 @@ export function ProjectIconPicker({
   value,
   onChange,
 }: {
-  value: ProjectIcon | null;
+  value: WorkspaceIcon | null;
   /** Null goes back to the default icon. */
-  onChange: (icon: ProjectIcon | null) => void;
+  onChange: (icon: WorkspaceIcon | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'icon' | 'image'>(
@@ -565,7 +565,7 @@ export function ProjectIconPicker({
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const color: ProjectColor = value?.color ?? 'gray';
+  const color: WorkspaceColor = value?.color ?? 'gray';
   const needle = useDeferredValue(query);
   const glyphs = useMemo(() => searchGlyphs(needle), [needle]);
   // ~1,900 icons is too many to draw at once, so the grid grows as it's scrolled.
@@ -628,10 +628,10 @@ export function ProjectIconPicker({
   };
 
   const shuffle = () => {
-    const ids = Object.keys(GLYPHS) as ProjectGlyphId[];
+    const ids = Object.keys(GLYPHS) as WorkspaceGlyphId[];
     const randomGlyph = ids[Math.floor(Math.random() * ids.length)]!;
-    // Pick from the vibrant hues (exclude gray and white at the end of PROJECT_COLORS).
-    const vividColors = PROJECT_COLORS.filter(
+    // Pick from the vibrant hues (exclude gray and white at the end of WORKSPACE_COLORS).
+    const vividColors = WORKSPACE_COLORS.filter(
       c => c !== 'gray' && c !== 'white',
     );
 
@@ -773,7 +773,7 @@ export function ProjectIconPicker({
               </div>
 
               <div className="grid grid-cols-8 justify-items-center gap-y-2">
-                {PROJECT_COLORS.map(c => (
+                {WORKSPACE_COLORS.map(c => (
                   <button
                     key={c}
                     type="button"

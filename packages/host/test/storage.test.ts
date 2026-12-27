@@ -82,7 +82,7 @@ test('a host on other storage keeps everything there and nothing in the data fol
     first.events,
   );
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
@@ -217,7 +217,7 @@ test('saved records hold no paths of this computer outside its host bindings', a
     host.events,
   );
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });

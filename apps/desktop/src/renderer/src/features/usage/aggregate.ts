@@ -159,7 +159,7 @@ export function hasActiveFilters(filters: UsageFilters): boolean {
  * - `kind`: narrows to that call kind (`kindOf(e.feature) === kind`).
  */
 export function filterUsageEntries<
-  E extends Pick<UsageEntry, 'botId' | 'projectId' | 'modelName' | 'feature'>,
+  E extends Pick<UsageEntry, 'botId' | 'workspaceId' | 'modelName' | 'feature'>,
 >(entries: readonly E[], filters: UsageFilters): E[] {
   const {projectId, botId, modelName, kind} = filters;
   if (!projectId && !botId && !modelName && !kind) return [...entries];
@@ -167,7 +167,7 @@ export function filterUsageEntries<
   return entries.filter(e => {
     if (botId && e.botId !== botId) return false;
 
-    if (projectId && (e.projectId !== projectId || Boolean(e.botId))) {
+    if (projectId && (e.workspaceId !== projectId || Boolean(e.botId))) {
       return false;
     }
 
@@ -183,13 +183,13 @@ export function filterUsageEntries<
 
 /** Filters daily or hourly entries to `scope`, keeping bot work separate from its workspace. */
 export function filterByScope<
-  E extends Pick<UsageEntry, 'botId' | 'projectId' | 'modelName'>,
+  E extends Pick<UsageEntry, 'botId' | 'workspaceId' | 'modelName'>,
 >(entries: readonly E[], scope: UsageScope): E[] {
   if (scope.kind === 'all') return [...entries];
 
   return entries.filter(e => {
     if (scope.kind === 'bot') return e.botId === scope.id;
-    if (scope.kind === 'project') return e.projectId === scope.id && !e.botId;
+    if (scope.kind === 'project') return e.workspaceId === scope.id && !e.botId;
 
     return (e.modelName || 'Unknown model') === scope.id;
   });
@@ -630,7 +630,7 @@ function breakdownEntries<E extends UsageSample>(
 
     // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads. A
     // bot's work counts under the bot instead of the project its thread is in, so the two never add up to more.
-    const {projectId, botId} = e;
+    const {workspaceId: projectId, botId} = e;
     const threadId = e.threadId ?? '';
 
     if (botId)

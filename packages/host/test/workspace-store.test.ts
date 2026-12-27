@@ -8,7 +8,7 @@ import type {AppContext} from '../src/app-context';
 import {fileStorage} from '../src/data/file-storage';
 import {MemoryBackend} from '../src/data/memory-backend';
 import {LOCAL_ACCOUNT} from '../src/data/record';
-import {projectHandlers} from '../src/handlers/project-handlers';
+import {workspaceHandlers} from '../src/handlers/workspace-handlers';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {
   migrateWorkspace,
@@ -286,7 +286,7 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   const {dataDir, folder} = fresh();
   const store = await WorkspaceStore.open(folder, dataDir);
   const id = store.projects[0]!.id;
-  const handlers = projectHandlers({
+  const handlers = workspaceHandlers({
     store,
     storage: fileStorage(dataDir),
     memory: {scopes: async () => [], deleteGroupMemory: async () => 0},

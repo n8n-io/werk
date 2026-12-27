@@ -66,7 +66,7 @@ test('cloud file handlers list, search, read text and images from the cloud sand
       gitToken: 'ghp_testtoken',
     });
 
-    await host.handlers.createProject({
+    await host.handlers.createWorkspace({
       name: 'demo',
       sources: [{kind: 'repo', url: `file://${origin}`}],
     });
@@ -217,7 +217,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
     assert.deepEqual(scanned, {
       apps: [],
       connections: [],
-      projects: [],
+      workspaces: [],
       skills: [],
     });
 
@@ -225,7 +225,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
       async () =>
         await host.handlers.runImport({
           connections: [],
-          projects: [],
+          workspaces: [],
           skills: [],
         }),
       /not available on a cloud host/,
@@ -240,7 +240,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
       gitToken: 'ghp_testtoken',
     });
 
-    await host.handlers.createProject({
+    await host.handlers.createWorkspace({
       name: 'demo',
       sources: [{kind: 'repo', url: `file://${origin}`}],
     });
@@ -273,7 +273,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
     });
 
     host.context.terminals.openTerminal(
-      {projectId, worktreeId: created.worktreeId},
+      {workspaceId: projectId, worktreeId: created.worktreeId},
       {
         folder: {name: 'origin', path: wt!.repos[0]!.path},
         open: () => {
@@ -285,7 +285,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
     );
 
     host.context.terminals.closePlace({
-      projectId,
+      workspaceId: projectId,
       worktreeId: created.worktreeId,
     });
 
@@ -327,7 +327,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
       routines: [],
     });
 
-    const rt = host.context.runtime(bot.projectId, bot.threadId);
+    const rt = host.context.runtime(bot.workspaceId, bot.threadId);
     assert.equal(rt.placement, 'local');
   } finally {
     await host.dispose();

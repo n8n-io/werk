@@ -729,7 +729,7 @@ test('bundle export records canonical origin remote without credentials and open
   // Unique match: n8n matches even though DevHub is active; bot project is ignored.
   const preview = await userHandlers.openThreadImport('devhub');
   assert.ok(preview);
-  assert.deepEqual(preview.matchedProjectIds, [n8n.id]);
+  assert.deepEqual(preview.matchedWorkspaceIds, [n8n.id]);
   await userHandlers.discardThreadImport(preview.token);
 
   // Ambiguous match: adding a second local checkout of n8n returns both IDs.
@@ -742,7 +742,7 @@ test('bundle export records canonical origin remote without credentials and open
 
   const ambiguous = await userHandlers.openThreadImport('devhub');
   assert.ok(ambiguous);
-  assert.deepEqual(ambiguous.matchedProjectIds, [n8n.id, n8nSecond.id]);
+  assert.deepEqual(ambiguous.matchedWorkspaceIds, [n8n.id, n8nSecond.id]);
   await userHandlers.discardThreadImport(ambiguous.token);
 });
 

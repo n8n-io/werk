@@ -47,7 +47,11 @@ async function setup() {
   });
 
   const {handlers: h, context: ctx} = host;
-  await h.createProject({name: 'App', sources: [{kind: 'folder', path: work}]});
+  await h.createWorkspace({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
   const projectId = ctx.store.activeProjectId!;
 
   async function worktree(branch: string) {
@@ -66,11 +70,22 @@ async function setup() {
   const stored = (id: string) =>
     ctx.store.project(projectId)!.worktrees?.find(w => w.id === id);
 
-  return {dir, origin, work, host, h, ctx, projectId, worktree, thread, stored};
+  return {
+    dir,
+    origin,
+    work,
+    host,
+    h,
+    ctx,
+    workspaceId: projectId,
+    worktree,
+    thread,
+    stored,
+  };
 }
 
 test('renaming a worktree to its branch clears the name, so it follows the branch again', async () => {
-  const {h, projectId, worktree, stored, host} = await setup();
+  const {h, workspaceId: projectId, worktree, stored, host} = await setup();
   const {id} = await worktree('feat');
 
   await h.renameWorktree(projectId, id, 'Feature work');
@@ -91,7 +106,7 @@ test('renaming a worktree to its branch clears the name, so it follows the branc
 });
 
 test('reordering worktrees updates their stored order while keeping unlisted worktrees in place', async () => {
-  const {h, ctx, projectId, worktree, host} = await setup();
+  const {h, ctx, workspaceId: projectId, worktree, host} = await setup();
   const a = await worktree('alpha');
   const b = await worktree('beta');
   const c = await worktree('gamma');
@@ -110,8 +125,16 @@ test('reordering worktrees updates their stored order while keeping unlisted wor
 });
 
 test('merging a worktree lands its branch on main, removes it and moves its threads to Local', async () => {
-  const {h, ctx, projectId, work, worktree, thread, stored, host} =
-    await setup();
+  const {
+    h,
+    ctx,
+    workspaceId: projectId,
+    work,
+    worktree,
+    thread,
+    stored,
+    host,
+  } = await setup();
 
   const {id, path} = await worktree('feat');
   const t = thread('in the worktree', id);
@@ -132,7 +155,7 @@ test('merging a worktree lands its branch on main, removes it and moves its thre
 });
 
 test('a worktree made from another branch merges into that branch, not the default one', async () => {
-  const {h, projectId, work, stored, host} = await setup();
+  const {h, workspaceId: projectId, work, stored, host} = await setup();
   git(work, 'switch', '-q', '-c', 'stack');
   commit(work, 'base.txt', 'stack\n');
   // Explicitly cut from stack, so stack is its base.
@@ -167,7 +190,7 @@ test('a worktree made from another branch merges into that branch, not the defau
 });
 
 test('a worktree asked for while another is being removed is made once the removal is done', async () => {
-  const {h, projectId, worktree, stored, host} = await setup();
+  const {h, workspaceId: projectId, worktree, stored, host} = await setup();
   const {id: old, path} = await worktree('old');
 
   // Both asked for at once: the second waits its turn rather than being refused.
@@ -198,7 +221,7 @@ test('a worktree asked for while another is being removed is made once the remov
 });
 
 test('merging with uncommitted work is blocked until the user says to commit it', async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, workspaceId: projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');
   writeFileSync(join(path, 'b.txt'), 'draft\n');
 
@@ -222,7 +245,15 @@ test('merging with uncommitted work is blocked until the user says to commit it'
 });
 
 test('removing a worktree archives its threads or moves them to Local', async () => {
-  const {h, ctx, projectId, worktree, thread, stored, host} = await setup();
+  const {
+    h,
+    ctx,
+    workspaceId: projectId,
+    worktree,
+    thread,
+    stored,
+    host,
+  } = await setup();
 
   const one = await worktree('one');
   const kept = thread('kept', one.id);
@@ -261,8 +292,16 @@ test('removing a worktree archives its threads or moves them to Local', async ()
 });
 
 test('swapping trades branches and threads between Local and a worktree', async () => {
-  const {h, ctx, projectId, work, worktree, thread, stored, host} =
-    await setup();
+  const {
+    h,
+    ctx,
+    workspaceId: projectId,
+    work,
+    worktree,
+    thread,
+    stored,
+    host,
+  } = await setup();
 
   const {id, path} = await worktree('feat');
   const inMain = thread('on main');
@@ -281,7 +320,7 @@ test('swapping trades branches and threads between Local and a worktree', async 
 });
 
 test('syncing brings the base branch into a worktree, and Local can bring main into its branch', async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, workspaceId: projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');
 
   const nothing = await h.syncWorktree(projectId, id, {
@@ -318,7 +357,7 @@ test('syncing brings the base branch into a worktree, and Local can bring main i
 });
 
 test('checkDefaultBranch fetches read-only by default and reports upstreamBehind and headCommitAt', async () => {
-  const {dir, origin, h, projectId, work, host} = await setup();
+  const {dir, origin, h, workspaceId: projectId, work, host} = await setup();
 
   const other = join(dir, 'other');
   git(dir, 'clone', '-q', origin, other);
@@ -355,7 +394,7 @@ test('checkDefaultBranch fetches read-only by default and reports upstreamBehind
 });
 
 test('checkDefaultBranch fast-forwards when autoPullDefaultBranch is on, clean and idle, and skips dirty or diverged checkouts', async () => {
-  const {dir, origin, h, projectId, work, host} = await setup();
+  const {dir, origin, h, workspaceId: projectId, work, host} = await setup();
   await h.updateSettings({autoPullDefaultBranch: true});
 
   const other = join(dir, 'other');
@@ -397,7 +436,7 @@ test('checkDefaultBranch fast-forwards when autoPullDefaultBranch is on, clean a
 });
 
 test('pulling brings origin into Local, and says when there is nothing to pull', async () => {
-  const {dir, origin, h, projectId, work, host} = await setup();
+  const {dir, origin, h, workspaceId: projectId, work, host} = await setup();
 
   assert.equal((await h.pullCurrent(projectId)).message, 'Already up to date.');
 
@@ -421,7 +460,7 @@ test('pulling brings origin into Local, and says when there is nothing to pull',
 });
 
 test('pulling waits for a merge or rebase in progress, and says so', async () => {
-  const {h, projectId, work, host} = await setup();
+  const {h, workspaceId: projectId, work, host} = await setup();
 
   git(work, 'checkout', '-q', '-b', 'side');
   commit(work, 'a.txt', 'side\n');
@@ -441,7 +480,7 @@ test('pulling waits for a merge or rebase in progress, and says so', async () =>
 });
 
 test('a conflicting sync is left to resolve: listed, resolved file by file, then finished', async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, workspaceId: projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');
   commit(path, 'a.txt', 'feature\n');
   commit(work, 'a.txt', 'main\n');
@@ -453,7 +492,7 @@ test('a conflicting sync is left to resolve: listed, resolved file by file, then
   });
 
   assert.match(synced.message, /hit conflicts/);
-  const place = {projectId, worktreeId: id};
+  const place = {workspaceId: projectId, worktreeId: id};
   const state = await h.getConflicts(place);
   const checkout = state.checkouts[0]!;
   assert.equal(checkout.operation, 'merge');
@@ -478,7 +517,7 @@ test('a conflicting sync is left to resolve: listed, resolved file by file, then
 });
 
 test('aborting conflicts puts the checkout back as it was', async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, workspaceId: projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');
   commit(path, 'a.txt', 'feature\n');
   commit(work, 'a.txt', 'main\n');
@@ -486,7 +525,7 @@ test('aborting conflicts puts the checkout back as it was', async () => {
   const before = git(path, 'rev-parse', 'HEAD');
 
   await h.syncWorktree(projectId, id, {strategy: 'merge', commit: false});
-  const place = {projectId, worktreeId: id};
+  const place = {workspaceId: projectId, worktreeId: id};
   assert.equal((await h.getConflicts(place)).checkouts.length, 1);
 
   const aborted = await h.abortConflicts(place);
@@ -522,7 +561,14 @@ test('createWorktree fetches and starts from the latest origin/main even when Lo
 });
 
 test('a thread in a worktree sees skills from its worktree, not the main checkout', async () => {
-  const {ctx, projectId, work, worktree, thread, host} = await setup();
+  const {
+    ctx,
+    workspaceId: projectId,
+    work,
+    worktree,
+    thread,
+    host,
+  } = await setup();
 
   try {
     const credentialId = ctx.settings.addCredential(
@@ -584,7 +630,7 @@ test('a thread in a worktree sees skills from its worktree, not the main checkou
 });
 
 test("the skills listing for a worktree shows the worktree's skills, as its threads see them", async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, workspaceId: projectId, work, worktree, host} = await setup();
 
   try {
     const {id: wtId, path: wtPath} = await worktree('feat');
@@ -602,7 +648,7 @@ test("the skills listing for a worktree shows the worktree's skills, as its thre
     writeSkill(wtPath, 'wt-only');
 
     const projectSkills = async (worktreeId?: string) =>
-      (await h.skills({projectId, worktreeId})).skills
+      (await h.skills({workspaceId: projectId, worktreeId})).skills
         .filter(s => s.scope === 'project')
         .map(s => s.name);
 
@@ -612,12 +658,13 @@ test("the skills listing for a worktree shows the worktree's skills, as its thre
     assert.deepEqual(await projectSkills('missing'), ['main-only']);
 
     // Opening checks the same listing: a worktree's skill can only be opened from that worktree.
-    const wtFile = (await h.skills({projectId, worktreeId: wtId})).skills.find(
-      s => s.name === 'wt-only',
-    )!.file;
+    const wtFile = (
+      await h.skills({workspaceId: projectId, worktreeId: wtId})
+    ).skills.find(s => s.name === 'wt-only')!.file;
 
     await assert.rejects(
-      async () => h.openSkill({projectId, file: wtFile, action: 'open'}),
+      async () =>
+        h.openSkill({workspaceId: projectId, file: wtFile, action: 'open'}),
       /Skill not found/,
     );
   } finally {
@@ -626,7 +673,7 @@ test("the skills listing for a worktree shows the worktree's skills, as its thre
 });
 
 test('status calls made together share one read, but never one from before a git change the host made', async () => {
-  const {h, ctx, projectId, work, host} = await setup();
+  const {h, ctx, workspaceId: projectId, work, host} = await setup();
 
   const together = [
     h.getWorktreeStatus(projectId),
@@ -699,7 +746,17 @@ test('status calls made together share one read, but never one from before a git
 });
 
 test('a worktree made before its repository was moved can still be removed', async () => {
-  const {h, ctx, dir, projectId, work, worktree, stored, host} = await setup();
+  const {
+    h,
+    ctx,
+    dir,
+    workspaceId: projectId,
+    work,
+    worktree,
+    stored,
+    host,
+  } = await setup();
+
   const kept = await worktree('kept');
   const gone = await worktree('gone');
 
@@ -726,7 +783,7 @@ test('a worktree made before its repository was moved can still be removed', asy
 });
 
 test('branch lists follow the branches and worktrees the user makes', async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, workspaceId: projectId, work, worktree, host} = await setup();
   const names = async () =>
     (await h.listBranches(projectId, '')).map(b => b.name);
 
@@ -754,8 +811,16 @@ test('branch lists follow the branches and worktrees the user makes', async () =
 });
 
 test('merging a worktree while a thread is working in Local or the worktree queues and runs once idle', async () => {
-  const {h, ctx, projectId, work, worktree, thread, stored, host} =
-    await setup();
+  const {
+    h,
+    ctx,
+    workspaceId: projectId,
+    work,
+    worktree,
+    thread,
+    stored,
+    host,
+  } = await setup();
 
   const {id, path} = await worktree('feat');
   const localThread = thread('working on main');
@@ -800,7 +865,7 @@ test('merging a worktree while a thread is working in Local or the worktree queu
 });
 
 test('repeated pullCurrent calls while a thread is working reuse the single queued pull job', async () => {
-  const {h, ctx, projectId, thread, host} = await setup();
+  const {h, ctx, workspaceId: projectId, thread, host} = await setup();
   const localThread = thread('working on main');
 
   let busy = true;
@@ -823,7 +888,16 @@ test('repeated pullCurrent calls while a thread is working reuse the single queu
 });
 
 test('worktrees made outside n8n Werk are listed and imported together, and can be removed without deleting them', async () => {
-  const {dir, h, work, worktree, host, projectId, stored} = await setup();
+  const {
+    dir,
+    h,
+    work,
+    worktree,
+    host,
+    workspaceId: projectId,
+    stored,
+  } = await setup();
+
   await worktree('ours');
   const a = join(work, '.claude', 'worktrees', 'a');
   const b = join(dir, 'elsewhere', 'b');
@@ -857,7 +931,7 @@ test('worktrees made outside n8n Werk are listed and imported together, and can 
 });
 
 test('worktrees made outside n8n Werk can be deleted from disk, keeping dirty ones and unmerged branches', async () => {
-  const {dir, h, work, host, projectId} = await setup();
+  const {dir, h, work, host, workspaceId: projectId} = await setup();
   const merged = join(dir, 'out', 'merged');
   const ahead = join(dir, 'out', 'ahead');
   const dirty = join(dir, 'out', 'dirty');
@@ -888,7 +962,15 @@ test('worktrees made outside n8n Werk can be deleted from disk, keeping dirty on
 });
 
 test('syncWorktree fetches non-default remote base branches (origin/<branch>) before syncing', async () => {
-  const {dir, origin, work, h, projectId, stored, host} = await setup();
+  const {
+    dir,
+    origin,
+    work,
+    h,
+    workspaceId: projectId,
+    stored,
+    host,
+  } = await setup();
 
   // Create and push a non-default branch `release` on origin.
   const other = join(dir, 'other');
@@ -925,7 +1007,16 @@ test('syncWorktree fetches non-default remote base branches (origin/<branch>) be
 });
 
 test('createForNewThread prefers the suggested slug, avoids local and origin collisions, and skips non-git projects', async () => {
-  const {dir, origin, work, h, ctx, projectId, stored, host} = await setup();
+  const {
+    dir,
+    origin,
+    work,
+    h,
+    ctx,
+    workspaceId: projectId,
+    stored,
+    host,
+  } = await setup();
 
   const wt = worktreeService(ctx);
 
@@ -998,7 +1089,7 @@ test('createForNewThread prefers the suggested slug, avoids local and origin col
     // A non-git project returns null without invoking the slug callback.
     const plain = join(dir, 'plain');
     mkdirSync(plain);
-    await h.createProject({
+    await h.createWorkspace({
       name: 'Plain',
       sources: [{kind: 'folder', path: plain}],
     });

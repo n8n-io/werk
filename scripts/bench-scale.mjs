@@ -26,7 +26,7 @@ import {FileThreadLog} from '../packages/host/src/stores/workspace/thread-log.ts
 import {
   earlierEventsPage,
   INITIAL_EVENT_TAIL,
-  listProjectThreadsView,
+  listWorkspaceThreadsView,
   searchThreadsView,
   sessionView,
   workspaceView,
@@ -454,7 +454,7 @@ async function runBenchmarks() {
   record(
     view1.label,
     view1.ms,
-    `${view1.res.projects.length} ws, ${view1.res.threads.length}/${view1.res.totalThreadCount ?? view1.res.threads.length} threads (truncated=${Boolean(view1.res.threadsTruncated)})`,
+    `${view1.res.workspaces.length} ws, ${view1.res.threads.length}/${view1.res.totalThreadCount ?? view1.res.threads.length} threads (truncated=${Boolean(view1.res.threadsTruncated)})`,
   );
 
   const viewWarm = measure('3b. workspaceView() [warm FS + view cache]', () =>
@@ -472,8 +472,9 @@ async function runBenchmarks() {
   record(hostSearch.label, hostSearch.ms, `${hostSearch.res.length} matches`);
 
   const listProj = measure(
-    '3d. listProjectThreadsView(pid, limit=50) [80k threads]',
-    () => listProjectThreadsView(fakeCtx, store.projects[499].id, {limit: 50}),
+    '3d. listWorkspaceThreadsView(pid, limit=50) [80k threads]',
+    () =>
+      listWorkspaceThreadsView(fakeCtx, store.projects[499].id, {limit: 50}),
   );
 
   record(
@@ -705,7 +706,8 @@ async function runBenchmarks() {
         .filter(t => !t.archivedAt)
         .sort(
           (x, y) =>
-            x.projectId.localeCompare(y.projectId) || y.updatedAt - x.updatedAt,
+            x.workspaceId.localeCompare(y.workspaceId) ||
+            y.updatedAt - x.updatedAt,
         );
     },
   );

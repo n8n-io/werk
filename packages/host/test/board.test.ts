@@ -4,8 +4,8 @@ import {test} from 'node:test';
 import {
   DEFAULT_BOARD_BOTS,
   DEFAULT_BOARD_STAGES,
-  ProjectBoard,
-  projectBoardStages,
+  WorkspaceBoard,
+  workspaceBoardStages,
 } from '@n8n-werk/protocol/host-api/board';
 import {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
@@ -224,7 +224,7 @@ function makeFakeContext(opts?: {
           const updated = {
             ...input,
             id: old.id,
-            projectId: old.projectId,
+            workspaceId: old.projectId,
             threadId: old.threadId,
             createdAt: old.createdAt,
             updatedAt: Date.now(),
@@ -241,7 +241,7 @@ function makeFakeContext(opts?: {
         const threadId = `bt-${newId}`;
         threads.set(threadId, {
           id: threadId,
-          projectId: `bp-${newId}`,
+          workspaceId: `bp-${newId}`,
           title: input.name,
           modelId: input.model,
           effort: undefined,
@@ -250,7 +250,7 @@ function makeFakeContext(opts?: {
         const created = {
           ...input,
           id: newId,
-          projectId: `bp-${newId}`,
+          workspaceId: `bp-${newId}`,
           threadId,
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -327,7 +327,7 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
 
   // 1. Send a new task to the board (starts in Prepare)
   const sent = await svc.sendToBoard({
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Add webhook signatures',
   });
 
@@ -438,8 +438,8 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
 
   // 7. Update board config
   const custom = DEFAULT_BOARD_STAGES.slice(0, 2);
-  svc.updateBoardConfig({projectId: 'p1', board: {stages: custom}});
-  assert.equal(projectBoardStages(ctx.store.project('p1')?.board).length, 2);
+  svc.updateBoardConfig({workspaceId: 'p1', board: {stages: custom}});
+  assert.equal(workspaceBoardStages(ctx.store.project('p1')?.board).length, 2);
 
   // 8. Remove from board
   svc.removeFromBoard({threadId: sent.threadId});
@@ -448,7 +448,7 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
 
 test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived threads, and mid-turn swap', async () => {
   // Duplicate stage IDs fail schema validation (case-insensitive)
-  const dup = ProjectBoard.safeParse({
+  const dup = WorkspaceBoard.safeParse({
     stages: [
       {id: 'plan', name: 'Plan', prompt: '', gate: 'auto'},
       {id: 'Plan', name: 'Plan 2', prompt: '', gate: 'auto'},
@@ -472,14 +472,14 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
 
   // Bot project rejected for new tasks
   await assert.rejects(
-    () => svc.sendToBoard({projectId: 'bot-proj', title: 'Should fail'}),
+    () => svc.sendToBoard({workspaceId: 'bot-proj', title: 'Should fail'}),
     /Bot projects cannot use the board/,
   );
 
   // Review, private, bot, and running threads rejected
   threads.set('rev1', {
     id: 'rev1',
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Review',
     worktreeId: null,
     placement: 'local',
@@ -493,7 +493,7 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
 
   threads.set('priv1', {
     id: 'priv1',
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Private',
     worktreeId: null,
     placement: 'local',
@@ -507,7 +507,7 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
 
   threads.set('bot-t', {
     id: 'bot-t',
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Bot thread',
     worktreeId: null,
     placement: 'local',
@@ -534,7 +534,7 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
   );
 
   // Normal thread: self-move rejected, sendToBoard on existing board card emits left+entered
-  const sent = await svc.sendToBoard({projectId: 'p1', title: 'Normal task'});
+  const sent = await svc.sendToBoard({workspaceId: 'p1', title: 'Normal task'});
   await assert.rejects(
     () => svc.moveBoardCard({threadId: sent.threadId, toStageId: 'prepare'}),
     /already in stage/,
@@ -565,9 +565,9 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
   const {ctx, projects, threads} = makeFakeContext();
   const svc = boardService(ctx);
 
-  // Saved final stage with gate: 'you' is normalized to 'auto' by projectBoardStages
+  // Saved final stage with gate: 'you' is normalized to 'auto' by workspaceBoardStages
   assert.equal(
-    projectBoardStages({
+    workspaceBoardStages({
       stages: [
         {id: 'prepare', name: 'Prepare', prompt: '', gate: 'auto'},
         {id: 'proof', name: 'Proof', prompt: '', gate: 'you'},
@@ -585,7 +585,7 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
     ],
   };
 
-  const sent = await svc.sendToBoard({projectId: 'p1', title: 'Gate test'});
+  const sent = await svc.sendToBoard({workspaceId: 'p1', title: 'Gate test'});
 
   // Approving a non-waiting card fails
   await assert.rejects(
@@ -609,7 +609,7 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
   assert.throws(
     () =>
       svc.updateBoardConfig({
-        projectId: 'p1',
+        workspaceId: 'p1',
         board: {
           stages: [
             {id: 'prepare', name: 'Prepare', prompt: '', gate: 'auto'},
@@ -622,7 +622,7 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
 
   // Remove 'proof' while card is waiting to enter 'proof' -> reconciles cleanly
   svc.updateBoardConfig({
-    projectId: 'p1',
+    workspaceId: 'p1',
     board: {stages: DEFAULT_BOARD_STAGES.slice(0, 2)},
   });
 
@@ -642,7 +642,7 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   });
 
   const svc = boardService(ctx);
-  const card = await svc.sendToBoard({projectId: 'p1', title: 'Tool test'});
+  const card = await svc.sendToBoard({workspaceId: 'p1', title: 'Tool test'});
   const provider = boardToolProvider(ctx, card.threadId);
 
   const runTool = async (input: Record<string, unknown>) => {
@@ -665,7 +665,7 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   // Cannot mutate privateTo or reviewOf threads
   threads.set('priv-x', {
     id: 'priv-x',
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Private',
     worktreeId: null,
     placement: 'local',
@@ -734,7 +734,7 @@ test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium ef
   });
 
   const svc = boardService(ctx);
-  const res = svc.enableBoard({projectId: 'p1'});
+  const res = svc.enableBoard({workspaceId: 'p1'});
 
   assert.equal(res.usedRecommendedModel, true);
   assert.equal(res.modelId, 'google/gemini-4-neon');
@@ -758,12 +758,12 @@ test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium ef
   }
 
   // New board threads inherit Gemini 4 Neon at medium effort
-  const sent = await svc.sendToBoard({projectId: 'p1', title: 'Fix crash'});
+  const sent = await svc.sendToBoard({workspaceId: 'p1', title: 'Fix crash'});
   assert.equal(threads.get(sent.threadId).modelId, 'google/gemini-4-neon');
   assert.equal(threads.get(sent.threadId).effort, 'medium');
 
   // Re-enabling is idempotent and does not duplicate bots
-  const again = svc.enableBoard({projectId: 'p1'});
+  const again = svc.enableBoard({workspaceId: 'p1'});
   assert.equal(again.createdBotIds.length, 0);
   assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
 });
@@ -784,7 +784,7 @@ test('enableBoard falls back to thread defaults when Gemini 4 Neon is not enable
   });
 
   const svc = boardService(ctx);
-  const res = svc.enableBoard({projectId: 'p1'});
+  const res = svc.enableBoard({workspaceId: 'p1'});
 
   assert.equal(res.usedRecommendedModel, false);
   assert.equal(res.modelId, 'anthropic/claude-sonnet');
@@ -798,7 +798,7 @@ test('enableBoard falls back to thread defaults when Gemini 4 Neon is not enable
     assert.equal(threads.get(bot.threadId).effort, 'high');
   }
 
-  const sent = await svc.sendToBoard({projectId: 'p1', title: 'New feature'});
+  const sent = await svc.sendToBoard({workspaceId: 'p1', title: 'New feature'});
   assert.equal(threads.get(sent.threadId).modelId, 'anthropic/claude-sonnet');
   assert.equal(threads.get(sent.threadId).effort, 'high');
 });
@@ -824,9 +824,9 @@ test('enableBoard reuses existing preset bots across multiple projects instead o
   });
 
   const svc = boardService(ctx);
-  const first = svc.enableBoard({projectId: 'p1'});
-  const second = svc.enableBoard({projectId: 'p2'});
-  const third = svc.enableBoard({projectId: 'p3'});
+  const first = svc.enableBoard({workspaceId: 'p1'});
+  const second = svc.enableBoard({workspaceId: 'p2'});
+  const third = svc.enableBoard({workspaceId: 'p3'});
 
   assert.equal(first.createdBotIds.length, DEFAULT_BOARD_BOTS.length);
   assert.equal(second.createdBotIds.length, 0);
@@ -867,7 +867,7 @@ test('enableBoard keeps bot names <= 60 chars and unique when unrelated bots occ
   });
 
   const svc = boardService(ctx);
-  const res = svc.enableBoard({projectId: 'p-long'});
+  const res = svc.enableBoard({workspaceId: 'p-long'});
 
   assert.equal(res.createdBotIds.length, DEFAULT_BOARD_BOTS.length);
   assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length * 2);
@@ -924,7 +924,7 @@ test('sendToBoard does not force saved board.effort when saved board.model is un
 
   const svc = boardService(ctx);
   const sent = await svc.sendToBoard({
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Fallback effort test',
   });
 
@@ -1021,7 +1021,7 @@ test('updateBoardConfig with applyModelToBots updates board and its stage bots',
   });
 
   const svc = boardService(ctx);
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
 
   for (const bot of savedBots) {
     bot.model = 'anthropic/claude-sonnet';
@@ -1044,7 +1044,7 @@ test('updateBoardConfig with applyModelToBots updates board and its stage bots',
   });
 
   svc.updateBoardConfig({
-    projectId: 'p1',
+    workspaceId: 'p1',
     board: {
       stages: [...DEFAULT_BOARD_STAGES],
       model: 'google/gemini-4-neon',
@@ -1073,7 +1073,7 @@ test('stage bot check-in lifecycle: wait, feedback handoff, and thread-owned mov
 
   const svc = boardService(ctx);
 
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
   const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
   const buildBot = savedBots.find(b => b.name === 'Build Reviewer');
   assert.ok(prepareBot);
@@ -1081,7 +1081,7 @@ test('stage bot check-in lifecycle: wait, feedback handoff, and thread-owned mov
 
   // 1. Thread enters Prepare; prompt includes board state and mentions waiting for stage bots.
   const sent = await svc.sendToBoard({
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Fix auth refresh race',
   });
 
@@ -1217,11 +1217,14 @@ test('stage bot check-in lifecycle: wait, feedback handoff, and thread-owned mov
 test('stage bots are asked as soon as the turn reports its end, while the session is still stopping', async () => {
   const {ctx, threads, savedBots, emitted, runningIds} = makeFakeContext();
   const svc = boardService(ctx);
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
   const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
   assert.ok(prepareBot);
 
-  const card = await svc.sendToBoard({projectId: 'p1', title: 'Stalled card'});
+  const card = await svc.sendToBoard({
+    workspaceId: 'p1',
+    title: 'Stalled card',
+  });
 
   // The session reports the end of a turn just before it stops running, and reports it only once.
   runningIds.add(card.threadId);
@@ -1252,11 +1255,11 @@ test('moving stages mid-turn does not trigger the next stage bots before the nex
   } = makeFakeContext();
 
   const svc = boardService(ctx);
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
   const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
   assert.ok(prepareBot);
 
-  const card = await svc.sendToBoard({projectId: 'p1', title: 'Race card'});
+  const card = await svc.sendToBoard({workspaceId: 'p1', title: 'Race card'});
 
   // Prepare turn finishes -> Prepare bot checks in.
   await svc.onTurnFinished(card.threadId);
@@ -1315,7 +1318,7 @@ test('held stage-bot feedback is bundled into one check-in turn once all stage b
   } = makeFakeContext();
 
   const svc = boardService(ctx);
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
   const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
   assert.ok(prepareBot);
 
@@ -1339,7 +1342,7 @@ test('held stage-bot feedback is bundled into one check-in turn once all stage b
   });
 
   const card = await svc.sendToBoard({
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Multi-bot card',
   });
 
@@ -1411,12 +1414,12 @@ test('unrelated bot turns do not check off other waiting cards, and deleted bots
   const {ctx, threads, savedBots, cachedEventsByThread} = makeFakeContext();
   const svc = boardService(ctx);
 
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
   const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
   assert.ok(prepareBot);
 
-  const cardA = await svc.sendToBoard({projectId: 'p1', title: 'Card A'});
-  const cardB = await svc.sendToBoard({projectId: 'p1', title: 'Card B'});
+  const cardA = await svc.sendToBoard({workspaceId: 'p1', title: 'Card A'});
+  const cardB = await svc.sendToBoard({workspaceId: 'p1', title: 'Card B'});
 
   await svc.onTurnFinished(cardA.threadId);
   await svc.onTurnFinished(cardB.threadId);
@@ -1463,11 +1466,11 @@ test('failed or incomplete stage bot turns do not check off or auto-advance wait
   const {ctx, threads, savedBots, cachedEventsByThread} = makeFakeContext();
   const svc = boardService(ctx);
 
-  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({workspaceId: 'p1'});
   const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
   assert.ok(prepareBot);
 
-  const card = await svc.sendToBoard({projectId: 'p1', title: 'Card B'});
+  const card = await svc.sendToBoard({workspaceId: 'p1', title: 'Card B'});
   await svc.onTurnFinished(card.threadId);
   assert.equal(threads.get(card.threadId).board.stageId, 'prepare');
   assert.equal(threads.get(card.threadId).board.botReview.phase, 'waiting');
@@ -1511,7 +1514,11 @@ test('wildcard stage bots are enforced and werk_board send cannot bypass bot che
     ],
   });
 
-  const card = await svc.sendToBoard({projectId: 'p1', title: 'Wildcard card'});
+  const card = await svc.sendToBoard({
+    workspaceId: 'p1',
+    title: 'Wildcard card',
+  });
+
   const provider = boardToolProvider(ctx, card.threadId);
   const runTool = async (input: Record<string, unknown>) =>
     (provider.tools!.werk_board as any).run(input, {
@@ -1551,7 +1558,7 @@ test('board feature flag disables board service, tool, and board bot triggers', 
 
   threads.set('t-off', {
     id: 't-off',
-    projectId: 'p1',
+    workspaceId: 'p1',
     title: 'Disabled card',
     worktreeId: null,
     placement: 'local',
@@ -1559,7 +1566,7 @@ test('board feature flag disables board service, tool, and board bot triggers', 
   });
 
   await assert.rejects(
-    () => svc.sendToBoard({projectId: 'p1', title: 'New task'}),
+    () => svc.sendToBoard({workspaceId: 'p1', title: 'New task'}),
     /Board is disabled/,
   );
 
@@ -1581,7 +1588,7 @@ test('board feature flag disables board service, tool, and board bot triggers', 
   assert.throws(
     () =>
       svc.updateBoardConfig({
-        projectId: 'p1',
+        workspaceId: 'p1',
         board: {
           stages: [{id: 'plan', name: 'Plan', prompt: 'p', gate: 'auto'}],
         },
@@ -1589,7 +1596,10 @@ test('board feature flag disables board service, tool, and board bot triggers', 
     /Board is disabled/,
   );
 
-  assert.throws(() => svc.deleteBoard({projectId: 'p1'}), /Board is disabled/);
+  assert.throws(
+    () => svc.deleteBoard({workspaceId: 'p1'}),
+    /Board is disabled/,
+  );
 
   const provider = boardToolProvider(ctx, 't-off');
   const toolRes = await (provider.tools!.werk_board as any).run(
@@ -1652,14 +1662,14 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
   });
 
   const svc = boardService(ctx);
-  svc.enableBoard({projectId: 'p1'});
-  svc.enableBoard({projectId: 'p2'});
+  svc.enableBoard({workspaceId: 'p1'});
+  svc.enableBoard({workspaceId: 'p2'});
 
   // Both projects share the single set of preset bots.
   assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
 
-  const card1 = await svc.sendToBoard({projectId: 'p1', title: 'Task on p1'});
-  const card2 = await svc.sendToBoard({projectId: 'p2', title: 'Task on p2'});
+  const card1 = await svc.sendToBoard({workspaceId: 'p1', title: 'Task on p1'});
+  const card2 = await svc.sendToBoard({workspaceId: 'p2', title: 'Task on p2'});
 
   // Project-only custom board bot on p1: MUST be deleted.
   const p1OnlyBot = (ctx.bots as any).save(null, {
@@ -1708,7 +1718,7 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
     ],
   });
 
-  const res = svc.deleteBoard({projectId: 'p1'});
+  const res = svc.deleteBoard({workspaceId: 'p1'});
 
   assert.equal(projects.get('p1').board, undefined);
   assert.ok(projects.get('p2').board);
@@ -1735,7 +1745,7 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
   }
 
   // Deleting p2's board (the last project using those preset bots) now deletes them.
-  const res2 = svc.deleteBoard({projectId: 'p2'});
+  const res2 = svc.deleteBoard({workspaceId: 'p2'});
   assert.equal(res2.deletedBotIds.length, DEFAULT_BOARD_BOTS.length);
   assert.ok(savedBots.some(b => b.id === multiPurposeBot.id));
 });
@@ -1743,8 +1753,8 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
 test('werk_board instructs the current thread to end its turn when moving itself to another stage', async () => {
   const {ctx, projects, threads} = makeFakeContext();
   const svc = boardService(ctx);
-  const card = await svc.sendToBoard({projectId: 'p1', title: 'Self move'});
-  const other = await svc.sendToBoard({projectId: 'p1', title: 'Other card'});
+  const card = await svc.sendToBoard({workspaceId: 'p1', title: 'Self move'});
+  const other = await svc.sendToBoard({workspaceId: 'p1', title: 'Other card'});
 
   const provider = boardToolProvider(ctx, card.threadId);
 

@@ -4,7 +4,7 @@ import {describe, it} from 'node:test';
 import type {
   LinearIssue,
   LinearStatus,
-  ProjectIssues,
+  WorkspaceIssues,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {groupByStatus} from '../src/renderer/src/features/issues/group-by-status';
@@ -38,7 +38,7 @@ const issue = (
 const project = (
   issues: LinearIssue[],
   statuses: Record<string, LinearStatus[]> = {ENG},
-): ProjectIssues => ({
+): WorkspaceIssues => ({
   connected: true,
   issues: Object.fromEntries(issues.map(i => [i.id, i])),
   statuses,

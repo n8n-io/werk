@@ -4,13 +4,13 @@ import type {ToolProvider} from '../providers.ts';
 import type {Tool} from '../tools/define-tool.ts';
 import type {Tools} from '../tools/registry.ts';
 import type {ToolNamespace} from '../tools/tool-catalog.ts';
+import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
+import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
 import {
   otherPlaceNotes,
   type ProjectHost,
   projectAppTool,
-} from './project-tool.ts';
-import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
-import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
+} from './workspace-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
 
 /** The namespace of the tool catalog holding n8n Werk's own deferred tools. */

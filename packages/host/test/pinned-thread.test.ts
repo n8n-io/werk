@@ -28,7 +28,7 @@ async function projectsHost() {
     loadCatalog: false,
   });
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: dir}],
   });
@@ -162,8 +162,8 @@ test('a thread saved as a project coordinator by an earlier build loads as a nor
 
 test('only a message the user wrote in the composer makes a typed turn', () => {
   const threads: Record<string, object> = {
-    t: {id: 't', projectId: 'p'},
-    bot: {id: 'bot', projectId: 'p', fromBot: true},
+    t: {id: 't', workspaceId: 'p'},
+    bot: {id: 'bot', workspaceId: 'p', fromBot: true},
   };
 
   let events: object[] = [];

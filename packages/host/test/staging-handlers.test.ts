@@ -50,7 +50,7 @@ async function setup() {
   const thread = store.createThread(project.id, 't');
   store.setActive(project.id, thread.id);
 
-  return {host, app, id: thread.id, projectId: project.id};
+  return {host, app, id: thread.id, workspaceId: project.id};
 }
 
 test('stagePaths stages a changed file and a new one, and a deletion', async () => {
@@ -240,8 +240,8 @@ test('getUnstagedChanges lists edited, deleted and untracked files but not stage
 });
 
 test('before a thread starts, its checkout can be listed, staged, diffed, committed and discarded', async () => {
-  const {host, app, projectId} = await setup();
-  const at = {projectId, worktreeId: null};
+  const {host, app, workspaceId: projectId} = await setup();
+  const at = {workspaceId: projectId, worktreeId: null};
   writeFileSync(join(app, 'a.txt'), 'changed\n');
   writeFileSync(join(app, 'b.txt'), 'changed\n');
 
@@ -275,7 +275,10 @@ test('before a thread starts, its checkout can be listed, staged, diffed, commit
 
   await assert.rejects(
     async () =>
-      host.handlers.getStagedChanges({projectId: 'nope', worktreeId: null}, []),
+      host.handlers.getStagedChanges(
+        {workspaceId: 'nope', worktreeId: null},
+        [],
+      ),
     /Project not found/,
   );
 
@@ -283,8 +286,8 @@ test('before a thread starts, its checkout can be listed, staged, diffed, commit
 });
 
 test("a remote client's branch log call, with a null base before a pull request target, reaches the handler", async () => {
-  const {host, projectId} = await setup();
-  const at = {projectId, worktreeId: null};
+  const {host, workspaceId: projectId} = await setup();
+  const at = {workspaceId: projectId, worktreeId: null};
 
   // JSON turns the absent base into null, and the host validates what arrives.
   const args = invokes.getBranchLog.args.parse([at, null, 'release']);

@@ -323,7 +323,7 @@ test('a skill that fails to copy leaves nothing behind and can be imported again
     host.events,
   );
 
-  const only = {connections: [], projects: [], skills: ['demo']};
+  const only = {connections: [], workspaces: [], skills: ['demo']};
 
   try {
     const failed = await client.invoke('runImport', only);
@@ -376,7 +376,7 @@ test('an imported secret never replaces a different one saved under its name', a
     secrets.set?.('ONE_API_KEY', 'also mine');
     await client.invoke('runImport', {
       connections: ['one', 'two'],
-      projects: [],
+      workspaces: [],
       skills: [],
     });
 
@@ -588,13 +588,13 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     const app = join(home, 'Projects', 'app');
     const result = await client.invoke('runImport', {
       connections: ['My-Tracer', 'shared', 'not-in-the-scan'],
-      projects: [app],
+      workspaces: [app],
       skills: ['demo'],
     });
 
     assert.deepEqual(result, {
       connections: 2,
-      projects: 1,
+      workspaces: 1,
       skills: 1,
       signIns: 0,
       problems: [],
@@ -627,15 +627,15 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     assert.equal(secrets.get('SHARED_API_KEY'), 'claude-secret-value');
 
     const workspace = await client.invoke('getWorkspace');
-    const project = workspace.projects.find(p => p.name === 'app');
+    const project = workspace.workspaces.find(p => p.name === 'app');
     assert.equal(project?.sources[0]?.kind, 'folder');
     // An imported project gets an icon of its own rather than the default.
     assert.ok(project?.icon && project.icon.glyph !== 'stack');
 
     // Setup makes the Personal project after the import; it still comes first.
-    await client.invoke('createPersonalProject');
+    await client.invoke('createPersonalWorkspace');
     assert.deepEqual(
-      (await client.invoke('getWorkspace')).projects.map(p => p.name),
+      (await client.invoke('getWorkspace')).workspaces.map(p => p.name),
       ['Personal', 'app'],
     );
 
@@ -647,18 +647,18 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
 
     assert.equal(again.connections.length, 5);
     assert.deepEqual(existing(again.connections), ['My-Tracer', 'shared']);
-    assert.deepEqual(existing(again.projects), ['app']);
-    assert.equal(again.projects.length, 2);
+    assert.deepEqual(existing(again.workspaces), ['app']);
+    assert.equal(again.workspaces.length, 2);
     assert.deepEqual(existing(again.skills), ['demo', 'kept']);
 
     // Asking for what is already here does nothing, and isn't a problem.
     assert.deepEqual(
       await client.invoke('runImport', {
         connections: ['My-Tracer', 'shared'],
-        projects: [app],
+        workspaces: [app],
         skills: ['demo', 'kept'],
       }),
-      {connections: 0, projects: 0, skills: 0, signIns: 0, problems: []},
+      {connections: 0, workspaces: 0, skills: 0, signIns: 0, problems: []},
     );
   } finally {
     client.close();

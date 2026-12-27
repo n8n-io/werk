@@ -27,7 +27,7 @@ async function loadClients() {
 
 function makeSnapshot(title: string): VoiceAppSnapshot {
   return {
-    activeProjectId: 'p1',
+    activeWorkspaceId: 'p1',
     activeProjectName: 'rokura',
     activeThreadId: 't1',
     activeThreadTitle: title,

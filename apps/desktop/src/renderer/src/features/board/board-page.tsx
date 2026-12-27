@@ -1,10 +1,10 @@
 import {
   type BoardStage,
-  projectBoardStages,
+  workspaceBoardStages,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
-  Project,
+  Workspace,
   ThreadSummary,
   Worktree,
 } from '@n8n-werk/protocol/host-api/types';
@@ -120,14 +120,14 @@ export function BoardPage({
   onOpenModelSettings,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   threads: ThreadSummary[];
   runningThreadIds?: ReadonlySet<string>;
   onOpenModelSettings?: () => void;
   onOpenThread: (threadId: string) => void;
 }) {
   const stages = useMemo(
-    () => projectBoardStages(project.board),
+    () => workspaceBoardStages(project.board),
     [project.board],
   );
 
@@ -225,7 +225,7 @@ export function BoardPage({
 
     try {
       await host.sendToBoard({
-        projectId: project.id,
+        workspaceId: project.id,
         title,
         ...(prompt && {prompt}),
         stageId: stages[0]!.id,
@@ -309,7 +309,7 @@ export function BoardPage({
 
   async function handleEnableBoard() {
     setError(null);
-    await host.enableBoard({projectId: project.id});
+    await host.enableBoard({workspaceId: project.id});
   }
 
   async function handleDeleteBoard() {
@@ -318,7 +318,7 @@ export function BoardPage({
     setError(null);
 
     try {
-      await host.deleteBoard({projectId: project.id});
+      await host.deleteBoard({workspaceId: project.id});
       setConfirmDeleteOpen(false);
       setEditingStageId(null);
       setSendBackCard(null);
@@ -333,7 +333,7 @@ export function BoardPage({
     const next = stages.map(s => (s.id === updated.id ? updated : s));
     setError(null);
     await host.updateBoardConfig({
-      projectId: project.id,
+      workspaceId: project.id,
       board: {
         ...project.board,
         stages: next,

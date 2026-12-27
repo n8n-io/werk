@@ -1,4 +1,4 @@
-import type {Workspace} from './types.ts';
+import type {AppState} from './types.ts';
 
 /**
  * The workspace goes to windows as changes rather than whole: a push carries only the projects and threads that
@@ -22,14 +22,14 @@ export interface ListDelta<T> {
   order?: string[];
 }
 
-type Rest = Omit<Workspace, 'projects' | 'threads'>;
+type Rest = Omit<AppState, 'workspaces' | 'threads'>;
 
 export interface WorkspaceDelta {
   kind: 'delta';
   base: WorkspaceCursor;
   cursor: WorkspaceCursor;
-  projects?: ListDelta<Workspace['projects'][number]>;
-  threads?: ListDelta<Workspace['threads'][number]>;
+  workspaces?: ListDelta<AppState['workspaces'][number]>;
+  threads?: ListDelta<AppState['threads'][number]>;
   /** The other fields that changed, whole. */
   set?: Partial<Rest>;
 }
@@ -37,7 +37,7 @@ export interface WorkspaceDelta {
 export interface WorkspaceFull {
   kind: 'full';
   cursor: WorkspaceCursor;
-  workspace: Workspace;
+  workspace: AppState;
 }
 
 /** What a push carries: a change, or the whole workspace. */
@@ -157,28 +157,28 @@ function diffList<T extends {id: string}>(
 
 /** The changes from one workspace to the next; undefined when nothing changed. */
 export function diffWorkspace(
-  prev: Workspace,
-  next: Workspace,
+  prev: AppState,
+  next: AppState,
 ): Omit<WorkspaceDelta, 'kind' | 'base' | 'cursor'> | undefined {
-  const projects = diffList(prev.projects, next.projects);
+  const workspaces = diffList(prev.workspaces, next.workspaces);
   const threads = diffList(prev.threads, next.threads);
   const set: Partial<Rest> = {};
 
   const restKeys = new Set([
-    ...(Object.keys(prev) as (keyof Workspace)[]),
-    ...(Object.keys(next) as (keyof Workspace)[]),
+    ...(Object.keys(prev) as (keyof AppState)[]),
+    ...(Object.keys(next) as (keyof AppState)[]),
   ]);
 
   for (const key of restKeys) {
-    if (key === 'projects' || key === 'threads') continue;
+    if (key === 'workspaces' || key === 'threads') continue;
     if (!same(prev[key], next[key])) Object.assign(set, {[key]: next[key]});
   }
 
   const anySet = Object.keys(set).length > 0;
-  if (!projects && !threads && !anySet) return undefined;
+  if (!workspaces && !threads && !anySet) return undefined;
 
   return {
-    ...(projects && {projects}),
+    ...(workspaces && {workspaces}),
     ...(threads && {threads}),
     ...(anySet && {set}),
   };
@@ -206,13 +206,13 @@ function applyList<T extends {id: string}>(
 
 /** The workspace after a change. Rows the change didn't touch keep their objects. */
 export function applyWorkspaceDelta(
-  ws: Workspace,
+  ws: AppState,
   delta: Omit<WorkspaceDelta, 'kind' | 'base' | 'cursor'>,
-): Workspace {
+): AppState {
   return {
     ...ws,
     ...delta.set,
-    projects: applyList(ws.projects, delta.projects),
+    workspaces: applyList(ws.workspaces, delta.workspaces),
     threads: applyList(ws.threads, delta.threads),
   };
 }
@@ -225,19 +225,19 @@ const sameCursor = (a: WorkspaceCursor | null, b: WorkspaceCursor) =>
  * copy can serve every listener of a push.
  */
 export class WorkspaceMirror {
-  private ws: Workspace | null = null;
+  private ws: AppState | null = null;
   private at: WorkspaceCursor | null = null;
 
   get cursor(): WorkspaceCursor | null {
     return this.at;
   }
 
-  get workspace(): Workspace | null {
+  get workspace(): AppState | null {
     return this.ws;
   }
 
   /** Applies updates in order: the workspace after them, or 'stale' when they don't start where this copy is. */
-  receive(updates: WorkspaceUpdate | WorkspaceChanges): Workspace | 'stale' {
+  receive(updates: WorkspaceUpdate | WorkspaceChanges): AppState | 'stale' {
     for (const update of Array.isArray(updates) ? updates : [updates]) {
       if (update.kind === 'full') {
         this.ws = update.workspace;
@@ -260,8 +260,8 @@ export class WorkspaceMirror {
  * it holds, and `received` turns a push into the workspace after it, asking for the way there when it missed one.
  */
 export interface WorkspaceClient {
-  get(): Promise<Workspace>;
-  received(update: WorkspaceUpdate): Promise<Workspace>;
+  get(): Promise<AppState>;
+  received(update: WorkspaceUpdate): Promise<AppState>;
 }
 
 export function workspaceClient(
@@ -269,9 +269,9 @@ export function workspaceClient(
 ): WorkspaceClient {
   const mirror = new WorkspaceMirror();
   // One fetch at a time: every listener of a stale push, and pushes arriving meanwhile, wait for the same one.
-  let fetching: Promise<Workspace> | null = null;
+  let fetching: Promise<AppState> | null = null;
 
-  const get = (): Promise<Workspace> =>
+  const get = (): Promise<AppState> =>
     (fetching ??= (async () => {
       try {
         const got = mirror.receive(await changes(mirror.cursor));

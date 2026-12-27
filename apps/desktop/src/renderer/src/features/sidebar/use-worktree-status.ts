@@ -9,7 +9,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
 
-type PrTarget = Pick<ThreadSummary, 'projectId' | 'placement' | 'worktreeId'>;
+type PrTarget = Pick<ThreadSummary, 'workspaceId' | 'placement' | 'worktreeId'>;
 type ThreadPrs = Record<string, BranchPr | null>;
 
 /** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
@@ -68,7 +68,7 @@ export function useThreadPrs(shown: PrTarget[]): ThreadPrs {
     const out: ThreadPrs = {};
     const seen = new Set<string>();
 
-    for (const {projectId, placement, worktreeId} of shown) {
+    for (const {workspaceId: projectId, placement, worktreeId} of shown) {
       if (!worktreeId) continue;
       const key = `${projectId}:${placement}`;
       if (seen.has(key)) continue;
@@ -112,7 +112,7 @@ function useRefreshThreadPrs(
   }
   const groups = new Map<string, Group>();
 
-  for (const {projectId, placement, worktreeId} of shown) {
+  for (const {workspaceId: projectId, placement, worktreeId} of shown) {
     if (!worktreeId) continue;
     const key = `${projectId}:${placement}`;
     const group: Group = groups.get(key) ?? {projectId, placement, ids: []};

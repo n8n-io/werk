@@ -1,5 +1,5 @@
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {createContext, useContext, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
@@ -13,7 +13,7 @@ export interface MentionApp {
 /** Everything a mention can name, and how to draw it: the bots' faces, the projects' icons, the apps' logos. */
 export interface MentionDirectory {
   bots: readonly Bot[];
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   threads: readonly ThreadSummary[];
   apps: readonly MentionApp[];
 }

@@ -1,7 +1,7 @@
 import type {
   Placement,
-  Project,
-  ProjectIssues,
+  Workspace,
+  WorkspaceIssues,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
@@ -187,14 +187,14 @@ export function PlainStatusGroupedList({
   issues,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   groupId: string;
   placement: Placement;
   threads: ThreadSummary[];
   activeThreadId: string | null;
   drafting: boolean;
   draftParentId: string | null;
-  issues: ProjectIssues | null;
+  issues: WorkspaceIssues | null;
   onOpenThread?: () => void;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);

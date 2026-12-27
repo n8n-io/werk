@@ -783,7 +783,7 @@ async function launchElectron(debugPort) {
         const ready = await cdp.evaluate(`(async () => {
           if (!window.n8nWerk?.getWorkspace) return false;
           const ws = await window.n8nWerk.getWorkspace();
-          return Array.isArray(ws?.projects) && ws.projects.length > 0;
+          return Array.isArray(ws?.workspaces) && ws.workspaces.length > 0;
         })()`);
 
         if (ready) {
@@ -1122,9 +1122,9 @@ async function runSuite() {
     const gitDiffRes = await cdp.evaluate(`(async () => {
       const api = window.n8nWerk;
       const ws = await api.getWorkspace();
-      const p0 = ws.projects.find(p => p.id === ${JSON.stringify(meta.ws0Id)});
-      const mainCheckout = {projectId: p0.id, worktreeId: null};
-      const wt0Checkout = {projectId: p0.id, worktreeId: p0.worktrees[0].id};
+      const p0 = ws.workspaces.find(p => p.id === ${JSON.stringify(meta.ws0Id)});
+      const mainCheckout = {workspaceId: p0.id, worktreeId: null};
+      const wt0Checkout = {workspaceId: p0.id, worktreeId: p0.worktrees[0].id};
 
       const t0 = performance.now();
       const unstaged = await api.getUnstagedChanges(mainCheckout, []);

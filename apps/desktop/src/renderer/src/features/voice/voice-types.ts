@@ -200,7 +200,7 @@ export interface VoiceSessionTurn {
 }
 
 export interface VoiceAppSnapshot {
-  activeProjectId: string | null;
+  activeWorkspaceId: string | null;
   activeProjectName: string | null;
   /** Stable identifier for the active checkout/worktree folder when local. */
   activeCheckoutKey?: string | null;

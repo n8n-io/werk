@@ -8,7 +8,7 @@ const MAX_TAB_DIFF_BYTES = 16 * 1024 * 1024;
 /** Which diff tab a diff belongs to: the same tab (path and stage) in another thread or checkout is another tab. */
 export function tabDiffKey(at: Checkout, tabId: string): string {
   const place =
-    typeof at === 'string' ? at : `${at.projectId}:${at.worktreeId}`;
+    typeof at === 'string' ? at : `${at.workspaceId}:${at.worktreeId}`;
 
   return `${place}\n${tabId}`;
 }

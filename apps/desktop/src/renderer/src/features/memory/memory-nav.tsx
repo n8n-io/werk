@@ -6,8 +6,8 @@ import {
 } from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {ProjectGlyph} from '@/features/projects';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
+import {ProjectGlyph} from '@/features/workspaces';
 import {cn} from '@/lib/utils';
 
 import {type MemoryData, type MemoryView, placeView} from './use-memory';

@@ -27,7 +27,7 @@ function makeSnapshot(
   overrides: Partial<VoiceAppSnapshot> = {},
 ): VoiceAppSnapshot {
   return {
-    activeProjectId: 'p1',
+    activeWorkspaceId: 'p1',
     activeProjectName: 'rokura',
     activeThreadId: 't1',
     activeThreadTitle: 'Voice memo',
@@ -1089,7 +1089,7 @@ test('active editor selection store updates, clips, deduplicates, and notifies s
 
 test('utterance turn anchor routes implicit voice actions to the thread/project where speech started', async () => {
   const startedOnA = makeSnapshot({
-    activeProjectId: 'p1',
+    activeWorkspaceId: 'p1',
     activeProjectName: 'rokura',
     activeThreadId: 't1',
     activeThreadTitle: 'Voice memo',
@@ -1102,7 +1102,7 @@ test('utterance turn anchor routes implicit voice actions to the thread/project 
   });
 
   const movedToB = makeSnapshot({
-    activeProjectId: 'p2',
+    activeWorkspaceId: 'p2',
     activeProjectName: 'n8n-cloud',
     activeThreadId: 't2',
     activeThreadTitle: 'Fix auth middleware',
@@ -1544,7 +1544,7 @@ test('run_app_script interpreter is isolated from renderer globals and prototype
 test('run_terminal_command rejects embedded line breaks when submit is false and passes anchored checkout ids', async () => {
   const received: Array<Record<string, unknown>> = [];
   const base = makeBridge(
-    makeSnapshot({activeProjectId: 'p1', activeThreadId: 't1'}),
+    makeSnapshot({activeWorkspaceId: 'p1', activeThreadId: 't1'}),
   );
 
   const bridge: VoiceAppBridge = {

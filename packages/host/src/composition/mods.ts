@@ -14,7 +14,10 @@ import {saveAttachment} from '../threads/attachments';
 import {botFolder} from './bots';
 
 function resolveDefaultModProjectId(ctx: AppContext): string | undefined {
-  const botProjectIds = new Set((ctx.bots.all?.() ?? []).map(b => b.projectId));
+  const botProjectIds = new Set(
+    (ctx.bots.all?.() ?? []).map(b => b.workspaceId),
+  );
+
   const isNonBotProject = (id: string) =>
     !botProjectIds.has(id) &&
     !ctx.bots.ofProject(id) &&
@@ -109,7 +112,7 @@ export function draftModThread(
 
   ctx.events.push('modThreadDraft', {
     modName,
-    projectId,
+    workspaceId: projectId,
     worktreeId: worktree?.id ?? null,
     placement: worktree
       ? (worktree.placement ?? 'local')
@@ -126,7 +129,7 @@ export function toModBotInfo(bot: StoredBot): ModBotInfo {
     name: bot.name,
     job: bot.job,
     threadId: bot.threadId,
-    projectId: bot.projectId,
+    projectId: bot.workspaceId,
   };
 }
 
@@ -138,7 +141,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
   return new ModManager(store, {
     userDir,
     workspaceRoots: () => {
-      const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
+      const botProjectIds = new Set(ctx.bots.all().map(b => b.workspaceId));
       const roots: {workspaceId: string; workspaceName: string; dir: string}[] =
         [];
 
@@ -169,7 +172,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     hasThread: threadId => Boolean(ctx.store.thread(threadId)),
     stageHtml: (html, opts) => ctx.previewStage.page(html, opts),
     projects: () => {
-      const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
+      const botProjectIds = new Set(ctx.bots.all().map(b => b.workspaceId));
 
       return ctx.store.projects
         .filter(p => !p.botId && !botProjectIds.has(p.id))
@@ -331,11 +334,11 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
       const bot = ctx.bots.ofThread(threadId);
 
       if (bot) {
-        const project = ctx.store.project(bot.projectId);
+        const project = ctx.store.project(bot.workspaceId);
         const own = botFolder(ctx.env.dataDir, bot.id);
         if (!project) return [{name: bot.id, path: own}];
 
-        return ctx.store.mounts(bot.projectId, threadId);
+        return ctx.store.mounts(bot.workspaceId, threadId);
       }
 
       const thread = ctx.store.thread(threadId);

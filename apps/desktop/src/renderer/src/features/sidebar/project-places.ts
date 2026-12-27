@@ -1,10 +1,10 @@
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 import type {
   Placement,
-  Project,
+  Workspace,
   RepoBranchStatus,
   ThreadSummary,
-  Workspace,
+  AppState,
   WorkspaceGroup,
   Worktree,
   WorktreeStatus,
@@ -20,7 +20,7 @@ export const sidebarThreads = (
 ): ThreadSummary[] =>
   threads.filter(
     t =>
-      t.projectId === projectId &&
+      t.workspaceId === projectId &&
       !t.archivedAt &&
       !t.automationId &&
       !t.reviewOf &&
@@ -29,7 +29,7 @@ export const sidebarThreads = (
 
 /** Filter only what the column lists. Git operations and workspace pages still use the complete project. */
 export function groupPlaces(
-  project: Project,
+  project: Workspace,
   threads: ThreadSummary[],
   group: WorkspaceGroup,
 ): {visibleWorktrees: Worktree[]; visibleThreads: ThreadSummary[]} {
@@ -105,7 +105,7 @@ export function groupThreadWorktree(
  * count once they settle, so a burst of agents starting doesn't ask git again for every one of them.
  */
 export const placesSignature = (
-  project: Project,
+  project: Workspace,
   threads: readonly ThreadSummary[],
 ): string =>
   [
@@ -166,21 +166,21 @@ export function mainRepoView(
  * The machine holding a project's own checkout, whose git decides whether the project has places and names its
  * threads: this computer, or on a cloud-only server (no computer of its own) the project's cloud machine.
  */
-export const homePlacement = (workspace: Workspace): Placement =>
+export const homePlacement = (workspace: AppState): Placement =>
   workspace.local === false ? 'cloud' : 'local';
 
 /** Whether the project has a remote git repo identity (synced from another host or added as a repo) or a cloud machine. */
-export const hasProjectCloudGit = (project: Project): boolean =>
+export const hasProjectCloudGit = (project: Workspace): boolean =>
   project.cloud?.state === 'ready' ||
   project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
 
 /** Plain projects group threads directly, without branches or worktrees. */
 export const isPlainProject = (
   status: WorktreeStatus | null,
-  project: Project,
+  project: Workspace,
 ): boolean =>
   status?.git !== true &&
-  usesProjectThreads(project) &&
+  usesWorkspaceThreads(project) &&
   project.cloud?.state !== 'ready';
 
 /** Whether a place tree's main checkout needs its own collapsible header row. Without git or worktrees, the top machine switch already names Local vs Cloud. */
@@ -220,7 +220,7 @@ export function cloudSidebarView({
  *   worktree threads, so synced local threads remain visible and navigable underneath.
  */
 export function cloudFallbackThreads(
-  project: Project,
+  project: Workspace,
   threads: readonly ThreadSummary[],
   cloudReady: boolean,
 ): ThreadSummary[] {

@@ -1,22 +1,22 @@
 import {randomUUID} from 'node:crypto';
 
-import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
+import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
   HookTrigger,
-  ProjectHook,
-  ProjectScript,
+  WorkspaceHook,
+  WorkspaceScript,
   UpdateHookInput,
   UpdateScriptInput,
 } from '@n8n-werk/protocol/host-api/scripts';
 import type {
-  Project,
+  Workspace,
   RepoIdentity,
   WorkspaceGroup,
   WorktreeCopy,
 } from '@n8n-werk/protocol/host-api/types';
+import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
 
 import {
   normalizeSources,
@@ -37,7 +37,7 @@ function copySetting(copy: WorktreeCopy | null): {worktreeCopy?: WorktreeCopy} {
 }
 
 /** The projects in workspace.json: their sources, worktrees and Cloud. */
-export class ProjectRepo {
+export class WorkspaceRepo {
   private indexedArray: readonly StoredProject[] | null = null;
   private indexedLength = -1;
   private byId = new Map<string, StoredProject>();
@@ -82,7 +82,7 @@ export class ProjectRepo {
       : undefined;
   }
 
-  toPublic(p: StoredProject): Project {
+  toPublic(p: StoredProject): Workspace {
     const {cloud, worktreeCopy, ...rest} = p;
 
     return {
@@ -118,12 +118,12 @@ export class ProjectRepo {
   }
 
   /** A project made without saying anything about its icon gets a random one; a null icon keeps the default. */
-  create(input: ProjectInput, opts?: {botId?: string}): StoredProject {
+  create(input: WorkspaceInput, opts?: {botId?: string}): StoredProject {
     this.file.refresh();
     const sources = normalizeSources(input.sources, []);
     const icon =
       input.icon === undefined
-        ? randomProjectIcon(this.file.data.projects.map(p => p.icon))
+        ? randomWorkspaceIcon(this.file.data.projects.map(p => p.icon))
         : input.icon;
 
     const project: StoredProject = {
@@ -163,7 +163,7 @@ export class ProjectRepo {
   }
 
   /** Returns whether the sources changed. */
-  update(id: string, input: ProjectInput): boolean {
+  update(id: string, input: WorkspaceInput): boolean {
     this.file.refresh();
     const project = this.get(id);
     if (!project) throw new Error('Project not found');
@@ -494,11 +494,11 @@ export class ProjectRepo {
     return true;
   }
 
-  addScript(projectId: string, input: CreateScriptInput): ProjectScript {
+  addScript(projectId: string, input: CreateScriptInput): WorkspaceScript {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
-    const script: ProjectScript = {
+    const script: WorkspaceScript = {
       id: randomUUID(),
       name: input.name.trim(),
       command: input.command.trim(),
@@ -510,7 +510,7 @@ export class ProjectRepo {
     return script;
   }
 
-  updateScript(projectId: string, input: UpdateScriptInput): ProjectScript {
+  updateScript(projectId: string, input: UpdateScriptInput): WorkspaceScript {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
@@ -533,11 +533,11 @@ export class ProjectRepo {
     this.file.save();
   }
 
-  addHook(projectId: string, input: CreateHookInput): ProjectHook {
+  addHook(projectId: string, input: CreateHookInput): WorkspaceHook {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
-    const hook: ProjectHook = {
+    const hook: WorkspaceHook = {
       id: randomUUID(),
       trigger: input.trigger,
       command: input.command.trim(),
@@ -550,7 +550,7 @@ export class ProjectRepo {
     return hook;
   }
 
-  updateHook(projectId: string, input: UpdateHookInput): ProjectHook {
+  updateHook(projectId: string, input: UpdateHookInput): WorkspaceHook {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
@@ -578,13 +578,13 @@ export class ProjectRepo {
   setScripts(
     projectId: string,
     items: readonly {id?: string; name: string; command: string}[],
-  ): {scripts: ProjectScript[]; removedIds: string[]} {
+  ): {scripts: WorkspaceScript[]; removedIds: string[]} {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
     const existingIds = new Set((project.scripts ?? []).map(s => s.id));
     const keptIds = new Set<string>();
-    const next: ProjectScript[] = items.map(item => {
+    const next: WorkspaceScript[] = items.map(item => {
       const id =
         item.id && existingIds.has(item.id) && !keptIds.has(item.id)
           ? item.id
@@ -619,13 +619,13 @@ export class ProjectRepo {
       command: string;
       enabled: boolean;
     }[],
-  ): {hooks: ProjectHook[]; removedIds: string[]} {
+  ): {hooks: WorkspaceHook[]; removedIds: string[]} {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
     const existingIds = new Set((project.hooks ?? []).map(h => h.id));
     const keptIds = new Set<string>();
-    const next: ProjectHook[] = items.map(item => {
+    const next: WorkspaceHook[] = items.map(item => {
       const id =
         item.id && existingIds.has(item.id) && !keptIds.has(item.id)
           ? item.id

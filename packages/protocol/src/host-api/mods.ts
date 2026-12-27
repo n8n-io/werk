@@ -467,6 +467,8 @@ export interface ModUiSnapshot {
 /** Active UI context passed from the renderer when rendering a mod slot or running a mod UI action. */
 export const ModRenderContext = z.object({
   threadId: z.string().optional(),
+  workspaceId: z.string().optional(),
+  /** @deprecated Use workspaceId. */
   projectId: z.string().optional(),
   workspacePath: z.string().optional(),
   branch: z.string().optional(),
@@ -508,7 +510,7 @@ export type ModUiErrorInput = z.infer<typeof ModUiErrorInput>;
 /** A new thread a mod asked to have written for the user: the place whose new-thread page opens, and its text. */
 export interface ModThreadDraft {
   modName: string;
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   placement: 'local' | 'cloud';
   prompt: string;

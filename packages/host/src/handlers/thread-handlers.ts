@@ -104,7 +104,7 @@ type ThreadHandlers = Pick<
   | 'getThreadContext'
   | 'getAgentTranscript'
   | 'getCodeGuide'
-  | 'listProjectArtifacts'
+  | 'listWorkspaceArtifacts'
   | 'getFileDiff'
   | 'getFileDiffs'
   | 'getGitState'
@@ -235,11 +235,11 @@ export function threadHandlers(
   const atKey = (
     at:
       | string
-      | {projectId: string; worktreeId: string | null; placement?: string},
+      | {workspaceId: string; worktreeId: string | null; placement?: string},
   ) =>
     typeof at === 'string'
       ? `t:${at}`
-      : `c:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+      : `c:${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
   return {
     newThread(projectId, worktreeId, placement, parentId, groupId) {
@@ -927,7 +927,7 @@ export function threadHandlers(
     },
 
     async startThread({
-      projectId,
+      workspaceId: projectId,
       id,
       text,
       attachments,
@@ -1019,7 +1019,7 @@ export function threadHandlers(
       return readCodeGuide(store.attachmentsDir(threadId), callId);
     },
 
-    async listProjectArtifacts(projectId, except) {
+    async listWorkspaceArtifacts(projectId, except) {
       const threads = store.threads
         .filter(
           t => t.projectId === projectId && !t.archivedAt && t.id !== except,
@@ -1125,7 +1125,7 @@ export function threadHandlers(
       let folders: {name: string; path: string}[] = [];
 
       if (typeof at !== 'string') {
-        const project = store.project(at.projectId);
+        const project = store.project(at.workspaceId);
         const hasWorktree =
           !at.worktreeId ||
           Boolean(project?.worktrees?.some(w => w.id === at.worktreeId));
@@ -1148,7 +1148,7 @@ export function threadHandlers(
       const key =
         typeof at === 'string'
           ? at
-          : `${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+          : `${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
       const pr = await shareGitRead(`branchPr:${key}`, () =>
         threadGit(at).branchPr(),
@@ -1337,10 +1337,13 @@ export function threadHandlers(
   async function otherThreads(at: Checkout): Promise<OtherThread[]> {
     const here = typeof at === 'string' ? store.thread(at) : at;
     if (!here) throw new Error('Thread not found.');
+    const hereWorkspaceId =
+      'projectId' in here ? here.projectId : here.workspaceId;
+
     const sameCheckout = (t: ThreadMeta) =>
       t.id !== at &&
       !t.archivedAt &&
-      t.projectId === here.projectId &&
+      t.projectId === hereWorkspaceId &&
       t.worktreeId === here.worktreeId;
 
     return Promise.all(
@@ -1360,10 +1363,10 @@ export function threadHandlers(
     if (typeof at !== 'string') {
       if (ctx.env.cloudOnly || at.placement === 'cloud')
         return new CloudThreadGit(
-          ctx.cloud.sandbox(at.projectId, null),
+          ctx.cloud.sandbox(at.workspaceId, null),
           {
             locks: ctx.gitLocks,
-            projectId: at.projectId,
+            projectId: at.workspaceId,
           },
           () => ctx.cloud.gitToken,
         );

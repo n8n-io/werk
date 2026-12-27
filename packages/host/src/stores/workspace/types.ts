@@ -7,7 +7,7 @@ import type {
 import type {ThreadBoardState} from '@n8n-werk/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
 import type {
-  Project,
+  Workspace,
   ProjectActivity,
   ThreadIssueLink,
   ThreadTopic,
@@ -18,7 +18,10 @@ import type {StoredSource, StoredWorktree} from '../../sources';
 
 export type History = NonNullable<SessionOptions['history']>;
 
-export type StoredProject = Omit<Project, 'sources' | 'worktrees' | 'cloud'> & {
+export type StoredProject = Omit<
+  Workspace,
+  'sources' | 'worktrees' | 'cloud'
+> & {
   sources: StoredSource[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];

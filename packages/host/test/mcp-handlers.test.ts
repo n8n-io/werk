@@ -17,7 +17,7 @@ function setup() {
   const calls: Array<{req: McpRequest; project?: McpProject}> = [];
   const views: (McpProject | undefined)[] = [];
   let invalidations = 0;
-  const view = {projectId: project.id} as McpView;
+  const view = {workspaceId: project.id} as McpView;
   const ctx = {
     projectAt: (projectId: string, worktreeId?: string) =>
       projectId === project.id && worktreeId === project.worktreeId
@@ -53,7 +53,7 @@ test('MCP handlers resolve the exact worktree and invalidate sessions after trus
   const {project, calls, view, invalidations, handlers} = setup();
   const req: McpRequest = {
     type: 'mcp.trust',
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: project.worktreeId,
     files: [{file: '/worktrees/one/.mcp.json', hash: 'a'.repeat(64)}],
   };
@@ -67,7 +67,7 @@ test('MCP handlers scope draft folders without launching into a saved checkout',
   const {calls, views, handlers} = setup();
   const req: McpRequest = {
     type: 'mcp.list',
-    projectId: 'draft',
+    workspaceId: 'draft',
     projectDirs: ['/new-workspace'],
   };
 
@@ -92,7 +92,7 @@ test('MCP handlers reject a project checkout that does not exist', async () => {
   const {calls, handlers} = setup();
 
   await assert.rejects(
-    async () => handlers.mcp({type: 'mcp.list', projectId: 'missing'}),
+    async () => handlers.mcp({type: 'mcp.list', workspaceId: 'missing'}),
     /Project not found/,
   );
 
@@ -113,7 +113,7 @@ test('MCP handlers reject a stale worktree even when projectAt falls back to the
         calls.push({req, ...(scoped && {project: scoped})});
       },
       signIn: async () => {},
-      view: () => ({projectId: main.id}) as McpView,
+      view: () => ({workspaceId: main.id}) as McpView,
     },
   };
 
@@ -123,7 +123,7 @@ test('MCP handlers reject a stale worktree even when projectAt falls back to the
     async () =>
       handlers.mcp({
         type: 'mcp.list',
-        projectId: main.id,
+        workspaceId: main.id,
         worktreeId: 'stale-worktree',
       }),
     /Project not found/,

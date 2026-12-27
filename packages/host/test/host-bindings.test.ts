@@ -67,7 +67,7 @@ test('a checkout of a repository the account already has joins its project on th
     laptop.events,
   );
 
-  await onLaptop.invoke('createProject', {
+  await onLaptop.invoke('createWorkspace', {
     name: 'api',
     sources: [{kind: 'folder', path: mine}],
   });
@@ -93,7 +93,7 @@ test('a checkout of a repository the account already has joins its project on th
     desktop.events,
   );
 
-  await onDesktop.invoke('createProject', {
+  await onDesktop.invoke('createWorkspace', {
     name: 'api copy',
     sources: [{kind: 'folder', path: other}],
   });
@@ -114,7 +114,7 @@ test('a checkout of a repository the account already has joins its project on th
 
   // A folder of another repository still makes its own project.
   const unrelated = clone('git@github.com:acme/web.git');
-  await onDesktop.invoke('createProject', {
+  await onDesktop.invoke('createWorkspace', {
     name: 'web',
     sources: [{kind: 'folder', path: unrelated}],
   });

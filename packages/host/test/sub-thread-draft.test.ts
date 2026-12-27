@@ -18,7 +18,7 @@ test('a named project follows a blank thread through first send and sub-thread c
 
   t.mock.method(ctx, 'runtime', () => ({}));
   t.mock.method(ctx, 'startTurn', async () => {});
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: dir}],
   });
@@ -100,7 +100,7 @@ test('a new worktree made for a named project’s blank thread joins that projec
   t.after(() => host.dispose());
   t.mock.method(ctx, 'runtime', () => ({}));
   t.mock.method(ctx, 'startTurn', async () => {});
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
@@ -157,7 +157,7 @@ test('a sub-thread is drafted where its parent works, and only while its page is
   });
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });

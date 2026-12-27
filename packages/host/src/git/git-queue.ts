@@ -9,7 +9,7 @@ import type {
 
 /** A checkout git changes run in: a worktree, or a machine's main checkout (`worktreeId` null). */
 export interface GitPlace {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   placement: Placement;
 }
@@ -33,26 +33,26 @@ interface Entry {
   run: () => Promise<WorktreeResult>;
 }
 
-const placeOf = ({projectId, worktreeId, placement}: GitPlace): GitPlace => ({
-  projectId,
+const placeOf = ({workspaceId, worktreeId, placement}: GitPlace): GitPlace => ({
+  workspaceId,
   worktreeId,
   placement,
 });
 
 const samePlace = (a: GitPlace, b: GitPlace) =>
-  a.projectId === b.projectId &&
+  a.workspaceId === b.workspaceId &&
   a.worktreeId === b.worktreeId &&
   (a.worktreeId !== null || a.placement === b.placement);
 
 /** Every place a job touches: its primary place plus any extras in `also`. */
 function jobPlaces(
-  job: Pick<GitJob, 'projectId' | 'worktreeId' | 'placement' | 'also'>,
+  job: Pick<GitJob, 'workspaceId' | 'worktreeId' | 'placement' | 'also'>,
 ): GitPlace[] {
   const out: GitPlace[] = [placeOf(job)];
 
   for (const worktreeId of job.also ?? []) {
     const p: GitPlace = {
-      projectId: job.projectId,
+      workspaceId: job.workspaceId,
       worktreeId,
       placement: job.placement,
     };

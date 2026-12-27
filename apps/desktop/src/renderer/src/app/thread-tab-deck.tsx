@@ -59,7 +59,7 @@ export interface TabSlot {
 export interface ThreadTabDeckProps {
   hasProject: boolean;
   place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
     placement?: Placement;
   } | null;

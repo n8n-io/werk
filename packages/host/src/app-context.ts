@@ -25,12 +25,12 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
   Placement,
   SessionInfo,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
 
@@ -135,7 +135,7 @@ import {WorkspaceFileIndex} from './workspace/file-index';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   /** This computer's checkout (absent or `local`) or the project's cloud machine. */
   placement?: Placement;
@@ -451,7 +451,7 @@ export class AppContext {
       thread: id => store.thread(id),
       projectName: id => store.project(id)?.name,
       stageName: (projectId, stageId) =>
-        projectBoardStages(store.project(projectId)?.board).find(
+        workspaceBoardStages(store.project(projectId)?.board).find(
           s => s.id === stageId,
         )?.name,
       ofBot: id => {
@@ -504,7 +504,7 @@ export class AppContext {
           !this.bots.ofProject(meta.projectId)
         ) {
           const place = {
-            projectId: meta.projectId,
+            workspaceId: meta.projectId,
             worktreeId: meta.worktreeId,
             placement: 'local' as const,
           };
@@ -542,7 +542,7 @@ export class AppContext {
         )
           return true;
 
-        const botProjects = new Set(bots.map(b => b.projectId));
+        const botProjects = new Set(bots.map(b => b.workspaceId));
 
         return store.projects.some(
           p =>
@@ -552,7 +552,7 @@ export class AppContext {
       },
       listRepos: () => {
         if (env.cloudOnly) return [];
-        const botProjects = new Set(this.bots.all().map(b => b.projectId));
+        const botProjects = new Set(this.bots.all().map(b => b.workspaceId));
 
         return store.projects.flatMap(p =>
           botProjects.has(p.id)
@@ -589,7 +589,7 @@ export class AppContext {
 
           void this.scripts.runHooksForTrigger(
             {
-              projectId: info.projectId,
+              workspaceId: info.projectId,
               worktreeId: matchingWorktree?.id ?? null,
               placement: 'local',
             },
@@ -621,8 +621,8 @@ export class AppContext {
       onTabs: tabs => push('tabsChanged', tabs),
     });
 
-    this.scripts = new ScriptRunner(store, projectId =>
-      push('scriptsChanged', {projectId}),
+    this.scripts = new ScriptRunner(store, workspaceId =>
+      push('scriptsChanged', {workspaceId}),
     );
 
     if (mcpStore) {
@@ -975,7 +975,7 @@ export class AppContext {
             !this.bots.ofProject(meta.projectId)
           ) {
             const place = {
-              projectId: meta.projectId,
+              workspaceId: meta.projectId,
               worktreeId: meta.worktreeId,
               placement: 'local' as const,
             };
@@ -1039,7 +1039,7 @@ export class AppContext {
         ) {
           void this.scripts.runHooksForTrigger(
             {
-              projectId: meta.projectId,
+              workspaceId: meta.projectId,
               worktreeId: meta.worktreeId,
               placement: 'local',
             },
@@ -1108,7 +1108,7 @@ export class AppContext {
         const w = store.projectRepo.worktree(t.projectId, worktreeId);
 
         return {
-          projectId: t.projectId,
+          workspaceId: t.projectId,
           worktreeId,
           placement: w ? (w.placement ?? 'local') : t.placement,
         };
@@ -1273,7 +1273,7 @@ export class AppContext {
     return this.store.threads
       .filter(
         t =>
-          t.projectId === place.projectId &&
+          t.projectId === place.workspaceId &&
           t.worktreeId === place.worktreeId &&
           (place.worktreeId !== null || t.placement === place.placement),
       )
@@ -1675,7 +1675,7 @@ export class AppContext {
     return tracked;
   }
 
-  workspace(): Workspace {
+  workspace(): AppState {
     return workspaceView(this);
   }
 
@@ -1910,7 +1910,7 @@ export class AppContext {
 
   /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */
   placeFolders(place: Place): {name: string; path: string}[] {
-    const project = this.store.project(place.projectId);
+    const project = this.store.project(place.workspaceId);
     if (!project) throw new Error('Project not found.');
     const worktree = place.worktreeId
       ? project.worktrees?.find(w => w.id === place.worktreeId)

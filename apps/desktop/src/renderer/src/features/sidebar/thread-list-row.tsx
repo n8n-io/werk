@@ -133,7 +133,7 @@ export const ThreadListRow = memo(function ThreadListRow({
     onOpen?.();
     host
       .newThread(
-        thread.projectId,
+        thread.workspaceId,
         thread.worktreeId,
         thread.placement ?? 'local',
         thread.id,
@@ -146,7 +146,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   const issues = useContext(ProjectIssuesContext);
   const {snapshot: modUi} = useModUiContext();
   const modMenus = modUi.threadMenus;
-  const groupBy = useThreadGroupBy(thread.projectId);
+  const groupBy = useThreadGroupBy(thread.workspaceId);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
@@ -235,7 +235,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             <ModMenuItems
               items={modMenus}
               kind="thread-menu"
-              context={{threadId: thread.id, projectId: thread.projectId}}
+              context={{threadId: thread.id, projectId: thread.workspaceId}}
               Item={Item}
             />
           </>

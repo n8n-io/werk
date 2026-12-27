@@ -318,7 +318,7 @@ test('the Loop source skips bots, reviews and cut-off turns, and the hub hands t
   loop.gitFinished({
     job: {
       id: 'j',
-      projectId: 'web',
+      workspaceId: 'web',
       worktreeId: null,
       placement: 'local',
       kind: 'pull',

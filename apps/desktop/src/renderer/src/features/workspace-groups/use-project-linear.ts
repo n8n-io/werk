@@ -1,5 +1,5 @@
 import type {
-  Project,
+  Workspace,
   ProjectLinearView,
   ThreadSummary,
   WorkspaceGroup,
@@ -18,7 +18,7 @@ export interface LinearView extends Partial<ProjectLinearView> {
 
 /** Overview and Linear share one subscription, including changes initiated by chat. */
 export function useProjectLinear(
-  project: Project,
+  project: Workspace,
   group: WorkspaceGroup,
   threads: ThreadSummary[],
 ): LinearView {
@@ -41,7 +41,7 @@ export function useProjectLinear(
     group.description,
     project.worktrees.map(w => w.repos.map(r => r.branch)),
     threads
-      .filter(t => t.projectId === projectId && t.issue?.id)
+      .filter(t => t.workspaceId === projectId && t.issue?.id)
       .map(t => t.issue?.id),
   ]);
 
@@ -73,7 +73,7 @@ export function useProjectLinear(
     }
 
     const off = host.onProjectLinearChanged(change => {
-      if (change.projectId === projectId && change.groupId === groupId)
+      if (change.workspaceId === projectId && change.groupId === groupId)
         void read('cached');
     });
 

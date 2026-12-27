@@ -166,7 +166,7 @@ export async function listSkills(
     roots.filter(r => r.scope === scope).map(r => r.label);
 
   return {
-    projectId,
+    workspaceId: projectId,
     skills,
     problems,
     globalFolders: folders('global'),

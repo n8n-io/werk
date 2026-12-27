@@ -302,8 +302,8 @@ function applyUpdate(task: TodoItem, input: TodoUpdateInput): TodoItem {
     if (status) next.remoteStatus = status;
   }
 
-  if (input.projectId !== undefined && !task.thread) {
-    next.projectId = input.projectId;
+  if (input.workspaceId !== undefined && !task.thread) {
+    next.workspaceId = input.workspaceId;
   }
 
   return next;

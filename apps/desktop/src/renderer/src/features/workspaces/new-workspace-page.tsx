@@ -1,9 +1,9 @@
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
 import type {
   GitHubReposResult,
-  ProjectIcon,
+  WorkspaceIcon,
 } from '@n8n-werk/protocol/host-api/types';
+import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -142,8 +142,8 @@ function formatRelativeTime(iso: string): string {
 
 export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   const [name, setName] = useState('');
-  const [icon, setIcon] = useState<ProjectIcon | null>(() =>
-    randomProjectIcon(),
+  const [icon, setIcon] = useState<WorkspaceIcon | null>(() =>
+    randomWorkspaceIcon(),
   );
 
   const [items, setItems] = useState<WorkspaceItem[]>([]);
@@ -444,7 +444,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
         setItems([...working]);
       }
 
-      await host.createProject({
+      await host.createWorkspace({
         name: name.trim(),
         sources: resolvedSources,
         icon,

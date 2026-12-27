@@ -241,7 +241,7 @@ export class TodoService {
 
     return {
       id: meta.id,
-      projectId: meta.projectId,
+      workspaceId: meta.projectId,
       title: meta.title,
       status,
       state,
@@ -261,7 +261,7 @@ export class TodoService {
       notes: rec.notes,
       completed: rec.completed,
       plannedFor: rec.plannedFor,
-      projectId: thread ? thread.projectId : (rec.projectId ?? null),
+      workspaceId: thread ? thread.workspaceId : (rec.projectId ?? null),
       checklist: rec.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
@@ -307,7 +307,7 @@ export class TodoService {
       priority: rec.priority ?? null,
       team: rec.team ?? null,
       ...(rec.labels?.length ? {labels: rec.labels} : {}),
-      projectId: thread ? thread.projectId : (overlay.projectId ?? null),
+      workspaceId: thread ? thread.workspaceId : (overlay.projectId ?? null),
       checklist: overlay.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
@@ -540,7 +540,7 @@ export class TodoService {
         ...(input.notes ? {notes: input.notes} : {}),
         completed: false,
         plannedFor: input.plannedFor ?? null,
-        projectId: input.projectId ?? null,
+        projectId: input.workspaceId ?? null,
         checklist: [],
         createdAt: now,
         updatedAt: now,
@@ -567,10 +567,10 @@ export class TodoService {
       this.data.remoteCache[source] = [remoteRec, ...cache];
       const id = remoteTaskId(source, remoteRec.externalId);
 
-      if (input.projectId || input.plannedFor) {
+      if (input.workspaceId || input.plannedFor) {
         this.data.overlays[id] = {
           ...this.data.overlays[id],
-          ...(input.projectId ? {projectId: input.projectId} : {}),
+          ...(input.workspaceId ? {projectId: input.workspaceId} : {}),
           ...(input.plannedFor !== undefined
             ? {plannedFor: input.plannedFor}
             : {}),
@@ -584,7 +584,7 @@ export class TodoService {
     this.emitChanged();
 
     if (input.runInLoop) {
-      return this.runInLoop(created.id, input.projectId ?? undefined);
+      return this.runInLoop(created.id, input.workspaceId ?? undefined);
     }
 
     return created;
@@ -597,7 +597,7 @@ export class TodoService {
       const rec = this.data.localTasks[localIdx]!;
       const hasActiveThread = Boolean(this.hydrateThread(rec.linkedThreadId));
 
-      if (input.projectId !== undefined && hasActiveThread) {
+      if (input.workspaceId !== undefined && hasActiveThread) {
         throw new Error(
           'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
         );
@@ -606,7 +606,7 @@ export class TodoService {
       if (input.title !== undefined) rec.title = input.title;
       if (input.notes !== undefined) rec.notes = input.notes;
       if (input.plannedFor !== undefined) rec.plannedFor = input.plannedFor;
-      if (input.projectId !== undefined) rec.projectId = input.projectId;
+      if (input.workspaceId !== undefined) rec.projectId = input.workspaceId;
       if (input.completed !== undefined) rec.completed = input.completed;
       if (input.checklist !== undefined) rec.checklist = input.checklist;
       rec.updatedAt = Date.now();
@@ -640,7 +640,7 @@ export class TodoService {
       );
     }
 
-    if (input.projectId !== undefined && hasActiveThread) {
+    if (input.workspaceId !== undefined && hasActiveThread) {
       throw new Error(
         'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
       );
@@ -685,7 +685,7 @@ export class TodoService {
 
     // Local overlay mutations
     if (input.plannedFor !== undefined) overlay.plannedFor = input.plannedFor;
-    if (input.projectId !== undefined) overlay.projectId = input.projectId;
+    if (input.workspaceId !== undefined) overlay.projectId = input.workspaceId;
     if (input.checklist !== undefined) overlay.checklist = input.checklist;
     if (input.dismissed !== undefined) overlay.dismissed = input.dismissed;
 
@@ -833,7 +833,7 @@ export class TodoService {
     }
 
     const projectId = this.resolveTargetProject(
-      requestedProjectId ?? item.projectId,
+      requestedProjectId ?? item.workspaceId,
     );
 
     const modelId = this.ctx.settings.modelFor(null)?.id;

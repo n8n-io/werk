@@ -115,7 +115,7 @@ import {
   Place,
   Placement,
   PostPrReviewInput,
-  ProjectInput,
+  WorkspaceInput,
   QueueMessageInput,
   RemoveWorktreeInput,
   ResolveConflictInput,
@@ -174,8 +174,8 @@ import {
 import {
   CreateHookInput,
   CreateScriptInput,
-  type ProjectHook,
-  type ProjectScript,
+  type WorkspaceHook,
+  type WorkspaceScript,
   RunScriptInput,
   type ScriptRunState,
   type ScriptsView,
@@ -233,7 +233,7 @@ import type {
   ProjectLinearView,
   GroupLinearIssues,
   ProjectLaunchResult,
-  ProjectIssues,
+  WorkspaceIssues,
   ProviderSummary,
   QueuedMessage,
   SecretFileChoice,
@@ -251,7 +251,7 @@ import type {
   UnstagedChange,
   UsageHourlyReport,
   UsageReport,
-  Workspace,
+  AppState,
   WorktreeResult,
   WorktreeStatus,
 } from './types.ts';
@@ -461,7 +461,7 @@ export const invokes = {
   selectModel: returns<AppSettings>()(z.tuple([Id])),
   /** Any settings change, as every client sends it, e.g. a proposal card saving the API key the user typed. */
   settings: returns<AppSettings>()(z.tuple([SettingsRequest])),
-  getWorkspace: returns<Workspace>()(none),
+  getWorkspace: returns<AppState>()(none),
   /** The way from a workspace a window has (null for none) to now; see workspace-delta.ts. Transports call it, not views. */
   getWorkspaceChanges: returns<WorkspaceChanges>()(
     z.tuple([
@@ -500,10 +500,10 @@ export const invokes = {
   ),
   wslDistros:
     returns<{name: string; default: boolean; rootPath: string}[]>()(none),
-  createProject: returns()(z.tuple([ProjectInput])),
+  createWorkspace: returns()(z.tuple([WorkspaceInput])),
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
-  createPersonalProject: returns()(none),
-  updateProject: returns()(z.tuple([Id, ProjectInput])),
+  createPersonalWorkspace: returns()(none),
+  updateWorkspace: returns()(z.tuple([Id, WorkspaceInput])),
   moveThreadToGroup: returns()(z.tuple([Id, GroupId, Id])),
   moveWorktreesToGroup: returns()(
     z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
@@ -538,9 +538,9 @@ export const invokes = {
       z.enum(['create', 'edit']).optional(),
     ]),
   ),
-  deleteProject: returns()(z.tuple([Id])),
+  deleteWorkspace: returns()(z.tuple([Id])),
   /** Moves a project to this position in the sidebar's list. */
-  moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
+  moveWorkspace: returns()(z.tuple([Id, z.number().int().min(0)])),
   /**
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
    * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead. With a
@@ -632,7 +632,7 @@ export const invokes = {
       z.string().max(500),
       z
         .object({
-          projectId: Id.optional(),
+          workspaceId: Id.optional(),
           limit: z.number().int().min(1).max(500).optional(),
           excludeIds: z.array(Id).max(10_000).optional(),
         })
@@ -640,7 +640,7 @@ export const invokes = {
     ]),
   ),
   /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
-  listProjectThreads: returns<{
+  listWorkspaceThreads: returns<{
     threads: ThreadSummary[];
     total: number;
     hasMore: boolean;
@@ -793,7 +793,7 @@ export const invokes = {
   /** Answers a question about the thread's change on the side, without touching the conversation. */
   askReview: returns<string>()(z.tuple([Id, ReviewQuestion])),
   /** Artifacts the project's other recent threads showed, newest thread first; `except` is left out. */
-  listProjectArtifacts: returns<ThreadArtifact[]>()(
+  listWorkspaceArtifacts: returns<ThreadArtifact[]>()(
     z.tuple([Id, Id.nullable()]),
   ),
   /**
@@ -925,7 +925,7 @@ export const invokes = {
    * statuses. Links found in branch names, pull requests and first messages are saved first; `connected` is false, and
    * nothing changes, when Linear isn't connected. `include` names issues to read as well, like an archived thread's.
    */
-  getProjectIssues: returns<ProjectIssues>()(
+  getWorkspaceIssues: returns<WorkspaceIssues>()(
     z.tuple([
       Id,
       Placement.optional(),
@@ -1582,15 +1582,15 @@ export const invokes = {
   /** Project scripts, lifecycle hooks, and their current run state in this checkout. */
   listScripts: returns<ScriptsView>()(z.tuple([Place])),
   /** Adds a new script to a project. */
-  createScript: returns<ProjectScript>()(z.tuple([Id, CreateScriptInput])),
+  createScript: returns<WorkspaceScript>()(z.tuple([Id, CreateScriptInput])),
   /** Updates an existing project script's name or command. */
-  updateScript: returns<ProjectScript>()(z.tuple([Id, UpdateScriptInput])),
+  updateScript: returns<WorkspaceScript>()(z.tuple([Id, UpdateScriptInput])),
   /** Deletes a project script and stops any running instance of it. */
   deleteScript: returns()(z.tuple([Id, Id])),
   /** Adds a new lifecycle hook to a project. */
-  createHook: returns<ProjectHook>()(z.tuple([Id, CreateHookInput])),
+  createHook: returns<WorkspaceHook>()(z.tuple([Id, CreateHookInput])),
   /** Updates a lifecycle hook's trigger, command, or enabled state. */
-  updateHook: returns<ProjectHook>()(z.tuple([Id, UpdateHookInput])),
+  updateHook: returns<WorkspaceHook>()(z.tuple([Id, UpdateHookInput])),
   /** Deletes a lifecycle hook and stops any running instance of it. */
   deleteHook: returns()(z.tuple([Id, Id])),
   /** Starts (or restarts) a project script or hook in the given checkout. */
@@ -1865,7 +1865,7 @@ export interface Pushes {
   workspaceChanged: WorkspaceUpdate;
   /** The latest turn has a cached outcome. Refresh an open project drawer. */
   projectCatchUpChanged: {threadId: string};
-  projectLinearChanged: {projectId: string; groupId: string};
+  projectLinearChanged: {workspaceId: string; groupId: string};
   /** How far a review of a project's threads for its memory is. */
   projectMemoryDiscoveryProgress: ProjectMemoryDiscoveryProgress;
   /** A thread's queued messages changed. */
@@ -1975,7 +1975,7 @@ export interface Pushes {
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
   accountChanged: AccountStatus;
   /** A project's scripts, hooks, or running script output changed; Scripts panels for it should refresh. */
-  scriptsChanged: {projectId: string};
+  scriptsChanged: {workspaceId: string};
   /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
   todosChanged: null;
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
@@ -2193,7 +2193,7 @@ export type N8nWerkApi = {
 
 /** Pushes as views get them: transports turn the workspace's changes back into the whole workspace. */
 export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
-  workspaceChanged: Workspace;
+  workspaceChanged: AppState;
 };
 
 /** @deprecated Use `N8nWerkApi`. */
