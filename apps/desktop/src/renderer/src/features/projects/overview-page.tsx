@@ -95,6 +95,7 @@ function ThreadListRow({
   project,
   showProject = false,
   onOpen,
+  onDeleted,
 }: {
   thread: ThreadSummary;
   pr?: BranchPr | null;
@@ -102,6 +103,7 @@ function ThreadListRow({
   /** The list spans workspaces: the row names the thread's. */
   showProject?: boolean;
   onOpen: (threadId: string) => void;
+  onDeleted?: (threadId: string) => void;
 }) {
   const localStatus = cachedWorktreeStatus(project.id, 'local');
   const localBranch = isPlainProject(localStatus, project)
@@ -239,7 +241,10 @@ function ThreadListRow({
               aria-label="Delete thread"
               onClick={() => {
                 if (confirm(`Delete "${thread.title}"? This can't be undone.`))
-                  void host.deleteThread(thread.id);
+                  void host
+                    .deleteThread(thread.id)
+                    .then(() => onDeleted?.(thread.id))
+                    .catch(() => {});
               }}
             >
               <TrashIcon size={12.5} />
@@ -263,6 +268,7 @@ export function OverviewPage({
   threads: everyThread,
   onEditProject,
   onOpenThread,
+  onThreadDeleted,
 }: {
   /** The workspace the page is for; absent, the page spans every workspace. */
   project?: Project;
@@ -275,6 +281,8 @@ export function OverviewPage({
   onEditProject?: () => void;
   /** Opens a thread, leaving the overview even when it's the thread already open. */
   onOpenThread: (threadId: string) => void;
+  /** A thread was deleted from the page. */
+  onThreadDeleted?: (threadId: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>('active');
   const [query, setQuery] = useState('');
@@ -530,6 +538,7 @@ export function OverviewPage({
                       project={owner}
                       showProject={!project}
                       onOpen={onOpenThread}
+                      onDeleted={onThreadDeleted}
                     />
                   )
                 );
@@ -676,5 +685,17 @@ export function AllThreadsOverview({
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [truncated, paged, threads, gone]);
 
-  return <OverviewPage {...rest} projects={projects} threads={merged} />;
+  return (
+    <OverviewPage
+      {...rest}
+      projects={projects}
+      threads={merged}
+      // An older thread may live only in the paged copy, where the snapshot can't show it gone.
+      onThreadDeleted={id => {
+        if (!truncated) return;
+        setGone(g => new Set([...g, id]));
+        setReloads(n => n + 1);
+      }}
+    />
+  );
 }
