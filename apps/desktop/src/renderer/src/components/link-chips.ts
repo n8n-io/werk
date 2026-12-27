@@ -115,15 +115,12 @@ export function copyFilePaths(e: ClipboardEvent<HTMLElement>): boolean {
     return true;
   }
 
-  const fragment = range.cloneContents();
-  if (!fragment.querySelector('[data-file-path]')) return false;
-
-  const {plain, html} = serializeFileChipFragment(fragment);
-  if (!plain) return false;
+  const serialized = serializeFileChipFragment(range.cloneContents(), range);
+  if (!serialized?.plain) return false;
 
   e.preventDefault();
-  e.clipboardData.setData('text/plain', plain);
-  e.clipboardData.setData('text/html', html);
+  e.clipboardData.setData('text/plain', serialized.plain);
+  e.clipboardData.setData('text/html', serialized.html);
 
   return true;
 }

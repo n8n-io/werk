@@ -74,6 +74,7 @@ function buildSelectionBox(
   // Custom file icon themes render decorative <img> inside file chips; strip them before checking for content images.
   for (const img of fragment.querySelectorAll('[data-file-path] img'))
     img.remove();
+  pruneEmptyFileChips(fragment);
   if (fragment.querySelector('table, img')) return null;
 
   const box = document.createElement('div');
@@ -259,6 +260,13 @@ function markdownList(list: Element): string {
   return items.filter(Boolean).join('\n') + '\n\n';
 }
 
+/** Removes boundary-clipped file chips that contain no selected text so they aren't expanded. */
+function pruneEmptyFileChips(root: ParentNode): void {
+  for (const chip of root.querySelectorAll<HTMLElement>('[data-file-path]')) {
+    if (!chip.textContent?.trim()) chip.remove();
+  }
+}
+
 /** Replaces shortened file chips in a cloned HTML fragment with their full paths for rich-text paste. */
 export function expandFileChips(root: Element): void {
   for (const chip of root.querySelectorAll<HTMLElement>('[data-file-path]')) {
@@ -268,16 +276,30 @@ export function expandFileChips(root: Element): void {
 
 /**
  * Serializes a cloned selection fragment containing shortened file chips into plain Markdown
- * (preserving block boundaries and line breaks) and HTML with every chip expanded to its full path.
+ * (preserving block boundaries, ordered list numbering, and line breaks) and HTML with every chip expanded.
  */
-export function serializeFileChipFragment(fragment: DocumentFragment): {
-  plain: string;
-  html: string;
-} {
+export function serializeFileChipFragment(
+  fragment: DocumentFragment,
+  range: Range,
+): {plain: string; html: string} | null {
+  for (const img of fragment.querySelectorAll('[data-file-path] img'))
+    img.remove();
+  pruneEmptyFileChips(fragment);
+  if (!fragment.querySelector('[data-file-path]')) return null;
+
+  const el = elementOf(range.commonAncestorContainer);
   const box = document.createElement('div');
-  box.append(fragment);
-  for (const img of box.querySelectorAll('[data-file-path] img')) img.remove();
+
+  if (el?.matches('ol, ul')) {
+    const wrapper = el.cloneNode(false) as Element;
+    wrapper.append(fragment);
+    box.append(wrapper);
+  } else {
+    box.append(fragment);
+  }
+
   for (const button of box.querySelectorAll('button')) button.remove();
+  restoreOrderedListStarts(box, range, el);
 
   // When a single file chip holds all selected text, copy its raw path without Markdown backticks.
   const code = singleCode(box);
@@ -298,10 +320,9 @@ export function expandRangeFilePaths(range: Range, fallback: string): string {
   const inside = el?.closest<HTMLElement>('[data-file-path]');
   if (inside?.dataset.filePath) return inside.dataset.filePath;
 
-  const fragment = range.cloneContents();
-  if (!fragment.querySelector('[data-file-path]')) return fallback;
+  const serialized = serializeFileChipFragment(range.cloneContents(), range);
 
-  return serializeFileChipFragment(fragment).plain || fallback;
+  return serialized?.plain || fallback;
 }
 
 function backticks(text: string, min: number): string {
