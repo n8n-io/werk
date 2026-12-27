@@ -120,6 +120,7 @@ export function ModelStep({
           <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
             <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
             <input
+              dir="auto"
               autoFocus
               type="text"
               aria-label="Search models"

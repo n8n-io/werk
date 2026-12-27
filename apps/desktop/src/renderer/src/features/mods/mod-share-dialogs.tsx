@@ -366,6 +366,7 @@ export function ExportModsDialog({
               <div className="mb-3 flex items-center gap-2 rounded-md border border-hairline-soft bg-surface-card px-2.5 py-1.5 transition-colors focus-within:border-hairline-strong">
                 <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
                 <input
+                  dir="auto"
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   placeholder="Search"
@@ -813,6 +814,7 @@ export function ImportModsDialog({
                   <div className="mb-3 flex items-center gap-2 rounded-md border border-hairline-soft bg-surface-card px-2.5 py-1.5 transition-colors focus-within:border-hairline-strong">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
                     <input
+                      dir="auto"
                       value={query}
                       onChange={e => setQuery(e.target.value)}
                       placeholder="Search"

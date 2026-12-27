@@ -1384,6 +1384,7 @@ function CommitMenu({
                       </p>
                     )}
                     <input
+                      dir="auto"
                       ref={el => el?.focus()}
                       disabled={!canCommit}
                       value={message}
@@ -1829,6 +1830,7 @@ export function ReviewMenu({
               {postError && <div className={ERROR_BANNER}>{postError}</div>}
               <div className="rounded-(--radius-control) border border-hairline bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
                 <textarea
+                  dir="auto"
                   value={summary}
                   disabled={posting}
                   rows={2}

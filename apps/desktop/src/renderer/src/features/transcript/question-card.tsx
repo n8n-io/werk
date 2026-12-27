@@ -286,10 +286,13 @@ function Pending({
             <ChevronLeftIcon size={13} />
           </button>
         )}
-        <h2 className="min-w-0 flex-1 type-body text-pretty whitespace-pre-wrap text-ink">
+        <h2
+          dir="auto"
+          className="min-w-0 flex-1 type-body text-pretty whitespace-pre-wrap text-ink"
+        >
           {q.prompt}
           {many && (
-            <span className="ml-2 type-small text-muted-soft">Pick any</span>
+            <span className="ms-2 type-small text-muted-soft">Pick any</span>
           )}
         </h2>
         {multi && (
@@ -420,6 +423,7 @@ function QuestionInput({
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-hairline-soft px-4 text-muted-soft">
         <SearchIcon className="size-3.5 shrink-0" aria-hidden />
         <input
+          dir="auto"
           data-question-input=""
           value={value}
           disabled={disabled}
@@ -432,6 +436,7 @@ function QuestionInput({
     );
 
   const props = {
+    dir: 'auto' as const,
     'data-question-input': '',
     value,
     disabled,
@@ -481,7 +486,7 @@ function MenuRow({
       onMouseMove={onHover}
       onClick={onPick}
       className={cn(
-        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2 py-1.5 text-left type-small outline-none',
+        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2 py-1.5 text-start type-small outline-none',
         current && CURSOR,
       )}
     >
@@ -490,6 +495,7 @@ function MenuRow({
       </span>
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
         <span
+          dir="auto"
           className={cn(
             'min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere',
             own ? 'text-muted-ink' : 'text-ink',

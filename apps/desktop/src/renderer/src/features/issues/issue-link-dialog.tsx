@@ -155,6 +155,7 @@ export function IssueLinkDialog({
           <div className="flex items-center gap-2 border-b border-hairline-soft py-2 pr-2 pl-3">
             <SearchIcon size={13} className="shrink-0 text-muted-soft" />
             <input
+              dir="auto"
               autoFocus
               aria-label="Search issues or paste ID or URL"
               placeholder="Search issues, or paste ID / URL…"

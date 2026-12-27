@@ -175,3 +175,27 @@ test('resolveMarkdownPaths resolves relative images and links against the Markdo
     ['.n8n-loop/evidence/shared-review/04-branch-diff.png'],
   );
 });
+
+test('isBoldLead handles Arabic/Persian/Urdu punctuation', () => {
+  const leadQuestion: HastNode[] = [
+    {
+      type: 'element',
+      tagName: 'strong',
+      children: [{type: 'text', value: 'هل هذا يعمل؟'}],
+    },
+    {type: 'text', value: ' نعم، يعمل بشكل صحيح.'},
+  ];
+
+  assert.equal(isBoldLead(leadQuestion), true);
+
+  const attachedComma: HastNode[] = [
+    {
+      type: 'element',
+      tagName: 'strong',
+      children: [{type: 'text', value: 'ملاحظة؟'}],
+    },
+    {type: 'text', value: '، تفاصيل إضافية'},
+  ];
+
+  assert.equal(isBoldLead(attachedComma), false);
+});

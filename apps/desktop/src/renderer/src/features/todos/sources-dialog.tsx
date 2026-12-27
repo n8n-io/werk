@@ -331,6 +331,7 @@ export function SourcesDialog({
                         hint="Pages matching this query appear in Tasks"
                       >
                         <input
+                          dir="auto"
                           type="text"
                           defaultValue={src.config.scope ?? 'assigned-to-me'}
                           onBlur={e =>
@@ -368,6 +369,7 @@ export function SourcesDialog({
                         hint="Leave blank to include all lists"
                       >
                         <input
+                          dir="auto"
                           type="text"
                           defaultValue={src.config.defaultList ?? ''}
                           placeholder="All lists"

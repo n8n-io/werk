@@ -439,6 +439,7 @@ function CreatePrForm({
       </div>
       <div className="space-y-2">
         <input
+          dir="auto"
           type="text"
           value={title}
           onChange={e => setTitle(e.target.value)}
@@ -458,6 +459,7 @@ function CreatePrForm({
         )}
         <div className="rounded-(--radius-sm) bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
           <textarea
+            dir="auto"
             value={body}
             onChange={e => setBody(e.target.value)}
             placeholder="Description"

@@ -405,8 +405,15 @@ function QueueRow({
           <div className="mt-1 type-small text-ink">
             <Markdown text={text} />
           </div>
+        ) : text ? (
+          <span
+            dir="auto"
+            className={open ? 'block [unicode-bidi:plaintext]' : undefined}
+          >
+            {text}
+          </span>
         ) : (
-          text || <span className="text-muted-ink">Attachments only</span>
+          <span className="text-muted-ink">Attachments only</span>
         )}
         {held && !m.steering && !m.interrupting && (
           <span className="text-muted-ink"> · sends after the git change</span>

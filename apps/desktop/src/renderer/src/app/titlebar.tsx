@@ -420,7 +420,11 @@ const BREADCRUMB_LINK =
 
 function BreadcrumbText({className, ...props}: ComponentProps<'span'>) {
   return (
-    <span className={cn('truncate text-body-strong', className)} {...props} />
+    <span
+      dir="auto"
+      className={cn('truncate text-body-strong', className)}
+      {...props}
+    />
   );
 }
 

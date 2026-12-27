@@ -312,6 +312,7 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
         )}
       >
         <input
+          dir="auto"
           ref={input}
           aria-label="Find in page"
           className="min-w-0 flex-1 bg-transparent type-caption outline-none placeholder:text-muted-ink"

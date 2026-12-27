@@ -288,6 +288,7 @@ export function ScriptsPanel({
           {tab === 'scripts' ? (
             <div className="space-y-2">
               <input
+                dir="auto"
                 type="text"
                 autoFocus
                 placeholder="Script name"

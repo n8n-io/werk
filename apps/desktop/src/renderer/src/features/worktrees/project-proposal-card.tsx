@@ -226,6 +226,7 @@ export function ProjectProposalCard({
           <label className="mt-1.5 flex items-center gap-2 type-small text-muted-soft">
             <span className="shrink-0">Name</span>
             <input
+              dir="auto"
               type="text"
               value={name}
               disabled={busy}

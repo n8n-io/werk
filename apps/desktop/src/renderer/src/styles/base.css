@@ -71,6 +71,11 @@ textarea {
   color: inherit;
 }
 
+/* Let each paragraph inside a multi-line auto-dir textarea resolve its own RTL/LTR direction. */
+textarea[dir='auto'] {
+  unicode-bidi: plaintext;
+}
+
 h1,
 h2,
 h3,

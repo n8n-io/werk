@@ -2664,7 +2664,7 @@ function GroupedItemBody({
       return (
         // Prose lines stop at 72 characters (WCAG 1.4.8 asks for at most 80); code blocks and tables keep the full width.
         <div
-          className="type-body leading-[1.55] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4)]:max-w-[72ch]"
+          className="type-body leading-[1.55] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4,h5,h6)]:max-w-[72ch] [&_:is(p,blockquote,h1,h2,h3,h4,h5,h6):dir(rtl)]:ml-auto"
           data-quote="reply"
           data-quote-item={item.id}
         >

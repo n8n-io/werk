@@ -18,6 +18,7 @@ import remarkGfm from 'remark-gfm';
 
 import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
+import {hastDir} from '@/lib/bidi';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -46,20 +47,25 @@ import {remarkFileLinks} from './remark-file-links';
 function styled<T extends keyof JSX.IntrinsicElements>(
   tag: T,
   classes: string,
+  dir?: 'auto' | 'ltr' | 'rtl',
 ) {
   return ({
     node: _node,
     className,
     ...props
   }: JSX.IntrinsicElements[T] & ExtraProps) =>
-    createElement(tag, {...props, className: cn(classes, className)});
+    createElement(tag, {
+      ...(dir ? {dir} : undefined),
+      ...props,
+      className: cn(classes, className),
+    });
 }
 
 // Gaps between blocks are well over the line gap, so where a paragraph or point ends is visible (WCAG 1.4.8).
 const BLOCK = 'mb-[0.95em]';
 const HEADING = 'mt-5 mb-1.5 type-h3 [--text-h3-size:15px] text-ink';
-const LIST = cn(BLOCK, 'pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
-const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
+const LIST = cn(BLOCK, 'ps-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
+const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-start';
 // A solid underline in the text's own colour marks a file, without depending on telling pink from grey (WCAG 1.4.1).
 const FILE_LINK =
   'decoration-solid decoration-current/55 decoration-1 underline-offset-[3px] hover:decoration-current';
@@ -86,6 +92,7 @@ function list(tag: 'ul' | 'ol', classes: string) {
     );
 
     return createElement(tag, {
+      dir: hastDir(node),
       ...props,
       'data-roomy': roomy || undefined,
       className: cn(LIST, classes, className),
@@ -103,7 +110,10 @@ function withPriorityTag(children: ReactNode): ReactNode {
 
   return (
     <>
-      <span className="mr-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink">
+      <span
+        dir="ltr"
+        className="me-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink"
+      >
         {match[1]}
       </span>
       {list.slice(0, -1)}
@@ -130,6 +140,7 @@ function renderCode(
     // Monospace alone marks code; a box on every identifier breaks the line into patches.
     const code = (
       <code
+        dir="ltr"
         className={cn(
           'font-mono text-[0.88em] text-ink [overflow-wrap:anywhere]',
           className,
@@ -166,6 +177,7 @@ function renderCode(
     // Its language, for a quote of code in it (features/comments). The label is drawn via CSS ::after so
     // copying a reply selection never captures an extra text node after the fenced block.
     <div
+      dir="ltr"
       className={cn(
         'group/code relative',
         tag &&
@@ -294,7 +306,7 @@ const components: Components = {
   // Fenced blocks render their own <pre> in CodeBlock.
   pre: ({children}) => <>{children}</>,
   code: props => renderCode(props, true),
-  p: styled('p', BLOCK),
+  p: styled('p', BLOCK, 'auto'),
   // Tailwind's preflight strips list markers, so they're set here; task lists keep their checkboxes instead.
   ul: list(
     'ul',
@@ -302,7 +314,7 @@ const components: Components = {
   ),
   ol: list('ol', 'list-decimal'),
   // In a roomy list (see `list`), a point opening with a bold title gets it as a line of its own.
-  li: ({node, className, ...props}) => {
+  li: ({node, className, children, ...props}) => {
     const lead = isBoldLead(node?.children);
 
     return (
@@ -311,37 +323,50 @@ const components: Components = {
         className={cn(
           'my-[3px] marker:text-muted-ink [[data-roomy]>&]:my-[0.45em]',
           lead &&
-            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>strong:first-child]:block',
+            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>div>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>div>strong:first-child]:block',
           className,
         )}
-      />
+      >
+        <div dir="auto" className="min-w-0">
+          {children}
+        </div>
+      </li>
     );
   },
-  blockquote: styled(
-    'blockquote',
-    cn(BLOCK, 'border-l-3 border-hairline pl-3 text-body'),
+  blockquote: ({node, className, ...props}) => (
+    <blockquote
+      dir={hastDir(node)}
+      {...props}
+      className={cn(
+        BLOCK,
+        'border-s-3 border-hairline ps-3 text-body',
+        className,
+      )}
+    />
   ),
   hr: styled('hr', 'my-4 border-t border-hairline'),
   // type-h3 sorts after text-[…] utilities, so the larger sizes go through its size variable.
-  h1: styled('h1', cn(HEADING, '[--text-h3-size:18px]')),
-  h2: styled('h2', cn(HEADING, '[--text-h3-size:16px]')),
-  h3: styled('h3', HEADING),
-  h4: styled('h4', HEADING),
+  h1: styled('h1', cn(HEADING, '[--text-h3-size:18px]'), 'auto'),
+  h2: styled('h2', cn(HEADING, '[--text-h3-size:16px]'), 'auto'),
+  h3: styled('h3', HEADING, 'auto'),
+  h4: styled('h4', HEADING, 'auto'),
+  h5: styled('h5', HEADING, 'auto'),
+  h6: styled('h6', HEADING, 'auto'),
   strong: ({node: _node, className, children, ...props}) => (
     <strong className={cn('font-semibold text-ink', className)} {...props}>
       {withPriorityTag(children)}
     </strong>
   ),
-  table: ({node: _node, className, ...props}) => (
-    <div className={cn(BLOCK, 'overflow-x-auto')}>
+  table: ({node, className, ...props}) => (
+    <div dir={hastDir(node)} className={cn(BLOCK, 'overflow-x-auto')}>
       <table
         className={cn('border-collapse text-[13px]', className)}
         {...props}
       />
     </div>
   ),
-  th: styled('th', cn(CELL, 'border-hairline font-semibold text-ink')),
-  td: styled('td', CELL),
+  th: styled('th', cn(CELL, 'border-hairline font-semibold text-ink'), 'auto'),
+  td: styled('td', CELL, 'auto'),
 };
 
 /** The same, but fenced code isn't highlighted: for a code block still being streamed, which changes every token. */

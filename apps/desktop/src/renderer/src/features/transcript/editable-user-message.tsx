@@ -128,6 +128,7 @@ export function EditableUserMessage({
         <div className="relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30">
           <textarea
             ref={area}
+            dir="auto"
             value={draft}
             rows={2}
             onChange={e => setDraft(e.target.value)}

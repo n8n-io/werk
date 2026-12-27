@@ -125,6 +125,7 @@ export function TerminalSearchBar({
       aria-label="Find in terminal"
     >
       <input
+        dir="auto"
         ref={inputRef}
         type="text"
         value={query}

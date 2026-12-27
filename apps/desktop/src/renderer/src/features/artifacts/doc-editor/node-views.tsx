@@ -445,6 +445,7 @@ export function WorkspaceImageView({
       )}
 
       <input
+        dir="auto"
         type="text"
         value={alt}
         placeholder="Add a caption…"

@@ -488,6 +488,7 @@ export function AgentSessionsPanel(props: {
               className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
             />
             <input
+              dir="auto"
               type="text"
               aria-label="Search sessions"
               value={query}
