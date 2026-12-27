@@ -936,7 +936,7 @@ export const ComposerInput = forwardRef<
           suppressContentEditableWarning
           // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
           className={cn(
-            'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none [unicode-bidi:plaintext]',
+            'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none [unicode-bidi:plaintext] [&>div]:[unicode-bidi:plaintext]',
             'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
             fill
               ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
