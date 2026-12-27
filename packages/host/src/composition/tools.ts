@@ -418,7 +418,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                     project.id,
                   );
                 },
-                emitCommand: command => ctx.events.push('paneCommand', command),
+                emitCommand: command => ctx.dispatchPaneCommand(command),
                 markAgentAction: () => ctx.markAgentLayoutAction(threadId),
               }),
             }),

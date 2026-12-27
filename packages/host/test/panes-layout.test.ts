@@ -125,7 +125,11 @@ describe('paneAppTool (werk_panes)', () => {
     let marked = 0;
     const tool = paneAppTool({
       threadId: 't1',
-      emitCommand: cmd => emitted.push(cmd),
+      emitCommand: cmd => {
+        emitted.push(cmd);
+
+        return {ok: true};
+      },
       getLayout: () => baseLayout,
       modsEnabled: true,
       getActiveModArtifacts: () => [demoModArtifact],
@@ -199,5 +203,63 @@ describe('paneAppTool (werk_panes)', () => {
       pane: 'p1',
       split: 'bottom',
     });
+  });
+
+  it('requires approval for browser navigation and closing terminal tabs, and propagates renderer ack errors', async () => {
+    const layoutWithTerm: ThreadUiLayout = {
+      ...baseLayout,
+      panes: [
+        baseLayout.panes[0]!,
+        {
+          ...baseLayout.panes[1]!,
+          tabs: [
+            ...baseLayout.panes[1]!.tabs,
+            {id: 'term:1', kind: 'terminal', title: 'Build'},
+          ],
+        },
+      ],
+    };
+
+    const tool = paneAppTool({
+      threadId: 't1',
+      emitCommand: () => ({ok: false, error: 'Thread is not active.'}),
+      getLayout: () => layoutWithTerm,
+      modsEnabled: true,
+      getActiveModArtifacts: () => [],
+      markAgentAction: () => {},
+    });
+
+    const browserAppr = await tool.policy.approval!(
+      {action: 'open', target: {kind: 'browser', url: 'https://example.com'}},
+      {policy: 'read-only'} as never,
+    );
+
+    assert.ok(browserAppr);
+    assert.notEqual(browserAppr.decision, 'allow');
+
+    const termAppr = await tool.policy.approval!(
+      {action: 'close', tab_id: 'term:1'},
+      {
+        policy: 'ask',
+      } as never,
+    );
+
+    assert.ok(termAppr);
+    assert.notEqual(termAppr.decision, 'allow');
+
+    const fileAppr = await tool.policy.approval!(
+      {action: 'open', target: {kind: 'file', path: 'index.ts'}},
+      {policy: 'read-only'} as never,
+    );
+
+    assert.equal(fileAppr, null);
+
+    const rDropped = await tool.run(
+      {action: 'open', target: {kind: 'file', path: 'index.ts'}},
+      {} as never,
+    );
+
+    assert.equal(rDropped.ok, false);
+    assert.match(rDropped.output, /Thread is not active/);
   });
 });

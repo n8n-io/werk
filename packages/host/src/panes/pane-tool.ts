@@ -1,4 +1,4 @@
-import {fail, ok, toolFromDef, type Tool} from '@n8n-werk/core';
+import {decideMcp, fail, ok, toolFromDef, type Tool} from '@n8n-werk/core';
 import {
   type PaneCommand,
   PaneEdge,
@@ -113,12 +113,19 @@ const PaneToolInput = z.object({
     ),
 });
 
+export interface PaneCommandResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface PaneAppToolOptions {
   threadId: string;
   getLayout: () => ThreadUiLayout | undefined;
   modsEnabled: boolean | (() => boolean);
   getActiveModArtifacts: () => ActiveModArtifact[];
-  emitCommand: (command: PaneCommand) => void;
+  emitCommand: (
+    command: PaneCommand,
+  ) => Promise<PaneCommandResult> | PaneCommandResult;
   markAgentAction: () => void;
 }
 
@@ -127,7 +134,46 @@ export function paneAppTool(opts: PaneAppToolOptions): Tool {
     description:
       'Open, move, or close tabs in the thread split panes. Check # Workspace layout for pane IDs, tab IDs, sidebar states, and available width before choosing whether to target an existing pane or split a new one. Do not auto-open show_page/show_code_guide cards or edited files unless it is genuinely helpful to the user or they asked for it.',
     schema: PaneToolInput,
-    approval: async () => null,
+    approval: async (input, {policy, parentPolicy}) => {
+      if (
+        input.action === 'open' &&
+        input.target?.kind === 'browser' &&
+        input.target.url
+      ) {
+        return {
+          decision: decideMcp(policy, true, parentPolicy),
+          readOnly: true,
+          action: {
+            kind: 'mcp',
+            server: 'browser',
+            tool: 'browser_open',
+            input: {url: input.target.url},
+          },
+        };
+      }
+
+      if (input.action === 'close' && input.tab_id) {
+        const layout = opts.getLayout();
+        const tab = layout?.panes
+          .flatMap(p => p.tabs)
+          .find(t => t.id === input.tab_id);
+
+        if (tab?.kind === 'terminal') {
+          return {
+            decision: decideMcp(policy, false, parentPolicy),
+            readOnly: false,
+            action: {
+              kind: 'mcp',
+              server: 'werk',
+              tool: 'werk_panes',
+              input,
+            },
+          };
+        }
+      }
+
+      return null;
+    },
     run: async input => {
       const layout = opts.getLayout();
 
@@ -183,7 +229,7 @@ export function paneAppTool(opts: PaneAppToolOptions): Tool {
         }
 
         opts.markAgentAction();
-        opts.emitCommand({
+        const ack = await opts.emitCommand({
           action: 'open',
           threadId: opts.threadId,
           target,
@@ -192,6 +238,10 @@ export function paneAppTool(opts: PaneAppToolOptions): Tool {
           ...(input.keep_open !== undefined ? {keepOpen: input.keep_open} : {}),
           ...(input.focus !== undefined ? {focus: input.focus} : {}),
         });
+
+        if (!ack.ok) {
+          return fail(ack.error ?? `Could not open ${target.kind} tab.`);
+        }
 
         const where = input.split
           ? `in a new pane split ${input.split} of ${input.pane ?? 'chat'}`
@@ -232,7 +282,7 @@ export function paneAppTool(opts: PaneAppToolOptions): Tool {
         }
 
         opts.markAgentAction();
-        opts.emitCommand({
+        const ack = await opts.emitCommand({
           action: 'move',
           threadId: opts.threadId,
           tabId: input.tab_id,
@@ -240,17 +290,25 @@ export function paneAppTool(opts: PaneAppToolOptions): Tool {
           ...(input.split ? {split: input.split} : {}),
         });
 
+        if (!ack.ok) {
+          return fail(ack.error ?? `Could not move tab "${input.tab_id}".`);
+        }
+
         const msg = `Moved tab "${input.tab_id}" ${input.split ? `to new split (${input.split} of ${input.pane ?? 'chat'})` : `to pane ${input.pane}`}.`;
 
         return ok(msg, msg);
       }
 
       opts.markAgentAction();
-      opts.emitCommand({
+      const ack = await opts.emitCommand({
         action: 'close',
         threadId: opts.threadId,
         tabId: input.tab_id,
       });
+
+      if (!ack.ok) {
+        return fail(ack.error ?? `Could not close tab "${input.tab_id}".`);
+      }
 
       const msg = `Closed tab "${input.tab_id}".`;
 

@@ -91,6 +91,7 @@ export type PaneOpenTarget = z.infer<typeof PaneOpenTarget>;
 export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('open'),
+    requestId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     target: PaneOpenTarget,
     pane: z.string().min(1).max(40).optional(),
@@ -100,6 +101,7 @@ export const PaneCommand = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('move'),
+    requestId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
     pane: z.string().min(1).max(40).optional(),
@@ -107,8 +109,17 @@ export const PaneCommand = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('close'),
+    requestId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
   }),
 ]);
 export type PaneCommand = z.infer<typeof PaneCommand>;
+
+/** Renderer -> host acknowledgment of a PaneCommand. */
+export const PaneCommandAck = z.object({
+  requestId: z.string().min(1).max(100),
+  ok: z.boolean(),
+  error: z.string().max(500).optional(),
+});
+export type PaneCommandAck = z.infer<typeof PaneCommandAck>;

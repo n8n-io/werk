@@ -390,6 +390,7 @@ export const invokeChannels = {
   submitFeedback: 'feedback:submit',
   requestInterview: 'feedback:request-interview',
   setThreadLayout: 'thread:set-layout',
+  ackPaneCommand: 'thread:ack-pane-command',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */

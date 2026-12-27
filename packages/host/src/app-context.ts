@@ -26,7 +26,11 @@ import {
   parseMcpFile,
 } from '@n8n-werk/mcp';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
-import type {ThreadUiLayout} from '@n8n-werk/protocol/host-api/panes';
+import type {
+  PaneCommand,
+  PaneCommandAck,
+  ThreadUiLayout,
+} from '@n8n-werk/protocol/host-api/panes';
 import type {
   ModelPricing,
   Placement,
@@ -1869,6 +1873,47 @@ export class AppContext {
 
   /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
   private readonly agentLayoutActionAt = new Map<string, number>();
+
+  /** Pending renderer acknowledgments for host-issued PaneCommands. */
+  private readonly pendingPaneAcks = new Map<
+    string,
+    {
+      resolve: (ack: {ok: boolean; error?: string}) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  private paneReqSeq = 0;
+
+  /** Dispatches a PaneCommand to the renderer and waits for its acknowledgment. */
+  dispatchPaneCommand(
+    command: PaneCommand,
+  ): Promise<{ok: boolean; error?: string}> {
+    this.paneReqSeq += 1;
+    const requestId = `pane-${Date.now()}-${this.paneReqSeq}`;
+
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.pendingPaneAcks.delete(requestId);
+        resolve({
+          ok: false,
+          error:
+            'Renderer did not acknowledge the pane command (the thread may not be active in the UI).',
+        });
+      }, 5_000);
+
+      this.pendingPaneAcks.set(requestId, {resolve, timer});
+      this.events.push('paneCommand', {...command, requestId});
+    });
+  }
+
+  ackPaneCommand(ack: PaneCommandAck): void {
+    const pending = this.pendingPaneAcks.get(ack.requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingPaneAcks.delete(ack.requestId);
+    pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
+  }
 
   setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
     // Refresh insertion order for true LRU eviction.

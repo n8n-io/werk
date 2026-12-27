@@ -165,7 +165,7 @@ import {
   type ModUiSnapshot,
   type ModsView,
 } from './mods.ts';
-import {type PaneCommand, ThreadUiLayout} from './panes.ts';
+import {type PaneCommand, PaneCommandAck, ThreadUiLayout} from './panes.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -1872,6 +1872,8 @@ export const invokes = {
   ),
   /** Reports the active thread's pane & sidebar layout to the host for agent awareness. */
   setThreadLayout: returns()(z.tuple([Id, ThreadUiLayout])),
+  /** Acknowledges completion (or rejection) of a host-issued PaneCommand in the renderer. */
+  ackPaneCommand: returns()(z.tuple([PaneCommandAck])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**

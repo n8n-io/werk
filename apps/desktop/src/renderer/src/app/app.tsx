@@ -2385,9 +2385,10 @@ export function App() {
   }, [threadCovered]);
 
   const closeTabNowRef = useRef<(id: string) => void>(() => {});
+  const marksOf = marks.of;
   const isPinnedTab = useCallback(
-    (id: string) => Boolean(marks.of(id)?.pinned),
-    [marks],
+    (id: string) => Boolean(marksOf(id)?.pinned),
+    [marksOf],
   );
 
   const openAgentBrowserUrl = useCallback(
@@ -4611,7 +4612,8 @@ export function App() {
       closeTab(id);
     });
 
-  closeTabNowRef.current = closeTabNow;
+  // Route agent close commands through closeStripTab so unsaved file edits prompt the user.
+  closeTabNowRef.current = closeStripTab;
   const isPinned = isPinnedTab;
 
   /** A pane's tabs but the chat, as its strip lists them: the pinned ones first. */
