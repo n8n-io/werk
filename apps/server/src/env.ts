@@ -1,10 +1,11 @@
-import {existsSync} from 'node:fs';
+import {existsSync, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
   type HostEnv,
+  insideFoldersRoot,
   KeyCipher,
   type OAuthCallback,
   passthroughImages,
@@ -67,6 +68,11 @@ export interface ServerConfig {
   daytonaApiUrl?: string;
   /** Server-side OAuth client credentials (`MCP_OAUTH_CLIENTS`) for the stateless MCP token-exchange proxy. */
   mcpOAuthClients?: McpOAuthClients;
+  /**
+   * A folder on this server for workspaces (`N8N_WERK_FOLDERS`), on one person's server only (no `databaseUrl`):
+   * workspaces can then be folders inside it, and their threads run there as in the desktop app.
+   */
+  foldersRoot?: string;
 }
 
 /** The default data folder: `~/.n8n-werk-server`, falling back to legacy `~/.n8n-loop-server` or `~/.rokura-server` if only one of those exists. */
@@ -160,6 +166,54 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     daytonaApiKey: env.DAYTONA_API_KEY || get('DAYTONA_API_KEY'),
     daytonaApiUrl: env.DAYTONA_API_URL || get('DAYTONA_API_URL'),
     mcpOAuthClients,
+    foldersRoot: foldersRoot(get('FOLDERS'), get('DATABASE_URL')),
+  };
+}
+
+/** `N8N_WERK_FOLDERS` as an existing folder, or an error saying what's wrong with it. */
+function foldersRoot(
+  raw: string | undefined,
+  databaseUrl: string | undefined,
+): string | undefined {
+  if (!raw) return undefined;
+
+  if (databaseUrl)
+    throw new Error(
+      "N8N_WERK_FOLDERS is for one person's server; unset it or N8N_WERK_DATABASE_URL.",
+    );
+
+  const dir = resolve(raw);
+  if (!statSync(dir, {throwIfNoEntry: false})?.isDirectory())
+    throw new Error(`N8N_WERK_FOLDERS must be an existing folder: ${dir}`);
+
+  // Symlinks resolved once, so every check after compares real paths.
+  return realpathSync(dir);
+}
+
+/**
+ * One person's server with a folder root: threads run in folders inside it, and in the worktrees and bot folders n8n
+ * Werk makes in its data folder; never in the data folder itself, which holds settings and secrets.
+ */
+function folderSandboxes(dataDir: string, foldersRoot: string): SandboxFactory {
+  const roots = [
+    foldersRoot,
+    join(dataDir, 'worktrees'),
+    join(dataDir, 'bots'),
+  ];
+
+  const local = localSandboxes('auto');
+
+  return req => {
+    const allowed =
+      req.mounts.length > 0 &&
+      req.mounts.every(m => roots.some(r => insideFoldersRoot(r, m.path)));
+
+    if (!allowed)
+      throw new Error(
+        `Threads on this server run only in folders inside ${foldersRoot}.`,
+      );
+
+    return local(req);
   };
 }
 
@@ -210,22 +264,31 @@ export function serverCloudProvider(
   return undefined;
 }
 
-/** The host's view of this server: no desktop, secrets under the given key, and cloud-only threads. */
+/**
+ * The host's view of this server: no desktop, secrets under the given key, and threads in the cloud, or with a folder
+ * root (one person's server only) in folders inside it, as in the desktop app.
+ */
 export function serverEnv(
-  config: Pick<ServerConfig, 'dataDir' | 'secretKey'>,
+  config: Pick<ServerConfig, 'dataDir' | 'secretKey' | 'foldersRoot'>,
   cloudProvider?: CloudProvider,
   mcpOAuthCallback?: OAuthCallback,
   accountId?: string,
   telemetry?: TelemetryClient,
 ): HostEnv {
+  // An account's host never gets the server's folders: they belong to the server's owner, not to an account.
+  const foldersRoot = accountId ? undefined : config.foldersRoot;
+
   return {
     dataDir: config.dataDir,
     homeDir: config.dataDir,
     cipher: new KeyCipher(config.secretKey),
     images: passthroughImages,
-    sandboxes: botOnlySandboxes(config.dataDir),
+    sandboxes: foldersRoot
+      ? folderSandboxes(config.dataDir, foldersRoot)
+      : botOnlySandboxes(config.dataDir),
     cloudProvider,
-    cloudOnly: true,
+    cloudOnly: !foldersRoot,
+    ...(foldersRoot && {foldersRoot}),
     // One person's server runs on their own machine; an accounts server's belongs to no one account.
     ownMachine: !accountId,
     accountId,

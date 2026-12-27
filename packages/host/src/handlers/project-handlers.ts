@@ -5,6 +5,7 @@ import {
   mkdirSync,
   realpathSync,
   renameSync,
+  statSync,
   symlinkSync,
 } from 'node:fs';
 import {rm} from 'node:fs/promises';
@@ -17,6 +18,7 @@ import type {AppContext} from '../app-context';
 import {CloudSetupError} from '../cloud/cloud';
 import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
+import {assertInsideFoldersRoot} from '../folders-root';
 import {
   cloneGitHubRepo,
   createWorkspaceFolder,
@@ -97,9 +99,15 @@ const personalFolder = (homeDir: string) => {
 
 /**
  * Projects need a folder or a repository: it is where shell commands run. A cloud-only host has no folders of its own
- * to offer, so its projects are repositories.
+ * to offer, so its projects are repositories. A one-person server with a folder root offers folders inside it, typed in
+ * rather than picked: a new name there makes the folder, as a folder dialog's New Folder would.
  */
-function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
+function requireFolder(
+  input: ProjectInput,
+  env: Pick<AppContext['env'], 'cloudOnly' | 'foldersRoot'>,
+): ProjectInput {
+  const {cloudOnly, foldersRoot} = env;
+
   if (input.sources.length === 0)
     throw new Error(
       cloudOnly
@@ -111,7 +119,23 @@ function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
       'This host runs every thread in the cloud, so projects are git repositories, not folders.',
     );
 
-  return input;
+  if (!foldersRoot) return input;
+
+  const sources = input.sources.map(s =>
+    s.kind === 'folder' ? {...s, path: path.resolve(s.path)} : s,
+  );
+
+  for (const s of sources) {
+    if (s.kind !== 'folder') continue;
+    // Checked before and after making it: `..` can't climb out, and a symlink inside can't point out.
+    assertInsideFoldersRoot(foldersRoot, s.path);
+    if (!existsSync(s.path)) mkdirSync(s.path, {recursive: true});
+    else if (!statSync(s.path).isDirectory())
+      throw new Error(`Not a folder on the server: ${s.path}`);
+    assertInsideFoldersRoot(foldersRoot, s.path);
+  }
+
+  return {...input, sources};
 }
 
 /**
@@ -263,7 +287,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     async createProject(input) {
-      const checked = requireFolder(input, ctx.env.cloudOnly);
+      const checked = requireFolder(input, ctx.env);
       // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
       const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
       if (problem) throw new CloudSetupError(problem);
@@ -353,7 +377,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         store.projects.find(p => p.id === id)?.memoryOff,
       );
 
-      if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
+      if (store.updateProject(id, requireFolder(input, ctx.env))) {
         void ctx.mcp?.closeProject?.(id);
         ctx.threads.invalidateAll(id);
 

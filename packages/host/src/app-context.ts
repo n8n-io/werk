@@ -1730,6 +1730,24 @@ export class AppContext {
     parentId: string | null = null,
     groupId?: string,
   ): void {
+    // On a server with a folder root, a workspace of repositories only has no folder here to work in: its threads run
+    // where the repositories are cloned, as on a cloud-only host.
+    if (
+      this.env.foldersRoot &&
+      placement === 'local' &&
+      !worktreeId &&
+      projectId &&
+      this.placements().includes('cloud')
+    ) {
+      const p = this.store.project(projectId);
+      if (
+        p &&
+        p.sources.length > 0 &&
+        !p.sources.some(s => s.kind === 'folder')
+      )
+        placement = 'cloud';
+    }
+
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
     const sessionReady = new Promise<void>(resolve => {

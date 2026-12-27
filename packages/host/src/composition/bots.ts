@@ -15,12 +15,26 @@ import type {AppContext} from '../app-context';
 import {smallModel} from '../bots/bot-gate';
 import {Bots, type StoredBot} from '../bots/bots';
 import {moveAutomationsToBots} from '../bots/move-automations';
+import {insideFoldersRoot} from '../folders-root';
 import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
 import {toModBotInfo} from './mods';
 
 /** Where a bot's own files are: its folder, which is all its place has. */
 export const botFolder = (dataDir: string, botId: string) =>
   join(dataDir, 'bots', botId);
+
+/**
+ * The folders a bot may work in on this host: none on a cloud-only host (only its own scratch folder), only those inside
+ * the folder root on a one-person server with one, and any elsewhere.
+ */
+function botFolders(
+  env: AppContext['env'],
+  folders: readonly string[] = [],
+): readonly string[] {
+  if (env.cloudOnly) return [];
+
+  return folders.filter(f => insideFoldersRoot(env.foldersRoot, f));
+}
 
 /**
  * A bot's place: the folders it works in, then its own, each once. The first folder is where commands and relative
@@ -94,7 +108,7 @@ function syncBotProjectSources(
   return store.updateProject(bot.projectId, {
     name: bot.name,
     // The folders it works in, then its own; a folder it already had keeps its id.
-    sources: placeSources(own, env.cloudOnly ? [] : bot.folders).map(s => {
+    sources: placeSources(own, botFolders(env, bot.folders)).map(s => {
       const id = s.path === own ? ownId : byPath.get(s.path);
 
       return id ? {...s, id} : s;
@@ -134,8 +148,8 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);
       mkdirSync(folder, {recursive: true});
-      // On cloud-only hosts a bot never mounts arbitrary server folders, only its own scratch folder.
-      const folders = env.cloudOnly ? [] : input.folders;
+      // On a server a bot never mounts folders outside what the server offers, only its own scratch folder.
+      const folders = botFolders(env, input.folders);
       const project = store.createProject(
         {
           name,

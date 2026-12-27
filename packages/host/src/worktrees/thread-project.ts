@@ -29,6 +29,7 @@ import {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {assertInsideFoldersRoot} from '../folders-root';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import {nameOf, placementOf} from './worktree-service';
@@ -753,6 +754,7 @@ export function threadProjectHost(
             }
 
             if (!isDir) throw new Error(`Path is not a directory: "${abs}".`);
+            assertInsideFoldersRoot(ctx.env?.foldersRoot, abs);
             const canonical = real(abs);
 
             if (!seenDirs.has(canonical)) {
@@ -1072,6 +1074,7 @@ export function threadProjectHost(
         }
 
         if (!isDir) throw new Error(`Path is not a directory: "${abs}".`);
+        assertInsideFoldersRoot(ctx.env?.foldersRoot, abs);
         const canonical = real(abs);
 
         if (!seenDirs.has(canonical)) {
@@ -1289,6 +1292,9 @@ export function threadProjectHost(
           throw new Error(
             'This host runs every thread in the cloud, so workspaces are git repositories, not folders.',
           );
+        for (const s of sources)
+          if (s.kind === 'folder')
+            assertInsideFoldersRoot(ctx.env?.foldersRoot, s.path);
 
         // If the single folder is a checkout of an unbound account project, bind it instead of duplicating.
         let project = undefined as ReturnType<typeof store.project>;

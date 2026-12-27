@@ -58,7 +58,7 @@ import {UnsavedChanges} from '@/components/unsaved-changes';
 import {WorkspaceMcpSection} from '@/features/mcp';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
-import {host, local} from '@/lib/host';
+import {host, local, serverFolders} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {blockLeave} from '@/lib/unsaved-changes';
 import {cn} from '@/lib/utils';
@@ -73,6 +73,7 @@ import {
   useWslDistros,
   draftName,
   repoInput,
+  serverFolderInput,
   sourceDetail,
   sourceInput,
   sourceKey,
@@ -219,6 +220,8 @@ function ProjectEditor({
   /** A repository URL typed into the empty state but not yet added; Create project takes it too. */
   const [pending, setPending] = useState<SourceInput | null>(null);
   const onLaptop = !!local();
+  /** Folders work here: on this computer, or on a self-hosted server that has a folder root. */
+  const folders = onLaptop || Boolean(serverFolders());
   const firstFolder = drafts.find(d => d.input.kind === 'folder');
   const folderCount = drafts.filter(d => d.input.kind === 'folder').length;
   const draftDirs = useMemo(
@@ -343,7 +346,7 @@ function ProjectEditor({
       setLeaveTo(null);
 
       return setError(
-        onLaptop
+        folders
           ? 'Add at least one folder or repository.'
           : 'Add at least one repository.',
       );
@@ -402,7 +405,7 @@ function ProjectEditor({
           <SettingsHeader
             title="New workspace"
             description={
-              onLaptop
+              folders
                 ? 'n8n Werk reads and changes files only inside the folders you add.'
                 : 'Each thread clones these repositories into its own cloud sandbox.'
             }
@@ -441,16 +444,16 @@ function ProjectEditor({
               <SettingsGroupHead>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <SettingsGroupTitle>
-                    {onLaptop ? 'Folders' : 'Repositories'}{' '}
+                    {folders ? 'Folders' : 'Repositories'}{' '}
                     <SettingsCount>{drafts.length}</SettingsCount>
                   </SettingsGroupTitle>
                   <SettingsGroupHint>
-                    {onLaptop
+                    {folders
                       ? 'Add one or more. Commands run in the first one.'
                       : 'Paste a git repository URL to clone into each sandbox.'}
                   </SettingsGroupHint>
                 </div>
-                {(drafts.length > 0 || onLaptop) && (
+                {(drafts.length > 0 || folders) && (
                   <AddMenu onAdd={add} variant="outline" />
                 )}
               </SettingsGroupHead>
@@ -533,16 +536,16 @@ function ProjectEditor({
             <SettingsGroupHead>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <SettingsGroupTitle>
-                  {onLaptop ? 'Folders' : 'Repositories'}{' '}
+                  {folders ? 'Folders' : 'Repositories'}{' '}
                   <SettingsCount>{drafts.length}</SettingsCount>
                 </SettingsGroupTitle>
                 <SettingsGroupHint>
-                  {onLaptop
+                  {folders
                     ? 'n8n Werk reads and changes files only inside these. Commands run in the first one.'
                     : 'Each thread clones these into its own cloud sandbox.'}
                 </SettingsGroupHint>
               </div>
-              {(drafts.length > 0 || onLaptop) && (
+              {(drafts.length > 0 || folders) && (
                 <AddMenu onAdd={add} variant="outline" />
               )}
             </SettingsGroupHead>
@@ -726,6 +729,29 @@ function FolderList({
   if (drafts.length === 0) {
     const folders = addableKinds().find(k => k.kind === 'folder')?.pick;
 
+    if (!folders && serverFolders())
+      return (
+        <SettingsCard>
+          <div className="flex flex-col gap-2 p-4">
+            <p className="type-small text-muted-ink">
+              No folders yet. Type a folder on the server, under{' '}
+              <span className="font-mono text-xs text-ink">
+                {serverFolders()}
+              </span>
+              , or add a repository with Add.
+            </p>
+            <RepoUrlForm
+              kind="folder"
+              onAdd={input => {
+                onPending?.(null);
+                onAdd([input]);
+              }}
+              onPending={onPending}
+            />
+          </div>
+        </SettingsCard>
+      );
+
     return (
       <SettingsCard>
         {folders ? (
@@ -845,17 +871,18 @@ function AddMenu({
 }) {
   const wslDistros = useWslDistros();
   const kinds = addableKinds(wslDistros);
-  const [typingUrl, setTypingUrl] = useState(false);
+  const [typingUrl, setTypingUrl] = useState<'repo' | 'folder' | false>(false);
   if (kinds.length === 0) return null;
 
   const choose = async (k: (typeof kinds)[number]) => {
     if (k.pick) onAdd(await k.pick());
-    else setTypingUrl(true);
+    else setTypingUrl(k.kind);
   };
 
   if (typingUrl)
     return (
       <RepoUrlForm
+        kind={typingUrl}
         className={className}
         onAdd={input => {
           onAdd([input]);
@@ -915,11 +942,14 @@ function AddMenu({
 
 /** A one-line field for a git repository's URL; repos are cloned into cloud sandboxes, never onto this computer. */
 function RepoUrlForm({
+  kind = 'repo',
   onAdd,
   onCancel,
   onPending,
   className,
 }: {
+  /** `folder`: a path on a self-hosted server instead of a repository URL. */
+  kind?: 'repo' | 'folder';
   onAdd: (input: SourceInput) => void;
   onCancel?: () => void;
   /** Told about every valid URL as it's typed, so the page can take it without Add being pressed. */
@@ -927,7 +957,7 @@ function RepoUrlForm({
   className?: string;
 }) {
   const [url, setUrl] = useState('');
-  const input = repoInput(url);
+  const input = kind === 'folder' ? serverFolderInput(url) : repoInput(url);
   useEffect(() => onPending?.(input), [url]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Not a <form>: this sits inside the project page's own form.
@@ -947,8 +977,14 @@ function RepoUrlForm({
       <Input
         autoFocus
         value={url}
-        placeholder="https://github.com/owner/repo"
-        aria-label="Repository URL"
+        placeholder={
+          kind === 'folder'
+            ? `${serverFolders() ?? ''}/my-project`
+            : 'https://github.com/owner/repo'
+        }
+        aria-label={
+          kind === 'folder' ? 'Folder on the server' : 'Repository URL'
+        }
         className="h-8 min-w-0 flex-1 basis-56"
         onChange={e => setUrl(e.target.value)}
         onKeyDown={e => {
