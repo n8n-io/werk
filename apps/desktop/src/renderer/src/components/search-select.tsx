@@ -147,12 +147,12 @@ export function SearchSelect({
           <Combobox.Popup
             className={cn(
               selectPopupClass,
-              'min-w-60 max-w-[calc(100vw-2rem)]',
+              'flex min-w-60 max-w-[calc(100vw-2rem)] flex-col',
               command && 'w-85',
             )}
             aria-label={placeholder}
           >
-            <div className={menuSearchClass}>
+            <div className={cn(menuSearchClass, 'shrink-0')}>
               <SearchIcon />
               <Combobox.Input
                 placeholder={searchPlaceholder}
@@ -163,7 +163,9 @@ export function SearchSelect({
             <Combobox.Empty className="px-3 py-6 text-center type-small text-muted-soft empty:hidden">
               {emptyText}
             </Combobox.Empty>
-            <Combobox.List className={cn(selectListClass, 'empty:hidden')}>
+            <Combobox.List
+              className={cn(selectListClass, 'min-h-0 empty:hidden')}
+            >
               {(group: (typeof items)[number]) => (
                 <Combobox.Group
                   key={group.value}
