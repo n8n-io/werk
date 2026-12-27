@@ -41,11 +41,16 @@ export const linkChipClass = {
   arrow: 'ml-1 text-[0.85em]',
 };
 
-// Sent image chips (data-image-text) copy as their `[Image n]`, the way link chips copy as their URL.
-const CHIP_SELECTOR = '[data-link-url], [data-url], [data-image-text]';
+// Sent image chips (data-image-text) and short file chips (data-file-path) copy as their full value.
+const CHIP_SELECTOR =
+  '[data-link-url], [data-url], [data-image-text], [data-file-path]';
 
 const chipUrl = (chip: HTMLElement) =>
-  chip.dataset.linkUrl ?? chip.dataset.url ?? chip.dataset.imageText ?? '';
+  chip.dataset.linkUrl ??
+  chip.dataset.url ??
+  chip.dataset.imageText ??
+  chip.dataset.filePath ??
+  '';
 
 /** Plain text of the selection inside `root`, with every link chip it touches written as its full URL. */
 function selectedTextWithUrls(root: HTMLElement): string | null {
@@ -79,6 +84,44 @@ export function copyWithUrls(e: ClipboardEvent<HTMLElement>): boolean {
   if (text === null) return false;
   e.preventDefault();
   e.clipboardData.setData('text/plain', text);
+
+  return true;
+}
+
+/**
+ * Fallback onCopy for Markdown rendered outside a transcript reply: expands shortened file chips
+ * to their full path only when the selection touches one, leaving native copy untouched otherwise.
+ */
+export function copyFilePaths(e: ClipboardEvent<HTMLElement>): boolean {
+  if (e.defaultPrevented || e.currentTarget.closest('[data-quote="reply"]'))
+    return false;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+    return false;
+  const range = selection.getRangeAt(0);
+  if (!e.currentTarget.contains(range.commonAncestorContainer)) return false;
+
+  const common = range.commonAncestorContainer;
+  const inside = (
+    common instanceof HTMLElement ? common : common.parentElement
+  )?.closest<HTMLElement>('[data-file-path]');
+
+  if (inside?.dataset.filePath) {
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', inside.dataset.filePath);
+
+    return true;
+  }
+
+  const fragment = range.cloneContents();
+  const chips = fragment.querySelectorAll<HTMLElement>('[data-file-path]');
+  if (chips.length === 0) return false;
+
+  for (const chip of chips) chip.replaceWith(chip.dataset.filePath ?? '');
+  for (const button of fragment.querySelectorAll('button')) button.remove();
+
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', fragment.textContent ?? '');
 
   return true;
 }

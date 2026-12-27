@@ -1,7 +1,7 @@
 import {fileUrlToPath, isWindowsDrivePath} from '../lib/paths';
 
 /** "src/app.ts:42:7" or "src/app.ts#L42" names the file src/app.ts. */
-export const stripLocation = (text: string) =>
+export const stripLocation = (text: string): string =>
   text.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, '');
 
 /**
@@ -158,6 +158,132 @@ export function resolveMarkdownPaths(
   }
 
   return candidates;
+}
+
+/** Splits a raw file path (possibly with a :line or #L suffix) into directory prefix, display name, and location. */
+export function splitFilePath(raw: string): {
+  clean: string;
+  loc: string;
+  dir: string;
+  name: string;
+  isDir: boolean;
+} {
+  const trimmed = raw.trim();
+  const clean = stripLocation(trimmed);
+  const loc = trimmed.slice(clean.length);
+  const isDir = /[\\/]$/.test(clean) && clean.length > 1;
+  const withoutTrailing = isDir ? clean.replace(/[\\/]+$/, '') : clean;
+  const cut = Math.max(
+    withoutTrailing.lastIndexOf('/'),
+    withoutTrailing.lastIndexOf('\\'),
+  );
+
+  const dir = cut >= 0 ? withoutTrailing.slice(0, cut + 1) : '';
+  const base = cut >= 0 ? withoutTrailing.slice(cut + 1) : withoutTrailing;
+  const name = isDir ? `${base}/` : base;
+
+  return {clean, loc, dir, name, isDir};
+}
+
+/**
+ * Shortest disambiguated display label for each path in a message.
+ * Unique filenames show just the basename (e.g. `app.tsx`); duplicate basenames
+ * (e.g. `apps/desktop/package.json` and `packages/core/package.json`) include
+ * the fewest trailing parent folders needed to tell them apart.
+ */
+export function shortFileLabels(paths: Iterable<string>): Map<string, string> {
+  const entries = new Map<string, {parts: string[]; isDir: boolean}>();
+
+  for (const raw of paths) {
+    const {clean, isDir} = splitFilePath(raw);
+    if (!clean || entries.has(clean)) continue;
+    const parts = clean
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .filter(Boolean);
+
+    if (parts.length > 0) entries.set(clean, {parts, isDir});
+  }
+
+  const byBase = new Map<string, string[]>();
+
+  for (const [clean, {parts, isDir}] of entries) {
+    const key = `${parts[parts.length - 1]}${isDir ? '/' : ''}`;
+    const group = byBase.get(key);
+    if (group) group.push(clean);
+    else byBase.set(key, [clean]);
+  }
+
+  const labels = new Map<string, string>();
+
+  for (const group of byBase.values()) {
+    if (group.length === 1) {
+      const clean = group[0];
+      const entry = clean ? entries.get(clean) : undefined;
+
+      if (clean && entry) {
+        const base = entry.parts[entry.parts.length - 1] ?? clean;
+        labels.set(clean, `${base}${entry.isDir ? '/' : ''}`);
+      }
+
+      continue;
+    }
+
+    let depth = 2;
+    let remaining = group;
+
+    while (remaining.length > 0) {
+      const buckets = new Map<string, string[]>();
+
+      for (const clean of remaining) {
+        const entry = entries.get(clean);
+        if (!entry) continue;
+
+        const suffix =
+          entry.parts.slice(-Math.min(depth, entry.parts.length)).join('/') +
+          (entry.isDir ? '/' : '');
+
+        const bucket = buckets.get(suffix);
+        if (bucket) bucket.push(clean);
+        else buckets.set(suffix, [clean]);
+      }
+
+      const next: string[] = [];
+
+      for (const [suffix, bucket] of buckets) {
+        if (
+          bucket.length === 1 ||
+          bucket.every(c => (entries.get(c)?.parts.length ?? 0) <= depth)
+        ) {
+          for (const clean of bucket) labels.set(clean, suffix);
+        } else {
+          next.push(...bucket);
+        }
+      }
+
+      remaining = next;
+      depth += 1;
+    }
+  }
+
+  return labels;
+}
+
+/** Inline backtick spans in Markdown that look like file paths (skipping fenced code blocks). */
+export function extractInlinePaths(markdown: string): string[] {
+  const withoutFences = markdown.replace(
+    /(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[^\n]*(?=\n|$)|$)/g,
+    '',
+  );
+
+  const out: string[] = [];
+
+  for (const match of withoutFences.matchAll(/`([^`\n]+)`/g)) {
+    const candidate = match[1]?.trim();
+    if (candidate && looksLikePath(candidate)) out.push(candidate);
+  }
+
+  return out;
 }
 
 /** Label for revealing a file or folder in the platform's file manager. */
