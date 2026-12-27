@@ -737,6 +737,12 @@ export class CloudSyncEngine {
       this.opts.onProgress(undefined);
       this.opts.onState('idle');
 
+      // Drain any remote updates deferred while initial sync uploads were in flight before flushing new local writes.
+      if (this.pendingRemoteResync && !this.stopped) {
+        this.pendingRemoteResync = false;
+        await this.handleRemoteChange('all');
+      }
+
       // Flush any local writes that happened while initial sync was running.
       if (this.dirtyMeta || this.dirtyThreads.size > 0) {
         this.scheduleFlush();
@@ -926,8 +932,15 @@ export class CloudSyncEngine {
           this.inflightThreads.has(scope.threadId) ||
           this.pendingConflictBases.has(scope.threadId);
 
-        if (hasLocalEdit || uploadCompletedDuringFetch) {
+        if (hasLocalEdit) {
           this.pendingRemoteResync = true;
+
+          return;
+        }
+
+        if (uploadCompletedDuringFetch) {
+          // Thread is now clean; re-fetch immediately so any newer Cloud edit that landed after our upload is applied before a future local write.
+          void this.handleRemoteChange(scope);
 
           return;
         }
@@ -1043,21 +1056,34 @@ export class CloudSyncEngine {
             // Re-check dirty/in-flight/conflicted and upload generation after the async fetch so stale responses never overwrite newer local state.
             const fetched: Record<string, ThreadData> = {};
 
+            const refetchCleanIds: string[] = [];
+
             for (const [id, data] of Object.entries(res.threads ?? {})) {
               if (this.conflictedThreads.has(id)) continue;
 
-              if (
+              const hasLocalEdit =
                 this.dirtyThreads.has(id) ||
                 this.inflightThreads.has(id) ||
-                this.pendingConflictBases.has(id) ||
-                (this.threadUploadGen.get(id) ?? 0) !==
-                  (gensBefore.get(id) ?? 0)
-              ) {
+                this.pendingConflictBases.has(id);
+
+              if (hasLocalEdit) {
                 this.pendingRemoteResync = true;
                 continue;
               }
 
+              if (
+                (this.threadUploadGen.get(id) ?? 0) !==
+                (gensBefore.get(id) ?? 0)
+              ) {
+                refetchCleanIds.push(id);
+                continue;
+              }
+
               fetched[id] = data;
+            }
+
+            for (const id of refetchCleanIds) {
+              void this.handleRemoteChange({threadId: id});
             }
 
             if (Object.keys(fetched).length === 0) continue;
