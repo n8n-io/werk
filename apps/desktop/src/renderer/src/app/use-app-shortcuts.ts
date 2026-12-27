@@ -34,6 +34,8 @@ interface Options {
   onArchiveThreadKey(): void;
   /** Cmd+T: the new-artefact tab. */
   onNewTabKey(): void;
+  /** Cmd+Shift+B: a new built-in browser tab in the focused pane. */
+  onNewBrowserKey(): void;
   /** Cmd+D (right) and Cmd+Shift+D (bottom): splits the focused pane with the new-artefact page. */
   onSplitKey(edge: 'right' | 'bottom'): void;
   /** Cmd+,: Settings. */
@@ -83,6 +85,7 @@ export function useAppShortcuts({
   onNewSubThreadKey,
   onArchiveThreadKey,
   onNewTabKey,
+  onNewBrowserKey,
   onSplitKey,
   onSettingsKey,
   onCycleTab,
@@ -212,6 +215,16 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     palette.current?.toggle();
+  });
+
+  // Cmd+Shift+B (Ctrl+Shift+B elsewhere) opens a new built-in browser tab in the focused pane.
+  useCaptureKey(e => {
+    if (!isShortcut('new-browser', e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    palette.current?.close();
+    setQuickOpen(false);
+    onNewBrowserKey();
   });
 
   // Cmd+D (split right) and Cmd+Shift+D (split down), as in iTerm: opens the new-artefact page in a split pane.
