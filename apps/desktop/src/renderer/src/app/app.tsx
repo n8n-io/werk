@@ -7839,10 +7839,8 @@ export function App() {
                         />
                       }
                       onOpenThread={() => {
-                        dispatch({type: 'uncover', kind: 'usage'});
-                        dispatch({type: 'uncover', kind: 'project'});
-                        dispatch({type: 'uncover', kind: 'hub'});
-                        dispatch({type: 'uncover', kind: 'mod'});
+                        // This also clears a rail cover preserved underneath Usage.
+                        dispatch({type: 'leave'});
                       }}
                       onOpenConflicts={openConflicts}
                       onOpenPr={target => void openPr(target)}

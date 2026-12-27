@@ -72,3 +72,21 @@ test('opening another cover from Usage closes Usage', async () => {
   assert.deepEqual(memory.covers, [{kind: 'rail', page: 'memory'}]);
   assert.deepEqual(frontCover(memory), {kind: 'rail', page: 'memory'});
 });
+
+test('leaving for a thread clears Usage and the cover underneath it', async () => {
+  const {frontCover, viewReducer} = await load();
+  const bots = viewReducer(conversation, {
+    type: 'cover',
+    cover: {kind: 'rail', page: 'bots'},
+  });
+
+  const usage = viewReducer(bots, {
+    type: 'cover',
+    cover: {kind: 'usage'},
+  });
+
+  const thread = viewReducer(usage, {type: 'leave'});
+
+  assert.deepEqual(thread.covers, []);
+  assert.equal(frontCover(thread), undefined);
+});
