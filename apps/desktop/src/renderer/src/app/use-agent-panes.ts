@@ -6,7 +6,14 @@ import type {
   ThreadPaneTab,
   ThreadUiLayout,
 } from '@n8n-werk/protocol/host-api/panes';
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type {FileTab} from '@/features/artifacts/file-tabs';
 import type {Artifacts, ArtifactTab} from '@/features/artifacts/model';
@@ -44,6 +51,16 @@ export interface AgentPanesOptions {
     canGoForward: boolean;
     threadId: string;
   }[];
+  /** All open browser tabs across every thread, used to open/reuse tabs for inactive threads. */
+  allBrowserTabs?: readonly {
+    id: string;
+    url: string;
+    title: string;
+    loading: boolean;
+    canGoBack: boolean;
+    canGoForward: boolean;
+    threadId: string;
+  }[];
   toolTabs: readonly {id: string; name?: string}[];
   modSnapshot: ModUiSnapshot;
   isPinned: (id: string) => boolean;
@@ -72,7 +89,9 @@ export interface AgentPanesOptions {
     instanceKey?: string;
     params?: Record<string, unknown>;
   }) => string;
-  openBrowserUrl: (url: string) => Promise<string | null>;
+  /** Whether this client can open built-in browser tabs (true on Electron desktop, false on web/remote). */
+  canOpenBrowser?: boolean;
+  openBrowserUrl: (url: string, threadId: string) => Promise<string | null>;
   closeTabNow: (id: string) => void;
   leaveOverlay: () => void;
 }
@@ -122,6 +141,43 @@ export function useAgentPanes(opts: AgentPanesOptions): {
   const agentFocusedTabRef = useRef<string | null>(null);
   // Incremented when a turn ends or thread changes so slow async opens don't leak temporary tabs.
   const turnGenRef = useRef(0);
+
+  // Queued pane actions for inactive threads, replayed one per render when the user switches back.
+  type PendingPaneAction =
+    | {
+        kind: 'place';
+        tabId: string;
+        alreadyOpen: boolean;
+        cmd: Extract<PaneCommand, {action: 'open'}>;
+        prefer?: (id: string) => boolean;
+      }
+    | {
+        kind: 'command';
+        cmd: PaneCommand;
+      };
+
+  const pendingByThread = useRef<Map<string, PendingPaneAction[]>>(new Map());
+  const [flushTick, setFlushTick] = useState(0);
+
+  const enqueuePending = useCallback(
+    (tid: string, action: PendingPaneAction) => {
+      let queue = pendingByThread.current.get(tid);
+
+      if (!queue) {
+        queue = [];
+        pendingByThread.current.set(tid, queue);
+      }
+
+      if (queue.length >= 50) queue.shift();
+      queue.push(action);
+
+      if (pendingByThread.current.size > 100) {
+        const oldest = pendingByThread.current.keys().next().value;
+        if (oldest && oldest !== tid) pendingByThread.current.delete(oldest);
+      }
+    },
+    [],
+  );
 
   const getTempSet = useCallback((tid: string): Set<string> => {
     let set = tempByThread.current.get(tid);
@@ -395,265 +451,386 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     scheduleLayoutPush,
   ]);
 
-  // Execute agent pane commands pushed from the host (`werk_panes`).
-  useEffect(() => {
-    const ack = (
-      requestId: string | undefined,
-      ok: boolean,
-      error?: string,
-    ) => {
+  const ackPaneCommand = useCallback(
+    (requestId: string | undefined, ok: boolean, error?: string) => {
       if (!requestId) return;
       void host
         .ackPaneCommand({requestId, ok, ...(error ? {error} : {})})
         .catch(() => {});
-    };
+    },
+    [],
+  );
 
-    const off = host.onPaneCommand((cmd: PaneCommand) => {
-      const cur = optsRef.current;
-      const startGen = turnGenRef.current;
+  const placeOpened = useCallback(
+    (
+      cmd: Extract<PaneCommand, {action: 'open'}>,
+      tabId: string,
+      alreadyOpen: boolean,
+      startGen: number | null,
+      prefer?: (id: string) => boolean,
+    ) => {
+      const latest = optsRef.current;
 
-      // Ignore commands for other threads so an inactive client does not reject a command another client is applying.
-      if (!cur.threadId || cmd.threadId !== cur.threadId) return;
-
-      if (cmd.action === 'close') {
-        if (cmd.tabId === CHAT) {
-          ack(cmd.requestId, false, 'Cannot close the chat tab.');
-
-          return;
-        }
-
-        markTemporary(cur.threadId, cmd.tabId, false);
-        cur.closeTabNow(cmd.tabId);
-        ack(cmd.requestId, true);
-
-        return;
-      }
-
-      if (cmd.action === 'move') {
-        cur.placeTab(cmd.tabId, {
-          ...(cmd.pane ? {pane: cmd.pane} : {}),
-          ...(cmd.split ? {split: cmd.split} : {}),
-          focus: false,
-        });
-
-        ack(cmd.requestId, true);
-
-        return;
-      }
-
-      const placeOpened = (
-        tabId: string,
-        alreadyOpen: boolean,
-        prefer?: (id: string) => boolean,
-      ) => {
-        const latest = optsRef.current;
-
-        if (!latest.threadId || cmd.threadId !== latest.threadId) {
-          ack(
-            cmd.requestId,
-            false,
-            'User switched to another thread before the tab finished opening.',
-          );
-
-          return;
-        }
-
-        // If an async open for a newly created temporary tab finished after the turn ended, close it right away unless pinned.
-        if (
-          cmd.keepOpen === false &&
-          !alreadyOpen &&
-          !latest.running &&
-          turnGenRef.current !== startGen
-        ) {
-          if (tabId !== CHAT && !latest.isPinned(tabId)) {
-            latest.closeTabNow(tabId);
-          }
-
-          ack(cmd.requestId, true);
-
-          return;
-        }
-
-        latest.leaveOverlay();
-
-        if (cmd.focus && cmd.keepOpen === false && !alreadyOpen) {
-          agentFocusedTabRef.current = tabId;
-        }
-
-        latest.placeTab(tabId, {
-          ...(cmd.pane ? {pane: cmd.pane} : {}),
-          ...(cmd.split ? {split: cmd.split} : {}),
-          focus: cmd.focus ?? false,
+      if (!latest.threadId || cmd.threadId !== latest.threadId) {
+        enqueuePending(cmd.threadId, {
+          kind: 'place',
+          tabId,
+          alreadyOpen,
+          cmd: {...cmd, requestId: undefined},
           ...(prefer ? {prefer} : {}),
         });
 
-        // Never mark a pre-existing user tab as temporary so turn-end cleanup only closes agent-created tabs.
-        if (cmd.keepOpen === false && !alreadyOpen) {
-          markTemporary(latest.threadId, tabId, true);
-        } else if (cmd.keepOpen === true) {
-          markTemporary(latest.threadId, tabId, false);
+        ackPaneCommand(cmd.requestId, true);
+
+        return;
+      }
+
+      // Skip placing a browser tab that was already closed while queued.
+      if (
+        isBrowserTabId(tabId) &&
+        !latest.browserTabs.some(t => t.id === tabId)
+      ) {
+        ackPaneCommand(cmd.requestId, true);
+
+        return;
+      }
+
+      // If an async or queued open for a newly created temporary tab finished after the turn ended, close it right away unless pinned.
+      const turnEnded =
+        !latest.running &&
+        (startGen === null || turnGenRef.current !== startGen);
+
+      if (cmd.keepOpen === false && !alreadyOpen && turnEnded) {
+        if (tabId !== CHAT && !latest.isPinned(tabId)) {
+          latest.closeTabNow(tabId);
         }
 
-        ack(cmd.requestId, true);
-      };
+        ackPaneCommand(cmd.requestId, true);
 
-      const {target} = cmd;
+        return;
+      }
 
-      if (target.kind === 'file') {
-        const openAt = (id: string, alreadyOpen: boolean) => {
-          if (target.line) optsRef.current.revealFileLine(id, target.line);
-          placeOpened(id, alreadyOpen);
-        };
+      latest.leaveOverlay();
 
-        if (cur.cloudThread) {
-          const existing = cur.fileTabs.find(t => t.path === target.path);
-          openAt(cur.openFileTab(target.path), Boolean(existing));
+      if (cmd.focus && cmd.keepOpen === false && !alreadyOpen) {
+        agentFocusedTabRef.current = tabId;
+      }
+
+      latest.placeTab(tabId, {
+        ...(cmd.pane ? {pane: cmd.pane} : {}),
+        ...(cmd.split ? {split: cmd.split} : {}),
+        focus: cmd.focus ?? false,
+        ...(prefer ? {prefer} : {}),
+      });
+
+      // Never mark a pre-existing user tab as temporary so turn-end cleanup only closes agent-created tabs.
+      if (cmd.keepOpen === false && !alreadyOpen) {
+        markTemporary(latest.threadId, tabId, true);
+      } else if (cmd.keepOpen === true) {
+        markTemporary(latest.threadId, tabId, false);
+      }
+
+      ackPaneCommand(cmd.requestId, true);
+    },
+    [ackPaneCommand, enqueuePending, markTemporary],
+  );
+
+  const openBrowserCommand = useCallback(
+    (
+      cmd: Extract<PaneCommand, {action: 'open'}>,
+      url: string | undefined,
+      active: boolean,
+      startGen: number | null,
+    ) => {
+      const cur = optsRef.current;
+      // On a web/remote client that cannot open browser tabs, ignore background commands so a desktop client can handle them.
+      if (!active && cur.canOpenBrowser === false) return;
+
+      const threadBrowsers = active
+        ? cur.browserTabs
+        : (cur.allBrowserTabs ?? cur.browserTabs).filter(
+            t => t.threadId === cmd.threadId,
+          );
+
+      if (url) {
+        const existing = threadBrowsers.find(t => t.url === url);
+
+        if (existing) {
+          placeOpened(cmd, existing.id, true, startGen, isBrowserTabId);
 
           return;
         }
 
-        void host.findFile(target.path).then(
-          found => {
-            if (optsRef.current.threadId !== cmd.threadId) {
-              ack(
+        void cur.openBrowserUrl(url, cmd.threadId).then(
+          id => {
+            if (!id) {
+              ackPaneCommand(
                 cmd.requestId,
                 false,
-                'User switched to another thread before the file opened.',
+                'Could not open browser tab.',
               );
 
               return;
             }
 
-            const resolvedPath = found
-              ? `${found.folder}/${found.relative}`
-              : target.path;
-
-            const existing = optsRef.current.fileTabs.find(
-              t => t.path === resolvedPath || t.path === target.path,
-            );
-
-            openAt(
-              found
-                ? optsRef.current.openProjectFile(resolvedPath)
-                : optsRef.current.openFileTab(target.path),
-              Boolean(existing),
-            );
+            placeOpened(cmd, id, false, startGen, isBrowserTabId);
           },
-          () => {
-            if (optsRef.current.threadId !== cmd.threadId) {
-              ack(
-                cmd.requestId,
-                false,
-                'User switched to another thread before the file opened.',
-              );
-
-              return;
-            }
-
-            const existing = optsRef.current.fileTabs.find(
-              t => t.path === target.path,
-            );
-
-            openAt(optsRef.current.openFileTab(target.path), Boolean(existing));
-          },
+          () =>
+            ackPaneCommand(cmd.requestId, false, 'Could not open browser tab.'),
         );
 
         return;
       }
 
-      if (target.kind === 'artifact') {
+      const latestBrowser = threadBrowsers.at(-1);
+
+      if (latestBrowser) {
+        placeOpened(cmd, latestBrowser.id, true, startGen, isBrowserTabId);
+      } else {
+        ackPaneCommand(
+          cmd.requestId,
+          false,
+          'No browser tab is currently open.',
+        );
+      }
+    },
+    [ackPaneCommand, placeOpened],
+  );
+
+  const openFileCommand = useCallback(
+    (
+      cmd: Extract<PaneCommand, {action: 'open'}>,
+      target: Extract<
+        Extract<PaneCommand, {action: 'open'}>['target'],
+        {kind: 'file'}
+      >,
+      startGen: number | null,
+    ) => {
+      const cur = optsRef.current;
+
+      const openAt = (id: string, alreadyOpen: boolean) => {
+        if (target.line) optsRef.current.revealFileLine(id, target.line);
+        placeOpened(cmd, id, alreadyOpen, startGen);
+      };
+
+      if (cur.cloudThread) {
+        const existing = cur.fileTabs.find(t => t.path === target.path);
+        openAt(cur.openFileTab(target.path), Boolean(existing));
+
+        return;
+      }
+
+      const deferIfSwitched = (): boolean => {
+        if (optsRef.current.threadId === cmd.threadId) return false;
+
+        enqueuePending(cmd.threadId, {
+          kind: 'command',
+          cmd: {...cmd, requestId: undefined},
+        });
+
+        ackPaneCommand(cmd.requestId, true);
+
+        return true;
+      };
+
+      void host.findFile(target.path).then(
+        found => {
+          if (deferIfSwitched()) return;
+
+          const resolvedPath = found
+            ? `${found.folder}/${found.relative}`
+            : target.path;
+
+          const existing = optsRef.current.fileTabs.find(
+            t => t.path === resolvedPath || t.path === target.path,
+          );
+
+          openAt(
+            found
+              ? optsRef.current.openProjectFile(resolvedPath)
+              : optsRef.current.openFileTab(target.path),
+            Boolean(existing),
+          );
+        },
+        () => {
+          if (deferIfSwitched()) return;
+
+          const existing = optsRef.current.fileTabs.find(
+            t => t.path === target.path,
+          );
+
+          openAt(optsRef.current.openFileTab(target.path), Boolean(existing));
+        },
+      );
+    },
+    [ackPaneCommand, enqueuePending, placeOpened],
+  );
+
+  const openModCommand = useCallback(
+    (
+      cmd: Extract<PaneCommand, {action: 'open'}>,
+      target: Extract<
+        Extract<PaneCommand, {action: 'open'}>['target'],
+        {kind: 'mod'}
+      >,
+      startGen: number | null,
+    ) => {
+      const cur = optsRef.current;
+      const enabled = (cur.modSnapshot.artifacts ?? []).some(
+        a =>
+          a.modId === target.modId &&
+          a.id === target.artifactId &&
+          isModEnabledForWorkspace(
+            cur.modSnapshot,
+            a.modId,
+            cur.targetWorkspaceId,
+          ),
+      );
+
+      if (!enabled) {
+        ackPaneCommand(
+          cmd.requestId,
+          false,
+          `Mod artifact "${target.modId}/${target.artifactId}" is not enabled in this workspace.`,
+        );
+
+        return;
+      }
+
+      const existing = cur.modArtifactTabs.find(
+        t =>
+          t.modId === target.modId &&
+          t.artifactId === target.artifactId &&
+          (t.instanceKey ?? undefined) === (target.instanceKey ?? undefined),
+      );
+
+      const id = cur.openModArtifactTab({
+        modId: target.modId,
+        artifactId: target.artifactId,
+        ...(target.instanceKey ? {instanceKey: target.instanceKey} : {}),
+        ...(target.params ? {params: target.params} : {}),
+        ...(target.title ? {title: target.title} : {}),
+      });
+
+      placeOpened(cmd, id, Boolean(existing), startGen);
+    },
+    [ackPaneCommand, placeOpened],
+  );
+
+  const runCommand = useCallback(
+    (cmd: PaneCommand, fromQueue = false) => {
+      const cur = optsRef.current;
+      const active = Boolean(cur.threadId && cmd.threadId === cur.threadId);
+      const startGen = active ? turnGenRef.current : null;
+
+      if (cmd.action === 'close' && cmd.tabId === CHAT) {
+        ackPaneCommand(cmd.requestId, false, 'Cannot close the chat tab.');
+
+        return;
+      }
+
+      // Browser tabs are owned per thread in Electron main, so they can open and navigate in the background.
+      if (cmd.action === 'open' && cmd.target.kind === 'browser') {
+        openBrowserCommand(cmd, cmd.target.url, active, startGen);
+
+        return;
+      }
+
+      if (!active) {
+        enqueuePending(cmd.threadId, {
+          kind: 'command',
+          cmd: {...cmd, requestId: undefined},
+        });
+
+        ackPaneCommand(cmd.requestId, true);
+
+        return;
+      }
+
+      if (
+        fromQueue &&
+        cmd.action === 'open' &&
+        cmd.keepOpen === false &&
+        !cur.running
+      ) {
+        return;
+      }
+
+      if (cmd.action === 'close') {
+        markTemporary(cmd.threadId, cmd.tabId, false);
+        cur.closeTabNow(cmd.tabId);
+        ackPaneCommand(cmd.requestId, true);
+
+        return;
+      }
+
+      if (cmd.action === 'move') {
+        if (!fromQueue || cur.panes.some(p => p.tabs.includes(cmd.tabId))) {
+          cur.placeTab(cmd.tabId, {
+            ...(cmd.pane ? {pane: cmd.pane} : {}),
+            ...(cmd.split ? {split: cmd.split} : {}),
+            focus: false,
+          });
+        }
+
+        ackPaneCommand(cmd.requestId, true);
+
+        return;
+      }
+
+      const {target} = cmd;
+
+      if (target.kind === 'file') {
+        openFileCommand(cmd, target, startGen);
+      } else if (target.kind === 'artifact') {
         const existing = cur.artifactTabs.find(t => t.group === target.group);
+
         const id = cur.openArtifactTab({
           group: target.group,
           n: target.version ?? null,
           page: target.page ?? 0,
         });
 
-        placeOpened(id, Boolean(existing));
-
-        return;
+        placeOpened(cmd, id, Boolean(existing), startGen);
+      } else if (target.kind === 'mod') {
+        openModCommand(cmd, target, startGen);
       }
+    },
+    [
+      ackPaneCommand,
+      enqueuePending,
+      markTemporary,
+      openBrowserCommand,
+      openFileCommand,
+      openModCommand,
+      placeOpened,
+    ],
+  );
 
-      if (target.kind === 'mod') {
-        const enabled = (cur.modSnapshot.artifacts ?? []).some(
-          a =>
-            a.modId === target.modId &&
-            a.id === target.artifactId &&
-            isModEnabledForWorkspace(
-              cur.modSnapshot,
-              a.modId,
-              cur.targetWorkspaceId,
-            ),
-        );
+  // Execute agent pane commands pushed from the host (`werk_panes`).
+  useEffect(() => host.onPaneCommand(cmd => runCommand(cmd)), [runCommand]);
 
-        if (!enabled) {
-          ack(
-            cmd.requestId,
-            false,
-            `Mod artifact "${target.modId}/${target.artifactId}" is not enabled in this workspace.`,
-          );
+  // Replay pane actions queued while this thread was inactive, one per render so each placeTab sees the updated layout.
+  useEffect(() => {
+    if (!threadId) return;
+    const queue = pendingByThread.current.get(threadId);
+    const next = queue?.shift();
+    if (!queue || !next) return;
 
-          return;
-        }
+    if (queue.length === 0) {
+      pendingByThread.current.delete(threadId);
+    }
 
-        const existing = cur.modArtifactTabs.find(
-          t =>
-            t.modId === target.modId &&
-            t.artifactId === target.artifactId &&
-            (t.instanceKey ?? undefined) === (target.instanceKey ?? undefined),
-        );
+    if (next.kind === 'place') {
+      placeOpened(next.cmd, next.tabId, next.alreadyOpen, null, next.prefer);
+    } else {
+      runCommand(next.cmd, true);
+    }
 
-        const id = cur.openModArtifactTab({
-          modId: target.modId,
-          artifactId: target.artifactId,
-          ...(target.instanceKey ? {instanceKey: target.instanceKey} : {}),
-          ...(target.params ? {params: target.params} : {}),
-          ...(target.title ? {title: target.title} : {}),
-        });
-
-        placeOpened(id, Boolean(existing));
-
-        return;
-      }
-
-      if (target.kind === 'browser') {
-        if (target.url) {
-          const existing = cur.browserTabs.find(t => t.url === target.url);
-
-          if (existing) {
-            placeOpened(existing.id, true, isBrowserTabId);
-
-            return;
-          }
-
-          void cur.openBrowserUrl(target.url).then(
-            id => {
-              if (!id) {
-                ack(cmd.requestId, false, 'Could not open browser tab.');
-
-                return;
-              }
-
-              placeOpened(id, false, isBrowserTabId);
-            },
-            () => ack(cmd.requestId, false, 'Could not open browser tab.'),
-          );
-
-          return;
-        }
-
-        const latestBrowser = cur.browserTabs.at(-1);
-
-        if (latestBrowser) {
-          placeOpened(latestBrowser.id, true, isBrowserTabId);
-        } else {
-          ack(cmd.requestId, false, 'No browser tab is currently open.');
-        }
-      }
-    });
-
-    return off;
-  }, [markTemporary]);
+    if (queue.length > 0) {
+      setFlushTick(t => t + 1);
+    }
+  }, [threadId, flushTick, placeOpened, runCommand]);
 
   // Agent browser auto-placement: places agent browser tabs in the right split lane beside chat.
   const onAgentBrowserOpen = useCallback((tabId: string) => {
