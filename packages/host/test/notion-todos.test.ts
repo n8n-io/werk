@@ -2152,4 +2152,73 @@ describe('notion official MCP protocol and URL scopes', () => {
       ['Open', 'Closed'],
     );
   });
+
+  it('ignores view URLs inside property descriptions and keeps shared custom title columns readable', async () => {
+    const viewUrl =
+      'https://www.notion.so/acme/db111111111111111111111111111111?v=22222222222222222222222222222222';
+
+    const {mcp} = fakeMcp({
+      'notion-fetch': () =>
+        json({
+          text: [
+            '<database><data-sources>',
+            '<data-source url="collection://ds-1"><data-source-state>',
+            JSON.stringify({
+              name: 'Source One',
+              schema: {
+                Deliverable: {type: 'title'},
+                Stage: {type: 'text'},
+                State: {
+                  type: 'status',
+                  groups: {
+                    to_do: [{name: 'Open'}],
+                    complete: [{name: 'Done'}],
+                  },
+                },
+              },
+            }),
+            '</data-source-state></data-source>',
+            '<data-source url="collection://ds-2"><data-source-state>',
+            JSON.stringify({
+              name: 'Source Two',
+              schema: {
+                Deliverable: {
+                  type: 'title',
+                  description: `See ${viewUrl}`,
+                },
+                Stage: {
+                  type: 'select',
+                  options: [{name: 'Open'}, {name: 'Done'}],
+                },
+              },
+            }),
+            '</data-source-state></data-source>',
+            '</data-sources></database>',
+          ].join('\n'),
+        }),
+      'notion-query-data-sources': () =>
+        json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(11),
+              Deliverable: 'Ship Q4 launch checklist',
+              Stage: 'Do not overwrite these notes',
+              State: 'Open',
+            },
+          ],
+        }),
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: viewUrl,
+    });
+
+    assert.equal(synced.items.length, 1);
+    assert.equal(synced.items[0]!.title, 'Ship Q4 launch checklist');
+    assert.deepEqual(synced.items[0]!.statusOptions, []);
+    assert.equal(synced.items[0]!.statusProperty, undefined);
+  });
 });

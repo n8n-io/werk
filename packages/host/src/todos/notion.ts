@@ -721,6 +721,48 @@ function notionViewId(url: string): string | undefined {
   return raw ? raw.replace(/-/g, '').toLowerCase() : undefined;
 }
 
+function sharedTitleSchema(
+  dataSources: NotionDataSource[],
+): NotionSchema | null {
+  let sharedTitle: string | null = null;
+
+  for (const ds of dataSources) {
+    if (!ds.schema) return null;
+
+    const titleProps = [...ds.schema.entries()]
+      .filter(([, prop]) => prop.type === 'title')
+      .map(([name]) => name);
+
+    if (titleProps.length !== 1) return null;
+    const titleName = titleProps[0]!;
+
+    if (sharedTitle === null) {
+      sharedTitle = titleName;
+    } else if (sharedTitle !== titleName) {
+      return null;
+    }
+  }
+
+  if (!sharedTitle) return null;
+
+  // Read-only title-only schema: preserves custom title reading while keeping status writes disabled.
+  return new Map([[sharedTitle, {type: 'title', options: [], readOnly: true}]]);
+}
+
+function viewBlockHasId(body: string, viewId: string): boolean {
+  const withoutState = body.replace(
+    /<data-source-state>[\s\S]*?<\/data-source-state>/gi,
+    '',
+  );
+
+  for (const vm of withoutState.matchAll(/<view\b[^>]*\burl="([^"]+)"/gi)) {
+    const declaredId = notionViewId(vm[1] ?? '');
+    if (declaredId === viewId) return true;
+  }
+
+  return false;
+}
+
 function resolveNotionViewSource(
   url: string,
   text: string,
@@ -743,9 +785,8 @@ function resolveNotionViewSource(
       )) {
         const dsUrl = m[1];
         const body = m[2] ?? '';
-        const normalizedBody = body.replace(/-/g, '').toLowerCase();
 
-        if (dsUrl && normalizedBody.includes(viewId)) {
+        if (dsUrl && viewBlockHasId(body, viewId)) {
           matchedUrls.add(dsUrl);
         }
       }
@@ -757,8 +798,8 @@ function resolveNotionViewSource(
       }
     }
 
-    // Multiple data sources and the view's source is ambiguous: disable status writes.
-    return {url, schema: null};
+    // Multiple data sources and the view's source is ambiguous: keep shared title reading, disable status writes.
+    return {url, schema: sharedTitleSchema(dataSources)};
   }
 
   const stateBlocks = unwrapped.match(/<data-source-state>/gi);
