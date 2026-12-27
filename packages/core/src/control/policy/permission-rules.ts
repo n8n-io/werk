@@ -156,8 +156,15 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
 
     case 'external': {
       if (action.kind !== 'external') return false;
-      const dir = action.directory.replaceAll('\\', '/');
-      const ruleDir = m.directory.replaceAll('\\', '/');
+      const win =
+        /^[a-zA-Z]:[\\/]|^\\\\/.test(m.directory) &&
+        /^[a-zA-Z]:[\\/]|^\\\\/.test(action.directory);
+
+      const dir = win
+        ? action.directory.replaceAll('\\', '/')
+        : action.directory;
+
+      const ruleDir = win ? m.directory.replaceAll('\\', '/') : m.directory;
 
       return (
         dir === ruleDir ||
