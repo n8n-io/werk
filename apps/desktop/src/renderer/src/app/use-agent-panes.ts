@@ -257,6 +257,17 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     tabMetaRef.current = tabMeta;
   });
 
+  const clientIdRef = useRef<string | null>(null);
+
+  const getClientId = useCallback((): string => {
+    clientIdRef.current ??=
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `client-${Math.random().toString(36).slice(2)}`;
+
+    return clientIdRef.current;
+  }, []);
+
   const buildSnapshot = useCallback((): {
     tid: string;
     layout: ThreadUiLayout;
@@ -278,6 +289,10 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     const layout: ThreadUiLayout = {
       threadWidth: Math.round(width),
       canSplit: cur.canSplit,
+      clientId: getClientId(),
+      ...(cur.canOpenBrowser !== undefined
+        ? {canOpenBrowser: cur.canOpenBrowser}
+        : {}),
       leftSidebarOpen: cur.leftSidebarOpen,
       rightPanelOpen: cur.rightSidebarOpen,
       panes: cur.panes.map(p => ({
@@ -308,7 +323,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     };
 
     return {tid, layout, serialized: JSON.stringify({tid, layout})};
-  }, []);
+  }, [getClientId]);
 
   const pushLayoutNow = useCallback(() => {
     const snap = buildSnapshot();
@@ -509,18 +524,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     [],
   );
 
-  const clientIdRef = useRef<string | null>(null);
-
-  const getClientId = useCallback((): string => {
-    clientIdRef.current ??=
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `client-${Math.random().toString(36).slice(2)}`;
-
-    return clientIdRef.current;
-  }, []);
-
-  // Deduplicate requestIds so a delayed ack or fallback delivery never executes the same command twice.
+  // Deduplicate requestIds so a repeated delivery never executes the same command twice.
   const handledRequestIdsRef = useRef<Set<string>>(new Set());
 
   const claimRequestId = useCallback((requestId: string | undefined) => {
@@ -536,30 +540,6 @@ export function useAgentPanes(opts: AgentPanesOptions): {
 
     return true;
   }, []);
-
-  const acceptPaneCommand = useCallback((requestId: string | undefined) => {
-    if (!requestId) return;
-    void host
-      .ackPaneCommand({requestId, ok: true, accepted: true})
-      .catch(() => {});
-  }, []);
-
-  const reportInactiveCommand = useCallback(
-    (requestId: string | undefined, canOpenBrowser: boolean | undefined) => {
-      if (!requestId) return;
-
-      void host
-        .ackPaneCommand({
-          requestId,
-          ok: true,
-          inactive: true,
-          clientId: getClientId(),
-          ...(canOpenBrowser !== undefined ? {canOpenBrowser} : {}),
-        })
-        .catch(() => {});
-    },
-    [getClientId],
-  );
 
   const deferPlacement = useCallback(
     (
@@ -611,6 +591,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       alreadyOpen: boolean,
       startGen: number | null,
       prefer?: (id: string) => boolean,
+      fromQueue = false,
     ) => {
       const latest = optsRef.current;
 
@@ -631,10 +612,9 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       }
 
       // For replayed placements, check tempByThread so a later keepOpen:true command is respected.
-      const isTemporary =
-        startGen === null
-          ? Boolean(tempByThread.current.get(cmd.threadId)?.has(tabId))
-          : cmd.keepOpen === false && !alreadyOpen;
+      const isTemporary = fromQueue
+        ? Boolean(tempByThread.current.get(cmd.threadId)?.has(tabId))
+        : cmd.keepOpen === false && !alreadyOpen;
 
       // If an async or queued open for a newly created temporary tab finished after the turn ended, close it right away unless pinned.
       const turnEnded =
@@ -702,8 +682,6 @@ export function useAgentPanes(opts: AgentPanesOptions): {
           return Promise.resolve();
         }
 
-        if (active) acceptPaneCommand(cmd.requestId);
-
         return cur.openBrowserUrl(url, cmd.threadId).then(
           id => {
             if (!id) {
@@ -737,7 +715,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
 
       return Promise.resolve();
     },
-    [acceptPaneCommand, ackPaneCommand, placeOpened],
+    [ackPaneCommand, placeOpened],
   );
 
   const openFileCommand = useCallback(
@@ -783,8 +761,6 @@ export function useAgentPanes(opts: AgentPanesOptions): {
         return true;
       };
 
-      acceptPaneCommand(cmd.requestId);
-
       return host.findFile(target.path).then(
         found => {
           if (deferIfSwitched()) return;
@@ -815,7 +791,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
         },
       );
     },
-    [acceptPaneCommand, ackPaneCommand, enqueuePending, placeOpened],
+    [ackPaneCommand, enqueuePending, placeOpened],
   );
 
   const openModCommand = useCallback(
@@ -873,18 +849,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     (cmd: PaneCommand): Promise<void> => {
       const cur = optsRef.current;
 
-      // Phase 1: report that this client does not have the target thread active; wait for host assignment.
-      if (!cmd.background) {
-        reportInactiveCommand(cmd.requestId, cur.canOpenBrowser);
-
-        return Promise.resolve();
-      }
-
-      // Phase 2: only the client assigned by the host handles the background command.
-      if (cmd.targetClientId && cmd.targetClientId !== getClientId()) {
-        return Promise.resolve();
-      }
-
+      if (!cmd.background) return Promise.resolve();
       if (!claimRequestId(cmd.requestId)) return Promise.resolve();
 
       if (cmd.action === 'close' && cmd.tabId === CHAT) {
@@ -924,16 +889,18 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       ackPaneCommand,
       claimRequestId,
       enqueuePending,
-      getClientId,
       markTemporary,
       openBrowserCommand,
       removePendingPlacements,
-      reportInactiveCommand,
     ],
   );
 
   const runCommand = useCallback(
     (cmd: PaneCommand, fromQueue = false): Promise<void> => {
+      if (cmd.targetClientId && cmd.targetClientId !== getClientId()) {
+        return Promise.resolve();
+      }
+
       const cur = optsRef.current;
       const active = Boolean(cur.threadId && cmd.threadId === cur.threadId);
       const startGen = active ? turnGenRef.current : null;
@@ -944,8 +911,14 @@ export function useAgentPanes(opts: AgentPanesOptions): {
 
       if (!claimRequestId(cmd.requestId)) return Promise.resolve();
 
-      if (cmd.action === 'close' && cmd.tabId === CHAT) {
-        ackPaneCommand(cmd.requestId, false, 'Cannot close the chat tab.');
+      if (cmd.action === 'close') {
+        if (cmd.tabId === CHAT) {
+          ackPaneCommand(cmd.requestId, false, 'Cannot close the chat tab.');
+        } else {
+          markTemporary(cmd.threadId, cmd.tabId, false);
+          cur.closeTabNow(cmd.tabId);
+          ackPaneCommand(cmd.requestId, true);
+        }
 
         return Promise.resolve();
       }
@@ -956,14 +929,6 @@ export function useAgentPanes(opts: AgentPanesOptions): {
         cmd.keepOpen === false &&
         !cur.running
       ) {
-        return Promise.resolve();
-      }
-
-      if (cmd.action === 'close') {
-        markTemporary(cmd.threadId, cmd.tabId, false);
-        cur.closeTabNow(cmd.tabId);
-        ackPaneCommand(cmd.requestId, true);
-
         return Promise.resolve();
       }
 
@@ -1010,6 +975,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     [
       ackPaneCommand,
       claimRequestId,
+      getClientId,
       handleInactiveCommand,
       markTemporary,
       openBrowserCommand,
@@ -1053,7 +1019,15 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     };
 
     if (next.kind === 'place') {
-      placeOpened(next.cmd, next.tabId, next.alreadyOpen, null, next.prefer);
+      placeOpened(
+        next.cmd,
+        next.tabId,
+        next.alreadyOpen,
+        null,
+        next.prefer,
+        true,
+      );
+
       advance();
 
       return;

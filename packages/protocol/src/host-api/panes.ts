@@ -56,6 +56,10 @@ export const ThreadUiLayout = z.object({
   rightPanelDock: z.enum(['right', 'bottom']).optional(),
   threadWidth: z.number().int().min(0).max(20_000),
   canSplit: z.boolean(),
+  /** Stable per-renderer identifier so the host can route pane commands to one specific client. */
+  clientId: z.string().min(1).max(100).optional(),
+  /** Whether the reporting client can open built-in desktop browser tabs. */
+  canOpenBrowser: z.boolean().optional(),
 });
 export type ThreadUiLayout = z.infer<typeof ThreadUiLayout>;
 
@@ -132,14 +136,6 @@ export type PaneCommand = z.infer<typeof PaneCommand>;
 export const PaneCommandAck = z.object({
   requestId: z.string().min(1).max(100),
   ok: z.boolean(),
-  /** Sent immediately by an active client before awaiting an async open so the host does not fall back to inactive clients. */
-  accepted: z.boolean().optional(),
-  /** Sent by an inactive client on phase 1 so the host can assign one background client once no active client owns the thread. */
-  inactive: z.boolean().optional(),
-  /** Stable per-renderer identifier used when the host assigns a background command to one client. */
-  clientId: z.string().min(1).max(100).optional(),
-  /** Whether the reporting client can open built-in desktop browser tabs. */
-  canOpenBrowser: z.boolean().optional(),
   error: z.string().max(500).optional(),
 });
 export type PaneCommandAck = z.infer<typeof PaneCommandAck>;
