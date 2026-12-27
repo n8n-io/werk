@@ -849,6 +849,12 @@ export class MemoryScheduler {
     // A retry after a failure, which on a slow memory model is most often this observation running out of time: each
     // try reads half what the one before did, and leaves the rewrite for later, so it's short and its work is kept.
     const retrying = this.observeFailures > 0;
+    // Only in the background: blocking compaction must reach the running turn to free its space, which a smaller
+    // batch may stop short of.
+    const shrinkBy = skipDurable
+      ? 0
+      : Math.min(this.observeFailures, MAX_OBSERVER_RETRIES);
+
     // During blocking in-turn / overflow compaction (`skipDurable: true`), defer reflection
     // unless the log has crossed the emergency ceiling so a 120–210s Reflector call never
     // stalls a running coding turn. Post-turn background observations still reflect normally.
@@ -860,10 +866,7 @@ export class MemoryScheduler {
       window &&
       Math.max(
         Math.min(MIN_RETRY_BATCH_TOKENS, window * OBSERVER_BATCH_SHARE),
-        Math.floor(
-          (window * OBSERVER_BATCH_SHARE) /
-            2 ** Math.min(this.observeFailures, MAX_OBSERVER_RETRIES),
-        ),
+        Math.floor((window * OBSERVER_BATCH_SHARE) / 2 ** shrinkBy),
       );
 
     const timeout = AbortSignal.timeout(OBSERVATION_TIMEOUT_MS);
