@@ -881,7 +881,10 @@ function ModEventFields({
         </InfoHint>
       )}
       {(spec?.fields ?? []).map(f => {
-        const fieldValues = match[f.key] ?? [];
+        const fieldValues = Object.hasOwn(match, f.key)
+          ? (match[f.key] ?? [])
+          : [];
+
         const anyLabel = f.any ?? `Any ${f.label.toLowerCase()}`;
 
         if (f.projects || f.options?.length) {
@@ -906,25 +909,59 @@ function ModEventFields({
         }
 
         return (
-          <Input
+          <ModFreeTextFieldInput
             key={f.key}
-            aria-label={f.label}
+            label={f.label}
             placeholder={anyLabel}
-            value={fieldValues.join(', ')}
-            onChange={e => {
-              const values = e.target.value
-                .split(',')
-                .map(s => s.trim())
-                .filter(Boolean);
-
+            values={fieldValues}
+            onChange={values => {
               const {[f.key]: _, ...rest} = match;
               setMatch(values.length ? {...rest, [f.key]: values} : rest);
             }}
-            className="h-7 w-36 type-caption"
           />
         );
       })}
     </>
+  );
+}
+
+function parseFreeTextValues(raw: string): string[] {
+  return raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function ModFreeTextFieldInput({
+  label,
+  placeholder,
+  values,
+  onChange,
+}: {
+  label: string;
+  placeholder: string;
+  values: readonly string[];
+  onChange: (values: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  return (
+    <Input
+      aria-label={label}
+      placeholder={placeholder}
+      value={draft ?? values.join(', ')}
+      onFocus={() => setDraft(values.join(', '))}
+      onChange={e => {
+        const raw = e.target.value;
+        setDraft(raw);
+        onChange(parseFreeTextValues(raw));
+      }}
+      onBlur={() => {
+        if (draft !== null) onChange(parseFreeTextValues(draft));
+        setDraft(null);
+      }}
+      className="h-7 w-36 type-caption"
+    />
   );
 }
 

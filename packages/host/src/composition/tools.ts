@@ -315,13 +315,18 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       maxDepth: () => settings.botTeamMaxDepth,
       self: () => {
         const bot = ctx.bots.ofThread(threadId);
-        if (bot) ctx.botEvents?.describe([bot]);
+
+        if (bot) {
+          ctx.botEvents?.describe([bot]);
+          ctx.mods?.describeTriggers([bot]);
+        }
 
         return bot;
       },
       bots: () => {
         const bots = ctx.bots.all();
         ctx.botEvents?.describe(bots);
+        ctx.mods?.describeTriggers(bots);
 
         return bots;
       },
@@ -330,8 +335,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       apps: () => usableApps(ctx),
       appEvents: async () =>
         ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
-      modEvents: () =>
-        settings.featureFlag('mods') ? ctx.mods.listTriggerEvents() : [],
+      modEvents: () => {
+        if (!settings.featureFlag('mods')) return [];
+        const selfBot = ctx.bots.ofThread(threadId);
+
+        if (selfBot) {
+          return ctx.mods.listTriggerEvents({bot: selfBot});
+        }
+
+        const workspaceId = store.thread(threadId)?.projectId;
+
+        return ctx.mods.listTriggerEvents(
+          workspaceId ? {workspaceId} : undefined,
+        );
+      },
       modEventDisplay: (modId, event) =>
         ctx.mods.resolveTriggerDisplay(modId, event),
       knownModel: id => !!settings.model(id),

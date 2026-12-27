@@ -1080,6 +1080,14 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       appTriggers(after),
     );
 
+    const modTriggersOf = (b: BotInput) =>
+      (b.triggers ?? []).filter(t => t.when.source === 'mod');
+
+    const modChanged = !isDeepStrictEqual(
+      modTriggersOf(before),
+      modTriggersOf(after),
+    );
+
     // Workspace names needn't be unique: compare the ids, not the names shown.
     const workspacesChanged = !isDeepStrictEqual(
       before.workspaces ?? [],
@@ -1094,7 +1102,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       modEventDisplay,
     ).filter(
       d =>
-        (d.key === 'triggers' && appChanged) ||
+        (d.key === 'triggers' && (appChanged || modChanged)) ||
         (d.key === 'workspaces' && workspacesChanged) ||
         was.get(d.key)?.text !== d.text,
     );
@@ -1189,14 +1197,16 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
               }
 
               let discovery;
+              let appDiscoveryError: string | undefined;
 
               try {
                 discovery = await deps.appEvents?.();
               } catch {
+                appDiscoveryError =
+                  'Could not discover connected app events. Try again later.';
+
                 if (!modEvents.length) {
-                  return fail(
-                    'Could not discover connected app events. Try again later.',
-                  );
+                  return fail(appDiscoveryError);
                 }
               }
 
@@ -1219,7 +1229,12 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
                 );
 
               const payload = modEvents.length
-                ? {events, modEvents, ...(failed.length ? {failed} : {})}
+                ? {
+                    events,
+                    modEvents,
+                    ...(failed.length ? {failed} : {}),
+                    ...(appDiscoveryError ? {appDiscoveryError} : {}),
+                  }
                 : failed.length
                   ? {events, failed}
                   : events;

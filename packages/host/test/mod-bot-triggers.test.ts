@@ -75,8 +75,13 @@ async function createPipeline() {
   let placeCounter = 0;
   let now = Date.now();
 
+  const managerRef: {current?: ModManager} = {};
+
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
+    allowTrigger: (bot, event) =>
+      event.source !== 'mod' ||
+      (managerRef.current?.isEnabledForBot(event.modId, bot) ?? true),
     makePlace: () => {
       placeCounter++;
 
@@ -126,6 +131,8 @@ async function createPipeline() {
     threads: () => [],
     emitTrigger: event => modTriggers.emit(event),
   });
+
+  managerRef.current = manager;
 
   return {
     dataDir,
@@ -281,12 +288,34 @@ describe('Mod trigger protocol schemas & matching', () => {
           },
         ],
       })),
-      'When Deploy Watch · Deploy failed · Production',
+      'When Deploy Watch · Deploy failed · Environment: Production',
     );
 
     assert.equal(
       describeTrigger(when),
-      'When Deploy watch · Deploy failed · prod',
+      'When Deploy watch · Deploy failed · Env: prod',
+    );
+
+    // Inherited prototype properties must not match unset event fields
+    assert.equal(
+      triggerMatches(
+        {
+          source: 'mod',
+          modId: 'deploy-watch',
+          event: 'deploy.failed',
+          match: {constructor: ['prod']},
+        },
+        {
+          source: 'mod',
+          modId: 'deploy-watch',
+          type: 'deploy.failed',
+          at: Date.now(),
+          fields: {env: 'prod'},
+          summary: 'Deploy failed',
+          details: [],
+        },
+      ),
+      false,
     );
   });
 });
@@ -746,7 +775,7 @@ describe('ModManager ctx.triggers & end-to-end delivery', () => {
       (m, e) => manager.resolveTriggerDisplay(m, e),
     );
 
-    assert.match(guidance, /When PR Radar · PR went stale · High/);
+    assert.match(guidance, /When PR Radar · PR went stale · Priority: High/);
 
     // Regular thread (self() === undefined) can still update a bot while preserving
     // its existing mod trigger even if that mod is currently disabled.
@@ -796,5 +825,198 @@ describe('ModManager ctx.triggers & end-to-end delivery', () => {
     );
 
     await manager.stop();
+  });
+
+  test('enforces mod workspace restrictions on delivery, discovery, and health', async () => {
+    const {userModsDir, manager, bots, posted} = await createPipeline();
+
+    writeMod(
+      userModsDir,
+      'ws-watch',
+      {
+        name: 'WS Watch',
+        version: '0.1.0',
+        permissions: ['bots.triggers'],
+      },
+      `export default {
+        onStart(ctx) {
+          ctx.triggers.register({ id: 'ping', label: 'Ping' });
+          ctx.rpc.handle('fire', () => {
+            ctx.triggers.emit('ping', { summary: 'Ping fired' });
+            return { ok: true };
+          });
+        },
+      };`,
+    );
+
+    await manager.start();
+    await manager.setEnabled('ws-watch', true);
+
+    const botA = bots.save(null, {
+      name: 'Bot A',
+      job: 'Handles ws-a',
+      mcpServers: [],
+      policy: 'auto',
+      routines: [],
+      workspaces: ['ws-a'],
+      triggers: [
+        {
+          when: {source: 'mod', modId: 'ws-watch', event: 'ping'},
+          prompt: 'Handle ping A',
+          enabled: true,
+        },
+      ],
+    });
+
+    const botB = bots.save(null, {
+      name: 'Bot B',
+      job: 'Handles ws-b',
+      mcpServers: [],
+      policy: 'auto',
+      routines: [],
+      workspaces: ['ws-b'],
+      triggers: [
+        {
+          when: {source: 'mod', modId: 'ws-watch', event: 'ping'},
+          prompt: 'Handle ping B',
+          enabled: true,
+        },
+      ],
+    });
+
+    // Restrict mod to ws-a only
+    manager.setWorkspaces('ws-watch', ['ws-a']);
+
+    // Discovery is scoped per workspace and per bot
+    assert.equal(manager.listTriggerEvents({workspaceId: 'ws-a'}).length, 1);
+    assert.equal(manager.listTriggerEvents({workspaceId: 'ws-b'}).length, 0);
+    assert.equal(manager.listTriggerEvents({bot: botA}).length, 1);
+    assert.equal(manager.listTriggerEvents({bot: botB}).length, 0);
+
+    // Health annotates Bot B as disabled in workspace, Bot A stays healthy
+    const viewBots = bots.all();
+    manager.describeTriggers(viewBots);
+    const viewA = viewBots.find(b => b.id === botA.id)!;
+    const viewB = viewBots.find(b => b.id === botB.id)!;
+    assert.equal(viewA.triggers?.[0]?.health, undefined);
+    assert.equal(viewB.triggers?.[0]?.health, 'Mod disabled in workspace');
+
+    // Delivery only wakes Bot A, never Bot B
+    await manager.callRpc('ws-watch', 'fire', {});
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0]?.threadId, botA.threadId);
+
+    await manager.stop();
+  });
+
+  test('detects mod trigger field key changes and surfaces app discovery errors alongside mod events', async () => {
+    const {dataDir, bots} = await createPipeline();
+    const modEventList = [
+      {
+        modId: 'route-mod',
+        modName: 'Route Mod',
+        event: 'route.changed',
+        label: 'Route changed',
+        fields: [
+          {key: 'from', label: 'From'},
+          {key: 'to', label: 'To'},
+        ],
+      },
+    ];
+
+    const bot = bots.save(null, {
+      name: 'Router',
+      job: 'Tracks routes',
+      mcpServers: [],
+      policy: 'auto',
+      routines: [],
+      triggers: [
+        {
+          when: {
+            source: 'mod',
+            modId: 'route-mod',
+            event: 'route.changed',
+            match: {from: ['prod']},
+          },
+          prompt: 'Check route',
+          enabled: true,
+        },
+      ],
+    });
+
+    const tool = botSettingsTools({
+      self: () => undefined,
+      bots: () => bots.all(),
+      events: () => [],
+      save: (id, input) => bots.save(id, input),
+      apps: () => [],
+      appEvents: async () => {
+        throw new Error('network down');
+      },
+      modEvents: () => modEventList,
+      modEventDisplay: () => ({
+        modName: 'Route Mod',
+        eventLabel: 'Route changed',
+        fields: modEventList[0]!.fields,
+      }),
+      knownModel: () => true,
+      rebuild: () => {},
+      projects: () => [],
+    }).tools.werk_bots!;
+
+    const ctx = {signal: new AbortController().signal, cwd: dataDir} as never;
+
+    // App discovery failure while mod events exist must surface appDiscoveryError
+    const eventsRes = (await tool.run({action: 'events'}, ctx)) as {
+      ok: boolean;
+      output?: string;
+    };
+
+    assert.equal(eventsRes.ok, true);
+    const parsedEvents = JSON.parse(eventsRes.output!) as {
+      events: unknown[];
+      modEvents: unknown[];
+      appDiscoveryError?: string;
+    };
+
+    assert.equal(parsedEvents.modEvents.length, 1);
+    assert.match(parsedEvents.appDiscoveryError ?? '', /Could not discover/);
+
+    // Changing filter field from {from: ['prod']} to {to: ['prod']} must produce an approval card with field names
+    const updateInput = {
+      action: 'update',
+      bot: bot.id,
+      triggers: [
+        {
+          id: bot.triggers![0]!.id,
+          when: {
+            source: 'mod',
+            modId: 'route-mod',
+            event: 'route.changed',
+            match: {to: ['prod']},
+          },
+          prompt: 'Check route',
+          enabled: true,
+        },
+      ],
+    };
+
+    const card = (await tool.policy.approval?.(updateInput, ctx)) as {
+      action?: {
+        proposal?: {
+          changes?: {label: string; before?: string; after?: string}[];
+        };
+      };
+    };
+
+    assert.ok(card);
+    const trigRow = card.action?.proposal?.changes?.find(
+      c => c.label === 'Triggers',
+    );
+
+    assert.ok(trigRow, 'Triggers row should be in approval summary');
+    assert.match(trigRow!.before ?? '', /From: prod/);
+    assert.match(trigRow!.after ?? '', /To: prod/);
   });
 });

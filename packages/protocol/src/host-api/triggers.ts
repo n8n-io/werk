@@ -548,7 +548,9 @@ export function triggerMatches(
   return Object.entries(when.match ?? {}).every(
     ([key, values]) =>
       values.length === 0 ||
-      (event.fields[key] !== undefined && values.includes(event.fields[key])),
+      (Object.hasOwn(event.fields, key) &&
+        event.fields[key] !== undefined &&
+        values.includes(event.fields[key])),
   );
 }
 
@@ -617,7 +619,9 @@ export function describeTrigger(
             : (spec?.options?.find(o => o.value === v)?.label ?? v),
         );
 
-        return [words.join(' or ')];
+        const label = spec?.label ?? fieldLabel(key);
+
+        return [`${label}: ${words.join(' or ')}`];
       },
     );
 

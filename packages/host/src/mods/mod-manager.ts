@@ -1501,6 +1501,21 @@ export class ModManager {
     return scoped.includes(workspaceId);
   }
 
+  /** Whether an active mod is allowed to interact with the given bot based on workspace restrictions. */
+  isEnabledForBot(
+    modId: string,
+    bot: Pick<Bot, 'projectId' | 'workspaces'>,
+  ): boolean {
+    if (this.store.paused || !this.active.has(modId)) return false;
+    const scoped = this.store.record(modId)?.enabledWorkspaces;
+    if (scoped === undefined) return true;
+    if (this.isEnabledForWorkspace(modId, bot.projectId)) return true;
+
+    return Boolean(
+      bot.workspaces?.some(ws => this.isEnabledForWorkspace(modId, ws)),
+    );
+  }
+
   /** Restricts a mod to specific workspace IDs, or clears the restriction (`null`) for all workspaces. */
   setWorkspaces(modId: string, workspaceIds: string[] | null): ModsView {
     const item = this.discovered.get(modId);
@@ -1744,12 +1759,25 @@ export class ModManager {
   }
 
   /** Lists all trigger events currently registered by active mods for bots to discover. */
-  listTriggerEvents(): BotModTriggerEvent[] {
+  listTriggerEvents(scope?: {
+    workspaceId?: string;
+    bot?: Pick<Bot, 'projectId' | 'workspaces'>;
+  }): BotModTriggerEvent[] {
     if (this.store.paused) return [];
     const events: BotModTriggerEvent[] = [];
 
     for (const [modId, active] of this.active) {
       if (active.triggerEvents.size === 0) continue;
+      if (scope?.bot && !this.isEnabledForBot(modId, scope.bot)) continue;
+
+      if (
+        !scope?.bot &&
+        scope?.workspaceId !== undefined &&
+        !this.isEnabledForWorkspace(modId, scope.workspaceId)
+      ) {
+        continue;
+      }
+
       const item = this.discovered.get(modId);
       const modName = item?.manifest.name ?? modId;
 
@@ -1798,7 +1826,11 @@ export class ModManager {
   }
 
   /** Returns a short status string for a mod-sourced bot trigger when it cannot currently fire. */
-  describeModTriggerHealth(modId: string, eventId: string): string | undefined {
+  describeModTriggerHealth(
+    modId: string,
+    eventId: string,
+    bot?: Pick<Bot, 'projectId' | 'workspaces'>,
+  ): string | undefined {
     const item = this.discovered.get(modId);
     if (!item) return 'Mod not installed';
     if (this.store.paused) return 'Mods paused';
@@ -1810,13 +1842,17 @@ export class ModManager {
       return item.parseError || this.runtimeErrors.has(modId)
         ? 'Mod error'
         : 'Mod stopped';
+    if (bot && !this.isEnabledForBot(modId, bot))
+      return 'Mod disabled in workspace';
     if (!active.triggerEvents.has(eventId)) return 'Event unavailable';
 
     return undefined;
   }
 
   /** Annotates `health` on mod-sourced triggers for bot views. */
-  describeTriggers(bots: readonly Pick<Bot, 'triggers'>[]): void {
+  describeTriggers(
+    bots: readonly Pick<Bot, 'projectId' | 'workspaces' | 'triggers'>[],
+  ): void {
     for (const bot of bots) {
       for (const trigger of bot.triggers ?? []) {
         if (trigger.when.source !== 'mod') continue;
@@ -1829,6 +1865,7 @@ export class ModManager {
         const health = this.describeModTriggerHealth(
           trigger.when.modId,
           trigger.when.event,
+          bot,
         );
 
         if (health) trigger.health = health;

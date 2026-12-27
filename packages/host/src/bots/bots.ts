@@ -222,6 +222,8 @@ export interface BotsDeps {
   queued?(threadId: string): readonly OutgoingMessage[];
   /** Called when a bot trigger fires and posts a message. */
   onTriggerFired?(trigger: BotTrigger): void;
+  /** Optional gate deciding whether a bot is allowed to receive a trigger event (e.g. mod workspace scope). */
+  allowTrigger?(bot: StoredBot, event: TriggerEvent): boolean;
   /** Bot messages currently queued on a specific thread (for trigger awareness of prior/other-bot queued messages). */
   threadBotQueue?(threadId: string): {
     paused: boolean;
@@ -1006,6 +1008,8 @@ export class Bots {
       );
 
       if (!matched.length) continue;
+      if (this.deps.allowTrigger && !this.deps.allowTrigger(bot, event))
+        continue;
       if (event.threadId === bot.threadId || (await askerOf()) === bot.id)
         continue;
 

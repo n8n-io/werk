@@ -130,6 +130,8 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
         action: 'trigger_fired',
         trigger_kind: trigger.when.event,
       }),
+    allowTrigger: (bot, event) =>
+      event.source !== 'mod' || ctx.mods.isEnabledForBot(event.modId, bot),
     maxDepth: () => settings.botTeamMaxDepth,
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);
