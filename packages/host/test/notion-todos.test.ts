@@ -2010,4 +2010,146 @@ describe('notion official MCP protocol and URL scopes', () => {
     assert.equal(synced.items[0]!.team, 'My View DB');
     assert.equal(synced.items[0]!.statusOptions?.length, 2);
   });
+
+  it('disables status updates for a saved view when the database has multiple ambiguous data sources', async () => {
+    const viewUrl =
+      'https://www.notion.so/acme/db111111111111111111111111111111?v=22222222222222222222222222222222';
+
+    const {mcp} = fakeMcp({
+      'notion-fetch': () =>
+        json({
+          text: [
+            '<database><data-sources>',
+            '<data-source url="collection://ds-1"><data-source-state>',
+            JSON.stringify({
+              name: 'Source One',
+              schema: {
+                Name: {type: 'title'},
+                Stage: {
+                  type: 'select',
+                  options: [{name: 'Open'}, {name: 'Done'}],
+                },
+              },
+            }),
+            '</data-source-state></data-source>',
+            '<data-source url="collection://ds-2"><data-source-state>',
+            JSON.stringify({
+              name: 'Source Two',
+              schema: {
+                Name: {type: 'title'},
+                Stage: {type: 'text'},
+                State: {
+                  type: 'status',
+                  groups: {
+                    to_do: [{name: 'Open'}],
+                    complete: [{name: 'Closed'}],
+                  },
+                },
+              },
+            }),
+            '</data-source-state></data-source>',
+            '</data-sources></database>',
+          ].join('\n'),
+        }),
+      'notion-query-data-sources': args => {
+        const d = queryData(args);
+        assert.equal(d.mode, 'view');
+        assert.equal(d.view_url, viewUrl);
+
+        return json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(9),
+              Name: 'Saved view task from second source',
+              Stage: 'Important customer notes',
+              State: 'Open',
+            },
+          ],
+        });
+      },
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: viewUrl,
+    });
+
+    assert.equal(synced.items.length, 1);
+    assert.deepEqual(synced.items[0]!.statusOptions, []);
+    assert.equal(synced.items[0]!.statusProperty, undefined);
+  });
+
+  it('resolves the matching data source schema for a saved view when its view id is listed in the data source block', async () => {
+    const viewUrl =
+      'https://www.notion.so/acme/db111111111111111111111111111111?v=22222222222222222222222222222222';
+
+    const {mcp} = fakeMcp({
+      'notion-fetch': () =>
+        json({
+          text: [
+            '<database><data-sources>',
+            '<data-source url="collection://ds-1"><views><view url="view://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"/></views><data-source-state>',
+            JSON.stringify({
+              name: 'Source One',
+              schema: {
+                Name: {type: 'title'},
+                Stage: {
+                  type: 'select',
+                  options: [{name: 'Open'}, {name: 'Done'}],
+                },
+              },
+            }),
+            '</data-source-state></data-source>',
+            '<data-source url="collection://ds-2"><views><view url="view://22222222-2222-2222-2222-222222222222"/></views><data-source-state>',
+            JSON.stringify({
+              name: 'Source Two',
+              schema: {
+                Name: {type: 'title'},
+                Stage: {type: 'text'},
+                State: {
+                  type: 'status',
+                  groups: {
+                    to_do: [{name: 'Open'}],
+                    complete: [{name: 'Closed'}],
+                  },
+                },
+              },
+            }),
+            '</data-source-state></data-source>',
+            '</data-sources></database>',
+          ].join('\n'),
+        }),
+      'notion-query-data-sources': () =>
+        json({
+          has_more: false,
+          results: [
+            {
+              url: pageUrl(10),
+              Name: 'Saved view task from resolved source',
+              Stage: 'Customer notes',
+              State: 'Open',
+            },
+          ],
+        }),
+    });
+
+    const synced = await TODO_ADAPTERS.notion.sync(mcp, {
+      id: 'notion',
+      enabled: true,
+      scope: viewUrl,
+    });
+
+    assert.equal(synced.items.length, 1);
+    assert.deepEqual(synced.items[0]!.statusProperty, {
+      name: 'State',
+      checkbox: false,
+    });
+
+    assert.deepEqual(
+      synced.items[0]!.statusOptions?.map(o => o.label),
+      ['Open', 'Closed'],
+    );
+  });
 });

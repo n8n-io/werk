@@ -713,6 +713,62 @@ async function queryNotionSources(
   };
 }
 
+function notionViewId(url: string): string | undefined {
+  const fromQuery = /[?&]v=([0-9a-f-]{32,36})/i.exec(url)?.[1];
+  const fromScheme = /^view:\/\/([0-9a-f-]{32,36})/i.exec(url)?.[1];
+  const raw = fromQuery ?? fromScheme;
+
+  return raw ? raw.replace(/-/g, '').toLowerCase() : undefined;
+}
+
+function resolveNotionViewSource(
+  url: string,
+  text: string,
+  structured: unknown,
+  dataSources: NotionDataSource[],
+): NotionDataSource {
+  if (dataSources.length === 1) return dataSources[0]!;
+
+  const unwrapped =
+    asString(asRecord(parseJsonLoose(text, structured))?.text) ?? text;
+
+  if (dataSources.length > 1) {
+    const viewId = notionViewId(url);
+
+    if (viewId) {
+      const matchedUrls = new Set<string>();
+
+      for (const m of unwrapped.matchAll(
+        /<data-source\b[^>]*\burl="(collection:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/data-source>/gi,
+      )) {
+        const dsUrl = m[1];
+        const body = m[2] ?? '';
+        const normalizedBody = body.replace(/-/g, '').toLowerCase();
+
+        if (dsUrl && normalizedBody.includes(viewId)) {
+          matchedUrls.add(dsUrl);
+        }
+      }
+
+      if (matchedUrls.size === 1) {
+        const [onlyUrl] = matchedUrls;
+        const matched = dataSources.find(s => s.url === onlyUrl);
+        if (matched) return matched;
+      }
+    }
+
+    // Multiple data sources and the view's source is ambiguous: disable status writes.
+    return {url, schema: null};
+  }
+
+  const stateBlocks = unwrapped.match(/<data-source-state>/gi);
+  if (stateBlocks && stateBlocks.length > 1) return {url, schema: null};
+
+  const {schema, name} = notionSchemaAndName(unwrapped);
+
+  return {url, schema, name};
+}
+
 /** Sync rows from a user-supplied Notion database URL, collection:// URL, or saved view URL. */
 async function syncNotionUrl(
   mcp: McpService,
@@ -744,10 +800,12 @@ async function syncNotionUrl(
   );
 
   if (isView) {
-    const primarySource: NotionDataSource = dataSources[0] ?? {
+    const primarySource = resolveNotionViewSource(
       url,
-      schema: notionSchemaAndName(fetched.text).schema,
-    };
+      fetched.text,
+      fetched.structuredContent,
+      dataSources,
+    );
 
     const now = Date.now();
     const items = new Map<string, RemoteTodoRecord>();
