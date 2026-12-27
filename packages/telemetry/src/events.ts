@@ -444,6 +444,10 @@ export interface TelemetryEventMap {
     /** True when the user is further behind than the release feed covers (e.g. `5+ behind`). */
     releases_behind_capped?: boolean;
   };
+  /** User dismissed the ready-to-install update notice without restarting. */
+  update_notice_dismissed: {
+    version: string;
+  };
   // User interview sign-up. Sent unlinked, see `isUnlinkedEvent`.
   user_interview_prompt_shown: Record<string, never>;
   user_interview_prompt_dismissed: {
