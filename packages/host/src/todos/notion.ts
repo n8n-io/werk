@@ -71,6 +71,7 @@ interface NotionDataSource {
   url: string;
   name?: string;
   schema: NotionSchema | null;
+  titleProp?: string;
 }
 
 interface NotionSelf {
@@ -488,10 +489,11 @@ function notionStatus(
 function notionTitle(
   row: Record<string, unknown>,
   schema: NotionSchema | null,
+  fallbackTitleProp?: string,
 ): string | undefined {
   const titleProp = schema
     ? [...schema].find(([, prop]) => prop.type === 'title')?.[0]
-    : undefined;
+    : fallbackTitleProp;
 
   const name =
     titleProp ??
@@ -584,7 +586,7 @@ function notionRowRecord(
   }
 
   const externalId = notionPageId(row);
-  const title = notionTitle(row, source.schema);
+  const title = notionTitle(row, source.schema, source.titleProp);
   if (!externalId || !title) return null;
 
   const statusProp = notionStatusProp(
@@ -721,32 +723,27 @@ function notionViewId(url: string): string | undefined {
   return raw ? raw.replace(/-/g, '').toLowerCase() : undefined;
 }
 
-function sharedTitleSchema(
-  dataSources: NotionDataSource[],
-): NotionSchema | null {
-  let sharedTitle: string | null = null;
+function sharedTitleProp(dataSources: NotionDataSource[]): string | undefined {
+  let sharedTitle: string | undefined;
 
   for (const ds of dataSources) {
-    if (!ds.schema) return null;
+    if (!ds.schema) return undefined;
 
     const titleProps = [...ds.schema.entries()]
       .filter(([, prop]) => prop.type === 'title')
       .map(([name]) => name);
 
-    if (titleProps.length !== 1) return null;
+    if (titleProps.length !== 1) return undefined;
     const titleName = titleProps[0]!;
 
-    if (sharedTitle === null) {
+    if (sharedTitle === undefined) {
       sharedTitle = titleName;
     } else if (sharedTitle !== titleName) {
-      return null;
+      return undefined;
     }
   }
 
-  if (!sharedTitle) return null;
-
-  // Read-only title-only schema: preserves custom title reading while keeping status writes disabled.
-  return new Map([[sharedTitle, {type: 'title', options: [], readOnly: true}]]);
+  return sharedTitle;
 }
 
 function viewBlockHasId(body: string, viewId: string): boolean {
@@ -798,8 +795,8 @@ function resolveNotionViewSource(
       }
     }
 
-    // Multiple data sources and the view's source is ambiguous: keep shared title reading, disable status writes.
-    return {url, schema: sharedTitleSchema(dataSources)};
+    // Multiple data sources and the view's source is ambiguous: keep schema null so row fields still read while status writes stay disabled.
+    return {url, schema: null, titleProp: sharedTitleProp(dataSources)};
   }
 
   const stateBlocks = unwrapped.match(/<data-source-state>/gi);

@@ -2204,7 +2204,13 @@ describe('notion official MCP protocol and URL scopes', () => {
               url: pageUrl(11),
               Deliverable: 'Ship Q4 launch checklist',
               Stage: 'Do not overwrite these notes',
-              State: 'Open',
+              Status: 'Done',
+            },
+            {
+              url: pageUrl(12),
+              Deliverable: 'Follow up with design',
+              Stage: 'Active notes',
+              Status: 'In Progress',
             },
           ],
         }),
@@ -2216,8 +2222,11 @@ describe('notion official MCP protocol and URL scopes', () => {
       scope: viewUrl,
     });
 
-    assert.equal(synced.items.length, 1);
-    assert.equal(synced.items[0]!.title, 'Ship Q4 launch checklist');
+    assert.equal(synced.items.length, 2);
+    assert.equal(synced.items[0]!.title, 'Follow up with design');
+    assert.equal(synced.items[0]!.completed, false);
+    assert.equal(synced.items[1]!.title, 'Ship Q4 launch checklist');
+    assert.equal(synced.items[1]!.completed, true);
     assert.deepEqual(synced.items[0]!.statusOptions, []);
     assert.equal(synced.items[0]!.statusProperty, undefined);
   });
