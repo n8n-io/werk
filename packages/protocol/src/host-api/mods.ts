@@ -154,6 +154,7 @@ export interface ModGroup {
 export interface ModWorkspaceOption {
   id: string;
   name: string;
+  isBot?: boolean;
 }
 
 export interface ModFile {

@@ -1187,6 +1187,17 @@ export function App() {
   const isBotChat = (id: string | null) =>
     Boolean(botsView?.bots.some(b => b.threadId === id));
 
+  const targetWorkspaceForOpening = () => {
+    const opening = modOpeningThread.current;
+    if (!opening) return activeWorkspaceId;
+
+    return (
+      workspace?.threads.find(t => t.id === opening)?.projectId ??
+      botsView?.bots.find(b => b.threadId === opening)?.projectId ??
+      activeWorkspaceId
+    );
+  };
+
   /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
   const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
     (bot ? setMobileBotSheetOpen : setMobileToolsOpen)(next);
@@ -1204,8 +1215,12 @@ export function App() {
 
   /** Brings a mod's panel to the front of the conversation it shows in. */
   const showModPanel = (modId: string, panelId: string) => {
-    const panel = workspaceModPanels.find(
-      p => p.modId === modId && p.id === panelId,
+    const targetWorkspaceId = targetWorkspaceForOpening();
+    const panel = modUi.snapshot.panels.find(
+      p =>
+        p.modId === modId &&
+        p.id === panelId &&
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, targetWorkspaceId),
     );
 
     if (!panel) return;
@@ -2150,8 +2165,16 @@ export function App() {
         if (line !== undefined) revealFileLine(id, line);
       },
       openModPanel: (modId, panelId) => {
-        const panel = workspaceModPanels.find(
-          p => p.modId === modId && p.id === panelId,
+        const targetWorkspaceId = targetWorkspaceForOpening();
+        const panel = modUi.snapshot.panels.find(
+          p =>
+            p.modId === modId &&
+            p.id === panelId &&
+            isModEnabledForWorkspace(
+              modUi.snapshot,
+              p.modId,
+              targetWorkspaceId,
+            ),
         );
 
         if (!panel) return;
@@ -2227,9 +2250,18 @@ export function App() {
         }
       },
       openModArtifact: input => {
+        const targetWorkspaceId = targetWorkspaceForOpening();
+
         if (
-          !workspaceModArtifacts.some(
-            a => a.modId === input.modId && a.id === input.artifactId,
+          !(modUi.snapshot.artifacts ?? []).some(
+            a =>
+              a.modId === input.modId &&
+              a.id === input.artifactId &&
+              isModEnabledForWorkspace(
+                modUi.snapshot,
+                a.modId,
+                targetWorkspaceId,
+              ),
           )
         ) {
           return;

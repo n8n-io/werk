@@ -28,7 +28,15 @@ afterEach(() => {
   }
 });
 
-async function createHarness() {
+async function createHarness(
+  bots: Array<{
+    id: string;
+    name: string;
+    job: string;
+    threadId: string;
+    projectId: string;
+  }> = [],
+) {
   const dataDir = makeTempDir();
   const storage = fileStorage(dataDir);
   const cipher = new KeyCipher(randomBytes(32));
@@ -71,9 +79,9 @@ async function createHarness() {
 
       return {id: threadId, title: threadId, projectId: ws, updatedAt: 1};
     },
-    allBots: () => [],
-    getBot: () => undefined,
-    botOfThread: () => undefined,
+    allBots: () => bots,
+    getBot: id => bots.find(b => b.id === id),
+    botOfThread: tid => bots.find(b => b.threadId === tid),
     deliver: () => null,
     draftThread: async () => ({threadId: 'draft-1'}),
     events: () => [],
@@ -767,6 +775,96 @@ test('onWorkspaceDeleted prunes enablement/settings/storage, setWorkspaces dedup
 
   assert.deepEqual(afterLastDelete.enabledWorkspaces, []);
   assert.equal(h.manager.isEnabledForWorkspace('prune-mod', 'ws-alpha'), false);
+
+  await h.manager.stop();
+});
+
+test('bot projects are selectable in view().workspaces and werk_mods enable, enabling bot hooks and tools', async () => {
+  const botInfo = {
+    id: 'bot-1',
+    name: 'Release Bot',
+    job: 'Manage releases',
+    threadId: 'thread-bot-1',
+    projectId: 'proj-bot-1',
+  };
+
+  const h = await createHarness([botInfo]);
+
+  writeUserMod(
+    h.userDir,
+    'bot-scoped-mod',
+    {permissions: ['agent.tools', 'bots.events', 'bots.prompt']},
+    `export default {
+      onStart(ctx) {
+        const events = [];
+        ctx.onBotEvent(e => events.push(e.type));
+        ctx.extendBotPrompt(bot => 'bot-mod:' + bot.id);
+        ctx.tools.register({
+          name: 'bot_ping',
+          description: 'Ping from bot',
+          readOnly: true,
+          run: () => 'pong',
+        });
+        ctx.rpc.handle('events', () => events);
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  // Bot appears in view().workspaces with isBot: true.
+  const view = h.manager.view();
+  const botOption = view.workspaces.find(w => w.id === 'proj-bot-1');
+  assert.deepEqual(botOption, {
+    id: 'proj-bot-1',
+    name: 'Release Bot',
+    isBot: true,
+  });
+
+  // werk_mods enable accepts the bot's projectId.
+  const tool = modAppTool(h.manager);
+  const sig = {signal: new AbortController().signal} as never;
+  const listOut = await tool.run({action: 'list'}, sig);
+  assert.match(listOut.output, /Release Bot \[bot\] \(proj-bot-1\)/);
+
+  const enableOut = await tool.run(
+    {action: 'enable', id: 'bot-scoped-mod', workspaceIds: ['proj-bot-1']},
+    sig,
+  );
+
+  assert.equal(enableOut.ok, true);
+
+  // Bot hooks, prompt additions, and tools work when scoped to the bot's projectId.
+  h.manager.onBotEvent({type: 'updated', bot: botInfo});
+  const events = await h.manager.callRpc(
+    'bot-scoped-mod',
+    'events',
+    undefined,
+    'proj-bot-1',
+  );
+
+  assert.deepEqual(events, ['updated']);
+
+  const prompt = h.manager.botPromptAdditions(botInfo);
+  assert.deepEqual(prompt.sections, ['bot-mod:bot-1']);
+
+  const botNs = h.manager.toolNamespaces({
+    threadId: 'thread-bot-1',
+    projectId: 'proj-bot-1',
+    workspaceId: 'proj-bot-1',
+    isBot: true,
+  });
+
+  assert.equal(botNs.length, 1);
+
+  const alphaNs = h.manager.toolNamespaces({
+    threadId: 't-alpha',
+    projectId: 'ws-alpha',
+    workspaceId: 'ws-alpha',
+    isBot: false,
+  });
+
+  assert.equal(alphaNs.length, 0);
 
   await h.manager.stop();
 });

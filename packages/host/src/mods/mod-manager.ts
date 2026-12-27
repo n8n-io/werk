@@ -67,6 +67,7 @@ import {
   type ModUiSnapshot,
   type ModsView,
   type ModView,
+  type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
@@ -1304,13 +1305,25 @@ export class ModManager {
 
     mods.sort((a, b) => a.name.localeCompare(b.name));
 
+    const seenWorkspaces = new Set<string>();
+    const workspaces: ModWorkspaceOption[] = [];
+
+    for (const w of this.deps.projects?.() ?? []) {
+      if (seenWorkspaces.has(w.id)) continue;
+      seenWorkspaces.add(w.id);
+      workspaces.push({id: w.id, name: w.name});
+    }
+
+    for (const b of this.deps.allBots()) {
+      if (!b.projectId || seenWorkspaces.has(b.projectId)) continue;
+      seenWorkspaces.add(b.projectId);
+      workspaces.push({id: b.projectId, name: b.name, isBot: true});
+    }
+
     return {
       mods,
       groups: this.store.groups,
-      workspaces: (this.deps.projects?.() ?? []).map(w => ({
-        id: w.id,
-        name: w.name,
-      })),
+      workspaces,
       paused: this.store.paused,
       userDir: this.deps.userDir,
     };

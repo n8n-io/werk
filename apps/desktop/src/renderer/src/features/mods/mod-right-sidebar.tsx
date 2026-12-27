@@ -699,6 +699,11 @@ export function ModRightSidebar({
                                 >
                                   <span className="min-w-0 truncate text-ink">
                                     {ws.name}
+                                    {ws.isBot && (
+                                      <span className="ml-1.5 text-muted-ink">
+                                        Bot
+                                      </span>
+                                    )}
                                   </span>
                                   <Switch
                                     checked={checked}
@@ -893,11 +898,15 @@ export function ModRightSidebar({
                                 0,
                             );
 
+                            const baseLabel = w.isBot
+                              ? `${w.name} (Bot)`
+                              : w.name;
+
                             return {
                               value: w.id,
                               label: hasOverride
-                                ? `${w.name} (custom)`
-                                : w.name,
+                                ? `${baseLabel} · custom`
+                                : baseLabel,
                             };
                           }),
                         ]}

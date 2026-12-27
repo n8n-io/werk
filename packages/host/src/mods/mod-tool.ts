@@ -204,7 +204,7 @@ function formatList(
     `User mods folder: ${view.userDir}`,
     ...(view.workspaces.length > 0
       ? [
-          `Workspaces: ${view.workspaces.map(w => `${w.name} (${w.id})`).join(', ')}`,
+          `Workspaces: ${view.workspaces.map(w => `${w.name}${w.isBot ? ' [bot]' : ''} (${w.id})`).join(', ')}`,
         ]
       : []),
     ...(view.paused
@@ -439,7 +439,9 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
                 const available =
                   currentView.workspaces.length > 0
                     ? currentView.workspaces
-                        .map(w => `${w.name} (${w.id})`)
+                        .map(
+                          w => `${w.name}${w.isBot ? ' [bot]' : ''} (${w.id})`,
+                        )
                         .join(', ')
                     : 'none';
 

@@ -267,6 +267,8 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
           botId: bot.id,
           projectId: bot.projectId,
         });
+
+        ctx.mods?.onWorkspaceDeleted(bot.projectId);
       }
 
       ctx.broadcastWorkspace();
