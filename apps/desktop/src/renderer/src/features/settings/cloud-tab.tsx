@@ -120,13 +120,13 @@ export function CloudTab({
         <>
           <SettingsSection
             title="Cloud sandboxes"
-            hint="Used for new threads and projects unless a project sets its own override."
+            hint="Used for new threads and workspaces unless a workspace sets its own override."
           >
             <SettingsCard>
               {isDesktop && (
                 <SettingsRow
                   title="New threads run in"
-                  description="Where new threads start by default. Projects without a git remote always run locally."
+                  description="Where new threads start by default. Workspaces without a git remote always run locally."
                 >
                   <SettingsSelect
                     aria-label="New threads run in"

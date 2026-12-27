@@ -8,14 +8,14 @@ import {projectEvidence} from './project-evidence';
 
 async function projectBrief(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   linear = true,
 ): Promise<ProjectBrief> {
   const [local, plan] = await Promise.all([
-    projectEvidence(ctx, projectId, groupId),
+    projectEvidence(ctx, workspaceId, groupId),
     linear
-      ? projectLinear(ctx, projectId, groupId).then(({plan, warning}) =>
+      ? projectLinear(ctx, workspaceId, groupId).then(({plan, warning}) =>
           warning ? {...plan, warnings: [...plan.warnings, warning]} : plan,
         )
       : Promise.resolve({
@@ -89,19 +89,19 @@ async function projectBrief(
 /** No start action: batch execution is only available after selection in the desktop review. */
 export function projectBriefTools(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   threadId: string,
 ): ToolProvider {
   function currentGroup() {
     const thread = ctx.store.thread(threadId);
-    if (!thread || thread.projectId !== projectId) return undefined;
+    if (!thread || thread.workspaceId !== workspaceId) return undefined;
 
     if (!thread.worktreeId) return thread.workspaceGroupId ?? 'default';
     const tree = thread.worktreeId;
 
     return (
       ctx.store
-        .project(projectId)
+        .workspace(workspaceId)
         ?.groups?.find(g => tree && g.worktreeIds.includes(tree))?.id ??
       'default'
     );
@@ -126,7 +126,7 @@ export function projectBriefTools(
             const allowed = thread.mcpServers;
             const data = await projectBrief(
               ctx,
-              projectId,
+              workspaceId,
               id,
               !allowed ||
                 allowed.includes(ctx.todos?.linearServer() ?? 'linear'),

@@ -2,7 +2,7 @@ import type {
   KeepAwakeMode,
   KeepAwakeState,
 } from '@n8n-werk/protocol/host-api/ipc';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
@@ -58,10 +58,10 @@ import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
 import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
-import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
+import {ProjectTile} from '@/features/workspaces';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
 import {useStableCallback} from '@/lib/hooks';
@@ -82,7 +82,7 @@ import {RailAccountButton} from './rail-account';
 export type RailView =
   | {kind: 'home'}
   | {kind: 'bots'}
-  | {kind: 'project'; projectId: string}
+  | {kind: 'workspace'; workspaceId: string}
   | {kind: 'todos'}
   | {kind: 'memory'}
   | {kind: 'scratchpad'}
@@ -90,8 +90,8 @@ export type RailView =
   | {kind: 'mod'; modId: string; pageId: string}
   | {kind: 'none'};
 
-const moveProject = (id: string, index: number) =>
-  void host.moveProject(id, index);
+const moveWorkspace = (id: string, index: number) =>
+  void host.moveWorkspace(id, index);
 
 /** Above this many workspaces, only the icons in view (plus overscan) mount in the rail. */
 const VIRTUALIZE_RAIL_OVER = 40;
@@ -102,7 +102,7 @@ const RAIL_LABELED_ROW_HEIGHT = 72;
 
 interface AppRailProps {
   view: RailView;
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
   /** True when the workspace thread list is capped, so project-wide actions must query the host. */
@@ -118,10 +118,10 @@ interface AppRailProps {
   onBots: () => void;
   onProject: (id: string) => void;
   onNewProject: () => void;
-  onNewThreadInProject: (project: Project) => void;
-  onOpenProjectOverview: (project: Project) => void;
-  onOpenProjectBoard: (project: Project) => void;
-  onEditProject: (project: Project) => void;
+  onNewThreadInProject: (project: Workspace) => void;
+  onOpenProjectOverview: (project: Workspace) => void;
+  onOpenWorkspaceBoard: (project: Workspace) => void;
+  onEditProject: (project: Workspace) => void;
   onTodos: () => void;
   onMemory: () => void;
   onScratchpad: () => void;
@@ -144,7 +144,7 @@ export function AppRail(props: AppRailProps): ReactNode {
   const onNewProject = useStableCallback(props.onNewProject);
   const onNewThreadInProject = useStableCallback(props.onNewThreadInProject);
   const onOpenProjectOverview = useStableCallback(props.onOpenProjectOverview);
-  const onOpenProjectBoard = useStableCallback(props.onOpenProjectBoard);
+  const onOpenWorkspaceBoard = useStableCallback(props.onOpenWorkspaceBoard);
   const onEditProject = useStableCallback(props.onEditProject);
   const onTodos = useStableCallback(props.onTodos);
   const onMemory = useStableCallback(props.onMemory);
@@ -164,7 +164,7 @@ export function AppRail(props: AppRailProps): ReactNode {
       onNewProject={onNewProject}
       onNewThreadInProject={onNewThreadInProject}
       onOpenProjectOverview={onOpenProjectOverview}
-      onOpenProjectBoard={onOpenProjectBoard}
+      onOpenWorkspaceBoard={onOpenWorkspaceBoard}
       onEditProject={onEditProject}
       onTodos={onTodos}
       onMemory={onMemory}
@@ -178,8 +178,8 @@ export function AppRail(props: AppRailProps): ReactNode {
 
 /** What a view marks as current, as text: the app makes the view anew on each render, so it's compared by this. */
 const viewKey = (view: RailView) =>
-  view.kind === 'project'
-    ? `project:${view.projectId}`
+  view.kind === 'workspace'
+    ? `project:${view.workspaceId}`
     : view.kind === 'mod'
       ? `mod:${view.modId}:${view.pageId}`
       : view.kind;
@@ -217,7 +217,7 @@ const Rail = memo(function Rail({
   onNewProject,
   onNewThreadInProject,
   onOpenProjectOverview,
-  onOpenProjectBoard,
+  onOpenWorkspaceBoard,
   onEditProject,
   onTodos,
   onMemory,
@@ -242,7 +242,7 @@ const Rail = memo(function Rail({
   // Projects reorder by dragging their icons, as they did in the sidebar; Alt+Shift+Up/Down on a focused one too.
   const sort = useProjectSort(
     projects.map(p => p.id),
-    moveProject,
+    moveWorkspace,
   );
 
   const byId = new Map(projects.map(p => [p.id, p]));
@@ -261,7 +261,7 @@ const Rail = memo(function Rail({
     const threads = threadsByProject.get(id) ?? [];
     const threadIds = threads.map(t => t.id);
     const need = sideNeed(threads);
-    const active = view.kind === 'project' && view.projectId === id;
+    const active = view.kind === 'workspace' && view.workspaceId === id;
     const hasLocalFolder =
       Boolean(local()) && p.sources.some(s => s.kind === 'folder');
 
@@ -310,7 +310,7 @@ const Rail = memo(function Rail({
                 Open overview
               </ContextMenuItem>
               {boardOn && (
-                <ContextMenuItem onClick={() => onOpenProjectBoard(p)}>
+                <ContextMenuItem onClick={() => onOpenWorkspaceBoard(p)}>
                   <Columns3Icon size={13} />
                   Open board
                 </ContextMenuItem>
@@ -326,7 +326,10 @@ const Rail = memo(function Rail({
                 <ContextMenuItem
                   onClick={() =>
                     void local()
-                      ?.openPlace({projectId: p.id, worktreeId: null}, 'reveal')
+                      ?.openPlace(
+                        {workspaceId: p.id, worktreeId: null},
+                        'reveal',
+                      )
                       .catch((err: unknown) =>
                         notify(ipcErrorMessage(err), 'error'),
                       )
@@ -351,7 +354,7 @@ const Rail = memo(function Rail({
                       let offset = 0;
 
                       for (;;) {
-                        const page = await host.listProjectThreads(p.id, {
+                        const page = await host.listWorkspaceThreads(p.id, {
                           limit: 1000,
                           offset,
                         });
@@ -396,7 +399,7 @@ const Rail = memo(function Rail({
                     `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
                   )
                 ) {
-                  void host.deleteProject(p.id);
+                  void host.deleteWorkspace(p.id);
                 }
               }}
             >

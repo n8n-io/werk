@@ -36,7 +36,7 @@ export function BranchPicker({
   triggerClassName,
   triggerTitle,
   side,
-  projectId,
+  workspaceId,
   placement,
   repo,
   repoCount = 1,
@@ -58,7 +58,7 @@ export function BranchPicker({
   /** Native tooltip text; pass `null` when a custom `<Tooltip>` wraps the trigger. */
   triggerTitle?: string | null;
   side?: 'top' | 'bottom';
-  projectId: string;
+  workspaceId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
   /** The one repository it lists and switches, by folder name; all of them when absent. */
@@ -247,7 +247,7 @@ export function BranchPicker({
         setPending(null);
         setBranches(null);
         void host
-          .listLocalBranches(projectId, placement, repo)
+          .listLocalBranches(workspaceId, placement, repo)
           .then(setBranches)
           .catch(() => setBranches([]));
       }}

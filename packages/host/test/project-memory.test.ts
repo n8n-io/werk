@@ -14,7 +14,7 @@ import {
 import type {AppContext} from '../src/app-context.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryHandlers} from '../src/handlers/memory-handlers.ts';
-import {projectHandlers} from '../src/handlers/project-handlers.ts';
+import {projectHandlers} from '../src/handlers/workspace-handlers.ts';
 import {
   flushGroupMemoryCleanup,
   projectMemoryScopes,
@@ -30,7 +30,7 @@ const add = (text: string) =>
 async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'werk-project-memory-'));
   const store = await WorkspaceStore.open(dir, join(dir, 'data'));
-  const id = store.projects[0]!.id;
+  const id = store.workspaces[0]!.id;
   const memory = new JsonMemoryStore(testEnv(join(dir, 'data')), () => []);
 
   for (const groupId of ['a', 'b'])
@@ -46,7 +46,7 @@ async function fixture() {
 
   const scope = (groupId: string): MemoryScope => ({
     kind: 'group',
-    projectId: id,
+    workspaceId: id,
     groupId,
   });
 
@@ -83,13 +83,13 @@ async function fixture() {
 
 test('a group scope has its own key', () => {
   assert.equal(
-    memoryScopeKey({kind: 'group', projectId: 'p', groupId: 'g'}),
+    memoryScopeKey({kind: 'group', workspaceId: 'p', groupId: 'g'}),
     'group:p:g',
   );
 
   assert.notEqual(
-    memoryScopeKey({kind: 'group', projectId: 'p', groupId: 'g'}),
-    memoryScopeKey({kind: 'project', projectId: 'group:p:g'}),
+    memoryScopeKey({kind: 'group', workspaceId: 'p', groupId: 'g'}),
+    memoryScopeKey({kind: 'workspace', workspaceId: 'group:p:g'}),
   );
 });
 
@@ -111,7 +111,7 @@ test('a thread reads the memory of the named project it is in now', async () => 
   assert.equal(group('missing'), undefined);
 
   const scopes = threadMemoryScopes(store, id, plain.id, true);
-  assert.deepEqual(scopes.project, {kind: 'project', projectId: id});
+  assert.deepEqual(scopes.project, {kind: 'workspace', workspaceId: id});
   assert.deepEqual(scopes.alsoRead, [scope('a')]);
   assert.deepEqual(threadMemoryScopes(store, id, loose.id, true).alsoRead, []);
 
@@ -130,7 +130,7 @@ test('a thread reads the memory of the named project it is in now', async () => 
 
   // The workspace's memory off turns the named project's off too.
   store.moveThreadToGroup(id, 'a', plain.id);
-  store.project(id)!.memoryOff = true;
+  store.workspace(id)!.memoryOff = true;
   assert.equal(group(plain.id), undefined);
 });
 
@@ -157,7 +157,7 @@ test("a thread finds its own named project's entries and nobody else's", async (
   assert.match(await search(tool), /March/);
   assert.doesNotMatch(await search(tool), /June/);
   assert.match(await search(tool, {scope: 'named-project'}), /March/);
-  assert.doesNotMatch(await search(tool, {scope: 'project'}), /March|June/);
+  assert.doesNotMatch(await search(tool, {scope: 'workspace'}), /March|June/);
 
   const outside = await tools(loose.id);
   assert.doesNotMatch(outside.sections![0]!.context!, /March|June/);
@@ -531,7 +531,7 @@ test('nobody reads a pending proposal: not the context, a search, or another thr
 
 test('deleting a named project deletes its memory and pending proposals, and nothing else', async () => {
   const {store, id, memory, scope, ctx} = await fixture();
-  const workspace: MemoryScope = {kind: 'project', projectId: id};
+  const workspace: MemoryScope = {kind: 'workspace', workspaceId: id};
   const handlers = projectHandlers(ctx);
   const kept = await memory.apply(scope('b'), add('B stays'), 'user');
   const gone = await memory.apply(scope('a'), add('A goes'), 'user');
@@ -546,7 +546,7 @@ test('deleting a named project deletes its memory and pending proposals, and not
   await assert.rejects(memory.deleteGroupMemory(workspace), /named project/);
 
   // A rename keeps the memory: it's kept by the project's id.
-  const group = store.project(id)!.groups!.find(g => g.id === 'a')!;
+  const group = store.workspace(id)!.groups!.find(g => g.id === 'a')!;
   await handlers.saveWorkspaceGroup(id, {...group, name: 'Renamed'}, 'edit');
   assert.equal((await memory.find({scopes: [scope('a')]})).length, 1);
 
@@ -592,7 +592,7 @@ test("a named project's entries all get the one topic, and a thread's direct sav
 
   // Elsewhere topics work as before, and a direct change is the user's unless said otherwise.
   const workspace = await memory.apply(
-    {kind: 'project', projectId: id},
+    {kind: 'workspace', workspaceId: id},
     filed,
     'user',
   );

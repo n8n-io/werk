@@ -312,7 +312,7 @@ export function ModSlotRenderer({
   const stableContext = useMemo<ModRenderContext>(
     () => ({
       threadId: context?.threadId,
-      projectId: context?.projectId,
+      workspaceId: context?.workspaceId,
       workspacePath: context?.workspacePath,
       branch: context?.branch,
       ...(context?.params ? {params: context.params} : {}),
@@ -320,7 +320,7 @@ export function ModSlotRenderer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       context?.threadId,
-      context?.projectId,
+      context?.workspaceId,
       context?.workspacePath,
       context?.branch,
       paramsKey,

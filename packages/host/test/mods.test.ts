@@ -77,7 +77,7 @@ async function createHarness(
     name: 'Ops Bot',
     job: 'Watch deploys and report failures.',
     threadId: 'thread-bot-1',
-    projectId: 'proj-bot-1',
+    workspaceId: 'proj-bot-1',
   };
 
   const manager = new ModManager(store, {
@@ -265,7 +265,7 @@ export default {
     name: h.bot.name,
     job: h.bot.job,
     threadId: h.bot.threadId,
-    projectId: h.bot.projectId,
+    workspaceId: h.bot.workspaceId,
     face: 'iris',
     policy: 'ask',
     mcpServers: [],
@@ -720,12 +720,12 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
     emitEvent: payload => {
       emitted.push(payload);
     },
-    projects: () => [{id: 'proj-1', name: 'rokura', dirs: ['/tmp/rokura']}],
+    workspaces: () => [{id: 'proj-1', name: 'rokura', dirs: ['/tmp/rokura']}],
     threads: () => [
       {
         id: 'thread-1',
         title: 'Fix login',
-        projectId: 'proj-1',
+        workspaceId: 'proj-1',
         branch: 'fix/login',
         running: false,
         updatedAt: 1000,
@@ -1327,7 +1327,7 @@ test('ctx.threads.draft needs threads.draft and only works while the mod handles
     {},
     {prompt: ' '},
     {prompt: 5},
-    {prompt: 'p', projectId: 1},
+    {prompt: 'p', workspaceId: 1},
     {prompt: 'x'.repeat(50_001)},
   ])
     assert.match(
@@ -1660,14 +1660,14 @@ test('bot sessions expose werk_mods in the werk namespace for list and rpc under
 
     // When mods feature flag is off, werk_mods is not exposed.
     await ctx.settings.update({featureFlags: {mods: false}});
-    const providerOff = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const providerOff = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const werkOff = providerOff.deferred?.find(ns => ns.name === 'werk');
     assert.ok(werkOff);
     assert.equal(werkOff.tools.werk_mods, undefined);
 
     // When mods feature flag is on, bot gets werk_mods in the werk namespace.
     await ctx.settings.update({featureFlags: {mods: true}});
-    const providerOn = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const providerOn = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const werkOn = providerOn.deferred?.find(ns => ns.name === 'werk');
     assert.ok(werkOn);
     assert.match(werkOn.summary ?? '', /calling mod RPC methods/);
@@ -1873,7 +1873,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
       routines: [],
     });
 
-    const botProvider = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const botProvider = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const botModel = fakeModel([
       [
         toolCall('find_tools', {namespace: 'werk', tools: ['werk_mods']}, 'c1'),
@@ -2029,7 +2029,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
     assert.match(scriptOut.result.reloadErr ?? '', /Invalid arguments/);
 
     // Regular thread under 'ask' policy: rpc runs without prompt, reload asks approval
-    const project = ctx.store.createProject({
+    const project = ctx.store.createWorkspace({
       name: 'TestProj',
       sources: [{kind: 'folder', path: workspaceDir}],
     });
@@ -2490,7 +2490,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
     ['Source'],
   );
 
-  const context = {projectId: 'p1'};
+  const context = {workspaceId: 'p1'};
   assert.deepEqual(
     await h.manager.runUiAction({
       modId: 'probe',
@@ -3095,7 +3095,7 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
     export default {
       onStart(ctx) {
         ctx.extendThreadPrompt(tctx => {
-          return 'Active branch: ' + (tctx.branch ?? 'main') + ' (project ' + tctx.projectId + ')';
+          return 'Active branch: ' + (tctx.branch ?? 'main') + ' (project ' + tctx.workspaceId + ')';
         });
         ctx.tools.register({
           name: 'current_version',
@@ -3151,7 +3151,7 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   // Thread prompt additions
   const promptSections = h.manager.threadPromptAdditions({
     threadId: 't-1',
-    projectId: 'p-1',
+    workspaceId: 'p-1',
     branch: 'feat/mods',
     workspaceDirs: [],
     isBot: false,
@@ -3164,7 +3164,7 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   // Tool namespace & execution
   const namespaces = h.manager.toolNamespaces({
     threadId: 't-1',
-    projectId: 'p-1',
+    workspaceId: 'p-1',
     isBot: false,
   });
 

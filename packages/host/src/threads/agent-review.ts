@@ -235,7 +235,7 @@ export class AgentReviews {
     if (!model)
       throw new Error('There is no model to review with. Add one in Settings.');
     // Throws, saying why, when the project has no folder, cloud isn't set up, or the model has no key.
-    this.ctx.runtime(parent.projectId, parentId);
+    this.ctx.runtime(parent.workspaceId, parentId);
 
     if (this.ctx.threads.running(parentId))
       throw new Error(
@@ -248,7 +248,7 @@ export class AgentReviews {
     this.removeReviewers(parentId);
 
     const thread = store.createThread(
-      parent.projectId,
+      parent.workspaceId,
       `Review: ${parent.title}`,
       model.id,
       parent.worktreeId ?? undefined,

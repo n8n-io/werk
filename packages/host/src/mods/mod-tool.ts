@@ -66,7 +66,7 @@ const ModToolInput = z.object({
       'check/open: specific panel or rail page id (defaults to the first registered slot).',
     ),
   context: ModRenderContext.optional().describe(
-    'check: optional render context ({threadId, projectId, workspacePath, branch}).',
+    'check: optional render context ({threadId, workspaceId, workspacePath, branch}).',
   ),
   capture: z
     .boolean()

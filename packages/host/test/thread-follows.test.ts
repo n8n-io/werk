@@ -139,7 +139,7 @@ async function setup(t: TestContext) {
   });
 
   const {store} = (await boot()).context;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'local',
     sources: [{kind: 'folder', path: dir}],
   });

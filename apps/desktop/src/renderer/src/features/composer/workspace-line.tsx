@@ -1,6 +1,6 @@
 import type {
   Placement,
-  Project,
+  Workspace,
   WorktreeResult,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -23,7 +23,6 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import {SourceIcon, sourceDetail} from '@/features/projects';
 import {
   BranchPicker,
   GitNotice,
@@ -33,6 +32,7 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
+import {SourceIcon, sourceDetail} from '@/features/workspaces';
 import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -62,7 +62,7 @@ export function WorkspaceLine({
   indicator,
   sourceNames,
 }: {
-  project: Project;
+  project: Workspace;
   /** Names to show instead of a source's own, by source id: a bot's folder is named by its id on disk. */
   sourceNames?: ReadonlyMap<string, string>;
   /** The worktree the thread works in, or null for Local. */
@@ -253,7 +253,7 @@ export function WorkspaceLine({
 
     try {
       await host.pullChanges(
-        {projectId: project.id, worktreeId: wtId, placement},
+        {workspaceId: project.id, worktreeId: wtId, placement},
         [],
       );
 
@@ -281,7 +281,7 @@ export function WorkspaceLine({
 
     try {
       await host.pushChanges(
-        {projectId: project.id, worktreeId: wtId, placement},
+        {workspaceId: project.id, worktreeId: wtId, placement},
         [],
       );
 
@@ -347,7 +347,7 @@ export function WorkspaceLine({
 
   const freshNow = !!fresh?.on && !worktreeId;
 
-  const stuckWorktree = (w: Project['worktrees'][number]) =>
+  const stuckWorktree = (w: Workspace['worktrees'][number]) =>
     !!defaultBranch &&
     currentBranch !== defaultBranch &&
     !w.problem &&
@@ -465,7 +465,7 @@ export function WorkspaceLine({
       </PlaceMenu>
     ) : canPickBranch ? (
       <BranchPicker
-        projectId={project.id}
+        workspaceId={project.id}
         placement={placement}
         current={currentBranch}
         dirty={localDirty}

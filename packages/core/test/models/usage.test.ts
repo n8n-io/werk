@@ -168,7 +168,7 @@ test("every call is recorded once with its usage, price and tags; the model's ow
     middleware: meteringMiddleware(config, {
       feature: 'agent',
       threadId: 't1',
-      projectId: 'p1',
+      workspaceId: 'p1',
     }),
   });
 

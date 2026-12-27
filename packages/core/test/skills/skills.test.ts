@@ -172,7 +172,7 @@ test('skills are listed per root, by name, once each, with broken ones as proble
 
   assert.deepEqual(
     skillRoots([project], null).map(r => r.scope),
-    ['project'],
+    ['workspace'],
   );
 
   // When home skills are disabled, $HOME as a project folder still skips ~/.agents/skills.
@@ -184,7 +184,7 @@ test('skills are listed per root, by name, once each, with broken ones as proble
     [
       ['alpha', 'global', '~/.agents/skills'],
       ['zeta', 'global', '~/.agents/skills'],
-      ['deploy', 'project', '.agents/skills'],
+      ['deploy', 'workspace', '.agents/skills'],
     ],
   );
 
@@ -193,12 +193,12 @@ test('skills are listed per root, by name, once each, with broken ones as proble
     ['broken'],
   );
 
-  assert.equal(view.projectFolders.length, 1);
+  assert.equal(view.workspaceFolders.length, 1);
 
   // The home folder added as a project folder doesn't list its skills twice.
   assert.ok(skillRoots([home], home).every(r => r.scope === 'global'));
   const globalOnly = await listSkills(null, skillRoots([], home));
-  assert.deepEqual(globalOnly.projectFolders, []);
+  assert.deepEqual(globalOnly.workspaceFolders, []);
   assert.equal(globalOnly.skills.length, 2);
 
   // The app's own skills come first, under the app's name.
@@ -210,7 +210,7 @@ test('skills are listed per root, by name, once each, with broken ones as proble
     [
       ['app', 'n8n Werk'],
       ['global', '~/.agents/skills'],
-      ['project', '.agents/skills'],
+      ['workspace', '.agents/skills'],
     ],
   );
 

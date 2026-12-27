@@ -165,17 +165,17 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       });
 
       const fakeStore = {
-        projects: [{id: 'p1', name: 'n8n'}],
+        workspaces: [{id: 'p1', name: 'n8n'}],
         threads: [
           {
             id: 't-old',
-            projectId: 'p1',
+            workspaceId: 'p1',
             title: 'P-RLY-1556 kickoff',
             updatedAt: Date.now() - 60 * 86_400_000,
           },
           {
             id: 't-new',
-            projectId: 'p1',
+            workspaceId: 'p1',
             title: 'P-RLY-1556 canceled',
             updatedAt: Date.now() - 2 * 86_400_000,
           },
@@ -231,14 +231,14 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           JSON.stringify({
             id: 't-new',
             title: 'P-RLY-1556 canceled',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: Date.now() - 2 * 86_400_000,
             visibility: 'org',
           }),
           JSON.stringify({
             id: 't-secret',
             title: 'Staff-only Meridian thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: Date.now() - 1 * 86_400_000,
             visibility: 'team:coreex-staff',
           }),
@@ -462,7 +462,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         body: 'Session 1 summary: Decided to cancel P-RLY-1556 and move approvals to shared harness.',
         visibility: 'org',
         occurredAt: Date.now() - 2 * 86_400_000,
-        metadata: {projectId: 'p1'},
+        metadata: {workspaceId: 'p1'},
       });
 
       await orgEvents.upsert({
@@ -473,7 +473,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         body: 'Session 2 summary: Confidential Meridian headcount plan.',
         visibility: 'team:coreex-staff',
         occurredAt: Date.now() - 1 * 86_400_000,
-        metadata: {projectId: 'p1'},
+        metadata: {workspaceId: 'p1'},
       });
 
       const summaryOrgSql = await runMemorySql(
@@ -706,14 +706,14 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           JSON.stringify({
             id: 't-multiday',
             title: 'Multi-day thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: threadUpdated,
             visibility: 'org',
           }),
           JSON.stringify({
             id: 't-legacy',
             title: 'Legacy null timestamp thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: mar1,
             visibility: 'org',
           }),
@@ -808,7 +808,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           JSON.stringify({
             id: 't-private-secret',
             title: 'Private secret thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: jun1,
             visibility: 'team:restricted-only',
           }),

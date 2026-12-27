@@ -262,13 +262,26 @@ export function createHttpServer({
         ...gate.capabilities?.(),
       });
 
-    if (await gate.routes(req, res, path)) return;
-
-    // Calls and pushes are where the contract matters; a client built against an older one is told to update first.
-    if (path === API_ROUTES.call || path === API_ROUTES.events) {
+    // Calls, pushes, storage RPCs and sync endpoints carry the versioned schema contract.
+    // Refuse older clients before dispatching to account-gate so they update instead of seeing empty workspaces.
+    if (
+      path === API_ROUTES.call ||
+      path === API_ROUTES.events ||
+      path === API_ROUTES.storage ||
+      path === API_ROUTES.snapshot ||
+      path === API_ROUTES.syncManifest ||
+      path === API_ROUTES.syncMeta ||
+      path === API_ROUTES.syncThreads ||
+      path === API_ROUTES.syncThreadsFetch ||
+      path === API_ROUTES.syncBlob ||
+      path === API_ROUTES.syncBlobsBatch ||
+      path === API_ROUTES.syncEvents
+    ) {
       const outdated = refuseClientVersion(req.headers[API_VERSION_HEADER]);
       if (outdated) throw new HttpError(426, outdated);
     }
+
+    if (await gate.routes(req, res, path)) return;
 
     if (method === 'GET' && path === API_ROUTES.events)
       return await stream(req, res);

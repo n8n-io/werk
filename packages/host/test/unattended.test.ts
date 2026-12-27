@@ -74,8 +74,8 @@ async function askingThread(expireMs: number) {
   const {askUserTools} = await import('@n8n-werk/core');
   const store = await WorkspaceStore.open(null, dir);
   const project =
-    store.projects[0] ??
-    store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
+    store.workspaces[0] ??
+    store.createWorkspace({name: 'p', sources: [{kind: 'folder', path: work}]});
 
   const thread = store.createThread(project.id, 'routine');
   const model = fakeModel([

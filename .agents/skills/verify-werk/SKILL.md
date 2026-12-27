@@ -139,7 +139,7 @@ Link that file in your report. Leave the instance running if you'll keep working
 - Cover what the change can reach: success, cancel or stop, error, empty, and persistence after `reload`.
 - Capture the trigger and the end state: a screenshot before and after, and the snapshot of the part that changed.
 - Check side effects where they land: the file in `repos/<name>`, `git -C <repo> status` and `log`, the stored
-  value through `call` (e.g. `getWorkspace`, `getSettings`), what the model was sent through `requests`.
+  value through `call` (e.g. `getAppState`, `getSettings`), what the model was sent through `requests`.
 - When a failure might be old, run the same path on `main` in a separate worktree (never `git stash`) and say so.
 
 ## Verdicts

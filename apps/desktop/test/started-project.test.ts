@@ -8,7 +8,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 
 import {
   type NamedProject,
-  projectNameOf,
+  workspaceNameOf,
 } from '../src/renderer/src/features/threads/started-project';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
@@ -20,13 +20,13 @@ const queued: ThreadProposal = {
   threadId: 'thread-1',
   title: 'Sub thread',
   prompt: 'Next, add the tests',
-  projectId: 'proj-1',
+  workspaceId: 'proj-1',
   worktreeId: null,
   placement: 'local',
   places: [
     {
-      projectId: 'proj-1',
-      projectName: 'Old name',
+      workspaceId: 'proj-1',
+      workspaceName: 'Old name',
       worktreeId: null,
       placement: 'local',
       name: 'main',
@@ -34,9 +34,9 @@ const queued: ThreadProposal = {
   ],
 };
 
-test('projectNameOf names the project as it is called now, not as the proposal saved it', () => {
+test('workspaceNameOf names the project as it is called now, not as the proposal saved it', () => {
   assert.equal(
-    projectNameOf(queued, [
+    workspaceNameOf(queued, [
       {id: 'proj-0', name: 'Other'},
       {id: 'proj-1', name: 'New name'},
     ]),
@@ -44,37 +44,37 @@ test('projectNameOf names the project as it is called now, not as the proposal s
   );
 });
 
-test('projectNameOf follows a rename for started threads too', () => {
+test('workspaceNameOf follows a rename for started threads too', () => {
   const started: ThreadProposal = {...queued, action: 'start'};
 
   assert.equal(
-    projectNameOf(started, [{id: 'proj-1', name: 'New name'}]),
+    workspaceNameOf(started, [{id: 'proj-1', name: 'New name'}]),
     'New name',
   );
 });
 
-test('projectNameOf falls back to the saved name without the workspace projects', () => {
-  assert.equal(projectNameOf(queued, null), 'Old name');
+test('workspaceNameOf falls back to the saved name without the workspace projects', () => {
+  assert.equal(workspaceNameOf(queued, null), 'Old name');
 });
 
-test('projectNameOf falls back to the saved name once the project is gone', () => {
+test('workspaceNameOf falls back to the saved name once the project is gone', () => {
   assert.equal(
-    projectNameOf(queued, [{id: 'proj-2', name: 'Else'}]),
+    workspaceNameOf(queued, [{id: 'proj-2', name: 'Else'}]),
     'Old name',
   );
 });
 
-test('projectNameOf prefers the chosen place, then any place in the project, for the saved name', () => {
+test('workspaceNameOf prefers the chosen place, then any place in the project, for the saved name', () => {
   const first = queued.places[0];
   assert.ok(first);
   const p: ThreadProposal = {
     ...queued,
     worktreeId: 'wt-1',
     places: [
-      {...first, projectName: 'Any place'},
+      {...first, workspaceName: 'Any place'},
       {
-        projectId: 'proj-1',
-        projectName: 'Chosen place',
+        workspaceId: 'proj-1',
+        workspaceName: 'Chosen place',
         worktreeId: 'wt-1',
         placement: 'local',
         name: 'feature',
@@ -82,13 +82,16 @@ test('projectNameOf prefers the chosen place, then any place in the project, for
     ],
   };
 
-  assert.equal(projectNameOf(p, null), 'Chosen place');
-  assert.equal(projectNameOf({...p, worktreeId: 'wt-gone'}, null), 'Any place');
+  assert.equal(workspaceNameOf(p, null), 'Chosen place');
+  assert.equal(
+    workspaceNameOf({...p, worktreeId: 'wt-gone'}, null),
+    'Any place',
+  );
 });
 
-test('projectNameOf prefers the thread current project when the thread moved', () => {
+test('workspaceNameOf prefers the thread current project when the thread moved', () => {
   assert.equal(
-    projectNameOf(
+    workspaceNameOf(
       queued,
       [
         {id: 'proj-1', name: 'Original renamed'},
@@ -127,7 +130,7 @@ test('StartedThreadsCard renders the live project name from ThreadsProvider', as
 
   const thread: ThreadSummary = {
     id: 'thread-1',
-    projectId: 'proj-1',
+    workspaceId: 'proj-1',
     worktreeId: null,
     placement: 'local',
     title: 'Sub thread',
@@ -160,7 +163,7 @@ test('StartedThreadsCard renders the live project name from ThreadsProvider', as
     createElement(
       ThreadsProvider,
       {
-        threads: [{...thread, projectId: 'proj-2'}],
+        threads: [{...thread, workspaceId: 'proj-2'}],
         projects: [
           {id: 'proj-1', name: 'Renamed project'},
           {id: 'proj-2', name: 'Destination project'},

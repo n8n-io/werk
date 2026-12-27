@@ -33,7 +33,7 @@ const call = (more: Partial<UsageRecord> = {}): UsageRecord => {
     at,
     feature: 'agent',
     threadId: 't1',
-    projectId: 'p1',
+    workspaceId: 'p1',
     modelId: 'anthropic/sonnet',
     modelName: 'Sonnet',
     providerId: 'anthropic',
@@ -159,7 +159,7 @@ test("work no thread owns is no project's either", async () => {
 
   const [e] = await ledger.report();
   assert.equal(e!.feature, 'memory.dream');
-  assert.equal(e!.projectId, undefined);
+  assert.equal(e!.workspaceId, undefined);
 });
 
 test('thread spend includes memory tokens and preserves known cost when another call is unpriced', async () => {
@@ -198,7 +198,7 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
     return [
       importedRecord(
-        {at, feature: 'agent', threadId: 'old', projectId: 'p1'},
+        {at, feature: 'agent', threadId: 'old', workspaceId: 'p1'},
         {
           modelId: 'anthropic/sonnet',
           modelName: 'Sonnet',
@@ -239,14 +239,14 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
 test("a bot's calls are stamped with it when they're recorded, and keep it after the bot is gone", async () => {
   const dir = dataDir();
-  let bots = [{id: 'b1', projectId: 'bp', threadId: 'bt'}];
+  let bots = [{id: 'b1', workspaceId: 'bp', threadId: 'bt'}];
   const privateTo: Record<string, string | undefined> = {own: 'b1'};
   const owner = () => botOwner(bots, id => ({privateTo: privateTo[id]}));
 
   const ledger = new UsageLedger(dir, undefined, owner);
-  ledger.record(call({threadId: 'bt', projectId: 'bp'}));
+  ledger.record(call({threadId: 'bt', workspaceId: 'bp'}));
   // A thread it started for itself, in one of the user's projects.
-  ledger.record(call({threadId: 'own', projectId: 'p1'}));
+  ledger.record(call({threadId: 'own', workspaceId: 'p1'}));
   // Its upkeep, tagged with it by the caller.
   ledger.record(call({feature: 'bot-status', botId: 'b1', threadId: 'bt'}));
   ledger.record(call());
@@ -277,11 +277,11 @@ test("a bot's calls are stamped with it when they're recorded, and keep it after
 test("calls written before bots were stamped are matched to a bot by its place when they're read", async () => {
   const dir = dataDir();
   const initial = new UsageLedger(dir);
-  initial.record(call({threadId: 'bt', projectId: 'bp'}));
+  initial.record(call({threadId: 'bt', workspaceId: 'bp'}));
   await initial.flush();
 
   const ledger = new UsageLedger(dir, undefined, () =>
-    botOwner([{id: 'b1', projectId: 'bp', threadId: 'bt'}], () => undefined),
+    botOwner([{id: 'b1', workspaceId: 'bp', threadId: 'bt'}], () => undefined),
   );
 
   assert.equal((await ledger.report())[0]!.botId, 'b1');

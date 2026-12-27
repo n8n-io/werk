@@ -11,7 +11,7 @@ import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
 import {memoryScopeKey} from '@n8n-werk/protocol';
-import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import {CloudSetupError} from '../cloud/cloud';
@@ -34,24 +34,24 @@ import {
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {destroyThread, pruneThreadDrafts} from '../threads/archive-purge';
 import {threadOwnSettings} from '../threads/thread-defaults';
-import {listProjectThreadsView} from '../views/workspace';
+import {listWorkspaceThreadsView} from '../views/workspace';
 import {listWslDistros, toWslUncPath} from '../wsl/wsl';
 
 type ProjectHandlers = Pick<
   Handlers,
-  | 'getWorkspace'
-  | 'getWorkspaceChanges'
-  | 'listProjectThreads'
+  | 'getAppState'
+  | 'getAppStateChanges'
+  | 'listWorkspaceThreads'
   | 'pickFolders'
   | 'listGitHubRepos'
   | 'cloneGitHubRepo'
   | 'createWorkspaceFolder'
   | 'wslDistros'
-  | 'createProject'
-  | 'createPersonalProject'
-  | 'updateProject'
-  | 'deleteProject'
-  | 'moveProject'
+  | 'createWorkspace'
+  | 'createPersonalWorkspace'
+  | 'updateWorkspace'
+  | 'deleteWorkspace'
+  | 'moveWorkspace'
   | 'moveThreadToGroup'
   | 'moveWorktreesToGroup'
   | 'reorderWorkspaceGroups'
@@ -99,7 +99,10 @@ const personalFolder = (homeDir: string) => {
  * Projects need a folder or a repository: it is where shell commands run. A cloud-only host has no folders of its own
  * to offer, so its projects are repositories.
  */
-function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
+function requireFolder(
+  input: WorkspaceInput,
+  cloudOnly = false,
+): WorkspaceInput {
   if (input.sources.length === 0)
     throw new Error(
       cloudOnly
@@ -120,16 +123,16 @@ function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
  */
 async function bindExisting(
   store: WorkspaceStore,
-  input: ProjectInput,
+  input: WorkspaceInput,
 ): Promise<string | undefined> {
   const [only, ...rest] = input.sources;
   if (rest.length > 0 || only?.kind !== 'folder') return;
   const remote = (await repoIdentity(only.path).catch(() => undefined))?.remote;
   const unbound = remote ? store.unboundFolder(remote) : undefined;
   if (!unbound) return;
-  store.bindFolder(unbound.projectId, unbound.sourceId, only.path);
+  store.bindFolder(unbound.workspaceId, unbound.sourceId, only.path);
 
-  return unbound.projectId;
+  return unbound.workspaceId;
 }
 
 export function projectHandlers(ctx: AppContext): ProjectHandlers {
@@ -145,7 +148,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
     for (const t of store.threads) {
       if (
-        t.projectId === id &&
+        t.workspaceId === id &&
         t.workspaceGroupId === groupId &&
         t.pinned &&
         !t.worktreeId &&
@@ -166,7 +169,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     requireProjects(ctx);
     if (groupId === 'default')
       throw new Error('The Default project cannot be deleted.');
-    const project = store.project(id);
+    const project = store.workspace(id);
     const group = project?.groups?.find(g => g.id === groupId);
     if (!project || !group) throw new Error('Project not found.');
     const trees = new Set(
@@ -179,12 +182,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     // Those that move to No project: not the ones deleted with it.
     const threads = store.threads.filter(
       t =>
-        t.projectId === id &&
+        t.workspaceId === id &&
         threadInGroup(t, groupId, trees) &&
         !unused.includes(t.id),
     );
 
-    const memoryKey = memoryScopeKey({kind: 'group', projectId: id, groupId});
+    const memoryKey = memoryScopeKey({kind: 'group', workspaceId: id, groupId});
     const memories =
       (await ctx.memory.scopes()).find(
         s => memoryScopeKey(s.scope) === memoryKey,
@@ -210,24 +213,24 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
   }
 
   return {
-    getWorkspace() {
+    getAppState() {
       void ctx
         .syncFromDisk()
         .catch(err => console.error('Sync from disk failed:', err));
 
-      return ctx.workspace();
+      return ctx.appState();
     },
 
-    getWorkspaceChanges(cursor) {
+    getAppStateChanges(cursor) {
       void ctx
         .syncFromDisk()
         .catch(err => console.error('Sync from disk failed:', err));
 
-      return ctx.workspaceFeed.since(cursor);
+      return ctx.appStateFeed.since(cursor);
     },
 
-    listProjectThreads(projectId, opts) {
-      return listProjectThreadsView(ctx, projectId, opts);
+    listWorkspaceThreads(workspaceId, opts) {
+      return listWorkspaceThreadsView(ctx, workspaceId, opts);
     },
 
     async pickFolders(defaultPath) {
@@ -262,7 +265,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       return createWorkspaceFolder(ctx.env.dataDir, input);
     },
 
-    async createProject(input) {
+    async createWorkspace(input) {
       const checked = requireFolder(input, ctx.env.cloudOnly);
       // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
       const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
@@ -279,7 +282,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         return;
       }
 
-      const project = store.createProject(checked);
+      const project = store.createWorkspace(checked);
       ctx.telemetry.track('project_created', {
         source: 'user',
         has_git_repo: checked.sources.some(s => s.kind === 'repo'),
@@ -294,7 +297,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     // Opens the project on the Personal folder, making both when they don't exist yet.
-    createPersonalProject() {
+    createPersonalWorkspace() {
       if (ctx.env.cloudOnly)
         throw new Error(
           'This host runs every thread in the cloud; add a project from a git repository instead.',
@@ -302,7 +305,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       const folder = personalFolder(ctx.env.homeDir);
       mkdirSync(folder, {recursive: true});
       const legacyFolder = path.join(ctx.env.homeDir, 'n8n Loop', 'Personal');
-      const existing = store.projects.find(p =>
+      const existing = store.workspaces.find(p =>
         p.sources.some(
           a =>
             a.kind === 'folder' &&
@@ -317,7 +320,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           a => a.kind === 'folder' && a.path === legacyFolder,
         )
       ) {
-        store.updateProject(existing.id, {
+        store.updateWorkspace(existing.id, {
           name: existing.name,
           sources: existing.sources.map(a =>
             a.kind === 'folder' && a.path === legacyFolder
@@ -329,7 +332,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       const project =
         existing ??
-        store.createProject({
+        store.createWorkspace({
           name: 'Personal',
           sources: [{kind: 'folder', path: folder}],
           icon: {glyph: 'stack', color: 'blush'},
@@ -337,7 +340,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       // A new one goes first, above the projects an import just brought in; one already there stays where it was put.
       if (!existing) {
-        store.moveProject(project.id, 0);
+        store.moveWorkspace(project.id, 0);
         ctx.telemetry.track('project_created', {
           source: 'onboarding',
           has_git_repo: false,
@@ -348,13 +351,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.activate(project.id, null);
     },
 
-    updateProject(id, input) {
+    updateWorkspace(id, input) {
       const memoryWas = Boolean(
-        store.projects.find(p => p.id === id)?.memoryOff,
+        store.workspaces.find(p => p.id === id)?.memoryOff,
       );
 
-      if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
-        void ctx.mcp?.closeProject?.(id);
+      if (store.updateWorkspace(id, requireFolder(input, ctx.env.cloudOnly))) {
+        void ctx.mcp?.closeWorkspace?.(id);
         ctx.threads.invalidateAll(id);
 
         if (!ctx.env.ephemeral) {
@@ -363,7 +366,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           );
         }
       } else if (
-        Boolean(store.projects.find(p => p.id === id)?.memoryOff) !== memoryWas
+        Boolean(store.workspaces.find(p => p.id === id)?.memoryOff) !==
+        memoryWas
       ) {
         // Memory is part of every thread's tools and context.
         ctx.threads.invalidateAll(id);
@@ -371,7 +375,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       ctx.broadcastWorkspace();
       // The project's options don't change what the open thread did, so its events stay out of the push.
-      if (store.activeProjectId === id) ctx.broadcastSession(false);
+      if (store.activeWorkspaceId === id) ctx.broadcastSession(false);
     },
 
     moveThreadToGroup(id, groupId, threadId) {
@@ -414,7 +418,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         if (active && unused.includes(active)) ctx.activate(id, null);
         for (const threadId of unused) await destroyThread(ctx, threadId);
         ctx.broadcastWorkspace();
-        const groupScope = {kind: 'group' as const, projectId: id, groupId};
+        const groupScope = {kind: 'group' as const, workspaceId: id, groupId};
         await queueGroupMemoryCleanup(ctx.storage, [groupScope]);
         await store.flush();
         // The project's own memory goes with it; the workspace's stays. If deletion fails, startup retries it.
@@ -436,7 +440,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     saveWorkspaceGroup(id, group, mode) {
       requireProjects(ctx);
       if (deleting.has(id)) throw new Error('A project is being deleted.');
-      const groups = store.project(id)?.groups ?? [];
+      const groups = store.workspace(id)?.groups ?? [];
       const existing = groups.find(g => g.id === group.id);
       if (mode === 'create' && (existing || group.id === 'default'))
         throw new Error('Project already exists.');
@@ -460,7 +464,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       store.saveWorkspaceGroup(id, saved);
 
       // A new project starts with one empty thread, pinned to its top, as the user's "New thread" there would make.
-      if (mode === 'create' && !ctx.bots.ofProject(id)) {
+      if (mode === 'create' && !ctx.bots.ofWorkspace(id)) {
         const where = ctx.env.cloudOnly ? 'cloud' : 'local';
 
         if (ctx.placements().includes(where)) {
@@ -478,15 +482,15 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.broadcastWorkspace();
     },
 
-    moveProject(id, index) {
-      store.moveProject(id, index);
+    moveWorkspace(id, index) {
+      store.moveWorkspace(id, index);
       ctx.broadcastWorkspace();
     },
 
-    deleteProject(id) {
-      const wasActive = store.activeProjectId === id;
-      const project = store.project(id);
-      const threadsBefore = store.threads.filter(t => t.projectId === id);
+    deleteWorkspace(id) {
+      const wasActive = store.activeWorkspaceId === id;
+      const project = store.workspace(id);
+      const threadsBefore = store.threads.filter(t => t.workspaceId === id);
 
       for (const thread of threadsBefore) {
         ctx.agentReviews.removeReviewers(thread.id);
@@ -495,12 +499,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       ctx.scripts.stopProject(id);
 
-      const deletedIds = store.deleteProject(id);
-      void ctx.mcp?.closeProject?.(id);
+      const deletedIds = store.deleteWorkspace(id);
+      void ctx.mcp?.closeWorkspace?.(id);
 
       const groupScopes = (project?.groups ?? [])
         .filter(g => g.id !== 'default')
-        .map(g => ({kind: 'group' as const, projectId: id, groupId: g.id}));
+        .map(g => ({kind: 'group' as const, workspaceId: id, groupId: g.id}));
 
       if (groupScopes.length > 0) {
         void queueGroupMemoryCleanup(ctx.storage, groupScopes)
@@ -583,9 +587,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         }
       }
 
-      ctx.places?.closeProject(id);
-      ctx.terminals.closeProject(id);
-      if (wasActive) ctx.activate(store.activeProjectId, null);
+      ctx.places?.closeWorkspace(id);
+      ctx.terminals.closeWorkspace(id);
+      if (wasActive) ctx.activate(store.activeWorkspaceId, null);
       else ctx.broadcastWorkspace();
     },
   };

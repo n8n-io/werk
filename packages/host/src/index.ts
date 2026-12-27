@@ -203,7 +203,7 @@ export {
   BINDINGS,
   BindingBackend,
   type HostBinding,
-  splitProject,
+  splitWorkspace,
 } from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
 export {

@@ -167,7 +167,7 @@ export function importPreview(
   settings: SettingsStore,
   bundle: ReadBundle,
   token: string,
-  matchedProjectIds: string[] = [],
+  matchedWorkspaceIds: string[] = [],
 ): ThreadImportPreview {
   const {manifest, runtime} = bundle;
   const model = importModel(settings, runtime);
@@ -184,7 +184,7 @@ export function importPreview(
     theirModel: runtime?.model.name ?? null,
     ourModel: model && {id: model.id, name: model.name},
     runtime: runtime ?? null,
-    matchedProjectIds,
+    matchedWorkspaceIds,
   };
 }
 
@@ -195,19 +195,19 @@ export interface ImportDeps {
 }
 
 /**
- * Adds the bundle's thread to `projectId`'s Local checkout as a thread of its own, under a new id so it never replaces
+ * Adds the bundle's thread to `workspaceId`'s Local checkout as a thread of its own, under a new id so it never replaces
  * one. Placeholders become this project's folders, a turn that was running comes in interrupted, and their turns'
  * usage is kept out of ours (`inheritedTurns`).
  */
 export async function importThreadBundle(
   deps: ImportDeps,
   bundle: ReadBundle,
-  projectId: string,
+  workspaceId: string,
 ): Promise<ThreadMeta> {
   const {store, settings} = deps;
   const {manifest, runtime, files} = bundle;
-  if (!store.project(projectId)) throw new Error('Project not found.');
-  const folders = store.mounts(projectId, null).map(m => m.path);
+  if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+  const folders = store.mounts(workspaceId, null).map(m => m.path);
   const meta = parse(files.get('meta.json')) as
     | {contextLimit?: number}
     | undefined;
@@ -216,7 +216,7 @@ export async function importThreadBundle(
   if (!model) throw new Error('No models are enabled. Add one in Settings.');
   const hasContext = files.has('context/thread-context.json');
 
-  return store.importThread(projectId, dirs => {
+  return store.importThread(workspaceId, dirs => {
     const restore = (s: string) =>
       restorePaths(s, {
         home: deps.homeDir,

@@ -80,7 +80,7 @@ test('configured subagents inherit the effective thread window up to their own w
   const {settings, sonnet, opus, credentialId} = await twoModels();
   settings.updateModel(sonnet.id, {contextLimit: 80_000});
   settings.update({subagentModelId: opus.id});
-  const thread = {id: 't', projectId: 'p', modelId: sonnet.id};
+  const thread = {id: 't', workspaceId: 'p', modelId: sonnet.id};
   assert.equal(resolveSubagentModel(settings, thread)?.contextWindow, 80_000);
 
   const capped = {...thread, contextLimit: 120_000};

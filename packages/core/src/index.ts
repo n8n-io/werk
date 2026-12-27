@@ -29,10 +29,10 @@ export {
 } from './control/capabilities/history-tool.ts';
 export type {
   OtherPlace,
-  ProjectHost,
-  ProjectPlan,
-  ProjectPlanInput,
-} from './control/capabilities/app/project-tool.ts';
+  WorkspaceHost,
+  WorkspacePlan,
+  WorkspacePlanInput,
+} from './control/capabilities/app/workspace-tool.ts';
 export {norm, pick} from './control/capabilities/app/pick.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export {

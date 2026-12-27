@@ -19,7 +19,7 @@ const UNOWNED = new Set<UsageRecord['feature']>(['memory.dream', 'skills']);
 
 /** The bot a call is for, from whose thread and project it was: absent when it's no bot's. */
 export type BotOf = (
-  call: Pick<UsageRecord, 'threadId' | 'projectId'>,
+  call: Pick<UsageRecord, 'threadId' | 'workspaceId'>,
 ) => string | undefined;
 
 /** Bump to import threads' logs again, e.g. after fixing how they're read. */
@@ -38,7 +38,7 @@ function importMarker(text: string | undefined): {version?: number} | null {
 }
 
 /** Bump when the monthly usage cache format changes. */
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 interface MonthCache {
   v: number;
@@ -62,7 +62,7 @@ function cacheNameFor(stream: string): string {
 
 function scopeKeyOf(e: {
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -71,7 +71,7 @@ function scopeKeyOf(e: {
 }): string {
   return [
     e.threadId ?? '',
-    e.projectId ?? '',
+    e.workspaceId ?? '',
     e.botId ?? '',
     e.feature,
     e.modelId,
@@ -83,7 +83,7 @@ function scopeKeyOf(e: {
 function entryKey(e: {
   day: string;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -96,7 +96,7 @@ function entryKey(e: {
 function hourlyKey(e: {
   hourStartMs: number;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -474,9 +474,16 @@ export class UsageLedger {
         continue;
       }
 
-      for (const r of await this.logs.read<UsageRecord>(stream)) {
+      for (const r of await this.logs.read<UsageRecord & {projectId?: string}>(
+        stream,
+      )) {
         if (r && r.v === 1) {
-          const stamped = this.withBot(r, botOf);
+          const rec: UsageRecord =
+            !r.workspaceId && r.projectId
+              ? {...r, workspaceId: r.projectId}
+              : r;
+
+          const stamped = this.withBot(rec, botOf);
           this.addTo(
             stamped,
             cutoff,
@@ -551,7 +558,7 @@ export class UsageLedger {
 
   /** The call with the bot it was for, when it doesn't say and one is found. Never throws. */
   private withBot(r: UsageRecord, botOf: BotOf | undefined): UsageRecord {
-    if (r.botId || !botOf || (!r.threadId && !r.projectId)) return r;
+    if (r.botId || !botOf || (!r.threadId && !r.workspaceId)) return r;
     let botId: string | undefined;
 
     try {
@@ -563,13 +570,13 @@ export class UsageLedger {
 
   /** Re-stamps cached entries written before a bot id was known. Never throws. */
   private withEntryBot<
-    T extends {botId?: string; threadId?: string; projectId?: string},
+    T extends {botId?: string; threadId?: string; workspaceId?: string},
   >(e: T, botOf: BotOf | undefined): T {
-    if (e.botId || !botOf || (!e.threadId && !e.projectId)) return e;
+    if (e.botId || !botOf || (!e.threadId && !e.workspaceId)) return e;
     let botId: string | undefined;
 
     try {
-      botId = botOf({threadId: e.threadId, projectId: e.projectId});
+      botId = botOf({threadId: e.threadId, workspaceId: e.workspaceId});
     } catch {}
 
     return botId ? {...e, botId} : e;
@@ -586,7 +593,7 @@ export class UsageLedger {
     const approximate = r.approximate ?? false;
     const scopeKey = scopeKeyOf({
       threadId: r.threadId,
-      projectId: r.projectId,
+      workspaceId: r.workspaceId,
       botId: r.botId,
       feature: r.feature,
       modelId: r.modelId,
@@ -602,7 +609,7 @@ export class UsageLedger {
       e = {
         day,
         ...(r.threadId ? {threadId: r.threadId} : {}),
-        ...(r.projectId ? {projectId: r.projectId} : {}),
+        ...(r.workspaceId ? {workspaceId: r.workspaceId} : {}),
         ...(r.botId ? {botId: r.botId} : {}),
         feature: r.feature,
         modelId: r.modelId,
@@ -629,7 +636,7 @@ export class UsageLedger {
         he = {
           hourStartMs,
           ...(r.threadId ? {threadId: r.threadId} : {}),
-          ...(r.projectId ? {projectId: r.projectId} : {}),
+          ...(r.workspaceId ? {workspaceId: r.workspaceId} : {}),
           ...(r.botId ? {botId: r.botId} : {}),
           feature: r.feature,
           modelId: r.modelId,
@@ -673,7 +680,11 @@ export class UsageLedger {
         });
       }
 
-      if (r.cost) {
+      if (
+        r.cost &&
+        typeof r.cost.total === 'number' &&
+        Number.isFinite(r.cost.total)
+      ) {
         s.cost += r.cost.total;
         if (r.subscription) s.planCost = (s.planCost ?? 0) + r.cost.total;
       } else if (r.usage) s.unpriced += calls;
@@ -717,8 +728,8 @@ function accumulateCall(
 
 /** A record as the ledger keeps it: work no thread owns isn't any project's either. */
 function normalized(r: UsageRecord): UsageRecord {
-  if (r.threadId || !UNOWNED.has(r.feature) || !r.projectId) return r;
-  const {projectId: _, ...rest} = r;
+  if (r.threadId || !UNOWNED.has(r.feature) || !r.workspaceId) return r;
+  const {workspaceId: _, ...rest} = r;
 
   return rest;
 }
@@ -738,7 +749,7 @@ function baseRates({tiers: _, ...base}: ModelPrice): ModelPrice {
 
 /** A ledger line for calls summed from an old log, priced at `model`'s rates now. */
 export function importedRecord(
-  base: Pick<UsageRecord, 'at' | 'feature' | 'threadId' | 'projectId'>,
+  base: Pick<UsageRecord, 'at' | 'feature' | 'threadId' | 'workspaceId'>,
   model: PricedModel,
   usage: {
     inputTokens: number;

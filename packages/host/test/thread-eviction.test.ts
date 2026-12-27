@@ -23,7 +23,7 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
     await import('../src/threads/thread-registry.ts');
 
   const store = await WorkspaceStore.open(null, dir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: dir}],
   });

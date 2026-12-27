@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 /** Where a server is configured: in Werk's global settings, or in one repository's `.mcp.json`. */
-export const McpScope = z.enum(['global', 'project']);
+export const McpScope = z.enum(['global', 'workspace']);
 export type McpScope = z.infer<typeof McpScope>;
 
 export const McpServerName = z
@@ -265,9 +265,9 @@ export type McpUntrustedFile = z.infer<typeof McpUntrustedFile>;
 
 export const McpView = z.object({
   /** Null for the global settings view. */
-  projectId: z.string().nullable(),
+  workspaceId: z.string().nullable(),
   /** The first repository config path, or null for the global view. */
-  projectFile: z.string().nullable(),
+  workspaceFile: z.string().nullable(),
   /** Repository files that need approval before their servers can start. */
   untrustedFiles: z.array(McpUntrustedFile),
   servers: z.array(McpServerStatus),
@@ -292,7 +292,7 @@ export const McpSecretName = z
 
 const checkout = {
   /** The project whose view or connection this request targets; absent for global settings. */
-  projectId: z.string().optional(),
+  workspaceId: z.string().optional(),
   /** Its worktree, or absent for the main checkout. */
   worktreeId: z.string().optional(),
 };
@@ -301,7 +301,7 @@ const target = {...checkout, name: McpServerName};
 
 /** Unsaved folders selected in the workspace form. Repository servers can be reviewed, but not launched yet. */
 const draft = {
-  projectDirs: z
+  workspaceDirs: z
     .array(
       z
         .string()
@@ -342,7 +342,7 @@ export const McpRequest = z.discriminatedUnion('type', [
   /** Approves the exact repository config files shown on the card. The host rejects stale hashes. */
   z.object({
     type: z.literal('mcp.trust'),
-    projectId: z.string(),
+    workspaceId: z.string(),
     worktreeId: z.string().optional(),
     ...draft,
     files: z.array(McpUntrustedFile).min(1).max(50),

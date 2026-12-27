@@ -223,12 +223,12 @@ describe('End-to-end telemetry emission & scrubbing', () => {
     const h = scriptsHandlers({
       store: {
         project: () => ({scripts: [], hooks: []}),
-        addProjectScript: () => ({id: 's1'}),
-        updateProjectScript: () => ({id: 's1'}),
-        removeProjectScript: () => {},
-        addProjectHook: () => ({id: 'h1'}),
-        updateProjectHook: () => ({id: 'h1'}),
-        removeProjectHook: () => {},
+        addWorkspaceScript: () => ({id: 's1'}),
+        updateWorkspaceScript: () => ({id: 's1'}),
+        removeWorkspaceScript: () => {},
+        addWorkspaceHook: () => ({id: 'h1'}),
+        updateWorkspaceHook: () => ({id: 'h1'}),
+        removeWorkspaceHook: () => {},
       },
       scripts: {
         runsForPlace: () => [],
@@ -243,13 +243,17 @@ describe('End-to-end telemetry emission & scrubbing', () => {
     h.createScript('p1', {name: 'dev', command: 'pnpm dev'} as never);
     h.updateScript('p1', {id: 's1', name: 'dev', command: 'pnpm dev'} as never);
     h.runScript(
-      {projectId: 'p1'} as never,
+      {workspaceId: 'p1'} as never,
       {id: 's1', kind: 'script'} as never,
     );
 
-    h.stopScript({projectId: 'p1'} as never, {id: 's1', kind: 'script'});
-    h.runScript({projectId: 'p1'} as never, {id: 'h1', kind: 'hook'} as never);
-    h.stopScript({projectId: 'p1'} as never, {id: 'h1', kind: 'hook'});
+    h.stopScript({workspaceId: 'p1'} as never, {id: 's1', kind: 'script'});
+    h.runScript(
+      {workspaceId: 'p1'} as never,
+      {id: 'h1', kind: 'hook'} as never,
+    );
+
+    h.stopScript({workspaceId: 'p1'} as never, {id: 'h1', kind: 'hook'});
     h.deleteScript('p1', 's1');
     h.createHook('p1', {name: 'pre', command: 'lint'} as never);
     h.updateHook('p1', {id: 'h1', name: 'pre', command: 'lint'} as never);
@@ -272,10 +276,10 @@ describe('End-to-end telemetry emission & scrubbing', () => {
     );
   });
 
-  it('issueHandlers tracks link/unlink/listRecentIssues and does NOT spam on getProjectIssues poll', async () => {
+  it('issueHandlers tracks link/unlink/listRecentIssues and does NOT spam on getWorkspaceIssues poll', async () => {
     const {telemetry, captured} = createRecorder();
     const h = issueHandlers({telemetry} as unknown as AppContext, {
-      getProjectIssues: async () => ({issues: {}, status: 'ok'}) as never,
+      getWorkspaceIssues: async () => ({issues: {}, status: 'ok'}) as never,
       setThreadIssue: () => ({}) as never,
       listRecentIssues: async () => ({issues: []}) as never,
       groupLinearIssues: async () => {
@@ -283,7 +287,7 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       },
     });
 
-    await h.getProjectIssues('p1', 'local', []);
+    await h.getWorkspaceIssues('p1', 'local', []);
     assert.equal(captured.length, 0);
 
     await h.listRecentIssues();

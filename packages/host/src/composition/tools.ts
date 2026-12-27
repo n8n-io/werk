@@ -45,7 +45,7 @@ import {NEW_THREAD_TITLE} from '../stores/workspace/thread-index';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
-import {threadProjectHost} from '../worktrees/thread-project';
+import {threadWorkspaceHost} from '../worktrees/thread-workspace';
 import {saveBot, usableApps} from './bots';
 import {toModBotInfo} from './mods';
 
@@ -103,12 +103,12 @@ export function typedTurn(
 export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
-  return async (projectId, threadId, sessionSandbox, opts) => {
+  return async (workspaceId, threadId, sessionSandbox, opts) => {
     // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
     const reviewer = !!store.thread(threadId)?.reviewOf;
 
-    const project = ctx.mcpProject(projectId, threadId) ?? {
-      id: projectId,
+    const project = ctx.mcpProject(workspaceId, threadId) ?? {
+      id: workspaceId,
       dirs: [],
     };
 
@@ -126,7 +126,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         (store.thread(threadId)?.policy ?? settings.policy) === 'read-only');
 
     const learned =
-      reviewer || headless ? undefined : ctx.learnedFor(projectId);
+      reviewer || headless ? undefined : ctx.learnedFor(workspaceId);
 
     // Use the same home as the Linux sandbox's global skill discovery.
     const home = process.platform === 'linux' ? env.homeDir : undefined;
@@ -180,7 +180,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
     // thread so they can be resumed.
-    const runtime = ctx.runtime(projectId, threadId);
+    const runtime = ctx.runtime(workspaceId, threadId);
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
     const sandbox = sessionSandbox ?? runtime.sandbox;
@@ -193,7 +193,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         follows?.beforeCall ?? ctx.botEvents?.beforeCall(threadId),
         mcpProject,
       ),
-      memoryOn(store, projectId) && !reviewer
+      memoryOn(store, workspaceId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
             threadId,
@@ -218,13 +218,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 });
               }
             },
-            ...projectMemoryScopes(store, projectId),
+            ...projectMemoryScopes(store, workspaceId),
             typedTurn: () => typedTurn(ctx, threadId),
             // Asked on every call: the thread or its worktree can move to another named project.
             group: () =>
               threadMemoryScopes(
                 store,
-                projectId,
+                workspaceId,
                 threadId,
                 projectsEnabled(ctx),
               ).group,
@@ -330,8 +330,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       boardEnabled: boardOn,
       // Bots' own places aren't projects a trigger can watch.
       projects: () =>
-        store.projects
-          .filter(p => !ctx.bots.ofProject(p.id))
+        store.workspaces
+          .filter(p => !ctx.bots.ofWorkspace(p.id))
           .map(({id, name}) => ({id, name})),
     });
 
@@ -380,16 +380,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(ctx.mcpService && {
               mcp: mcpAppTool({
                 service: ctx.mcpService,
-                project: mcpProject,
+                workspace: mcpProject,
                 onChanged,
                 follows,
               }),
             }),
             settings: {host: ctx.settingsHost, threadId},
             worktree: threadWorktreeHost(ctx, threadId),
-            // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
+            // Offering a workspace change waits on a card, which nobody answers while a bot works through a routine; and a
             // bot's conversation stays in its own place.
-            ...(!isBot && {project: threadProjectHost(ctx, threadId)}),
+            ...(!isBot && {workspace: threadWorkspaceHost(ctx, threadId)}),
             threads: threadStarterHost(ctx, threadId),
             ...(settings.featureFlag('mods') && {
               mods: modAppTool(ctx.mods, {
@@ -415,7 +415,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           });
 
     const modsEnabled = !headless && settings.featureFlag('mods');
-    const modToolCtx = {threadId, projectId: project.id, isBot};
+    const modToolCtx = {threadId, workspaceId: project.id, isBot};
     const modNamespaces = modsEnabled
       ? ctx.mods.toolNamespaces(modToolCtx)
       : [];
@@ -479,7 +479,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? ctx.mods
             .threadPromptAdditions({
               threadId,
-              projectId: project.id,
+              workspaceId: project.id,
               branch: store.worktreeOf(project.id, threadId)?.name,
               workspaceDirs: store.mounts(project.id, threadId),
               isBot,
@@ -519,7 +519,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       botGuidance(
         () => ctx.bots.ofThread(threadId),
         undefined,
-        id => store.projects.find(p => p.id === id)?.name,
+        id => store.workspaces.find(p => p.id === id)?.name,
         () => {
           const self = ctx.bots.ofThread(threadId);
           if (!self) return [];
@@ -636,7 +636,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           : []),
       appProvider,
       ...(!isBot && !reviewer && env.appTools !== false && projectsEnabled(ctx)
-        ? [projectBriefTools(ctx, projectId, threadId)]
+        ? [projectBriefTools(ctx, workspaceId, threadId)]
         : []),
       ...(memory ? [memory] : []),
       ...(memNamespace

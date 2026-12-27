@@ -64,12 +64,17 @@ test('a dismissal is forgotten once the banner is gone', () => {
 });
 
 test('adds the thread to what the button sends, without replacing what the mod set', () => {
-  const context = {threadId: 't1', projectId: 'p1'};
+  const context = {threadId: 't1', workspaceId: 'p1'};
 
-  assert.deepEqual(bannerPayload(undefined, context), context);
+  assert.deepEqual(bannerPayload(undefined, context), {
+    ...context,
+    projectId: 'p1',
+  });
+
   assert.deepEqual(bannerPayload({env: 'staging', threadId: 't9'}, context), {
     env: 'staging',
     threadId: 't9',
+    workspaceId: 'p1',
     projectId: 'p1',
   });
 

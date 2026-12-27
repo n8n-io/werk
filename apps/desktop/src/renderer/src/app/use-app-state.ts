@@ -8,7 +8,7 @@ import type {
   BotQueuePauseReason,
   QueuedMessage,
   SessionInfo,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
@@ -81,7 +81,7 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
 
   return (
     a.threadId === b.threadId &&
-    a.projectId === b.projectId &&
+    a.workspaceId === b.workspaceId &&
     a.modelLabel === b.modelLabel &&
     a.modelId === b.modelId &&
     a.contextWindow === b.contextWindow &&
@@ -109,25 +109,25 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
   );
 }
 
-function sameWorkspaceSwitch(a: Workspace, b: Workspace): boolean {
+function sameWorkspaceSwitch(a: AppState, b: AppState): boolean {
   if (a === b) return true;
 
   if (
-    a.activeProjectId !== b.activeProjectId ||
+    a.activeWorkspaceId !== b.activeWorkspaceId ||
     a.activeThreadId !== b.activeThreadId ||
     a.activeWorktreeId !== b.activeWorktreeId ||
     a.activePlacement !== b.activePlacement ||
     Boolean(a.overview) !== Boolean(b.overview) ||
     Boolean(a.board) !== Boolean(b.board) ||
-    a.projects.length !== b.projects.length ||
+    a.workspaces.length !== b.workspaces.length ||
     a.threads.length !== b.threads.length ||
     a.gitJobs.length !== b.gitJobs.length
   ) {
     return false;
   }
 
-  for (let i = 0; i < a.projects.length; i++) {
-    if (a.projects[i] !== b.projects[i]) return false;
+  for (let i = 0; i < a.workspaces.length; i++) {
+    if (a.workspaces[i] !== b.workspaces[i]) return false;
   }
 
   for (let i = 0; i < a.gitJobs.length; i++) {
@@ -183,7 +183,7 @@ interface Callbacks {
 /** Loads settings, workspace and the open session, and keeps them in sync with pushes from main. */
 export function useAppState(callbacks: Callbacks) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [workspace, setWorkspace] = useState<AppState | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const retryBootstrapRef = useRef<(() => void) | null>(null);
@@ -253,7 +253,7 @@ export function useAppState(callbacks: Callbacks) {
   const openOverview = useRef(false);
   const openBoard = useRef(false);
   const seenSession = useRef(false);
-  const lastWorkspace = useRef<Workspace | null>(null);
+  const lastWorkspace = useRef<AppState | null>(null);
   // The projects that are bots' places: a turn finishing there chimes as a bot.
   const botProjects = useRef<ReadonlySet<string>>(new Set());
   const mutedBotProjects = useRef<ReadonlySet<string>>(new Set());
@@ -275,7 +275,7 @@ export function useAppState(callbacks: Callbacks) {
   // A thread opened here and shown at once, while main switches to it and sends its session.
   const opening = useRef<{
     thread: string;
-    placeOf: Workspace;
+    placeOf: AppState;
     cachedCount?: number;
     cachedLastSeq?: number;
     deferred?: boolean;
@@ -344,7 +344,7 @@ export function useAppState(callbacks: Callbacks) {
       const first = !seenSession.current;
       seenSession.current = true;
       openThread.current = info.threadId;
-      openProject.current = info.projectId;
+      openProject.current = info.workspaceId;
       openOverview.current =
         info.threadId === null && Boolean(lastWorkspace.current?.overview);
 
@@ -444,9 +444,9 @@ export function useAppState(callbacks: Callbacks) {
         .then(v => {
           if (disposed) return;
           botsRetryAttempt = 0;
-          botProjects.current = new Set(v.bots.map(b => b.projectId));
+          botProjects.current = new Set(v.bots.map(b => b.workspaceId));
           mutedBotProjects.current = new Set(
-            v.bots.filter(b => b.muted).map(b => b.projectId),
+            v.bots.filter(b => b.muted).map(b => b.workspaceId),
           );
 
           mutedBotIds.current = new Set(
@@ -492,7 +492,7 @@ export function useAppState(callbacks: Callbacks) {
         .catch(onBootstrapError);
 
       void host
-        .getWorkspace()
+        .getAppState()
         .then(w => {
           if (disposed || gen !== loadGen) return;
           lastWorkspace.current ??= w;
@@ -521,18 +521,19 @@ export function useAppState(callbacks: Callbacks) {
       setLoadError(null);
       const ws = lastWorkspace.current;
       const nonBotProject =
-        ws?.projects.find(
+        ws?.workspaces.find(
           p =>
-            p.id === ws.activeProjectId &&
+            p.id === ws.activeWorkspaceId &&
             !p.botId &&
             !botProjects.current.has(p.id),
-        ) ?? ws?.projects.find(p => !p.botId && !botProjects.current.has(p.id));
+        ) ??
+        ws?.workspaces.find(p => !p.botId && !botProjects.current.has(p.id));
 
       const showFallback = () => {
         if (disposed) return;
         showSession(
           {
-            projectId: nonBotProject?.id ?? ws?.activeProjectId ?? null,
+            workspaceId: nonBotProject?.id ?? ws?.activeWorkspaceId ?? null,
             threadId: null,
             modelLabel: null,
             modelId: null,
@@ -670,7 +671,7 @@ export function useAppState(callbacks: Callbacks) {
 
       const navigated =
         info.threadId !== was ||
-        info.projectId !== openProject.current ||
+        info.workspaceId !== openProject.current ||
         nowOverview !== openOverview.current ||
         nowBoard !== openBoard.current;
 
@@ -680,7 +681,7 @@ export function useAppState(callbacks: Callbacks) {
         !nowBoard &&
         was !== null &&
         info.threadId !== was &&
-        info.projectId === openProject.current &&
+        info.workspaceId === openProject.current &&
         (!before || !!before.archivedAt);
 
       // Only settings changed, or a remote SSE push omitted a large event log: reuse the transcript when we already
@@ -765,13 +766,13 @@ export function useAppState(callbacks: Callbacks) {
 
     // Page requests can finish before the workspace pushes arrive. Consume the selections in order, but
     // always show the last click, even when the user switched back before the first push arrived.
-    let pendingPages: {projectId: string; board: boolean}[] = [];
+    let pendingPages: {workspaceId: string; board: boolean}[] = [];
     let pageFallback: ReturnType<typeof setTimeout> | undefined;
 
-    const showWorkspace = (ws: Workspace) => {
+    const showWorkspace = (ws: AppState) => {
       if (!pendingPages.length) return setWorkspace(ws);
       if (
-        ws.activeProjectId !== pendingPages[0]?.projectId ||
+        ws.activeWorkspaceId !== pendingPages[0]?.workspaceId ||
         !(ws.overview || ws.board)
       )
         pendingPages = [];
@@ -785,11 +786,11 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     const applyThreadSelection = (
-      base: Workspace,
-      target: Workspace['threads'][number],
-    ): Workspace => ({
+      base: AppState,
+      target: AppState['threads'][number],
+    ): AppState => ({
       ...base,
-      activeProjectId: target.projectId,
+      activeWorkspaceId: target.workspaceId,
       activeThreadId: target.id,
       activeWorktreeId: target.worktreeId ?? null,
       activePlacement: target.placement ?? homePlacement(base),
@@ -834,7 +835,7 @@ export function useAppState(callbacks: Callbacks) {
         leaveThread();
         catchingUp = null;
         openThread.current = id;
-        openProject.current = t.projectId;
+        openProject.current = t.workspaceId;
         openOverview.current = false;
         openBoard.current = false;
         restoreThread(id);
@@ -867,14 +868,14 @@ export function useAppState(callbacks: Callbacks) {
           leaveThread();
           catchingUp = null;
           openThread.current = id;
-          openProject.current = t.projectId;
+          openProject.current = t.workspaceId;
           openOverview.current = false;
           openBoard.current = false;
           restoreThread(id);
           const info: SessionInfo | null = now && {
             ...now,
             threadId: id,
-            projectId: t.projectId,
+            workspaceId: t.workspaceId,
             error: null,
             errorSource: null,
             spend: null,
@@ -933,10 +934,13 @@ export function useAppState(callbacks: Callbacks) {
       cancelOpening();
       const detail = (e as CustomEvent<ProjectPageRequest>).detail;
       const board = e.type === OPEN_BOARD_EVENT;
-      const page = {projectId: detail.projectId, board};
+      const page = {workspaceId: detail.workspaceId, board};
       const ws = lastWorkspace.current;
 
-      if (ws?.activeProjectId === page.projectId && (ws.overview || ws.board)) {
+      if (
+        ws?.activeWorkspaceId === page.workspaceId &&
+        (ws.overview || ws.board)
+      ) {
         pendingPages.push(page);
         showWorkspace(ws);
       } else pendingPages = [];
@@ -949,7 +953,7 @@ export function useAppState(callbacks: Callbacks) {
           pageFallback = setTimeout(() => {
             if (pendingPages.at(-1) !== page) return;
             void host
-              .getWorkspace()
+              .getAppState()
               .then(current => {
                 if (disposed || pendingPages.at(-1) !== page) return;
                 pendingPages = [];
@@ -1016,7 +1020,7 @@ export function useAppState(callbacks: Callbacks) {
       setSession(s => (s && s.threadId === spend.threadId ? {...s, spend} : s));
     });
 
-    const applyWorkspace = (pushed: Workspace) => {
+    const applyWorkspace = (pushed: AppState) => {
       // Unchanged threads and projects keep their objects, so their rows don't re-render; a push that changed nothing
       // renders nothing.
       // A push from before main switched to the thread being opened still names the old one as active; the thread
@@ -1026,7 +1030,7 @@ export function useAppState(callbacks: Callbacks) {
         o && pushed.activeThreadId !== o.thread
           ? {
               ...pushed,
-              activeProjectId: o.placeOf.activeProjectId,
+              activeWorkspaceId: o.placeOf.activeWorkspaceId,
               activeThreadId: o.placeOf.activeThreadId,
               activeWorktreeId: o.placeOf.activeWorktreeId,
               activePlacement: o.placeOf.activePlacement,
@@ -1045,9 +1049,9 @@ export function useAppState(callbacks: Callbacks) {
       const rendererDeltas = Boolean(
         (
           (window.n8nWerk ?? window.n8nLoop) as
-            | {onWorkspaceUpdate?: unknown}
+            | {onAppStateUpdate?: unknown}
             | undefined
-        )?.onWorkspaceUpdate,
+        )?.onAppStateUpdate,
       );
 
       const next =
@@ -1089,7 +1093,7 @@ export function useAppState(callbacks: Callbacks) {
                 prevNonIdle!.has(t.id) &&
                 t.unread &&
                 t.status === 'idle' &&
-                !mutedBotProjects.current.has(t.projectId) &&
+                !mutedBotProjects.current.has(t.workspaceId) &&
                 !(t.privateTo && mutedBotIds.current.has(t.privateTo)),
             )
           : [];
@@ -1105,12 +1109,12 @@ export function useAppState(callbacks: Callbacks) {
           status === 'context-full';
 
         const nextBotProjectIds = new Set(
-          next.projects.filter(p => p.botId).map(p => p.id),
+          next.workspaces.filter(p => p.botId).map(p => p.id),
         );
 
         const isBot = (t: (typeof finished)[number]) =>
-          botProjects.current.has(t.projectId) ||
-          nextBotProjectIds.has(t.projectId) ||
+          botProjects.current.has(t.workspaceId) ||
+          nextBotProjectIds.has(t.workspaceId) ||
           Boolean(t.privateTo);
 
         const negative = finished.filter(t => isNegative(t.lastTurnStatus));
@@ -1132,7 +1136,7 @@ export function useAppState(callbacks: Callbacks) {
       showWorkspace(next);
     };
 
-    const offWorkspace = host.onWorkspaceChanged(applyWorkspace);
+    const offWorkspace = host.onAppStateChanged(applyWorkspace);
     const offSettings = host.onSettingsChanged(setSettings);
 
     return () => {
@@ -1192,7 +1196,7 @@ export function useAppState(callbacks: Callbacks) {
 
         // A blank thread in the main checkout set to start in a new worktree asks the host to create it atomically on send.
         const ws = lastWorkspace.current;
-        const projectId = ws?.activeProjectId;
+        const workspaceId = ws?.activeWorkspaceId;
         const placement = ws?.activePlacement ?? 'local';
         const groupId = ws?.activeDraftGroupId;
         const fromMainPage = Boolean(
@@ -1201,8 +1205,8 @@ export function useAppState(callbacks: Callbacks) {
 
         const wantFresh = Boolean(
           fromMainPage &&
-          projectId &&
-          freshWorktree(projectId, placement, groupId),
+          workspaceId &&
+          freshWorktree(workspaceId, placement, groupId),
         );
 
         const input = {
@@ -1218,8 +1222,8 @@ export function useAppState(callbacks: Callbacks) {
           : host.sendMessage(input));
 
         // Either pick, a new worktree or the main checkout, was for this thread alone.
-        if (started && fromMainPage && projectId) {
-          clearFreshWorktree(projectId, placement, groupId);
+        if (started && fromMainPage && workspaceId) {
+          clearFreshWorktree(workspaceId, placement, groupId);
         }
 
         if (!started) return giveBack();

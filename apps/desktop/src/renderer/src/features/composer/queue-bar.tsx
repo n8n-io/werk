@@ -1,7 +1,7 @@
 import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   BotQueuePauseReason,
-  Project,
+  Workspace,
   QueuedMessage,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
@@ -29,10 +29,10 @@ import {
 } from '@/components/composer-tab';
 import {Markdown} from '@/components/markdown';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ProjectGlyph} from '@/features/projects/project-icon';
 import {BotPeersContext} from '@/features/transcript/bot-peers-context';
 import {parseBoardStageMessage} from '@/features/transcript/parse-board-stage-message';
 import {revealIn} from '@/features/transcript/reveal';
+import {ProjectGlyph} from '@/features/workspaces/project-icon';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -62,7 +62,7 @@ export function QueueBar({
   botQueuePauseReason?: BotQueuePauseReason;
   /** To name the project a message from another thread came from. */
   threads?: readonly ThreadSummary[];
-  projects?: readonly Project[];
+  projects?: readonly Workspace[];
   /** The agent is working, so a message can steer it. */
   running: boolean;
   /** A git change waits to run in the thread's place: messages go out after it, and can't be sent ahead of it. */
@@ -206,13 +206,13 @@ function BotQueueHeader({
 function projectOf(
   m: QueuedMessage,
   threads: readonly ThreadSummary[],
-  projects: readonly Project[],
-): Project | undefined {
+  projects: readonly Workspace[],
+): Workspace | undefined {
   if (m.intent?.kind !== 'thread') return undefined;
   const threadId = m.intent.threadId;
   const sender = threads.find(t => t.id === threadId);
 
-  return sender && projects.find(p => p.id === sender.projectId);
+  return sender && projects.find(p => p.id === sender.workspaceId);
 }
 
 /** Whether the text runs past its one line, so the row offers to open it in full. */
@@ -253,7 +253,7 @@ function QueueRow({
   running: boolean;
   held: boolean;
   /** The sending thread's project, for a message from another thread. */
-  project: Project | undefined;
+  project: Workspace | undefined;
   /** Rendered inside the inset bot-queue group tray. */
   nested?: boolean;
   onAction: (id: string, action: QueueAction) => void;

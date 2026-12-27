@@ -17,9 +17,9 @@ const ctx = (
 ): GuardContext => ({
   candidate: {
     source: 'agent',
-    projectId: 'p1',
+    workspaceId: 'p1',
     threadId: 't1',
-    scope: 'project',
+    scope: 'workspace',
     text: 'Hex input cells cannot be edited through the API',
     confidence: 'observed',
     reason: 'test',
@@ -190,7 +190,7 @@ test('cleanup moves an entry about a system into its shared memory', () => {
   assert.equal(
     judge(
       shared,
-      {kind: 'gotcha', about: 'project', why: 'x'},
+      {kind: 'gotcha', about: 'workspace', why: 'x'},
       new Set(),
       repo,
     ),

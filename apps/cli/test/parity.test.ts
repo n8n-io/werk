@@ -21,8 +21,8 @@ import {localSandboxes, nodeShell, sharpImages} from '@n8n-werk/host/node';
 import {parseCliArgs} from '../src/args.ts';
 import {runPrint} from '../src/commands/print.ts';
 import {cliEdge, connectHost} from '../src/host/connect.ts';
-import {ensureProject} from '../src/host/project.ts';
 import {followTurn} from '../src/host/turn.ts';
+import {ensureWorkspace} from '../src/host/workspace.ts';
 
 /**
  * Parity (docs/plans/cli-parity.md, phase 6): the host `loop` boots must be the desktop app's. Both edges boot in turn
@@ -161,8 +161,8 @@ async function snapshot(edge: HostEdge, seed: boolean) {
   try {
     if (seed) await seedFakeModel(client);
     const settings = await client.invoke('getSettings');
-    const project = await ensureProject(client, work);
-    const skills = await client.invoke('skills', {projectId: project.id});
+    const project = await ensureWorkspace(client, work);
+    const skills = await client.invoke('skills', {workspaceId: project.id});
 
     recorded = [];
     await fetch(`${fakeUrl}/__fake/script`, {
@@ -174,7 +174,7 @@ async function snapshot(edge: HostEdge, seed: boolean) {
     const threadId = randomUUID();
     const turn = followTurn(client, threadId, {answer: () => null});
     await client.invoke('startThread', {
-      projectId: project.id,
+      workspaceId: project.id,
       id: threadId,
       text: 'say hi',
       attachments: [],
@@ -271,7 +271,7 @@ test('desktop can continue a redacted export after the ephemeral host has closed
 
   try {
     await seedFakeModel(client);
-    const project = await ensureProject(client, work);
+    const project = await ensureWorkspace(client, work);
     const key = 'sk-ant-api03-' + 'a'.repeat(90);
     await fetch(`${fakeUrl}/__fake/script`, {
       method: 'POST',
@@ -334,7 +334,7 @@ test('desktop can continue a redacted export after the ephemeral host has closed
     assert.equal(preview?.turns, 1);
     assert.ok(preview?.runtime);
     await client.invoke('importThread', preview.token, project.id);
-    const id = (await client.invoke('getWorkspace')).activeThreadId;
+    const id = (await client.invoke('getAppState')).activeThreadId;
     assert.ok(id && id !== result.sessionId);
     const {events} = await client.invoke('threadEventsSince', id, -1);
     assert.equal(events.at(-1)?.type, 'turn.finished');

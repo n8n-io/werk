@@ -39,10 +39,10 @@ function parseStore(value: unknown): Record<string, ThreadGroupBy> {
 
   const out: Record<string, ThreadGroupBy> = {};
 
-  for (const [projectId, raw] of Object.entries(
+  for (const [workspaceId, raw] of Object.entries(
     value as Record<string, unknown>,
   )) {
-    if (projectId && isThreadGroupBy(raw)) out[projectId] = raw;
+    if (workspaceId && isThreadGroupBy(raw)) out[workspaceId] = raw;
   }
 
   return out;
@@ -74,31 +74,31 @@ function readLegacy(): ThreadGroupBy {
 const listeners = new Map<string, Set<() => void>>();
 const subscribers = new Map<string, (l: () => void) => () => void>();
 
-function emit(projectId: string) {
-  listeners.get(projectId)?.forEach(l => l());
+function emit(workspaceId: string) {
+  listeners.get(workspaceId)?.forEach(l => l());
 }
 
 /** A stable subscribe function per workspace, as useSyncExternalStore resubscribes when it changes. */
-function subscribeTo(projectId: string) {
-  let subscribe = subscribers.get(projectId);
+function subscribeTo(workspaceId: string) {
+  let subscribe = subscribers.get(workspaceId);
 
   if (!subscribe) {
     subscribe = (l: () => void) => {
-      let set = listeners.get(projectId);
-      if (!set) listeners.set(projectId, (set = new Set()));
+      let set = listeners.get(workspaceId);
+      if (!set) listeners.set(workspaceId, (set = new Set()));
       set.add(l);
 
       return () => {
         set.delete(l);
 
         if (set.size === 0) {
-          listeners.delete(projectId);
-          subscribers.delete(projectId);
+          listeners.delete(workspaceId);
+          subscribers.delete(workspaceId);
         }
       };
     };
 
-    subscribers.set(projectId, subscribe);
+    subscribers.set(workspaceId, subscribe);
   }
 
   return subscribe;
@@ -110,29 +110,29 @@ viewState.subscribe(VIEW_STATE_KEY, () => {
   for (const id of listeners.keys()) emit(id);
 });
 
-export function getThreadGroupBy(projectId: string): ThreadGroupBy {
-  if (!projectId) return 'place';
+export function getThreadGroupBy(workspaceId: string): ThreadGroupBy {
+  if (!workspaceId) return 'place';
 
-  return readAll()[projectId] ?? readLegacy();
+  return readAll()[workspaceId] ?? readLegacy();
 }
 
 export function setThreadGroupBy(
-  projectId: string,
+  workspaceId: string,
   value: ThreadGroupBy,
 ): void {
-  if (!projectId) return;
+  if (!workspaceId) return;
   const all = readAll();
-  if (all[projectId] === value) return;
-  const next = {...all, [projectId]: value};
+  if (all[workspaceId] === value) return;
+  const next = {...all, [workspaceId]: value};
   cachedRaw = next;
   cache = next;
   viewState.set(VIEW_STATE_KEY, next);
-  emit(projectId);
+  emit(workspaceId);
 }
 
 /** The user's grouping choice for a workspace, synced across windows and devices. */
-export function useThreadGroupBy(projectId: string): ThreadGroupBy {
-  return useSyncExternalStore(subscribeTo(projectId), () =>
-    getThreadGroupBy(projectId),
+export function useThreadGroupBy(workspaceId: string): ThreadGroupBy {
+  return useSyncExternalStore(subscribeTo(workspaceId), () =>
+    getThreadGroupBy(workspaceId),
   );
 }

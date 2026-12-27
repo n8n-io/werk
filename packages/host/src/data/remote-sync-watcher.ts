@@ -1,4 +1,9 @@
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  refuseHostVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 export type RemoteSyncScope =
   | 'all'
@@ -210,6 +215,7 @@ export class RemoteSyncWatcher {
           headers: {
             authorization: `Bearer ${this.options.token}`,
             accept: 'text/event-stream',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
             ...(this.options.origin && {'x-loop-origin': this.options.origin}),
           },
           signal: ac.signal,
@@ -218,6 +224,15 @@ export class RemoteSyncWatcher {
         if (res.status === 401) {
           this.stopped = true;
           this.options.onUnauthorized?.();
+
+          return;
+        }
+
+        if (
+          res.status === 426 ||
+          refuseHostVersion(res.headers?.get?.(API_VERSION_HEADER))
+        ) {
+          this.stopped = true;
 
           return;
         }

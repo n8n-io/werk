@@ -1,5 +1,5 @@
 import type {
-  Project,
+  Workspace,
   ProjectLinearView,
   ThreadSummary,
   WorkspaceGroup,
@@ -18,15 +18,15 @@ export interface LinearView extends Partial<ProjectLinearView> {
 
 /** Overview and Linear share one subscription, including changes initiated by chat. */
 export function useProjectLinear(
-  project: Project,
+  project: Workspace,
   group: WorkspaceGroup,
   threads: ThreadSummary[],
 ): LinearView {
-  const projectId = project.id,
+  const workspaceId = project.id,
     groupId = group.id;
 
   const key = JSON.stringify([
-    projectId,
+    workspaceId,
     groupId,
     group.issueIds,
     group.linearProjectIds,
@@ -41,7 +41,7 @@ export function useProjectLinear(
     group.description,
     project.worktrees.map(w => w.repos.map(r => r.branch)),
     threads
-      .filter(t => t.projectId === projectId && t.issue?.id)
+      .filter(t => t.workspaceId === workspaceId && t.issue?.id)
       .map(t => t.issue?.id),
   ]);
 
@@ -63,7 +63,7 @@ export function useProjectLinear(
       const id = ++seq.current;
 
       try {
-        const data = await host.projectTicketPlan(projectId, groupId, mode);
+        const data = await host.projectTicketPlan(workspaceId, groupId, mode);
         if (active && id === seq.current)
           setState({key, data, checking: Boolean(data.refreshing)});
       } catch (err) {
@@ -73,7 +73,7 @@ export function useProjectLinear(
     }
 
     const off = host.onProjectLinearChanged(change => {
-      if (change.projectId === projectId && change.groupId === groupId)
+      if (change.workspaceId === workspaceId && change.groupId === groupId)
         void read('cached');
     });
 
@@ -97,7 +97,7 @@ export function useProjectLinear(
       clearTimeout(connectionTimer);
       clearTimeout(timer);
     };
-  }, [key, linked, projectId, groupId, local, attempt]);
+  }, [key, linked, workspaceId, groupId, local, attempt]);
 
   const current = state?.key === key && linked ? state : undefined;
 

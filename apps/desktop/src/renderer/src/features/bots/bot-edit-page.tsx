@@ -546,16 +546,16 @@ function FieldPicker({
   projects: readonly TriggerProject[];
   onChange: (values: string[]) => void;
 }) {
-  const options = field.projects
+  const options = field.workspaces
     ? projects.map(p => ({value: p.id, label: p.name}))
     : (field.options ?? []);
 
   const name = (v: string) =>
     options.find(o => o.value === v)?.label ??
-    (field.projects ? 'a removed workspace' : v);
+    (field.workspaces ? 'a removed workspace' : v);
 
   const picked = values.length ? values.map(name).join(' or ') : undefined;
-  const label = field.projects
+  const label = field.workspaces
     ? `in ${picked ?? field.any.toLowerCase()}`
     : (picked ?? field.any);
 

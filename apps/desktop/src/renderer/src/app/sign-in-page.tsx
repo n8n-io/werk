@@ -11,7 +11,7 @@ import {cn} from '@/lib/utils';
 const PERKS = [
   {icon: CloudIcon, text: 'Threads keep running in the cloud'},
   {icon: SmartphoneIcon, text: 'Pick them up from your phone or browser'},
-  {icon: RefreshCwIcon, text: 'Projects, bots and settings stay in sync'},
+  {icon: RefreshCwIcon, text: 'Workspaces, bots and settings stay in sync'},
 ];
 
 /**

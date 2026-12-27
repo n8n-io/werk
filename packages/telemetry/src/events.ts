@@ -42,7 +42,7 @@ export interface TelemetrySuperProperties {
   env?: TelemetryEnvironment;
   feature_flags?: Record<string, boolean>;
   /** Renderer only: the sidebar view in front, Recent (Home), a project's threads, or Bots. */
-  sidebar_view?: 'recent' | 'project' | 'bots';
+  sidebar_view?: 'recent' | 'workspace' | 'project' | 'bots';
   /**
    * Desktop only: the persistent install id (`host_<uuid>`). Sent on every event because
    * `identify()` moves the distinct id to the cloud account, and this is what keeps a signed-in
@@ -254,6 +254,7 @@ export interface TelemetryEventMap {
     source: 'user' | 'agent' | 'dream' | 'observer' | 'watch';
     scope_kind?:
       | 'user'
+      | 'workspace'
       | 'project'
       | 'group'
       | 'repo'
@@ -264,7 +265,13 @@ export interface TelemetryEventMap {
   };
   memory_searched: {
     action: 'search' | 'open' | 'sql';
-    scope_kind?: 'all' | 'user' | 'project' | 'named-project' | 'system';
+    scope_kind?:
+      | 'all'
+      | 'user'
+      | 'workspace'
+      | 'project'
+      | 'named-project'
+      | 'system';
     result_count: number;
     thread_hit_count?: number;
   };
@@ -275,6 +282,7 @@ export interface TelemetryEventMap {
     view:
       | 'pending'
       | 'user'
+      | 'workspace'
       | 'project'
       | 'group'
       | 'repo'

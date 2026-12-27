@@ -15,12 +15,12 @@ import {
 } from '../portable-paths';
 import {
   migrateWorkspace,
-  type StoredWorkspace,
+  type StoredWorkspaceFile,
   threadFromDisk,
   threadToDisk,
   WORKSPACE_VERSION,
 } from './migrations';
-import type {Selection, StoredProject, ThreadMeta} from './types';
+import type {Selection, StoredWorkspace, ThreadMeta} from './types';
 
 /** The selection's one record. */
 export const SELECTION_ID = 'selection';
@@ -32,11 +32,11 @@ export type SelectionRecord = Selection & {id: typeof SELECTION_ID};
  */
 export class WorkspaceFile implements DataBackend {
   readonly path: string;
-  private stored: StoredWorkspace = {
+  private stored: StoredWorkspaceFile = {
     version: WORKSPACE_VERSION,
-    projects: [],
+    workspaces: [],
     threads: [],
-    activeProjectId: null,
+    activeWorkspaceId: null,
     activeThreadId: null,
   };
 
@@ -66,13 +66,14 @@ export class WorkspaceFile implements DataBackend {
     await waitForPath(this.path);
     this.changedOnDisk();
     const s = this.stored;
-    if (kind === 'projects') return structuredClone(s.projects);
+    if (kind === 'workspaces' || kind === 'projects')
+      return structuredClone(s.workspaces);
     if (kind === 'threads') return s.threads.map(t => threadFromDisk({...t}));
     if (kind !== 'selection') throw new Error(`Not in workspace.json: ${kind}`);
 
     const selection: SelectionRecord = {
       id: SELECTION_ID,
-      activeProjectId: s.activeProjectId,
+      activeWorkspaceId: s.activeWorkspaceId,
       activeThreadId: s.activeThreadId,
       ...(s.draftWorktreeId !== undefined && {
         draftWorktreeId: s.draftWorktreeId,
@@ -91,9 +92,9 @@ export class WorkspaceFile implements DataBackend {
     // Pick up changes another running copy wrote before applying our batch so we don't overwrite them.
     this.changedOnDisk();
     const s = this.stored;
-    const projects = batch.projects;
-    if (projects)
-      s.projects = apply(s.projects, projects, p => p as StoredProject);
+    const workspaces = batch.workspaces ?? batch.projects;
+    if (workspaces)
+      s.workspaces = apply(s.workspaces, workspaces, p => p as StoredWorkspace);
     const threads = batch.threads;
 
     if (threads)
@@ -142,18 +143,30 @@ export class WorkspaceFile implements DataBackend {
   /** Reads the file, migrating what an older copy wrote; false when it can't be read. */
   private read(): boolean {
     this.version = fileVersion(this.path);
-    let parsed: Partial<StoredWorkspace>;
+    let parsed: Partial<StoredWorkspaceFile> & {
+      projects?: StoredWorkspace[];
+      activeProjectId?: string | null;
+    };
 
     try {
       parsed = mapWorktreePaths(
-        JSON.parse(readFileSync(this.path, 'utf8')) as Partial<StoredWorkspace>,
+        JSON.parse(
+          readFileSync(this.path, 'utf8'),
+        ) as Partial<StoredWorkspaceFile> & {
+          projects?: StoredWorkspace[];
+          activeProjectId?: string | null;
+        },
         p => resolveStoredDataPath(p, this.dataDir),
       );
     } catch {
       return false;
     }
 
-    let stored: StoredWorkspace = {...this.stored, version: 1, ...parsed};
+    let stored: StoredWorkspaceFile & {
+      projects?: StoredWorkspace[];
+      activeProjectId?: string | null;
+    } = {...this.stored, version: 1, ...parsed};
+
     const old = stored.version < WORKSPACE_VERSION;
     if (old) stored = migrateWorkspace(stored);
 

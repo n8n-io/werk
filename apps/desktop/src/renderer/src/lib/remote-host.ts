@@ -1,14 +1,14 @@
+import {
+  type AppStateChanges,
+  type AppStateUpdate,
+  appStateClient,
+} from '@n8n-werk/protocol/host-api/app-state-delta';
 import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
 import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
 } from '@n8n-werk/protocol/host-api/ipc-channels';
-import {
-  type WorkspaceChanges,
-  type WorkspaceUpdate,
-  workspaceClient,
-} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 type Listener = (payload: unknown) => void;
 
@@ -61,9 +61,9 @@ export function remoteHost({
       console.warn('Lost the connection to the host; retrying.', err);
     },
     onReconnect: () => {
-      void workspace
+      void appState
         .get()
-        .then(ws => emit('workspaceChanged', ws))
+        .then(ws => emit('appStateChanged', ws))
         .catch(() => {});
 
       void transport
@@ -79,17 +79,17 @@ export function remoteHost({
     },
   });
 
-  const workspace = workspaceClient(
+  const appState = appStateClient(
     cursor =>
-      transport.call('getWorkspaceChanges', [
+      transport.call('getAppStateChanges', [
         cursor,
-      ]) as Promise<WorkspaceChanges>,
+      ]) as Promise<AppStateChanges>,
   );
 
   transport.startEvents((name, value) => {
-    if (name === 'workspaceChanged') {
-      void workspace
-        .received(value as WorkspaceUpdate)
+    if (name === 'appStateChanged') {
+      void appState
+        .received(value as AppStateUpdate)
         .then(ws => emit(name, ws))
         .catch(() => {});
     } else {
@@ -109,7 +109,7 @@ export function remoteHost({
     api[name] = (...args: unknown[]) => transport.call(name, args);
   }
 
-  api.getWorkspace = () => workspace.get();
+  api.getAppState = () => appState.get();
 
   for (const name of Object.keys(pushChannels)) {
     api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (

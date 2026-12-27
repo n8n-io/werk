@@ -29,9 +29,9 @@ const ledger = (over: Partial<LedgerView> = {}): LedgerView => ({
 const ctx = (text: string, over: Partial<GuardContext> = {}): GuardContext => ({
   candidate: {
     source: 'observer',
-    projectId: 'p1',
+    workspaceId: 'p1',
     threadId: 't1',
-    scope: 'project',
+    scope: 'workspace',
     text,
     confidence: 'observed',
     reason: 'test',
@@ -149,7 +149,7 @@ test('guard unsafe-label and durable pass without a label', () => {
   assert.equal(
     passes(
       'unsafe-label',
-      ctx('a b c', {label: {kind: 'instruction', about: 'project', why: ''}}),
+      ctx('a b c', {label: {kind: 'instruction', about: 'workspace', why: ''}}),
     ),
     false,
   );
@@ -157,7 +157,7 @@ test('guard unsafe-label and durable pass without a label', () => {
   assert.equal(
     passes(
       'durable',
-      ctx('a b c', {label: {kind: 'task-detail', about: 'project', why: ''}}),
+      ctx('a b c', {label: {kind: 'task-detail', about: 'workspace', why: ''}}),
     ),
     true,
   );
@@ -165,14 +165,14 @@ test('guard unsafe-label and durable pass without a label', () => {
   assert.equal(
     passes(
       'durable',
-      ctx('a b c', {label: {kind: 'gotcha', about: 'project', why: ''}}),
+      ctx('a b c', {label: {kind: 'gotcha', about: 'workspace', why: ''}}),
     ),
     true,
   );
 });
 
 test('guard relevant drops facts about other work', () => {
-  const about = (a: 'project' | 'user' | 'elsewhere') =>
+  const about = (a: 'workspace' | 'user' | 'elsewhere') =>
     ctx('a b c', {label: {kind: 'convention', about: a, why: ''}});
 
   assert.equal(passes('relevant', about('elsewhere')), false);
@@ -220,7 +220,7 @@ test('policy: the classifier’s sameAs wins over wording; without one, wording 
     restates(
       ctx('Tests run with node test runner', {
         entries,
-        label: {kind: 'convention', about: 'project', why: '', sameAs: 'e2'},
+        label: {kind: 'convention', about: 'workspace', why: '', sameAs: 'e2'},
       }),
     )?.id,
     'e2',
@@ -230,7 +230,7 @@ test('policy: the classifier’s sameAs wins over wording; without one, wording 
     restates(
       ctx('Tests run with node test runner', {
         entries,
-        label: {kind: 'convention', about: 'project', why: ''},
+        label: {kind: 'convention', about: 'workspace', why: ''},
       }),
     )?.id,
     'e1',
@@ -238,7 +238,11 @@ test('policy: the classifier’s sameAs wins over wording; without one, wording 
 });
 
 test('guards and policy: change notes and agent defaults drop; inferred preferences wait for the user', () => {
-  const L = (kind: MemoryKind) => ({kind, about: 'project' as const, why: ''});
+  const L = (kind: MemoryKind) => ({
+    kind,
+    about: 'workspace' as const,
+    why: '',
+  });
 
   assert.equal(
     passes(
@@ -266,7 +270,7 @@ test('guards and policy: change notes and agent defaults drop; inferred preferen
 
   const guessed = (confidence: 'inferred' | 'observed') => {
     const c = ctx('Prefers short answers in every reply', {
-      label: {kind: 'preference', about: 'project', why: ''},
+      label: {kind: 'preference', about: 'workspace', why: ''},
     });
 
     return plan({
@@ -293,7 +297,7 @@ test('policy: the user saying where a rule belongs wins over the classifier', ()
     const c = ctx(
       'React components: props in a named XProps type, no default exports',
       {
-        label: {kind: 'convention', about: 'project', why: ''},
+        label: {kind: 'convention', about: 'workspace', why: ''},
       },
     );
 
@@ -362,7 +366,7 @@ test('policy: the agent saves freely only when labelled and in the scope it chos
   const agent = {...ctx('x').candidate, source: 'agent' as const};
   const run = (
     label?: GuardContext['label'],
-    scope: 'user' | 'project' = 'project',
+    scope: 'user' | 'workspace' = 'workspace',
   ) =>
     plan({
       ctx: ctx('Prefers short replies always', {
@@ -393,7 +397,7 @@ test('policy: the agent saves freely only when labelled and in the scope it chos
     over.kind === 'propose' && !over.autoSave && /agent saves/.test(over.why),
   );
 
-  const moved = run({kind: 'preference', about: 'user', why: ''}, 'project');
+  const moved = run({kind: 'preference', about: 'user', why: ''}, 'workspace');
   assert.equal(moved.kind === 'propose' && moved.autoSave, false);
   assert.equal(moved.kind === 'propose' && moved.scope.kind, 'user');
 
@@ -412,7 +416,7 @@ test('judge: cleanup removes duplicates, one-offs and other work, and moves misf
 
   const L = (over: Partial<NonNullable<GuardContext['label']>> = {}) => ({
     kind: 'convention' as const,
-    about: 'project' as const,
+    about: 'workspace' as const,
     why: 'w',
     ...over,
   });
@@ -512,7 +516,7 @@ test('judge: only a lasting preference moves to the user, goals stay, and the us
   assert.equal(
     judge(
       e('d', 'Releases: commit the version bump after publishing', fromUser),
-      {kind: 'instruction', about: 'project', why: 'w'},
+      {kind: 'instruction', about: 'workspace', why: 'w'},
       new Set(),
       repo,
     ),
@@ -532,7 +536,7 @@ test('policy never touches pinned or busy entries, and never removes', () => {
 });
 
 test('guard single: a statement about two subjects is dropped', () => {
-  const L = {kind: 'structure' as const, about: 'project' as const, why: 'w'};
+  const L = {kind: 'structure' as const, about: 'workspace' as const, why: 'w'};
   assert.equal(
     passes('single', ctx('a b c', {label: {...L, mixed: true}})),
     false,
@@ -553,7 +557,7 @@ test('guard single: a statement about two subjects is dropped', () => {
 test('policy: a new entry takes the label topic; the source topic wins; updates keep theirs', () => {
   const label = {
     kind: 'convention' as const,
-    about: 'project' as const,
+    about: 'workspace' as const,
     why: '',
     topic: 'git-workflow',
   };
@@ -608,7 +612,7 @@ test('fromDurable: said by the user, read from a file, or a guess', () => {
 
   const read = fromDurable(
     {
-      scope: 'project',
+      scope: 'workspace',
       text: 'Hooks run lint-staged',
       from: 'file:package.json',
       details: [{key: 'hook', value: 'lint-staged'}],
@@ -620,7 +624,7 @@ test('fromDurable: said by the user, read from a file, or a guess', () => {
   assert.equal(read.confidence, 'observed');
   assert.deepEqual(read.details, [{key: 'hook', value: 'lint-staged'}]);
 
-  const guess = fromDurable({scope: 'project', text: 'Probably X'}, 'guess');
+  const guess = fromDurable({scope: 'workspace', text: 'Probably X'}, 'guess');
   assert.deepEqual(
     [guess.from, guess.confidence, guess.reason],
     [undefined, 'inferred', 'guess'],

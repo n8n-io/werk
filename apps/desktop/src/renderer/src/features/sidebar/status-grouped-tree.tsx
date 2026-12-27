@@ -1,7 +1,7 @@
 import type {
   Placement,
-  Project,
-  ProjectIssues,
+  Workspace,
+  WorkspaceIssues,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
@@ -9,7 +9,7 @@ import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {groupByStatus} from '@/features/issues/group-by-status';
 import {StatusIcon} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
@@ -31,7 +31,7 @@ export function StatusGroupedTree(
 ): ReactNode {
   const {shared, placement: pl} = props;
   const {project, threads, activeThreadId, draftPlace} = shared;
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
   const projectsOn = useFeatureFlag('projects');
   const hasMainDraft = useMainDraft(shared, pl);
@@ -187,14 +187,14 @@ export function PlainStatusGroupedList({
   issues,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   groupId: string;
   placement: Placement;
   threads: ThreadSummary[];
   activeThreadId: string | null;
   drafting: boolean;
   draftParentId: string | null;
-  issues: ProjectIssues | null;
+  issues: WorkspaceIssues | null;
   onOpenThread?: () => void;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);

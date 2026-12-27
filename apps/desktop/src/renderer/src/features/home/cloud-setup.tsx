@@ -1,5 +1,5 @@
 import type {
-  Project,
+  Workspace,
   SecretFileChoice,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -75,7 +75,7 @@ export function CloudSetup({
   connected,
   onOpenSettings,
 }: {
-  project: Project;
+  project: Workspace;
   /** A cloud provider is connected in Settings → Cloud. */
   connected: boolean;
   onOpenSettings: () => void;
@@ -168,7 +168,7 @@ export function CloudSetup({
  * likely ones: git-ignored files aren't in the clone, so the machine needs them, and live keys are left to the user.
  */
 function useSecretFiles(
-  projectId: string,
+  workspaceId: string,
   chosen: string[] | null,
   enabled = true,
 ) {
@@ -183,7 +183,7 @@ function useSecretFiles(
     let live = true;
 
     host
-      .cloudSecretCandidates(projectId)
+      .cloudSecretCandidates(workspaceId)
       .then(found => {
         if (!live) return;
         // Saved files that are gone from the folder still show, so they can be unpicked.
@@ -203,7 +203,7 @@ function useSecretFiles(
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+  }, [workspaceId]);
 
   const toggle = (path: string, on: boolean) =>
     setPicked(prev => {
@@ -274,7 +274,7 @@ export function CloudPreviewDialog({
   project,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   onClose: () => void;
 }) {
   const [port, setPort] = useState('3000');
@@ -345,7 +345,7 @@ export function CloudSecretsDialog({
   project,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   onClose: () => void;
 }) {
   const secrets = useSecretFiles(project.id, project.cloud?.secretFiles ?? []);

@@ -31,6 +31,10 @@ import {
   type SyncThreadBatch,
   writeSyncBlob,
 } from '@n8n-werk/host';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {createCloudServer} from '../src/server.ts';
 
@@ -101,7 +105,10 @@ test(
       const port = (srv.http.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}`;
       const token = await signInLocal(base, `scale-${Date.now()}@n8n.io`);
-      const auth = {authorization: `Bearer ${token}`};
+      const auth = {
+        authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
+      };
 
       // 1. Seed a heavy local Postgres database: 1,000 threads (including 3 large ~120 KB threads) + 3 blobs (including a 1.5 MB binary).
       const THREAD_COUNT = 1000;
@@ -583,7 +590,10 @@ test(
       const port = (srv.http.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}`;
       const token = await signInLocal(base, `heavy-${Date.now()}@n8n.io`);
-      const auth = {authorization: `Bearer ${token}`};
+      const auth = {
+        authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
+      };
 
       const meRes = await fetch(`${base}/api/me`, {headers: auth});
       assert.equal(meRes.status, 200);

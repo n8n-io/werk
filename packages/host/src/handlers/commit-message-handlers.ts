@@ -55,7 +55,7 @@ export function commitMessageHandlers(ctx: AppContext): CommitMessageHandlers {
           "Writing a commit message isn't available in the cloud yet.",
         );
       const {diff, subjects} = await stagedDiff(
-        ctx.store.mounts(meta.projectId, threadId),
+        ctx.store.mounts(meta.workspaceId, threadId),
       );
 
       if (!diff) throw new Error('Nothing is staged.');

@@ -1,7 +1,7 @@
 import type {
   GitJobOutcome,
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
   WorktreeResult,
 } from '@n8n-werk/protocol/host-api/types';
@@ -92,7 +92,7 @@ const okResult = (
 
 /** The git actions a project's places offer, and the busy state and result notice they share. */
 export function useGitActions(
-  project: Project,
+  project: Workspace,
   /** The project's threads, for where to send the agent. */
   threads: ThreadSummary[],
   reloadLocal: () => Promise<void>,
@@ -134,7 +134,7 @@ export function useGitActions(
   useEffect(
     () =>
       host.onGitJobFinished(({job, result, error}: GitJobOutcome) => {
-        if (job.projectId !== project.id) return;
+        if (job.workspaceId !== project.id) return;
         const {worktreeId, placement} = job;
         const sync = (commit: boolean) =>
           worktreeId
@@ -185,7 +185,7 @@ export function useGitActions(
   );
 
   const goTo = (worktreeId: string) =>
-    returnToPlace(threads, {projectId: project.id, worktreeId});
+    returnToPlace(threads, {workspaceId: project.id, worktreeId});
 
   const askAgent = async (
     worktreeId: string | null,
@@ -195,7 +195,7 @@ export function useGitActions(
   ) => {
     try {
       await openPlace(threads, {
-        projectId: project.id,
+        workspaceId: project.id,
         worktreeId,
         placement: pl,
       });
@@ -269,7 +269,7 @@ export function useGitActions(
 
     try {
       await host.pullChanges(
-        {projectId: project.id, worktreeId, placement: pl},
+        {workspaceId: project.id, worktreeId, placement: pl},
         [],
       );
 
@@ -299,7 +299,7 @@ export function useGitActions(
 
     try {
       await host.pushChanges(
-        {projectId: project.id, worktreeId, placement: pl},
+        {workspaceId: project.id, worktreeId, placement: pl},
         [],
       );
 

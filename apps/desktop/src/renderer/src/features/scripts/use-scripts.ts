@@ -2,8 +2,8 @@ import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
-  ProjectHook,
-  ProjectScript,
+  WorkspaceHook,
+  WorkspaceScript,
   ScriptRunState,
   UpdateHookInput,
   UpdateScriptInput,
@@ -13,16 +13,16 @@ import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 import {local as localApi} from '@/lib/host';
 
 export interface ScriptsApi {
-  scripts: ProjectScript[];
-  hooks: ProjectHook[];
+  scripts: WorkspaceScript[];
+  hooks: WorkspaceHook[];
   runs: Record<string, ScriptRunState>;
   error: string | null;
   available: boolean;
-  createScript: (input: CreateScriptInput) => Promise<ProjectScript | null>;
-  updateScript: (input: UpdateScriptInput) => Promise<ProjectScript | null>;
+  createScript: (input: CreateScriptInput) => Promise<WorkspaceScript | null>;
+  updateScript: (input: UpdateScriptInput) => Promise<WorkspaceScript | null>;
   deleteScript: (id: string) => Promise<void>;
-  createHook: (input: CreateHookInput) => Promise<ProjectHook | null>;
-  updateHook: (input: UpdateHookInput) => Promise<ProjectHook | null>;
+  createHook: (input: CreateHookInput) => Promise<WorkspaceHook | null>;
+  updateHook: (input: UpdateHookInput) => Promise<WorkspaceHook | null>;
   deleteHook: (id: string) => Promise<void>;
   run: (id: string, kind: 'script' | 'hook') => Promise<void>;
   stop: (id: string, kind: 'script' | 'hook') => Promise<void>;
@@ -34,14 +34,14 @@ export interface ScriptsApi {
  */
 export function useScripts(place: Place | null, active: boolean): ScriptsApi {
   const placeKey = place
-    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
+    ? `${place.workspaceId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
     : '';
 
   const isLocal = Boolean(place && place.placement !== 'cloud');
   const [state, setState] = useState<{
     key: string;
-    scripts: ProjectScript[];
-    hooks: ProjectHook[];
+    scripts: WorkspaceScript[];
+    hooks: WorkspaceHook[];
     runs: Record<string, ScriptRunState>;
     error: string | null;
   }>({key: placeKey, scripts: [], hooks: [], runs: {}, error: null});
@@ -54,7 +54,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
   const setError = useCallback((err: string | null) => {
     const p = placeRef.current;
     const key = p
-      ? `${p.projectId}:${p.worktreeId ?? ''}:${p.placement ?? ''}`
+      ? `${p.workspaceId}:${p.worktreeId ?? ''}:${p.placement ?? ''}`
       : '';
 
     setState(prev =>
@@ -74,7 +74,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
     const seq = ++latest.current;
 
     try {
-      const key = `${p.projectId}:${p.worktreeId ?? ''}:${p.placement ?? ''}`;
+      const key = `${p.workspaceId}:${p.worktreeId ?? ''}:${p.placement ?? ''}`;
       const view = await api.listScripts(p);
       if (seq !== latest.current) return;
       setState({
@@ -103,11 +103,11 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
     }
 
     return api.onScriptsChanged(payload => {
-      if (payload.projectId === placeRef.current?.projectId) {
+      if (payload.workspaceId === placeRef.current?.workspaceId) {
         void reload();
       }
     });
-  }, [active, isLocal, place?.projectId, reload]);
+  }, [active, isLocal, place?.workspaceId, reload]);
 
   const createScript = useCallback(
     async (input: CreateScriptInput) => {
@@ -116,7 +116,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
       if (!p || !api) return null;
 
       try {
-        const created = await api.createScript(p.projectId, input);
+        const created = await api.createScript(p.workspaceId, input);
         void reload();
 
         return created;
@@ -136,7 +136,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
       if (!p || !api) return null;
 
       try {
-        const updated = await api.updateScript(p.projectId, input);
+        const updated = await api.updateScript(p.workspaceId, input);
         void reload();
 
         return updated;
@@ -156,7 +156,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
       if (!p || !api) return;
 
       try {
-        await api.deleteScript(p.projectId, id);
+        await api.deleteScript(p.workspaceId, id);
         void reload();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -172,7 +172,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
       if (!p || !api) return null;
 
       try {
-        const created = await api.createHook(p.projectId, input);
+        const created = await api.createHook(p.workspaceId, input);
         void reload();
 
         return created;
@@ -192,7 +192,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
       if (!p || !api) return null;
 
       try {
-        const updated = await api.updateHook(p.projectId, input);
+        const updated = await api.updateHook(p.workspaceId, input);
         void reload();
 
         return updated;
@@ -212,7 +212,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
       if (!p || !api) return;
 
       try {
-        await api.deleteHook(p.projectId, id);
+        await api.deleteHook(p.workspaceId, id);
         void reload();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));

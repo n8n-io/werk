@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "node --import tsx --test 'test/**/*.test.ts'",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
     "memory:eval": "node --import tsx scripts/memory-classify-eval.ts"
   },
   "dependencies": {

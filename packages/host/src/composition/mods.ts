@@ -14,19 +14,22 @@ import {saveAttachment} from '../threads/attachments';
 import {botFolder} from './bots';
 
 function resolveDefaultModProjectId(ctx: AppContext): string | undefined {
-  const botProjectIds = new Set((ctx.bots.all?.() ?? []).map(b => b.projectId));
+  const botProjectIds = new Set(
+    (ctx.bots.all?.() ?? []).map(b => b.workspaceId),
+  );
+
   const isNonBotProject = (id: string) =>
     !botProjectIds.has(id) &&
-    !ctx.bots.ofProject(id) &&
-    !ctx.store.project(id)?.botId;
+    !ctx.bots.ofWorkspace(id) &&
+    !ctx.store.workspace(id)?.botId;
 
   const recentThread = [...(ctx.store.threads ?? [])]
-    .filter(t => isNonBotProject(t.projectId))
+    .filter(t => isNonBotProject(t.workspaceId))
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
 
   return (
-    recentThread?.projectId ??
-    (ctx.store.projects ?? []).find(p => isNonBotProject(p.id))?.id
+    recentThread?.workspaceId ??
+    (ctx.store.workspaces ?? []).find(p => isNonBotProject(p.id))?.id
   );
 }
 
@@ -35,26 +38,27 @@ export function createModThread(
   ctx: AppContext,
   input: ModCreateThreadInput,
 ): ModCreatedThreadInfo {
-  const projectId = input.projectId ?? resolveDefaultModProjectId(ctx);
+  const workspaceId =
+    input.workspaceId ?? input.projectId ?? resolveDefaultModProjectId(ctx);
 
-  if (!projectId) {
+  if (!workspaceId) {
     throw new Error(
       'threads.create: no workspace available to create a thread in.',
     );
   }
 
-  const project = ctx.store.project(projectId);
+  const project = ctx.store.workspace(workspaceId);
 
-  if (!project || ctx.bots.ofProject(projectId)) {
+  if (!project || ctx.bots.ofWorkspace(workspaceId)) {
     throw new Error(
-      `threads.create: no workspace available with id "${projectId}".`,
+      `threads.create: no workspace available with id "${workspaceId}".`,
     );
   }
 
   const placement = ctx.env.cloudOnly ? 'cloud' : 'local';
   const title = input.title?.trim() || 'New mod thread';
   const thread = ctx.store.createThread(
-    projectId,
+    workspaceId,
     title,
     input.modelId,
     undefined,
@@ -64,7 +68,8 @@ export function createModThread(
   return {
     id: thread.id,
     title: thread.title,
-    projectId: thread.projectId,
+    workspaceId: thread.workspaceId,
+    projectId: thread.workspaceId,
     ...(input.groupKey ? {groupKey: input.groupKey} : {}),
     updatedAt: thread.updatedAt,
   };
@@ -81,26 +86,26 @@ export function draftModThread(
   if (input.threadId && !thread)
     throw new Error(`There is no thread with id ${input.threadId}.`);
 
-  let projectId = input.projectId ?? thread?.projectId;
+  let workspaceId = input.workspaceId ?? input.projectId ?? thread?.workspaceId;
 
-  if (!projectId) {
-    projectId = resolveDefaultModProjectId(ctx);
+  if (!workspaceId) {
+    workspaceId = resolveDefaultModProjectId(ctx);
   }
 
-  if (!projectId) {
+  if (!workspaceId) {
     throw new Error(
       'threads.draft: no workspace available to start a thread in.',
     );
   }
 
-  const project = ctx.store.project(projectId);
-  if (!project || ctx.bots.ofProject(projectId))
+  const project = ctx.store.workspace(workspaceId);
+  if (!project || ctx.bots.ofWorkspace(workspaceId))
     throw new Error(
-      `There is no workspace a thread can start in: ${projectId}.`,
+      `There is no workspace a thread can start in: ${workspaceId}.`,
     );
 
   // Where the thread named works, if it's in that workspace and its worktree is still there; else the main checkout.
-  const near = thread?.projectId === projectId ? thread : undefined;
+  const near = thread?.workspaceId === workspaceId ? thread : undefined;
   const worktree = project.worktrees?.find(
     w =>
       w.id === near?.worktreeId &&
@@ -109,7 +114,7 @@ export function draftModThread(
 
   ctx.events.push('modThreadDraft', {
     modName,
-    projectId,
+    workspaceId,
     worktreeId: worktree?.id ?? null,
     placement: worktree
       ? (worktree.placement ?? 'local')
@@ -126,7 +131,8 @@ export function toModBotInfo(bot: StoredBot): ModBotInfo {
     name: bot.name,
     job: bot.job,
     threadId: bot.threadId,
-    projectId: bot.projectId,
+    workspaceId: bot.workspaceId,
+    projectId: bot.workspaceId,
   };
 }
 
@@ -138,13 +144,13 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
   return new ModManager(store, {
     userDir,
     workspaceRoots: () => {
-      const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
+      const botProjectIds = new Set(ctx.bots.all().map(b => b.workspaceId));
       const roots: {workspaceId: string; workspaceName: string; dir: string}[] =
         [];
 
       const seen = new Set<string>();
 
-      for (const project of ctx.store.projects) {
+      for (const project of ctx.store.workspaces) {
         if (project.botId || botProjectIds.has(project.id)) continue;
 
         for (const source of project.sources) {
@@ -168,10 +174,10 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     promptRequest: request => ctx.events.push('modPromptRequest', request),
     hasThread: threadId => Boolean(ctx.store.thread(threadId)),
     stageHtml: (html, opts) => ctx.previewStage.page(html, opts),
-    projects: () => {
-      const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
+    workspaces: () => {
+      const botProjectIds = new Set(ctx.bots.all().map(b => b.workspaceId));
 
-      return ctx.store.projects
+      return ctx.store.workspaces
         .filter(p => !p.botId && !botProjectIds.has(p.id))
         .map(p => ({
           id: p.id,
@@ -179,16 +185,17 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
           dirs: p.sources.filter(s => s.kind === 'folder').map(s => s.path),
         }));
     },
-    threads: projectId => {
-      const list = projectId
-        ? ctx.store.threads.filter(t => t.projectId === projectId)
+    threads: workspaceId => {
+      const list = workspaceId
+        ? ctx.store.threads.filter(t => t.workspaceId === workspaceId)
         : ctx.store.threads;
 
       return list.map(t => ({
         id: t.id,
         title: t.title,
-        projectId: t.projectId,
-        branch: ctx.store.worktreeOf(t.projectId, t.id)?.name,
+        workspaceId: t.workspaceId,
+        projectId: t.workspaceId,
+        branch: ctx.store.worktreeOf(t.workspaceId, t.id)?.name,
         running: ctx.threads.running(t.id),
         updatedAt: t.updatedAt,
       }));
@@ -256,7 +263,8 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
       return {
         id: t.id,
         title: t.title,
-        projectId: t.projectId,
+        workspaceId: t.workspaceId,
+        projectId: t.workspaceId,
         updatedAt: t.updatedAt,
       };
     },
@@ -331,17 +339,17 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
       const bot = ctx.bots.ofThread(threadId);
 
       if (bot) {
-        const project = ctx.store.project(bot.projectId);
+        const project = ctx.store.workspace(bot.workspaceId);
         const own = botFolder(ctx.env.dataDir, bot.id);
         if (!project) return [{name: bot.id, path: own}];
 
-        return ctx.store.mounts(bot.projectId, threadId);
+        return ctx.store.mounts(bot.workspaceId, threadId);
       }
 
       const thread = ctx.store.thread(threadId);
       if (!thread) return [];
 
-      return ctx.store.mounts(thread.projectId, threadId);
+      return ctx.store.mounts(thread.workspaceId, threadId);
     },
   });
 }

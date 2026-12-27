@@ -342,7 +342,7 @@ const server = useServer
         ),
         images: electronImages,
         closePlace: place => tabs?.closePlace(place as Place),
-        closeProject: projectId => tabs?.closeProject(projectId),
+        closeWorkspace: workspaceId => tabs?.closeWorkspace(workspaceId),
         onAccountUnauthorized,
       },
       // A replacement after a crash: the page reloads and reads everything again from what the server saved.

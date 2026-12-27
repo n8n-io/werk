@@ -565,7 +565,35 @@ export class SettingsStore {
   /** The saved rules that still parse; a hand-edited file can't smuggle in a malformed one. */
   get rules(): PermissionRule[] {
     return (this.data.rules ?? []).flatMap(r => {
-      const parsed = PermissionRule.safeParse(r);
+      const raw = r as unknown as {
+        match?: Record<string, unknown>;
+        decision?: unknown;
+      };
+
+      let normalized: unknown = r;
+
+      if (raw?.match && typeof raw.match === 'object') {
+        const m = raw.match;
+
+        if (m.kind === 'external' && 'project' in m && !('workspace' in m)) {
+          const {project, ...rest} = m;
+          normalized = {...raw, match: {...rest, workspace: project}};
+        } else if (
+          m.kind === 'app' &&
+          (m.scope === 'project' || m.domain === 'project')
+        ) {
+          normalized = {
+            ...raw,
+            match: {
+              ...m,
+              ...(m.scope === 'project' && {scope: 'workspace'}),
+              ...(m.domain === 'project' && {domain: 'workspace'}),
+            },
+          };
+        }
+      }
+
+      const parsed = PermissionRule.safeParse(normalized);
 
       return parsed.success ? [parsed.data] : [];
     });

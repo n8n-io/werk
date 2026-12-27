@@ -37,7 +37,7 @@ function sampleHourly(
   return {
     feature: 'agent',
     threadId: 't1',
-    projectId: 'p1',
+    workspaceId: 'p1',
     modelId: 'anthropic/sonnet',
     modelName: 'Claude Sonnet',
     usage: {
@@ -116,13 +116,13 @@ test('hourlyBreakdown scopes spend, tokens, calls, kinds, bots, workspaces, mode
     sampleHourly({
       hourStartMs: thirtyHoursAgo,
       threadId: 'old-thread',
-      projectId: 'p-old',
+      workspaceId: 'p-old',
       modelName: 'Old Model',
     }),
     sampleHourly({
       hourStartMs: yesterdayEvening,
       threadId: 'yesterday-bot-thread',
-      projectId: 'p1',
+      workspaceId: 'p1',
       botId: 'b1',
       feature: 'subagent',
       modelName: 'Claude Haiku',
@@ -139,7 +139,7 @@ test('hourlyBreakdown scopes spend, tokens, calls, kinds, bots, workspaces, mode
     sampleHourly({
       hourStartMs: twoHoursAgo,
       threadId: 'today-thread',
-      projectId: 'p1',
+      workspaceId: 'p1',
       feature: 'agent',
       modelName: 'Claude Sonnet',
       calls: 4,
@@ -219,7 +219,7 @@ test('bucket token totals, previousPeriodTotal, formatSpendDelta and compact axi
       day: days60[10]!, // in previous 30d window
       feature: 'agent',
       threadId: 't-prev',
-      projectId: 'p1',
+      workspaceId: 'p1',
       modelId: 'anthropic/sonnet',
       modelName: 'Claude Sonnet',
       usage: {
@@ -244,7 +244,7 @@ test('bucket token totals, previousPeriodTotal, formatSpendDelta and compact axi
       day: days30[28]!, // yesterday
       feature: 'agent',
       threadId: 't-yest',
-      projectId: 'p1',
+      workspaceId: 'p1',
       modelId: 'anthropic/sonnet',
       modelName: 'Claude Sonnet',
       usage: {
@@ -317,7 +317,7 @@ function sampleDaily(
   return {
     feature: 'agent',
     threadId: 't1',
-    projectId: 'p1',
+    workspaceId: 'p1',
     modelId: 'anthropic/sonnet',
     modelName: 'Claude Sonnet',
     usage: {
@@ -363,13 +363,13 @@ test('dailyBuckets and hourlyBuckets compute Avg Cost / Task and Avg Cost / Bot 
     sampleDaily({
       day: dayA,
       threadId: 't1',
-      projectId: 'p1',
+      workspaceId: 'p1',
       cost: makeCost(2),
     }),
     sampleDaily({
       day: dayA,
       threadId: 't1',
-      projectId: 'p1',
+      workspaceId: 'p1',
       feature: 'subagent',
       cost: makeCost(1),
     }),
@@ -377,21 +377,21 @@ test('dailyBuckets and hourlyBuckets compute Avg Cost / Task and Avg Cost / Bot 
     sampleDaily({
       day: dayA,
       threadId: 't2',
-      projectId: 'p2',
+      workspaceId: 'p2',
       cost: makeCost(5),
     }),
     // dayA: unpriced task t-unpriced -> ignored in taskAvg count & cost
     sampleDaily({
       day: dayA,
       threadId: 't-unpriced',
-      projectId: 'p1',
+      workspaceId: 'p1',
       cost: null,
     }),
     // dayA: global dreaming without threadId -> ignored in taskAvg and botAvg
     sampleDaily({
       day: dayA,
       threadId: undefined,
-      projectId: undefined,
+      workspaceId: undefined,
       feature: 'memory.dream',
       cost: makeCost(0.4),
     }),
@@ -400,41 +400,41 @@ test('dailyBuckets and hourlyBuckets compute Avg Cost / Task and Avg Cost / Bot 
       day: dayA,
       threadId: 'bt1',
       botId: 'b1',
-      projectId: 'bp1',
+      workspaceId: 'bp1',
       cost: makeCost(0.7),
     }),
     sampleDaily({
       day: dayA,
       threadId: 'bt2',
       botId: 'b1',
-      projectId: 'bp1',
+      workspaceId: 'bp1',
       cost: makeCost(0.5),
     }),
     sampleDaily({
       day: dayA,
       threadId: 'bt3',
       botId: 'b2',
-      projectId: 'bp2',
+      workspaceId: 'bp2',
       cost: makeCost(0.8),
     }),
     // dayB (today): driving unit costs down -> 2 tasks ($1.00 + $1.40 = $2.40 -> $1.20/task), 1 bot ($0.50/bot)
     sampleDaily({
       day: dayB,
       threadId: 't1',
-      projectId: 'p1',
+      workspaceId: 'p1',
       cost: makeCost(1),
     }),
     sampleDaily({
       day: dayB,
       threadId: 't3',
-      projectId: 'p1',
+      workspaceId: 'p1',
       cost: makeCost(1.4),
     }),
     sampleDaily({
       day: dayB,
       threadId: 'bt1',
       botId: 'b1',
-      projectId: 'bp1',
+      workspaceId: 'bp1',
       cost: makeCost(0.5),
     }),
   ];
@@ -609,7 +609,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
     sampleDaily({
       day,
       threadId: 't-p1-sonnet',
-      projectId: 'p1',
+      workspaceId: 'p1',
       modelName: 'Claude Sonnet',
       feature: 'agent',
       cost: makeCost(3),
@@ -617,7 +617,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
     sampleDaily({
       day,
       threadId: 't-p1-haiku',
-      projectId: 'p1',
+      workspaceId: 'p1',
       modelName: 'Claude Haiku',
       feature: 'subagent',
       cost: makeCost(0.5),
@@ -625,7 +625,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
     sampleDaily({
       day,
       threadId: 't-p2-sonnet',
-      projectId: 'p2',
+      workspaceId: 'p2',
       modelName: 'Claude Sonnet',
       feature: 'agent',
       cost: makeCost(4),
@@ -633,7 +633,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
     sampleDaily({
       day,
       threadId: 'bt-sonnet',
-      projectId: 'p1',
+      workspaceId: 'p1',
       botId: 'b1',
       modelName: 'Claude Sonnet',
       feature: 'agent',
@@ -642,7 +642,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
     sampleDaily({
       day,
       threadId: 'bt-haiku',
-      projectId: 'p1',
+      workspaceId: 'p1',
       botId: 'b1',
       modelName: 'Claude Haiku',
       feature: 'agent',
@@ -668,7 +668,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
 
   // Project + Model filter narrows to p1's tasks on Claude Sonnet (excluding bots and p2)
   const p1Sonnet = filterUsageEntries(entries, {
-    projectId: 'p1',
+    workspaceId: 'p1',
     modelName: 'Claude Sonnet',
   });
 
@@ -690,7 +690,7 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
 
   // Project + Model + Kind filter
   const p1Subagent = filterUsageEntries(entries, {
-    projectId: 'p1',
+    workspaceId: 'p1',
     modelName: 'Claude Haiku',
     kind: 'subagent',
   });

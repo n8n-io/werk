@@ -15,7 +15,7 @@ export const SkillScope = z.enum([
   'app',
   'global',
   'learned',
-  'project',
+  'workspace',
   'runner',
   'mcp',
 ]);
@@ -42,19 +42,19 @@ export function bareSkillName(name: string): string {
 
 /** The skills a client shows for one project, or for no project (global settings). */
 export const SkillsView = z.object({
-  projectId: z.string().nullable(),
+  workspaceId: z.string().nullable(),
   skills: z.array(SkillInfo),
   /** `SKILL.md` files that couldn't be read as a skill, with the reason. */
   problems: z.array(z.object({file: z.string(), error: z.string()})),
   /** The folders searched, for display. */
   globalFolders: z.array(z.string()),
-  projectFolders: z.array(z.string()),
+  workspaceFolders: z.array(z.string()),
 });
 export type SkillsView = z.infer<typeof SkillsView>;
 
 /** A project's skills; with `worktreeId`, its folders' skills are read from that worktree's copies. */
 export const SkillsQuery = z.object({
-  projectId: z.string().optional(),
+  workspaceId: z.string().optional(),
   worktreeId: z.string().optional(),
   threadId: z.string().optional(),
 });
@@ -62,7 +62,7 @@ export type SkillsQuery = z.infer<typeof SkillsQuery>;
 
 /** Opens a skill's `SKILL.md` in its default app, or shows it in the file manager. Only listed skills qualify. */
 export const SkillOpen = z.object({
-  projectId: z.string().optional(),
+  workspaceId: z.string().optional(),
   worktreeId: z.string().optional(),
   file: z.string().min(1),
   action: z.enum(['open', 'reveal']),

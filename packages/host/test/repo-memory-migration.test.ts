@@ -106,10 +106,10 @@ test('memory kept by repository moves to the project, even after its remote chan
   };
 
   const store = {
-    projects,
-    project: (id: string) => projects.find(p => p.id === id),
+    workspaces: projects,
+    workspace: (id: string) => projects.find(p => p.id === id),
     thread: (id: string) =>
-      threads[id] ? {id, projectId: threads[id]} : undefined,
+      threads[id] ? {id, workspaceId: threads[id]} : undefined,
   } as unknown as WorkspaceStore;
 
   const done = await moveRepoMemoryToProjects({memory, store, skills});
@@ -118,11 +118,11 @@ test('memory kept by repository moves to the project, even after its remote chan
   const of = async (scope: MemoryScope) =>
     (await memory.find({scopes: [scope]})).map(e => e.text).sort();
 
-  assert.deepEqual(await of({kind: 'project', projectId: 'p-api'}), [
+  assert.deepEqual(await of({kind: 'workspace', workspaceId: 'p-api'}), [
     'API tests run with pnpm test',
   ]);
 
-  assert.deepEqual(await of({kind: 'project', projectId: 'p-web'}), [
+  assert.deepEqual(await of({kind: 'workspace', workspaceId: 'p-web'}), [
     'Web builds with vite',
     'Web deploys on fridays',
   ]);
@@ -130,7 +130,7 @@ test('memory kept by repository moves to the project, even after its remote chan
   assert.deepEqual(await of(old), []);
   // Moving isn't editing: entries keep their dates.
   const [webEntry] = await memory.find({
-    scopes: [{kind: 'project', projectId: 'p-web'}],
+    scopes: [{kind: 'workspace', workspaceId: 'p-web'}],
     text: 'vite',
   });
 
@@ -145,7 +145,7 @@ test('memory kept by repository moves to the project, even after its remote chan
 
   const webSkills = path.join(
     skills.root,
-    scopeFolder({kind: 'project', projectId: 'p-web'}),
+    scopeFolder({kind: 'workspace', workspaceId: 'p-web'}),
   );
 
   assert.ok(existsSync(path.join(webSkills, 'deploy', 'SKILL.md')));

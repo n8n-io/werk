@@ -604,7 +604,7 @@ async function run() {
     `[startup] window ${loadMs}ms, renderer quiet after +${Math.round(startupQuietMs)}ms, main cpu ${startupCpuMs}ms, main lag max ${startupLag}ms`,
   );
 
-  const ws = await js('window.n8nWerk.getWorkspace()');
+  const ws = await js('window.n8nWerk.getAppState()');
   const sizes = new Map();
 
   for (const t of ws.threads) {
@@ -615,7 +615,7 @@ async function run() {
   const bySize = [...sizes].sort((a, b) => a[1] - b[1]);
   const biggest = bySize.at(-1)[0];
   const threadOf = id => ws.threads.find(t => t.id === id);
-  const project = name => ws.projects.find(p => p.name === name);
+  const project = name => ws.workspaces.find(p => p.name === name);
   const loop_ = project('Loop');
   const n8n = project('n8n');
   result.data = {
@@ -632,7 +632,7 @@ async function run() {
 
   // Workspace-wide operations: each scales with the number of threads.
   if (want('workspace')) {
-    ops.push(await repeat('getWorkspace', 'window.n8nWerk.getWorkspace()'));
+    ops.push(await repeat('getAppState', 'window.n8nWerk.getAppState()'));
     ops.push(await repeat('getUsage', 'window.n8nWerk.getUsage()'));
     ops.push(
       await repeat(
@@ -725,8 +725,8 @@ async function run() {
   // Everything else that does real work per call.
   if (want('misc')) {
     const n8nThread =
-      ws.threads.find(t => t.projectId === n8n?.id && !t.archivedAt) ||
-      ws.threads.find(t => t.projectId === n8n?.id);
+      ws.threads.find(t => t.workspaceId === n8n?.id && !t.archivedAt) ||
+      ws.threads.find(t => t.workspaceId === n8n?.id);
 
     const b = JSON.stringify(biggest);
     ops.push(
@@ -786,8 +786,8 @@ async function run() {
     if (loop_) {
       ops.push(
         await repeat(
-          'listProjectArtifacts(Loop)',
-          `window.n8nWerk.listProjectArtifacts(${JSON.stringify(loop_.id)}, null)`,
+          'listWorkspaceArtifacts(Loop)',
+          `window.n8nWerk.listWorkspaceArtifacts(${JSON.stringify(loop_.id)}, null)`,
           2,
           {settle: false},
         ),
@@ -867,7 +867,7 @@ async function run() {
   // A terminal printing fast: every chunk is pushed to the renderer unbatched.
   if (want('terminal') && loop_) {
     try {
-      const place = JSON.stringify({projectId: loop_.id, worktreeId: null});
+      const place = JSON.stringify({workspaceId: loop_.id, worktreeId: null});
       // Owned by a new thread's page in the project, as the terminal button there opens it.
       const owner = JSON.stringify(`new:${loop_.id}`);
       const tab = await js(

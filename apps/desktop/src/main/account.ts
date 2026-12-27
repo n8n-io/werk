@@ -668,7 +668,7 @@ export class AccountManager {
     try {
       const ws = await callRemoteHost<{
         threads?: {id: string; title?: string; busy?: boolean}[];
-      }>({base: session.serverUrl, token: session.token}, 'getWorkspace', [], {
+      }>({base: session.serverUrl, token: session.token}, 'getAppState', [], {
         signal,
       });
 

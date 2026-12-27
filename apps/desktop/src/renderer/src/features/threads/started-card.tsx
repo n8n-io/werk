@@ -21,7 +21,7 @@ import {revealIn, useRevealTarget} from '@/features/transcript/reveal';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {projectNameOf} from './started-project';
+import {workspaceNameOf} from './started-project';
 import {
   ProjectsContext,
   ShownThreadContext,
@@ -160,7 +160,7 @@ function stateOf(thread: ThreadSummary | undefined): RunState {
 function chosenPlace(p: ThreadProposal): ThreadPlace | undefined {
   return p.places.find(
     x =>
-      x.projectId === p.projectId &&
+      x.workspaceId === p.workspaceId &&
       x.worktreeId === p.worktreeId &&
       x.placement === p.placement,
   );
@@ -196,7 +196,7 @@ export function StartedThreadsCard({
     return {
       ...s,
       thread,
-      project: projectNameOf(s.proposal, projects, thread?.projectId),
+      project: workspaceNameOf(s.proposal, projects, thread?.workspaceId),
       state: (s.starting
         ? 'running'
         : queued

@@ -34,7 +34,7 @@ const day1 = new Date(2025, 5, 1, 23, 50).getTime();
 const day2 = new Date(2025, 5, 2, 9, 0).getTime();
 const meta = {
   id: 't1',
-  projectId: 'p1',
+  workspaceId: 'p1',
   createdAt: day1 - 1000,
   updatedAt: day2,
 };
@@ -64,7 +64,7 @@ test('calls are summed per day of the turn they belong to', () => {
 
   assert.ok(
     entries.every(
-      e => e.threadId === 't1' && e.projectId === 'p1' && !e.approximate,
+      e => e.threadId === 't1' && e.workspaceId === 'p1' && !e.approximate,
     ),
   );
 });

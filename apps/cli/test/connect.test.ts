@@ -157,7 +157,7 @@ test('loop boots a host on a free folder, and a second connect attaches over hos
   assert.equal(second.mode, 'attached');
 
   const changed = new Promise<void>(resolve => {
-    const off = second.client.on('workspaceChanged', () => {
+    const off = second.client.on('appStateChanged', () => {
       off();
       resolve();
     });
@@ -165,14 +165,14 @@ test('loop boots a host on a free folder, and a second connect attaches over hos
 
   const work = join(dataDir, 'project');
   mkdirSync(work);
-  await first.client.invoke('createProject', {
+  await first.client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
   await changed;
-  const workspace = await second.client.invoke('getWorkspace');
-  assert.ok(workspace.projects.some(p => p.name === 'demo'));
+  const workspace = await second.client.invoke('getAppState');
+  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
 
   await second.close();
   await first.close();
@@ -182,14 +182,18 @@ test('loop boots a host on a free folder, and a second connect attaches over hos
 
 test('a lock and socket left by a dead loop are taken over', async () => {
   const dataDir = tempDir();
-  const {pid} = spawnSync('true');
+  const {pid} = spawnSync(process.execPath, ['-e', '']);
   assert.ok(pid);
   lockAs(dataDir, pid);
   writeFileSync(join(dataDir, 'host.sock'), '');
 
   const loop = await connectHost({dataDir, env, loadCatalog: false});
   assert.equal(loop.mode, 'booted');
-  assert.equal(statSync(join(dataDir, 'host.sock')).isSocket(), true);
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(join(dataDir, 'host.sock')).isSocket(), true);
+  }
+
   await loop.close();
 });
 

@@ -46,10 +46,15 @@ export function keepDismissed(
 /** What a banner's button sends: the mod's own payload, with the thread it was pressed in. */
 export function bannerPayload(
   payload: unknown,
-  context: {threadId?: string; projectId?: string},
+  context: {threadId?: string; workspaceId?: string},
 ): unknown {
-  if (payload === undefined || payload === null) return context;
+  const ctx =
+    context.workspaceId !== undefined
+      ? {...context, projectId: context.workspaceId}
+      : context;
+
+  if (payload === undefined || payload === null) return ctx;
   if (typeof payload !== 'object' || Array.isArray(payload)) return payload;
 
-  return {...context, ...payload};
+  return {...ctx, ...payload};
 }

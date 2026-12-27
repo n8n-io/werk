@@ -44,7 +44,7 @@ test('a scope keeps its skills in its own folder, shared by every checkout of th
   const {stores} = setup();
   const a = stores.for({kind: 'repo', remote: 'github.com/acme/app'});
   const b = stores.for({kind: 'repo', remote: 'github.com/acme/app'});
-  const other = stores.for({kind: 'project', projectId: 'p1'});
+  const other = stores.for({kind: 'workspace', workspaceId: 'p1'});
   assert.equal(a.dir, b.dir);
   assert.notEqual(a.dir, other.dir);
   assert.match(
@@ -84,7 +84,7 @@ test('learned skills are listed between global and project ones, and a repo skil
   );
 
   assert.deepEqual(sections?.[0]?.context?.split('\n'), [
-    '- deploy: The team deploy. (this project)',
+    '- deploy: The team deploy. (this workspace)',
     '- release: Cuts a release. (learned)',
   ]);
 

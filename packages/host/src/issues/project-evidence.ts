@@ -10,7 +10,7 @@ import {findSecrets} from '../secret-scan';
 import type {StoredWorktree} from '../sources';
 import type {
   History,
-  StoredProject,
+  StoredWorkspace,
   ThreadMeta,
 } from '../stores/workspace/types';
 import {checkGitFilters, projectGit} from './project-git';
@@ -114,16 +114,16 @@ function latestText(history: Readonly<History>): string {
 
 export function projectScope(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ): {
-  project: StoredProject;
+  project: StoredWorkspace;
   group: WorkspaceGroup | undefined;
   isDefault: boolean;
   trees: StoredWorktree[];
   visible: ThreadMeta[];
 } {
-  const project = ctx.store.project(projectId);
+  const project = ctx.store.workspace(workspaceId);
   if (!project) throw new Error('Workspace not found.');
   const group = project.groups?.find(g => g.id === groupId);
   const isDefault = groupId === 'default';
@@ -140,7 +140,7 @@ export function projectScope(
   const ids = new Set(trees.map(w => w.id));
   const visible = ctx.store.threads
     .filter(t =>
-      isProjectMember(ctx, t, {projectId, groupId, worktreeIds: ids}),
+      isProjectMember(ctx, t, {workspaceId, groupId, worktreeIds: ids}),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -149,12 +149,12 @@ export function projectScope(
 
 export async function projectEvidence(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ): Promise<Omit<ProjectBrief, 'tickets' | 'projects' | 'summary'>> {
   const {project, group, isDefault, trees, visible} = projectScope(
     ctx,
-    projectId,
+    workspaceId,
     groupId,
   );
 
@@ -175,7 +175,7 @@ export async function projectEvidence(
 
     try {
       const entries = await ctx.memory.find({
-        scopes: [{kind: 'project', projectId}],
+        scopes: [{kind: 'workspace', workspaceId}],
         visibilities,
         limit: 12,
       });

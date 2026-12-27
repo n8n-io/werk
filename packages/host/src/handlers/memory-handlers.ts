@@ -69,7 +69,7 @@ export function memoryHandlers(
       const projectName =
         scope.kind === 'group'
           ? ctx.store
-              .project(scope.projectId)
+              .workspace(scope.workspaceId)
               ?.groups?.find(g => g.id === scope.groupId)?.name
           : undefined;
 
@@ -175,7 +175,7 @@ export function memoryHandlers(
         const projectName =
           scope.kind === 'group'
             ? ctx.store
-                .project(scope.projectId)
+                .workspace(scope.workspaceId)
                 ?.groups?.find(g => g.id === scope.groupId)?.name
             : undefined;
 
@@ -210,7 +210,7 @@ export function memoryHandlers(
         decision: 'not_relevant',
       });
     },
-    memoryCleanup: async (projectId, groupId) => {
+    memoryCleanup: async (workspaceId, groupId) => {
       const stored = await memory.scopes();
       const count = (scope: MemoryScope) =>
         stored.find(x => memoryScopeKey(x.scope) === memoryScopeKey(scope))
@@ -219,7 +219,7 @@ export function memoryHandlers(
       // The workspace's named projects that have a memory to tidy.
       const groups = groupMemoryScopes(
         ctx.store,
-        projectId,
+        workspaceId,
         projectsEnabled(ctx),
       );
 
@@ -249,7 +249,7 @@ export function memoryHandlers(
 
       // Filing first (topics, cues, merges, what the code no longer has), so the check that follows sees memory as
       // it will be. A run already under way, or no model to call, leaves this at nothing done.
-      const s = projectMemoryScopes(ctx.store, projectId);
+      const s = projectMemoryScopes(ctx.store, workspaceId);
       const systems = stored.map(x => x.scope).filter(x => x.kind === 'system');
 
       const tidied = await ctx.dreamer
@@ -266,7 +266,7 @@ export function memoryHandlers(
           return {proposed: 0, applied: 0, checked: 0};
         });
 
-      const report = await ctx.memoryWatch.cleanup(projectId);
+      const report = await ctx.memoryWatch.cleanup(workspaceId);
 
       ctx.telemetry.track('memory_updated', {
         action: 'cleanup',

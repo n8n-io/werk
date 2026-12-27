@@ -52,7 +52,7 @@ test('skills are listed in the context, a project skill replacing a global one o
   assert.deepEqual(Object.keys(tools), [LOAD_SKILL]);
   assert.equal(sections?.[0]?.slot, 'skills');
   assert.deepEqual(sections?.[0]?.context?.split('\n'), [
-    '- deploy: Ships it. (this project)',
+    '- deploy: Ships it. (this workspace)',
     '- review: Reviews code.',
   ]);
 
@@ -80,7 +80,7 @@ test("the app's own skills are listed and loaded, and a home or project skill of
   const {tools, sections} = await skillsForSession([project], home, app);
   assert.deepEqual(sections?.[0]?.context?.split('\n'), [
     '- canvas: Draws diagrams. (built in)',
-    '- prototype: Our own way. (this project)',
+    '- prototype: Our own way. (this workspace)',
   ]);
 
   const canvas = await tools[LOAD_SKILL]!.run({name: 'canvas'}, ctx);
@@ -118,7 +118,7 @@ test('a skill saved mid-session shows up when the context is read again, and can
 
   assert.equal(
     await sections?.[0]?.refreshContext?.(),
-    '- deploy: Ships it. (this project)',
+    '- deploy: Ships it. (this workspace)',
   );
 
   assert.ok((await tools[LOAD_SKILL]!.run({name: 'deploy'}, ctx)).ok);
@@ -270,7 +270,7 @@ test('remote skills merge with local precedence, support bare-name resolution, a
   );
 
   const listText = sections?.[0]?.context ?? '';
-  assert.match(listText, /- n8n:clash: Local clash\. \(this project\)/);
+  assert.match(listText, /- n8n:clash: Local clash\. \(this workspace\)/);
   assert.doesNotMatch(listText, /Remote clash/);
   assert.match(listText, /- n8n:triage: Triages issues\. \(from n8n\)/);
 

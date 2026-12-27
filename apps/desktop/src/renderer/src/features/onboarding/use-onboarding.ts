@@ -170,7 +170,7 @@ export function useOnboarding({
         });
       }
 
-      if (local()) await host.createPersonalProject();
+      if (local()) await host.createPersonalWorkspace();
       if (mountedRef.current) onDone();
     },
     [

@@ -69,8 +69,8 @@ export function worktreeHandlers(
     syncCurrent: s.syncMain,
     pullCurrent: s.pullMain,
     checkDefaultBranch: s.checkDefaultBranch,
-    mergeWorktree: async (projectId, worktreeId, strategy) => {
-      const result = await s.merge(projectId, worktreeId, strategy);
+    mergeWorktree: async (workspaceId, worktreeId, strategy) => {
+      const result = await s.merge(workspaceId, worktreeId, strategy);
       ctx.telemetry.track('worktree_merged', {source: 'user'});
 
       return result;

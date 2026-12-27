@@ -14,6 +14,7 @@ import {
   type MemoryRevision,
   type MemoryScope,
   memoryScopeKey,
+  normalizeMemoryScope,
   MemorySecretError,
   type MemoryStore,
   memoryWriter,
@@ -124,6 +125,10 @@ export class PgMemoryStore implements MemoryStore {
     await this.sql.transaction(async tx => {
       for (const entry of entries) {
         if (!entry?.id || !entry.scope) continue;
+        const normScope = normalizeMemoryScope(entry.scope) ?? entry.scope;
+        const normEntry =
+          normScope === entry.scope ? entry : {...entry, scope: normScope};
+
         await tx.query(
           `insert into memories (
              account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text
@@ -131,21 +136,29 @@ export class PgMemoryStore implements MemoryStore {
            on conflict (account_id, id) do nothing`,
           [
             this.accountId,
-            entry.id,
-            memoryScopeKey(entry.scope),
-            entry.topic ?? 'general',
-            entry.status ?? 'active',
-            Boolean(entry.pinned),
-            entry.expires ?? null,
-            entry.updatedAt ?? entry.createdAt ?? Date.now(),
-            bodyJson(entry),
-            memorySearchText(entry),
+            normEntry.id,
+            memoryScopeKey(normEntry.scope),
+            normEntry.topic ?? 'general',
+            normEntry.status ?? 'active',
+            Boolean(normEntry.pinned),
+            normEntry.expires ?? null,
+            normEntry.updatedAt ?? normEntry.createdAt ?? Date.now(),
+            bodyJson(normEntry),
+            memorySearchText(normEntry),
           ],
         );
       }
 
       for (const proposal of proposals) {
         if (!proposal?.id || !proposal.scope) continue;
+        const normScope =
+          normalizeMemoryScope(proposal.scope) ?? proposal.scope;
+
+        const normProposal =
+          normScope === proposal.scope
+            ? proposal
+            : {...proposal, scope: normScope};
+
         await tx.query(
           `insert into memory_proposals (
              account_id, id, scope_key, status, created_at, decided_at, data
@@ -153,12 +166,12 @@ export class PgMemoryStore implements MemoryStore {
            on conflict (account_id, id) do nothing`,
           [
             this.accountId,
-            proposal.id,
-            memoryScopeKey(proposal.scope),
-            proposal.status ?? 'pending',
-            proposal.createdAt ?? Date.now(),
-            proposal.decidedAt ?? null,
-            bodyJson(proposal),
+            normProposal.id,
+            memoryScopeKey(normProposal.scope),
+            normProposal.status ?? 'pending',
+            normProposal.createdAt ?? Date.now(),
+            normProposal.decidedAt ?? null,
+            bodyJson(normProposal),
           ],
         );
       }

@@ -14,7 +14,7 @@ import type {AppContext} from '../app-context';
 import {type Handlers, ProjectNotFoundError} from '../dispatcher';
 import {currentBranch, defaultBranch, git, isRepo} from '../git/git';
 import {sandboxMounts} from '../sources';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {
   appendPrFooter,
@@ -100,8 +100,8 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   // set-default` shows after a restart. Only found repositories are kept, so signing in or installing gh shows at once.
   const repoOf = new Map<string, string>();
 
-  function project(id: string): StoredProject {
-    const p = store.project(id);
+  function project(id: string): StoredWorkspace {
+    const p = store.workspace(id);
     if (!p) throw new ProjectNotFoundError();
 
     return p;
@@ -110,7 +110,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   function placementOf(place: Place): Placement {
     if (ctx.env.cloudOnly) return 'cloud';
     if (!place.worktreeId) return place.placement ?? 'local';
-    const w = project(place.projectId).worktrees?.find(
+    const w = project(place.workspaceId).worktrees?.find(
       x => x.id === place.worktreeId,
     );
 
@@ -121,7 +121,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
 
   /** The place's repository folder on this machine: the first of its folders that is one. */
   async function repoDir(place: Place): Promise<string | null> {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
     const w = place.worktreeId
       ? p.worktrees?.find(x => x.id === place.worktreeId)
       : undefined;

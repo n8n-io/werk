@@ -4,13 +4,13 @@ import type {ToolProvider} from '../providers.ts';
 import type {Tool} from '../tools/define-tool.ts';
 import type {Tools} from '../tools/registry.ts';
 import type {ToolNamespace} from '../tools/tool-catalog.ts';
-import {
-  otherPlaceNotes,
-  type ProjectHost,
-  projectAppTool,
-} from './project-tool.ts';
 import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
 import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
+import {
+  otherPlaceNotes,
+  type WorkspaceHost,
+  workspaceAppTool,
+} from './workspace-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
 
 /** The namespace of the tool catalog holding n8n Werk's own deferred tools. */
@@ -21,7 +21,7 @@ const LEGACY_APP_TOOL_ALIASES: Record<string, string> = {
   loop_mcp: APP_TOOLS.mcp,
   loop_settings: APP_TOOLS.settings,
   loop_worktree: APP_TOOLS.worktree,
-  loop_workspace: APP_TOOLS.project,
+  loop_workspace: APP_TOOLS.workspace,
   loop_threads: APP_TOOLS.thread,
   loop_bots: APP_TOOLS.bot,
   loop_board: APP_TOOLS.board,
@@ -40,7 +40,7 @@ export interface AppToolsOptions {
    * Moving the thread to another project, and noticing (once a thread) that it works in another project or checkout;
    * only for hosts that keep projects, and never for subagents, which work for a thread they can't move.
    */
-  project?: ProjectHost;
+  workspace?: WorkspaceHost;
   /** Starting other threads; only for hosts that keep threads. */
   threads?: ThreadStarterHost;
   /** Creating and managing bots; provided by the host since core doesn't know bots. */
@@ -73,7 +73,8 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       }),
       ...(opts.projects && {projects: true}),
     });
-  if (opts.project) deferred[APP_TOOLS.project] = projectAppTool(opts.project);
+  if (opts.workspace)
+    deferred[APP_TOOLS.workspace] = workspaceAppTool(opts.workspace);
   if (opts.threads)
     deferred[APP_TOOLS.thread] = threadAppTool(opts.threads, {
       ...(opts.threadsReportBack && {reportsBack: true}),
@@ -99,7 +100,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   const projectMoves = opts.projects
-    ? ` To move a whole worktree between projects in this workspace, use ${APP_TOOLS.worktree} show then move_to_project, not switch or ${APP_TOOLS.project}. This changes project membership only. A new worktree${opts.threads ? ' or thread' : ''} stays in this thread's project unless you pass project to ${APP_TOOLS.worktree} create${opts.threads ? ` or in_project to ${APP_TOOLS.thread} start` : ''}.`
+    ? ` To move a whole worktree between projects in this workspace, use ${APP_TOOLS.worktree} show then move_to_project, not switch or ${APP_TOOLS.workspace}. This changes project membership only. A new worktree${opts.threads ? ' or thread' : ''} stays in this thread's project unless you pass project to ${APP_TOOLS.worktree} create${opts.threads ? ` or in_project to ${APP_TOOLS.thread} start` : ''}.`
     : '';
 
   const worktree = opts.worktree
@@ -141,7 +142,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
             (opts.projects ? ' or moving a worktree between projects' : ''),
         ]
       : []),
-    ...(opts.project
+    ...(opts.workspace
       ? [
           'managing workspaces, their settings, scripts, and hooks, and moving this thread between them',
         ]
@@ -174,6 +175,6 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     tools: {},
     deferred: [namespace],
     sections: [{slot: 'app', title: "n8n Werk's own setup", body}],
-    ...(opts.project && {notes: [otherPlaceNotes(opts.project)]}),
+    ...(opts.workspace && {notes: [otherPlaceNotes(opts.workspace)]}),
   };
 }

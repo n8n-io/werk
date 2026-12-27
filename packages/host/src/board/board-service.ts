@@ -14,8 +14,8 @@ import {
   isRecommendedBoardModel,
   type MoveBoardCardInput,
   type MoveBoardCardResult,
-  type ProjectBoard,
-  projectBoardStages,
+  type WorkspaceBoard,
+  workspaceBoardStages,
   RECOMMENDED_BOARD_EFFORT,
   type RemoveFromBoardInput,
   type SendToBoardInput,
@@ -31,7 +31,7 @@ import {
 
 import type {AppContext} from '../app-context';
 import type {StoredWorktree} from '../sources';
-import type {StoredProject, ThreadMeta} from '../stores/workspace-store';
+import type {StoredWorkspace, ThreadMeta} from '../stores/workspace-store';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
@@ -129,7 +129,7 @@ type BoardStateSnapshot = NonNullable<BoardMessageIntent['boardState']>;
 
 function buildBoardStateSnapshot(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   stages: readonly BoardStage[],
   currentStageId: string,
   status: string,
@@ -140,7 +140,7 @@ function buildBoardStateSnapshot(
     stages: stages.map(s => ({
       id: s.id,
       name: s.name,
-      bots: stageBotsFor(ctx, projectId, s.id).map(b => b.name),
+      bots: stageBotsFor(ctx, workspaceId, s.id).map(b => b.name),
     })),
   };
 }
@@ -245,7 +245,7 @@ function reviewedCardIdsFromLastTurn(
 /** Enabled bots configured to review completed work in a project's stage. */
 function stageBotsFor(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   stageId: string,
 ): {id: string; name: string}[] {
   if (!ctx.bots) return [];
@@ -254,7 +254,7 @@ function stageBotsFor(
     source: 'loop',
     type: 'board.stage.finished',
     at: 0,
-    fields: {stage: stageId, project: projectId},
+    fields: {stage: stageId, project: workspaceId},
     summary: '',
     details: [],
   };
@@ -272,7 +272,7 @@ function stageBotsFor(
 /** Creates a board-managed worktree when the project has git repositories; returns null for non-git projects. */
 async function createBoardWorktree(
   ctx: AppContext,
-  project: StoredProject,
+  project: StoredWorkspace,
   title: string,
   placement: 'local' | 'cloud',
 ): Promise<StoredWorktree | null> {
@@ -453,9 +453,9 @@ function uniqueBoardBotName(
 export function boardService(ctx: AppContext) {
   const {store} = ctx;
 
-  function requireProject(projectId: string): StoredProject {
-    const p = store.project(projectId);
-    if (!p) throw new Error('Project not found.');
+  function requireProject(workspaceId: string): StoredWorkspace {
+    const p = store.workspace(workspaceId);
+    if (!p) throw new Error('Workspace not found.');
 
     return p;
   }
@@ -500,13 +500,13 @@ export function boardService(ctx: AppContext) {
         throw new Error('Bot threads cannot be sent to the board.');
       }
 
-      const project = requireProject(thread.projectId);
+      const project = requireProject(thread.workspaceId);
 
-      if (ctx.bots?.ofProject(project.id)) {
-        throw new Error('Bot projects cannot use the board.');
+      if (ctx.bots?.ofWorkspace(project.id)) {
+        throw new Error('Bot workspaces cannot use the board.');
       }
 
-      const stages = projectBoardStages(project.board);
+      const stages = workspaceBoardStages(project.board);
       const stage = resolveStage(stages, input.stageId);
 
       // If already on the board, delegate to moveBoardCard so leave/enter events stay consistent.
@@ -615,13 +615,13 @@ export function boardService(ctx: AppContext) {
     }
 
     // New item on the board: create a worktree + thread and kick off the first stage.
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
 
-    if (ctx.bots?.ofProject(project.id)) {
-      throw new Error('Bot projects cannot use the board.');
+    if (ctx.bots?.ofWorkspace(project.id)) {
+      throw new Error('Bot workspaces cannot use the board.');
     }
 
-    const stages = projectBoardStages(project.board);
+    const stages = workspaceBoardStages(project.board);
     const stage = resolveStage(stages, input.stageId);
     const placements = ctx.placements();
     const preferred =
@@ -729,8 +729,8 @@ export function boardService(ctx: AppContext) {
       throw new Error('Archived threads cannot be moved on the board.');
     }
 
-    const project = requireProject(thread.projectId);
-    const stages = projectBoardStages(project.board);
+    const project = requireProject(thread.workspaceId);
+    const stages = workspaceBoardStages(project.board);
     const target = resolveStage(stages, input.toStageId);
 
     if (!thread.board) {
@@ -917,8 +917,8 @@ export function boardService(ctx: AppContext) {
       throw new Error('Thread is not waiting for approval.');
     }
 
-    const project = requireProject(thread.projectId);
-    const stages = projectBoardStages(project.board);
+    const project = requireProject(thread.workspaceId);
+    const stages = workspaceBoardStages(project.board);
     const currentIdx = stages.findIndex(s => s.id === thread.board!.stageId);
     const pendingValid =
       thread.board.pendingStageId &&
@@ -964,7 +964,7 @@ export function boardService(ctx: AppContext) {
 
   function updateBoardConfig(input: UpdateBoardConfigInput): void {
     requireBoardEnabled();
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
     const seen = new Set<string>();
 
     for (const s of input.board.stages) {
@@ -977,7 +977,7 @@ export function boardService(ctx: AppContext) {
       seen.add(key);
     }
 
-    const nextBoard: ProjectBoard = {
+    const nextBoard: WorkspaceBoard = {
       ...input.board,
       ...(input.board.model === undefined &&
         project.board?.model && {model: project.board.model}),
@@ -985,7 +985,7 @@ export function boardService(ctx: AppContext) {
         project.board?.effort && {effort: project.board.effort}),
     };
 
-    store.updateBoard(input.projectId, nextBoard);
+    store.updateBoard(input.workspaceId, nextBoard);
 
     if (input.applyModelToBots && ctx.bots && nextBoard.model) {
       const targetModel = ctx.settings.model(nextBoard.model);
@@ -997,14 +997,14 @@ export function boardService(ctx: AppContext) {
           : undefined;
 
       for (const bot of ctx.bots.all()) {
-        const isProjectBoardBot = (bot.triggers ?? []).some(
+        const isWorkspaceBoardBot = (bot.triggers ?? []).some(
           t =>
             t.when.source === 'loop' &&
             t.when.event.startsWith('board.') &&
-            Boolean(t.when.match?.project?.includes(input.projectId)),
+            Boolean(t.when.match?.project?.includes(input.workspaceId)),
         );
 
-        if (!isProjectBoardBot) continue;
+        if (!isWorkspaceBoardBot) continue;
 
         ctx.bots.save(bot.id, botToInput(bot, {model: nextBoard.model}));
 
@@ -1019,7 +1019,7 @@ export function boardService(ctx: AppContext) {
     const fallbackStageId = input.board.stages[0]!.id;
 
     for (const t of store.threads ?? []) {
-      if (t.projectId !== input.projectId || !t.board) continue;
+      if (t.workspaceId !== input.workspaceId || !t.board) continue;
       const stageMissing = !validIds.has(t.board.stageId);
       const pendingMissing = Boolean(
         t.board.pendingStageId && !validIds.has(t.board.pendingStageId),
@@ -1047,10 +1047,10 @@ export function boardService(ctx: AppContext) {
 
   function enableBoard(input: EnableBoardInput): EnableBoardResult {
     requireBoardEnabled();
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
 
-    if (ctx.bots?.ofProject(project.id)) {
-      throw new Error('Bot projects cannot use the board.');
+    if (ctx.bots?.ofWorkspace(project.id)) {
+      throw new Error('Bot workspaces cannot use the board.');
     }
 
     const defaultModel = ctx.settings.modelFor(null);
@@ -1071,7 +1071,7 @@ export function boardService(ctx: AppContext) {
       (project.board?.stages ?? []).map(s => [s.id, s.prompt]),
     );
 
-    const board: ProjectBoard = {
+    const board: WorkspaceBoard = {
       stages: DEFAULT_BOARD_STAGES.map(stage => ({
         ...stage,
         prompt: existingPrompts.get(stage.id) ?? stage.prompt,
@@ -1220,14 +1220,14 @@ export function boardService(ctx: AppContext) {
 
   function deleteBoard(input: DeleteBoardInput): DeleteBoardResult {
     requireBoardEnabled();
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
 
     store.updateBoard(project.id, undefined);
 
     const removedThreadIds: string[] = [];
 
     for (const t of store.threads ?? []) {
-      if (t.projectId !== project.id || !t.board) continue;
+      if (t.workspaceId !== project.id || !t.board) continue;
       store.setThreadBoard(t.id, undefined);
       removedThreadIds.push(t.id);
     }
@@ -1304,7 +1304,7 @@ export function boardService(ctx: AppContext) {
           if (t.when.source !== 'loop') continue;
 
           for (const pid of t.when.match?.project ?? []) {
-            const p = store.project(pid);
+            const p = store.workspace(pid);
             if (!p) continue;
 
             for (const s of p.sources) {
@@ -1366,7 +1366,7 @@ export function boardService(ctx: AppContext) {
         const board = card.board!;
         const review = board.botReview!;
         const activeBotIds = new Set(
-          stageBotsFor(ctx, card.projectId, board.stageId).map(b => b.id),
+          stageBotsFor(ctx, card.workspaceId, board.stageId).map(b => b.id),
         );
 
         const remaining = review.pendingBotIds.filter(
@@ -1412,9 +1412,9 @@ export function boardService(ctx: AppContext) {
 
         ctx.broadcastWorkspace();
 
-        const project = store.project(card.projectId);
+        const project = store.workspace(card.workspaceId);
         if (!project) continue;
-        const stages = projectBoardStages(project.board);
+        const stages = workspaceBoardStages(project.board);
         const curIdx = stages.findIndex(s => s.id === board.stageId);
         if (curIdx < 0) continue;
         const currentStage = stages[curIdx]!;
@@ -1431,7 +1431,7 @@ export function boardService(ctx: AppContext) {
 
         const boardStateSnapshot = buildBoardStateSnapshot(
           ctx,
-          card.projectId,
+          card.workspaceId,
           stages,
           currentStage.id,
           'bots checked in',
@@ -1488,7 +1488,12 @@ export function boardService(ctx: AppContext) {
     // of a turn just before it stops.
     if (ctx.queue.list(threadId).some(m => !m.botQueue)) return;
 
-    const stageBots = stageBotsFor(ctx, thread.projectId, thread.board.stageId);
+    const stageBots = stageBotsFor(
+      ctx,
+      thread.workspaceId,
+      thread.board.stageId,
+    );
+
     if (stageBots.length === 0) return;
 
     store.setThreadBoard(threadId, {

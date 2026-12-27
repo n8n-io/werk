@@ -31,7 +31,7 @@ export async function searchThreads(
   const untilMs = parseIsoDate(input.until, 'end');
   const projectNeedle = input.project?.trim().toLowerCase();
 
-  const projectNames = new Map(store.projects.map(p => [p.id, p.name]));
+  const projectNames = new Map(store.workspaces.map(p => [p.id, p.name]));
   const allowedVis = input.visibilities ? new Set(input.visibilities) : null;
 
   const candidates = store.threads.filter(t => {
@@ -45,10 +45,10 @@ export async function searchThreads(
     }
 
     if (projectNeedle) {
-      const name = (projectNames.get(t.projectId) ?? '').toLowerCase();
+      const name = (projectNames.get(t.workspaceId) ?? '').toLowerCase();
 
       if (
-        t.projectId.toLowerCase() !== projectNeedle &&
+        t.workspaceId.toLowerCase() !== projectNeedle &&
         !name.includes(projectNeedle)
       ) {
         return false;
@@ -72,7 +72,7 @@ export async function searchThreads(
       .map(t => ({
         threadId: t.id,
         title: t.title,
-        project: projectNames.get(t.projectId),
+        project: projectNames.get(t.workspaceId),
         updatedAt: formatDate(t.updatedAt),
         snippet: '',
       }));
@@ -130,7 +130,7 @@ export async function searchThreads(
       return {
         threadId: thread.id,
         title: thread.title,
-        project: projectNames.get(thread.projectId),
+        project: projectNames.get(thread.workspaceId),
         updatedAt: formatDate(thread.updatedAt),
         ...(info.turn !== undefined ? {turn: info.turn} : {}),
         snippet: info.snippet,

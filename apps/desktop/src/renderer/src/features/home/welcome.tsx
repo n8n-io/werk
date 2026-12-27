@@ -24,8 +24,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {ImportPanel} from '@/features/onboarding/import-panel';
 import type {FinishedImport} from '@/features/onboarding/import-step';
-import {useWslDistros, type WslDistroOption} from '@/features/projects/sources';
-import {sortWslDistros} from '@/features/projects/wsl-picker-pure';
+import {
+  useWslDistros,
+  type WslDistroOption,
+} from '@/features/workspaces/sources';
+import {sortWslDistros} from '@/features/workspaces/wsl-picker-pure';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
@@ -297,7 +300,7 @@ export function Welcome({
           .filter(Boolean)
           .pop() ?? 'Workspace';
 
-      await host.createProject({
+      await host.createWorkspace({
         name,
         sources: paths.map(path => ({kind: 'folder' as const, path})),
       });
@@ -311,15 +314,15 @@ export function Welcome({
   /** Starts a thread in an imported workspace, the way opening a folder does. */
   const openImported = async ({selection, result}: FinishedImport) => {
     if (result.projects === 0) return;
-    const ws = await host.getWorkspace();
+    const ws = await host.getAppState();
     const imported =
-      ws.projects.find(p =>
+      ws.workspaces.find(p =>
         p.sources.some(
           s => s.kind === 'folder' && selection.projects.includes(s.path),
         ),
-      ) ?? ws.projects[0];
+      ) ?? ws.workspaces[0];
 
-    if (!ws.activeProjectId && imported) await host.newThread(imported.id);
+    if (!ws.activeWorkspaceId && imported) await host.newThread(imported.id);
   };
 
   const tabs: {id: TabId; label: string; icon: typeof FolderOpenIcon}[] = [

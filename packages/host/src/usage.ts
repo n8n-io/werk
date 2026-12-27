@@ -16,7 +16,7 @@ export interface LoggedUsage {
   /** When the first of the calls' turns started, or the best guess at it. */
   at: number;
   threadId: string;
-  projectId: string;
+  workspaceId: string;
   usage: StepUsage;
   calls: number;
   /** Observational memory's calls, which may run on a model other than the thread's. */
@@ -36,7 +36,7 @@ export interface LoggedUsage {
 export function threadUsage(
   meta: Pick<
     ThreadMeta,
-    'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
+    'id' | 'workspaceId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
   >,
   events: readonly CoreEvent[],
 ): LoggedUsage[] {
@@ -72,7 +72,7 @@ export function threadUsage(
         day,
         at: when,
         threadId: meta.id,
-        projectId: meta.projectId,
+        workspaceId: meta.workspaceId,
         usage: emptyUsage(),
         calls: 0,
         approximate: false,

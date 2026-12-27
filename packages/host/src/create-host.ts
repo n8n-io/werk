@@ -27,7 +27,6 @@ import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {modHandlers} from './handlers/mod-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
-import {projectHandlers} from './handlers/project-handlers';
 import {scratchpadHandlers} from './handlers/scratchpad-handlers';
 import {scriptsHandlers} from './handlers/scripts-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
@@ -40,6 +39,7 @@ import {projectTaskStarter, todoHandlers} from './handlers/todo-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {voiceHandlers} from './handlers/voice-handlers';
+import {projectHandlers} from './handlers/workspace-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
 import {ticketPlan, validateProjectTicket} from './issues/issue-service';
@@ -61,23 +61,23 @@ function hostHandlers(ctx: AppContext) {
   const threads = threadHandlers(ctx, worktrees);
 
   const projectTicketPlan: Handlers['projectTicketPlan'] = (
-    projectId,
+    workspaceId,
     groupId,
     mode,
   ) => {
     requireProjects(ctx);
 
-    return projectLinear(ctx, projectId, groupId, mode);
+    return projectLinear(ctx, workspaceId, groupId, mode);
   };
 
   const validate: Handlers['validateProjectTicket'] = (
-    projectId,
+    workspaceId,
     groupId,
     id,
   ) => {
     requireProjects(ctx);
 
-    return validateProjectTicket(ctx, projectId, groupId, id);
+    return validateProjectTicket(ctx, workspaceId, groupId, id);
   };
 
   return {
@@ -148,7 +148,7 @@ function hostHandlers(ctx: AppContext) {
     launchProjectTickets: projectLauncher(
       ctx,
       worktrees,
-      (projectId, groupId, ids) => ticketPlan(ctx, projectId, groupId, ids),
+      (workspaceId, groupId, ids) => ticketPlan(ctx, workspaceId, groupId, ids),
     ),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
@@ -368,8 +368,8 @@ export async function createHost({
 
   // Automatically remove archived threads past the configured archive window along with their blobs and orphaned worktrees.
   const archivePurger = new ArchivePurger(context, {
-    removeWorktree: (projectId, worktreeId) =>
-      handlers.removeWorktree(projectId, worktreeId, {
+    removeWorktree: (workspaceId, worktreeId) =>
+      handlers.removeWorktree(workspaceId, worktreeId, {
         threads: 'local',
         force: true,
       }),

@@ -1,9 +1,9 @@
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
 import type {
   GitHubReposResult,
-  ProjectIcon,
+  WorkspaceIcon,
 } from '@n8n-werk/protocol/host-api/types';
+import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -63,7 +63,7 @@ import {platformUi} from '@/lib/platform';
 import {blockLeave} from '@/lib/unsaved-changes';
 import {cn} from '@/lib/utils';
 
-import {ProjectIconPicker} from './project-icon';
+import {WorkspaceIconPicker} from './project-icon';
 import {draftName, useWslDistros} from './sources';
 import {sortWslDistros, wslPickerMode} from './wsl-picker-pure';
 
@@ -142,8 +142,8 @@ function formatRelativeTime(iso: string): string {
 
 export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   const [name, setName] = useState('');
-  const [icon, setIcon] = useState<ProjectIcon | null>(() =>
-    randomProjectIcon(),
+  const [icon, setIcon] = useState<WorkspaceIcon | null>(() =>
+    randomWorkspaceIcon(),
   );
 
   const [items, setItems] = useState<WorkspaceItem[]>([]);
@@ -444,7 +444,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
         setItems([...working]);
       }
 
-      await host.createProject({
+      await host.createWorkspace({
         name: name.trim(),
         sources: resolvedSources,
         icon,
@@ -527,7 +527,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
         <PageForm onSubmit={onSubmit} inert={saving}>
           <SettingsCard className="px-3.5 py-2.5">
             <div className="flex items-center gap-2.5">
-              <ProjectIconPicker value={icon} onChange={setIcon} />
+              <WorkspaceIconPicker value={icon} onChange={setIcon} />
               <Input
                 id="project-name"
                 aria-label="Workspace name"
@@ -1172,7 +1172,10 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
           </SettingsGroup>
 
           {existingDirs.length > 0 && (
-            <WorkspaceMcpSection projectId="draft" projectDirs={existingDirs} />
+            <WorkspaceMcpSection
+              workspaceId="draft"
+              workspaceDirs={existingDirs}
+            />
           )}
 
           {error && (

@@ -205,7 +205,8 @@ async function start(config: ServerStart): Promise<void> {
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.
   built.context.places = {
     closePlace: (place: Place) => tell('closePlace', place),
-    closeProject: (projectId: string) => tell('closeProject', projectId),
+    closeWorkspace: (workspaceId: string) =>
+      tell('closeWorkspace', workspaceId),
   };
 
   built.context.windowFocus(focused);

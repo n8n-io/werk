@@ -19,7 +19,7 @@ import {
 } from '../cloud/cloud-move';
 import type {Handlers} from '../dispatcher';
 import {localRepos} from '../git/git';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import * as wt from '../worktrees/worktrees';
 
@@ -65,14 +65,14 @@ const LIVE =
 export function cloudHandlers(ctx: AppContext): CloudHandlers {
   const {store} = ctx;
 
-  function project(id: string): StoredProject {
-    const p = store.project(id);
+  function project(id: string): StoredWorkspace {
+    const p = store.workspace(id);
     if (!p) throw new Error('Project not found.');
 
     return p;
   }
 
-  const folderOf = (p: StoredProject) =>
+  const folderOf = (p: StoredWorkspace) =>
     p.sources.find(s => s.kind === 'folder')?.path;
 
   /** Repos of a worktree paired with their main checkout's folder name, which the machine's checkouts are named by. */
@@ -80,9 +80,9 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
     posix.basename(r.repoRoot.replaceAll('\\', '/'));
 
   return {
-    async cloudSecretCandidates(projectId) {
+    async cloudSecretCandidates(workspaceId) {
       if (ctx.env.cloudOnly) return [];
-      const folder = folderOf(project(projectId));
+      const folder = folderOf(project(workspaceId));
       if (!folder) return [];
       const found: string[] = [];
 
@@ -130,8 +130,8 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       );
     },
 
-    setupCloud(projectId, secretFiles) {
-      const p = project(projectId);
+    setupCloud(workspaceId, secretFiles) {
+      const p = project(workspaceId);
       if (!ctx.cloud.enabled) throw new CloudOffError();
       const problem = ctx.cloud.setupProblem();
       if (problem) throw new CloudSetupError(problem);
@@ -140,10 +140,10 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
         !p.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))
       )
         throw new Error('Cloud needs a git repository with a remote.');
-      store.updateCloud(projectId, {state: 'setting-up', secretFiles});
+      store.updateCloud(workspaceId, {state: 'setting-up', secretFiles});
       const modelId = ctx.settings.modelFor(null)?.id;
       const thread = store.createThread(
-        projectId,
+        workspaceId,
         'Set up cloud',
         modelId,
         undefined,
@@ -151,29 +151,29 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
         threadOwnSettings(ctx.settings, modelId),
       );
 
-      store.updateCloud(projectId, {setupThreadId: thread.id});
-      ctx.activate(projectId, thread.id);
+      store.updateCloud(workspaceId, {setupThreadId: thread.id});
+      ctx.activate(workspaceId, thread.id);
       void ctx
         .startTurn(thread.id, {text: SETUP_PROMPT, attachments: []})
         .catch(err => console.error('Cloud setup turn failed:', err));
     },
 
-    setCloudSecretFiles(projectId, secretFiles) {
+    setCloudSecretFiles(workspaceId, secretFiles) {
       if (ctx.env.cloudOnly)
         throw new Error(
           'Secret files are only copied from a desktop computer.',
         );
-      if (!project(projectId).cloud)
+      if (!project(workspaceId).cloud)
         throw new Error("This project's Cloud isn't set up yet.");
-      store.updateCloud(projectId, {secretFiles});
+      store.updateCloud(workspaceId, {secretFiles});
       ctx.broadcastWorkspace();
     },
 
-    async resetCloud(projectId) {
-      const p = project(projectId);
+    async resetCloud(workspaceId) {
+      const p = project(workspaceId);
       const running = store.threads.find(
         t =>
-          t.projectId === projectId &&
+          t.workspaceId === workspaceId &&
           t.placement === 'cloud' &&
           ctx.threads.status(t.id) !== 'idle',
       );
@@ -183,25 +183,25 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       const boxId = p.cloud?.boxId;
 
       for (const w of p.worktrees ?? [])
-        if (w.placement === 'cloud') store.removeWorktree(projectId, w.id);
-      store.updateCloud(projectId, null);
+        if (w.placement === 'cloud') store.removeWorktree(workspaceId, w.id);
+      store.updateCloud(workspaceId, null);
       ctx.broadcastWorkspace();
       ctx.broadcastSession();
-      await ctx.cloud.destroyMachine(projectId, boxId);
+      await ctx.cloud.destroyMachine(workspaceId, boxId);
     },
 
-    async sendWorktreeToCloud(projectId, worktreeId) {
+    async sendWorktreeToCloud(workspaceId, worktreeId) {
       if (ctx.env.cloudOnly)
         throw new Error('This host only runs in the cloud.');
-      const p = project(projectId);
+      const p = project(workspaceId);
       if (p.cloud?.state !== 'ready')
         throw new Error("Set up this project's Cloud first.");
       const w = p.worktrees?.find(x => x.id === worktreeId);
       if (!w) throw new Error('Worktree not found.');
       if (w.placement === 'cloud')
         throw new Error('That worktree is in the cloud already.');
-      const machine = ctx.cloud.machine(projectId);
-      const {g, roots, worktreesDir} = ctx.cloud.git(projectId);
+      const machine = ctx.cloud.machine(workspaceId);
+      const {g, roots, worktreesDir} = ctx.cloud.git(workspaceId);
       await machine.ready();
       const id = randomUUID();
       const branch = w.repos[0]?.branch;
@@ -257,7 +257,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
         throw new Error(
           "The machine has none of this worktree's repositories.",
         );
-      store.addWorktree(projectId, {
+      store.addWorktree(workspaceId, {
         id,
         name: w.name ?? branch,
         createdAt: Date.now(),
@@ -265,7 +265,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
         placement: 'cloud',
       });
 
-      ctx.activate(projectId, null, id, 'cloud');
+      ctx.activate(workspaceId, null, id, 'cloud');
       const parts = [
         total.commits &&
           `${total.commits} unpushed commit${total.commits === 1 ? '' : 's'}`,
@@ -286,14 +286,14 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       };
     },
 
-    async openCloudWorktreeLocally(projectId, worktreeId) {
+    async openCloudWorktreeLocally(workspaceId, worktreeId) {
       if (ctx.env.cloudOnly)
         throw new Error('Opening a worktree locally needs the desktop app.');
-      const p = project(projectId);
+      const p = project(workspaceId);
       const w = p.worktrees?.find(x => x.id === worktreeId);
       if (!w || w.placement !== 'cloud')
         throw new Error('Cloud worktree not found.');
-      const machine = ctx.cloud.machine(projectId);
+      const machine = ctx.cloud.machine(workspaceId);
       const branch = w.repos[0]?.branch;
       if (!branch) throw new Error('The cloud worktree is on no branch.');
       // A local worktree on the same branch takes the commits; else a new one is made.
@@ -329,7 +329,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
           const dir = join(
             ctx.env.dataDir,
             'worktrees',
-            projectId,
+            workspaceId,
             id,
             repoName(r),
           );
@@ -359,14 +359,14 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
           throw new Error(
             "This computer has none of the worktree's repositories.",
           );
-        store.addWorktree(projectId, {
+        store.addWorktree(workspaceId, {
           id,
           ...(w.name && {name: w.name}),
           createdAt: Date.now(),
           repos,
         });
 
-        local = store.project(projectId)?.worktrees?.find(x => x.id === id);
+        local = store.workspace(workspaceId)?.worktrees?.find(x => x.id === id);
         made = true;
       }
 
@@ -390,8 +390,9 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       }
 
       ctx.broadcastWorkspace();
-      const dirty = (await wt.branchStatus(w.repos, ctx.cloud.git(projectId).g))
-        .dirty;
+      const dirty = (
+        await wt.branchStatus(w.repos, ctx.cloud.git(workspaceId).g)
+      ).dirty;
 
       return {
         message: `${commits ? `Brought ${commits} commit${commits === 1 ? '' : 's'}` : 'Nothing new to bring'} into ${made ? 'a new local worktree' : (local!.name ?? branch)}.`,
@@ -406,10 +407,10 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       };
     },
 
-    cloudPreviewUrl(projectId, port) {
-      project(projectId);
+    cloudPreviewUrl(workspaceId, port) {
+      project(workspaceId);
 
-      return ctx.cloud.previewUrl(projectId, port);
+      return ctx.cloud.previewUrl(workspaceId, port);
     },
   };
 }

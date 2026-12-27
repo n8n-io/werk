@@ -48,7 +48,7 @@ async function miasApp() {
   );
 
   const levels = settings.model(modelId!)!.reasoning!.levels;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'repo',
     sources: [{kind: 'folder', path: repo}],
   });
@@ -216,7 +216,7 @@ test('a fork keeps the source thread’s own settings', async () => {
 test('a thread from before this change, with none of its own, still follows Settings', async () => {
   const app = await miasApp();
   const {store} = app;
-  const project = store.projects[0]!;
+  const project = store.workspaces[0]!;
   const old = store.createThread(project.id, 'old', app.modelId);
 
   app.apply({type: 'settings.setPolicy', policy: 'ask'});
@@ -228,7 +228,7 @@ test('a thread from before this change, with none of its own, still follows Sett
 test('fast mode is kept on new threads and preserved when forking', async () => {
   const app = await miasApp();
   const {store} = app;
-  const project = store.projects[0]!;
+  const project = store.workspaces[0]!;
   const thread = store.createThread(
     project.id,
     'fast thread',
@@ -258,7 +258,7 @@ test('Bubblewrap output access follows a thread through session rebuilds, not ot
   const registry = new ThreadRegistry({
     settings,
     store,
-    runtime: (projectId, threadId, _, toolOutputFiles) =>
+    runtime: (workspaceId, threadId, _, toolOutputFiles) =>
       resolveRuntime(
         settings,
         store,
@@ -270,7 +270,7 @@ test('Bubblewrap output access follows a thread through session rebuilds, not ot
 
           return sandbox;
         },
-        projectId,
+        workspaceId,
         threadId,
       ),
     extraTools: async () => ({tools: []}) as never,

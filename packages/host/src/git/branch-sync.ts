@@ -1,13 +1,13 @@
 import {basename, dirname} from 'node:path';
 
 import type {AppContext} from '../app-context';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {type Git, localRepos} from './git';
 import {GitLocks} from './git-locks';
 
 /** The git repositories among the project's folders, each once. */
 export async function gitRoots(
-  p: StoredProject,
+  p: StoredWorkspace,
   g: Git = localRepos,
 ): Promise<string[]> {
   const found = await Promise.all(
@@ -58,17 +58,17 @@ async function movedRepoRoot(
  */
 export async function refreshWorktreeBranches(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   g: Git = localRepos,
   placement: 'local' | 'cloud' = 'local',
 ): Promise<boolean> {
   // A project with a worktree operation under way has checkouts mid-change, so nothing reads them as settled.
   const moving = () =>
-    ctx.gitLocks.busy(GitLocks.project(projectId, placement));
+    ctx.gitLocks.busy(GitLocks.project(workspaceId, placement));
 
   if (moving()) return false;
   const {store} = ctx;
-  const project = store.project(projectId);
+  const project = store.workspace(workspaceId);
   const worktrees = (project?.worktrees ?? []).filter(
     w => (w.placement ?? 'local') === placement,
   );
@@ -118,7 +118,7 @@ export async function refreshWorktreeBranches(
     });
 
     if (repos.some((r, i) => r !== w.repos[i])) {
-      store.updateWorktreeRepos(projectId, w.id, repos);
+      store.updateWorktreeRepos(workspaceId, w.id, repos);
       changed = true;
     }
   }

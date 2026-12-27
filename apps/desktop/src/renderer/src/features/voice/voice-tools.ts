@@ -380,7 +380,7 @@ export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
   const comp = snapshot.composerState;
 
   return JSON.stringify([
-    snapshot.activeProjectId,
+    snapshot.activeWorkspaceId,
     snapshot.activeThreadId,
     snapshot.activeThreadTitle,
     snapshot.activeThreadRunning,
@@ -710,7 +710,7 @@ export function buildVoiceInstructions(
         ]
       : []),
     `- Active thread: ${snapshot.activeThreadTitle ?? 'new draft'} (${snapshot.activeThreadId ?? 'draft'}, running: ${snapshot.activeThreadRunning})${snapshot.activeBot ? ` [bot: ${snapshot.activeBot.name}]` : ''}`,
-    `- Active project: ${snapshot.activeProjectName ?? 'none'} (${snapshot.activeProjectId ?? 'none'})`,
+    `- Active project: ${snapshot.activeProjectName ?? 'none'} (${snapshot.activeWorkspaceId ?? 'none'})`,
     `- Model: ${snapshot.modelName ?? snapshot.modelId ?? 'default'} (effort: ${snapshot.effort ?? 'default'})`,
     `- Policy: ${snapshot.policy ?? 'default'}, network: ${snapshot.network ?? 'default'}`,
     `- Threads summary: ${waitingThreads.length} waiting, ${runningThreads.length} running, ${failedThreads.length} failed${attentionParts.length ? ` (${attentionParts.join('; ')})` : ''}`,

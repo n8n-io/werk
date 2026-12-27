@@ -34,7 +34,7 @@ describe('Multi-host turn lease enforcement', () => {
     });
 
     try {
-      const project = hostA.context.store.createProject({
+      const project = hostA.context.store.createWorkspace({
         name: 'Lease Demo',
         sources: [{kind: 'folder', path: repoDir}],
       });
@@ -84,7 +84,7 @@ describe('Multi-host turn lease enforcement', () => {
 
       // Now link the folder on Host B: startTurn gets past the lease check and folder check,
       // fails only on unconfigured model, and cleanly releases the lease on exit.
-      hostB.context.store.updateProject(project.id, {
+      hostB.context.store.updateWorkspace(project.id, {
         name: 'Lease Demo',
         sources: [{kind: 'folder', path: repoDir}],
       });

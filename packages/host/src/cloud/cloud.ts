@@ -21,7 +21,7 @@ import {Git, git} from '../git/git';
 import {repoKey} from '../git/thread-repos';
 import type {StoredWorktree} from '../sources';
 import type {SettingsStore} from '../stores/settings-store';
-import type {StoredProject, WorkspaceStore} from '../stores/workspace-store';
+import type {StoredWorkspace, WorkspaceStore} from '../stores/workspace-store';
 import type {LiveRepo} from '../threads/turn-history';
 
 /** Cloud is behind its feature flag and the flag is off. */
@@ -143,12 +143,12 @@ export class CloudThreads {
   }
 
   /** The project's machine, made or woken on first use. */
-  machine(projectId: string): CloudSandbox {
+  machine(workspaceId: string): CloudSandbox {
     this.requireSetup();
     const provider = this.provider();
-    const known = this.machines.get(projectId);
+    const known = this.machines.get(workspaceId);
     if (known) return known;
-    const project = this.requireProject(projectId);
+    const project = this.requireProject(workspaceId);
     const repos = this.requireRepos(project);
     const machine: CloudSandbox = new CloudSandbox({
       provider,
@@ -157,34 +157,35 @@ export class CloudThreads {
       gitToken: () => this.settings.gitToken,
       labels: {
         app: 'rokura',
-        project: projectId,
+        project: workspaceId,
         ...(this.env.accountId ? {account: this.env.accountId} : {}),
       },
       size: project.machineSize ?? this.settings.machineSize,
-      worktrees: () => this.cloudWorktrees(projectId, machine),
-      files: (): Promise<MachineFile[]> => this.secretFiles(projectId, machine),
+      worktrees: () => this.cloudWorktrees(workspaceId, machine),
+      files: (): Promise<MachineFile[]> =>
+        this.secretFiles(workspaceId, machine),
       onBox: id => {
-        const existing = this.store.project(projectId)?.cloud;
+        const existing = this.store.workspace(workspaceId)?.cloud;
         const isRunningSetup =
           existing?.state === 'setting-up' && Boolean(existing.setupThreadId);
 
-        this.store.updateCloud(projectId, {
+        this.store.updateCloud(workspaceId, {
           boxId: id,
           ...(isRunningSetup ? {} : {state: 'ready'}),
         });
 
-        this.syncCloudWorktreePaths(projectId, machine);
+        this.syncCloudWorktreePaths(workspaceId, machine);
       },
       onProgress: progress => {
-        if (progress) this.activeProgress.set(projectId, progress);
-        else this.activeProgress.delete(projectId);
+        if (progress) this.activeProgress.set(workspaceId, progress);
+        else this.activeProgress.delete(workspaceId);
 
-        const targets = new Set(this.listeners.get(projectId) ?? []);
+        const targets = new Set(this.listeners.get(workspaceId) ?? []);
         const activeThread = this.store.activeThreadId;
 
         if (
           activeThread &&
-          this.store.activeProjectId === projectId &&
+          this.store.activeWorkspaceId === workspaceId &&
           (this.env.cloudOnly || this.store.placement(activeThread) === 'cloud')
         ) {
           targets.add(activeThread);
@@ -194,15 +195,15 @@ export class CloudThreads {
       },
     });
 
-    this.syncCloudWorktreePaths(projectId, machine);
-    this.machines.set(projectId, machine);
+    this.syncCloudWorktreePaths(workspaceId, machine);
+    this.machines.set(workspaceId, machine);
 
     return machine;
   }
 
   /** Git on the project's machine, and Cloud's own checkouts on it (the roots worktrees are made from). */
-  git(projectId: string): {g: Git; roots: string[]; worktreesDir: string} {
-    const machine = this.machine(projectId);
+  git(workspaceId: string): {g: Git; roots: string[]; worktreesDir: string} {
+    const machine = this.machine(workspaceId);
 
     return {
       g: new Git(machine.git),
@@ -215,21 +216,21 @@ export class CloudThreads {
    * A thread's sandbox: the project's machine, in a cloud worktree's folders when the thread works in one. For a blank
    * thread (null) it's the same, but nothing starts until it's used.
    */
-  sandbox(projectId: string, threadId: string | null): CloudSandbox {
+  sandbox(workspaceId: string, threadId: string | null): CloudSandbox {
     const meta = threadId ? this.store.thread(threadId) : undefined;
     if (threadId && meta?.cloudBoxId && !meta.worktreeId)
-      return this.legacyBox(projectId, threadId, meta.cloudBoxId);
-    const machine = this.machine(projectId);
+      return this.legacyBox(workspaceId, threadId, meta.cloudBoxId);
+    const machine = this.machine(workspaceId);
 
     if (threadId) {
-      const set = this.listeners.get(projectId) ?? new Set();
+      const set = this.listeners.get(workspaceId) ?? new Set();
       set.add(threadId);
-      this.listeners.set(projectId, set);
-      const current = this.activeProgress.get(projectId);
+      this.listeners.set(workspaceId, set);
+      const current = this.activeProgress.get(workspaceId);
       if (current) this.emitProgress(threadId, current);
     }
 
-    const worktree = this.store.worktreeOf(projectId, threadId);
+    const worktree = this.store.worktreeOf(workspaceId, threadId);
     if (!worktree) return machine.view(machine.checkouts);
     if (worktree.placement !== 'cloud')
       throw new Error(
@@ -243,10 +244,10 @@ export class CloudThreads {
    * A checkout on the project's machine, for a terminal: Cloud's own checkout (null) or a cloud worktree. Its folders
    * are where shells start, by the machine's paths.
    */
-  place(projectId: string, worktreeId: string | null): CloudSandbox {
-    const machine = this.machine(projectId);
+  place(workspaceId: string, worktreeId: string | null): CloudSandbox {
+    const machine = this.machine(workspaceId);
     if (!worktreeId) return machine;
-    const worktree = this.store.projectRepo.worktree(projectId, worktreeId);
+    const worktree = this.store.workspaceRepo.worktree(workspaceId, worktreeId);
     if (!worktree) throw new Error('Worktree not found.');
     if (worktree.placement !== 'cloud')
       throw new Error('This worktree is on this computer, not in the cloud.');
@@ -260,12 +261,12 @@ export class CloudThreads {
   }
 
   /** The repositories a cloud thread works in, with git run on its machine. Scratch folders without `.git` are skipped. */
-  async repos(projectId: string, threadId: string): Promise<LiveRepo[]> {
+  async repos(workspaceId: string, threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
     // Nothing to snapshot until the machine (or the thread's own box) exists.
-    if (!meta?.cloudBoxId && !this.store.project(projectId)?.cloud?.boxId)
+    if (!meta?.cloudBoxId && !this.store.workspace(workspaceId)?.cloud?.boxId)
       return [];
-    const box = this.sandbox(projectId, threadId);
+    const box = this.sandbox(workspaceId, threadId);
     const gitMounts = (
       await Promise.all(
         box.mounts.map(async m =>
@@ -284,11 +285,11 @@ export class CloudThreads {
   }
 
   /** A URL reaching a port on the project's machine. */
-  async previewUrl(projectId: string, port: number): Promise<string> {
+  async previewUrl(workspaceId: string, port: number): Promise<string> {
     const provider = this.provider();
     if (!provider.previewUrl)
       throw new Error("This cloud provider can't forward ports.");
-    const id = await this.machine(projectId).ready();
+    const id = await this.machine(workspaceId).ready();
 
     return provider.previewUrl(id, port);
   }
@@ -311,11 +312,11 @@ export class CloudThreads {
   }
 
   /** Deletes the project's machine and everything on it. */
-  async destroyMachine(projectId: string, boxId?: string): Promise<void> {
-    const machine = this.machines.get(projectId);
-    this.machines.delete(projectId);
-    this.listeners.delete(projectId);
-    this.activeProgress.delete(projectId);
+  async destroyMachine(workspaceId: string, boxId?: string): Promise<void> {
+    const machine = this.machines.get(workspaceId);
+    this.machines.delete(workspaceId);
+    this.listeners.delete(workspaceId);
+    this.activeProgress.delete(workspaceId);
     if (machine) return machine.destroy();
     if (boxId) await this.provider().delete(boxId);
   }
@@ -325,10 +326,10 @@ export class CloudThreads {
    * moved from the Docker local-boxes stand-in `/data/accounts/...` to Daytona `/home/daytona/workspace`).
    */
   private syncCloudWorktreePaths(
-    projectId: string,
+    workspaceId: string,
     machine: CloudSandbox,
   ): void {
-    const project = this.store.project(projectId);
+    const project = this.store.workspace(workspaceId);
     if (!project?.worktrees?.length) return;
 
     for (const w of project.worktrees) {
@@ -346,7 +347,7 @@ export class CloudThreads {
         return {...r, repoRoot, path};
       });
 
-      if (changed) this.store.updateWorktreeRepos(projectId, w.id, next);
+      if (changed) this.store.updateWorktreeRepos(workspaceId, w.id, next);
     }
   }
 
@@ -355,10 +356,10 @@ export class CloudThreads {
    * (e.g. local stand-in → Daytona) or replaced box still restores them at the paths `worktreeMounts` uses.
    */
   private cloudWorktrees(
-    projectId: string,
+    workspaceId: string,
     machine: CloudSandbox,
   ): CloudWorktree[] {
-    const project = this.store.project(projectId);
+    const project = this.store.workspace(workspaceId);
     if (!project) return [];
 
     return (project.worktrees ?? [])
@@ -382,12 +383,12 @@ export class CloudThreads {
    * checkout and every cloud worktree get the project-relative ones; `~/` ones go to the machine's home.
    */
   private async secretFiles(
-    projectId: string,
+    workspaceId: string,
     machine: CloudSandbox,
   ): Promise<MachineFile[]> {
     // Cloud-only hosts never read files from the server's own filesystem or home directory.
     if (this.env.cloudOnly) return [];
-    const project = this.store.project(projectId);
+    const project = this.store.workspace(workspaceId);
     const chosen = project?.cloud?.secretFiles ?? [];
     if (!project || chosen.length === 0) return [];
     const folder = project.sources.find(s => s.kind === 'folder')?.path;
@@ -436,7 +437,7 @@ export class CloudThreads {
   }
 
   private legacyBox(
-    projectId: string,
+    workspaceId: string,
     threadId: string,
     boxId: string,
   ): CloudSandbox {
@@ -445,7 +446,7 @@ export class CloudThreads {
     if (known) return known;
     const box = new CloudSandbox({
       provider: this.provider(),
-      repos: this.requireRepos(this.requireProject(projectId)),
+      repos: this.requireRepos(this.requireProject(workspaceId)),
       branch: cloudBranch(threadId),
       boxId,
       gitToken: () => this.settings.gitToken,
@@ -480,14 +481,14 @@ export class CloudThreads {
     });
   }
 
-  private requireProject(projectId: string): StoredProject {
-    const project = this.store.project(projectId);
+  private requireProject(workspaceId: string): StoredWorkspace {
+    const project = this.store.workspace(workspaceId);
     if (!project) throw new ProjectNotFoundError();
 
     return project;
   }
 
-  private requireRepos(project: StoredProject): CloudRepo[] {
+  private requireRepos(project: StoredWorkspace): CloudRepo[] {
     const repos = cloudRepos(project);
     if (repos.length === 0)
       throw new Error(
@@ -527,7 +528,7 @@ function worktreeMounts(
  * when the box is set up, at the branch the folder is on when the remote has it), a repository source's URL, or `null`
  * for a non-git folder (like Personal), which becomes an empty persistent folder on the machine.
  */
-export function cloudRepos(project: StoredProject): CloudRepo[] {
+export function cloudRepos(project: StoredWorkspace): CloudRepo[] {
   return project.sources.flatMap((s): CloudRepo[] => {
     if (s.kind === 'repo')
       return [

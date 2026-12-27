@@ -59,7 +59,7 @@ describe('Interrupted turn recovery with active write leases (WERK-60)', () => {
       loadCatalog: false,
     });
 
-    const project = host1.context.store.createProject({
+    const project = host1.context.store.createWorkspace({
       name: 'Crash Recovery',
       sources: [{kind: 'folder', path: repoDir}],
     });
@@ -143,7 +143,7 @@ describe('Interrupted turn recovery with active write leases (WERK-60)', () => {
       loadCatalog: false,
     });
 
-    const project = inst1.context.store.createProject({
+    const project = inst1.context.store.createWorkspace({
       name: 'Cloud Workspace',
       sources: [{kind: 'folder', path: repoDir}],
     });
@@ -207,7 +207,7 @@ describe('Interrupted turn recovery with active write leases (WERK-60)', () => {
       loadCatalog: false,
     });
 
-    const project = hostA.context.store.createProject({
+    const project = hostA.context.store.createWorkspace({
       name: 'Foreign Lease Demo',
       sources: [{kind: 'folder', path: repoDir}],
     });
@@ -317,7 +317,7 @@ describe('Interrupted turn recovery with active write leases (WERK-60)', () => {
       loadCatalog: false,
     });
 
-    const project = hostA.context.store.createProject({
+    const project = hostA.context.store.createWorkspace({
       name: 'Cache Poison Demo',
       sources: [{kind: 'folder', path: repoDir}],
     });

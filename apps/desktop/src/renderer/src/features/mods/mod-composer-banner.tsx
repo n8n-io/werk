@@ -31,12 +31,12 @@ const ICON_TONE: Record<ModUiTone, string> = {
 function Banner({
   banner,
   threadId,
-  projectId,
+  workspaceId,
   onDismiss,
 }: {
   banner: ModComposerBannerContribution;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   onDismiss: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -50,7 +50,7 @@ function Banner({
       await host.modsRpc({
         id: banner.modId,
         method: action.rpcMethod,
-        payload: bannerPayload(action.rpcPayload, {threadId, projectId}),
+        payload: bannerPayload(action.rpcPayload, {threadId, workspaceId}),
       });
     } catch (err) {
       notify(
@@ -121,10 +121,10 @@ function Banner({
 /** The most pressing message a mod has for this thread, above the message box. One at a time. */
 export function ModComposerBanner({
   threadId,
-  projectId,
+  workspaceId,
 }: {
   threadId?: string | null;
-  projectId?: string | null;
+  workspaceId?: string | null;
 }) {
   const {snapshot, dismissedBanners, dismissBanner} = useModUiContext();
   const banner = pickBanner(
@@ -145,7 +145,7 @@ export function ModComposerBanner({
       <Banner
         banner={banner}
         threadId={threadId ?? undefined}
-        projectId={projectId ?? undefined}
+        workspaceId={workspaceId ?? undefined}
         onDismiss={() => dismissBanner(key)}
       />
     </ModBoundary>

@@ -25,7 +25,7 @@ const CARDS: {
   settings: SettingsProposalCard,
   memory: MemoryProposalCard,
   worktree: WorktreeProposalCard,
-  project: ProjectProposalCard,
+  workspace: ProjectProposalCard,
   thread: ThreadProposalCard,
   bot: BotProposalCard,
   board: BoardProposalCard,

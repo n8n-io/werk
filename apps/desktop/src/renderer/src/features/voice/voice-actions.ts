@@ -285,7 +285,7 @@ export async function executeVoiceTool(
         ok: true,
         summary: 'Checked n8n Werk state',
         data: {
-          activeProjectId: snap.activeProjectId,
+          activeWorkspaceId: snap.activeWorkspaceId,
           activeProject: snap.activeProjectName,
           activeThreadId: snap.activeThreadId,
           activeThread: snap.activeThreadTitle,
@@ -634,7 +634,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.newThread({
-        projectId: project?.id ?? anchor.activeProjectId ?? undefined,
+        workspaceId: project?.id ?? anchor.activeWorkspaceId ?? undefined,
         freshWorktree,
         prompt,
       });
@@ -798,7 +798,7 @@ export async function executeVoiceTool(
         };
       }
 
-      if (!project && !anchor.activeProjectId) {
+      if (!project && !anchor.activeWorkspaceId) {
         return {
           ok: false,
           summary: 'No project selected',
@@ -819,7 +819,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.newWorktree(
-        project?.id ?? anchor.activeProjectId ?? undefined,
+        project?.id ?? anchor.activeWorkspaceId ?? undefined,
       );
 
       return {
@@ -872,7 +872,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.manageWorktrees(
-        project?.id ?? anchor.activeProjectId ?? undefined,
+        project?.id ?? anchor.activeWorkspaceId ?? undefined,
       );
 
       return {
@@ -907,7 +907,7 @@ export async function executeVoiceTool(
       return {
         ok: true,
         summary: `Switched to ${project.name}`,
-        data: {projectId: project.id, name: project.name},
+        data: {workspaceId: project.id, name: project.name},
       };
     }
 
@@ -1083,7 +1083,7 @@ export async function executeVoiceTool(
         submit,
         tab,
         newTab,
-        projectId: anchor.activeProjectId ?? undefined,
+        workspaceId: anchor.activeWorkspaceId ?? undefined,
         threadId: anchor.activeThreadId ?? undefined,
         checkoutKey: anchor.activeCheckoutKey ?? undefined,
       });
@@ -1281,7 +1281,7 @@ export async function executeVoiceTool(
       if (
         (view === 'board' || view === 'overview') &&
         !project &&
-        !snap.activeProjectId
+        !snap.activeWorkspaceId
       ) {
         return {
           ok: false,
@@ -1370,7 +1370,7 @@ export async function executeVoiceTool(
         settingsTab,
         provider,
         section: inferredSection,
-        projectId: project?.id,
+        workspaceId: project?.id,
       });
 
       if (navResult) return navResult;

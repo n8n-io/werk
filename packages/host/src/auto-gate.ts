@@ -144,11 +144,11 @@ function fallback<G extends {decision: string; action: {kind: string}}>(
 /** Wires `createAutoGate` into a host thread using its configured decision model (or small model). */
 export function autoGate(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   threadId: string,
 ): Middleware {
   return createAutoGate({
-    isBot: () => Boolean(botForThread(ctx, projectId, threadId)),
+    isBot: () => Boolean(botForThread(ctx, workspaceId, threadId)),
     resolveSmall: () => decisionThreadModel(ctx, threadId),
   });
 }

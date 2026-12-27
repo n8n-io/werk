@@ -17,7 +17,7 @@ test('every channel is unique', () => {
   ];
 
   assert.equal(new Set(channels).size, channels.length);
-  for (const c of channels) assert.match(c, /^[a-z]+:[a-z-]+$/);
+  for (const c of channels) assert.match(c, /^[a-z-]+:[a-z-]+$/);
 });
 
 test('thread import accepts the picker or pending desktop link, never a URL or file path', () => {
@@ -28,7 +28,7 @@ test('thread import accepts the picker or pending desktop link, never a URL or f
 });
 
 test('a pull request comment goes only to a pull request URL', () => {
-  const place = {projectId: 'p', worktreeId: null};
+  const place = {workspaceId: 'p', worktreeId: null};
   parse('postPrComment', place, 'https://github.com/o/r/pull/42', 'Nice');
   assert.throws(() => parse('postPrComment', place, 42, 'Nice'));
   assert.throws(() => parse('postPrComment', place, '--repo=x/y', 'Nice'));
@@ -85,7 +85,7 @@ test('ids must be non-empty strings and extra arguments are rejected', () => {
 
 test('source inputs from the renderer are validated', () => {
   const project = (sources: unknown) =>
-    parse('createProject', {name: 'p', sources});
+    parse('createWorkspace', {name: 'p', sources});
 
   assert.deepEqual(project([{kind: 'folder', path: '/a'}]), [
     {name: 'p', sources: [{kind: 'folder', path: '/a'}]},
@@ -124,8 +124,8 @@ test('MCP requests are validated before they reach config files', () => {
 
   const draft = {
     type: 'mcp.list',
-    projectId: 'draft',
-    projectDirs: ['/new-workspace'],
+    workspaceId: 'draft',
+    workspaceDirs: ['/new-workspace'],
   };
 
   assert.deepEqual(parse('mcp', draft), [draft]);
@@ -133,7 +133,7 @@ test('MCP requests are validated before they reach config files', () => {
     () =>
       parse('mcp', {
         ...draft,
-        projectDirs: ['relative'],
+        workspaceDirs: ['relative'],
       }),
     /absolute path/,
   );
@@ -149,8 +149,8 @@ test('catalog lookups take an optional query or id', () => {
 
 test('skill lookups take an optional project id', () => {
   assert.deepEqual(parse('skills', {}), [{}]);
-  assert.deepEqual(parse('skills', {projectId: 'p1'}), [{projectId: 'p1'}]);
-  assert.throws(() => parse('skills', {projectId: 5}));
+  assert.deepEqual(parse('skills', {workspaceId: 'p1'}), [{workspaceId: 'p1'}]);
+  assert.throws(() => parse('skills', {workspaceId: 5}));
   assert.throws(() => parse('skills'));
   assert.doesNotThrow(() =>
     parse('openSkill', {file: '/a/SKILL.md', action: 'reveal'}),
@@ -250,7 +250,7 @@ test('an approval may carry the proposal as the user changed it, validated like 
     answer({
       type: 'mcp.save',
       scope: 'global',
-      projectId: 'p1',
+      workspaceId: 'p1',
       name: 'langsmith',
       config: {command: 'uvx'},
     }),

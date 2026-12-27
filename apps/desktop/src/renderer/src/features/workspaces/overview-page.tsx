@@ -1,6 +1,6 @@
 import type {
   BranchPr,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -20,7 +20,6 @@ import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {usePage} from '@/components/use-page';
 import {PixelDither} from '@/features/home/home';
-import {ProjectGlyph} from '@/features/projects/project-icon';
 import {isPlainProject} from '@/features/sidebar/project-places';
 import {hasMark} from '@/features/sidebar/thread-needs';
 import {threadPlace} from '@/features/sidebar/thread-place';
@@ -31,6 +30,7 @@ import {
   useThreadPrs,
 } from '@/features/sidebar/use-worktree-status';
 import {importedSourceLabel} from '@/features/thread-bundle/compare';
+import {ProjectGlyph} from '@/features/workspaces/project-icon';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -97,7 +97,7 @@ function ThreadListRow({
 }: {
   thread: ThreadSummary;
   pr?: BranchPr | null;
-  project: Project;
+  project: Workspace;
   localBranch: string | null;
   cloudBranch: string | null;
 }) {
@@ -241,7 +241,7 @@ export function OverviewPage({
   threads: all,
   onEditProject,
 }: {
-  project: Project;
+  project: Workspace;
   /** The workspace's threads, most recently updated first. */
   threads: ThreadSummary[];
   onEditProject?: () => void;

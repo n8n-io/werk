@@ -3,17 +3,17 @@ import {
   type MessageIntent,
   parseConfirmAnswer,
 } from '@n8n-werk/protocol';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {ModRenderContext} from '@n8n-werk/protocol/host-api/mods';
 import type {
   BranchPr,
   ChangeStage,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -181,7 +181,6 @@ import {
   type TabDrag,
   usePaneLayout,
 } from '@/features/panes';
-import type {ProjectTabId} from '@/features/projects';
 import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
@@ -264,6 +263,7 @@ import {
   useGroupPage,
   useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
+import type {ProjectTabId} from '@/features/workspaces';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
@@ -367,14 +367,14 @@ import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {useWebLinkOpener} from './use-web-link-opener';
 import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
-function paletteNames(projects: Project[]) {
+function paletteNames(projects: Workspace[]) {
   const byId = new Map(projects.map(p => [p.id, p]));
   const branches = new Map<string, string>();
 
   return {
     projectName: (id: string) => byId.get(id)?.name,
     placeName: (thread: ThreadSummary) => {
-      const project = byId.get(thread.projectId);
+      const project = byId.get(thread.workspaceId);
       if (!project) return undefined;
       if (thread.worktreeId)
         return project.worktrees.find(w => w.id === thread.worktreeId)?.name;
@@ -423,7 +423,7 @@ export function App() {
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
-  const editor = coverOf(view, 'project')?.editor;
+  const editor = coverOf(view, 'workspace')?.editor;
   // The thread's open pages: the one in front, and code review kept open under another.
   const pageOf = <K extends ThreadPage['kind']>(kind: K) =>
     [view.page, view.under].find(
@@ -721,7 +721,7 @@ export function App() {
 
       if (
         artifactsAfterSwitch.current &&
-        artifactsAfterSwitch.current === info.projectId
+        artifactsAfterSwitch.current === info.workspaceId
       ) {
         artifactsAfterSwitch.current = null;
         dispatch({type: 'open-page', page: {kind: 'new-artifact'}});
@@ -729,7 +729,7 @@ export function App() {
 
       if (
         prReviewAfterSwitch.current &&
-        prReviewAfterSwitch.current === info.projectId
+        prReviewAfterSwitch.current === info.workspaceId
       ) {
         prReviewAfterSwitch.current = null;
         setSavedChangesScope('branch');
@@ -756,7 +756,7 @@ export function App() {
   );
 
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
-  const botProjectIds = useBotProjectIds(botsView, workspace?.projects);
+  const botProjectIds = useBotProjectIds(botsView, workspace?.workspaces);
   // Bots' places and conversations live under Bots, not in the project lists. Kept from one render to the next, so the
   // sidebar's lists re-render when the workspace changes and not with every update of the transcript.
   const listed = useMemo(
@@ -765,9 +765,11 @@ export function App() {
         ? workspace
         : {
             ...workspace,
-            projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+            workspaces: workspace.workspaces.filter(
+              p => !botProjectIds.has(p.id),
+            ),
             threads: workspace.threads.filter(
-              t => !botProjectIds.has(t.projectId),
+              t => !botProjectIds.has(t.workspaceId),
             ),
           },
     [workspace, botProjectIds],
@@ -778,7 +780,7 @@ export function App() {
     () =>
       listed && {
         ...listed,
-        activeProjectId: null,
+        activeWorkspaceId: null,
         activeThreadId: null,
         overview: false,
         board: false,
@@ -796,14 +798,14 @@ export function App() {
     for (const t of workspace?.threads ?? []) {
       if (t.archivedAt || t.reviewOf || t.privateTo) continue;
 
-      if (botProjectIds.has(t.projectId)) {
+      if (botProjectIds.has(t.workspaceId)) {
         ofBots.push(t);
         continue;
       }
 
-      const list = byProject.get(t.projectId);
+      const list = byProject.get(t.workspaceId);
       if (list) list.push(t);
-      else byProject.set(t.projectId, [t]);
+      else byProject.set(t.workspaceId, [t]);
     }
 
     return {threadsByProject: byProject, botThreads: ofBots};
@@ -811,10 +813,14 @@ export function App() {
 
   const draftPlace = useMemo(
     () =>
-      session?.projectId && !session.threadId
-        ? {projectId: session.projectId, worktreeId: placeWorktreeId, placement}
+      session?.workspaceId && !session.threadId
+        ? {
+            workspaceId: session.workspaceId,
+            worktreeId: placeWorktreeId,
+            placement,
+          }
         : null,
-    [session?.projectId, session?.threadId, placeWorktreeId, placement],
+    [session?.workspaceId, session?.threadId, placeWorktreeId, placement],
   );
 
   const column = useSidebarSection(
@@ -827,7 +833,8 @@ export function App() {
   const activeThreadIsBot = Boolean(
     workspace?.activeThreadId &&
     workspace.threads.some(
-      t => t.id === workspace.activeThreadId && botProjectIds.has(t.projectId),
+      t =>
+        t.id === workspace.activeThreadId && botProjectIds.has(t.workspaceId),
     ),
   );
 
@@ -865,9 +872,9 @@ export function App() {
   }, [sidebarView]);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
-  const blankKey = session?.projectId
+  const blankKey = session?.workspaceId
     ? newThreadKey(
-        session.projectId,
+        session.workspaceId,
         placeWorktreeId,
         placement,
         session.threadId ? null : (workspace?.activeDraftParentId ?? null),
@@ -908,20 +915,20 @@ export function App() {
   const mentionApps = useMentionApps();
   const mentionDirectory = useMemo(
     (): MentionDirectory =>
-      workspace
+      listed
         ? {
             bots: botsView?.bots ?? [],
-            projects: workspace.projects,
-            threads: workspace.threads,
+            projects: listed.workspaces,
+            threads: listed.threads,
             apps: mentionApps,
           }
         : EMPTY_DIRECTORY,
-    [workspace, botsView?.bots, mentionApps],
+    [listed, botsView?.bots, mentionApps],
   );
 
-  const projectId = session?.projectId ?? null;
+  const workspaceId = session?.workspaceId ?? null;
   useGroupNavigation(workspace, projectsOn);
-  const currentProject = workspace?.projects.find(p => p.id === projectId);
+  const currentProject = workspace?.workspaces.find(p => p.id === workspaceId);
   const thread = workspace?.threads.find(t => t.id === session?.threadId);
   const rawGroupPage = useGroupPage(currentProject?.id);
   const groupPage = projectsOn ? rawGroupPage : null;
@@ -958,13 +965,13 @@ export function App() {
 
   const usage = useUsage(workspace, showUsage);
   const memoryProjects = useMemo(
-    () => workspace?.projects ?? [],
-    [workspace?.projects],
+    () => listed?.workspaces ?? [],
+    [listed?.workspaces],
   );
 
   const memory = useMemory({
     projects: memoryProjects,
-    projectId: session?.projectId ?? null,
+    workspaceId: session?.workspaceId ?? null,
     active: showingMemory,
   });
 
@@ -1046,7 +1053,7 @@ export function App() {
   const cloudHere = cloudThread || placement === 'cloud';
   // A synced desktop thread viewed on a cloud-only host is read-only (no sandbox, no edits, no sends).
   const readOnlyLocal =
-    where.localOnCloud && !(projectId && botProjectIds.has(projectId));
+    where.localOnCloud && !(workspaceId && botProjectIds.has(workspaceId));
 
   // Terminals for this checkout: on the cloud machine from any app, on this computer only in the desktop app.
   const shells = readOnlyLocal ? null : terminals(placement);
@@ -1092,7 +1099,7 @@ export function App() {
 
   // The bot whose conversation is open, if one is.
   const openBotOf =
-    thread && botProjectIds.has(thread.projectId)
+    thread && botProjectIds.has(thread.workspaceId)
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
@@ -1120,7 +1127,7 @@ export function App() {
       projectsOn &&
       currentProject &&
       workspaceHasGit &&
-      !usesProjectThreads(currentProject),
+      !usesWorkspaceThreads(currentProject),
     ),
     activeModRailForPanels
       ? {modId: activeModRailForPanels.modId, id: activeModRailForPanels.id}
@@ -1212,7 +1219,7 @@ export function App() {
     explorerKey,
     place,
     placeKnown: where.known && place !== null,
-    projectId,
+    workspaceId,
     worktreeId: placeWorktreeId,
     artifacts,
     modArtifacts: modUi.snapshot.artifacts ?? [],
@@ -1397,7 +1404,7 @@ export function App() {
       thread &&
       started.key ===
         newThreadKey(
-          thread.projectId,
+          thread.workspaceId,
           thread.worktreeId ?? null,
           thread.placement ?? 'local',
           thread.startedBy ?? null,
@@ -1733,14 +1740,14 @@ export function App() {
 
   const warnShared = Boolean(currentProject?.warnSharedCommits);
   // What git works on: the thread, or before a new thread starts, the checkout it will work in.
-  const draftProjectId = threadId ? null : session?.projectId;
+  const draftProjectId = threadId ? null : session?.workspaceId;
   const gitAt = useMemo<Checkout | null>(
     () =>
       readOnlyLocal
         ? null
         : (threadId ??
           (draftProjectId && !cloudHere
-            ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
+            ? {workspaceId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
     [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
   );
@@ -1780,7 +1787,7 @@ export function App() {
   const branchCheckoutKey = gitAt
     ? typeof gitAt === 'string'
       ? `thread:${gitAt}`
-      : `place:${gitAt.projectId}:${gitAt.worktreeId ?? ''}`
+      : `place:${gitAt.workspaceId}:${gitAt.worktreeId ?? ''}`
     : null;
 
   const {log: branchLog, pr: branchPr} = useBranchComparison(
@@ -1879,9 +1886,9 @@ export function App() {
 
   // A project page closes when its project is removed.
   useEffect(() => {
-    if (!workspace || !editor?.projectId) return;
-    if (!workspace.projects.some(p => p.id === editor.projectId))
-      dispatch({type: 'uncover', kind: 'project'});
+    if (!workspace || !editor?.workspaceId) return;
+    if (!workspace.workspaces.some(p => p.id === editor.workspaceId))
+      dispatch({type: 'uncover', kind: 'workspace'});
   }, [workspace, editor, dispatch]);
 
   const navHistoryRef = useRef<ReturnType<typeof useNavHistory> | null>(null);
@@ -1892,12 +1899,12 @@ export function App() {
       thread: session?.threadId ?? null,
       overview:
         workspace?.overview && !session?.threadId
-          ? (workspace.activeProjectId ?? null)
+          ? (workspace.activeWorkspaceId ?? null)
           : null,
       groupId: overviewOpen && groupPage ? overviewGroup.id : null,
       board:
         boardOn && workspace?.board && !session?.threadId
-          ? (workspace.activeProjectId ?? null)
+          ? (workspace.activeWorkspaceId ?? null)
           : null,
       view,
       settingsTab,
@@ -1907,7 +1914,7 @@ export function App() {
     },
     (l: NavLocation) => {
       const tab = l.view.tab;
-      const projectEditor = coverOf(l.view, 'project')?.editor;
+      const projectEditor = coverOf(l.view, 'workspace')?.editor;
       const railPage = coverOf(l.view, 'rail')?.page;
 
       if (railPage === 'bots' && !showBotsInRail) return false;
@@ -1918,7 +1925,7 @@ export function App() {
       return (
         (isHubPage(l) ||
           (l.overview
-            ? (workspace?.projects.some(
+            ? (workspace?.workspaces.some(
                 p =>
                   p.id === l.overview &&
                   (!l.groupId ||
@@ -1928,7 +1935,7 @@ export function App() {
               ) ?? false)
             : l.board
               ? boardOn &&
-                (workspace?.projects.some(p => p.id === l.board) ?? false)
+                (workspace?.workspaces.some(p => p.id === l.board) ?? false)
               : l.thread === null
                 ? !session?.threadId &&
                   !workspace?.overview &&
@@ -1936,8 +1943,10 @@ export function App() {
                 : (workspace?.threads.some(t => t.id === l.thread) ??
                   false))) &&
         (tab === null || l.thread !== session?.threadId || tabs.tabOpen(tab)) &&
-        (!projectEditor?.projectId ||
-          (workspace?.projects.some(p => p.id === projectEditor.projectId) ??
+        (!projectEditor?.workspaceId ||
+          (workspace?.workspaces.some(
+            p => p.id === projectEditor.workspaceId,
+          ) ??
             false))
       );
     },
@@ -2077,7 +2086,7 @@ export function App() {
     rail?.page ?? 'settings',
     showUsage,
     showChanges,
-    editor ? [editor.projectId, editor.tab] : null,
+    editor ? [editor.workspaceId, editor.tab] : null,
   ]);
 
   useFindShortcut(findView);
@@ -2607,7 +2616,7 @@ export function App() {
     modPanels: modUi.snapshot.panels,
     modContext: {
       threadId: threadId ?? undefined,
-      projectId: currentProject?.id,
+      workspaceId: currentProject?.id,
       workspacePath:
         currentProject?.sources[0]?.kind === 'folder'
           ? currentProject.sources[0].path
@@ -2662,11 +2671,11 @@ export function App() {
       />
     );
 
-  const editingProject: Project | null | undefined = !editor
+  const editingProject: Workspace | null | undefined = !editor
     ? undefined
-    : editor.projectId === null
+    : editor.workspaceId === null
       ? null
-      : workspace.projects.find(p => p.id === editor.projectId);
+      : workspace.workspaces.find(p => p.id === editor.workspaceId);
 
   const projectTab = editor?.tab ?? 'general';
 
@@ -2679,7 +2688,8 @@ export function App() {
 
   const listedWorkspace = listed ?? workspace;
   const activeIsBot = Boolean(
-    workspace.activeProjectId && botProjectIds.has(workspace.activeProjectId),
+    workspace.activeWorkspaceId &&
+    botProjectIds.has(workspace.activeWorkspaceId),
   );
 
   const sidebarWorkspace =
@@ -2885,7 +2895,7 @@ export function App() {
   function askLoopAboutMod(prompt: string) {
     const targetProjectId =
       (project && !botProjectIds.has(project.id) ? project.id : undefined) ??
-      listedWorkspace.projects[0]?.id;
+      listedWorkspace.workspaces[0]?.id;
 
     if (!targetProjectId) return;
     dispatch({type: 'uncover', kind: 'rail'});
@@ -2911,7 +2921,7 @@ export function App() {
   // bot's name instead. Folders the bot was given to work in keep theirs.
   const placeBot =
     project && botProjectIds.has(project.id)
-      ? botsView?.bots.find(b => b.projectId === project.id)
+      ? botsView?.bots.find(b => b.workspaceId === project.id)
       : undefined;
 
   const sourceNames =
@@ -3005,7 +3015,7 @@ export function App() {
           ? {kind: 'bots'}
           : column.section.kind === 'home'
             ? {kind: 'home'}
-            : {kind: 'project', projectId: column.section.projectId};
+            : {kind: 'workspace', workspaceId: column.section.workspaceId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -3263,7 +3273,7 @@ export function App() {
                   page={sidebarPage}
                   context={{
                     threadId: threadId ?? undefined,
-                    projectId: projectId ?? undefined,
+                    workspaceId: workspaceId ?? undefined,
                   }}
                 />
               ),
@@ -3349,13 +3359,13 @@ export function App() {
     : workspace.activeWorktreeId;
 
   const brokenWorktree =
-    session.errorSource === 'project' && sessionWorktreeId
+    session.errorSource === 'workspace' && sessionWorktreeId
       ? project?.worktrees.find(w => w.id === sessionWorktreeId && w.problem)
       : undefined;
 
   const worktreeCard = project && brokenWorktree && (
     <WorktreeErrorCard
-      projectId={project.id}
+      workspaceId={project.id}
       worktree={brokenWorktree}
       layout={thread ? 'banner' : 'page'}
       threads={
@@ -3381,10 +3391,10 @@ export function App() {
   const startThread = (targetProjectId?: string, here = false) => {
     const target =
       typeof targetProjectId === 'string'
-        ? listedWorkspace.projects.find(p => p.id === targetProjectId)
+        ? listedWorkspace.workspaces.find(p => p.id === targetProjectId)
         : project && !botProjectIds.has(project.id)
           ? project
-          : listedWorkspace.projects[0];
+          : listedWorkspace.workspaces[0];
 
     if (!target) return;
     const nextPlacement = workspace.local === false ? 'cloud' : placement;
@@ -3424,7 +3434,7 @@ export function App() {
           workspace.threads,
           nextPlacement,
           workspace.placements,
-          usesProjectThreads(target) &&
+          usesWorkspaceThreads(target) &&
             (target.id !== project?.id || checkoutGit?.git !== true),
         )
       )
@@ -3512,13 +3522,13 @@ export function App() {
           ? {kind: 'branch' as const, label: checkoutGit.branch}
           : null;
 
-  const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
+  const openProject = (next: Workspace | null, tab: ProjectTabId = 'general') =>
     dispatch({
       type: 'cover',
-      cover: {kind: 'project', editor: {projectId: next?.id ?? null, tab}},
+      cover: {kind: 'workspace', editor: {workspaceId: next?.id ?? null, tab}},
     });
 
-  const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
+  const closeProject = () => dispatch({type: 'uncover', kind: 'workspace'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
 
   /** Opens a worktree's PR in the Code Review artefact (branch scope) with Source Control on the PR tab. */
@@ -3538,7 +3548,7 @@ export function App() {
     if (place && samePlace(place, target.place) && (!needsThread || threadId))
       return;
 
-    prReviewAfterSwitch.current = target.place.projectId;
+    prReviewAfterSwitch.current = target.place.workspaceId;
 
     try {
       await (needsThread
@@ -3547,7 +3557,7 @@ export function App() {
     } catch (err) {
       console.error(err);
     } finally {
-      if (prReviewAfterSwitch.current === target.place.projectId)
+      if (prReviewAfterSwitch.current === target.place.workspaceId)
         prReviewAfterSwitch.current = null;
     }
   };
@@ -3557,7 +3567,7 @@ export function App() {
     dispatch({type: 'to-thread'});
     openPage({
       kind: 'conflicts',
-      place: placeKey(target.projectId, target.worktreeId),
+      place: placeKey(target.workspaceId, target.worktreeId),
     });
 
     if (place && samePlace(place, target)) {
@@ -3569,11 +3579,11 @@ export function App() {
     void returnToPlace(workspace.threads, target);
   };
 
-  const selectProjectTab = (tab: ProjectTabId) => {
+  const selectWorkspaceTab = (tab: ProjectTabId) => {
     if (editor)
       dispatch({
         type: 'cover',
-        cover: {kind: 'project', editor: {...editor, tab}},
+        cover: {kind: 'workspace', editor: {...editor, tab}},
       });
   };
 
@@ -3582,7 +3592,7 @@ export function App() {
   /** Where the user is, as a mod's command, panel or page is told. */
   const modContext: ModRenderContext = {
     threadId: session.threadId ?? undefined,
-    projectId: project?.id,
+    workspaceId: project?.id,
     workspacePath:
       project?.sources[0]?.kind === 'folder'
         ? project.sources[0].path
@@ -3622,7 +3632,7 @@ export function App() {
     // Cmd+N starts a new thread in the open one's project, from wherever the user is: on its branch or worktree, or in
     // a new worktree when Settings says so.
     newThread: () => {
-      if (listedWorkspace.projects.length > 0) newThread();
+      if (listedWorkspace.workspaces.length > 0) newThread();
     },
     // Cmd+Shift+N starts a sub-thread under the open thread when it can take one.
     newSubThread: () => {
@@ -3637,7 +3647,7 @@ export function App() {
       dispatch({type: 'to-thread'});
       void host
         .newThread(
-          thread.projectId,
+          thread.workspaceId,
           thread.worktreeId,
           thread.placement ?? 'local',
           thread.id,
@@ -3656,7 +3666,7 @@ export function App() {
         !thread ||
         thread.archivedAt ||
         openBotOf ||
-        botProjectIds.has(thread.projectId)
+        botProjectIds.has(thread.workspaceId)
       )
         return;
       void archiveThreads([thread.id]);
@@ -3682,7 +3692,7 @@ export function App() {
     },
     nextNeedy: openNextNeedy,
     pickWorkspace: n => {
-      const target = listedWorkspace.projects[n - 1];
+      const target = listedWorkspace.workspaces[n - 1];
       if (!target) return;
       column.openProject(target.id);
       dispatch({type: 'leave'});
@@ -3721,7 +3731,7 @@ export function App() {
     try {
       openPage({kind: 'new-artifact'});
       if (place && samePlace(place, target)) return;
-      artifactsAfterSwitch.current = target.projectId;
+      artifactsAfterSwitch.current = target.workspaceId;
       await returnToPlace(workspace.threads, target);
     } catch (err) {
       artifactsAfterSwitch.current = null;
@@ -3756,7 +3766,7 @@ export function App() {
               null,
               projectsOn &&
                 !session.threadId &&
-                workspace.activeProjectId === project.id
+                workspace.activeWorkspaceId === project.id
                 ? workspace.activeDraftGroupId
                 : undefined,
             )
@@ -3777,7 +3787,7 @@ export function App() {
         }
         onGoToWorktree={id =>
           void returnToPlace(workspace.threads, {
-            projectId: project.id,
+            workspaceId: project.id,
             worktreeId: id,
             placement,
           })
@@ -3859,7 +3869,7 @@ export function App() {
               running={transcript.running}
               held={where.gitJobs.length > 0}
               threads={workspace.threads}
-              projects={workspace.projects}
+              projects={workspace.workspaces}
               onAction={(id, action) => void actOnQueued(id, action)}
               onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
             />
@@ -3879,7 +3889,7 @@ export function App() {
         skills={skillsView?.skills}
         mentions={{
           chat: openBotOf ? 'bot' : 'project',
-          projectId: session.projectId,
+          workspaceId: session.workspaceId,
           threadId: session.threadId,
         }}
         placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
@@ -3970,7 +3980,7 @@ export function App() {
                   running={transcript.running}
                   held={false}
                   threads={workspace.threads}
-                  projects={workspace.projects}
+                  projects={workspace.workspaces}
                   onAction={(id, action) => void actOnQueued(id, action)}
                 />
               </>
@@ -3997,7 +4007,7 @@ export function App() {
                   running={transcript.running}
                   held={where.gitJobs.length > 0}
                   threads={workspace.threads}
-                  projects={workspace.projects}
+                  projects={workspace.workspaces}
                   onAction={(id, action) => void actOnQueued(id, action)}
                   onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
                 />
@@ -4005,7 +4015,7 @@ export function App() {
                   !readOnlyLocal &&
                   currentProject && (
                     <StaleBranchTab
-                      projectId={currentProject.id}
+                      workspaceId={currentProject.id}
                       placement={placement}
                       status={checkoutGit}
                       busy={where.gitThreads.some(t => t.status !== 'idle')}
@@ -4046,7 +4056,7 @@ export function App() {
                 {/* Last, so the app's own bars stay stacked together above it. */}
                 <ModComposerBanner
                   threadId={session.threadId}
-                  projectId={session.projectId}
+                  workspaceId={session.workspaceId}
                 />
               </>
             )}
@@ -4103,8 +4113,8 @@ export function App() {
       threadEffort: openThreadId ? session.threadEffort : null,
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
-      ...paletteNames(workspace.projects),
-      projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
+      ...paletteNames(workspace.workspaces),
+      projects: workspace?.workspaces.filter(p => !botProjectIds.has(p.id)),
       currentProjectId: project?.id ?? null,
       switchProject: id => {
         if (botProjectIds.has(id)) return;
@@ -4149,7 +4159,7 @@ export function App() {
           ? step => keys.current.cycleTab(step)
           : undefined,
       newThread:
-        listedWorkspace.projects.length > 0
+        listedWorkspace.workspaces.length > 0
           ? () => {
               toThread();
               newThread();
@@ -4167,7 +4177,7 @@ export function App() {
         thread &&
         !thread.archivedAt &&
         !openBotOf &&
-        !botProjectIds.has(thread.projectId)
+        !botProjectIds.has(thread.workspaceId)
           ? () => keys.current.archiveThread()
           : undefined,
       nextNeedy: needy.next ? openNextNeedy : undefined,
@@ -4539,7 +4549,7 @@ export function App() {
 
   const getVoiceSnapshot = (): VoiceAppSnapshot => {
     if (cachedVoiceSnapshot) return cachedVoiceSnapshot;
-    const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+    const projectMap = new Map(workspace.workspaces.map(p => [p.id, p.name]));
     const pendingItem = [...transcript.items]
       .reverse()
       .find(
@@ -4786,7 +4796,7 @@ export function App() {
         : null;
 
     const snapshot: VoiceAppSnapshot = {
-      activeProjectId: project?.id ?? null,
+      activeWorkspaceId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
       activeCheckoutKey: explorerKey ?? null,
       activeThreadId: session.threadId ?? null,
@@ -4860,18 +4870,18 @@ export function App() {
         canGoForward: Boolean(navHistoryRef.current?.canGoForward),
       },
       pendingApproval,
-      projects: workspace.projects
+      projects: workspace.workspaces
         .filter(p => !botProjectIds.has(p.id))
         .map(p => ({id: p.id, name: p.name})),
       threads: workspace.threads
-        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.workspaceId))
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 30)
         .map(t => ({
           id: t.id,
           title: t.title || 'New thread',
-          projectId: t.projectId,
-          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          workspaceId: t.workspaceId,
+          projectName: projectMap.get(t.workspaceId) ?? 'Workspace',
           status: t.status,
           unread: Boolean(t.unread),
           failed: Boolean(t.failed),
@@ -4906,23 +4916,23 @@ export function App() {
       await host.openThread(id);
     },
     searchThreads: async query => {
-      const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+      const projectMap = new Map(workspace.workspaces.map(p => [p.id, p.name]));
       const found = await host.searchThreads(query, {limit: 20});
 
       return found
-        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.workspaceId))
         .map(t => ({
           id: t.id,
           title: t.title || 'New thread',
-          projectId: t.projectId,
-          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          workspaceId: t.workspaceId,
+          projectName: projectMap.get(t.workspaceId) ?? 'Workspace',
           status: t.status,
           unread: Boolean(t.unread),
           failed: Boolean(t.failed),
           updatedAt: t.updatedAt,
         }));
     },
-    newThread: async ({projectId, freshWorktree, prompt}) => {
+    newThread: async ({workspaceId, freshWorktree, prompt}) => {
       if (freshWorktree && !prompt) {
         throw new Error(
           'A prompt is required to start a fresh worktree thread. Tell me what you want to work on.',
@@ -4931,10 +4941,10 @@ export function App() {
 
       toThread();
       const targetId =
-        projectId ??
+        workspaceId ??
         (project && !botProjectIds.has(project.id)
           ? project.id
-          : listedWorkspace.projects[0]?.id);
+          : listedWorkspace.workspaces[0]?.id);
 
       if (targetId && botProjectIds.has(targetId)) {
         throw new Error('A bot has just the one conversation.');
@@ -4978,7 +4988,7 @@ export function App() {
         case 'unarchive': {
           if (!targetId) return {ok: false, summary: 'No thread to restore'};
           const archived = workspace.threads.filter(
-            t => Boolean(t.archivedAt) && !botProjectIds.has(t.projectId),
+            t => Boolean(t.archivedAt) && !botProjectIds.has(t.workspaceId),
           );
 
           const q = targetId.toLowerCase();
@@ -5079,41 +5089,41 @@ export function App() {
           return {ok: true, summary: 'Opened thread import'};
       }
     },
-    newWorktree: projectId => {
-      const targetId = projectId ?? project?.id;
+    newWorktree: workspaceId => {
+      const targetId = workspaceId ?? project?.id;
 
       if (!targetId) {
-        throw new Error('No project is selected.');
+        throw new Error('No workspace is selected.');
       }
 
       if (!canNewWorktree(targetId)) {
-        throw new Error('This project is not a git repository.');
+        throw new Error('This workspace is not a git repository.');
       }
 
       toThread();
       requestNewWorktree(targetId);
     },
-    manageWorktrees: projectId => {
-      const targetId = projectId ?? project?.id;
+    manageWorktrees: workspaceId => {
+      const targetId = workspaceId ?? project?.id;
 
       if (!targetId) {
-        throw new Error('No project is selected.');
+        throw new Error('No workspace is selected.');
       }
 
       if (!canManageWorktrees(targetId)) {
-        throw new Error('This project has no git worktrees to manage.');
+        throw new Error('This workspace has no git worktrees to manage.');
       }
 
       toThread();
       requestManageWorktrees(targetId);
     },
-    switchProject: async projectId => {
-      if (botProjectIds.has(projectId)) {
+    switchProject: async workspaceId => {
+      if (botProjectIds.has(workspaceId)) {
         throw new Error('A bot has just the one conversation.');
       }
 
       toThread();
-      await host.newThread(projectId);
+      await host.newThread(workspaceId);
     },
     sendMessage: async ({
       text,
@@ -5995,7 +6005,7 @@ export function App() {
       settingsTab: sTab,
       provider: providerQuery,
       section: sectionQuery,
-      projectId,
+      workspaceId,
     }) => {
       switch (targetView) {
         case 'conversation':
@@ -6027,18 +6037,18 @@ export function App() {
           break;
 
         case 'board': {
-          const pid = projectId ?? project?.id;
+          const pid = workspaceId ?? project?.id;
 
-          if (!pid) throw new Error('No project is selected.');
+          if (!pid) throw new Error('No workspace is selected.');
           toThread();
           await host.openBoard(pid);
           break;
         }
 
         case 'overview': {
-          const pid = projectId ?? project?.id;
+          const pid = workspaceId ?? project?.id;
 
-          if (!pid) throw new Error('No project is selected.');
+          if (!pid) throw new Error('No workspace is selected.');
           toThread();
           await host.openOverview(pid);
           break;
@@ -6124,8 +6134,8 @@ export function App() {
         }
 
         case 'project': {
-          const targetProject = projectId
-            ? workspace.projects.find(p => p.id === projectId)
+          const targetProject = workspaceId
+            ? workspace.workspaces.find(p => p.id === workspaceId)
             : project;
 
           if (!targetProject) {
@@ -6467,8 +6477,8 @@ export function App() {
           if (!explorerKey) {
             return {
               ok: false,
-              summary: 'No project open',
-              detail: 'Open a project thread before opening files.',
+              summary: 'No workspace open',
+              detail: 'Open a workspace thread before opening files.',
             };
           }
 
@@ -6502,8 +6512,8 @@ export function App() {
           if (!explorerKey) {
             return {
               ok: false,
-              summary: 'No project open',
-              detail: 'Open a project thread to create a file.',
+              summary: 'No workspace open',
+              detail: 'Open a workspace thread to create a file.',
             };
           }
 
@@ -6516,7 +6526,7 @@ export function App() {
             return {
               ok: false,
               summary: 'File search unavailable here',
-              detail: 'Open a project thread to search files.',
+              detail: 'Open a workspace thread to search files.',
             };
           }
 
@@ -6703,7 +6713,7 @@ export function App() {
       submit,
       tab,
       newTab,
-      projectId: targetProjectId,
+      workspaceId: targetProjectId,
       threadId: targetThreadId,
       checkoutKey: targetCheckoutKey,
     }) => {
@@ -6992,11 +7002,11 @@ export function App() {
     openProject,
     closeProject,
     editProject,
-    uncover: (kind: 'project' | 'usage' | 'hub' | 'rail') =>
+    uncover: (kind: 'workspace' | 'usage' | 'hub' | 'rail') =>
       dispatch({type: 'uncover', kind}),
     openPage,
     closePage,
-    newThread: listedWorkspace.projects.length > 0 ? newThread : undefined,
+    newThread: listedWorkspace.workspaces.length > 0 ? newThread : undefined,
     placeThread,
     showFiles: () => showFiles(),
     openModPanel,
@@ -7115,7 +7125,7 @@ export function App() {
                   onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
-                  todoProjects={listedWorkspace.projects}
+                  todoProjects={listedWorkspace.workspaces}
                   mods={mods}
                   onAskLoopMod={askLoopAboutMod}
                   modPage={
@@ -7164,7 +7174,7 @@ export function App() {
                       basePicker:
                         place && branchLog ? (
                           <CompareBase
-                            projectId={place.projectId}
+                            workspaceId={place.workspaceId}
                             placement={cloudHere ? 'cloud' : 'local'}
                             log={branchLog}
                             value={changesCompareBase}
@@ -7290,7 +7300,7 @@ export function App() {
                       <span className="min-w-0 flex-1 wrap-anywhere">
                         {session.error}
                       </span>
-                      {session.errorSource === 'project' && (
+                      {session.errorSource === 'workspace' && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -7452,7 +7462,7 @@ export function App() {
                     showingUsage={showingUsage}
                     editingProject={editingProject}
                     projectTab={projectTab}
-                    onProjectTab={selectProjectTab}
+                    onProjectTab={selectWorkspaceTab}
                     hubTitle={hubTitle}
                     showingChanges={showingChanges}
                     showingConflicts={showingConflicts}
@@ -7651,7 +7661,7 @@ export function App() {
                           boardStages={
                             !boardOn || openBotOf || !project
                               ? undefined
-                              : projectBoardStages(project.board)
+                              : workspaceBoardStages(project.board)
                           }
                           archivable={!openBotOf}
                           archivedAt={archivedAt}
@@ -7687,7 +7697,7 @@ export function App() {
                 <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
                   <AppRail
                     view={railView}
-                    projects={listedWorkspace.projects}
+                    projects={listedWorkspace.workspaces}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
                     botsNeed={showBotsInRail ? botsRailNeed : null}
@@ -7714,7 +7724,7 @@ export function App() {
                       dispatch({type: 'leave'});
                       void host.openOverview(p.id);
                     }}
-                    onOpenProjectBoard={p => {
+                    onOpenWorkspaceBoard={p => {
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       void host.openBoard(p.id);
@@ -7755,7 +7765,7 @@ export function App() {
                     <Sidebar
                       workspace={sidebarWorkspace}
                       section={column.section}
-                      currentProjectId={workspace.activeProjectId}
+                      currentProjectId={workspace.activeWorkspaceId}
                       onNewThread={newThread}
                       onEditProject={openProject}
                       onOpenCloudSettings={() => openSettings('cloud')}
@@ -7791,9 +7801,9 @@ export function App() {
                       railNav={railNav}
                       onCloseRail={closeRail}
                       projectTab={editingProject ? projectTab : null}
-                      projectName={editingProject?.name ?? ''}
+                      workspaceName={editingProject?.name ?? ''}
                       projectIcon={editingProject?.icon}
-                      onProjectTab={selectProjectTab}
+                      onProjectTab={selectWorkspaceTab}
                       onCloseProject={closeProject}
                       usage={
                         <UsageCard
@@ -7811,7 +7821,7 @@ export function App() {
                       }
                       onOpenThread={() => {
                         dispatch({type: 'uncover', kind: 'usage'});
-                        dispatch({type: 'uncover', kind: 'project'});
+                        dispatch({type: 'uncover', kind: 'workspace'});
                         dispatch({type: 'uncover', kind: 'hub'});
                         dispatch({type: 'uncover', kind: 'mod'});
                       }}
@@ -7934,7 +7944,7 @@ export function App() {
                                 s => s.id === selectedTodo.source,
                               )?.capabilities
                             }
-                            projects={listedWorkspace.projects}
+                            projects={listedWorkspace.workspaces}
                             onUpdate={async patch => {
                               await todos.update({
                                 id: selectedTodo.id,
@@ -7945,18 +7955,18 @@ export function App() {
                               await todos.remove(selectedTodo.id);
                               todos.selectTask(null, false);
                             }}
-                            onRunInLoop={async projectId => {
+                            onRunInLoop={async workspaceId => {
                               await todos.runInLoop(
                                 selectedTodo.id,
-                                projectId ??
+                                workspaceId ??
                                   project?.id ??
-                                  listedWorkspace.projects[0]?.id,
+                                  listedWorkspace.workspaces[0]?.id,
                               );
                             }}
-                            onMoveThread={async projectId => {
+                            onMoveThread={async workspaceId => {
                               await todos.moveThread(
                                 selectedTodo.id,
-                                projectId,
+                                workspaceId,
                               );
                             }}
                             onOpenThread={id => {
@@ -8040,7 +8050,7 @@ export function App() {
                         excludeIds: localIds,
                       });
 
-                      const names = paletteNames(workspace.projects);
+                      const names = paletteNames(workspace.workspaces);
 
                       return found.map(t =>
                         threadSearchCommand(t, {
@@ -8069,7 +8079,7 @@ export function App() {
               open={quickOpen && canQuickOpen}
               onOpenChange={setQuickOpen}
               recent={fileTabs.tabs.flatMap(t => (t.pick ? [] : [t.path]))}
-              projects={listedWorkspace.projects}
+              projects={listedWorkspace.workspaces}
               currentProjectId={project?.id ?? null}
               onSwitchProject={id => {
                 if (botProjectIds.has(id)) return;
@@ -8091,7 +8101,7 @@ export function App() {
                 if (!project || botProjectIds.has(project.id)) return;
                 toThread();
                 void returnToPlace(workspace.threads, {
-                  projectId: project.id,
+                  workspaceId: project.id,
                   worktreeId,
                   placement: 'local',
                 }).catch((err: unknown) => console.error(err));
@@ -8108,7 +8118,7 @@ export function App() {
                 thread && canExport() ? () => openExport(thread.id) : undefined
               }
             />
-            <ImportDialog projects={workspace.projects} settings={settings} />
+            <ImportDialog projects={workspace.workspaces} settings={settings} />
             <UnexpectedSignOutDialog />
           </MentionDirectoryContext.Provider>
         </OpenMcpSettingsContext.Provider>

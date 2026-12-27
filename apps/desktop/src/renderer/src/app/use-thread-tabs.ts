@@ -55,13 +55,13 @@ interface Options {
   explorerKey: string | null;
   /** The checkout its terminals open in: this computer's, or the project's cloud machine. */
   place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
     placement?: Placement;
   } | null;
   /** Whether the checkout is the thread's for sure: before the workspace lists the thread it's taken for Local. */
   placeKnown: boolean;
-  projectId: string | null;
+  workspaceId: string | null;
   worktreeId: string | null;
   artifacts: Artifacts;
   modArtifacts?: readonly ModArtifactContribution[];
@@ -81,7 +81,7 @@ export function useThreadTabs({
   explorerKey,
   place,
   placeKnown,
-  projectId,
+  workspaceId,
   worktreeId,
   artifacts,
   modArtifacts = [],
@@ -101,7 +101,7 @@ export function useThreadTabs({
   // The checkout's tabs are kept by the host for every thread there; this thread shows the ones it opened.
   const placement = place?.placement ?? 'local';
   const {tabs: placeTabs, loaded: placeLoaded} = usePlaceTabs(
-    projectId,
+    workspaceId,
     worktreeId,
     placement,
   );

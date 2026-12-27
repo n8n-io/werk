@@ -20,6 +20,12 @@ import {
 } from '@n8n-werk/host/desktop';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  OUTDATED_CLIENT_MESSAGE,
+  refuseHostVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {serverFlag} from '../server-flag';
 import {gzipAsync, runWithConcurrency, withRetry} from './oauth';
@@ -407,11 +413,19 @@ export class AccountSyncTransfer {
               headers: {
                 authorization: `Bearer ${session.token}`,
                 'content-type': 'application/octet-stream',
+                [API_VERSION_HEADER]: String(HOST_API_VERSION),
               },
               body: Buffer.from(bytes),
               signal,
             },
           );
+
+          if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
+          const hostOutdated = refuseHostVersion(
+            res.headers.get(API_VERSION_HEADER),
+          );
+
+          if (hostOutdated) throw new Error(hostOutdated);
 
           if (!res.ok) {
             const text = await res.text().catch(() => '');
@@ -496,6 +510,7 @@ export class AccountSyncTransfer {
                       authorization: `Bearer ${session.token}`,
                       'content-type': 'application/json',
                       'content-encoding': 'gzip',
+                      [API_VERSION_HEADER]: String(HOST_API_VERSION),
                     },
                     body: await gzipAsync(
                       Buffer.from(JSON.stringify(payload), 'utf8'),
@@ -503,6 +518,14 @@ export class AccountSyncTransfer {
                     signal,
                   },
                 );
+
+                if (res.status === 426)
+                  throw new Error(OUTDATED_CLIENT_MESSAGE);
+                const hostOutdated = refuseHostVersion(
+                  res.headers.get(API_VERSION_HEADER),
+                );
+
+                if (hostOutdated) throw new Error(hostOutdated);
 
                 if (res.status === 404) {
                   this.blobBatchSupported = false;
@@ -632,10 +655,20 @@ export class AccountSyncTransfer {
               const res = await fetch(
                 `${session.serverUrl}${API_ROUTES.syncBlob}?key=${encodeURIComponent(key)}`,
                 {
-                  headers: {authorization: `Bearer ${session.token}`},
+                  headers: {
+                    authorization: `Bearer ${session.token}`,
+                    [API_VERSION_HEADER]: String(HOST_API_VERSION),
+                  },
                   signal,
                 },
               );
+
+              if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
+              const hostOutdated = refuseHostVersion(
+                res.headers.get(API_VERSION_HEADER),
+              );
+
+              if (hostOutdated) throw new Error(hostOutdated);
 
               if (!res.ok) {
                 const text = await res.text().catch(() => '');
@@ -765,9 +798,14 @@ export class AccountSyncTransfer {
       headers: {
         authorization: `Bearer ${session.token}`,
         'accept-encoding': 'gzip',
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
       },
       signal,
     });
+
+    if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
+    const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
+    if (hostOutdated) throw new Error(hostOutdated);
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -791,10 +829,15 @@ export class AccountSyncTransfer {
         authorization: `Bearer ${session.token}`,
         'content-type': 'application/json',
         'accept-encoding': 'gzip',
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
       },
       body: JSON.stringify(body),
       signal,
     });
+
+    if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
+    const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
+    if (hostOutdated) throw new Error(hostOutdated);
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -824,10 +867,15 @@ export class AccountSyncTransfer {
         'content-type': 'application/json',
         'content-encoding': 'gzip',
         'accept-encoding': 'gzip',
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
       },
       body: compressed,
       signal,
     });
+
+    if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
+    const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
+    if (hostOutdated) throw new Error(hostOutdated);
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');

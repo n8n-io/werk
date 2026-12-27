@@ -25,7 +25,7 @@ import {notify} from '@/lib/notify';
 
 import {IssueLinkDialog} from './issue-link-dialog';
 import {StatusIcon} from './linear';
-import {useProjectIssues} from './use-project-issues';
+import {useWorkspaceIssues} from './use-project-issues';
 
 /**
  * The right panel's Issue tab: the open thread's linked Linear issue, read-only. Its menu changes or unlinks the link,
@@ -33,8 +33,8 @@ import {useProjectIssues} from './use-project-issues';
  */
 export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
   const id = thread.issue?.id ?? null;
-  const issues = useProjectIssues(
-    thread.projectId,
+  const issues = useWorkspaceIssues(
+    thread.workspaceId,
     thread.placement,
     [thread],
     id !== null,
@@ -48,7 +48,7 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
   const issue = issues?.issues[id];
   // Read when shown, not watched: the sidebar keeps it fresh, and the panel draws again as the issue's data lands.
   const pr = thread.worktreeId
-    ? cachedWorktreePrs(thread.projectId, thread.placement)[thread.worktreeId]
+    ? cachedWorktreePrs(thread.workspaceId, thread.placement)[thread.worktreeId]
     : null;
 
   const unlink = () =>

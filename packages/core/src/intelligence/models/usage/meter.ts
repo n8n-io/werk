@@ -41,7 +41,7 @@ export interface AiCallObservation {
   spanName: string;
   feature: UsageFeature;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   agentId?: string;
   botId?: string;
   providerId: string;
@@ -74,7 +74,7 @@ export type AiCallObserver = ((observation: AiCallObservation) => void) & {
 export interface UsageTags {
   feature?: UsageFeature;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   /** The subagent making the calls. */
   agentId?: string;
   /** The bot the calls are for. */
@@ -330,7 +330,7 @@ function emitObservation(
       spanName: feature,
       feature,
       ...(tags.threadId ? {threadId: tags.threadId} : {}),
-      ...(tags.projectId ? {projectId: tags.projectId} : {}),
+      ...(tags.workspaceId ? {workspaceId: tags.workspaceId} : {}),
       ...(tags.agentId ? {agentId: tags.agentId} : {}),
       ...(tags.botId ? {botId: tags.botId} : {}),
       providerId: config.providerId,
@@ -412,7 +412,7 @@ function record(
       finishedAt,
       feature: tags.feature ?? 'other',
       ...(tags.threadId ? {threadId: tags.threadId} : {}),
-      ...(tags.projectId ? {projectId: tags.projectId} : {}),
+      ...(tags.workspaceId ? {workspaceId: tags.workspaceId} : {}),
       ...(tags.agentId ? {agentId: tags.agentId} : {}),
       ...(tags.botId ? {botId: tags.botId} : {}),
       modelId: config.id,
@@ -449,7 +449,7 @@ export function meteringMiddleware(
       ...defaults,
       ...s,
       threadId: defaults.threadId ?? s?.threadId,
-      projectId: defaults.projectId ?? s?.projectId,
+      workspaceId: defaults.workspaceId ?? s?.workspaceId,
       subscription: defaults.subscription ?? s?.subscription,
     };
   };

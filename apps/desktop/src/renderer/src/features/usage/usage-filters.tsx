@@ -1,5 +1,5 @@
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 import {CpuIcon, FolderIcon, LayersIcon, XIcon} from 'lucide-react';
 import {type ReactNode, useMemo} from 'react';
 
@@ -8,7 +8,7 @@ import {
   SettingsSelect,
 } from '@/components/settings-select';
 import {BotFace} from '@/features/bots/bot-face';
-import {ProjectGlyph} from '@/features/projects';
+import {ProjectGlyph} from '@/features/workspaces';
 import {usdCents} from '@/lib/cost';
 
 import {type Slice} from './aggregate';
@@ -21,12 +21,12 @@ export function UsageFilterBar({
   kinds,
   workspaceProjects,
   workspaceBots,
-  projectId,
+  workspaceId,
   botId,
   modelName,
   kind,
   projectIcon,
-  projectName,
+  workspaceName,
   botName,
   renderBotFace,
   hasReset,
@@ -40,18 +40,18 @@ export function UsageFilterBar({
   bots: readonly Slice[];
   models: readonly Slice[];
   kinds: ReadonlyMap<UsageKind, {cost: number; calls: number}>;
-  workspaceProjects: Workspace['projects'];
+  workspaceProjects: AppState['workspaces'];
   workspaceBots: readonly Bot[];
-  projectId: string | null;
+  workspaceId: string | null;
   botId: string | null;
   modelName: string | null;
   kind: UsageKind | null;
-  projectIcon: (id: string) => Workspace['projects'][number]['icon'];
-  projectName: (id: string) => string;
+  projectIcon: (id: string) => AppState['workspaces'][number]['icon'];
+  workspaceName: (id: string) => string;
   botName: (id: string) => string;
   renderBotFace: (id: string, size: number) => ReactNode;
   hasReset: boolean;
-  onProjectChange: (projectId: string | null) => void;
+  onProjectChange: (workspaceId: string | null) => void;
   onBotChange: (botId: string | null) => void;
   onModelChange: (modelName: string | null) => void;
   onKindChange: (kind: UsageKind | null) => void;
@@ -170,9 +170,9 @@ export function UsageFilterBar({
         small
         align="start"
         aria-label="Filter by workspace"
-        heading="Workspace"
-        label={projectId ? projectName(projectId) : 'All workspaces'}
-        value={projectId ?? 'all'}
+        heading="AppState"
+        label={workspaceId ? workspaceName(workspaceId) : 'All workspaces'}
+        value={workspaceId ?? 'all'}
         onValueChange={val => onProjectChange(val === 'all' ? null : val)}
         options={projectOptions}
       />

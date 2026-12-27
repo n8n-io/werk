@@ -25,7 +25,7 @@ import {TaskDrawer} from './task-drawer';
 
 interface Props {
   todos: TodosState;
-  projectId: string;
+  workspaceId: string;
   group: WorkspaceGroup;
   data?: LinearData;
   browse: () => void;
@@ -34,7 +34,7 @@ interface Props {
 
 export function TaskActions({
   todos,
-  projectId,
+  workspaceId,
   group,
   data,
   browse,
@@ -63,7 +63,7 @@ export function TaskActions({
       } else taskIds.add(item.id);
     }
 
-    await host.saveWorkspaceGroup(projectId, {
+    await host.saveWorkspaceGroup(workspaceId, {
       ...group,
       taskIds: [...taskIds],
       issueIds: [...issueIds],
@@ -121,19 +121,19 @@ export function TaskActions({
         />
       )}
       {modal === 'new' && (
-        <NewTask {...{projectId, group, todos, link, close}} />
+        <NewTask {...{workspaceId, group, todos, link, close}} />
       )}
     </>
   );
 }
 
 function NewTask({
-  projectId,
+  workspaceId,
   group,
   todos,
   link,
   close,
-}: Pick<Props, 'projectId' | 'group' | 'todos'> & {
+}: Pick<Props, 'workspaceId' | 'group' | 'todos'> & {
   link: (items: TodoItem[]) => Promise<void>;
   close: () => void;
 }) {
@@ -149,7 +149,7 @@ function NewTask({
     let task = created;
 
     try {
-      task ??= await todos.create({source: 'local', projectId, title, notes});
+      task ??= await todos.create({source: 'local', workspaceId, title, notes});
       setCreated(task);
       await link([task]);
       close();

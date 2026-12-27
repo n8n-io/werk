@@ -26,8 +26,11 @@ import type {WatchCandidate} from './types';
 const Signal = z.object({
   id: z.string(),
   /** Whose memory it would go to, as its source named it; a system's signals are shared by every project. */
-  scope: z.enum(['user', 'project', 'system']),
-  projectId: z.string(),
+  scope: z.preprocess(
+    v => (v === 'project' ? 'workspace' : v),
+    z.enum(['user', 'workspace', 'system']),
+  ),
+  workspaceId: z.string(),
   system: z.string().optional(),
   /** As last worded. */
   text: z.string(),
@@ -179,7 +182,7 @@ export class Evidence {
 
   /** Signals a candidate could be another sighting of: the same kind of memory, for the same project or system. */
   private peers(
-    c: Pick<WatchCandidate, 'scope' | 'projectId' | 'system'>,
+    c: Pick<WatchCandidate, 'scope' | 'workspaceId' | 'system'>,
   ): Signal[] {
     return this.state.signals.filter(
       s =>
@@ -187,7 +190,7 @@ export class Evidence {
         (c.scope === 'user' ||
           (c.scope === 'system'
             ? s.system === c.system
-            : s.projectId === c.projectId)),
+            : s.workspaceId === c.workspaceId)),
     );
   }
 
@@ -225,7 +228,7 @@ export class Evidence {
       s = {
         id: `${SIGNAL_PREFIX}${randomUUID()}`,
         scope: c.scope,
-        projectId: c.projectId,
+        workspaceId: c.workspaceId,
         ...(c.system && {system: c.system}),
         text,
         threads: {},
@@ -246,7 +249,7 @@ export class Evidence {
 
   /** Signals the classifier is shown next to memory, newest first, so a rewording is known for what it restates. */
   known(
-    c: Pick<WatchCandidate, 'scope' | 'projectId' | 'system'>,
+    c: Pick<WatchCandidate, 'scope' | 'workspaceId' | 'system'>,
     skip: ReadonlySet<string>,
   ): {id: string; text: string}[] {
     const all = this.state.signals.filter(
@@ -255,7 +258,7 @@ export class Evidence {
         !s.proposalId &&
         !s.dead &&
         (s.scope === 'user' ||
-          s.projectId === c.projectId ||
+          s.workspaceId === c.workspaceId ||
           (s.scope === 'system' && s.system === c.system)),
     );
 

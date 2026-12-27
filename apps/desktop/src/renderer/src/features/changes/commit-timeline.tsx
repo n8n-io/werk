@@ -293,14 +293,14 @@ function TimelineCommitRow({
 /** The base the branch is compared against: a command-menu popover over the project's remote branches, remembered per project. */
 export function CompareBase({
   variant = 'inline',
-  projectId,
+  workspaceId,
   placement,
   log,
   value: saved,
   onChange,
 }: {
   variant?: 'inline' | 'field';
-  projectId: string;
+  workspaceId: string;
   placement: 'local' | 'cloud';
   log: BranchLog;
   value: string | null;
@@ -392,7 +392,7 @@ export function CompareBase({
         setActive(0);
         setBranches(null);
         void host
-          .listBranches(projectId, '', placement)
+          .listBranches(workspaceId, '', placement)
           .then(list => setBranches(list.filter(b => b.kind === 'remote')))
           .catch(() => setBranches([]));
       }}

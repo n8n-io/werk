@@ -7,7 +7,7 @@ import type {
 import type {ThreadBoardState} from '@n8n-werk/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
 import type {
-  Project,
+  Workspace,
   ProjectActivity,
   ThreadIssueLink,
   ThreadTopic,
@@ -18,7 +18,10 @@ import type {StoredSource, StoredWorktree} from '../../sources';
 
 export type History = NonNullable<SessionOptions['history']>;
 
-export type StoredProject = Omit<Project, 'sources' | 'worktrees' | 'cloud'> & {
+export type StoredWorkspace = Omit<
+  Workspace,
+  'sources' | 'worktrees' | 'cloud'
+> & {
   sources: StoredSource[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];
@@ -40,7 +43,7 @@ export interface StoredCloud {
 /** A thread as the host works with it; where it works is always set (see StoredThreadMeta for the file). */
 export interface ThreadMeta {
   id: string;
-  projectId: string;
+  workspaceId: string;
   /** Named project for a thread without a worktree. Absent for Default. */
   workspaceGroupId?: string;
   /** Null for Local. */
@@ -171,7 +174,7 @@ export interface ThreadData {
 
 /** What's open: the project, and a thread in it or the blank one and where it will work. */
 export interface Selection {
-  activeProjectId: string | null;
+  activeWorkspaceId: string | null;
   activeThreadId: string | null;
   /** Where the blank thread will work, when it isn't Local. */
   draftWorktreeId?: string | null;
@@ -190,6 +193,6 @@ export interface Selection {
 export interface WorkspaceData extends Selection {
   /** See migrations.ts. */
   version: number;
-  projects: StoredProject[];
+  workspaces: StoredWorkspace[];
   threads: ThreadMeta[];
 }

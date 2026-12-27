@@ -1,7 +1,7 @@
 import {basename, isAbsolute, relative} from 'node:path';
 
 import type {HostClient} from '@n8n-werk/host';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 
 /** Whether `dir` is `folder` or inside it. */
 function within(folder: string, dir: string): boolean {
@@ -12,10 +12,10 @@ function within(folder: string, dir: string): boolean {
 
 /** The project with a folder holding `cwd`, the deepest such folder winning. */
 export function projectFor(
-  projects: readonly Project[],
+  projects: readonly Workspace[],
   cwd: string,
-): Project | undefined {
-  let found: Project | undefined;
+): Workspace | undefined {
+  let found: Workspace | undefined;
   let depth = -1;
 
   for (const project of projects)
@@ -33,22 +33,30 @@ export function projectFor(
 }
 
 /** The project for `cwd`, added on the folder as the app's Add folder does when there's none. */
-export async function ensureProject(
+export async function ensureWorkspace(
   client: HostClient,
   cwd: string,
   {memoryOff = false}: {memoryOff?: boolean} = {},
-): Promise<Project> {
-  const found = projectFor((await client.invoke('getWorkspace')).projects, cwd);
+): Promise<Workspace> {
+  const found = projectFor(
+    (await client.invoke('getAppState')).workspaces,
+    cwd,
+  );
+
   if (found) return found;
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: basename(cwd) || 'Workspace',
     ...(memoryOff && {memoryOff}),
     sources: [{kind: 'folder', path: cwd}],
   });
 
-  const added = projectFor((await client.invoke('getWorkspace')).projects, cwd);
-  if (!added) throw new Error(`Couldn't add ${cwd} as a project.`);
+  const added = projectFor(
+    (await client.invoke('getAppState')).workspaces,
+    cwd,
+  );
+
+  if (!added) throw new Error(`Couldn't add ${cwd} as a workspace.`);
 
   return added;
 }

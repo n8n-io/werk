@@ -15,6 +15,7 @@ import {
   type MemoryRevision,
   type MemoryScope,
   memoryScopeKey,
+  normalizeMemoryScope,
   MemorySecretError,
   type MemoryStore,
   memoryWriter,
@@ -591,6 +592,26 @@ export class JsonMemoryStore implements MemoryStore {
       ...parseOr<Partial<StoredMemory>>(await this.docs.read(MEMORY), {}),
     };
 
+    let migrated = false;
+
+    for (const e of this.data.entries) {
+      const norm = normalizeMemoryScope(e.scope);
+
+      if (norm && JSON.stringify(norm) !== JSON.stringify(e.scope)) {
+        e.scope = norm;
+        migrated = true;
+      }
+    }
+
+    for (const p of this.data.proposals) {
+      const norm = normalizeMemoryScope(p.scope);
+
+      if (norm && JSON.stringify(norm) !== JSON.stringify(p.scope)) {
+        p.scope = norm;
+        migrated = true;
+      }
+    }
+
     if (this.data.version < VERSION) {
       const now = Date.now();
 
@@ -601,6 +622,10 @@ export class JsonMemoryStore implements MemoryStore {
         }
 
       this.data.version = VERSION;
+      migrated = true;
+    }
+
+    if (migrated) {
       await this.save();
     }
   }

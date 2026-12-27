@@ -20,7 +20,7 @@ import {
   type McpUpdateCard,
   memoryMarks,
   type PermissionRule,
-  rulesForProject,
+  rulesForWorkspace,
   type TurnStatus,
 } from '@n8n-werk/protocol';
 import type {
@@ -145,7 +145,7 @@ export interface ThreadRegistryDeps {
   reviewProfile?: boolean;
   store: WorkspaceStore;
   runtime(
-    projectId: string,
+    workspaceId: string,
     threadId: string | null,
     skillDirs?: readonly string[],
     toolOutputFiles?: Set<string>,
@@ -155,7 +155,7 @@ export interface ThreadRegistryDeps {
   images?: ImageCodec;
   /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
   extraTools(
-    projectId: string,
+    workspaceId: string,
     threadId: string,
     /** The session's own sandbox, shared with its subagents and pages so a thread has one view of its folders. */
     sandbox?: Runtime['sandbox'],
@@ -164,15 +164,15 @@ export interface ThreadRegistryDeps {
   ): Promise<ExtraTools>;
   /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
   longTerm?: {
-    render(projectId: string, threadId: string): Promise<string>;
+    render(workspaceId: string, threadId: string): Promise<string>;
     durable(
-      projectId: string,
+      workspaceId: string,
       threadId: string,
       candidates: readonly DurableCandidate[],
     ): void;
     /** Optional sink for compact per-thread Observer summaries (e.g. `session_summary` rows in `org_events`). */
     sessionSummary?(
-      projectId: string,
+      workspaceId: string,
       threadId: string,
       title: string,
       observations: string,
@@ -182,14 +182,14 @@ export interface ThreadRegistryDeps {
    * The owning bot's rules are read alongside app-wide rules. Its "always allow" answers stay with the bot.
    */
   ownRules?(
-    projectId: string,
+    workspaceId: string,
     threadId: string,
   ): {
     rules(): PermissionRule[];
     remember(rules: PermissionRule[]): void;
   } | null;
   /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
-  middleware?(projectId: string, threadId: string): Middleware[];
+  middleware?(workspaceId: string, threadId: string): Middleware[];
   /** Answers messages sent while the agent works at once, e.g. in a bot's chat; see `SessionOptions.quickReply`. */
   quickReply?(threadId: string): SessionOptions['quickReply'];
   /** How long cards wait in runs nobody watches, e.g. a bot's routine; see `SessionOptions.approvalTimeout`. */
@@ -856,12 +856,12 @@ export class ThreadRegistry {
       memoryModel,
       placement,
       effort,
-    } = this.deps.runtime(meta.projectId, threadId, skillDirs, files);
+    } = this.deps.runtime(meta.workspaceId, threadId, skillDirs, files);
 
     t.sandbox = sandbox;
     // A user can claim a bot's thread while an approval is pending.
-    const ownRules = () => this.deps.ownRules?.(meta.projectId, threadId);
-    const middleware = this.deps.middleware?.(meta.projectId, threadId);
+    const ownRules = () => this.deps.ownRules?.(meta.workspaceId, threadId);
+    const middleware = this.deps.middleware?.(meta.workspaceId, threadId);
 
     // The model, policy, limits, memory and tools every n8n Werk agent runs with, the same as the CLI's.
     const harness = harnessSessionOptions({
@@ -884,7 +884,8 @@ export class ThreadRegistry {
       },
       memory: memoryModel,
       learnedLimits: this.learnedLimits,
-      loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
+      loadTools: () =>
+        this.deps.extraTools(meta.workspaceId, threadId, sandbox),
     });
 
     const history = [...(await this.ensureHistory(threadId, t))];
@@ -899,7 +900,7 @@ export class ThreadRegistry {
       ...(this.deps.ephemeral && {ephemeral: true}),
       ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
-      ...(!this.deps.ephemeral && {workspaceKey: meta.projectId}),
+      ...(!this.deps.ephemeral && {workspaceKey: meta.workspaceId}),
       sandbox,
       jobs: this.jobsOf(threadId),
       readAttachment: attachmentReader(
@@ -925,7 +926,7 @@ export class ThreadRegistry {
       permissions: {
         rules: () => [
           ...(ownRules()?.rules() ?? []),
-          ...rulesForProject(this.deps.settings.rules, meta.projectId),
+          ...rulesForWorkspace(this.deps.settings.rules, meta.workspaceId),
         ],
         // A folder outside the workspace is allowed for this project, not every project.
         remember: rules => {
@@ -934,7 +935,7 @@ export class ThreadRegistry {
           this.deps.settings.addRules(
             rules.map(r =>
               r.match.kind === 'external'
-                ? {...r, match: {...r.match, project: meta.projectId}}
+                ? {...r, match: {...r.match, project: meta.workspaceId}}
                 : r,
             ),
           );
@@ -966,7 +967,8 @@ export class ThreadRegistry {
       memory: {
         ...(typeof harness.memory === 'object' && harness.memory),
         ...(this.deps.longTerm && {
-          longTerm: () => this.deps.longTerm!.render(meta.projectId, threadId),
+          longTerm: () =>
+            this.deps.longTerm!.render(meta.workspaceId, threadId),
         }),
       },
       onMemory: event => {
@@ -975,12 +977,16 @@ export class ThreadRegistry {
         else console.info(`[memory] thread ${threadId}:`, event);
 
         if (event.type === MEMORY_EVENT.observed && event.durable.length)
-          this.deps.longTerm?.durable(meta.projectId, threadId, event.durable);
+          this.deps.longTerm?.durable(
+            meta.workspaceId,
+            threadId,
+            event.durable,
+          );
 
         if (event.type === MEMORY_EVENT.observed && event.observations) {
           const title = this.deps.store.thread(threadId)?.title ?? meta.title;
           this.deps.longTerm?.sessionSummary?.(
-            meta.projectId,
+            meta.workspaceId,
             threadId,
             title,
             event.observations,
@@ -1011,7 +1017,7 @@ export class ThreadRegistry {
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
     const extra = await this.deps.extraTools(
-      meta.projectId,
+      meta.workspaceId,
       threadId,
       undefined,
       {noWait: true},
@@ -1051,9 +1057,12 @@ export class ThreadRegistry {
   }
 
   /** Rebuilds sessions with current settings, after their turn if one is running. */
-  invalidateAll(projectId?: string): void {
+  invalidateAll(workspaceId?: string): void {
     for (const [id, t] of this.live) {
-      if (projectId && this.deps.store.thread(id)?.projectId !== projectId)
+      if (
+        workspaceId &&
+        this.deps.store.thread(id)?.workspaceId !== workspaceId
+      )
         continue;
       this.invalidateLive(t);
     }

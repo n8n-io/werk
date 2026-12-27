@@ -1,6 +1,6 @@
 import {appTool, type ToolProvider} from '@n8n-werk/core';
 import type {AppProposal} from '@n8n-werk/protocol';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -12,13 +12,18 @@ const Input = z.object({
   action: z
     .enum(['status', 'send', 'move', 'send_back', 'remove'])
     .describe(
-      'status: list board stages and cards for a project. send: place this thread (or thread_id, or a new worktree thread with title) onto the board. move: advance a board thread to another stage (respects stage gates). send_back: send a board thread back to an earlier stage with a reason. remove: remove a thread from the board.',
+      'status: list board stages and cards for a workspace. send: place this thread (or thread_id, or a new worktree thread with title) onto the board. move: advance a board thread to another stage (respects stage gates). send_back: send a board thread back to an earlier stage with a reason. remove: remove a thread from the board.',
     ),
+  workspace: z
+    .string()
+    .max(200)
+    .optional()
+    .describe("Workspace id or name (defaults to this thread's workspace)."),
   project: z
     .string()
     .max(200)
     .optional()
-    .describe("Project id or name (defaults to this thread's project)."),
+    .describe('Deprecated alias for workspace.'),
   thread_id: z
     .string()
     .max(200)
@@ -64,22 +69,25 @@ export function boardToolProvider(
   function resolveProject(query?: string) {
     if (!query) {
       const t = ctx.store.thread(currentThreadId);
-      const p = t ? ctx.store.project(t.projectId) : undefined;
-      if (p && !ctx.bots.ofProject(p.id)) return p;
-      const first = ctx.store.projects.find(pr => !ctx.bots.ofProject(pr.id));
-      if (!first) throw new Error('No project found.');
+      const p = t ? ctx.store.workspace(t.workspaceId) : undefined;
+      if (p && !ctx.bots.ofWorkspace(p.id)) return p;
+      const first = ctx.store.workspaces.find(
+        pr => !ctx.bots.ofWorkspace(pr.id),
+      );
+
+      if (!first) throw new Error('No workspace found.');
 
       return first;
     }
 
     const q = query.trim().toLowerCase();
-    const match = ctx.store.projects.find(
+    const match = ctx.store.workspaces.find(
       p =>
-        !ctx.bots?.ofProject(p.id) &&
+        !ctx.bots?.ofWorkspace(p.id) &&
         (p.id === query || p.name.toLowerCase() === q),
     );
 
-    if (!match) throw new Error(`No project matches "${query}".`);
+    if (!match) throw new Error(`No workspace matches "${query}".`);
 
     return match;
   }
@@ -92,7 +100,7 @@ export function boardToolProvider(
     if (t.reviewOf)
       throw new Error('Review threads cannot be modified on the board.');
 
-    if (ctx.bots?.ofThread(t.id) || ctx.bots?.ofProject(t.projectId)) {
+    if (ctx.bots?.ofThread(t.id) || ctx.bots?.ofWorkspace(t.workspaceId)) {
       throw new Error('Bot threads cannot be modified on the board.');
     }
 
@@ -154,10 +162,10 @@ export function boardToolProvider(
 
           try {
             if (input.action === 'status') {
-              const p = resolveProject(input.project);
-              const stages = projectBoardStages(p.board);
+              const p = resolveProject(input.workspace ?? input.project);
+              const stages = workspaceBoardStages(p.board);
               const cards = ctx.store.threads
-                .filter(t => t.projectId === p.id && !t.archivedAt && t.board)
+                .filter(t => t.workspaceId === p.id && !t.archivedAt && t.board)
                 .map(t => {
                   const wt = t.worktreeId
                     ? p.worktrees?.find(w => w.id === t.worktreeId)
@@ -181,7 +189,7 @@ export function boardToolProvider(
               return ok(
                 JSON.stringify(
                   {
-                    project: {id: p.id, name: p.name},
+                    workspace: {id: p.id, name: p.name},
                     stages: stages.map(s => ({
                       id: s.id,
                       name: s.name,
@@ -198,9 +206,9 @@ export function boardToolProvider(
 
             if (input.action === 'send') {
               if (input.title) {
-                const p = resolveProject(input.project);
+                const p = resolveProject(input.workspace ?? input.project);
                 const res = await svc.sendToBoard({
-                  projectId: p.id,
+                  workspaceId: p.id,
                   title: input.title,
                   ...(input.prompt && {prompt: input.prompt}),
                   ...(input.stage && {stageId: input.stage}),
@@ -222,10 +230,10 @@ export function boardToolProvider(
                 {enforceBotReview: true},
               );
 
-              const project = ctx.store.project(thread.projectId);
+              const project = ctx.store.workspace(thread.workspaceId);
               const stageName =
                 (project
-                  ? projectBoardStages(project.board).find(
+                  ? workspaceBoardStages(project.board).find(
                       s => s.id === res.stageId,
                     )?.name
                   : undefined) ?? res.stageId;
@@ -255,9 +263,9 @@ export function boardToolProvider(
             // move or send_back
             const tid = input.thread_id ?? currentThreadId;
             const thread = requireManageableThread(tid);
-            const project = ctx.store.project(thread.projectId);
-            if (!project) return fail('Project not found.');
-            const stages = projectBoardStages(project.board);
+            const project = ctx.store.workspace(thread.workspaceId);
+            if (!project) return fail('Workspace not found.');
+            const stages = workspaceBoardStages(project.board);
 
             const curIdx = thread.board
               ? stages.findIndex(s => s.id === thread.board!.stageId)

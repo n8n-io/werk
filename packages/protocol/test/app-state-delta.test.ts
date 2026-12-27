@@ -1,24 +1,24 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {Workspace} from '../src/host-api/types.ts';
 import {
-  applyWorkspaceDelta,
-  diffWorkspace,
-  type WorkspaceChanges,
-  type WorkspaceCursor,
-  workspaceClient,
-  WorkspaceMirror,
-} from '../src/host-api/workspace-delta.ts';
+  applyAppStateDelta,
+  diffAppState,
+  type AppStateChanges,
+  type AppStateCursor,
+  appStateClient,
+  AppStateMirror,
+} from '../src/host-api/app-state-delta.ts';
+import type {AppState} from '../src/host-api/types.ts';
 
 const thread = (id: string, title = id) => ({id, title}) as never;
-const project = (id: string) => ({id, name: id}) as never;
+const workspace = (id: string) => ({id, name: id}) as never;
 
-const ws = (threads: string[], extra: Partial<Workspace> = {}): Workspace =>
+const ws = (threads: string[], extra: Partial<AppState> = {}): AppState =>
   ({
-    projects: [project('p')],
+    workspaces: [workspace('w')],
     threads: threads.map(id => thread(id)),
-    activeProjectId: 'p',
+    activeWorkspaceId: 'w',
     activeThreadId: null,
     activeWorktreeId: null,
     activePlacement: 'local',
@@ -26,14 +26,14 @@ const ws = (threads: string[], extra: Partial<Workspace> = {}): Workspace =>
     local: true,
     gitJobs: [],
     ...extra,
-  }) as Workspace;
+  }) as AppState;
 
 test('a diff carries only what changed, and applying it gives the next workspace', () => {
   const a = ws(['t1', 't2', 't3']);
   const b = ws(['t4', 't1', 't3'], {activeThreadId: 't4'});
   (b.threads[2] as {title: string}).title = 'renamed';
 
-  const diff = diffWorkspace(a, b)!;
+  const diff = diffAppState(a, b)!;
   assert.deepEqual(
     diff.threads?.put.map(t => t.id),
     ['t4', 't3'],
@@ -46,10 +46,10 @@ test('a diff carries only what changed, and applying it gives the next workspace
     'new first: order sent',
   );
 
-  assert.equal(diff.projects, undefined);
+  assert.equal(diff.workspaces, undefined);
   assert.deepEqual(diff.set, {activeThreadId: 't4'});
 
-  const applied = applyWorkspaceDelta(a, diff);
+  const applied = applyAppStateDelta(a, diff);
   assert.deepEqual(applied, b);
   assert.equal(
     applied.threads[1],
@@ -59,17 +59,17 @@ test('a diff carries only what changed, and applying it gives the next workspace
 });
 
 test('no diff when nothing changed; no order when puts and deletes explain it', () => {
-  assert.equal(diffWorkspace(ws(['a']), ws(['a'])), undefined);
-  const diff = diffWorkspace(ws(['a', 'b']), ws(['a', 'c']))!;
+  assert.equal(diffAppState(ws(['a']), ws(['a'])), undefined);
+  const diff = diffAppState(ws(['a', 'b']), ws(['a', 'c']))!;
   assert.equal(diff.threads?.order, undefined);
 });
 
 test('a mirror applies changes in order, ignores repeats and reports a gap', () => {
-  const c = (seq: number): WorkspaceCursor => ({epoch: 'e', seq});
-  const m = new WorkspaceMirror();
+  const c = (seq: number): AppStateCursor => ({epoch: 'e', seq});
+  const m = new AppStateMirror();
   assert.equal(m.receive({kind: 'delta', base: c(1), cursor: c(2)}), 'stale');
 
-  m.receive({kind: 'full', cursor: c(1), workspace: ws(['a'])});
+  m.receive({kind: 'full', cursor: c(1), state: ws(['a'])});
   const step = {
     kind: 'delta' as const,
     base: c(1),
@@ -78,12 +78,12 @@ test('a mirror applies changes in order, ignores repeats and reports a gap', () 
   };
 
   assert.deepEqual(
-    (m.receive(step) as Workspace).threads.map(t => t.id),
+    (m.receive(step) as AppState).threads.map(t => t.id),
     ['a', 'b'],
   );
 
   assert.deepEqual(
-    (m.receive(step) as Workspace).threads.map(t => t.id),
+    (m.receive(step) as AppState).threads.map(t => t.id),
     ['a', 'b'],
     'the same push twice (one per listener) applies once',
   );
@@ -100,12 +100,12 @@ test('a mirror applies changes in order, ignores repeats and reports a gap', () 
 });
 
 test('a client fetches the way from its copy once for every stale push', async () => {
-  const asked: (WorkspaceCursor | null)[] = [];
-  let answer: WorkspaceChanges = [
-    {kind: 'full', cursor: {epoch: 'e', seq: 3}, workspace: ws(['x'])},
+  const asked: (AppStateCursor | null)[] = [];
+  let answer: AppStateChanges = [
+    {kind: 'full', cursor: {epoch: 'e', seq: 3}, state: ws(['x'])},
   ];
 
-  const client = workspaceClient(async cursor => {
+  const client = appStateClient(async cursor => {
     asked.push(cursor);
     await new Promise(r => setTimeout(r, 5));
 
@@ -127,7 +127,7 @@ test('a client fetches the way from its copy once for every stale push', async (
   assert.deepEqual(one, two);
 
   answer = [];
-  const got: Workspace = await client.get();
+  const got: AppState = await client.get();
   assert.deepEqual(
     got.threads.map(t => t.id),
     ['x'],

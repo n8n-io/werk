@@ -75,7 +75,7 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({
+      const project = store.createWorkspace({
         name: 'Test Project',
         sources: [
           {kind: 'folder', path: folderA},
@@ -272,7 +272,7 @@ describe('archived thread auto-purge', () => {
       // Dirty orphaned worktree removed; worktree with recent archived thread kept.
       assert.equal(existsSync(wtExpiredDir), false);
       assert.equal(existsSync(wtKeptDir), true);
-      const updatedProject = store.project(project.id);
+      const updatedProject = store.workspace(project.id);
       assert.deepEqual(
         updatedProject?.worktrees?.map(w => w.id),
         ['wt-kept'],
@@ -307,7 +307,7 @@ describe('archived thread auto-purge', () => {
     });
 
     try {
-      const project = host.context.store.createProject({
+      const project = host.context.store.createWorkspace({
         name: 'Manual',
         sources: [],
       });
@@ -359,7 +359,7 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({name: 'Sweep', sources: []});
+      const project = store.createWorkspace({name: 'Sweep', sources: []});
       const liveThread = store.createThread(project.id, 'Live');
 
       const orphanOldId = randomUUID();
@@ -465,7 +465,7 @@ describe('archived thread auto-purge', () => {
     });
 
     try {
-      const project = cloudHost.context.store.createProject({
+      const project = cloudHost.context.store.createWorkspace({
         name: 'SyncProj',
         sources: [],
       });
@@ -609,7 +609,7 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({name: 'Doomed', sources: []});
+      const project = store.createWorkspace({name: 'Doomed', sources: []});
       const thread = store.createThread(project.id, 'Child');
       const wtDir = join(dataDir, 'worktrees', project.id, 'wt-1');
       mkdirSync(wtDir, {recursive: true});
@@ -632,7 +632,7 @@ describe('archived thread auto-purge', () => {
         JSON.stringify({drafts: {[thread.id]: 'unsent'}}),
       );
 
-      host.handlers.deleteProject(project.id);
+      host.handlers.deleteWorkspace(project.id);
       // Wait briefly for fire-and-forget async blob/draft cleanup in deleteProject.
       await new Promise(resolve => setTimeout(resolve, 100));
 
@@ -664,7 +664,11 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store, settings} = host.context;
-      const project = store.createProject({name: 'Setting Test', sources: []});
+      const project = store.createWorkspace({
+        name: 'Setting Test',
+        sources: [],
+      });
+
       const now = 1_800_000_000_000;
       const fiveDaysAgo = now - 5 * 86_400_000;
 

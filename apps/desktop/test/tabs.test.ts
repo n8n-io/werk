@@ -23,8 +23,8 @@ function fakeTerminals() {
   return {terminals, started, closed};
 }
 
-const main = {projectId: 'p', worktreeId: null};
-const worktree = {projectId: 'p', worktreeId: 'w'};
+const main = {workspaceId: 'p', worktreeId: null};
+const worktree = {workspaceId: 'p', worktreeId: 'w'};
 const roku = {name: 'roku', path: '/code/roku'};
 
 test('each checkout has its own tabs, and several terminals can share a folder', () => {

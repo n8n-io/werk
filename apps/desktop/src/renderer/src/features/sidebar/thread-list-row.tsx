@@ -25,7 +25,7 @@ import {
 import {menuMetaClass} from '@/components/ui/menu-styles';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {ModMenuItems, ModThreadBadges, useModUiContext} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
@@ -133,7 +133,7 @@ export const ThreadListRow = memo(function ThreadListRow({
     onOpen?.();
     host
       .newThread(
-        thread.projectId,
+        thread.workspaceId,
         thread.worktreeId,
         thread.placement ?? 'local',
         thread.id,
@@ -143,10 +143,10 @@ export const ThreadListRow = memo(function ThreadListRow({
 
   // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
   // issue than its worktree's. Only in a project's tree, which knows the issues.
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const {snapshot: modUi} = useModUiContext();
   const modMenus = modUi.threadMenus;
-  const groupBy = useThreadGroupBy(thread.projectId);
+  const groupBy = useThreadGroupBy(thread.workspaceId);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
@@ -235,7 +235,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             <ModMenuItems
               items={modMenus}
               kind="thread-menu"
-              context={{threadId: thread.id, projectId: thread.projectId}}
+              context={{threadId: thread.id, workspaceId: thread.workspaceId}}
               Item={Item}
             />
           </>

@@ -218,7 +218,7 @@ describe('Approval resolution journaling and crash recovery', () => {
     });
 
     try {
-      const project = host.context.store.createProject({
+      const project = host.context.store.createWorkspace({
         name: 'Approval Recovery',
         sources: [{kind: 'folder', path: repoDir}],
       });

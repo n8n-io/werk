@@ -26,7 +26,9 @@ export interface ModBotInfo {
   name: string;
   job: string;
   threadId: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
 }
 
 /** Bot lifecycle and delegation events emitted to host mods. */
@@ -47,7 +49,9 @@ export interface BotPromptAddition {
 /** Context passed to a mod's `extendThreadPrompt` hook. */
 export interface ModThreadPromptContext {
   threadId: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   branch?: string;
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
@@ -56,7 +60,9 @@ export interface ModThreadPromptContext {
 /** Context passed to a mod-registered agent tool's `run` handler. */
 export interface ModToolRunContext {
   threadId: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
   signal: AbortSignal;
@@ -130,6 +136,8 @@ export interface ModCreateThreadInput {
   /** Initial title for the thread. */
   title?: string;
   /** Workspace to create the thread in; defaults to the most recently active non-bot workspace. */
+  workspaceId?: string;
+  /** @deprecated Use workspaceId */
   projectId?: string;
   /** Optional grouping key used by the mod to organize its threads (e.g. an agent or MCP slug). */
   groupKey?: string;
@@ -144,7 +152,9 @@ export interface ModCreateThreadInput {
 export interface ModCreatedThreadInfo {
   id: string;
   title: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   groupKey?: string;
   updatedAt: number;
 }
@@ -153,6 +163,8 @@ export interface ModDraftThreadInput {
   /** The text put in the box, for the user to edit and send. */
   prompt: string;
   /** Workspace to open it in; defaults to the most recently active non-bot workspace when omitted. */
+  workspaceId?: string;
+  /** @deprecated Use workspaceId */
   projectId?: string;
   /** A command or menu context's threadId: the new thread opens where that one works. */
   threadId?: string;
@@ -174,7 +186,7 @@ export interface ModWorkspaceDir {
   path: string;
 }
 
-export interface ModProjectInfo {
+export interface ModWorkspaceInfo {
   id: string;
   name: string;
   dirs: string[];
@@ -183,7 +195,7 @@ export interface ModProjectInfo {
 export interface ModThreadInfo {
   id: string;
   title: string;
-  projectId: string;
+  workspaceId: string;
   branch?: string;
   running: boolean;
   updatedAt: number;
@@ -484,8 +496,10 @@ export interface HostModContext {
   };
   /** Read-only workspace and thread metadata. */
   readonly workspace: {
-    projects(): ModProjectInfo[];
-    threads(projectId?: string): ModThreadInfo[];
+    workspaces(): ModWorkspaceInfo[];
+    /** @deprecated Use workspaces() */
+    projects(): ModWorkspaceInfo[];
+    threads(workspaceId?: string): ModThreadInfo[];
   };
   /** Direct access to connected MCP servers declared in `mod.json` (`mcp` / `mcpSlots`). Read needs `mcp.read`; writes need `mcp.write` and user confirmation. */
   readonly mcp: {

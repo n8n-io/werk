@@ -18,12 +18,12 @@ const plural = (n: number) => `${n} ${n === 1 ? 'thread' : 'threads'}`;
  * `page` fills a new thread's page, under the mascot; `banner` sits above an open thread's composer.
  */
 export function WorktreeErrorCard({
-  projectId,
+  workspaceId,
   worktree,
   threads,
   layout = 'banner',
 }: {
-  projectId: string;
+  workspaceId: string;
   worktree: Worktree;
   /** How many threads work in the worktree, the open one included. */
   threads: number;
@@ -40,7 +40,7 @@ export function WorktreeErrorCard({
     setBusy(to);
     setError(null);
     void host
-      .removeWorktree(projectId, worktree.id, {threads: to, force: false})
+      .removeWorktree(workspaceId, worktree.id, {threads: to, force: false})
       .catch((err: unknown) => {
         setError(ipcErrorMessage(err));
         setBusy(null);

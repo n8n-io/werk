@@ -166,13 +166,13 @@ test('loop -p runs one unattended turn in the folder’s project and prints the 
   assert.equal(code, 0);
   assert.equal(stdout, 'Hello from the fake model.\n');
 
-  const workspace = await booted.client.invoke('getWorkspace');
-  const project = workspace.projects.find(p =>
+  const workspace = await booted.client.invoke('getAppState');
+  const project = workspace.workspaces.find(p =>
     p.sources.some(s => s.kind === 'folder' && s.path === work),
   );
 
   assert.ok(project, 'the folder became a project');
-  assert.ok(workspace.threads.some(t => t.projectId === project.id));
+  assert.ok(workspace.threads.some(t => t.workspaceId === project.id));
 
   // Nobody is there to ask.
   const turn = (await fakeRequests()).find(r => r.model === 'fake-main');

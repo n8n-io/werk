@@ -27,8 +27,8 @@ export type {
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
-import type {ProjectBoard, ThreadBoardState} from './board.ts';
-import type {ProjectHook, ProjectScript} from './scripts.ts';
+import type {ThreadBoardState, WorkspaceBoard} from './board.ts';
+import type {WorkspaceHook, WorkspaceScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
 
 /** Read-only status of an existing local CLI subscription session (e.g. Claude Code). */
@@ -130,7 +130,7 @@ export type Source = FolderSource | RepoSource;
 export type SourceKind = Source['kind'];
 
 /** In the picker's order: two rows of eight, around the hue wheel, then the neutrals. */
-export const PROJECT_COLORS = [
+export const WORKSPACE_COLORS = [
   'red',
   'orange',
   'yellow',
@@ -148,16 +148,16 @@ export const PROJECT_COLORS = [
   'gray',
   'white',
 ] as const;
-export type ProjectColor = (typeof PROJECT_COLORS)[number];
+export type WorkspaceColor = (typeof WORKSPACE_COLORS)[number];
 
 /** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
-export const MAX_PROJECT_IMAGE_CHARS = 200_000;
+export const MAX_WORKSPACE_IMAGE_CHARS = 200_000;
 
 /** Largest side, in pixels, a raster project icon is scaled down to; keeps tiles sharp on 2x/3x displays. */
-export const PROJECT_ICON_RASTER_SIZE = 128;
+export const WORKSPACE_ICON_RASTER_SIZE = 128;
 
 /** Data URLs allowed for a project's custom icon image (PNG, JPEG, WebP, GIF or SVG). */
-export const PROJECT_IMAGE_DATA_URL_RE =
+export const WORKSPACE_IMAGE_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/;
 
 /** What new worktrees copy from the main checkout until the account-wide setting is changed. */
@@ -186,10 +186,10 @@ export function worktreeCopyPatterns(
 }
 
 /** How a project is shown in the sidebar and title bar. */
-export interface ProjectIcon {
+export interface WorkspaceIcon {
   /** One of `PROJECT_GLYPHS`, any Lucide icon name in kebab-case, or an emoji; see `isProjectGlyph`. */
   glyph: string;
-  color: ProjectColor;
+  color: WorkspaceColor;
   /** An uploaded image as a data URL (PNG, JPEG, WebP, GIF or SVG); shown instead of the glyph when set. */
   image?: string;
   /** Draws the icon on a rounded tile filled with its color, like an app icon. */
@@ -244,7 +244,7 @@ export type WorktreeLocation = {kind: 'repo'} | {kind: 'folder'; path: string};
  * A project's Cloud: its own checkout and worktrees on one cloud machine per project, which mirrors Local. Null until
  * the user sets it up.
  */
-export interface ProjectCloud {
+export interface WorkspaceCloud {
   /** `setting-up` while the setup thread is getting the machine ready; `ready` once it has finished. */
   state: 'setting-up' | 'ready';
   /** The thread that set the machine up. */
@@ -375,17 +375,17 @@ export interface WorkspaceGroup {
 }
 
 /** A folder without a Git checkout hosts project threads directly. */
-export function usesProjectThreads(project: {
+export function usesWorkspaceThreads(workspace: {
   sources: readonly Pick<Source, 'kind' | 'repo'>[];
   worktrees?: readonly Pick<Worktree, 'id'>[];
 }): boolean {
   return (
-    !project.worktrees?.length &&
-    !project.sources.some(s => s.kind === 'repo' || s.repo)
+    !workspace.worktrees?.length &&
+    !workspace.sources.some(s => s.kind === 'repo' || s.repo)
   );
 }
 
-export interface Project {
+export interface Workspace {
   /** The implicit 'default' group also contains every worktree not assigned to another group. */
   groups?: WorkspaceGroup[];
   id: string;
@@ -393,7 +393,7 @@ export interface Project {
   /** In order; the first folder is where shell commands run by default. */
   sources: Source[];
   /** Absent until the user picks one; the default stack icon is shown instead. */
-  icon?: ProjectIcon;
+  icon?: WorkspaceIcon;
   worktrees: Worktree[];
   createdAt: number;
   /** Before committing, show which files other threads changed too and ask what to do with them. Off when absent. */
@@ -412,13 +412,13 @@ export interface Project {
   /** Per-project override for cloud machine size; absent follows the account default. */
   machineSize?: CloudMachineSize;
   /** Its Cloud place; null until set up. */
-  cloud: ProjectCloud | null;
+  cloud: WorkspaceCloud | null;
   /** Named shell commands that can be run on demand from the Scripts panel. */
-  scripts?: ProjectScript[];
+  scripts?: WorkspaceScript[];
   /** Lifecycle hooks that run automatically on worktree or agent events. */
-  hooks?: ProjectHook[];
+  hooks?: WorkspaceHook[];
   /** Custom board stages; defaults to Plan -> Build -> Review -> Ship when absent. */
-  board?: ProjectBoard;
+  board?: WorkspaceBoard;
   /** Set on a bot's backing project; absent on user workspaces. */
   botId?: string;
 }
@@ -476,7 +476,7 @@ export interface LinearIssue {
 }
 
 /** The Linear issues a project's threads link to, and the statuses of their teams. */
-export interface ProjectIssues {
+export interface WorkspaceIssues {
   /** By issue identifier. */
   issues: Record<string, LinearIssue>;
   /** By team key, in the team's display order within each status type. */
@@ -487,7 +487,7 @@ export interface ProjectIssues {
 
 export interface ThreadSummary {
   id: string;
-  projectId: string;
+  workspaceId: string;
   /** Named project for a thread without a worktree. Absent for Default. */
   workspaceGroupId?: string;
   /** The user pinned it: it stays at the top of its project. Any thread may be, several per project. */
@@ -541,10 +541,10 @@ export interface ThreadSummary {
   issue?: ThreadIssueLink;
 }
 
-export interface Workspace {
-  projects: Project[];
+export interface AppState {
+  workspaces: Workspace[];
   threads: ThreadSummary[];
-  activeProjectId: string | null;
+  activeWorkspaceId: string | null;
   /** Null while a project is selected but its next thread hasn't started yet, or while its Overview or Board is open. */
   activeThreadId: string | null;
   /** The active project's Overview is open: no thread is, not even a blank one. */
@@ -579,7 +579,7 @@ export interface Workspace {
  */
 export interface GitJob {
   id: string;
-  projectId: string;
+  workspaceId: string;
   /** Its place: a worktree, or null for the main checkout on `placement`. */
   worktreeId: string | null;
   placement: Placement;
@@ -1018,7 +1018,7 @@ export interface UsageEntry {
   day: string;
   /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
   botId?: string;
   feature: UsageFeature;
@@ -1083,7 +1083,7 @@ export interface UsageHourlyEntry {
   hourStartMs: number;
   /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
   botId?: string;
   feature: UsageFeature;
@@ -1120,7 +1120,7 @@ export interface ThreadEventsSince {
 
 /** The agent context for the active project and thread. */
 export interface SessionInfo {
-  projectId: string | null;
+  workspaceId: string | null;
   threadId: string | null;
   modelLabel: string | null;
   /** The model this thread runs on, matching `ModelSummary.id`. */
@@ -1152,7 +1152,7 @@ export interface SessionInfo {
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
   /** Where the fix for `error` lives (`'thread'` when loading the thread itself failed). */
-  errorSource: 'project' | 'settings' | 'cloud' | 'thread' | null;
+  errorSource: 'workspace' | 'settings' | 'cloud' | 'thread' | null;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
   /**
@@ -1242,7 +1242,7 @@ export interface TerminalTab {
 
 /** The tabs of one place: a project's Local (`worktreeId` null) or one of its worktrees. */
 export interface PlaceTabs {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   /** Whose tabs: this computer's (absent or `local`) or the project's cloud machine's. */
   placement?: Placement;

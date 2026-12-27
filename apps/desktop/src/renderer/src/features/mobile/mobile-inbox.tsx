@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {memo, useEffect, useMemo} from 'react';
 
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
@@ -38,7 +38,7 @@ export const MobileInboxView = memo(function MobileInboxView({
   onNewThread,
 }: {
   projectsCount: number;
-  projectById: Map<string, Project>;
+  projectById: Map<string, Workspace>;
   worktreeNameById: Map<string, string>;
   isCloudOnly: boolean;
   cloudThreads: ThreadSummary[];
@@ -185,7 +185,7 @@ export const MobileInboxView = memo(function MobileInboxView({
               <MobileThreadRow
                 key={t.id}
                 thread={t}
-                project={projectById.get(t.projectId)}
+                project={projectById.get(t.workspaceId)}
                 worktreeName={
                   t.worktreeId ? worktreeNameById.get(t.worktreeId) : undefined
                 }
@@ -258,7 +258,7 @@ export const MobileInboxView = memo(function MobileInboxView({
               <MobileThreadRow
                 key={t.id}
                 thread={t}
-                project={projectById.get(t.projectId)}
+                project={projectById.get(t.workspaceId)}
                 worktreeName={
                   t.worktreeId ? worktreeNameById.get(t.worktreeId) : undefined
                 }

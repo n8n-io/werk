@@ -125,7 +125,7 @@ export function useGitState(
 ): GitActions {
   const threadId = typeof at === 'string' ? at : null;
   const key =
-    at && (typeof at === 'string' ? at : `${at.projectId}:${at.worktreeId}`);
+    at && (typeof at === 'string' ? at : `${at.workspaceId}:${at.worktreeId}`);
 
   const [entry, setEntry] = useState<{
     key: string | null;

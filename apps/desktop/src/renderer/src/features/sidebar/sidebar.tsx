@@ -1,19 +1,19 @@
 import type {
   BranchPr,
-  Project,
   Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
 import {ModStatusPills} from '@/features/mods';
+import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {
   ProjectGlyph,
   type ProjectTabId,
   useProjectTabs,
-} from '@/features/projects';
-import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
+} from '@/features/workspaces';
 import {useStableCallback} from '@/lib/hooks';
 import type {Place} from '@/lib/places';
 
@@ -49,7 +49,7 @@ export function Sidebar({
   onCloseRail,
   botsSection,
   projectTab,
-  projectName,
+  workspaceName,
   projectIcon,
   onProjectTab,
   onCloseProject,
@@ -65,12 +65,12 @@ export function Sidebar({
   /** What the rail picked: Home or a project. */
   section: ColumnSection;
   /** The workspace as the column shows it: no thread or project marked open while a page covers the thread. */
-  workspace: Workspace;
+  workspace: AppState;
   /** The project the app is in, which Home's New thread starts in and whose worktrees stay mounted under Home. */
   currentProjectId: string | null;
   /** Home's New thread: a thread in the current project, where the user is in it. */
   onNewThread?: () => void;
-  onEditProject: (project: Project, tab?: ProjectTabId) => void;
+  onEditProject: (project: Workspace, tab?: ProjectTabId) => void;
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
@@ -84,9 +84,9 @@ export function Sidebar({
   botsSection?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
-  projectName: string;
+  workspaceName: string;
   /** The edited project's icon, shown before its name as in the project column's header. */
-  projectIcon?: Project['icon'];
+  projectIcon?: Workspace['icon'];
   onProjectTab: (tab: ProjectTabId) => void;
   onCloseProject: () => void;
   /** Non-null while the context details page is open; the sidebar then lists the thread's user messages. */
@@ -125,10 +125,10 @@ export function Sidebar({
 }) {
   const {projectById, liveThreads} = useMemo(
     () => ({
-      projectById: new Map(workspace.projects.map(p => [p.id, p])),
+      projectById: new Map(workspace.workspaces.map(p => [p.id, p])),
       liveThreads: workspace.threads.filter(t => !t.archivedAt),
     }),
-    [workspace.projects, workspace.threads],
+    [workspace.workspaces, workspace.threads],
   );
 
   const settingsTabs = useSettingsTabs();
@@ -295,7 +295,7 @@ export function Sidebar({
         {/* The project column's own header (h-10, its glyph), so opening settings doesn't shift the name. */}
         <SidebarTop
           className="h-10"
-          title={projectName}
+          title={workspaceName}
           icon={
             <span className="-mx-1 flex size-6 shrink-0 items-center justify-center">
               <ProjectGlyph icon={projectIcon} size={15} />
@@ -332,7 +332,9 @@ export function Sidebar({
   );
 
   const shownProject =
-    section.kind === 'project' ? projectById.get(section.projectId) : undefined;
+    section.kind === 'workspace'
+      ? projectById.get(section.workspaceId)
+      : undefined;
 
   const currentProject = currentProjectId
     ? projectById.get(currentProjectId)

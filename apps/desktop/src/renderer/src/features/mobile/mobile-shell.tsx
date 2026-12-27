@@ -1,8 +1,8 @@
 import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import type {
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   AlertTriangleIcon,
@@ -39,9 +39,9 @@ import {
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
 import {useModUiContext} from '@/features/mods';
-import {type ProjectTabId, useProjectTabs} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
+import {type ProjectTabId, useProjectTabs} from '@/features/workspaces';
 import {archiveThreads} from '@/lib/archive';
 import {
   host,
@@ -143,10 +143,10 @@ export function MobileShell({
   // Main content rendered by App
   mainContent,
 }: {
-  workspace: Workspace;
-  listedWorkspace: Workspace;
+  workspace: AppState;
+  listedWorkspace: AppState;
   threadsByProject: Map<string, ThreadSummary[]>;
-  project: Project | undefined;
+  project: Workspace | undefined;
   thread: ThreadSummary | undefined;
   place: Place | null;
   placeLabel: string | null;
@@ -160,7 +160,7 @@ export function MobileShell({
   onSettingsTab: (tab: SettingsTabId) => void;
   railNav: {title: string; label: string; content: ReactNode} | null;
   showingUsage: boolean;
-  editingProject: Project | null | undefined;
+  editingProject: Workspace | null | undefined;
   projectTab: ProjectTabId;
   onProjectTab: (tab: ProjectTabId) => void;
   hubTitle: string | null;
@@ -169,7 +169,7 @@ export function MobileShell({
   showingContext: boolean;
   showingNewArtifact: boolean;
   onNewThread: (
-    projectId?: string,
+    workspaceId?: string,
     worktreeId?: string,
     placement?: 'local' | 'cloud',
   ) => void;
@@ -177,7 +177,7 @@ export function MobileShell({
   readOnly?: boolean;
   hasGit?: boolean;
   onNewProject: () => void;
-  onEditProject: (project: Project) => void;
+  onEditProject: (project: Workspace) => void;
   onOpenBot: (bot: Bot) => void;
   onNewBot: () => void;
   onBotSettings: (bot: Bot) => void;
@@ -438,22 +438,22 @@ export function MobileShell({
   const projectTabs = useProjectTabs();
 
   const projectById = useMemo(
-    () => new Map(listedWorkspace.projects.map(p => [p.id, p])),
-    [listedWorkspace.projects],
+    () => new Map(listedWorkspace.workspaces.map(p => [p.id, p])),
+    [listedWorkspace.workspaces],
   );
 
   // Pre-index all worktree names by ID for O(1) lookup in thread rows.
   const worktreeNameById = useMemo(() => {
     const map = new Map<string, string>();
 
-    for (const p of listedWorkspace.projects) {
+    for (const p of listedWorkspace.workspaces) {
       for (const w of p.worktrees) {
         map.set(w.id, w.name);
       }
     }
 
     return map;
-  }, [listedWorkspace.projects]);
+  }, [listedWorkspace.workspaces]);
 
   const botThreadById = useMemo(
     () => indexThreadsById(botThreads),
@@ -522,8 +522,8 @@ export function MobileShell({
     () =>
       (viewedProjectId ? projectById.get(viewedProjectId) : undefined) ??
       project ??
-      listedWorkspace.projects[0],
-    [viewedProjectId, projectById, project, listedWorkspace.projects],
+      listedWorkspace.workspaces[0],
+    [viewedProjectId, projectById, project, listedWorkspace.workspaces],
   );
 
   const openThreadItem = useCallback(
@@ -542,7 +542,7 @@ export function MobileShell({
         targetProjectId ??
         (fromProject
           ? viewedProject?.id
-          : (project?.id ?? listedWorkspace.projects[0]?.id));
+          : (project?.id ?? listedWorkspace.workspaces[0]?.id));
 
       onNewThread(targetId, undefined, isCloudOnly ? 'cloud' : undefined);
       setReturnToProject(fromProject);
@@ -551,7 +551,7 @@ export function MobileShell({
     [
       viewedProject?.id,
       project?.id,
-      listedWorkspace.projects,
+      listedWorkspace.workspaces,
       onNewThread,
       isCloudOnly,
       navigateScreen,
@@ -591,8 +591,8 @@ export function MobileShell({
   ]);
 
   const handleOpenProject = useCallback(
-    (projectId: string) => {
-      setViewedProjectId(projectId);
+    (workspaceId: string) => {
+      setViewedProjectId(workspaceId);
       navigateScreen('project');
     },
     [navigateScreen],
@@ -780,7 +780,7 @@ export function MobileShell({
         >
           {tab === 'inbox' && (
             <MobileInboxView
-              projectsCount={listedWorkspace.projects.length}
+              projectsCount={listedWorkspace.workspaces.length}
               projectById={projectById}
               worktreeNameById={worktreeNameById}
               isCloudOnly={isCloudOnly}
@@ -804,7 +804,7 @@ export function MobileShell({
 
           {tab === 'workspaces' && (
             <MobileWorkspacesView
-              projects={listedWorkspace.projects}
+              projects={listedWorkspace.workspaces}
               threadsByProject={threadsByProject}
               isCloudOnly={isCloudOnly}
               cloudThreads={cloudThreads}
@@ -812,8 +812,8 @@ export function MobileShell({
               origin={origin}
               onOriginChange={handleOriginChange}
               onOpenProject={handleOpenProject}
-              onNewThreadInProject={projectId =>
-                startNewThread(false, projectId)
+              onNewThreadInProject={workspaceId =>
+                startNewThread(false, workspaceId)
               }
               onNewProject={handleNewProject}
             />
@@ -1374,7 +1374,7 @@ export function MobileShell({
         thread={actionsTarget?.thread ?? null}
         project={
           actionsTarget
-            ? projectById.get(actionsTarget.thread.projectId)
+            ? projectById.get(actionsTarget.thread.workspaceId)
             : undefined
         }
         worktreeName={

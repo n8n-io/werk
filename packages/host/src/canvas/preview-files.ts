@@ -24,7 +24,7 @@ const LEGACY_DIR = '.rokura';
  * Picks the per-project data folder: `.n8n-werk` for new projects, or an existing `.n8n-loop` kept in place so
  * existing repos and in-flight threads don't split pages across two folders.
  */
-export function projectAppDataDir(projectDir: string): string {
+function projectAppDataDir(projectDir: string): string {
   if (
     !existsSync(join(projectDir, APP_DATA_DIR)) &&
     existsSync(join(projectDir, LEGACY_APP_DATA_DIR))

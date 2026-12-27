@@ -1,5 +1,5 @@
 import type {ModRailHeaderAction} from '@n8n-werk/protocol/host-api/mods';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   BotIcon,
   ChartColumnIcon,
@@ -14,14 +14,14 @@ import {createElement, type ComponentProps, type ReactNode} from 'react';
 import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {modIcon} from '@/features/mods';
+import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {useGroupPage} from '@/features/workspace-groups/state';
 import {
   PROJECT_TABS,
   ProjectGlyph,
   type ProjectTabId,
   sourceDetail,
-} from '@/features/projects';
-import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
-import {useGroupPage} from '@/features/workspace-groups/state';
+} from '@/features/workspaces';
 import {host} from '@/lib/host';
 import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
@@ -73,14 +73,14 @@ export function Titlebar({
   /** The project section being shown, or null outside project editing. */
   projectTab: ProjectTabId | null;
   /** The project being edited, if any. */
-  projectSettings: Project | undefined;
+  projectSettings: Workspace | undefined;
   /** The new-project form is open; the breadcrumb names it instead of the thread. */
   creatingProject?: boolean;
   /** The project's Overview is open: the breadcrumb ends on it instead of a thread. */
   overview?: boolean;
   /** The project's Board is open: the breadcrumb ends on it instead of a thread. */
   board?: boolean;
-  project: Project | undefined;
+  project: Workspace | undefined;
   /**
    * Where the thread works, for a git project: Local's branch, a worktree, or Cloud. Shown after the project name in
    * the same step, which then starts a new thread there. Absent for a project without git, so its path says nothing

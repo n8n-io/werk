@@ -14,7 +14,7 @@ import {
 function makeThread(overrides: Partial<ThreadSummary> = {}): ThreadSummary {
   return {
     id: 't-1',
-    projectId: 'p-1',
+    workspaceId: 'p-1',
     title: 'Thread',
     status: 'idle',
     unread: false,

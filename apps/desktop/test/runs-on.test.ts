@@ -9,7 +9,7 @@ const start = {
   threadId: 't-1',
   title: 'Write notes',
   prompt: 'Draft them.',
-  projectId: 'p-1',
+  workspaceId: 'p-1',
   worktreeId: null,
   placement: 'local' as const,
   places: [],

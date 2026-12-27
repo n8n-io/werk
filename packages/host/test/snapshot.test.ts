@@ -41,7 +41,7 @@ describe('storage snapshot export/import', () => {
 
     const thread = {
       id: 'thread-1',
-      projectId: 'proj-1',
+      workspaceId: 'proj-1',
       title: 'Hello',
       createdAt: 101,
       updatedAt: 102,
@@ -50,11 +50,15 @@ describe('storage snapshot export/import', () => {
     };
 
     await local.workspace.write({
-      projects: {put: [project], delete: []},
+      workspaces: {put: [project], delete: []},
       threads: {put: [thread], delete: []},
       selection: {
         put: [
-          {id: 'active', activeThreadId: 'thread-1', activeProjectId: 'proj-1'},
+          {
+            id: 'active',
+            activeThreadId: 'thread-1',
+            activeWorkspaceId: 'proj-1',
+          },
         ],
         delete: [],
       },
@@ -90,7 +94,7 @@ describe('storage snapshot export/import', () => {
     // Import into a cloud account that already has another project & thread (merge mode).
     const cloud = memoryStorage();
     await cloud.workspace.write({
-      projects: {
+      workspaces: {
         put: [{id: 'proj-existing', name: 'Existing', dirs: [], createdAt: 50}],
         delete: [],
       },
@@ -98,7 +102,7 @@ describe('storage snapshot export/import', () => {
 
     await importStorageSnapshot(cloud, snapshot, 'merge', cloudCipher);
 
-    const cloudProjects = await cloud.workspace.load('projects');
+    const cloudProjects = await cloud.workspace.load('workspaces');
     assert.equal(cloudProjects.length, 2);
 
     const cloudAuth = JSON.parse((await cloud.documents.read('auth.json'))!);
@@ -116,7 +120,7 @@ describe('storage snapshot export/import', () => {
     const downloaded = await exportStorageSnapshot(cloud, cloudCipher);
     const signedOutLocal = memoryStorage();
     await signedOutLocal.workspace.write({
-      projects: {
+      workspaces: {
         put: [{id: 'stale', name: 'Stale', dirs: [], createdAt: 1}],
         delete: [],
       },
@@ -129,7 +133,7 @@ describe('storage snapshot export/import', () => {
       localCipher,
     );
 
-    const finalProjects = await signedOutLocal.workspace.load('projects');
+    const finalProjects = await signedOutLocal.workspace.load('workspaces');
     assert.deepEqual(finalProjects.map(r => (r as {id: string}).id).sort(), [
       'proj-1',
       'proj-existing',
@@ -170,7 +174,7 @@ describe('storage snapshot export/import', () => {
           put: [
             {
               id: 'thread-1',
-              projectId: 'p1',
+              workspaceId: 'p1',
               title: 'Old title',
               createdAt: 10,
               updatedAt: 100,
@@ -179,7 +183,7 @@ describe('storage snapshot export/import', () => {
             },
             {
               id: 'thread-2',
-              projectId: 'p1',
+              workspaceId: 'p1',
               title: 'Cloud newer',
               createdAt: 10,
               updatedAt: 300,
@@ -210,7 +214,7 @@ describe('storage snapshot export/import', () => {
           put: [
             {
               id: 'thread-1',
-              projectId: 'p1',
+              workspaceId: 'p1',
               title: 'Updated locally',
               createdAt: 10,
               updatedAt: 200,
@@ -219,7 +223,7 @@ describe('storage snapshot export/import', () => {
             },
             {
               id: 'thread-2',
-              projectId: 'p1',
+              workspaceId: 'p1',
               title: 'Stale local',
               createdAt: 10,
               updatedAt: 150,
@@ -317,7 +321,7 @@ describe('storage snapshot export/import', () => {
     const cloud = memoryStorage();
 
     await local.workspace.write({
-      projects: {
+      workspaces: {
         put: [
           {
             id: 'p1',
@@ -354,7 +358,7 @@ describe('storage snapshot export/import', () => {
     });
 
     await cloud.workspace.write({
-      projects: {
+      workspaces: {
         put: [
           {
             id: 'p1',
@@ -378,7 +382,7 @@ describe('storage snapshot export/import', () => {
     const localMeta = await exportSyncMeta(local);
     await importSyncMeta(cloud, localMeta, 'merge');
 
-    const cloudProjects = (await cloud.workspace.load('projects')) as {
+    const cloudProjects = (await cloud.workspace.load('workspaces')) as {
       id: string;
       sources: {id: string; path?: string; repo?: {remote?: string}}[];
       cloud?: {boxId?: string};
@@ -401,7 +405,7 @@ describe('storage snapshot export/import', () => {
     const cloudMeta = await exportSyncMeta(cloud);
     await importSyncMeta(local, cloudMeta, 'replace');
 
-    const localProjects = (await local.workspace.load('projects')) as {
+    const localProjects = (await local.workspace.load('workspaces')) as {
       id: string;
       sources: {id: string; path?: string}[];
       worktrees?: {id: string; repos: {repoRoot?: string; path?: string}[]}[];

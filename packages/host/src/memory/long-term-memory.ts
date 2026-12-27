@@ -25,15 +25,15 @@ export interface ThreadMemoryScopes extends ProjectMemoryScopes {
 }
 
 /** Whether the project's threads use long-term memory; on unless the user turned it off. */
-export function memoryOn(store: WorkspaceStore, projectId: string): boolean {
-  return !store.projects.find(p => p.id === projectId)?.memoryOff;
+export function memoryOn(store: WorkspaceStore, workspaceId: string): boolean {
+  return !store.workspaces.find(p => p.id === workspaceId)?.memoryOff;
 }
 
 export function projectMemoryScopes(
   _store: WorkspaceStore,
-  projectId: string,
+  workspaceId: string,
 ): ProjectMemoryScopes {
-  return {project: {kind: 'project', projectId}, alsoRead: []};
+  return {project: {kind: 'workspace', workspaceId}, alsoRead: []};
 }
 
 /**
@@ -42,16 +42,16 @@ export function projectMemoryScopes(
  */
 export function groupMemoryScopes(
   store: WorkspaceStore,
-  projectId: string,
+  workspaceId: string,
   projectsOn: boolean,
 ): Extract<MemoryScope, {kind: 'group'}>[] {
   if (!projectsOn) return [];
-  const project = store.project(projectId);
+  const project = store.workspace(workspaceId);
   if (!project || project.memoryOff) return [];
 
   return (project.groups ?? [])
     .filter(g => g.id !== 'default')
-    .map(g => ({kind: 'group', projectId, groupId: g.id}));
+    .map(g => ({kind: 'group', workspaceId, groupId: g.id}));
 }
 
 /**
@@ -61,18 +61,18 @@ export function groupMemoryScopes(
  */
 export function threadMemoryScopes(
   store: WorkspaceStore,
-  projectId: string,
+  workspaceId: string,
   threadId: string,
   projectsOn: boolean,
 ): ThreadMemoryScopes {
-  const scopes = projectMemoryScopes(store, projectId);
-  const project = store.project(projectId);
+  const scopes = projectMemoryScopes(store, workspaceId);
+  const project = store.workspace(workspaceId);
   const thread = store.thread(threadId);
   if (
     !projectsOn ||
     !project ||
     project.memoryOff ||
-    thread?.projectId !== projectId
+    thread?.workspaceId !== workspaceId
   )
     return scopes;
 
@@ -91,7 +91,7 @@ export function threadMemoryScopes(
   )
     return scopes;
 
-  const group: MemoryScope = {kind: 'group', projectId, groupId};
+  const group: MemoryScope = {kind: 'group', workspaceId, groupId};
 
   return {...scopes, group, alsoRead: [...scopes.alsoRead, group]};
 }
@@ -107,7 +107,7 @@ export function staleGroupProposal(
 ): string | undefined {
   const {scope, source} = proposal;
   if (scope.kind !== 'group') return undefined;
-  const project = store.project(scope.projectId);
+  const project = store.workspace(scope.workspaceId);
   if (
     !projectsOn ||
     !project ||
@@ -118,7 +118,7 @@ export function staleGroupProposal(
   if (!source.startsWith('thread:')) return undefined;
   const now = threadMemoryScopes(
     store,
-    scope.projectId,
+    scope.workspaceId,
     source.slice('thread:'.length),
     projectsOn,
   ).group;
@@ -146,7 +146,7 @@ async function readPendingGroupDeletes(
         Boolean(item) &&
         typeof item === 'object' &&
         item.kind === 'group' &&
-        typeof item.projectId === 'string' &&
+        typeof item.workspaceId === 'string' &&
         typeof item.groupId === 'string',
     );
   } catch {
@@ -211,7 +211,9 @@ export async function flushGroupMemoryCleanup(
   for (const scope of pending) {
     // Safety guard: never wipe memory for a group that still exists.
     if (
-      store?.project(scope.projectId)?.groups?.some(g => g.id === scope.groupId)
+      store
+        ?.workspace(scope.workspaceId)
+        ?.groups?.some(g => g.id === scope.groupId)
     )
       continue;
 
@@ -220,7 +222,7 @@ export async function flushGroupMemoryCleanup(
     } catch (err) {
       remaining.push(scope);
       console.warn(
-        `[memory] could not delete memory for removed project ${scope.projectId}/${scope.groupId}; will retry on next startup:`,
+        `[memory] could not delete memory for removed project ${scope.workspaceId}/${scope.groupId}; will retry on next startup:`,
         err,
       );
     }

@@ -52,9 +52,9 @@ export function projectCatchUpHandlers(
   const {threads} = ctx;
 
   return {
-    async projectCatchUp(projectId, groupId, resumeId) {
+    async projectCatchUp(workspaceId, groupId, resumeId) {
       requireProjects(ctx);
-      const {visible} = projectScope(ctx, projectId, groupId);
+      const {visible} = projectScope(ctx, workspaceId, groupId);
       const rows: ProjectActivity[] = [];
       let recent = 0;
       const since = Date.now() - 7 * 86_400_000;
@@ -77,9 +77,9 @@ export function projectCatchUpHandlers(
       return rows;
     },
 
-    async replyProjectQuestions(projectId, groupId, requests, text) {
+    async replyProjectQuestions(workspaceId, groupId, requests, text) {
       requireProjects(ctx);
-      const {visible} = projectScope(ctx, projectId, groupId);
+      const {visible} = projectScope(ctx, workspaceId, groupId);
       const members = new Set(visible.map(t => t.id));
 
       // No await between checking membership, inspecting the running turn and handing

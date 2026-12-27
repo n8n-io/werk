@@ -4,7 +4,7 @@ import type {
   AppSettings,
   SessionInfo,
   UsageReport,
-  Workspace,
+  AppState,
   WorktreeStatus,
 } from '@shared/types';
 
@@ -22,8 +22,8 @@ const repo = (path: string, branch: string) => ({
   returnBranch: null,
 });
 
-let workspace: Workspace = {
-  activeProjectId: 'relay',
+let workspace: AppState = {
+  activeWorkspaceId: 'relay',
   activeThreadId: 't1',
   activeWorktreeId: null,
   projects: [
@@ -570,19 +570,19 @@ const later = <T>(v: T) => new Promise<T>(r => setTimeout(() => r(v), 60));
 const show = (threadId: string | null, projectId: string) => {
   workspace = {
     ...workspace,
-    activeProjectId: projectId,
+    activeWorkspaceId: projectId,
     activeThreadId: threadId,
   };
 
   current = session(threadId, projectId);
-  push('onWorkspaceChanged', workspace);
+  push('onAppStateChanged', workspace);
   push('onSessionChanged', current);
 };
 
 const api: Record<string, unknown> = {
   platform: 'darwin',
   getSettings: () => later(settings),
-  getWorkspace: () => later(workspace),
+  getAppState: () => later(workspace),
   getSession: () => later(current),
   getUsage: () => later(usage),
   getUsageHourly: () => later({entries: []}),

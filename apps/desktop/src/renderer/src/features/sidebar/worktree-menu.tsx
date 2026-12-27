@@ -2,7 +2,7 @@ import type {
   BranchPr,
   BranchStatus,
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
   Worktree,
   WorktreeStatus,
@@ -89,7 +89,7 @@ export function worktreeMenu({
   actions,
 }: {
   actions?: PlaceAction[];
-  project: Project;
+  project: Workspace;
   worktree: Worktree;
   projectsOn?: boolean;
   /** Its branches, as shown. */
@@ -338,7 +338,7 @@ export function mainMenu({
   actions,
 }: {
   actions?: PlaceAction[];
-  project: Project;
+  project: Workspace;
   placement: Placement;
   status: WorktreeStatus | null;
   /** Local's folder, for its folder items. */
@@ -405,7 +405,7 @@ export function cloudMenuItems({
   onOpenCloudSettings,
   onError,
 }: {
-  project: Project;
+  project: Workspace;
   busy: boolean;
   onOpenPreview: () => void;
   onEditSecrets: () => void;
@@ -459,7 +459,7 @@ export function cloudMenuItems({
 }
 
 /** A place's folder, shown in the file manager; nothing where the app can't reach the computer's files. */
-function reveal(projectId: string, worktreeId: string | null): ReactNode {
+function reveal(workspaceId: string, worktreeId: string | null): ReactNode {
   const local = localApi();
   if (!local) return null;
   const files = host.platform === 'darwin' ? 'Finder' : 'file manager';
@@ -468,7 +468,7 @@ function reveal(projectId: string, worktreeId: string | null): ReactNode {
     <DropdownMenuItem
       onClick={() =>
         void local
-          .openPlace({projectId, worktreeId}, 'reveal')
+          .openPlace({workspaceId, worktreeId}, 'reveal')
           .catch(err => alert(ipcErrorMessage(err)))
       }
     >

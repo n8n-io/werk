@@ -8,7 +8,7 @@ import {
   type ToolProvider,
 } from '@n8n-werk/core';
 import type {BeforeCall, McpAppToolOptions, McpService} from '@n8n-werk/mcp';
-import {followSubject, McpFollow, rulesForProject} from '@n8n-werk/protocol';
+import {followSubject, McpFollow, rulesForWorkspace} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -123,7 +123,7 @@ export class ThreadFollows {
       !t.privateTo &&
       !t.reviewOf &&
       !t.automationId &&
-      !this.ctx.bots.ofProject(t.projectId) &&
+      !this.ctx.bots.ofWorkspace(t.workspaceId) &&
       (!t.owner || t.owner.hostId === this.ctx.store.hostId) &&
       (!name || !t.mcpServers || t.mcpServers.includes(name))
     );
@@ -134,7 +134,7 @@ export class ThreadFollows {
     const hint = conn.tools.find(info => info.name === tool)?.annotations;
     if (!t || !hint?.readOnlyHint || hint.destructiveHint) return false;
     const rule = checkRules(
-      rulesForProject(this.ctx.settings.rules, t.projectId),
+      rulesForWorkspace(this.ctx.settings.rules, t.workspaceId),
       {kind: 'mcp', server: f.name, tool, input: {}},
     );
 

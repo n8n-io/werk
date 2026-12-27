@@ -126,7 +126,7 @@ import type {
   ModOpenFileOptions,
   ModPanelDef,
   ModPickInput,
-  ModProjectInfo,
+  ModWorkspaceInfo,
   ModPromptInput,
   ModRailPageDef,
   ModSaveAttachmentInput,
@@ -191,8 +191,8 @@ export interface ModManagerDeps {
       pinKey?: string;
     },
   ): string;
-  projects?(): ModProjectInfo[];
-  threads?(projectId?: string): ModThreadInfo[];
+  workspaces?(): ModWorkspaceInfo[];
+  threads?(workspaceId?: string): ModThreadInfo[];
   allBots(): ModBotInfo[];
   getBot(id: string): ModBotInfo | undefined;
   botOfThread(threadId: string): ModBotInfo | undefined;
@@ -216,7 +216,7 @@ export interface ModManagerDeps {
     | {
         id: string;
         title: string;
-        projectId: string;
+        workspaceId: string;
         updatedAt: number;
       }
     | undefined;
@@ -589,11 +589,14 @@ function parseDraftInput(input: unknown): ModDraftThreadInput {
     throw new Error('threads.draft: expected an object with a prompt.');
   const raw = input as Record<string, unknown>;
 
-  for (const key of ['prompt', 'projectId', 'threadId'])
+  for (const key of ['prompt', 'workspaceId', 'projectId', 'threadId'])
     if (raw[key] !== undefined && typeof raw[key] !== 'string')
       throw new Error(`threads.draft: ${key} must be a string.`);
 
-  const {prompt, projectId, threadId} = raw as Partial<ModDraftThreadInput>;
+  const {prompt, workspaceId, projectId, threadId} =
+    raw as Partial<ModDraftThreadInput> & {projectId?: string};
+
+  const resolvedWorkspaceId = workspaceId ?? projectId;
   const text = prompt?.trim();
   if (!text) throw new Error('threads.draft: prompt is required.');
   if (text.length > MAX_DRAFT)
@@ -603,7 +606,7 @@ function parseDraftInput(input: unknown): ModDraftThreadInput {
 
   return {
     prompt: text,
-    ...(projectId && {projectId}),
+    ...(resolvedWorkspaceId && {workspaceId: resolvedWorkspaceId}),
     ...(threadId && {threadId}),
   };
 }
@@ -795,12 +798,25 @@ function safeResolveEntry(folderPath: string, rel: string): string {
 /**
  * Discovers, persists, loads, isolates, and dispatches hooks to host mods.
  */
+function normalizeModRenderContext(
+  context?: ModRenderContext,
+): ModRenderContext {
+  const base = context ?? {};
+  const workspaceId = base.workspaceId ?? base.projectId;
+
+  return workspaceId ? {...base, workspaceId, projectId: workspaceId} : base;
+}
+
 function wrapModSlotHtml(
   rawHtml: string,
   context: ModRenderContext,
   canOpenBrowserTab: boolean,
 ): string {
-  const safeCtx = JSON.stringify(context).replace(/</g, '\\u003c');
+  const safeCtx = JSON.stringify(normalizeModRenderContext(context)).replace(
+    /</g,
+    '\\u003c',
+  );
+
   const uiKitScript = buildModUiKitScript();
   const injected = `<style id="n8n-werk-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}${MOD_UI_KIT_CSS}</style>
 <script>
@@ -1504,7 +1520,7 @@ export class ModManager {
   /** Returns deferred ToolNamespaces for all active mods that registered agent tools. */
   toolNamespaces(context: {
     threadId: string;
-    projectId: string;
+    workspaceId: string;
     isBot: boolean;
   }): ToolNamespace[] {
     if (this.store.paused) return [];
@@ -1616,7 +1632,8 @@ export class ModManager {
                   Promise.resolve().then(() =>
                     def.run(input as Record<string, unknown>, {
                       threadId: context.threadId,
-                      projectId: context.projectId,
+                      workspaceId: context.workspaceId,
+                      projectId: context.workspaceId,
                       workspaceDirs: this.deps.workspaceDirs(context.threadId),
                       isBot: context.isBot,
                       signal: controller.signal,
@@ -1716,9 +1733,14 @@ export class ModManager {
 
       if (active.threadPromptExtenders.size === 0) continue;
 
+      const promptCtx: ModThreadPromptContext = {
+        ...context,
+        projectId: context.projectId ?? context.workspaceId,
+      };
+
       for (const fn of active.threadPromptExtenders) {
         try {
-          const result = fn(context);
+          const result = fn(promptCtx);
 
           if (!result || typeof result !== 'string') {
             this.recordSuccess(modId, active, fn);
@@ -2490,7 +2512,7 @@ export class ModManager {
     diagnostic = false,
     htmlTransform?: (html: string) => string,
   ): Promise<ModUiRenderResult> {
-    const context: ModRenderContext = input.context ?? {};
+    const context: ModRenderContext = normalizeModRenderContext(input.context);
 
     let hostExclude: string[] | undefined;
 
@@ -2632,7 +2654,7 @@ export class ModManager {
       throw new Error(`Mod "${input.modId}" is not active.`);
     }
 
-    const context: ModRenderContext = input.context ?? {};
+    const context: ModRenderContext = normalizeModRenderContext(input.context);
     const target = {
       command: active.commands,
       'thread-menu': active.threadMenus,
@@ -4313,15 +4335,20 @@ export class ModManager {
         },
       },
       workspace: {
+        workspaces: () => {
+          requirePerm('workspace.read');
+
+          return this.deps.workspaces?.() ?? [];
+        },
         projects: () => {
           requirePerm('workspace.read');
 
-          return this.deps.projects?.() ?? [];
+          return this.deps.workspaces?.() ?? [];
         },
-        threads: projectId => {
+        threads: workspaceId => {
           requirePerm('workspace.read');
 
-          return this.deps.threads?.(projectId) ?? [];
+          return this.deps.threads?.(workspaceId) ?? [];
         },
       },
       mcp: createModMcpApi({

@@ -16,7 +16,8 @@ export interface OldAutomation {
   id: string;
   name: string;
   prompt: string;
-  projectId: string;
+  workspaceId?: string;
+  projectId?: string;
   policy: ApprovalPolicy;
   /** Null: every enabled app. */
   mcpServers?: string[] | null;
@@ -47,7 +48,7 @@ const MOVED_FILES = 'files';
  */
 export function botFromAutomation(
   a: OldAutomation,
-  project: {name: string; folders: string[]} | undefined,
+  workspace: {name: string; folders: string[]} | undefined,
   enabledApps: readonly string[],
 ): BotInput {
   const apps = a.mcpServers ?? [...enabledApps];
@@ -62,13 +63,13 @@ export function botFromAutomation(
   return {
     name: a.name.slice(0, 60),
     job: [
-      `Took over the "${a.name}" automation${project ? `, which worked in ${project.name}` : ''}.`,
+      `Took over the "${a.name}" automation${workspace ? `, which worked in ${workspace.name}` : ''}.`,
       'Its routine runs on the same schedule: each run is a fresh request. Do what it asks, then say in a line or two what you did and anything that needs the user.',
     ].join(' '),
     mcpServers: apps,
     access: Object.fromEntries(apps.map(app => [app, ACCESS[a.policy]])),
     rules: [],
-    ...(project?.folders.length && {folders: project.folders}),
+    ...(workspace?.folders.length && {folders: workspace.folders}),
     policy: a.policy,
     routines: [{prompt, schedule: a.schedule, enabled: a.enabled}],
   };
@@ -77,7 +78,9 @@ export function botFromAutomation(
 export interface MoveDeps {
   dataDir: string;
   /** The automation's project, with its folders on this machine; undefined when it's gone. */
-  projectOf(projectId: string): {name: string; folders: string[]} | undefined;
+  workspaceOf(
+    workspaceId: string,
+  ): {name: string; folders: string[]} | undefined;
   enabledApps(): readonly string[];
   /** A bot's own folder. */
   botFolder(botId: string): string;
@@ -122,7 +125,11 @@ export function moveAutomationsToBots(deps: MoveDeps): Bot[] {
 
     try {
       bot = deps.saveBot(
-        botFromAutomation(a, deps.projectOf(a.projectId), deps.enabledApps()),
+        botFromAutomation(
+          a,
+          deps.workspaceOf(a.workspaceId ?? a.projectId ?? ''),
+          deps.enabledApps(),
+        ),
       );
     } catch (err) {
       console.error(`[bots] couldn't move automation "${a.name}":`, err);

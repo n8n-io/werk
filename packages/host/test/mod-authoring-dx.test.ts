@@ -1001,7 +1001,7 @@ test('Phase 4: ctx.threads.create, listMine, per-thread prompt injection, and se
 
   const createdThreads = new Map<
     string,
-    {id: string; title: string; projectId: string; updatedAt: number}
+    {id: string; title: string; workspaceId: string; updatedAt: number}
   >();
 
   let seq = 0;
@@ -1032,7 +1032,7 @@ test('Phase 4: ctx.threads.create, listMine, per-thread prompt injection, and se
       const meta = {
         id,
         title: input.title ?? 'Untitled',
-        projectId: input.projectId ?? 'default-proj',
+        workspaceId: input.workspaceId ?? 'default-proj',
         updatedAt: Date.now() + seq,
       };
 
@@ -1126,7 +1126,7 @@ test('Phase 4: ctx.threads.create, listMine, per-thread prompt injection, and se
   // Verify per-thread systemPrompt and mcpServers are injected into threadPromptAdditions
   const prompts = manager.threadPromptAdditions({
     threadId: 'mod-thread-1',
-    projectId: 'default-proj',
+    workspaceId: 'default-proj',
     workspaceDirs: [],
     isBot: false,
   });
