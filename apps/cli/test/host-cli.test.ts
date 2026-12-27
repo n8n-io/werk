@@ -138,7 +138,7 @@ async function loop(
 }
 
 before(async () => {
-  const {createFakeModel} = (await import(FAKE_SERVER)) as {
+  const {createFakeModel} = (await import(pathToFileURL(FAKE_SERVER).href)) as {
     createFakeModel: (opts?: {models?: string[]}) => Server;
   };
 

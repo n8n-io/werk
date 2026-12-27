@@ -5,7 +5,7 @@ import {createServer, type Server} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import {
   bootHost,
@@ -216,7 +216,7 @@ async function snapshot(edge: HostEdge, seed: boolean) {
 }
 
 before(async () => {
-  const {createFakeModel} = (await import(FAKE_SERVER)) as {
+  const {createFakeModel} = (await import(pathToFileURL(FAKE_SERVER).href)) as {
     createFakeModel: () => Server;
   };
 

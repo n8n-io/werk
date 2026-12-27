@@ -475,7 +475,11 @@ test('trust files use SHA256 content hashes and private atomic replacement', () 
   const inode = statSync(store).ino;
   trust.trust(file.file, file.hash);
   assert.notEqual(statSync(store).ino, inode);
-  assert.equal(statSync(store).mode & 0o777, 0o600);
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(store).mode & 0o777, 0o600);
+  }
+
   assert.deepEqual(JSON.parse(readFileSync(store, 'utf8')), {
     [file.file]: file.hash,
   });
