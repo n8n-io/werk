@@ -3218,6 +3218,7 @@ export function App() {
         title: 'Bots',
         label: showingBots ? 'Overview' : (pickedBot?.name ?? 'Bots'),
         back: false,
+        showUsage: true,
         content: (
           <BotsOverviewNav
             botsView={botsView}
