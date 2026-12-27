@@ -1332,12 +1332,13 @@ export class CloudSyncEngine {
     >)[];
 
     const recordById = new Map(existingRecords.map(r => [r.id, r]));
+    const threadOrder = existingRecords.map(r => r.id);
     const now = Date.now();
-    const forkRecords: Record<string, unknown>[] = [];
-    const forkIds: string[] = [];
+    let createdFork = false;
 
     for (const id of ids) {
-      const localData = localCopies[id];
+      if (this.stopped) break;
+
       const remoteData = remoteThreads[id];
 
       if (!remoteData) {
@@ -1345,8 +1346,14 @@ export class CloudSyncEngine {
         continue;
       }
 
-      // If Cloud already has the same event count, treat it as synced without creating a duplicate fork.
-      const localLen = localData?.events?.length ?? 0;
+      // Read the latest local version right before forking so replies added during upload/fetch are preserved.
+      const versionBefore = await this.opts.storage.threadLog.version(id);
+      const latestLocal =
+        versionBefore !== 0
+          ? await this.opts.storage.threadLog.read(id)
+          : localCopies[id];
+
+      const localLen = latestLocal?.events?.length ?? 0;
       const remoteLen = remoteData.events?.length ?? 0;
 
       if (localLen === remoteLen) {
@@ -1355,21 +1362,43 @@ export class CloudSyncEngine {
         continue;
       }
 
-      if (localData) {
+      if (latestLocal) {
         const forkId = `${id}-conflict-${now}`;
-        await this.opts.storage.threadLog.write(forkId, localData);
-        forkIds.push(forkId);
+        await this.opts.storage.threadLog.write(forkId, latestLocal);
 
         const origRecord = recordById.get(id);
 
+        // Save the workspace record BEFORE replacing the original thread so an interruption never hides the fork.
         if (origRecord) {
-          forkRecords.push({
+          const forkRecord = {
             ...origRecord,
             id: forkId,
             title: `${origRecord.title ?? 'Thread'} (local conflict)`,
             updatedAt: new Date(now).toISOString(),
+          };
+
+          threadOrder.push(forkId);
+
+          await this.opts.storage.workspace.write({
+            threads: {
+              put: [forkRecord],
+              delete: [],
+              order: [...threadOrder],
+            },
           });
         }
+
+        this.dirtyMeta = true;
+        this.dirtyThreads.add(forkId);
+        createdFork = true;
+      }
+
+      // Only replace the original thread if no new local write landed while we were saving the fork.
+      const versionNow = await this.opts.storage.threadLog.version(id);
+
+      if (versionNow !== versionBefore || this.dirtyThreads.has(id)) {
+        this.dirtyThreads.add(id);
+        continue;
       }
 
       await importSyncThreadBatch(this.opts.storage, {
@@ -1383,20 +1412,7 @@ export class CloudSyncEngine {
       await this.opts.onRemoteApplied({threadId: id});
     }
 
-    if (forkRecords.length > 0) {
-      await this.opts.storage.workspace.write({
-        threads: {
-          put: forkRecords,
-          delete: [],
-          order: [
-            ...existingRecords.map(r => r.id),
-            ...forkRecords.map(r => String(r.id)),
-          ],
-        },
-      });
-
-      this.dirtyMeta = true;
-      for (const forkId of forkIds) this.dirtyThreads.add(forkId);
+    if (createdFork) {
       await this.opts.onRemoteApplied('all');
     }
   }
