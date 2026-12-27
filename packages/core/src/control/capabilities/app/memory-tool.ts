@@ -200,7 +200,13 @@ export interface MemoryToolsOptions {
       | {
           kind: 'search';
           action: 'search' | 'open';
-          scopeKind: 'all' | 'user' | 'project' | 'named-project' | 'system';
+          scopeKind:
+            | 'all'
+            | 'user'
+            | 'workspace'
+            | 'project'
+            | 'named-project'
+            | 'system';
           resultCount: number;
           threadHitCount?: number;
         }
@@ -958,7 +964,7 @@ export async function memoryTools(
           kind: 'search',
           action: 'search',
           scopeKind:
-            input.scope === 'workspace' ? 'project' : (input.scope ?? 'all'),
+            input.scope === 'project' ? 'workspace' : (input.scope ?? 'all'),
           resultCount: found.length,
           ...(wantThreads && {threadHitCount: threadHits.length}),
         });
