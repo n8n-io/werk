@@ -1242,6 +1242,15 @@ const plainAdapter: TodoAdapter = {
         }
       }
 
+      if (!currentUserId && !currentUserName) {
+        return {
+          items: [],
+          connectionState: 'error',
+          error:
+            'Could not identify your Plain user for "Assigned to me". Switch Plain scope to "All" or reconnect Plain.',
+        };
+      }
+
       if (currentUserId) {
         args.assignedToUser = [currentUserId];
         args.assignedToUserId = currentUserId;
@@ -1273,15 +1282,22 @@ const plainAdapter: TodoAdapter = {
       const rec = parsePlainThreadRecord(node);
       if (!rec) continue;
 
-      if (scope === 'assigned-to-me' && (currentUserId || currentUserName)) {
-        const assignedTo = asRecord(asRecord(node)?.assignedTo);
-        const assignedId = asString(assignedTo?.id);
-        const matchesId = currentUserId && assignedId === currentUserId;
-        const matchesName =
-          currentUserName &&
-          rec.assignee?.toLowerCase() === currentUserName.toLowerCase();
+      if (scope === 'assigned-to-me') {
+        const nodeRec = asRecord(node);
+        const assigneeField =
+          nodeRec?.assignedTo ?? nodeRec?.assignedToUser ?? nodeRec?.assignee;
 
-        if (!matchesId && !matchesName) continue;
+        const assignedId = asString(asRecord(assigneeField)?.id);
+
+        if (currentUserId && assignedId) {
+          if (assignedId !== currentUserId) continue;
+        } else {
+          const matchesName =
+            currentUserName &&
+            rec.assignee?.toLowerCase() === currentUserName.toLowerCase();
+
+          if (!matchesName) continue;
+        }
       }
 
       items.push(rec);

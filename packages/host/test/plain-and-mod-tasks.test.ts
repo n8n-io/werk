@@ -192,6 +192,67 @@ describe('Plain adapter safety & parsing', () => {
       ['u_me'],
     );
   });
+
+  it('matches assignedToUser.id when get_current_user returns only an ID and errors if user lookup fails', async () => {
+    const idOnlyMcp = {
+      server: () => ({
+        tools: [{name: 'get_current_user'}, {name: 'list_threads'}],
+      }),
+      callToolRaw: async (_srv: string, tool: string) => {
+        if (tool === 'get_current_user') {
+          return {ok: true, text: JSON.stringify({user: {id: 'u_me'}})};
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {
+                id: 'th_mine',
+                ref: 'T-201',
+                title: 'Mine via assignedToUser',
+                status: 'TODO',
+                assignedToUser: {id: 'u_me'},
+              },
+              {
+                id: 'th_other',
+                ref: 'T-202',
+                title: 'Other via assignee',
+                status: 'TODO',
+                assignee: {id: 'u_other'},
+              },
+            ],
+          }),
+        };
+      },
+    } as never;
+
+    const okRes = await TODO_ADAPTERS.plain.sync(idOnlyMcp, {
+      ...SOURCE_META.plain.defaultConfig,
+      scope: 'assigned-to-me',
+    });
+
+    assert.deepEqual(
+      okRes.items.map(i => i.externalId),
+      ['th_mine'],
+    );
+
+    const noUserMcp = {
+      server: () => ({tools: [{name: 'list_threads'}]}),
+      callToolRaw: async () => ({
+        ok: true,
+        text: JSON.stringify({threads: [{id: 'th_other', title: 'Other'}]}),
+      }),
+    } as never;
+
+    const errRes = await TODO_ADAPTERS.plain.sync(noUserMcp, {
+      ...SOURCE_META.plain.defaultConfig,
+      scope: 'assigned-to-me',
+    });
+
+    assert.equal(errRes.connectionState, 'error');
+    assert.deepEqual(errRes.items, []);
+  });
 });
 
 describe('Plain link preview resolver', () => {
@@ -396,8 +457,9 @@ describe('Multi-task linking & backward compatibility', () => {
           threadId: string,
           source: string,
           id?: string | null,
+          keepId?: string | null,
         ) => {
-          cleared.push({threadId, source, id});
+          cleared.push({threadId, source, id: keepId ?? id});
         },
       } as never,
       broadcastWorkspace: () => {},
@@ -405,7 +467,7 @@ describe('Multi-task linking & backward compatibility', () => {
 
     svc.setThreadIssue('t1', 'ENG-2');
     assert.deepEqual(cleared, [
-      {threadId: 't1', source: 'linear', id: 'ENG-1'},
+      {threadId: 't1', source: 'linear', id: 'ENG-2'},
     ]);
 
     assert.equal(threads[0]!.issue?.id, 'ENG-2');

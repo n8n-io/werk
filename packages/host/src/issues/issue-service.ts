@@ -764,7 +764,8 @@ export function issueService(
       if (id === null) {
         void ctx.todos.clearOverlayLink(threadId, 'linear');
       } else if (prevLinearId && prevLinearId !== id) {
-        void ctx.todos.clearOverlayLink(threadId, 'linear', prevLinearId);
+        // Clear any previous Linear overlay on this thread (even if absent from remoteCache) while keeping the newly set issue if it is already linked.
+        void ctx.todos.clearOverlayLink(threadId, 'linear', undefined, id);
       }
     }
 

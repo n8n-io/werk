@@ -431,13 +431,26 @@ export class TodoService {
     return this.findItem(item.id);
   }
 
-  /** Clear overlay `linkedThreadId` for any task matching `(threadId, source, id)` without mutating `ThreadMeta`. */
+  /** Clear overlay `linkedThreadId` for any task matching `(threadId, source, id)` without mutating `ThreadMeta`. Pass `keepId` to clear all other links for that source on the thread (e.g. when replacing a Linear issue). */
   async clearOverlayLink(
     threadId: string,
     source: TodoSourceId,
     id?: string | null,
+    keepId?: string | null,
   ): Promise<void> {
-    const changed = this.clearStoredOverlayLinks(threadId, source, id);
+    let excludeTaskId: string | undefined;
+
+    if (keepId) {
+      const match = this.getTask(keepId, source);
+      excludeTaskId = match?.id;
+    }
+
+    const changed = this.clearStoredOverlayLinks(
+      threadId,
+      source,
+      id,
+      excludeTaskId,
+    );
 
     if (changed) {
       await this.save();
