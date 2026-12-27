@@ -338,10 +338,24 @@ export function accountGate(
           throw new HttpError(400, 'Invalid thread batch.');
         }
 
+        const baseEventCounts =
+          body.baseEventCounts &&
+          typeof body.baseEventCounts === 'object' &&
+          !Array.isArray(body.baseEventCounts)
+            ? Object.fromEntries(
+                Object.entries(body.baseEventCounts).filter(
+                  (entry): entry is [string, number] =>
+                    typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+                ),
+              )
+            : undefined;
+
         const batch: SyncThreadBatch = {
           version: 1,
           mode: body.mode === 'replace' ? 'replace' : 'merge',
           ...(body.preferIncoming === true && {preferIncoming: true}),
+          ...(baseEventCounts &&
+            Object.keys(baseEventCounts).length > 0 && {baseEventCounts}),
           threads: body.threads,
         };
 

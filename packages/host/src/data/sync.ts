@@ -69,8 +69,10 @@ export interface SyncMeta {
 export interface SyncThreadBatch {
   version: 1;
   mode: 'merge' | 'replace';
-  /** When true in `merge` mode, equal-length edits (e.g. in-place event patches) overwrite while shorter histories never erase newer events. */
+  /** When true in `merge` mode, equal-length edits (e.g. in-place event patches) overwrite, and shorter revised histories overwrite when `baseEventCounts[id]` matches the destination's current length. */
   preferIncoming?: boolean;
+  /** Event count each thread edit started from (threadId -> count), allowing intentional history rewrites without erasing concurrent newer events. */
+  baseEventCounts?: Record<string, number>;
   threads: Record<string, ThreadData>;
 }
 
@@ -107,7 +109,12 @@ const sha256Hex = (bytes: Uint8Array): string =>
 const md5Hex = (bytes: Uint8Array): string =>
   createHash('md5').update(bytes).digest('hex');
 
-function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
+export type BlobStatCache = Map<
+  string,
+  {mtimeMs: number; size: number; sha256: string}
+>;
+
+export function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
   if (a.size !== b.size) return false;
   if (a.sha256 && b.sha256) return a.sha256 === b.sha256;
   if (a.md5 && b.md5) return a.md5 === b.md5;
@@ -639,33 +646,149 @@ function isNewerRecord(
 export async function listDataDirBlobManifest(
   dataDir: string,
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
+  statCache?: BlobStatCache,
 ): Promise<Record<string, SyncBlobMeta>> {
   const out: Record<string, SyncBlobMeta> = {};
   const files = await walkBlobFiles(dataDir, prefixes);
 
   for (const {key, full} of files) {
-    const st = await stat(full);
-    if (st.size > SYNC_MAX_BLOB_BYTES) continue;
-    const bytes = await readFile(full);
+    let stBefore;
+
+    try {
+      stBefore = await stat(full);
+    } catch {
+      continue;
+    }
+
+    if (stBefore.size > SYNC_MAX_BLOB_BYTES) continue;
+
+    let bytes;
+
+    try {
+      bytes = await readFile(full);
+    } catch {
+      continue;
+    }
+
+    if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+    const sha256 = sha256Hex(bytes);
+
     out[key] = {
       size: bytes.byteLength,
-      sha256: sha256Hex(bytes),
+      sha256,
       md5: md5Hex(bytes),
     };
+
+    if (statCache) {
+      try {
+        const stAfter = await stat(full);
+
+        if (
+          stAfter.mtimeMs === stBefore.mtimeMs &&
+          stAfter.size === stBefore.size
+        ) {
+          statCache.set(key, {
+            mtimeMs: stBefore.mtimeMs,
+            size: stBefore.size,
+            sha256,
+          });
+        }
+      } catch {
+        // Ignore files removed concurrently.
+      }
+    }
   }
 
   return out;
+}
+
+/**
+ * Finds local blobs that are new or whose `(mtimeMs, size)` changed since last sync,
+ * skipping files above `SYNC_MAX_BLOB_BYTES` and reading/hashing only changed files.
+ */
+export async function findDirtyLocalBlobs(
+  dataDir: string,
+  syncedBlobHashes: ReadonlyMap<string, string>,
+  statCache: BlobStatCache,
+): Promise<Record<string, SyncBlobMeta>> {
+  const files = await walkBlobFiles(dataDir);
+  const dirty: Record<string, SyncBlobMeta> = {};
+
+  for (const {key, full} of files) {
+    let stBefore;
+
+    try {
+      stBefore = await stat(full);
+    } catch {
+      continue;
+    }
+
+    if (stBefore.size > SYNC_MAX_BLOB_BYTES) continue;
+
+    const cached = statCache.get(key);
+
+    if (
+      cached &&
+      cached.mtimeMs === stBefore.mtimeMs &&
+      cached.size === stBefore.size &&
+      syncedBlobHashes.get(key) === cached.sha256
+    ) {
+      continue;
+    }
+
+    let bytes;
+
+    try {
+      bytes = await readFile(full);
+    } catch {
+      continue;
+    }
+
+    if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+    const sha256 = sha256Hex(bytes);
+
+    try {
+      const stAfter = await stat(full);
+
+      if (
+        stAfter.mtimeMs === stBefore.mtimeMs &&
+        stAfter.size === stBefore.size
+      ) {
+        statCache.set(key, {
+          mtimeMs: stBefore.mtimeMs,
+          size: stBefore.size,
+          sha256,
+        });
+      }
+    } catch {
+      // Ignore files removed concurrently.
+    }
+
+    if (syncedBlobHashes.get(key) !== sha256) {
+      dirty[key] = {size: bytes.byteLength, sha256};
+    }
+  }
+
+  return dirty;
 }
 
 /** Lists blobs from either a `BlobStore` or `dataDir` (merging both when both exist). */
 export async function listBlobManifest(options: {
   dataDir?: string;
   blobs?: BlobStore;
+  blobStatCache?: BlobStatCache;
 }): Promise<Record<string, SyncBlobMeta>> {
   const out: Record<string, SyncBlobMeta> = {};
 
   if (options.dataDir) {
-    Object.assign(out, await listDataDirBlobManifest(options.dataDir));
+    Object.assign(
+      out,
+      await listDataDirBlobManifest(
+        options.dataDir,
+        DEFAULT_BLOB_PREFIXES,
+        options.blobStatCache,
+      ),
+    );
   }
 
   if (options.blobs) {
@@ -818,7 +941,11 @@ async function buildThreadManifestEntries(
 /** Builds a lightweight manifest of thread versions and blob hashes for diffing before a chunked sync. */
 export async function buildSyncManifest(
   source: Storage,
-  options: {dataDir?: string; blobs?: BlobStore} = {},
+  options: {
+    dataDir?: string;
+    blobs?: BlobStore;
+    blobStatCache?: BlobStatCache;
+  } = {},
 ): Promise<SyncManifest> {
   const listing = source as unknown as Listing;
   const recordCounts: Record<string, number> = {};
@@ -1121,8 +1248,11 @@ export async function importSyncThreadBatch(
       const existingLen = existing.events?.length ?? 0;
       const incomingLen = data.events?.length ?? 0;
 
+      const matchesBase =
+        batch.preferIncoming && batch.baseEventCounts?.[id] === existingLen;
+
       if (
-        incomingLen < existingLen ||
+        (incomingLen < existingLen && !matchesBase) ||
         (!batch.preferIncoming && incomingLen === existingLen)
       ) {
         skipped++;
