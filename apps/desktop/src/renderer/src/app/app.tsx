@@ -1949,6 +1949,7 @@ export function App() {
         restoreGroupPage(l.overview, projectsOn ? l.groupId : null);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
+      setUpdatesSource('settings');
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
@@ -2091,6 +2092,12 @@ export function App() {
   );
 
   // Settings overlays the current view, so closing it returns to where the user was.
+  const selectSettingsTab = (tab: SettingsTabId) => {
+    setSettingsProvider(null);
+    setUpdatesSource('settings');
+    setSettingsTab(tab);
+  };
+
   const openSettings = (
     tab?: SettingsTabId,
     opts?: {
@@ -7456,11 +7463,7 @@ export function App() {
                     usageTotalLabel={usageTotalLabel}
                     showSettings={showSettings && !railNav}
                     settingsTab={settingsTab}
-                    onSettingsTab={t => {
-                      setSettingsProvider(null);
-                      setUpdatesSource('settings');
-                      setSettingsTab(t);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     railNav={rail ? railNav : null}
                     showingUsage={showingUsage}
                     editingProject={editingProject}
@@ -7595,11 +7598,7 @@ export function App() {
                           )?.name
                         : undefined
                     }
-                    onSettingsTab={tab => {
-                      setSettingsProvider(null);
-                      setUpdatesSource('settings');
-                      setSettingsTab(tab);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     todos={showingTodos ? todosLabel : null}
                     bots={showingBots ? 'Overview' : null}
                     memory={showingMemory ? memoryLabel : null}
@@ -7791,10 +7790,7 @@ export function App() {
                       settingsTab={
                         railView.kind === 'settings' ? settingsTab : null
                       }
-                      onSettingsTab={tab => {
-                        setSettingsProvider(null);
-                        setSettingsTab(tab);
-                      }}
+                      onSettingsTab={selectSettingsTab}
                       botsSection={
                         <BotsSection
                           bots={botsView?.bots ?? []}
