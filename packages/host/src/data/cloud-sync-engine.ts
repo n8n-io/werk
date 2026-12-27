@@ -1083,6 +1083,8 @@ export class CloudSyncEngine {
           skipped?: number;
           writtenIds?: string[];
           skippedIds?: string[];
+          unchangedIds?: string[];
+          conflictedIds?: string[];
         }>(API_ROUTES.syncThreads, {
           version: 1 as const,
           mode,
@@ -1094,7 +1096,9 @@ export class CloudSyncEngine {
         const acceptedIds =
           result?.writtenIds ?? ((result?.skipped ?? 0) === 0 ? chunk.ids : []);
 
-        for (const id of acceptedIds) {
+        const unchangedIds = result?.unchangedIds ?? [];
+
+        for (const id of [...acceptedIds, ...unchangedIds]) {
           this.conflictedThreads.delete(id);
           this.syncedThreadCounts.set(
             id,
@@ -1102,12 +1106,15 @@ export class CloudSyncEngine {
           );
         }
 
-        // If Cloud rejected a thread because another device updated it concurrently, park it in conflictedThreads
-        // instead of re-queuing into dirtyThreads (which would retry every 2.5s) while still protecting the local copy from remote overwrite.
-        const rejectedIds = result?.skippedIds ?? [];
+        // If Cloud rejected a shorter local revision because another device changed the thread concurrently,
+        // durably preserve the local revised copy as its own thread so neither copy is lost across restarts,
+        // then fetch the Cloud copy into the original thread id.
+        const conflictedIds =
+          result?.conflictedIds ??
+          (result?.unchangedIds ? [] : (result?.skippedIds ?? []));
 
-        for (const id of rejectedIds) {
-          this.conflictedThreads.add(id);
+        if (conflictedIds.length > 0 && !this.stopped) {
+          await this.preserveConflictedThreads(conflictedIds, chunk.threads);
         }
 
         if (!this.stopped) onBatchDone(chunk.ids);
@@ -1298,6 +1305,100 @@ export class CloudSyncEngine {
       },
       this.ac.signal,
     );
+  }
+
+  /**
+   * Durably preserves a locally-revised thread that conflicted with a newer Cloud revision:
+   * forks the local revision into a new thread record + log (so it survives restarts and syncs to Cloud),
+   * then replaces the original thread id with Cloud's copy.
+   */
+  private async preserveConflictedThreads(
+    ids: readonly string[],
+    localCopies: Record<string, ThreadData>,
+  ): Promise<void> {
+    const res = await this.postJson<{
+      version: 1;
+      threads: Record<string, ThreadData>;
+    }>(API_ROUTES.syncThreadsFetch, {ids: [...ids]});
+
+    if (this.stopped) return;
+
+    const remoteThreads = res.threads ?? {};
+    const existingRecords = (await this.opts.storage.workspace.load(
+      'threads',
+    )) as ({id: string; title?: string; updatedAt?: string} & Record<
+      string,
+      unknown
+    >)[];
+
+    const recordById = new Map(existingRecords.map(r => [r.id, r]));
+    const now = Date.now();
+    const forkRecords: Record<string, unknown>[] = [];
+    const forkIds: string[] = [];
+
+    for (const id of ids) {
+      const localData = localCopies[id];
+      const remoteData = remoteThreads[id];
+
+      if (!remoteData) {
+        this.conflictedThreads.add(id);
+        continue;
+      }
+
+      // If Cloud already has the same event count, treat it as synced without creating a duplicate fork.
+      const localLen = localData?.events?.length ?? 0;
+      const remoteLen = remoteData.events?.length ?? 0;
+
+      if (localLen === remoteLen) {
+        this.conflictedThreads.delete(id);
+        this.syncedThreadCounts.set(id, remoteLen);
+        continue;
+      }
+
+      if (localData) {
+        const forkId = `${id}-conflict-${now}`;
+        await this.opts.storage.threadLog.write(forkId, localData);
+        forkIds.push(forkId);
+
+        const origRecord = recordById.get(id);
+
+        if (origRecord) {
+          forkRecords.push({
+            ...origRecord,
+            id: forkId,
+            title: `${origRecord.title ?? 'Thread'} (local conflict)`,
+            updatedAt: new Date(now).toISOString(),
+          });
+        }
+      }
+
+      await importSyncThreadBatch(this.opts.storage, {
+        version: 1,
+        mode: 'replace',
+        threads: {[id]: remoteData},
+      });
+
+      this.conflictedThreads.delete(id);
+      this.syncedThreadCounts.set(id, remoteLen);
+      await this.opts.onRemoteApplied({threadId: id});
+    }
+
+    if (forkRecords.length > 0) {
+      await this.opts.storage.workspace.write({
+        threads: {
+          put: forkRecords,
+          delete: [],
+          order: [
+            ...existingRecords.map(r => r.id),
+            ...forkRecords.map(r => String(r.id)),
+          ],
+        },
+      });
+
+      this.dirtyMeta = true;
+      for (const forkId of forkIds) this.dirtyThreads.add(forkId);
+      await this.opts.onRemoteApplied('all');
+    }
   }
 
   private async downloadBlobs(

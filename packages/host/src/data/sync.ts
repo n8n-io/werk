@@ -101,6 +101,8 @@ export interface SyncThreadBatchResult {
   skipped: number;
   writtenIds?: string[];
   skippedIds?: string[];
+  unchangedIds?: string[];
+  conflictedIds?: string[];
 }
 
 export const isSafeSyncBlobKey = isSafeBlobKey;
@@ -1273,7 +1275,8 @@ export async function importSyncThreadBatch(
   batch: SyncThreadBatch,
 ): Promise<SyncThreadBatchResult> {
   const toWrite: {id: string; data: ThreadData}[] = [];
-  const skippedIds: string[] = [];
+  const unchangedIds: string[] = [];
+  const conflictedIds: string[] = [];
 
   for (const [id, data] of Object.entries(batch.threads)) {
     if (batch.mode === 'merge' && (await target.threadLog.version(id)) !== 0) {
@@ -1284,11 +1287,13 @@ export async function importSyncThreadBatch(
       const matchesBase =
         batch.preferIncoming && batch.baseEventCounts?.[id] === existingLen;
 
-      if (
-        (incomingLen < existingLen && !matchesBase) ||
-        (!batch.preferIncoming && incomingLen === existingLen)
-      ) {
-        skippedIds.push(id);
+      if (incomingLen < existingLen && !matchesBase) {
+        conflictedIds.push(id);
+        continue;
+      }
+
+      if (!batch.preferIncoming && incomingLen === existingLen) {
+        unchangedIds.push(id);
         continue;
       }
     }
@@ -1306,11 +1311,15 @@ export async function importSyncThreadBatch(
     }
   }
 
+  const skippedIds = [...unchangedIds, ...conflictedIds];
+
   return {
     written: toWrite.length,
     skipped: skippedIds.length,
     writtenIds: toWrite.map(t => t.id),
     skippedIds,
+    unchangedIds,
+    conflictedIds,
   };
 }
 
