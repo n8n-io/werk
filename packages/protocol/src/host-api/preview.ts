@@ -1,11 +1,11 @@
-import {PREVIEW_SCHEME} from '../constants/index.ts';
+import {LEGACY_PREVIEW_SCHEME, PREVIEW_SCHEME} from '../constants/index.ts';
 import type {
   CommentPickMessage,
   CommentPlacesMessage,
   CommentReadyMessage,
 } from './comments.ts';
 
-export {PREVIEW_SCHEME};
+export {LEGACY_PREVIEW_SCHEME, PREVIEW_SCHEME};
 
 /** Replaced by `show_page`; kept so threads that used it still show their previews. */
 export const SHOW_PREVIEW = 'show_preview';
@@ -14,14 +14,17 @@ export const SHOW_PREVIEW = 'show_preview';
 export const PREVIEW_HTTP_PATH = '/_preview/';
 
 /**
- * Rewrites a `rokura-preview://<host>/<path>` URL to the HTTP server's `/_preview/<host>/<path>` path when the app
- * runs in a normal browser. Leaves other URLs (like `data:`) alone.
+ * Rewrites a `werk-preview://<host>/<path>` (or legacy `rokura-preview://`) URL to the HTTP server's
+ * `/_preview/<host>/<path>` path when the app runs in a normal browser. Leaves other URLs (like `data:`) alone.
  */
 export const previewHttpUrl = (url: string, base = ''): string => {
-  const prefix = `${PREVIEW_SCHEME}://`;
-  if (!url.startsWith(prefix)) return url;
+  for (const scheme of [PREVIEW_SCHEME, LEGACY_PREVIEW_SCHEME]) {
+    const prefix = `${scheme}://`;
+    if (url.startsWith(prefix))
+      return `${base}${PREVIEW_HTTP_PATH}${url.slice(prefix.length)}`;
+  }
 
-  return `${base}${PREVIEW_HTTP_PATH}${url.slice(prefix.length)}`;
+  return url;
 };
 
 /**
@@ -223,23 +226,33 @@ export function previewPages(input: unknown): {
   };
 }
 
+export type PreviewMessageSource =
+  | typeof PREVIEW_SCHEME
+  | typeof LEGACY_PREVIEW_SCHEME;
+
+/** Matches `postMessage` sources from current pages (`werk-preview`) and pages saved before the rename. */
+export const isPreviewMessageSource = (
+  source: unknown,
+): source is PreviewMessageSource =>
+  source === PREVIEW_SCHEME || source === LEGACY_PREVIEW_SCHEME;
+
 /** What a preview's page posts to the window that shows it. */
 export type PreviewMessage =
-  | {source: typeof PREVIEW_SCHEME; type: 'height'; height: number}
-  | {source: typeof PREVIEW_SCHEME; type: 'error'; message: string}
+  | {source: PreviewMessageSource; type: 'height'; height: number}
+  | {source: PreviewMessageSource; type: 'error'; message: string}
   /** Escape pressed in the page, which didn't handle it. */
-  | {source: typeof PREVIEW_SCHEME; type: 'escape'}
+  | {source: PreviewMessageSource; type: 'escape'}
   /** Cmd+S (Ctrl+S elsewhere) pressed in the page: save it. */
-  | {source: typeof PREVIEW_SCHEME; type: 'save'}
+  | {source: PreviewMessageSource; type: 'save'}
   /** Cmd/Ctrl +, -, 0 or pinch-to-zoom inside the page. */
-  | {source: typeof PREVIEW_SCHEME; type: 'zoom'; dir: 'in' | 'out' | 'reset'}
+  | {source: PreviewMessageSource; type: 'zoom'; dir: 'in' | 'out' | 'reset'}
   /** A right-click the page didn't handle, at a point in the page's own viewport. */
-  | {source: typeof PREVIEW_SCHEME; type: 'contextmenu'; x: number; y: number}
+  | {source: PreviewMessageSource; type: 'contextmenu'; x: number; y: number}
   /** The page asks the app to show a project file, as "path" or "path:line". */
-  | {source: typeof PREVIEW_SCHEME; type: 'open-file'; path: string}
+  | {source: PreviewMessageSource; type: 'open-file'; path: string}
   /** The page starts a question: text for the composer, which the user finishes and sends. */
-  | {source: typeof PREVIEW_SCHEME; type: 'ask'; text: string}
+  | {source: PreviewMessageSource; type: 'ask'; text: string}
   /** Comment mode: the page has loaded, the user clicked it to pin a comment, or it reports where the pins are. */
-  | ({source: typeof PREVIEW_SCHEME} & CommentReadyMessage)
-  | ({source: typeof PREVIEW_SCHEME} & CommentPickMessage)
-  | ({source: typeof PREVIEW_SCHEME} & CommentPlacesMessage);
+  | ({source: PreviewMessageSource} & CommentReadyMessage)
+  | ({source: PreviewMessageSource} & CommentPickMessage)
+  | ({source: PreviewMessageSource} & CommentPlacesMessage);

@@ -277,7 +277,7 @@ function SandboxedModHtml({
 
 /**
  * Renders a mod-contributed panel or rail page. Supports both declarative `ViewSpec`
- * (rendered natively with `ViewCard`) and custom HTML inside a sandboxed `rokura-preview:` iframe.
+ * (rendered natively with `ViewCard`) and custom HTML inside a sandboxed `werk-preview:` iframe.
  */
 export function ModSlotRenderer({
   modId,

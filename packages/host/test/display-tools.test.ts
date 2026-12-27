@@ -20,15 +20,14 @@ function makeDisplay(directView: boolean) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-display-'));
 
   return displayTools({
-    guide: codeGuideTools({threadDir: dir, deferred: true}),
-    view: viewTools({deferred: !directView}),
+    guide: codeGuideTools({threadDir: dir}),
+    view: viewTools(),
     page: pageTools({
       threadId: 't1',
       threadDir: dir,
       sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
       projectKey: 'p1',
       choices: new ThemeChoices(path.join(dir, 'themes.json')),
-      deferred: true,
     }),
     directView,
   });
@@ -52,8 +51,10 @@ test('non-bot threads defer show_code_guide, show_view and show_page into the di
     /werk:\/\/thread\/<id>/,
   );
 
-  const viewsSection = provider.sections?.find(s => s.title === 'Views');
-  assert.match(viewsSection?.body ?? '', /display namespace/);
+  const displaySection = provider.sections?.find(s => s.title === 'Display');
+  assert.match(displaySection?.body ?? '', /show_view.*display namespace/);
+  assert.match(displaySection?.body ?? '', /Mermaid/);
+  assert.match(displaySection?.body ?? '', /prototype/);
 
   // The guide takes a diagram per step, and the agent is told to add one only where it helps.
   const guide = provider.deferred?.[0]?.tools.show_code_guide;
@@ -92,8 +93,8 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
     'show_page',
   ]);
 
-  const viewsSection = provider.sections?.find(s => s.title === 'Views');
-  assert.doesNotMatch(viewsSection?.body ?? '', /display namespace/);
+  const displaySection = provider.sections?.find(s => s.title === 'Display');
+  assert.match(displaySection?.body ?? '', /show_view.*direct tool/);
 });
 
 test('show_page attaches inspector screenshots to ToolResult.images for dir previews', async () => {
@@ -153,15 +154,14 @@ test('Session end-to-end routes a direct show_page call through real displayTool
   let inspectedUrl: string | undefined;
 
   const provider = displayTools({
-    guide: codeGuideTools({threadDir, deferred: true}),
-    view: viewTools({deferred: true}),
+    guide: codeGuideTools({threadDir}),
+    view: viewTools(),
     page: pageTools({
       threadId: 't-e2e',
       threadDir,
       sandbox,
       projectKey: 'p1',
       choices: new ThemeChoices(path.join(dir, 'themes.json')),
-      deferred: true,
       inspect: async opts => {
         inspectedUrl = opts.url;
 

@@ -231,7 +231,7 @@ export const local = (): LocalApi | undefined => {
 };
 
 /**
- * Turns a `rokura-preview://` URL into one this browser can load. The Electron app registers `rokura-preview:`
+ * Turns a `werk-preview://` URL into one this browser can load. The Electron app registers `werk-preview:`
  * directly; the web client loads the same files through the cloud server's `/_preview/` route.
  */
 export const previewSrc = (url: string): string =>
