@@ -588,7 +588,11 @@ export class CloudSyncEngine {
       const bgDownloadBlobs = toDownload.blobKeys.filter(k => !isEager(k));
 
       if (eagerDownloadBlobs.length > 0) {
-        await this.downloadBlobs(eagerDownloadBlobs, conflictBlobKeys);
+        await this.downloadBlobs(
+          eagerDownloadBlobs,
+          conflictBlobKeys,
+          new Set(Object.keys(localManifest.blobs)),
+        );
       }
 
       if (eagerUploadBlobs.length > 0 && !this.stopped) {
@@ -674,7 +678,11 @@ export class CloudSyncEngine {
       }
 
       if (bgDownloadBlobs.length > 0 && !this.stopped) {
-        await this.downloadBlobs(bgDownloadBlobs, conflictBlobKeys);
+        await this.downloadBlobs(
+          bgDownloadBlobs,
+          conflictBlobKeys,
+          new Set(Object.keys(localManifest.blobs)),
+        );
       }
 
       if (bgUploadBlobs.length > 0 && !this.stopped) {
@@ -789,6 +797,11 @@ export class CloudSyncEngine {
         if (!this.watcher) this.startWatcher();
         this.resetRetry();
         this.opts.onState('idle');
+
+        if (this.pendingRemoteResync) {
+          this.pendingRemoteResync = false;
+          void this.handleRemoteChange('all');
+        }
       }
     } catch (err) {
       if (this.stopped || isAbortError(err)) return;
@@ -843,23 +856,29 @@ export class CloudSyncEngine {
 
         if (this.stopped) return;
 
-        // If local has no unsent edits for this thread, replace so intentional earlier-message rewrites from another device apply cleanly;
-        // if local has unsent edits, merge with preferIncoming so shorter remote copies never erase unsent local events.
-        const incomingThreads = res.threads ?? {};
+        // If local has unsent or in-flight edits for this thread, defer applying the remote copy
+        // until our active upload finishes so remote updates never erase unsent local edits.
         const hasLocalEdit =
           this.dirtyThreads.has(scope.threadId) ||
           this.inflightThreads.has(scope.threadId);
 
+        if (hasLocalEdit) {
+          this.pendingRemoteResync = true;
+
+          return;
+        }
+
+        const incomingThreads = res.threads ?? {};
+
         await importSyncThreadBatch(this.opts.storage, {
           version: 1,
-          mode: hasLocalEdit ? 'merge' : 'replace',
-          ...(hasLocalEdit && {preferIncoming: true}),
+          mode: 'replace',
           threads: incomingThreads,
         });
 
         const updated = incomingThreads[scope.threadId];
 
-        if (updated && !hasLocalEdit) {
+        if (updated) {
           this.syncedThreadCounts.set(
             scope.threadId,
             updated.events?.length ?? 0,
@@ -978,7 +997,11 @@ export class CloudSyncEngine {
               }
             }
 
-            await this.downloadBlobs(toPull.blobKeys, blobConflicts);
+            await this.downloadBlobs(
+              toPull.blobKeys,
+              blobConflicts,
+              new Set(Object.keys(localManifest.blobs)),
+            );
           }
         }
       }
@@ -1026,6 +1049,8 @@ export class CloudSyncEngine {
         const result = await this.postGzipJson<{
           written?: number;
           skipped?: number;
+          writtenIds?: string[];
+          skippedIds?: string[];
         }>(API_ROUTES.syncThreads, {
           version: 1 as const,
           mode,
@@ -1034,13 +1059,22 @@ export class CloudSyncEngine {
           threads: chunk.threads,
         });
 
-        if ((result?.skipped ?? 0) === 0) {
-          for (const id of chunk.ids) {
-            this.syncedThreadCounts.set(
-              id,
-              chunk.threads[id]?.events?.length ?? 0,
-            );
-          }
+        const acceptedIds =
+          result?.writtenIds ?? ((result?.skipped ?? 0) === 0 ? chunk.ids : []);
+
+        for (const id of acceptedIds) {
+          this.syncedThreadCounts.set(
+            id,
+            chunk.threads[id]?.events?.length ?? 0,
+          );
+        }
+
+        // If Cloud rejected any thread as a concurrent conflict (e.g. shorter edit against a newer remote revision),
+        // preserve the local edit in the dirty queue rather than silently dropping it.
+        const rejectedIds = result?.skippedIds ?? [];
+
+        for (const id of rejectedIds) {
+          this.dirtyThreads.add(id);
         }
 
         if (!this.stopped) onBatchDone(chunk.ids);
@@ -1236,6 +1270,7 @@ export class CloudSyncEngine {
   private async downloadBlobs(
     keys: readonly string[],
     conflictKeys: ReadonlySet<string>,
+    localManifestKeys: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     await runWithConcurrency(
       keys,
@@ -1266,10 +1301,10 @@ export class CloudSyncEngine {
         });
 
         if (bytes && !this.stopped) {
-          // Also preserve any existing on-disk file excluded from the manifest (e.g. local file grown past 25 MiB).
+          // Also preserve any existing on-disk file excluded from the local manifest (e.g. local file grown past 25 MiB, even in the same session).
           const existsUnmanifested =
             !conflictKeys.has(key) &&
-            !this.syncedBlobHashes.has(key) &&
+            !localManifestKeys.has(key) &&
             Boolean(this.opts.dataDir) &&
             (await blobExistsOnDisk(key, this.opts.dataDir));
 

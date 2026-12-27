@@ -99,6 +99,8 @@ export interface SyncMetaResult {
 export interface SyncThreadBatchResult {
   written: number;
   skipped: number;
+  writtenIds?: string[];
+  skippedIds?: string[];
 }
 
 export const isSafeSyncBlobKey = isSafeBlobKey;
@@ -138,11 +140,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 function parseChatGptOAuthBlob(
   raw: string,
+  decrypt?: (value: string) => string | undefined,
 ): {accountId: string; expires: number} | undefined {
-  if (!raw.startsWith('{')) return undefined;
+  const decoded = unwrapPlain(decrypt?.(raw) ?? raw);
+  if (!decoded.startsWith('{')) return undefined;
 
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
 
     if (
       parsed.type === 'chatgpt_oauth' &&
@@ -164,9 +168,10 @@ function parseChatGptOAuthBlob(
 function isNewerChatGptOAuth(
   existingRaw: string,
   incomingRaw: string,
+  decrypt?: (value: string) => string | undefined,
 ): boolean {
-  const existing = parseChatGptOAuthBlob(existingRaw);
-  const incoming = parseChatGptOAuthBlob(incomingRaw);
+  const existing = parseChatGptOAuthBlob(existingRaw, decrypt);
+  const incoming = parseChatGptOAuthBlob(incomingRaw, decrypt);
 
   return Boolean(
     existing &&
@@ -180,6 +185,7 @@ export function mergeAuthJson(
   existingText: string,
   incomingText: string,
   preferIncoming = false,
+  decrypt?: (value: string) => string | undefined,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -219,14 +225,14 @@ export function mergeAuthJson(
       const prevIsNewerChatGpt =
         field === 'credentials' &&
         typeof prev === 'string' &&
-        isNewerChatGptOAuth(v, prev);
+        isNewerChatGptOAuth(v, prev, decrypt);
 
       if (
         !prevIsNewerChatGpt &&
         (typeof prev !== 'string' ||
           prev.length === 0 ||
           (preferIncoming && prev !== v) ||
-          (field === 'credentials' && isNewerChatGptOAuth(prev, v)))
+          (field === 'credentials' && isNewerChatGptOAuth(prev, v, decrypt)))
       ) {
         existingMap[k] = v;
         fieldChanged = true;
@@ -1115,7 +1121,8 @@ export async function importSyncMeta(
   target: Storage,
   meta: SyncMeta,
   mode: 'merge' | 'replace',
-  encrypt?: Pick<SecretCipher, 'encrypt'>,
+  encrypt?: Pick<SecretCipher, 'encrypt'> &
+    Partial<Pick<SecretCipher, 'decrypt'>>,
   options?: {preferIncoming?: boolean},
 ): Promise<SyncMetaResult> {
   const result: SyncMetaResult = {records: 0, documents: 0, logEntries: 0};
@@ -1223,9 +1230,13 @@ export async function importSyncMeta(
 
       if (existing !== undefined) {
         const preferIncoming = Boolean(options?.preferIncoming);
+        const decryptFn = encrypt?.decrypt
+          ? (v: string) => encrypt.decrypt?.(v) ?? v
+          : undefined;
+
         const merged =
           name === 'auth.json'
-            ? mergeAuthJson(existing, text, preferIncoming)
+            ? mergeAuthJson(existing, text, preferIncoming, decryptFn)
             : name === 'settings.json'
               ? mergeSettingsJson(existing, text, preferIncoming)
               : mergeCollectionDocJson(name, existing, text);
@@ -1262,7 +1273,7 @@ export async function importSyncThreadBatch(
   batch: SyncThreadBatch,
 ): Promise<SyncThreadBatchResult> {
   const toWrite: {id: string; data: ThreadData}[] = [];
-  let skipped = 0;
+  const skippedIds: string[] = [];
 
   for (const [id, data] of Object.entries(batch.threads)) {
     if (batch.mode === 'merge' && (await target.threadLog.version(id)) !== 0) {
@@ -1277,7 +1288,7 @@ export async function importSyncThreadBatch(
         (incomingLen < existingLen && !matchesBase) ||
         (!batch.preferIncoming && incomingLen === existingLen)
       ) {
-        skipped++;
+        skippedIds.push(id);
         continue;
       }
     }
@@ -1295,7 +1306,12 @@ export async function importSyncThreadBatch(
     }
   }
 
-  return {written: toWrite.length, skipped};
+  return {
+    written: toWrite.length,
+    skipped: skippedIds.length,
+    writtenIds: toWrite.map(t => t.id),
+    skippedIds,
+  };
 }
 
 /** Computes which threads and blobs need to be transferred from `source` to `target`. */
