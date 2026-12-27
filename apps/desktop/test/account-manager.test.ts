@@ -289,6 +289,7 @@ test('signOut clears session immediately without downloading cloud data', async 
         name: 'Ada',
         accountId: 'acc-1',
         sessionId: 'sess-1',
+        synced: true,
       },
     }),
   );
@@ -335,6 +336,7 @@ test('setExternalSyncProgress and setExternalSyncState propagate syncingThreadId
         name: 'Ada',
         accountId: 'acc-1',
         sessionId: 'sess-1',
+        synced: true,
       },
     }),
   );

@@ -417,9 +417,9 @@ export class AccountManager {
     this.serverUrl = loaded.serverUrl;
     this.hasUnreadableSession = Boolean(loaded.hasUnreadableSession);
 
-    // Do not auto-start background uploads for legacy sessions where the user previously
-    // signed in with auto-sync disabled and never completed initial sync.
-    if (loaded.session?.synced === false) {
+    // Do not auto-start background uploads for legacy sessions that never recorded
+    // explicit sync consent (missing or false `synced` marker).
+    if (loaded.session && loaded.session.synced !== true) {
       this.session = null;
       this.save();
     } else {

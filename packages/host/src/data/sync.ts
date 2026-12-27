@@ -69,6 +69,8 @@ export interface SyncMeta {
 export interface SyncThreadBatch {
   version: 1;
   mode: 'merge' | 'replace';
+  /** When true in `merge` mode, equal-length edits (e.g. in-place event patches) overwrite while shorter histories never erase newer events. */
+  preferIncoming?: boolean;
   threads: Record<string, ThreadData>;
 }
 
@@ -1119,7 +1121,10 @@ export async function importSyncThreadBatch(
       const existingLen = existing.events?.length ?? 0;
       const incomingLen = data.events?.length ?? 0;
 
-      if (incomingLen <= existingLen) {
+      if (
+        incomingLen < existingLen ||
+        (!batch.preferIncoming && incomingLen === existingLen)
+      ) {
         skipped++;
         continue;
       }

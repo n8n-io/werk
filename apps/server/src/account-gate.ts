@@ -341,6 +341,7 @@ export function accountGate(
         const batch: SyncThreadBatch = {
           version: 1,
           mode: body.mode === 'replace' ? 'replace' : 'merge',
+          ...(body.preferIncoming === true && {preferIncoming: true}),
           threads: body.threads,
         };
 

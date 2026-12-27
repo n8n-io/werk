@@ -242,10 +242,10 @@ export class ServerProcess {
       `exited with code ${code} after ${ran} ms; restarting in ${wait} ms`,
     );
 
-    const config = this.config;
     this.restartTimer = setTimeout(() => {
       this.restartTimer = undefined;
-      this.start(config).then(this.onRestart, () => {});
+      if (this.stopping || !this.config) return;
+      this.start(this.config).then(this.onRestart, () => {});
     }, wait);
   }
 
