@@ -87,6 +87,7 @@ export interface CredentialActions {
     credentialId?: string,
   ) => Promise<void>;
   cancelSignIn: (provider: SubscriptionProvider) => Promise<void>;
+  applySettings: (settings: AppSettings) => void;
 }
 
 export interface ModelActions {
@@ -654,6 +655,10 @@ export function ModelsTab({
         setQuery('');
       }}
       onCancelSignIn={onCredentials.cancelSignIn}
+      onSettingsUpdated={next => {
+        onCredentials.applySettings(next);
+        setQuery('');
+      }}
       onConfigure={id => {
         setConnecting(null);
         setOpen(id);

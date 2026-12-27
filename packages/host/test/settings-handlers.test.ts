@@ -10,7 +10,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {ClaudeCliError, listProviders, snapshotCatalog} from '@n8n-werk/core';
+import {
+  ClaudeCliError,
+  listProviders,
+  resetChatGptJwksCache,
+  snapshotCatalog,
+} from '@n8n-werk/core';
 
 import type {AppContext} from '../src/app-context.ts';
 import {testEnv} from './host-env.ts';
@@ -668,6 +673,163 @@ process.exit(0);
     'provider_connected',
     {provider: 'anthropic', billing: 'plan', source: 'user'},
   ]);
+
+  await settings.flush();
+});
+
+test('startChatGptSignIn / completeChatGptSignIn / cancelChatGptSignIn work on cloudOnly hosts while Claude stays blocked', async t => {
+  const {generateKeyPairSync, sign: signData} = await import('node:crypto');
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+
+  const jwk = publicKey.export({format: 'jwk'}) as Record<string, unknown>;
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-settings-chatgpt-manual-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+
+  const env = {...testEnv(dir), cloudOnly: true};
+  const settings = await SettingsStore.open(env);
+
+  const track = mock.fn();
+  const broadcastSettings = mock.fn();
+  const broadcastSession = mock.fn();
+  const invalidateAll = mock.fn();
+
+  const ctx = {
+    settings,
+    catalog,
+    env,
+    threads: {invalidateAll},
+    broadcastSettings,
+    broadcastSession,
+    telemetry: {track},
+  } as unknown as AppContext;
+
+  const handlers = settingsHandlers(ctx);
+
+  // Claude subscription sign-in remains blocked on cloudOnly
+  await assert.rejects(
+    async () => await handlers.signInSubscription('anthropic'),
+    /only available on the local desktop app/,
+  );
+
+  const started = await handlers.startChatGptSignIn();
+  assert.ok(started.sessionId);
+  const authUrl = new URL(started.authorizeUrl);
+  assert.equal(authUrl.origin, 'https://auth.openai.com');
+  const state = authUrl.searchParams.get('state')!;
+  const nonce = authUrl.searchParams.get('nonce')!;
+
+  // Recoverable invalid callback URL keeps session alive
+  await assert.rejects(
+    async () =>
+      await handlers.completeChatGptSignIn(
+        started.sessionId,
+        'https://example.com',
+      ),
+    /Paste the full callback URL/,
+  );
+
+  const originalFetch = globalThis.fetch;
+  resetChatGptJwksCache();
+  t.after(() => {
+    resetChatGptJwksCache();
+    globalThis.fetch = originalFetch;
+  });
+
+  const signJwt = (payload: Record<string, unknown>) => {
+    const enc = (v: unknown) =>
+      Buffer.from(JSON.stringify(v)).toString('base64url');
+
+    const head = enc({alg: 'RS256', kid: 'kh1'});
+    const body = enc(payload);
+    const sig = signData(
+      'RSA-SHA256',
+      Buffer.from(`${head}.${body}`),
+      privateKey,
+    ).toString('base64url');
+
+    return `${head}.${body}.${sig}`;
+  };
+
+  globalThis.fetch = (async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+
+    if (url === 'https://auth.openai.com/.well-known/jwks.json') {
+      return new Response(
+        JSON.stringify({
+          keys: [{...jwk, kid: 'kh1', use: 'sig', alg: 'RS256'}],
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    }
+
+    if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+      const now = Math.floor(Date.now() / 1000);
+      const idToken = signJwt({
+        iss: 'https://auth.openai.com',
+        aud: 'oaiapp_cloud',
+        sub: 'user_cloud_1',
+        email: 'vps-user@example.com',
+        nonce,
+        exp: now + 300,
+      });
+
+      return new Response(
+        JSON.stringify({
+          access_token: 'cloud_access',
+          refresh_token: 'cloud_refresh',
+          id_token: idToken,
+          expires_in: 3600,
+          scope: 'openid chatgpt.tokens.use.direct',
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    }
+
+    if (url === 'https://api.openai.com/v1/models') {
+      return new Response(JSON.stringify({data: []}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      });
+    }
+
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  const completed = await handlers.completeChatGptSignIn(
+    started.sessionId,
+    `http://127.0.0.1:1455/auth/callback?code=code_cloud&state=${state}&client_id=oaiapp_cloud`,
+  );
+
+  assert.equal(completed.status, 'connected');
+  const saved = completed.settings.credentials.find(
+    c => c.authKind === 'chatgpt-subscription',
+  );
+
+  assert.ok(saved);
+  assert.equal(saved.accountEmail, 'vps-user@example.com');
+  assert.equal(saved.hasKey, true);
+  assert.deepEqual(track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'openai', billing: 'plan', source: 'user'},
+  ]);
+
+  // Canceling a pending session invalidates it
+  const second = await handlers.startChatGptSignIn(saved.id);
+  await handlers.cancelChatGptSignIn(second.sessionId);
+  await assert.rejects(
+    async () =>
+      await handlers.completeChatGptSignIn(
+        second.sessionId,
+        'http://127.0.0.1:1455/auth/callback?code=x&state=y',
+      ),
+    /expired/,
+  );
 
   await settings.flush();
 });

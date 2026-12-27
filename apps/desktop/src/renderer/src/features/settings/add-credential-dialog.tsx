@@ -1,6 +1,7 @@
 import type {AdapterId, SubscriptionProvider} from '@n8n-werk/protocol';
 import type {CredentialInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
+  AppSettings,
   CredentialSummary,
   ProviderSummary,
 } from '@n8n-werk/protocol/host-api/types';
@@ -41,8 +42,10 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
+import {ChatGptManualSignInFields} from './chatgpt-manual-sign-in';
 import {isLocalProviderId} from './credential-state';
 import {ProviderAvatar} from './provider-avatar';
+import {useChatGptManualSignIn} from './use-chatgpt-manual-sign-in';
 
 const CUSTOM = 'custom';
 const BIFROST = 'bifrost';
@@ -77,6 +80,7 @@ export function AddCredentialDialog({
   onAdd,
   onSignIn,
   onCancelSignIn,
+  onSettingsUpdated,
   onConfigure,
 }: {
   providerId?: string;
@@ -86,6 +90,7 @@ export function AddCredentialDialog({
   onAdd: (input: CredentialInput) => Promise<void>;
   onSignIn: (provider: SubscriptionProvider) => Promise<void>;
   onCancelSignIn: (provider: SubscriptionProvider) => Promise<void>;
+  onSettingsUpdated?: (settings: AppSettings) => void;
   onConfigure?: (credentialId: string) => void;
 }) {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
@@ -102,7 +107,6 @@ export function AddCredentialDialog({
   const [signingInProvider, setSigningInProvider] =
     useState<SubscriptionProvider | null>(null);
 
-  const signingIn = signingInProvider !== null;
   const [project, setProject] = useState('');
   const [location, setLocation] = useState('global');
   const [error, setError] = useState<string | null>(null);
@@ -150,10 +154,23 @@ export function AddCredentialDialog({
   const isBifrost = providerId === BIFROST;
   const isLocal = isLocalProviderId(providerId);
   const isSubscriptionProvider =
-    local() && (providerId === 'anthropic' || providerId === 'openai');
+    providerId === 'openai' || (Boolean(local()) && providerId === 'anthropic');
 
   const useSubscription =
     isSubscriptionProvider && subscriptionAuth === 'subscription';
+
+  const useManualChatGpt =
+    useSubscription && providerId === 'openai' && !local();
+
+  const manual = useChatGptManualSignIn({
+    onConnected: next => {
+      onSettingsUpdated?.(next);
+      if (!closedRef.current) onClose();
+    },
+  });
+
+  const signingIn =
+    signingInProvider !== null || (useManualChatGpt && manual.active);
 
   const hasDetectedClaude =
     useSubscription &&
@@ -218,15 +235,19 @@ export function AddCredentialDialog({
   const effectiveBaseURL =
     baseURL.trim() || (isLocal ? (provider?.baseURL ?? '') : '');
 
-  const valid = useSubscription
-    ? !signingIn
-    : (useAdc
-        ? Boolean(project.trim() && location.trim())
-        : optionalKey || Boolean(apiKey.trim())) &&
-      ((!custom && !isBifrost && !isLocal) ||
-        (!needsURL && !isBifrost) ||
-        Boolean(effectiveBaseURL)) &&
-      Boolean(custom || provider);
+  const valid = useManualChatGpt
+    ? manual.pending
+      ? Boolean(manual.callbackUrl.trim()) && !manual.busy
+      : !manual.busy
+    : useSubscription
+      ? !signingIn
+      : (useAdc
+          ? Boolean(project.trim() && location.trim())
+          : optionalKey || Boolean(apiKey.trim())) &&
+        ((!custom && !isBifrost && !isLocal) ||
+          (!needsURL && !isBifrost) ||
+          Boolean(effectiveBaseURL)) &&
+        Boolean(custom || provider);
 
   const closedRef = useRef(false);
   const signingInProviderRef = useRef<SubscriptionProvider | null>(null);
@@ -235,6 +256,19 @@ export function AddCredentialDialog({
   useEffect(() => {
     onCancelSignInRef.current = onCancelSignIn;
   }, [onCancelSignIn]);
+
+  const handleClose = () => {
+    closedRef.current = true;
+    const active = signingInProviderRef.current;
+
+    if (active) {
+      signingInProviderRef.current = null;
+      void onCancelSignIn(active);
+    }
+
+    void manual.cancel();
+    onClose();
+  };
 
   useEffect(() => {
     closedRef.current = false;
@@ -250,20 +284,20 @@ export function AddCredentialDialog({
     };
   }, []);
 
-  const handleClose = () => {
-    closedRef.current = true;
-    const active = signingInProviderRef.current;
-
-    if (active) {
-      signingInProviderRef.current = null;
-      void onCancelSignIn(active);
-    }
-
-    onClose();
-  };
-
   const submit = async () => {
     if (!valid) return;
+
+    if (useManualChatGpt) {
+      setError(null);
+
+      if (manual.pending) {
+        await manual.complete();
+      } else {
+        await manual.start();
+      }
+
+      return;
+    }
 
     if (
       useSubscription &&
@@ -608,13 +642,25 @@ export function AddCredentialDialog({
                     </span>
                   </div>
                 )}
-                <p className="type-small leading-relaxed text-muted-ink">
-                  {providerId === 'anthropic'
-                    ? hasDetectedClaude
-                      ? 'Reuses your local Claude Code sign-in — no browser sign-in needed. If you already have an Anthropic API key, existing models stay on that key until you switch them.'
-                      : 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you already have an Anthropic API key, existing models stay on that key until you switch them in Settings.'
-                    : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. If you already have an OpenAI API key, existing models stay on that key until you switch them in Settings.'}
-                </p>
+                {!(useManualChatGpt && manual.pending) && (
+                  <p className="type-small leading-relaxed text-muted-ink">
+                    {providerId === 'anthropic'
+                      ? hasDetectedClaude
+                        ? 'Reuses your local Claude Code sign-in — no browser sign-in needed. If you already have an Anthropic API key, existing models stay on that key until you switch them.'
+                        : 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you already have an Anthropic API key, existing models stay on that key until you switch them in Settings.'
+                      : useManualChatGpt
+                        ? 'Opens OpenAI in a new tab to sign in with your ChatGPT Plus or Pro account, then asks you to paste the callback URL back here.'
+                        : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. If you already have an OpenAI API key, existing models stay on that key until you switch them in Settings.'}
+                  </p>
+                )}
+                {useManualChatGpt && manual.pending && (
+                  <ChatGptManualSignInFields
+                    pending={manual.pending}
+                    callbackUrl={manual.callbackUrl}
+                    onCallbackUrlChange={manual.setCallbackUrl}
+                    busy={manual.busy}
+                  />
+                )}
               </div>
             ) : useAdc ? (
               <>
@@ -821,10 +867,10 @@ export function AddCredentialDialog({
                   />
                 </Field>
               )}
-            {error && (
+            {(error || (useManualChatGpt && manual.error)) && (
               <Alert variant="destructive">
                 <CircleAlertIcon />
-                <AlertDescription>{error}</AlertDescription>
+                <AlertDescription>{error ?? manual.error}</AlertDescription>
               </Alert>
             )}
             <DialogFooter>
@@ -837,20 +883,31 @@ export function AddCredentialDialog({
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={!valid}>
-                {signingIn && <Loader2Icon className="size-3.5 animate-spin" />}
-                {useSubscription
-                  ? signingIn
-                    ? hasDetectedClaude
-                      ? 'Connecting Claude Code…'
-                      : 'Waiting for sign-in…'
-                    : providerId === 'anthropic'
-                      ? hasDetectedClaude
-                        ? 'Use Claude Code subscription'
-                        : 'Sign in with Claude'
+                {(signingInProvider !== null ||
+                  (useManualChatGpt && manual.busy)) && (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                )}
+                {useManualChatGpt
+                  ? manual.pending
+                    ? manual.busy
+                      ? 'Connecting…'
+                      : 'Connect'
+                    : manual.busy
+                      ? 'Starting sign-in…'
                       : 'Sign in with ChatGPT'
-                  : fixedProvider
-                    ? 'Connect'
-                    : 'Add connection'}
+                  : useSubscription
+                    ? signingInProvider !== null
+                      ? hasDetectedClaude
+                        ? 'Connecting Claude Code…'
+                        : 'Waiting for sign-in…'
+                      : providerId === 'anthropic'
+                        ? hasDetectedClaude
+                          ? 'Use Claude Code subscription'
+                          : 'Sign in with Claude'
+                        : 'Sign in with ChatGPT'
+                    : fixedProvider
+                      ? 'Connect'
+                      : 'Add connection'}
               </Button>
             </DialogFooter>
           </form>

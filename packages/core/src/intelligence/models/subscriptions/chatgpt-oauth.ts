@@ -405,6 +405,8 @@ function callbackHtml(ok: boolean): {
   };
 }
 
+const MANUAL_REDIRECT_URI = 'http://127.0.0.1:1455/auth/callback';
+
 function normalizeHostUuid(hostId?: string): string {
   const stripped = hostId?.replace(/^host_/, '') ?? '';
 
@@ -417,6 +419,387 @@ function normalizeHostUuid(hostId?: string): string {
   }
 
   return randomUUID();
+}
+
+function buildChatGptAuthorizeUrl(params: {
+  clientId?: string;
+  saved?: ChatGptOAuth;
+  hostUuid: string;
+  redirectUri: string;
+  state: string;
+  nonce: string;
+  verifier: string;
+}): string {
+  const target = new URL(`${ISSUER}/api/accounts/authorize`);
+  target.search = new URLSearchParams({
+    client_id: params.clientId ?? REGISTRATION_CLIENT_ID,
+    ...(params.saved
+      ? {
+          id_token_hint: params.saved.idToken,
+          ...(params.saved.email ? {login_hint: params.saved.email} : {}),
+        }
+      : params.clientId
+        ? {}
+        : {agent_name_hint: 'n8n Werk'}),
+    ext_agent_host_id: `urn:uuid:${params.hostUuid}`,
+    response_type: 'code',
+    redirect_uri: params.redirectUri,
+    scope: `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`,
+    resource: RESOURCE,
+    state: params.state,
+    nonce: params.nonce,
+    code_challenge: createHash('sha256')
+      .update(params.verifier)
+      .digest('base64url'),
+    code_challenge_method: 'S256',
+  }).toString();
+
+  return target.href;
+}
+
+type ParsedChatGptCallback =
+  | {kind: 'ok'; code: string; clientId: string}
+  | {kind: 'pre-state-error'; reason: 'origin' | 'state'}
+  | {kind: 'post-state-error'; message: string};
+
+function parseChatGptCallback(
+  callback: URL,
+  expected: URL,
+  activeState: string,
+  knownClientId?: string,
+): ParsedChatGptCallback {
+  if (
+    callback.origin !== expected.origin ||
+    callback.pathname !== expected.pathname ||
+    callback.username ||
+    callback.password ||
+    callback.hash
+  ) {
+    return {kind: 'pre-state-error', reason: 'origin'};
+  }
+
+  if (
+    callback.searchParams.getAll('state').length !== 1 ||
+    callback.searchParams.get('state') !== activeState
+  ) {
+    return {kind: 'pre-state-error', reason: 'state'};
+  }
+
+  if (callback.searchParams.has('error')) {
+    const errors = callback.searchParams.getAll('error');
+    const errorCode = errors[0];
+
+    if (
+      errors.length !== 1 ||
+      !errorCode ||
+      callback.searchParams.has('code')
+    ) {
+      return {
+        kind: 'post-state-error',
+        message: 'This sign-in callback is invalid.',
+      };
+    }
+
+    if (errorCode === 'access_denied') {
+      return {
+        kind: 'post-state-error',
+        message: 'ChatGPT sign-in was canceled.',
+      };
+    }
+
+    if (errorCode === 'invalid_client') {
+      return {
+        kind: 'post-state-error',
+        message:
+          'This ChatGPT connection is no longer valid. Remove it and sign in again.',
+      };
+    }
+
+    const safeCode = /^[a-z0-9_.-]{1,64}$/i.test(errorCode)
+      ? errorCode
+      : 'unknown_error';
+
+    return {
+      kind: 'post-state-error',
+      message: `ChatGPT sign-in failed (${safeCode}). Try again.`,
+    };
+  }
+
+  const codes = callback.searchParams.getAll('code');
+  const issued = callback.searchParams.getAll('client_id');
+  const clientId = knownClientId
+    ? issued.length === 0 ||
+      (issued.length === 1 && issued[0] === knownClientId)
+      ? knownClientId
+      : undefined
+    : issued.length === 1 && issued[0] && issued[0] !== REGISTRATION_CLIENT_ID
+      ? issued[0]
+      : undefined;
+
+  if (codes.length !== 1 || !codes[0] || !clientId) {
+    return {
+      kind: 'post-state-error',
+      message: 'This sign-in callback is invalid.',
+    };
+  }
+
+  return {kind: 'ok', code: codes[0], clientId};
+}
+
+async function exchangeChatGptAuthCode(params: {
+  clientId: string;
+  code: string;
+  verifier: string;
+  redirectUri: string;
+  nonce: string;
+  saved?: ChatGptOAuth;
+  signal: AbortSignal;
+  abortError: () => Error;
+}): Promise<ChatGptOAuth> {
+  const token = await exchangeTokens(
+    {
+      grant_type: 'authorization_code',
+      client_id: params.clientId,
+      code: params.code,
+      code_verifier: params.verifier,
+      redirect_uri: params.redirectUri,
+    },
+    params.signal,
+  );
+
+  if (!token.refresh_token) throw new Error('Missing refresh token.');
+  if (!token.id_token) throw new Error('Missing ID token.');
+
+  const verified = await verifyChatGptIdToken(
+    token.id_token,
+    params.clientId,
+    params.nonce,
+    params.signal,
+  );
+
+  if (params.signal.aborted) throw params.abortError();
+
+  if (params.saved && verified.sub !== params.saved.accountId) {
+    throw new Error(
+      'That’s a different ChatGPT account. Add it as a new connection instead.',
+    );
+  }
+
+  return {
+    type: 'chatgpt_oauth',
+    access: token.access_token,
+    refresh: token.refresh_token,
+    expires: Date.now() + token.expires_in * 1000,
+    accountId: verified.sub,
+    clientId: params.clientId,
+    idToken: token.id_token,
+    ...(verified.email ? {email: verified.email} : {}),
+  };
+}
+
+function formatChatGptTokenError(error: TokenRejected, attempt: number): Error {
+  const cause =
+    attempt > 0 ? Object.assign(error, {attempts: attempt + 1}) : error;
+
+  if (error.description) {
+    return new Error(
+      `ChatGPT sign-in was rejected (HTTP ${error.statusCode}${error.code ? `, ${error.code}` : ''}${error.reason ? `, ${error.reason}` : ''}): ${error.description}`,
+      {cause},
+    );
+  }
+
+  if (error.code === 'invalid_grant') {
+    return new Error(
+      'OpenAI didn’t approve this connection. Use a ChatGPT Plus or Pro plan, or add an API key.',
+      {cause},
+    );
+  }
+
+  return new Error(error.message, {cause});
+}
+
+/** Thrown when the user pasted an invalid or mismatched callback URL so the caller can keep the session open for retry. */
+export class ChatGptCallbackInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ChatGptCallbackInputError';
+  }
+}
+
+export interface ChatGptManualSignInSession {
+  readonly sessionId: string;
+  readonly authorizeUrl: string;
+  readonly redirectUri: string;
+  readonly expiresAt: number;
+  readonly state: string;
+  readonly nonce: string;
+  readonly verifier: string;
+  readonly hostUuid: string;
+  readonly previous?: ChatGptOAuth;
+  readonly retainedClientId?: string;
+  readonly attempt: number;
+}
+
+export type ChatGptManualCompleteResult =
+  | {kind: 'ok'; auth: ChatGptOAuth}
+  | {kind: 'retry'; session: ChatGptManualSignInSession};
+
+/** Starts a two-step ChatGPT OAuth sign-in for remote/headless hosts where the 127.0.0.1 callback cannot reach the server. */
+export function startChatGptManualSignIn(input?: {
+  hostId?: string;
+  previous?: ChatGptOAuth;
+  timeoutMs?: number;
+}): ChatGptManualSignInSession {
+  const sessionId = randomUUID();
+  const hostUuid = normalizeHostUuid(input?.hostId);
+  const state = randomToken();
+  const nonce = randomToken();
+  const verifier = randomToken();
+  const redirectUri = MANUAL_REDIRECT_URI;
+  const timeoutMs = input?.timeoutMs ?? DEFAULT_SIGN_IN_TIMEOUT_MS;
+  const expiresAt = Date.now() + timeoutMs;
+  const authorizeUrl = buildChatGptAuthorizeUrl({
+    clientId: input?.previous?.clientId,
+    saved: input?.previous,
+    hostUuid,
+    redirectUri,
+    state,
+    nonce,
+    verifier,
+  });
+
+  return {
+    sessionId,
+    authorizeUrl,
+    redirectUri,
+    expiresAt,
+    state,
+    nonce,
+    verifier,
+    hostUuid,
+    previous: input?.previous,
+    attempt: 0,
+  };
+}
+
+/** Completes a manual ChatGPT OAuth sign-in using the callback URL copied from the user's browser address bar. */
+export async function completeChatGptManualSignIn(input: {
+  session: ChatGptManualSignInSession;
+  callbackUrl: string;
+  signal?: AbortSignal;
+}): Promise<ChatGptManualCompleteResult> {
+  const {session} = input;
+
+  if (input.signal?.aborted) {
+    throw new Error('ChatGPT sign-in was canceled.');
+  }
+
+  if (Date.now() > session.expiresAt) {
+    throw new Error('ChatGPT sign-in timed out. Try again.');
+  }
+
+  const trimmed = input.callbackUrl.trim();
+  let callback: URL;
+
+  try {
+    callback = new URL(trimmed);
+  } catch {
+    throw new ChatGptCallbackInputError(
+      'Paste the full callback URL from your browser address bar (starting with http://127.0.0.1:1455/auth/callback).',
+    );
+  }
+
+  const expected = new URL(session.redirectUri);
+  const parsed = parseChatGptCallback(
+    callback,
+    expected,
+    session.state,
+    session.previous?.clientId ?? session.retainedClientId,
+  );
+
+  if (parsed.kind === 'pre-state-error') {
+    throw new ChatGptCallbackInputError(
+      parsed.reason === 'origin'
+        ? 'Paste the full callback URL from your browser address bar (starting with http://127.0.0.1:1455/auth/callback).'
+        : 'This callback URL does not match the current sign-in session. Open the sign-in link again and paste the new URL.',
+    );
+  }
+
+  if (parsed.kind === 'post-state-error') {
+    throw new Error(parsed.message);
+  }
+
+  const timeout = AbortSignal.timeout(30_000);
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, timeout])
+    : timeout;
+
+  const abortError = () =>
+    new Error(
+      input.signal?.aborted
+        ? 'ChatGPT sign-in was canceled.'
+        : 'ChatGPT sign-in timed out. Try again.',
+    );
+
+  try {
+    const auth = await exchangeChatGptAuthCode({
+      clientId: parsed.clientId,
+      code: parsed.code,
+      verifier: session.verifier,
+      redirectUri: session.redirectUri,
+      nonce: session.nonce,
+      saved: session.previous,
+      signal,
+      abortError,
+    });
+
+    return {kind: 'ok', auth};
+  } catch (error) {
+    if (
+      error instanceof TokenRejected &&
+      error.statusCode === 400 &&
+      error.code === 'invalid_grant' &&
+      session.attempt === 0 &&
+      !signal.aborted
+    ) {
+      const nextState = randomToken();
+      const nextNonce = randomToken();
+      const nextVerifier = randomToken();
+      const nextAuthorizeUrl = buildChatGptAuthorizeUrl({
+        clientId: parsed.clientId,
+        saved: session.previous,
+        hostUuid: session.hostUuid,
+        redirectUri: session.redirectUri,
+        state: nextState,
+        nonce: nextNonce,
+        verifier: nextVerifier,
+      });
+
+      return {
+        kind: 'retry',
+        session: {
+          ...session,
+          authorizeUrl: nextAuthorizeUrl,
+          state: nextState,
+          nonce: nextNonce,
+          verifier: nextVerifier,
+          retainedClientId: parsed.clientId,
+          attempt: 1,
+        },
+      };
+    }
+
+    if (signal.aborted) {
+      throw abortError();
+    }
+
+    if (error instanceof TokenRejected) {
+      throw formatChatGptTokenError(error, session.attempt);
+    }
+
+    if (error instanceof Error) throw error;
+    throw new Error('ChatGPT sign-in didn’t finish. Try again.');
+  }
 }
 
 export async function chatgptSignIn(input: {
@@ -509,67 +892,25 @@ export async function chatgptSignIn(input: {
       );
     }
 
-    if (
-      callback.origin !== expected.origin ||
-      callback.pathname !== expected.pathname ||
-      callback.username ||
-      callback.password ||
-      callback.hash ||
-      callback.searchParams.getAll('state').length !== 1 ||
-      callback.searchParams.get('state') !== activeState
-    ) {
+    const parsed = parseChatGptCallback(
+      callback,
+      expected,
+      activeState,
+      saved?.clientId ?? retainedClientId,
+    );
+
+    if (parsed.kind === 'pre-state-error') {
       throw new Error('This sign-in callback is invalid or was declined.');
     }
 
-    if (callback.searchParams.has('error')) {
-      const errors = callback.searchParams.getAll('error');
-      const errorCode = errors[0];
-
-      if (
-        errors.length !== 1 ||
-        !errorCode ||
-        callback.searchParams.has('code')
-      ) {
-        return failCallback('This sign-in callback is invalid.');
-      }
-
-      if (errorCode === 'access_denied') {
-        return failCallback('ChatGPT sign-in was canceled.');
-      }
-
-      if (errorCode === 'invalid_client') {
-        return failCallback(
-          'This ChatGPT connection is no longer valid. Remove it and sign in again.',
-        );
-      }
-
-      const safeCode = /^[a-z0-9_.-]{1,64}$/i.test(errorCode)
-        ? errorCode
-        : 'unknown_error';
-
-      return failCallback(`ChatGPT sign-in failed (${safeCode}). Try again.`);
-    }
-
-    const codes = callback.searchParams.getAll('code');
-    const issued = callback.searchParams.getAll('client_id');
-    const knownClientId = saved?.clientId ?? retainedClientId;
-    const clientId = knownClientId
-      ? issued.length === 0 ||
-        (issued.length === 1 && issued[0] === knownClientId)
-        ? knownClientId
-        : undefined
-      : issued.length === 1 && issued[0] && issued[0] !== REGISTRATION_CLIENT_ID
-        ? issued[0]
-        : undefined;
-
-    if (codes.length !== 1 || !codes[0] || !clientId) {
-      failCallback('This sign-in callback is invalid.');
+    if (parsed.kind === 'post-state-error') {
+      return failCallback(parsed.message);
     }
 
     claimed = true;
     const target = pendingGrant;
     pendingGrant = undefined;
-    target?.resolve({code: codes[0]!, clientId: clientId!, redirect});
+    target?.resolve({code: parsed.code, clientId: parsed.clientId, redirect});
   };
 
   const exchangeRef: {current?: Promise<ChatGptOAuth>} = {};
@@ -683,33 +1024,13 @@ export async function chatgptSignIn(input: {
     state: string;
     nonce: string;
     verifier: string;
-  }) => {
-    const target = new URL(`${ISSUER}/api/accounts/authorize`);
-    target.search = new URLSearchParams({
-      client_id: params.clientId ?? REGISTRATION_CLIENT_ID,
-      ...(saved
-        ? {
-            id_token_hint: saved.idToken,
-            ...(saved.email ? {login_hint: saved.email} : {}),
-          }
-        : params.clientId
-          ? {}
-          : {agent_name_hint: 'n8n Werk'}),
-      ext_agent_host_id: `urn:uuid:${hostUuid}`,
-      response_type: 'code',
-      redirect_uri: expected.href,
-      scope: `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`,
-      resource: RESOURCE,
-      state: params.state,
-      nonce: params.nonce,
-      code_challenge: createHash('sha256')
-        .update(params.verifier)
-        .digest('base64url'),
-      code_challenge_method: 'S256',
-    }).toString();
-
-    return target.href;
-  };
+  }) =>
+    buildChatGptAuthorizeUrl({
+      ...params,
+      saved,
+      hostUuid,
+      redirectUri: expected.href,
+    });
 
   const url = authorizeUrl({
     clientId: saved?.clientId,
@@ -724,44 +1045,16 @@ export async function chatgptSignIn(input: {
         const {code, clientId, redirect} = await granted;
 
         try {
-          const token = await exchangeTokens(
-            {
-              grant_type: 'authorization_code',
-              client_id: clientId,
-              code,
-              code_verifier: activeVerifier,
-              redirect_uri: expected.href,
-            },
-            signal,
-          );
-
-          if (!token.refresh_token) throw new Error('Missing refresh token.');
-          if (!token.id_token) throw new Error('Missing ID token.');
-          const verified = await verifyChatGptIdToken(
-            token.id_token,
+          return await exchangeChatGptAuthCode({
             clientId,
-            activeNonce,
+            code,
+            verifier: activeVerifier,
+            redirectUri: expected.href,
+            nonce: activeNonce,
+            saved,
             signal,
-          );
-
-          if (signal.aborted) throw abortError();
-
-          if (saved && verified.sub !== saved.accountId) {
-            throw new Error(
-              'That’s a different ChatGPT account. Add it as a new connection instead.',
-            );
-          }
-
-          return {
-            type: 'chatgpt_oauth',
-            access: token.access_token,
-            refresh: token.refresh_token,
-            expires: Date.now() + token.expires_in * 1000,
-            accountId: verified.sub,
-            clientId,
-            idToken: token.id_token,
-            ...(verified.email ? {email: verified.email} : {}),
-          };
+            abortError,
+          });
         } catch (error) {
           if (
             error instanceof TokenRejected &&
@@ -799,24 +1092,7 @@ export async function chatgptSignIn(input: {
       }
 
       if (error instanceof TokenRejected) {
-        const cause =
-          attempt > 0 ? Object.assign(error, {attempts: attempt + 1}) : error;
-
-        if (error.description) {
-          throw new Error(
-            `ChatGPT sign-in was rejected (HTTP ${error.statusCode}${error.code ? `, ${error.code}` : ''}${error.reason ? `, ${error.reason}` : ''}): ${error.description}`,
-            {cause},
-          );
-        }
-
-        if (error.code === 'invalid_grant') {
-          throw new Error(
-            'OpenAI didn’t approve this connection. Use a ChatGPT Plus or Pro plan, or add an API key.',
-            {cause},
-          );
-        }
-
-        throw new Error(error.message, {cause});
+        throw formatChatGptTokenError(error, attempt);
       }
 
       if (error instanceof Error) throw error;

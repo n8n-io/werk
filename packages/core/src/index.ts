@@ -113,13 +113,19 @@ export {
   subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
 export {
+  ChatGptCallbackInputError,
+  type ChatGptManualCompleteResult,
+  type ChatGptManualSignInSession,
   type ChatGptOAuth,
   chatGptOAuthSchema,
   chatgptRefresh,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  resetChatGptJwksCache,
   createChatGptFetch,
   discoverChatGptSubscriptionModels,
   parseChatGptOAuth,
+  startChatGptManualSignIn,
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {
   type ClaudeCliAuth,

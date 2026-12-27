@@ -391,6 +391,7 @@ export function MainPage(props: Props): ReactNode {
             cancelSignIn: async provider => {
               await localApi()?.cancelSubscriptionSignIn(provider);
             },
+            applySettings: next => setSettings(next),
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),

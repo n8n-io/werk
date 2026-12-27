@@ -199,6 +199,8 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  ChatGptSignInCompleteResult,
+  ChatGptSignInStart,
   SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
@@ -447,6 +449,14 @@ export const invokes = {
   ),
   /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
   cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
+  /** Starts a two-step ChatGPT subscription sign-in (for remote/web hosts) and returns the authorize URL. */
+  startChatGptSignIn: returns<ChatGptSignInStart>()(z.tuple([Id.optional()])),
+  /** Finishes a two-step ChatGPT subscription sign-in using the pasted callback URL. */
+  completeChatGptSignIn: returns<ChatGptSignInCompleteResult>()(
+    z.tuple([Id, z.string().trim().min(1).max(8192)]),
+  ),
+  /** Cancels an in-progress two-step ChatGPT subscription sign-in. */
+  cancelChatGptSignIn: returns()(z.tuple([Id])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
