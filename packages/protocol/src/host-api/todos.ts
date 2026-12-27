@@ -8,6 +8,7 @@ export const TodoSourceId = z.enum([
   'todoist',
   'reminders',
   'linear',
+  'plain',
   'github',
   'notion',
   'gmail',
@@ -70,6 +71,22 @@ export interface TodoLinkedThread {
   updatedAt: number;
 }
 
+export interface TodoPlainMeta {
+  customerName?: string;
+  customerEmail?: string;
+  companyName?: string;
+  tier?: string;
+  sla?: string;
+  channel?: string;
+  latestMessage?: string;
+  latestMessageAuthor?: string;
+  latestMessageAt?: string;
+}
+
+export interface TodoSourceMeta {
+  plain?: TodoPlainMeta;
+}
+
 export interface TodoItem {
   id: string;
   source: TodoSourceId;
@@ -92,6 +109,7 @@ export interface TodoItem {
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;
   thread?: TodoLinkedThread | null;
+  sourceMeta?: TodoSourceMeta;
   capabilities: TodoCapabilities;
   createdAt: number;
   updatedAt: number;

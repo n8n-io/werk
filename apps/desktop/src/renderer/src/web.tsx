@@ -61,6 +61,7 @@ async function readCapabilities(): Promise<{
   signIn: SignInMode;
   telemetryDisabled: boolean;
   ownMachine: boolean;
+  serverFolders?: string;
 }> {
   const caps = (await fetch(`${BASE}${API_ROUTES.capabilities}`)
     .then(r => (r.ok ? r.json() : {}))
@@ -68,6 +69,7 @@ async function readCapabilities(): Promise<{
     signIn?: SignInMode;
     telemetryDisabled?: boolean;
     ownMachine?: boolean;
+    serverFolders?: string;
   };
 
   return {
@@ -77,12 +79,22 @@ async function readCapabilities(): Promise<{
         : 'pairing',
     telemetryDisabled: caps.telemetryDisabled === true,
     ownMachine: caps.ownMachine === true,
+    ...(typeof caps.serverFolders === 'string' &&
+      caps.serverFolders && {serverFolders: caps.serverFolders}),
   };
 }
 
 function start(
   signedInEmail?: string,
-  {telemetryDisabled = false, ownMachine = false} = {},
+  {
+    telemetryDisabled = false,
+    ownMachine = false,
+    serverFolders,
+  }: {
+    telemetryDisabled?: boolean;
+    ownMachine?: boolean;
+    serverFolders?: string;
+  } = {},
 ): void {
   let unauthorizedCheck: Promise<void> | null = null;
   let notified = false;
@@ -133,6 +145,7 @@ function start(
       },
       telemetryDisabled,
       ownMachine,
+      ...(serverFolders && {serverFolders}),
     }),
   );
 

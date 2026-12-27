@@ -28,6 +28,7 @@ import {
   SidebarScroll,
   SidebarSection,
   SidebarTop,
+  SidebarTopGlyph,
 } from './sidebar-parts';
 import type {ColumnSection} from './use-sidebar-section';
 
@@ -61,6 +62,7 @@ export function Sidebar({
   onOpenPr,
   onOpenTerminal,
   onOpenCloudSettings,
+  threadsOverview,
 }: {
   /** What the rail picked: Home or a project. */
   section: ColumnSection;
@@ -79,6 +81,10 @@ export function Sidebar({
   /** Navigation shared with the mobile sheet for Bots, Memory and Scratchpad. */
   railNav?: {
     title: string;
+    /** The rail button's icon, shown before the title as Recent's is. */
+    icon?: ReactNode;
+    /** The page's own pages (Overview), fixed under the header above the scrolling list. */
+    pages?: ReactNode;
     content: ReactNode;
     back?: boolean;
     showUsage?: boolean;
@@ -127,6 +133,8 @@ export function Sidebar({
   onOpenTerminal?: (place: Place) => void;
   /** Opens Settings → Cloud, from a project's Cloud place. */
   onOpenCloudSettings?: () => void;
+  /** Recent's Overview: every thread, across workspaces. */
+  threadsOverview?: {active: boolean; onOpen: () => void};
 }) {
   const {projectById, liveThreads} = useMemo(
     () => ({
@@ -267,9 +275,18 @@ export function Sidebar({
   if (railNav) {
     return (
       <SidebarFrame>
-        <SidebarTop title={railNav.title} />
+        <SidebarTop
+          className={railNav.icon ? 'h-10' : undefined}
+          title={railNav.title}
+          icon={
+            railNav.icon && <SidebarTopGlyph>{railNav.icon}</SidebarTopGlyph>
+          }
+        />
         {railNav.back !== false && railBack}
-        <SidebarScroll>{railNav.content}</SidebarScroll>
+        {railNav.pages}
+        <SidebarScroll className={railNav.pages ? 'pt-1' : undefined}>
+          {railNav.content}
+        </SidebarScroll>
         {railNav.showUsage && footer}
       </SidebarFrame>
     );
@@ -367,6 +384,8 @@ export function Sidebar({
               threads={liveThreads}
               onNewThread={currentProject ? onNewThread : undefined}
               onOpenThread={onOpenThread && openThread}
+              overviewActive={threadsOverview?.active}
+              onOverview={threadsOverview?.onOpen}
             />
             {currentProject && (
               <HiddenPlaces

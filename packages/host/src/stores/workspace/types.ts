@@ -10,6 +10,7 @@ import type {
   Project,
   ProjectActivity,
   ThreadIssueLink,
+  ThreadTaskLink,
   ThreadTopic,
 } from '@n8n-werk/protocol/host-api/types';
 import type {TelemetryEventMap} from '@n8n-werk/telemetry';
@@ -122,6 +123,8 @@ export interface ThreadMeta {
   topicsCheckedTurns?: number;
   /** The Linear issue it works on, and where that link came from (see issues/issue-link.ts). */
   issue?: ThreadIssueLink;
+  /** Linked tasks/tickets across all sources (Linear, Plain, GitHub, Notion, Gmail, Todoist, Local). */
+  links?: ThreadTaskLink[];
   /** One-shot Linear actions already considered, even if skipped or unsuccessful. */
   linearProgress?: {started?: boolean; review?: boolean};
 }

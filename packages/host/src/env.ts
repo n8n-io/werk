@@ -203,6 +203,11 @@ export interface HostEnv {
    * use. Defaults to true unless `cloudOnly`; an accounts server's machine belongs to no one user.
    */
   ownMachine?: boolean;
+  /**
+   * A one-person server's folder for workspaces (`N8N_WERK_FOLDERS`): workspace folders must be inside it, since the
+   * browser can't pick folders on the server, and threads run in them as in the desktop app. Absent elsewhere.
+   */
+  foldersRoot?: string;
   /** Multi-tenant account id, used to tag server-managed cloud sandboxes so billing and cleanup can group them. */
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
@@ -217,6 +222,8 @@ export interface HostEnv {
   ephemeral?: boolean;
   /** Compact read-only review defaults (200-line reads, 30-match searches, concise review role). */
   reviewProfile?: boolean;
+  /** Skip the startup `memory_snapshot` telemetry event (e.g. short-lived CLI host boots). */
+  skipMemorySnapshot?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.

@@ -38,12 +38,28 @@ function makeMod(
     hasHost: true,
     rpcMethods: [],
     tools: [],
+    triggerEvents: [],
     files: [],
     ...overrides,
   };
 }
 
 describe('computeModSlotOccupancy', () => {
+  it('maps bots.triggers permission and triggerEvents to bot-hooks slot', () => {
+    const trigMod = makeMod({
+      id: 'deploy-watch',
+      name: 'Deploy Watch',
+      permissions: ['bots.triggers'],
+      triggerEvents: [{id: 'deploy.failed', label: 'Deploy failed'}],
+    });
+
+    const occ = computeModSlotOccupancy([trigMod], EMPTY_SNAPSHOT, false);
+    assert.deepEqual(
+      occ.bySlot.get('bot-hooks')?.map(m => m.id),
+      ['deploy-watch'],
+    );
+  });
+
   it('maps UI contributions and host permissions for active mods', () => {
     const rig = makeMod({
       id: 'rig-control',

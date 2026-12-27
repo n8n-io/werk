@@ -45,6 +45,7 @@ type Config = Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'> &
     Pick<
       ServerConfig,
       | 'databaseUrl'
+      | 'foldersRoot'
       | 'publicUrl'
       | 'google'
       | 'allowedDomains'
@@ -117,11 +118,15 @@ export async function createCloudServer(
 
   const devices = new DeviceStore(config.dataDir);
   const http = createHttpServer({
-    gate: deviceGate(devices, {
-      dispatcher: host.dispatcher(() => noAppHandlers),
-      events: host.events,
-      preview,
-    }),
+    gate: deviceGate(
+      devices,
+      {
+        dispatcher: host.dispatcher(() => noAppHandlers),
+        events: host.events,
+        preview,
+      },
+      {foldersRoot: config.foldersRoot},
+    ),
     webDir: config.webDir,
     mcpOAuth,
     mcpOAuthProxy,

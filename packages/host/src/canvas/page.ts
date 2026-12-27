@@ -391,6 +391,7 @@ export function pageTools({
 
     try {
       dir = resolvePath(input.dir);
+      if (!remote) dir = realish(dir);
     } catch (err) {
       return fail((err as Error).message);
     }

@@ -2,7 +2,6 @@ import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
 import {type Place, returnToProject} from '@/lib/places';
-import {getRailBots} from '@/lib/rail-bots';
 
 const SECTION_KEY = 'rokura.sidebarSection';
 const BOTS_COLUMN_KEY = 'rokura.sidebarBots';
@@ -78,8 +77,6 @@ function loadHome(): boolean {
 }
 
 function loadBotsColumn(): boolean {
-  if (!getRailBots()) return false;
-
   try {
     return localStorage.getItem(BOTS_COLUMN_KEY) === '1';
   } catch {

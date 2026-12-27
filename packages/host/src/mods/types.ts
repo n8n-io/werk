@@ -16,11 +16,28 @@ import type {
   ModRenderContext,
   ModSettingValue,
   ModStatusPillSlot,
+  ModTriggerEventSpec,
   ModUiTone,
 } from '@n8n-werk/protocol/host-api/mods';
+import type {
+  TodoCreateInput,
+  TodoItem,
+  TodoSourceId,
+  TodoUpdateInput,
+} from '@n8n-werk/protocol/host-api/todos';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 /** Minimal bot metadata exposed to host mods. */
+/** Filter passed to `ctx.tasks.list(filter?)`. */
+export interface ModTaskFilter {
+  source?: TodoSourceId;
+  projectId?: string;
+  threadId?: string;
+  completed?: boolean;
+  plannedFor?: string | null;
+  query?: string;
+}
+
 export interface ModBotInfo {
   id: string;
   name: string;
@@ -62,6 +79,18 @@ interface ModToolRunContext {
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
   signal: AbortSignal;
+}
+
+/** Payload passed by a host mod to `ctx.triggers.emit(eventId, input)`. */
+export interface ModTriggerEmitInput {
+  /** One-line summary of what happened, e.g. "Production deploy failed on api-service". */
+  summary: string;
+  /** Structured key/value lines shown to listening bots under "What happened:". */
+  details?: readonly {label: string; value: string}[];
+  /** Filterable field values matched against a bot trigger's `match` map (e.g. `{env: "prod"}`). */
+  fields?: Record<string, string>;
+  /** Optional Werk thread ID related to this event (prevents self-trigger loops). */
+  threadId?: string;
 }
 
 /** One first-class agent tool registered by a host mod via `ctx.tools.register`. */
@@ -411,6 +440,11 @@ export interface HostModContext {
   readonly tools: {
     register(def: ModToolDef): () => void;
   };
+  /** Bot trigger events exposed by this mod for bots to subscribe to. Needs `bots.triggers`. */
+  readonly triggers: {
+    register(def: ModTriggerEventSpec): () => void;
+    emit(eventId: string, input: ModTriggerEmitInput): void;
+  };
   readonly rpc: {
     handle(
       method: string,
@@ -541,6 +575,17 @@ export interface HostModContext {
       uri: string,
       options?: ModMcpCallOptions,
     ): Promise<ModMcpResourceResult>;
+    onChange(fn: () => void | Promise<void>): () => void;
+  };
+  /** Read, create, update, and link Werk tasks across connected sources. Read needs `tasks.read`; writes need `tasks.write`. */
+  readonly tasks: {
+    list(filter?: ModTaskFilter): TodoItem[];
+    get(id: string): TodoItem | undefined;
+    forThread(threadId: string): TodoItem[];
+    create(input: TodoCreateInput): Promise<TodoItem>;
+    update(id: string, patch: Omit<TodoUpdateInput, 'id'>): Promise<TodoItem>;
+    linkThread(taskId: string, threadId: string): Promise<TodoItem>;
+    unlinkThread(taskId: string): Promise<TodoItem>;
     onChange(fn: () => void | Promise<void>): () => void;
   };
   readonly log: {

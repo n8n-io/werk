@@ -956,6 +956,21 @@ export const invokes = {
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
   ),
+  /** Links a thread to a task/ticket from any Todo source (by ref/URL or existing TodoItem id). */
+  linkThreadTask: returns()(
+    z.tuple([
+      Id,
+      z.object({
+        source: TodoSourceId.optional(),
+        ref: z.string().trim().min(1).max(2000),
+        key: z.string().trim().max(120).optional(),
+      }),
+    ]),
+  ),
+  /** Unlinks a specific task/ticket from a thread so auto-detection won't re-add it. */
+  unlinkThreadTask: returns()(
+    z.tuple([Id, TodoSourceId, z.string().trim().min(1).max(500)]),
+  ),
   /** Read ticket status and dependencies without a model call. */
   projectTicketPlan: returns<ProjectLinearView>()(
     z.tuple([Id, GroupId, z.enum(['refresh', 'cached']).optional()]),

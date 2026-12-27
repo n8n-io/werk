@@ -2,9 +2,10 @@ import {z} from 'zod';
 
 import {McpFollow, McpSnapshot} from '../mcp.ts';
 import {Id} from './inputs.ts';
+import {ModId, ModTriggerEventId, type ModTriggerFieldSpec} from './mods.ts';
 
-/** Static sources handled by the Werk trigger hub. MCP subscriptions use the app's own event catalog. */
-export const TRIGGER_SOURCES = ['loop'] as const;
+/** Sources handled by the Werk trigger hub. MCP subscriptions use the app's own event catalog. */
+export const TRIGGER_SOURCES = ['loop', 'mod'] as const;
 export const TriggerSource = z.enum(TRIGGER_SOURCES);
 export type TriggerSource = z.infer<typeof TriggerSource>;
 
@@ -65,7 +66,7 @@ export const subjectLabel = (id: TriggerSubject): string =>
 /** One kind of event, as the settings page and the bot's own settings tool describe it. */
 export interface TriggerEventSpec {
   type: TriggerEventType;
-  source: TriggerSource;
+  source: 'loop';
   subject: TriggerSubject;
   /** What happens to the subject, e.g. "finishes". */
   action: string;
@@ -379,7 +380,7 @@ export function triggerPhrase(when: LoopWhen): string | undefined {
  * with no values, matches anything.
  */
 export const LoopWhen = z.object({
-  source: TriggerSource,
+  source: z.literal('loop'),
   event: TriggerEventType,
   match: z
     .record(z.string().min(1).max(60), z.array(z.string().max(200)).max(50))
@@ -387,6 +388,28 @@ export const LoopWhen = z.object({
 });
 
 export type LoopWhen = z.infer<typeof LoopWhen>;
+
+/** What a mod-backed trigger waits for: a registered event from an installed host mod, optionally narrowed by fields. */
+export const ModWhen = z.object({
+  source: z.literal('mod'),
+  modId: ModId,
+  event: ModTriggerEventId,
+  match: z
+    .record(z.string().min(1).max(60), z.array(z.string().max(200)).max(50))
+    .optional(),
+});
+export type ModWhen = z.infer<typeof ModWhen>;
+
+/** One mod trigger event exposed to bots during discovery (`werk_bots` action `events`). */
+export interface BotModTriggerEvent {
+  modId: string;
+  modName: string;
+  event: string;
+  label: string;
+  description?: string;
+  fields?: readonly ModTriggerFieldSpec[];
+  example?: string;
+}
 
 export const McpTriggerWhen = McpFollow.pick({
   name: true,
@@ -421,6 +444,7 @@ export interface BotAppEvent extends Pick<
 export const TriggerWhen = z.discriminatedUnion('source', [
   LoopWhen,
   McpTriggerWhen,
+  ModWhen,
 ]);
 export type TriggerWhen = z.infer<typeof TriggerWhen>;
 
@@ -483,10 +507,7 @@ export function gatherWords(minutes: number): string {
   return minutes === 1 ? 'a minute' : `${minutes} minutes`;
 }
 
-/** A happening a source reports, for triggers to match. */
-export interface TriggerEvent {
-  source: TriggerSource;
-  type: TriggerEventType;
+interface TriggerEventBase {
   at: number;
   /** The values triggers narrow by, by field key, e.g. `{status: 'failed', project: '<id>'}`. */
   fields: Record<string, string>;
@@ -498,17 +519,38 @@ export interface TriggerEvent {
   threadId?: string;
 }
 
+export interface LoopTriggerEvent extends TriggerEventBase {
+  source: 'loop';
+  type: TriggerEventType;
+}
+
+export interface ModTriggerEvent extends TriggerEventBase {
+  source: 'mod';
+  modId: string;
+  type: string;
+}
+
+/** A happening a source reports, for triggers to match. */
+export type TriggerEvent = LoopTriggerEvent | ModTriggerEvent;
+
 /** Whether a trigger waits for this event. */
 export function triggerMatches(
   when: TriggerWhen,
   event: TriggerEvent,
 ): boolean {
+  if (when.source === 'mcp') return false;
   if (when.source !== event.source || when.event !== event.type) return false;
+
+  if (when.source === 'mod' && event.source === 'mod') {
+    if (when.modId !== event.modId) return false;
+  }
 
   return Object.entries(when.match ?? {}).every(
     ([key, values]) =>
       values.length === 0 ||
-      (event.fields[key] !== undefined && values.includes(event.fields[key])),
+      (Object.hasOwn(event.fields, key) &&
+        event.fields[key] !== undefined &&
+        values.includes(event.fields[key])),
   );
 }
 
@@ -545,14 +587,47 @@ function appEventSummary(when: McpTriggerWhen) {
     .join(' · ');
 }
 
+export interface ModTriggerDisplay {
+  modName?: string;
+  eventLabel?: string;
+  fields?: readonly ModTriggerFieldSpec[];
+}
+
 /**
- * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id.
+ * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id,
+ * and `modEvent` optionally resolves display names for mod-sourced triggers.
  */
 export function describeTrigger(
   when: TriggerWhen,
   project: (id: string) => string | undefined = id => id,
+  modEvent?: (modId: string, event: string) => ModTriggerDisplay | undefined,
 ): string {
   if (when.source === 'mcp') return appEventSummary(when);
+
+  if (when.source === 'mod') {
+    const info = modEvent?.(when.modId, when.event);
+    const modName = info?.modName ?? fieldLabel(when.modId);
+    const eventLabel = info?.eventLabel ?? fieldLabel(when.event);
+    const fieldSpecs = new Map((info?.fields ?? []).map(f => [f.key, f]));
+    const narrowed = Object.entries(when.match ?? {}).flatMap(
+      ([key, values]) => {
+        if (!values.length) return [];
+        const spec = fieldSpecs.get(key);
+        const words = values.map(v =>
+          spec?.projects
+            ? (project(v) ?? 'a removed project')
+            : (spec?.options?.find(o => o.value === v)?.label ?? v),
+        );
+
+        const label = spec?.label ?? fieldLabel(key);
+
+        return [`${label}: ${words.join(' or ')}`];
+      },
+    );
+
+    return ['When ' + modName + ' · ' + eventLabel, ...narrowed].join(' · ');
+  }
+
   const spec = triggerEventSpec(when.event);
   const phrase = triggerPhrase(when);
   const lead = phrase ? leadField(spec) : undefined;

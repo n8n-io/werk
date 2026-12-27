@@ -112,7 +112,7 @@ It's very easy to get started with n8n Werk:
 
 - **Bring your own provider** _(ChatGPT and Claude subscriptions are available)_
 - **No hosted or team version** yet.
-- **Usage data.** n8n Werk collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**.
+- **Usage data.** n8n Werk collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**, with `werk settings set telemetryEnabled false`, or by setting `N8N_WERK_TELEMETRY=0`, `DO_NOT_TRACK=1`, or `TELEMETRY_DISABLED=1`.
 
 ## Reviews
 

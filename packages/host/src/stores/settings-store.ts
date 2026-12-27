@@ -373,6 +373,8 @@ export class SettingsStore {
       await store.applySettings(settingsData.version, settingsData.text);
     }
 
+    store.adoptTelemetryOptOutMarker();
+
     await store.flush();
 
     return store;
@@ -488,6 +490,7 @@ export class SettingsStore {
     if (this.data.version < VERSION) this.migrate();
     this.migrateLegacySubscriptionModels();
     this.hydrateDiscoveredModels();
+    this.adoptTelemetryOptOutMarker();
     this.syncTelemetryOptOutMarker();
 
     return true;
@@ -557,6 +560,18 @@ export class SettingsStore {
     }
 
     this.save();
+  }
+
+  private adoptTelemetryOptOutMarker(): void {
+    if (this.cloudOnly || this.data.telemetryEnabled !== undefined) return;
+
+    try {
+      if (existsSync(join(this.dataDir, 'telemetry-disabled'))) {
+        this.data.telemetryEnabled = false;
+      }
+    } catch {
+      // Best-effort; never fail settings load.
+    }
   }
 
   private syncTelemetryOptOutMarker(): void {

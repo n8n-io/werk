@@ -35,12 +35,24 @@ export function resolveNodeTelemetryConfig(options: {
   env?: Record<string, string | undefined>;
 }): ResolvedTelemetryConfig {
   const globalProcess = (
-    globalThis as {process?: {env?: Record<string, string | undefined>}}
+    globalThis as {
+      process?: {
+        env?: Record<string, string | undefined>;
+        execArgv?: string[];
+      };
+    }
   ).process;
 
   const envVars = options.env ?? globalProcess?.env ?? {};
+  const runningUnderNodeTest =
+    (!options.env || options.env === globalProcess?.env) &&
+    Boolean(globalProcess?.execArgv?.includes('--test'));
+
   const isTest =
     envVars.NODE_ENV === 'test' ||
+    Boolean(envVars.NODE_TEST_CONTEXT) ||
+    Boolean(envVars.JEST_WORKER_ID) ||
+    runningUnderNodeTest ||
     isTruthy(envVars.VITEST) ||
     isTruthy(envVars.WERK_TEST) ||
     isTruthy(envVars.LOOP_TEST) ||

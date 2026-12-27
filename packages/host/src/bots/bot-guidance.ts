@@ -1,6 +1,7 @@
 import type {ExtraTools} from '@n8n-werk/core';
 import type {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 import {
+  type ModTriggerDisplay,
   TRIGGER_EVENTS,
   describeTrigger,
   gatherWords,
@@ -73,7 +74,7 @@ function limitsFor(
           "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
         ]),
     `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}).`,
-    `While n8n Werk is open, triggers can watch its own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}) and events your connected apps offer. Use werk_bots action events to discover them. There are no webhook or outside-app triggers beyond what those apps offer; if the event isn't available, say so. For replay, configure a permitted current-state read; unverified catch-up can only be reported.`,
+    `While n8n Werk is open, triggers can watch its own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}), events your installed mods expose, and events your connected apps offer. Use werk_bots action events to discover mod and app events. There are no webhook or outside-app triggers beyond what installed mods and connected apps offer; if the event isn't available, say so. For replay, configure a permitted current-state read; unverified catch-up can only be reported.`,
   ];
 }
 
@@ -196,13 +197,17 @@ export function botContext(
   allBots?: readonly StoredBot[],
   /** Extra prompt sections and external-channel signal supplied by active mods. */
   modAdditions?: {sections: string[]; hasExternalChannel: boolean},
+  /** Optional resolver for mod trigger display labels. */
+  modEvent?: (modId: string, event: string) => ModTriggerDisplay | undefined,
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
   const triggers = (bot.triggers ?? []).filter(
     t =>
       t.enabled &&
-      (t.when.source === 'loop' || bot.mcpServers.includes(t.when.name)),
+      (t.when.source === 'loop' ||
+        t.when.source === 'mod' ||
+        bot.mcpServers.includes(t.when.name)),
   );
 
   const team = teamContext(bot, allBots);
@@ -220,7 +225,7 @@ export function botContext(
       ? `Its routines:\n${routines.map(r => `- ${r.prompt.split('\n')[0]}`).join('\n')}`
       : '',
     triggers.length
-      ? `Its triggers:\n${triggers.map(t => `- ${describeTrigger(t.when, project)}${t.gather ? ` (gathered for ${gatherWords(t.gather)})` : ''}: ${t.prompt.split('\n')[0]}`).join('\n')}`
+      ? `Its triggers:\n${triggers.map(t => `- ${describeTrigger(t.when, project, modEvent)}${t.gather ? ` (gathered for ${gatherWords(t.gather)})` : ''}: ${t.prompt.split('\n')[0]}`).join('\n')}`
       : '',
     queuedSection,
     bot.canCreateBots
@@ -252,6 +257,7 @@ export function botGuidance(
     sections: string[];
     hasExternalChannel: boolean;
   },
+  modEvent?: (modId: string, event: string) => ModTriggerDisplay | undefined,
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -299,6 +305,7 @@ export function botGuidance(
                 boardEnabled,
                 allBots?.(),
                 modAdditions?.(bot),
+                modEvent,
               )
             : '';
         },

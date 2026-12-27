@@ -854,9 +854,18 @@ function isPlanAuthStatus(status: AuthStatus): boolean {
   );
 }
 
-function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
+function planCredential(
+  status: AuthStatus,
+  configDir?: string,
+  remote = false,
+): ClaudeCliAuth {
   if (status.loggedIn !== true) {
-    throw new ClaudeCliError('signed-out', LOGIN_HINT);
+    throw new ClaudeCliError(
+      'signed-out',
+      remote
+        ? 'Claude Code is not signed in to a Claude plan. Run `claude auth login` where n8n Werk runs, then connect again.'
+        : LOGIN_HINT,
+    );
   }
 
   if (!isPlanAuthStatus(status)) {
@@ -1033,7 +1042,7 @@ export async function claudeSignIn(input: {
 
   if (!login) {
     // No browser to sign in with here: say why Claude Code's own session can't be used instead.
-    if (status) planCredential(status, configDir);
+    if (status) planCredential(status, configDir, true);
 
     throw new ClaudeCliError(
       'no-status',

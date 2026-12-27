@@ -41,24 +41,6 @@ function isPlainKey(event: KeyboardEvent<HTMLElement>): boolean {
 }
 
 /**
- * From a sidebar filter input, plain ArrowDown moves focus to and opens the first matching thread row.
- */
-export function enterSidebarThreadsFromFilter(
-  event: KeyboardEvent<HTMLElement>,
-  container: HTMLElement | null,
-): void {
-  if (!isPlainKey(event) || event.key !== 'ArrowDown') return;
-
-  const first = visibleThreadRows(container)[0];
-  if (!first) return;
-
-  event.preventDefault();
-  first.focus({preventScroll: true});
-  first.scrollIntoView({block: 'nearest'});
-  stepSidebarRow(first, () => first.click());
-}
-
-/**
  * Steps through the visible thread rows in a sidebar scroll container on plain ArrowUp / ArrowDown,
  * focusing and opening each row as you go, and hands focus to the composer on Enter. Skips rows
  * inside folded (`inert`) groups and steps aside when a modifier is held or focus is in a text field

@@ -158,7 +158,12 @@ export function MobileShell({
   showSettings: boolean;
   settingsTab: SettingsTabId;
   onSettingsTab: (tab: SettingsTabId) => void;
-  railNav: {title: string; label: string; content: ReactNode} | null;
+  railNav: {
+    title: string;
+    label: string;
+    pages?: ReactNode;
+    content: ReactNode;
+  } | null;
   showingUsage: boolean;
   editingProject: Project | null | undefined;
   projectTab: ProjectTabId;
@@ -1370,6 +1375,7 @@ export function MobileShell({
                 }
               }}
             >
+              {railNav.pages}
               {railNav.content}
             </div>
           )}

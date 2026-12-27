@@ -16,11 +16,11 @@ function save(dir: string, flags: unknown): void {
   );
 }
 
-test('the desktop starts with mods on and the other feature flags off', () => {
+test('the desktop starts with tasks and mods on and the other feature flags off', () => {
   assert.deepEqual(HOST_FLAG_DEFAULTS, {
     cloud: false,
     board: false,
-    todos: false,
+    todos: true,
     voiceControl: false,
     mods: true,
     projects: false,

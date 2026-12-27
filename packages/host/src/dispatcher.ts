@@ -23,6 +23,17 @@ export class ProjectNotFoundError extends Error {
   }
 }
 
+/**
+ * Expected when a client holds a stale worktree id (e.g. after worktree deletion or cross-window/account sync):
+ * callers already ignore or recover from the rejection, so `Dispatcher` does not report it as an exception to telemetry.
+ */
+export class WorktreeNotFoundError extends Error {
+  constructor(message = 'Worktree not found.') {
+    super(message);
+    this.name = 'WorktreeNotFoundError';
+  }
+}
+
 /** Calls whose failures aren't reported: the report's install ID and time would link a sign-up to someone's usage. */
 const UNREPORTED_CALLS = new Set<string>(['requestInterview']);
 
@@ -55,7 +66,11 @@ export class Dispatcher {
     try {
       return await this.callSync(name, raw, {remote});
     } catch (err) {
-      if (!(err instanceof ProjectNotFoundError) && !UNREPORTED_CALLS.has(name))
+      if (
+        !(err instanceof ProjectNotFoundError) &&
+        !(err instanceof WorktreeNotFoundError) &&
+        !UNREPORTED_CALLS.has(name)
+      )
         this.onError?.(name, err);
       throw err;
     }

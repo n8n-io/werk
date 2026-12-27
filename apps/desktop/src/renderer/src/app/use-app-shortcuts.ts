@@ -32,6 +32,12 @@ interface Options {
   onNewSubThreadKey(): void;
   /** Cmd+Shift+A: archive the open thread. */
   onArchiveThreadKey(): void;
+  /** Ctrl+Cmd+N (Ctrl+Alt+Shift+N elsewhere): a new worktree in the open workspace. */
+  onNewWorktreeKey(): void;
+  /** Cmd+Shift+W (Alt+Shift+W on web): the open workspace's worktrees. */
+  onManageWorktreesKey(): void;
+  /** Cmd+Shift+,: the open workspace's settings. */
+  onWorkspaceSettingsKey(): void;
   /** Cmd+T: the new-artefact tab. */
   onNewTabKey(): void;
   /** Cmd+Shift+B: a new built-in browser tab in the focused pane. */
@@ -84,6 +90,9 @@ export function useAppShortcuts({
   onNewKey,
   onNewSubThreadKey,
   onArchiveThreadKey,
+  onNewWorktreeKey,
+  onManageWorktreesKey,
+  onWorkspaceSettingsKey,
   onNewTabKey,
   onNewBrowserKey,
   onSplitKey,
@@ -276,6 +285,24 @@ export function useAppShortcuts({
     palette.current?.close();
     setQuickOpen(false);
     onArchiveThreadKey();
+  });
+
+  // New worktree, Manage worktrees and Workspace settings act on the open workspace, as its menu does.
+  useCaptureKey(e => {
+    const run = isShortcut('new-worktree', e)
+      ? onNewWorktreeKey
+      : isShortcut('manage-worktrees', e)
+        ? onManageWorktreesKey
+        : isShortcut('workspace-settings', e)
+          ? onWorkspaceSettingsKey
+          : null;
+
+    if (!run) return;
+    e.preventDefault();
+    e.stopPropagation();
+    palette.current?.close();
+    setQuickOpen(false);
+    run();
   });
 
   // Cmd+J (Ctrl+Alt+J elsewhere) goes to the next thread that needs the user.

@@ -85,13 +85,42 @@ function matchGitHub(
   };
 }
 
+// --- Plain ---------------------------------------------------------------------------------------------------------
+
+/** A Plain support thread, as its hover card shows it. */
+export interface PlainThreadPreview {
+  source: 'plain';
+  kind: 'thread';
+  /** Short display key, e.g. "T-482" or thread id. */
+  key: string;
+  title: string;
+  url: string;
+  status?: {name: string; type?: WorkflowStatusType};
+  customer?: string;
+  company?: string;
+  priority?: string;
+  updatedAt?: number;
+}
+
+// app.plain.com/workspace/<ws>/thread/<id> or app.plain.com/thread/<id>
+const PLAIN_THREAD =
+  /^\/(?:workspace\/[^/]+\/)?thread\/([a-z0-9_-]+)(?:\/[^/]*)?\/?$/i;
+
+function matchPlain(url: URL): Matched<PlainThreadPreview> | undefined {
+  if (url.hostname !== 'app.plain.com') return undefined;
+  const key = PLAIN_THREAD.exec(url.pathname)?.[1];
+
+  return key ? {key, kind: 'thread'} : undefined;
+}
+
 // --- All connectors ------------------------------------------------------------------------------------------------
 
 /** An item from a connected app, in its connector's shape. */
 export type LinkPreview =
   | LinearIssuePreview
   | GitHubIssuePreview
-  | GitHubPullPreview;
+  | GitHubPullPreview
+  | PlainThreadPreview;
 
 /** The connectors whose links can be previewed. */
 export type LinkPreviewSource = LinkPreview['source'];
@@ -134,6 +163,7 @@ const MATCHERS: {
 } = {
   linear: matchLinear,
   github: matchGitHub,
+  plain: matchPlain,
 };
 
 /**

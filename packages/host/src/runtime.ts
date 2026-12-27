@@ -47,6 +47,8 @@ export function resolveRuntime(
   botDir?: string,
   /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
   readOnly: readonly string[] = [],
+  /** Placement chosen for a thread being created (when `threadId` is null). */
+  placementOverride?: 'local' | 'cloud',
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -56,7 +58,7 @@ export function resolveRuntime(
     ? 'local'
     : cloud?.only
       ? 'cloud'
-      : store.placement(threadId);
+      : (placementOverride ?? store.placement(threadId));
 
   const thread = threadId ? store.thread(threadId) : undefined;
   let sandbox: Sandbox;
@@ -85,6 +87,7 @@ export function resolveRuntime(
       botDir,
       Boolean(cloud?.only),
       readOnly,
+      Boolean(placementOverride && !threadId),
     );
 
   const config = settings.modelFor(thread?.modelId);
@@ -163,6 +166,7 @@ function localSandbox(
   botDir?: string,
   cloudOnly = false,
   readOnly: readonly string[] = [],
+  ignoreDraft = false,
 ): Sandbox {
   let mounts: {name: string; path: string}[];
 
@@ -191,7 +195,9 @@ function localSandbox(
       );
     const worktreeId = threadId
       ? store.thread(threadId)?.worktreeId
-      : store.draftWorktreeId;
+      : ignoreDraft
+        ? undefined
+        : store.draftWorktreeId;
 
     if (worktreeId) {
       const worktree = project.worktrees?.find(w => w.id === worktreeId);
@@ -204,7 +210,9 @@ function localSandbox(
         );
     }
 
-    mounts = store.mounts(project.id, threadId);
+    mounts = ignoreDraft
+      ? store.checkoutMounts({projectId: project.id, worktreeId: null})
+      : store.mounts(project.id, threadId);
 
     if (mounts.length === 0) {
       const hasUnboundFolder = project.sources.some(

@@ -33,7 +33,6 @@ import {
   subscribeIconTheme,
 } from '@/lib/icon-theme';
 import {IS_MAC} from '@/lib/platform';
-import {setRailBots, useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
@@ -510,7 +509,6 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
-  const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
@@ -559,16 +557,6 @@ export function EditorTab({
       >
         <SettingsCard>
           <RailPicker />
-          <SettingsRow
-            title="Show Bots in rail"
-            description="Show the Bots overview icon in the left rail for managing your bots and routines."
-          >
-            <Switch
-              aria-label="Show Bots in rail"
-              checked={showBots}
-              onCheckedChange={setRailBots}
-            />
-          </SettingsRow>
           <SettingsRow
             title="Show Scratchpad in rail"
             description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."

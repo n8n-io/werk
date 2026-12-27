@@ -277,6 +277,8 @@ describe('End-to-end telemetry emission & scrubbing', () => {
     const h = issueHandlers({telemetry} as unknown as AppContext, {
       getProjectIssues: async () => ({issues: {}, status: 'ok'}) as never,
       setThreadIssue: () => ({}) as never,
+      linkThreadTask: async () => undefined,
+      unlinkThreadTask: async () => undefined,
       listRecentIssues: async () => ({issues: []}) as never,
       groupLinearIssues: async () => {
         throw new Error('Unexpected group lookup');

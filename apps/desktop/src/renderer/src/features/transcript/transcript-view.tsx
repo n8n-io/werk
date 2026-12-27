@@ -46,6 +46,7 @@ import {ArtifactCard} from '@/features/artifacts';
 import type {WaitingSource} from '@/features/bots/bot-tree';
 import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
+import {parsePinnedTaskMessage} from '@/features/todos/task-draft-pin-store';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
@@ -113,6 +114,7 @@ import {type ResolveOutcome, resolveOutcomes} from './resolve-outcomes';
 import {ResolveRequestCard} from './resolve-request';
 import {ReviewMessageCard} from './review-message';
 import {SentAttachment, SentImageChip} from './sent-attachments';
+import {SentTaskPinCard} from './sent-task-pin';
 import {startedThreadIds} from './started-thread-ids';
 import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadMessage} from './thread-message';
@@ -2551,6 +2553,11 @@ function GroupedItemBody({
           ? null
           : parsePreviewErrorMessage(item.text);
 
+      const pinnedTask =
+        comments || pageComments || review || gitError || previewError
+          ? null
+          : parsePinnedTaskMessage(item.text);
+
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
 
@@ -2598,6 +2605,28 @@ function GroupedItemBody({
             <GitErrorRequestCard error={gitError} />
           ) : previewError ? (
             <PreviewErrorRequestCard message={previewError} />
+          ) : pinnedTask ? (
+            <>
+              <SentTaskPinCard task={pinnedTask} />
+              {pinnedTask.instructions && (
+                <UserMessage
+                  tint={botColor}
+                  text={pinnedTask.instructions}
+                  onRewind={
+                    onRewind &&
+                    rewindTurn !== undefined &&
+                    !item.steered &&
+                    !item.intent
+                      ? next =>
+                          onRewind(
+                            rewindTurn,
+                            `${pinnedTask.taskPrefix}\n\nInstructions:\n${next.trim()}`,
+                          )
+                      : undefined
+                  }
+                />
+              )}
+            </>
           ) : (
             item.text && (
               <UserMessage
