@@ -1308,9 +1308,10 @@ export class CloudSyncEngine {
   }
 
   /**
-   * Durably preserves a locally-revised thread that conflicted with a newer Cloud revision:
-   * forks the local revision into a new thread record + log (so it survives restarts and syncs to Cloud),
-   * then replaces the original thread id with Cloud's copy.
+   * Durably preserves a competing Cloud revision when Cloud rejects a shorter local edit:
+   * saves Cloud's copy under a deterministic fork id (`<id>-cloud-<hash>`) without ever
+   * overwriting the local thread (so concurrent local replies cannot be lost and retries never duplicate forks),
+   * then advances `syncedThreadCounts` to Cloud's event count so the next upload reconciles cleanly.
    */
   private async preserveConflictedThreads(
     ids: readonly string[],
@@ -1333,7 +1334,7 @@ export class CloudSyncEngine {
 
     const recordById = new Map(existingRecords.map(r => [r.id, r]));
     const threadOrder = existingRecords.map(r => r.id);
-    const now = Date.now();
+    const nowIso = new Date().toISOString();
     let createdFork = false;
 
     for (const id of ids) {
@@ -1346,37 +1347,45 @@ export class CloudSyncEngine {
         continue;
       }
 
-      // Read the latest local version right before forking so replies added during upload/fetch are preserved.
-      const versionBefore = await this.opts.storage.threadLog.version(id);
+      const localVersion = await this.opts.storage.threadLog.version(id);
       const latestLocal =
-        versionBefore !== 0
+        localVersion !== 0
           ? await this.opts.storage.threadLog.read(id)
           : localCopies[id];
 
-      const localLen = latestLocal?.events?.length ?? 0;
+      const remoteEventsJson = JSON.stringify(remoteData.events ?? []);
+      const localEventsJson = JSON.stringify(latestLocal?.events ?? []);
       const remoteLen = remoteData.events?.length ?? 0;
 
-      if (localLen === remoteLen) {
+      // Exact same history: mark synced without creating a conflict fork.
+      if (localEventsJson === remoteEventsJson) {
         this.conflictedThreads.delete(id);
         this.syncedThreadCounts.set(id, remoteLen);
         continue;
       }
 
-      if (latestLocal) {
-        const forkId = `${id}-conflict-${now}`;
-        await this.opts.storage.threadLog.write(forkId, latestLocal);
+      // Deterministic fork id keyed on Cloud's content hash so retries reuse the same fork instead of duplicating it.
+      const remoteHash = createHash('sha256')
+        .update(remoteEventsJson)
+        .digest('hex')
+        .slice(0, 12);
+
+      const forkId = `${id}-cloud-${remoteHash}`;
+
+      if (!recordById.has(forkId)) {
+        await this.opts.storage.threadLog.write(forkId, remoteData);
 
         const origRecord = recordById.get(id);
 
-        // Save the workspace record BEFORE replacing the original thread so an interruption never hides the fork.
         if (origRecord) {
           const forkRecord = {
             ...origRecord,
             id: forkId,
-            title: `${origRecord.title ?? 'Thread'} (local conflict)`,
-            updatedAt: new Date(now).toISOString(),
+            title: `${origRecord.title ?? 'Thread'} (cloud conflict)`,
+            updatedAt: nowIso,
           };
 
+          recordById.set(forkId, forkRecord);
           threadOrder.push(forkId);
 
           await this.opts.storage.workspace.write({
@@ -1393,23 +1402,10 @@ export class CloudSyncEngine {
         createdFork = true;
       }
 
-      // Only replace the original thread if no new local write landed while we were saving the fork.
-      const versionNow = await this.opts.storage.threadLog.version(id);
-
-      if (versionNow !== versionBefore || this.dirtyThreads.has(id)) {
-        this.dirtyThreads.add(id);
-        continue;
-      }
-
-      await importSyncThreadBatch(this.opts.storage, {
-        version: 1,
-        mode: 'replace',
-        threads: {[id]: remoteData},
-      });
-
+      // Local thread stays untouched; record Cloud's current length as the base so the next upload of `id` succeeds.
       this.conflictedThreads.delete(id);
       this.syncedThreadCounts.set(id, remoteLen);
-      await this.opts.onRemoteApplied({threadId: id});
+      this.dirtyThreads.add(id);
     }
 
     if (createdFork) {
