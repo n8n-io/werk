@@ -9,7 +9,7 @@ import type {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import type {ManualChatGptPending} from '@/features/settings/use-chatgpt-manual-sign-in';
-import {host, local} from '@/lib/host';
+import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcError} from '@/lib/ipc-error';
 import {capitalize} from '@/lib/model-format';
 
@@ -86,12 +86,9 @@ const defaultLocalURL = (id: ProviderId): string =>
       ? 'http://localhost:11434/v1'
       : '';
 
-const isSubscriptionCapable = (id: ProviderId) =>
-  id === 'openai' || (Boolean(local()) && id === 'anthropic');
-
 /** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
 const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
-  isSubscriptionCapable(id) && mode === 'subscription'
+  subscriptionSignIn(id) !== null && mode === 'subscription'
     ? `${id}:subscription`
     : id;
 
@@ -189,7 +186,7 @@ export function useModelConnect({
       if (active) {
         signInCanceledRef.current = true;
         activeSignInRef.current = null;
-        void local()?.cancelSubscriptionSignIn(active);
+        void host.cancelSubscriptionSignIn(active);
       }
 
       const manualId = manualSessionIdRef.current;
@@ -211,17 +208,17 @@ export function useModelConnect({
       })
       .catch(() => {});
 
-    const desktopApi = local();
-
-    if (desktopApi) {
+    if (local()) {
       void host
         .detectLocalProviders()
         .then(found => {
           if (active) setDetectedLocal(found);
         })
         .catch(() => {});
+    }
 
-      void desktopApi
+    if (subscriptionSignIn('anthropic') === 'host') {
+      void host
         .subscriptionCliStatus('anthropic')
         .then(status => {
           if (!active) return;
@@ -496,7 +493,7 @@ export function useModelConnect({
     if (active) {
       signInCanceledRef.current = true;
       activeSignInRef.current = null;
-      void local()?.cancelSubscriptionSignIn(active);
+      void host.cancelSubscriptionSignIn(active);
     }
 
     clearManualChatGpt();
@@ -594,7 +591,7 @@ export function useModelConnect({
     [onSettings, provider],
   );
 
-  const isSubscriptionProvider = isSubscriptionCapable(provider);
+  const isSubscriptionProvider = subscriptionSignIn(provider) !== null;
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
 
@@ -610,10 +607,9 @@ export function useModelConnect({
         useSubscription &&
         (provider === 'anthropic' || provider === 'openai')
       ) {
-        const desktopApi = local();
         let s: AppSettings;
 
-        if (!desktopApi && provider === 'openai') {
+        if (subscriptionSignIn(provider) === 'callback-url') {
           const activeManualId = manualSessionIdRef.current;
 
           if (!activeManualId) {
@@ -692,17 +688,11 @@ export function useModelConnect({
           setManualCallbackUrl('');
           s = result.settings;
         } else {
-          if (!desktopApi) {
-            throw new Error(
-              'Subscription sign-in is only available in the desktop app.',
-            );
-          }
-
           signInCanceledRef.current = false;
           activeSignInRef.current = provider;
 
           try {
-            s = await desktopApi.signInSubscription(provider);
+            s = await host.signInSubscription(provider);
           } catch (err) {
             if (signInCanceledRef.current) return;
             throw err;

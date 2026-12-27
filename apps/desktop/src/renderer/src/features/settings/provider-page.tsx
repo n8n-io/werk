@@ -37,7 +37,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host, local} from '@/lib/host';
+import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens, matchesModelSearch} from '@/lib/model-format';
 
@@ -99,8 +99,14 @@ export function ProviderPage({
 
   const isBifrost = c.providerId === 'bifrost';
   const subscriptionProvider = subscriptionProviderFor(c);
+  const signIn = subscriptionProvider
+    ? subscriptionSignIn(subscriptionProvider)
+    : null;
+
+  /** Reconnect signs in on the host's machine; a pasted callback URL reconnects in the panel below instead. */
+  const canSignInHere = signIn === 'host';
   const canDiscoverSubscription =
-    c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
+    c.authKind === 'claude-subscription' && canSignInHere && c.hasKey;
 
   const isKeylessOpenAICompatible = isKeylessCredential(c);
 
@@ -316,9 +322,9 @@ export function ProviderPage({
                 title={subscriptionLabel(c) ?? 'Subscription'}
                 description={
                   !c.hasKey
-                    ? local()
+                    ? canSignInHere
                       ? 'Not connected on this device. Reconnect to use this subscription here.'
-                      : c.authKind === 'chatgpt-subscription'
+                      : signIn === 'callback-url'
                         ? 'Not connected on this server. Reconnect to use this subscription here.'
                         : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
                     : [
@@ -333,7 +339,7 @@ export function ProviderPage({
                         .join(' · ')
                 }
               >
-                {local() ? (
+                {canSignInHere ? (
                   reconnecting ? (
                     <Button
                       size="sm"
@@ -378,8 +384,7 @@ export function ProviderPage({
                       Reconnect
                     </Button>
                   )
-                ) : c.authKind === 'chatgpt-subscription' &&
-                  !manualReconnecting ? (
+                ) : signIn === 'callback-url' && !manualReconnecting ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -389,18 +394,16 @@ export function ProviderPage({
                   </Button>
                 ) : null}
               </SettingsRow>
-              {!local() &&
-                c.authKind === 'chatgpt-subscription' &&
-                manualReconnecting && (
-                  <ChatGptManualReconnectPanel
-                    credentialId={c.id}
-                    onConnected={next => {
-                      onCredentials.applySettings(next);
-                      setManualReconnecting(false);
-                    }}
-                    onCancel={() => setManualReconnecting(false)}
-                  />
-                )}
+              {signIn === 'callback-url' && manualReconnecting && (
+                <ChatGptManualReconnectPanel
+                  credentialId={c.id}
+                  onConnected={next => {
+                    onCredentials.applySettings(next);
+                    setManualReconnecting(false);
+                  }}
+                  onCancel={() => setManualReconnecting(false)}
+                />
+              )}
             </>
           ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>

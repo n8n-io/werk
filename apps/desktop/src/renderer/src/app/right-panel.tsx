@@ -1,7 +1,7 @@
 import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
 import {
   AlarmClockIcon,
-  CircleDotIcon,
+  CircleCheckIcon,
   FilesIcon,
   FolderIcon,
   GitBranchIcon,
@@ -67,7 +67,7 @@ const TAB_INFO: Record<
   ports: {title: 'Ports', icon: PlugIcon, shortcut: 'ports'},
   scripts: {title: 'Scripts', icon: SquareTerminalIcon},
   schedules: {title: 'Schedules', icon: AlarmClockIcon},
-  issue: {title: 'Issue', icon: CircleDotIcon},
+  issue: {title: 'Tasks', icon: CircleCheckIcon},
 };
 
 const BOT_TAB_INFO: Record<

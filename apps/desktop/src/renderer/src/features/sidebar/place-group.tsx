@@ -116,7 +116,16 @@ export function PlaceGroup({
   const hasDraft = useHasDraft(draftKey);
   const subDrafting = drafting && draftParentId !== null;
   const ownDrafting = drafting && !subDrafting;
-  const peekingDraft = !forceFolded && folded && ownDrafting && hasDraft;
+  const peekingDraft = !forceFolded && folded && ownDrafting;
+
+  // Left empty while folded, the peeked draft row stays until it has folded shut, as an archived row does.
+  const [peekHeld, setPeekHeld] = useState(false);
+  const [prevPeeking, setPrevPeeking] = useState(peekingDraft);
+
+  if (peekingDraft !== prevPeeking) {
+    setPrevPeeking(peekingDraft);
+    setPeekHeld(!peekingDraft && !hasDraft);
+  }
 
   const startNewThread = () => {
     onOpenThread?.();
@@ -237,7 +246,9 @@ export function PlaceGroup({
         project={project}
         place={place}
         groupId={groupId}
-        draft={peekingDraft}
+        draft={peekingDraft || peekHeld}
+        draftActive={peekingDraft}
+        onDraftGone={() => setPeekHeld(false)}
         threads={peeking}
         activeThreadId={activeThreadId}
         className={header && GUIDE}
@@ -256,7 +267,7 @@ export function PlaceGroup({
           inert={folded}
         >
           {/* A new thread being shaped here, above the threads already started. */}
-          {!peekingDraft && (
+          {!peekingDraft && !peekHeld && (
             <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
               <DraftItem
                 project={project}
@@ -268,7 +279,7 @@ export function PlaceGroup({
             </ul>
           )}
           {/* Open with nothing under it, it says so and offers a quiet inline trigger to start the first thread here. */}
-          {own.length === 0 && !hasDraft && (
+          {own.length === 0 && !hasDraft && !ownDrafting && (
             // In a project's tree it only says so: the place's row starts the thread (its + or its menu).
             <p
               data-place-empty=""
@@ -332,6 +343,8 @@ function FoldedActivePeek({
   place,
   groupId,
   draft,
+  draftActive,
+  onDraftGone,
   threads,
   activeThreadId,
   className,
@@ -341,6 +354,9 @@ function FoldedActivePeek({
   place: string;
   groupId?: string;
   draft: boolean;
+  /** Whether the draft's page is open; a draft shown but not open is folding shut. */
+  draftActive: boolean;
+  onDraftGone: () => void;
   threads: ThreadSummary[];
   activeThreadId: string | null;
   className?: string | false;
@@ -351,13 +367,20 @@ function FoldedActivePeek({
   return (
     <div className={cn(className)}>
       {draft && (
-        <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
+        // Spaced as the threads' list is, so the thread it becomes takes its place without a shift.
+        <ul
+          className={cn(
+            'mt-0.5 flex flex-col gap-px empty:hidden',
+            threads.length === 0 && 'mb-1',
+          )}
+        >
           <DraftItem
             project={project}
             place={place}
             groupId={groupId}
-            active
+            active={draftActive}
             onOpen={onOpenThread}
+            onGone={onDraftGone}
           />
         </ul>
       )}

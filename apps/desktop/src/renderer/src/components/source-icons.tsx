@@ -6,6 +6,7 @@ export type IconSource =
   | 'todoist'
   | 'reminders'
   | 'linear'
+  | 'plain'
   | 'github'
   | 'notion'
   | 'gmail';
@@ -86,6 +87,34 @@ export function SourceIcon({
             stroke="#fff"
             strokeWidth="1.25"
             strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'plain':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="none"
+          className={className}
+        >
+          <rect
+            x="1.5"
+            y="1.5"
+            width="13"
+            height="13"
+            rx="3.2"
+            stroke="var(--color-success-ink)"
+            strokeWidth="1.4"
+            fill="color-mix(in srgb, var(--color-success-ink) 14%, transparent)"
+          />
+          <path
+            d="M5.75 11.4V4.8h2.55a2.1 2.1 0 0 1 0 4.2H5.75"
+            stroke="var(--color-success-ink)"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         </svg>
       );

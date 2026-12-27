@@ -854,9 +854,18 @@ function isPlanAuthStatus(status: AuthStatus): boolean {
   );
 }
 
-function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
+function planCredential(
+  status: AuthStatus,
+  configDir?: string,
+  remote = false,
+): ClaudeCliAuth {
   if (status.loggedIn !== true) {
-    throw new ClaudeCliError('signed-out', LOGIN_HINT);
+    throw new ClaudeCliError(
+      'signed-out',
+      remote
+        ? 'Claude Code is not signed in to a Claude plan. Run `claude auth login` where n8n Werk runs, then connect again.'
+        : LOGIN_HINT,
+    );
   }
 
   if (!isPlanAuthStatus(status)) {
@@ -963,7 +972,14 @@ export async function claudeSignIn(input: {
   signal: AbortSignal;
   previous?: ClaudeCliAuth;
   command?: string;
+  /**
+   * Whether Claude Code may run `claude auth login`, which opens a browser where the host runs. Default true; a host
+   * with no screen of its own (a server) passes false, and then only takes a session Claude Code already has there.
+   */
+  login?: boolean;
 }): Promise<ClaudeCliAuth> {
+  const login = input.login ?? true;
+
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
   }
@@ -985,9 +1001,10 @@ export async function claudeSignIn(input: {
   }
 
   const configDir = input.previous?.configDir;
-  const status = input.previous
-    ? undefined
-    : await readAuthStatus(command, configDir, input.signal);
+  const status =
+    input.previous && login
+      ? undefined
+      : await readAuthStatus(command, configDir, input.signal);
 
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
@@ -1013,6 +1030,24 @@ export async function claudeSignIn(input: {
         verified.detail,
       );
     }
+
+    if (!login) {
+      throw new ClaudeCliError(
+        'login-failed',
+        'Claude Code’s session was rejected. Run `claude auth login` where n8n Werk runs, then connect again.',
+        verified.detail,
+      );
+    }
+  }
+
+  if (!login) {
+    // No browser to sign in with here: say why Claude Code's own session can't be used instead.
+    if (status) planCredential(status, configDir, true);
+
+    throw new ClaudeCliError(
+      'no-status',
+      'Claude Code didn’t say whether it’s signed in. Run `claude auth status` where n8n Werk runs, then connect again.',
+    );
   }
 
   return new Promise<ClaudeCliAuth>((resolve, reject) => {

@@ -12,7 +12,8 @@ export type TelemetryRuntime =
   | 'desktop-server'
   | 'desktop-renderer'
   | 'web'
-  | 'cloud-server';
+  | 'cloud-server'
+  | 'cli';
 
 export type TelemetryEnvironment = 'production' | 'development' | 'test';
 

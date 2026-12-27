@@ -13,6 +13,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -22,8 +23,18 @@ import {
 } from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
+import {type ShortcutId, shortcutHint} from '@/lib/shortcuts';
 
 import {SidebarAction} from './sidebar-parts';
+
+/** A menu item's shortcut, as this platform shows it; nothing where it has none here. */
+export function MenuShortcut({id}: {id: ShortcutId}): ReactNode {
+  const hint = shortcutHint(id);
+
+  return hint ? (
+    <DropdownMenuShortcut className="pl-4">{hint}</DropdownMenuShortcut>
+  ) : null;
+}
 
 /** The project row's menu: everything you can do with it, including opening the edit page. */
 export function ProjectMenu({
@@ -66,12 +77,14 @@ export function ProjectMenu({
           <DropdownMenuItem onClick={onNewThread}>
             <ComposeIcon size={13} />
             New thread
+            <MenuShortcut id="new-thread" />
           </DropdownMenuItem>
         )}
         {extra}
         <DropdownMenuItem onClick={onEdit}>
           <SettingsIcon size={13} />
           Workspace settings
+          <MenuShortcut id="workspace-settings" />
         </DropdownMenuItem>
         {threadIds && (
           <DropdownMenuItem

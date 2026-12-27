@@ -25,6 +25,10 @@ export interface RemoteHostOptions {
   onReconnect?: () => void;
   /** Whether the server disabled telemetry via process environment variables. */
   telemetryDisabled?: boolean;
+  /** The server runs on a machine of the user's own (`/api/capabilities`), so its sign-ins are theirs to use. */
+  ownMachine?: boolean;
+  /** A self-hosted server's folder root, from `/api/capabilities`: workspaces can be folders under it. */
+  serverFolders?: string;
 }
 
 /**
@@ -38,6 +42,8 @@ export function remoteHost({
   onOutdated,
   onReconnect,
   telemetryDisabled,
+  ownMachine,
+  serverFolders,
 }: RemoteHostOptions): N8nWerkApi {
   const listeners = new Map<string, Set<Listener>>();
 
@@ -100,7 +106,11 @@ export function remoteHost({
   const api: Record<string, unknown> = {
     platform: 'web',
     // A cloud host isn't on this machine: no dialogs, terminals or file paths.
-    capabilities: {local: false},
+    capabilities: {
+      local: false,
+      ...(ownMachine && {ownMachine: true}),
+      ...(serverFolders && {serverFolders}),
+    },
     pathForFile: () => '',
     ...(telemetryDisabled ? {telemetryDisabled: true} : {}),
   };

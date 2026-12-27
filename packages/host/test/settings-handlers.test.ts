@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -18,6 +19,7 @@ import {
 } from '@n8n-werk/core';
 
 import type {AppContext} from '../src/app-context.ts';
+import type {DesktopShell, HostEnv} from '../src/env.ts';
 import {testEnv} from './host-env.ts';
 
 const dirs: string[] = [];
@@ -114,6 +116,12 @@ function accepted() {
     usage: {input_tokens: 5, output_tokens: 1},
   });
 }
+
+/** A host in the desktop app, which can open a browser for sign-ins. */
+const desktopEnv = (dir: string): HostEnv => ({
+  ...testEnv(dir),
+  desktop: {openExternal: async () => {}} as unknown as DesktopShell,
+});
 
 test('Retry tests the candidate on the saved endpoint, then saves without reloading the transcript', async t => {
   const state = await setup();
@@ -528,7 +536,7 @@ test('signInSubscription does not save a credential or emit provider_connected w
 
   const dir = mkdtempSync(join(tmpdir(), 'loop-claude-expired-host-'));
   dirs.push(dir);
-  const env = testEnv(dir);
+  const env = desktopEnv(dir);
   const settings = await SettingsStore.open(env);
   const track = mock.fn();
   const broadcastSettings = mock.fn();
@@ -599,7 +607,7 @@ test('signInSubscription re-authenticates an expired Claude OAuth session and sa
 
   const dir = mkdtempSync(join(tmpdir(), 'loop-claude-renew-host-'));
   dirs.push(dir);
-  const env = testEnv(dir);
+  const env = desktopEnv(dir);
   const settings = await SettingsStore.open(env);
   const marker = join(dir, 'logged-in');
   const track = mock.fn();
@@ -673,6 +681,90 @@ process.exit(0);
     'provider_connected',
     {provider: 'anthropic', billing: 'plan', source: 'user'},
   ]);
+
+  await settings.flush();
+});
+
+test('signInSubscription on a one-person server takes the Claude Code session already there, without opening a browser', async t => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-server-'));
+  dirs.push(dir);
+  const env = {...testEnv(dir), cloudOnly: true, ownMachine: true};
+  const settings = await SettingsStore.open(env);
+  const loginMarker = join(dir, 'login-ran');
+  const signedIn = join(dir, 'signed-in');
+
+  const cli = fakeClaudeCli(`
+import {existsSync, writeFileSync} from 'node:fs';
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify(existsSync(${JSON.stringify(signedIn)})
+    ? {loggedIn: true, authMethod: 'claude.ai', email: 'me@example.com', subscriptionType: 'max'}
+    : {loggedIn: false}));
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  writeFileSync(${JSON.stringify(loginMarker)}, '1', 'utf8');
+  process.exit(0);
+}
+if (args[0] === '-p') {
+  console.log(JSON.stringify({type: 'result', subtype: 'success', is_error: false, result: 'OK'}));
+  process.exit(0);
+}
+process.exit(0);
+`);
+
+  const previousCli = process.env.WERK_CLAUDE_PATH;
+  process.env.WERK_CLAUDE_PATH = cli;
+  t.after(() => {
+    if (previousCli === undefined) delete process.env.WERK_CLAUDE_PATH;
+    else process.env.WERK_CLAUDE_PATH = previousCli;
+  });
+
+  const ctx = {
+    settings,
+    catalog,
+    env,
+    threads: {invalidateAll: mock.fn()},
+    broadcastSettings: mock.fn(),
+    broadcastSession: mock.fn(),
+    telemetry: {track: mock.fn()},
+  } as unknown as AppContext;
+
+  const handlers = settingsHandlers(ctx);
+
+  // Signed out on the server: says how to sign in there, and never starts a browser sign-in nobody can finish.
+  assert.equal(await handlers.subscriptionCliStatus('anthropic'), null);
+  await assert.rejects(
+    async () => await handlers.signInSubscription('anthropic'),
+    (err: unknown) =>
+      err instanceof ClaudeCliError && err.problem === 'signed-out',
+  );
+
+  assert.equal(existsSync(loginMarker), false);
+  assert.equal(settings.credentials.length, 0);
+
+  // Signed in on the server: connects with that session.
+  writeFileSync(signedIn, '1', 'utf8');
+  assert.deepEqual(await handlers.subscriptionCliStatus('anthropic'), {
+    email: 'me@example.com',
+    plan: 'max',
+  });
+
+  const pub = await handlers.signInSubscription('anthropic');
+  const saved = pub.credentials.find(c => c.authKind === 'claude-subscription');
+  assert.ok(saved);
+  assert.equal(saved.accountEmail, 'me@example.com');
+  assert.equal(saved.hasKey, true);
+  assert.equal(existsSync(loginMarker), false);
+
+  // ChatGPT has no browser to open on a server: it signs in there with a pasted callback URL instead.
+  await assert.rejects(
+    async () => await handlers.signInSubscription('openai'),
+    /requires the desktop app/,
+  );
 
   await settings.flush();
 });

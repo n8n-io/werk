@@ -15,6 +15,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 import {
+  BotIcon,
   CircleAlertIcon,
   FileDiffIcon,
   GaugeIcon,
@@ -53,6 +54,7 @@ import {
   botPeers,
   BotRequestsScope,
   BotsOverviewNav,
+  BotsOverviewPages,
   confirmDeleteBot,
   FoldersPanel,
   lastBot,
@@ -64,6 +66,7 @@ import {
   useBots,
 } from '@/features/bots';
 import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {countRelayedAsks} from '@/features/browser/agent-ask';
 import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
@@ -232,9 +235,14 @@ import {
   openImport,
 } from '@/features/thread-bundle';
 import {
+  clearPinnedTask,
+  formatPinnedTaskMessage,
+  setPinnedTask,
+  TaskDraftPin,
   TodoRightSidebar,
   TodosNav,
   type TodosView,
+  usePinnedTask,
   useTodos,
 } from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
@@ -266,7 +274,11 @@ import {
   useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
 import type {ProjectTabId} from '@/features/workspaces';
-import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
+import {
+  archiveThreads,
+  markDraftSent,
+  useArchiveWorkspace,
+} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {
@@ -280,6 +292,7 @@ import {
 import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
+  subscriptionSignIn,
   local as localApi,
   NEW_THREAD_EVENT,
   OPEN_BOARD_EVENT,
@@ -298,7 +311,6 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
-import {useRailBots} from '@/lib/rail-bots';
 import {useRailNames} from '@/lib/rail-names';
 import {telemetry} from '@/lib/telemetry';
 import {setThemePreference} from '@/lib/theme';
@@ -422,8 +434,8 @@ export function App() {
   const rail = usageInFront ? undefined : railCover;
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
-  const showBotsInRail = useRailBots();
-  const showingBots = showBotsInRail && rail?.page === 'bots';
+  const showingBots = rail?.page === 'bots';
+  const showingThreads = rail?.page === 'threads';
   const showingMemory = rail?.page === 'memory';
   const showingScratchpad = rail?.page === 'scratchpad';
   const scratchpad = useScratchpad(showingScratchpad);
@@ -505,8 +517,15 @@ export function App() {
   );
 
   const [contextOpen, setContextOpen] = useState(false);
-  // A finished browser task's panel the user closed; a new task shows again.
-  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
+  // Finished browser tasks' panels the user closed; new tasks show again.
+  const [hiddenAskIds, setHiddenAskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const dismissAsk = useCallback((id: string) => {
+    setHiddenAskIds(prev => (prev.has(id) ? prev : new Set([...prev, id])));
+  }, []);
+
   // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
   const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
@@ -848,13 +867,6 @@ export function App() {
     ),
   );
 
-  // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
-  useEffect(() => {
-    if (showBotsInRail) return;
-    if (column.bots) column.leaveBots();
-    if (railCover?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
-  }, [showBotsInRail, column, railCover?.page, dispatch]);
-
   const isBotHubOpen = coverOf(view, 'hub')?.hub.page === 'bot';
   // Leaving Bots (e.g. via Back, even through Settings → Bots → Back → Back) over a non-bot conversation gives the
   // column back to the workspace, while keeping it for the Bots overview, bot hub pages, and bot conversations.
@@ -871,7 +883,7 @@ export function App() {
     }
   }, [workspace, botsView, column, railCover, isBotHubOpen, activeThreadIsBot]);
 
-  const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
+  const sidebarView = column.bots
     ? 'bots'
     : column.section.kind === 'home'
       ? 'recent'
@@ -894,8 +906,11 @@ export function App() {
 
   const send: typeof sendMessage = useCallback(
     (...args) => {
-      if (blankKey && !session?.threadId)
+      if (blankKey && !session?.threadId) {
         startedFrom.current = {key: blankKey, at: Date.now()};
+        // Its row in the sidebar holds still until the thread it becomes takes its place.
+        markDraftSent(blankKey);
+      }
 
       return sendMessage(...args);
     },
@@ -917,6 +932,11 @@ export function App() {
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
   const hasComposerDraft = useHasDraft(draftKey);
+  const pinnedTask = usePinnedTask(draftKey);
+  const pendingTaskLinkRef = useRef<{
+    key: string;
+    task: NonNullable<typeof pinnedTask>;
+  } | null>(null);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -1113,8 +1133,13 @@ export function App() {
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
-  // The open thread again, for the Issue tab, while it's linked to an issue.
-  const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
+  // The open thread again, for the Issue/Task tab, while it's linked to any issue or task.
+  const issueThread =
+    scheduleThread &&
+    (scheduleThread.issue?.id ||
+      (scheduleThread.links?.some(l => !l.unlinked) ?? false))
+      ? scheduleThread
+      : null;
 
   const currentFrontCover = frontCover(view);
   const activeWorkspaceId = currentProject?.id ?? null;
@@ -1497,6 +1522,19 @@ export function App() {
       adoptTabs(started.key, threadId);
       adoptPanes(started.key, threadId);
       adoptMarks(started.key, threadId);
+
+      const pendingTask = pendingTaskLinkRef.current;
+
+      if (pendingTask && pendingTask.key === started.key) {
+        pendingTaskLinkRef.current = null;
+        void host
+          .linkThreadTask(threadId, {
+            source: pendingTask.task.source,
+            ref: pendingTask.task.id,
+            ...(pendingTask.task.key ? {key: pendingTask.task.key} : {}),
+          })
+          .catch(() => {});
+      }
     }
     // Once per thread shown; the tabs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1831,10 +1869,17 @@ export function App() {
       readOnlyLocal
         ? null
         : (threadId ??
-          (draftProjectId && !cloudHere
+          (draftProjectId && !cloudHere && where.validWorktree
             ? {workspaceId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
-    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
+    [
+      readOnlyLocal,
+      threadId,
+      draftProjectId,
+      cloudHere,
+      where.validWorktree,
+      placeWorktreeId,
+    ],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -2000,9 +2045,6 @@ export function App() {
     (l: NavLocation) => {
       const tab = l.view.tab;
       const projectEditor = coverOf(l.view, 'workspace')?.editor;
-      const railPage = coverOf(l.view, 'rail')?.page;
-
-      if (railPage === 'bots' && !showBotsInRail) return false;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
       // Bots pages don't need theirs: they come back over whatever thread is open. Overview and Board reopen while
@@ -2044,8 +2086,8 @@ export function App() {
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
-      if (coverOf(l.view, 'rail')?.page === 'bots' && showBotsInRail)
-        column.openBots();
+      if (coverOf(l.view, 'rail')?.page === 'bots') column.openBots();
+      if (coverOf(l.view, 'rail')?.page === 'threads') column.openHome();
       dispatch({type: 'restore', view: {...l.view, tab}});
 
       if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
@@ -2073,6 +2115,8 @@ export function App() {
     nextNeedy(): void;
     panel(action: PanelShortcut): boolean;
     newWorktree(): void;
+    manageWorktrees(): void;
+    workspaceSettings(): void;
     modContext(): ModRenderContext;
   }>({
     toggleTerminal: () => {},
@@ -2089,6 +2133,8 @@ export function App() {
     nextNeedy: () => {},
     panel: () => false,
     newWorktree: () => {},
+    manageWorktrees: () => {},
+    workspaceSettings: () => {},
     modContext: () => ({}),
   });
 
@@ -2105,6 +2151,9 @@ export function App() {
     onNewKey: () => keys.current.newThread(),
     onNewSubThreadKey: () => keys.current.newSubThread(),
     onArchiveThreadKey: () => keys.current.archiveThread(),
+    onNewWorktreeKey: () => keys.current.newWorktree(),
+    onManageWorktreesKey: () => keys.current.manageWorktrees(),
+    onWorkspaceSettingsKey: () => keys.current.workspaceSettings(),
     onNewTabKey: () => {
       flushSync(followFrame);
       keys.current.newTab();
@@ -2755,7 +2804,7 @@ export function App() {
   const localTerminalRunner =
     local && !cloudHere ? onRunCommandInTerminal : undefined;
 
-  const localPlace = cloudHere ? null : place;
+  const localPlace = cloudHere || !where.validWorktree ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
   // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
   // this render defines further down.
@@ -2896,7 +2945,11 @@ export function App() {
   );
 
   const sidebarWorkspace =
-    (hubPage || showingUsage || editingProject === null || activeIsBot
+    (hubPage ||
+    showingUsage ||
+    showingThreads ||
+    editingProject === null ||
+    activeIsBot
       ? listedCovered
       : listed) ?? workspace;
 
@@ -2977,6 +3030,7 @@ export function App() {
     if (showingBots) return 'bots';
     if (showingMemory) return 'memory';
     if (showingScratchpad) return 'scratchpad';
+    if (showingThreads) return 'threads';
     if (showingModPage) return 'mod';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
@@ -3209,15 +3263,17 @@ export function App() {
       }
     : rail
       ? {
+          // The Overview of every thread belongs to Recent, under the Threads button.
           kind:
-            (rail.page === 'todos' && !todosOn) ||
-            (rail.page === 'bots' && !showBotsInRail)
-              ? 'settings'
-              : rail.page,
+            rail.page === 'threads'
+              ? 'home'
+              : rail.page === 'todos' && !todosOn
+                ? 'settings'
+                : rail.page,
         }
       : showingUsage || editingProject !== undefined
         ? {kind: 'none'}
-        : showBotsInRail && column.bots
+        : column.bots
           ? {kind: 'bots'}
           : column.section.kind === 'home'
             ? {kind: 'home'}
@@ -3250,23 +3306,17 @@ export function App() {
   };
 
   const openBotsOverview = () => {
-    if (!showBotsInRail) return;
     column.openBots();
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
   };
 
-  // Bots opens on the overview when Bots is in the rail; otherwise on a conversation or a new bot.
-  const openBots = () => {
-    if (showBotsInRail) {
-      openBotsOverview();
+  // Bots opens on its overview.
+  const openBots = openBotsOverview;
 
-      return;
-    }
-
-    if (!botsView) return;
-    const bot = openBotOf ?? lastBot(botsView);
-    if (bot) openBot(bot);
-    else openHub({page: 'bot', id: null});
+  // Recent's Overview: every thread, across workspaces.
+  const openThreadsOverview = () => {
+    column.openHome();
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'threads'}});
   };
 
   const openBotFromRail = (bot: Bot) => {
@@ -3307,7 +3357,7 @@ export function App() {
       openBotOf && openBotOf.id !== gone ? openBotOf : lastBot(botsView, gone);
 
     if (bot) openBot(bot);
-    else if (showBotsInRail && column.bots) openBotsOverview();
+    else if (column.bots) openBotsOverview();
     else dispatch({type: 'uncover', kind: 'hub'});
   };
 
@@ -3354,65 +3404,66 @@ export function App() {
       : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
         'You');
 
-  const botsRailNeed = showBotsInRail
-    ? (() => {
-        const bots = botsView?.bots ?? [];
-        const byId = new Map(botThreads.map(th => [th.id, th]));
-        let waiting = 0;
-        let working = 0;
-        let failed = 0;
-        let interrupted = 0;
-        let unread = 0;
+  const botsRailNeed = (() => {
+    const bots = botsView?.bots ?? [];
+    const byId = new Map(botThreads.map(th => [th.id, th]));
+    let waiting = 0;
+    let working = 0;
+    let failed = 0;
+    let interrupted = 0;
+    let unread = 0;
 
-        for (const b of bots) {
-          const w = botWaitingMap.get(b.id);
-          const t = byId.get(b.threadId);
-          if (w?.directWaiting || t?.status === 'waiting') waiting++;
-          else if (t?.status === 'running') working++;
-          else if (t?.failed) failed++;
-          else if (t?.interrupted) interrupted++;
-          // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
-          else if (t?.unread && !b.muted) unread++;
-        }
+    for (const b of bots) {
+      const w = botWaitingMap.get(b.id);
+      const t = byId.get(b.threadId);
+      if (w?.directWaiting || t?.status === 'waiting') waiting++;
+      else if (t?.status === 'running') working++;
+      else if (t?.failed) failed++;
+      else if (t?.interrupted) interrupted++;
+      // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
+      else if (t?.unread && !b.muted) unread++;
+    }
 
-        if (waiting > 0)
-          return {
-            dot: NEED_DOT.waiting,
-            text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
-          };
-        if (working > 0)
-          return {
-            dot: NEED_DOT.running,
-            text: `${working} working`,
-          };
-        if (failed > 0)
-          return {
-            dot: NEED_DOT.failed,
-            text: `${failed} failed`,
-          };
-        if (interrupted > 0)
-          return {
-            dot: NEED_DOT.interrupted,
-            text: `${interrupted} interrupted`,
-          };
-        if (unread > 0)
-          return {
-            dot: NEED_DOT.unread,
-            text: `${unread} unread`,
-          };
+    if (waiting > 0)
+      return {
+        dot: NEED_DOT.waiting,
+        text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
+      };
+    if (working > 0)
+      return {
+        dot: NEED_DOT.running,
+        text: `${working} working`,
+      };
+    if (failed > 0)
+      return {
+        dot: NEED_DOT.failed,
+        text: `${failed} failed`,
+      };
+    if (interrupted > 0)
+      return {
+        dot: NEED_DOT.interrupted,
+        text: `${interrupted} interrupted`,
+      };
+    if (unread > 0)
+      return {
+        dot: NEED_DOT.unread,
+        text: `${unread} unread`,
+      };
 
-        return null;
-      })()
-    : null;
+    return null;
+  })();
 
   const inBotsSection =
-    showBotsInRail &&
-    (showingBots ||
-      (editingProject === undefined && !showingUsage && !rail && column.bots));
+    showingBots ||
+    (editingProject === undefined && !showingUsage && !rail && column.bots);
 
   const railNav = inBotsSection
     ? {
         title: 'Bots',
+        icon: <BotIcon size={15} strokeWidth={1.9} />,
+        pages: (
+          <BotsOverviewPages active={showingBots} onSelect={openBotsOverview} />
+        ),
         label: showingBots ? 'Overview' : (pickedBot?.name ?? 'Bots'),
         back: false,
         showUsage: true,
@@ -3422,9 +3473,7 @@ export function App() {
             threads={botThreads}
             maxDepth={settings.botTeamMaxDepth}
             waitingMap={botWaitingMap}
-            overviewActive={showingBots}
             selectedBotId={showingBots ? null : (pickedBot?.id ?? null)}
-            onSelectOverview={openBotsOverview}
             onSelectBot={openBotFromRail}
             onNewBot={openNewBotFromRail}
             onBotSettings={openEditBotFromRail}
@@ -3510,16 +3559,20 @@ export function App() {
       ? (subscriptionLabel(threadCredential) ?? undefined)
       : undefined;
 
-  const desktopApi = localApi();
+  /** Whether Reconnect signs in from here (a pasted callback URL signs in from Settings instead). */
+  const canReconnect =
+    threadSubProvider !== null &&
+    subscriptionSignIn(threadSubProvider) === 'host';
+
   const keyFix = threadModel
     ? {
         provider: threadModel.providerName,
         subscriptionLabel: threadSubLabel,
         reconnectSubscription:
-          threadSubProvider && threadCredential && desktopApi
+          threadSubProvider && threadCredential && canReconnect
             ? async () => {
                 setSettings(
-                  await desktopApi.signInSubscription(
+                  await host.signInSubscription(
                     threadSubProvider,
                     threadCredential.id,
                   ),
@@ -3533,8 +3586,8 @@ export function App() {
               }
             : undefined,
         cancelSubscriptionReconnect:
-          threadSubProvider && desktopApi
-            ? () => desktopApi.cancelSubscriptionSignIn(threadSubProvider)
+          threadSubProvider && canReconnect
+            ? () => host.cancelSubscriptionSignIn(threadSubProvider)
             : undefined,
         openSettings: () => {
           setSettingsTab('models');
@@ -3554,10 +3607,10 @@ export function App() {
   const sessionKeyFix = keyFix && {
     ...keyFix,
     reconnectSubscription:
-      threadSubProvider && threadCredential && desktopApi
+      threadSubProvider && threadCredential && canReconnect
         ? async () => {
             setSettings(
-              await desktopApi.signInSubscription(
+              await host.signInSubscription(
                 threadSubProvider,
                 threadCredential.id,
               ),
@@ -3821,6 +3874,14 @@ export function App() {
       if (!project || !canNewWorktree(project.id)) return;
       dispatch({type: 'to-thread'});
       requestNewWorktree(project.id);
+    },
+    manageWorktrees: () => {
+      if (!project || !canManageWorktrees(project.id)) return;
+      dispatch({type: 'to-thread'});
+      requestManageWorktrees(project.id);
+    },
+    workspaceSettings: () => {
+      if (project && !botProjectIds.has(project.id)) openProject(project);
     },
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {
@@ -4149,9 +4210,24 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files, typed) =>
-          void send(withComments(text), files, undefined, undefined, typed)
-        }
+        onSend={(text, files, typed) => {
+          const base = withComments(text);
+
+          if (pinnedTask && !session.threadId) {
+            const outgoing = formatPinnedTaskMessage(pinnedTask, base);
+
+            if (blankKey) {
+              pendingTaskLinkRef.current = {key: blankKey, task: pinnedTask};
+            }
+
+            clearPinnedTask(draftKey);
+            void send(outgoing, files, undefined, undefined, typed);
+
+            return;
+          }
+
+          void send(base, files, undefined, undefined, typed);
+        }}
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
@@ -4168,13 +4244,24 @@ export function App() {
         }
         onBtw={session.threadId ? askBtw : undefined}
         tray={
-          threadComments && (
-            <ThreadCommentsContext.Provider value={threadComments}>
-              <CommentsTray />
-            </ThreadCommentsContext.Provider>
+          (pinnedTask || threadComments) && (
+            <>
+              {pinnedTask && !session.threadId && (
+                <TaskDraftPin
+                  task={pinnedTask}
+                  onRemove={() => clearPinnedTask(draftKey)}
+                />
+              )}
+              {threadComments && (
+                <ThreadCommentsContext.Provider value={threadComments}>
+                  <CommentsTray />
+                </ThreadCommentsContext.Provider>
+              )}
+            </>
           )
         }
         comments={pendingComments}
+        pinned={Boolean(pinnedTask && !session.threadId)}
         onStop={stop}
         left={
           openBotOf ? undefined : (
@@ -4873,8 +4960,9 @@ export function App() {
                         ? `bot: ${openBotOf.name}`
                         : rightOpen &&
                             panelTab === 'issue' &&
-                            issueThread?.issue?.id
-                          ? `issue: ${issueThread.issue.id}`
+                            (issueThread?.issue?.id ||
+                              issueThread?.links?.find(l => !l.unlinked))
+                          ? `task: ${issueThread.issue?.id ?? issueThread.links?.find(l => !l.unlinked)?.key ?? issueThread.links?.find(l => !l.unlinked)?.id}`
                           : null;
 
     const clip = (s: string, max = 220) => {
@@ -7487,6 +7575,7 @@ export function App() {
                   kind={mainKind}
                   scroller={pageEl}
                   workspace={workspace}
+                  listedWorkspace={listedWorkspace}
                   settings={settings}
                   setSettings={setSettings}
                   session={session}
@@ -7503,6 +7592,22 @@ export function App() {
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.workspaces}
+                  onStartTaskDraftThread={async (task, targetProjectId) => {
+                    const nextPlacement =
+                      workspace.local === false ? 'cloud' : placement;
+
+                    const targetDraftKey = newThreadKey(
+                      targetProjectId,
+                      null,
+                      nextPlacement,
+                      null,
+                      undefined,
+                    );
+
+                    setPinnedTask(targetDraftKey, task);
+                    dispatch({type: 'to-thread'});
+                    await host.newThread(targetProjectId, null, nextPlacement);
+                  }}
                   mods={mods}
                   onAskLoopMod={askLoopAboutMod}
                   modPage={
@@ -7704,8 +7809,17 @@ export function App() {
           filePulse={filePulse}
           askingClose={askingClose}
           setAskingClose={setAskingClose}
-          hiddenAsk={hiddenAsk}
-          setHiddenAsk={setHiddenAsk}
+          chatCovered={chatCovered || showingProjectPage}
+          relayedAskCount={countRelayedAsks(
+            (botRequests ?? [])
+              .filter(r => r.state === 'needs-you')
+              .map(r => r.toId),
+            openBotOf
+              ? (botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? [])
+              : [],
+          )}
+          hiddenAskIds={hiddenAskIds}
+          onDismissAsk={dismissAsk}
           answer={answer}
           onOpenArtifactTab={openArtifactTab}
           onToChat={toChat}
@@ -7751,13 +7865,16 @@ export function App() {
     </main>
   );
 
-  const hubTitle = hubPage
-    ? hubPage.page === 'bot'
-      ? hubPage.id
-        ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
-        : 'New bot'
-      : 'Bots'
-    : null;
+  // On a phone the threads Overview is a page of its own, as Bots is.
+  const hubTitle = showingThreads
+    ? 'Threads'
+    : hubPage
+      ? hubPage.page === 'bot'
+        ? hubPage.id
+          ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
+          : 'New bot'
+        : 'Bots'
+      : null;
 
   const totalSpend = (usage.entries ?? []).reduce(
     (sum, e) =>
@@ -7796,7 +7913,7 @@ export function App() {
                     openBotOf={openBotOf}
                     memoryPendingCount={memory.pending.length}
                     usageTotalLabel={usageTotalLabel}
-                    showSettings={showSettings && !railNav}
+                    showSettings={showSettings && !railNav && !showingThreads}
                     settingsTab={settingsTab}
                     onSettingsTab={selectSettingsTab}
                     railNav={rail ? railNav : null}
@@ -7936,6 +8053,7 @@ export function App() {
                     onSettingsTab={selectSettingsTab}
                     todos={showingTodos ? todosLabel : null}
                     bots={showingBots ? 'Overview' : null}
+                    threads={showingThreads}
                     memory={showingMemory ? memoryLabel : null}
                     scratchpad={
                       showingScratchpad ? scratchpad.selectedPad.title : null
@@ -7972,17 +8090,13 @@ export function App() {
                             onOpen: () => openBot(editing),
                           },
                           onSection: () =>
-                            showBotsInRail && column.bots
-                              ? openBotsOverview()
-                              : leaveBotPage(),
+                            column.bots ? openBotsOverview() : leaveBotPage(),
                         };
                       })()
                     }
                     // A bot's conversation names Bots rather than its hidden place.
                     bot={Boolean(openBotOf)}
-                    onBotsOverview={
-                      showBotsInRail ? openBotsOverview : undefined
-                    }
+                    onBotsOverview={openBotsOverview}
                     projectTab={editingProject ? projectTab : null}
                     creatingProject={editingProject === null}
                     overview={overviewOpen && !front}
@@ -8053,7 +8167,7 @@ export function App() {
                     projects={listedWorkspace.workspaces}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
-                    botsNeed={showBotsInRail ? botsRailNeed : null}
+                    botsNeed={botsRailNeed}
                     todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
@@ -8174,6 +8288,10 @@ export function App() {
                         // This also clears a rail cover preserved underneath Usage.
                         dispatch({type: 'leave'});
                       }}
+                      threadsOverview={{
+                        active: showingThreads,
+                        onOpen: openThreadsOverview,
+                      }}
                       onOpenConflicts={openConflicts}
                       onOpenPr={target => void openPr(target)}
                       onOpenTerminal={target => void openArtifactsAt(target)}
@@ -8288,11 +8406,7 @@ export function App() {
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
-                            capabilities={
-                              todos.snapshot?.sources.find(
-                                s => s.id === selectedTodo.source,
-                              )?.capabilities
-                            }
+                            capabilities={selectedTodo.capabilities}
                             projects={listedWorkspace.workspaces}
                             onUpdate={async patch => {
                               await todos.update({
@@ -8305,11 +8419,23 @@ export function App() {
                               todos.selectTask(null, false);
                             }}
                             onRunInLoop={async workspaceId => {
-                              await todos.runInLoop(
-                                selectedTodo.id,
-                                workspaceId ??
-                                  project?.id ??
-                                  listedWorkspace.workspaces[0]?.id,
+                              const nextPlacement =
+                                workspace.local === false ? 'cloud' : placement;
+
+                              const targetDraftKey = newThreadKey(
+                                workspaceId,
+                                null,
+                                nextPlacement,
+                                null,
+                                undefined,
+                              );
+
+                              setPinnedTask(targetDraftKey, selectedTodo);
+                              dispatch({type: 'to-thread'});
+                              await host.newThread(
+                                workspaceId,
+                                null,
+                                nextPlacement,
                               );
                             }}
                             onMoveThread={async workspaceId => {

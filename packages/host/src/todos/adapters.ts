@@ -4,8 +4,10 @@ import {promisify} from 'node:util';
 import type {McpService} from '@n8n-werk/mcp';
 import type {
   TodoConnectionState,
+  TodoPlainMeta,
   TodoSourceConfig,
   TodoSourceId,
+  TodoSourceMeta,
   TodoStatusOption,
   TodoStatusType,
 } from '@n8n-werk/protocol/host-api/todos';
@@ -13,7 +15,8 @@ import type {
 import {asRecord, asString, parseJsonLoose} from '../mcp-results';
 
 export {asRecord, asString, parseJsonLoose};
-import {LINEAR_DEFAULT_STATUSES, NOTION_DEFAULT_STATUSES} from './capabilities';
+import {LINEAR_DEFAULT_STATUSES, PLAIN_DEFAULT_STATUSES} from './capabilities';
+import {notionAdapter} from './notion';
 
 const execFileAsync = promisify(execFile);
 
@@ -31,10 +34,18 @@ export interface RemoteTodoRecord {
   team?: string | null;
   labels?: string[];
   statusOptions?: TodoStatusOption[];
+  sourceMeta?: TodoSourceMeta;
+  /** The property status is read from and written to, where the source names one (Notion). */
+  statusProperty?: {name: string; checkbox: boolean};
   updatedAt: number;
 }
 
-interface AdapterSyncResult {
+export interface ParsedTaskRef {
+  id: string;
+  key?: string;
+}
+
+export interface AdapterSyncResult {
   items: RemoteTodoRecord[];
   connectionState: TodoConnectionState;
   error?: string;
@@ -75,6 +86,16 @@ export interface TodoAdapter {
     item: RemoteTodoRecord,
     body: string,
   ): Promise<{ok: boolean; error?: string}>;
+  /** Parse a user-entered ID or URL for this source. */
+  parseRef?(text: string): ParsedTaskRef | null;
+  /** Extract candidate refs/URLs from free text (branch, PR, message). */
+  extractRefs?(text: string): ParsedTaskRef[];
+  /** Fetch a single remote item by ID/key on demand (outside the synced inbox). */
+  fetchById?(
+    mcp: McpService,
+    config: TodoSourceConfig,
+    id: string,
+  ): Promise<RemoteTodoRecord | null>;
 }
 
 export function mcpConnectionState(
@@ -115,7 +136,7 @@ export function extractArray(parsed: unknown, keys: string[]): unknown[] {
   return [];
 }
 
-function pickTool(
+export function pickTool(
   mcp: McpService,
   serverName: string,
   candidates: readonly string[],
@@ -147,7 +168,12 @@ export function extractLabels(raw: unknown): string[] | undefined {
       : [];
 
   const out = arr
-    .map(item => asString(item) ?? asString(asRecord(item)?.name))
+    .map(
+      item =>
+        asString(item) ??
+        asString(asRecord(item)?.name) ??
+        asString(asRecord(asRecord(item)?.labelType)?.name),
+    )
     .filter((v): v is string => Boolean(v));
 
   return out.length > 0 ? out : undefined;
@@ -527,81 +553,6 @@ const todoistAdapter: TodoAdapter = {
   },
 };
 
-const notionAdapter: TodoAdapter = {
-  id: 'notion',
-  connectionState: mcp => mcpConnectionState(mcp, 'notion'),
-  async sync(mcp, config) {
-    const server = config.mcpServer ?? 'notion';
-    const res = await mcp.callToolRaw(server, 'notion-search', {
-      query:
-        config.scope && config.scope !== 'assigned-to-me'
-          ? config.scope
-          : 'task',
-      query_type: 'internal',
-    });
-
-    if (!res.ok) {
-      return {
-        items: [],
-        connectionState: res.needsAuth ? 'needs-auth' : 'error',
-        error: res.error,
-      };
-    }
-
-    const parsed = parseJsonLoose(res.text, res.structuredContent);
-    const rows = extractArray(parsed, ['results', 'pages', 'items']);
-    const now = Date.now();
-    const items: RemoteTodoRecord[] = [];
-
-    for (const row of rows.slice(0, 30)) {
-      const r = asRecord(row);
-      if (!r) continue;
-      const externalId = asString(r.id);
-      const title = asString(r.title);
-      if (!externalId || !title) continue;
-
-      items.push({
-        externalId,
-        url: asString(r.url),
-        title,
-        notes: asString(r.highlight),
-        remoteStatus: NOTION_DEFAULT_STATUSES[0],
-        completed: false,
-        statusOptions: NOTION_DEFAULT_STATUSES,
-        updatedAt: now,
-      });
-    }
-
-    return {items, connectionState: 'connected'};
-  },
-  async update(mcp, config, item, patch) {
-    if (!patch.statusId && patch.completed === undefined) return;
-    const server = config.mcpServer ?? 'notion';
-    const opt = patch.statusId
-      ? NOTION_DEFAULT_STATUSES.find(s => s.id === patch.statusId)
-      : patch.completed
-        ? NOTION_DEFAULT_STATUSES[2]
-        : NOTION_DEFAULT_STATUSES[0];
-
-    if (!opt) return;
-
-    const res = await mcp.callToolRaw(server, 'notion-update-page', {
-      data: {
-        page_id: item.externalId,
-        command: 'update_properties',
-        properties: {Status: opt.label},
-      },
-    });
-
-    if (!res.ok) throw new Error(res.error ?? 'Failed to update Notion page.');
-
-    return {
-      remoteStatus: opt,
-      completed: opt.type === 'completed',
-    };
-  },
-};
-
 interface GithubSearch {
   kind: 'issue' | 'pr';
   query: string;
@@ -865,11 +816,534 @@ const remindersAdapter: TodoAdapter = {
   },
 };
 
+const PLAIN_URL_RE =
+  /(?:https?:\/\/)?app\.plain\.com\/(?:workspace\/[^/\s]+\/)?thread\/([a-zA-Z0-9_-]+)(?:[/?#]\S*)?/i;
+
+const PLAIN_URL_GLOBAL =
+  /https?:\/\/app\.plain\.com\/(?:workspace\/[^/\s]+\/)?thread\/([a-zA-Z0-9_-]+)/gi;
+
+const PLAIN_THREAD_ID_RE = /^th_[a-zA-Z0-9]{6,}$/;
+const PLAIN_SHORT_REF_RE = /^T-(\d+)$/i;
+const PLAIN_SHORT_REF_GLOBAL = /(?<![A-Za-z0-9])(T-\d+)(?![A-Za-z0-9])/g;
+const PLAIN_THREAD_ID_GLOBAL =
+  /(?<![A-Za-z0-9])(th_[a-zA-Z0-9]{8,})(?![A-Za-z0-9])/g;
+
+export function parsePlainRef(raw: string): ParsedTaskRef | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const urlMatch = PLAIN_URL_RE.exec(text);
+
+  if (urlMatch?.[1]) {
+    return {id: urlMatch[1], key: formatPlainKey(urlMatch[1])};
+  }
+
+  if (PLAIN_THREAD_ID_RE.test(text)) {
+    return {id: text, key: formatPlainKey(text)};
+  }
+
+  const shortMatch = PLAIN_SHORT_REF_RE.exec(text);
+
+  if (shortMatch) {
+    const key = `T-${shortMatch[1]}`;
+
+    return {id: key, key};
+  }
+
+  return null;
+}
+
+export function extractPlainRefs(text: string): ParsedTaskRef[] {
+  if (!text) return [];
+  const seen = new Set<string>();
+  const out: ParsedTaskRef[] = [];
+
+  const push = (id: string, key?: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({id, key: key ?? formatPlainKey(id)});
+  };
+
+  for (const m of text.matchAll(PLAIN_URL_GLOBAL)) {
+    if (m[1]) push(m[1]);
+  }
+
+  for (const m of text.matchAll(PLAIN_THREAD_ID_GLOBAL)) {
+    if (m[1]) push(m[1]);
+  }
+
+  if (/\bplain\b/i.test(text)) {
+    for (const m of text.matchAll(PLAIN_SHORT_REF_GLOBAL)) {
+      if (m[1]) push(m[1].toUpperCase(), m[1].toUpperCase());
+    }
+  }
+
+  return out;
+}
+
+function formatPlainKey(id: string, ref?: string): string {
+  if (ref && ref.trim()) {
+    return /^\d+$/.test(ref.trim()) ? `T-${ref.trim()}` : ref.trim();
+  }
+
+  if (/^T-\d+$/i.test(id)) return id.toUpperCase();
+
+  if (id.startsWith('th_') && id.length > 14) {
+    return `th_…${id.slice(-4)}`;
+  }
+
+  return id;
+}
+
+function plainStatusOption(raw: unknown): TodoStatusOption {
+  const str = (
+    asString(raw) ??
+    asString(asRecord(raw)?.name) ??
+    'TODO'
+  ).toUpperCase();
+
+  if (
+    str.includes('DONE') ||
+    str.includes('CLOSED') ||
+    str.includes('RESOLVED')
+  ) {
+    return PLAIN_DEFAULT_STATUSES[2]!;
+  }
+
+  if (str.includes('SNOOZ')) {
+    return PLAIN_DEFAULT_STATUSES[1]!;
+  }
+
+  return PLAIN_DEFAULT_STATUSES[0]!;
+}
+
+function plainPriorityLabel(raw: unknown): string | undefined {
+  if (typeof raw === 'number') {
+    return ['Urgent', 'High', 'Normal', 'Low'][raw] ?? undefined;
+  }
+
+  const str = asString(raw);
+  if (!str) return undefined;
+  if (/^0$|^urgent$/i.test(str)) return 'Urgent';
+  if (/^1$|^high$/i.test(str)) return 'High';
+  if (/^2$|^normal$|^medium$/i.test(str)) return 'Normal';
+  if (/^3$|^low$/i.test(str)) return 'Low';
+
+  return str;
+}
+
+export function parsePlainThreadRecord(
+  raw: unknown,
+  fallbackId?: string,
+): RemoteTodoRecord | null {
+  const outer = asRecord(raw);
+  if (outer && 'thread' in outer && outer.thread === null) return null;
+  const data = asRecord(outer?.data);
+  if (data && 'thread' in data && data.thread === null) return null;
+  const r = asRecord(data?.thread) ?? asRecord(outer?.thread) ?? outer;
+  if (!r) return null;
+  const rawId = asString(r.id) ?? asString(r.threadId);
+  const rawTitle = asString(r.title) ?? asString(r.previewText)?.slice(0, 120);
+  // Require real thread fields so error/empty payloads never turn into synthetic threads.
+  if (!rawId && !rawTitle) return null;
+  const externalId = rawId ?? fallbackId;
+  const title =
+    rawTitle ??
+    (externalId ? `Plain thread ${formatPlainKey(externalId)}` : undefined);
+
+  if (!externalId || !title) return null;
+
+  const status = plainStatusOption(r.status);
+  const customer = asRecord(r.customer);
+  const customerName =
+    asString(customer?.fullName) ??
+    asString(customer?.shortName) ??
+    asString(customer?.name) ??
+    asString(r.customerName);
+
+  const customerEmail =
+    asString(asRecord(customer?.email)?.email) ??
+    asString(customer?.email) ??
+    asString(r.customerEmail);
+
+  const company =
+    asRecord(r.company) ?? asRecord(r.tenant) ?? asRecord(customer?.company);
+
+  const companyName = asString(company?.name) ?? asString(r.companyName);
+  const tier =
+    asString(asRecord(r.tier)?.name) ??
+    asString(asRecord(customer?.tier)?.name) ??
+    asString(r.tierName) ??
+    asString(r.tier);
+
+  const channel = asString(r.channel) ?? asString(asRecord(r.source)?.type);
+  const sla =
+    asString(r.sla) ?? asString(asRecord(r.nextResponseSla)?.remaining);
+
+  const entries = extractArray(r, ['timelineEntries', 'messages', 'entries']);
+  const lastEntry =
+    entries.length > 0 ? asRecord(entries[entries.length - 1]) : null;
+
+  const latestMessage =
+    asString(r.latestMessage) ??
+    asString(lastEntry?.text) ??
+    asString(lastEntry?.body) ??
+    asString(r.previewText);
+
+  const latestMessageAuthor =
+    asString(asRecord(lastEntry?.actor)?.name) ??
+    asString(lastEntry?.author) ??
+    customerName;
+
+  const latestMessageAt =
+    asString(lastEntry?.timestamp) ?? asString(lastEntry?.createdAt);
+
+  const plainMeta: TodoPlainMeta = {
+    ...(customerName ? {customerName} : {}),
+    ...(customerEmail ? {customerEmail} : {}),
+    ...(companyName ? {companyName} : {}),
+    ...(tier ? {tier} : {}),
+    ...(sla ? {sla} : {}),
+    ...(channel ? {channel} : {}),
+    ...(latestMessage ? {latestMessage} : {}),
+    ...(latestMessageAuthor ? {latestMessageAuthor} : {}),
+    ...(latestMessageAt ? {latestMessageAt} : {}),
+  };
+
+  const ref =
+    asString(r.ref) ??
+    asString(r.externalId) ??
+    (typeof r.ref === 'number' ? String(r.ref) : undefined);
+
+  const key = formatPlainKey(externalId, ref);
+  const url =
+    asString(r.url) ??
+    `https://app.plain.com/thread/${encodeURIComponent(externalId)}`;
+
+  const assignee =
+    asString(asRecord(r.assignedToUser)?.fullName) ??
+    asString(asRecord(r.assignee)?.name) ??
+    asString(r.assignee) ??
+    null;
+
+  const labels = extractLabels(r.labels ?? r.labelTypes);
+
+  return {
+    externalId,
+    key,
+    url,
+    title,
+    notes: asString(r.description) ?? asString(r.previewText),
+    remoteStatus: status,
+    completed: status.type === 'completed',
+    assignee,
+    priority: plainPriorityLabel(r.priority) ?? null,
+    labels,
+    statusOptions: PLAIN_DEFAULT_STATUSES,
+    sourceMeta:
+      Object.keys(plainMeta).length > 0 ? {plain: plainMeta} : undefined,
+    updatedAt: parseTimestamp(r.updatedAt ?? r.createdAt) ?? Date.now(),
+  };
+}
+
+function parseTimestamp(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const s = asString(raw);
+  if (!s) return undefined;
+  const ms = Date.parse(s);
+
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function extractPlainRows(parsed: unknown): unknown[] {
+  const direct = extractArray(parsed, [
+    'threads',
+    'items',
+    'edges',
+    'results',
+    'nodes',
+  ]);
+
+  if (direct.length > 0) return direct;
+  const rec = asRecord(parsed);
+  const nested =
+    asRecord(rec?.threads) ??
+    asRecord(asRecord(rec?.data)?.threads) ??
+    asRecord(rec?.data);
+
+  if (nested) {
+    return extractArray(nested, ['edges', 'nodes', 'items', 'threads']);
+  }
+
+  return [];
+}
+
+function normalizeToolKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function findPlainTool(
+  mcp: McpService,
+  server: string,
+  candidates: readonly string[],
+): string | null {
+  const tools = mcp.server(server)?.tools ?? [];
+  if (tools.length === 0) return null;
+  const names = new Set(tools.map(t => t.name));
+
+  for (const c of candidates) {
+    if (names.has(c)) return c;
+  }
+
+  const normMap = new Map(tools.map(t => [normalizeToolKey(t.name), t.name]));
+
+  for (const c of candidates) {
+    const hit = normMap.get(normalizeToolKey(c));
+    if (hit) return hit;
+  }
+
+  return null;
+}
+
+function pickPlainTool(
+  mcp: McpService,
+  server: string,
+  candidates: readonly string[],
+): string {
+  return findPlainTool(mcp, server, candidates) ?? candidates[0]!;
+}
+
+const PLAIN_NOT_FOUND_RE =
+  /thread not found|could not find|does not exist|404/i;
+
+const plainAdapter: TodoAdapter = {
+  id: 'plain',
+  connectionState: (mcp, config) =>
+    mcpConnectionState(mcp, config.mcpServer ?? 'plain'),
+  parseRef: parsePlainRef,
+  extractRefs: extractPlainRefs,
+  async sync(mcp, config) {
+    const server = config.mcpServer ?? 'plain';
+    const tool = pickPlainTool(mcp, server, [
+      'list_threads',
+      'listThreads',
+      'get_threads',
+      'getThreads',
+      'search_threads',
+      'searchThreads',
+      'threads',
+    ]);
+
+    const args: Record<string, unknown> = {first: 30, limit: 30};
+    let currentUserId: string | undefined;
+    let currentUserName: string | undefined;
+    const scope = config.scope ?? 'assigned-to-me';
+
+    if (scope === 'assigned-to-me') {
+      const meTool = findPlainTool(mcp, server, [
+        'get_current_user',
+        'getCurrentUser',
+        'current_user',
+        'me',
+        'whoami',
+      ]);
+
+      if (meTool) {
+        const meRes = await mcp.callToolRaw(server, meTool, {});
+
+        if (meRes.ok) {
+          const meParsed = parseJsonLoose(meRes.text, meRes.structuredContent);
+          const meObj =
+            asRecord(asRecord(meParsed)?.user) ??
+            asRecord(asRecord(asRecord(meParsed)?.data)?.myUser) ??
+            asRecord(asRecord(meParsed)?.myUser) ??
+            asRecord(meParsed);
+
+          currentUserId = asString(meObj?.id);
+          currentUserName =
+            asString(meObj?.fullName) ??
+            asString(meObj?.publicName) ??
+            asString(meObj?.email);
+        }
+      }
+
+      if (!currentUserId && !currentUserName) {
+        return {
+          items: [],
+          connectionState: 'error',
+          error:
+            'Could not identify your Plain user for "Assigned to me". Switch Plain scope to "All" or reconnect Plain.',
+        };
+      }
+
+      if (currentUserId) {
+        args.assignedToUser = [currentUserId];
+        args.assignedToUserId = currentUserId;
+        args.filters = {assignedToUser: [currentUserId]};
+      } else {
+        args.assignedToMe = true;
+        args.assignee = 'me';
+      }
+    } else if (scope !== 'all') {
+      args.query = scope;
+    }
+
+    const res = await mcp.callToolRaw(server, tool, args);
+
+    if (!res.ok) {
+      return {
+        items: [],
+        connectionState: res.needsAuth ? 'needs-auth' : 'error',
+        error: res.error,
+      };
+    }
+
+    const parsed = parseJsonLoose(res.text, res.structuredContent);
+    const rows = extractPlainRows(parsed);
+    const items: RemoteTodoRecord[] = [];
+
+    for (const row of rows) {
+      const node = asRecord(row)?.node ?? row;
+      const rec = parsePlainThreadRecord(node);
+      if (!rec) continue;
+
+      if (scope === 'assigned-to-me') {
+        const nodeRec = asRecord(node);
+        const assigneeField =
+          nodeRec?.assignedTo ?? nodeRec?.assignedToUser ?? nodeRec?.assignee;
+
+        const assignedId = asString(asRecord(assigneeField)?.id);
+
+        if (currentUserId && assignedId) {
+          if (assignedId !== currentUserId) continue;
+        } else {
+          const matchesName =
+            currentUserName &&
+            rec.assignee?.toLowerCase() === currentUserName.toLowerCase();
+
+          if (!matchesName) continue;
+        }
+      }
+
+      items.push(rec);
+    }
+
+    return {items, connectionState: 'connected'};
+  },
+  async fetchById(mcp, config, id) {
+    const server = config.mcpServer ?? 'plain';
+    const tool = pickPlainTool(mcp, server, [
+      'get_thread',
+      'getThread',
+      'thread',
+      'search_threads',
+      'searchThreads',
+    ]);
+
+    const isSearch = /search/i.test(tool);
+    const args = isSearch ? {query: id, limit: 5} : {threadId: id, id};
+    const res = await mcp.callToolRaw(server, tool, args);
+
+    if (!res.ok) {
+      if (PLAIN_NOT_FOUND_RE.test(res.error ?? '')) return null;
+      throw new Error(res.error ?? 'Failed to fetch Plain thread.');
+    }
+
+    const parsed = parseJsonLoose(res.text, res.structuredContent);
+
+    if (isSearch) {
+      const rows = extractPlainRows(parsed);
+
+      for (const row of rows) {
+        const rec = parsePlainThreadRecord(asRecord(row)?.node ?? row);
+
+        if (
+          rec &&
+          (rec.externalId === id || rec.key?.toUpperCase() === id.toUpperCase())
+        ) {
+          return rec;
+        }
+      }
+
+      return null;
+    }
+
+    return parsePlainThreadRecord(parsed, id);
+  },
+  async update(mcp, config, item, patch) {
+    const server = config.mcpServer ?? 'plain';
+    const statusId =
+      patch.statusId ??
+      (patch.completed === true
+        ? 'DONE'
+        : patch.completed === false
+          ? 'TODO'
+          : undefined);
+
+    if (!statusId) return;
+    const upper = statusId.toUpperCase();
+    const candidates =
+      upper === 'DONE'
+        ? [
+            'change_thread_status',
+            'changeThreadStatus',
+            'update_thread_status',
+            'mark_thread_as_done',
+          ]
+        : [
+            'change_thread_status',
+            'changeThreadStatus',
+            'update_thread_status',
+            ...(upper === 'TODO'
+              ? ['mark_thread_as_todo', 'markThreadAsTodo']
+              : ['snooze_thread', 'snoozeThread']),
+          ];
+
+    const tool = pickPlainTool(mcp, server, candidates);
+    const res = await mcp.callToolRaw(server, tool, {
+      threadId: item.externalId,
+      status: upper,
+    });
+
+    if (!res.ok) throw new Error(res.error ?? 'Failed to update Plain thread.');
+    const next = plainStatusOption(statusId);
+
+    return {remoteStatus: next, completed: next.type === 'completed'};
+  },
+  async postComment(mcp, config, item, body) {
+    const server = config.mcpServer ?? 'plain';
+    // Never fall back to customer-facing reply tools; only internal note tools are safe.
+    const noteCandidates = ['add_note', 'create_note', 'addNote', 'createNote'];
+    const serverTools = mcp.server(server)?.tools ?? [];
+    const tool =
+      serverTools.length > 0
+        ? findPlainTool(mcp, server, noteCandidates)
+        : noteCandidates[0]!;
+
+    if (!tool) {
+      return {
+        ok: false,
+        error: 'Plain MCP server does not expose an internal note tool.',
+      };
+    }
+
+    const res = await mcp.callToolRaw(server, tool, {
+      threadId: item.externalId,
+      text: body,
+      markdown: body,
+    });
+
+    return res.ok
+      ? {ok: true}
+      : {ok: false, error: res.error ?? 'Failed to post note to Plain thread.'};
+  },
+};
+
 export const TODO_ADAPTERS: Record<TodoSourceId, TodoAdapter> = {
   local: localAdapter,
   todoist: todoistAdapter,
   reminders: remindersAdapter,
   linear: linearAdapter,
+  plain: plainAdapter,
   github: githubAdapter,
   notion: notionAdapter,
   gmail: gmailAdapter,

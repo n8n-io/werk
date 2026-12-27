@@ -72,6 +72,7 @@ import {isPgStorage} from './data/pg/pg-storage';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import {watchThreadAt} from './dir-watch';
+import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
@@ -125,6 +126,7 @@ import {
   attributeCommitThread,
 } from './triggers/git-commit-watch';
 import {LoopTriggerSource} from './triggers/loop-source';
+import {ModTriggerSource} from './triggers/mod-source';
 import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
 import {
@@ -247,6 +249,8 @@ export class AppContext {
 
   /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
+  /** Events emitted by active host mods for bots' triggers. */
+  readonly modEvents: ModTriggerSource = new ModTriggerSource();
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
   /** The canvas style the user named for each project. */
@@ -471,6 +475,7 @@ export class AppContext {
     );
 
     this.triggers.add(this.loopEvents);
+    this.triggers.add(this.modEvents);
 
     // A deleted thread's schedules go with it, however it was deleted.
     store.onDeleted = id => {
@@ -1266,6 +1271,7 @@ export class AppContext {
     (ctx as {bots: Bots}).bots = bots;
     (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
+    todos.onChanged(() => mods.notifyTasksChanged());
     moveOldAutomations(ctx);
     ctx.bots.start();
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;
@@ -1492,6 +1498,7 @@ export class AppContext {
     threadId: string | null,
     skillDirs: readonly string[] = [],
     toolOutputFiles?: Set<string>,
+    placementOverride?: 'local' | 'cloud',
   ) {
     const learned = this.learnedFor(workspaceId);
     let writable: string[] = [];
@@ -1538,6 +1545,7 @@ export class AppContext {
       botRules,
       botDir,
       readOnly,
+      placementOverride,
     );
 
     return {
@@ -1731,6 +1739,31 @@ export class AppContext {
   }
 
   /**
+   * Default placement for a new thread in `projectId`: `'cloud'` on a cloud-only host, or on a server with a folder
+   * root when the workspace has only repositories (so there is no local folder here to work in) and cloud placement is
+   * available.
+   */
+  defaultPlacementFor(projectId: string | null): 'local' | 'cloud' {
+    if (this.env.cloudOnly) return 'cloud';
+
+    if (
+      this.env.foldersRoot &&
+      projectId &&
+      this.placements().includes('cloud')
+    ) {
+      const p = this.store.workspace(projectId);
+      if (
+        p &&
+        p.sources.length > 0 &&
+        !p.sources.some(s => s.kind === 'folder')
+      )
+        return 'cloud';
+    }
+
+    return 'local';
+  }
+
+  /**
    * Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local), as a
    * sub-thread of `parentId` when given.
    */
@@ -1742,6 +1775,10 @@ export class AppContext {
     parentId: string | null = null,
     groupId?: string,
   ): void {
+    if (placement === 'local' && !worktreeId && workspaceId) {
+      placement = this.defaultPlacementFor(workspaceId);
+    }
+
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
     const sessionReady = new Promise<void>(resolve => {
@@ -2009,7 +2046,7 @@ export class AppContext {
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }

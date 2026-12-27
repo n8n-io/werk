@@ -35,8 +35,9 @@ import {ModStatusPills} from '@/features/mods';
 import {BotMenuItems, BotTreeList} from '@/features/sidebar/bots-section';
 import {
   SidebarAction,
-  SidebarNav,
-  SidebarSection,
+  SidebarCaption,
+  SidebarPageButton,
+  SidebarPages,
 } from '@/features/sidebar/sidebar-parts';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
@@ -95,6 +96,24 @@ function threadMarkLabel(thread: ThreadSummary | undefined): {
   return null;
 }
 
+/** The Bots column's own pages under its header, as a workspace's column shows its Overview. */
+export function BotsOverviewPages({
+  active,
+  onSelect,
+}: {
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <SidebarPages>
+      <SidebarPageButton active={active} onClick={onSelect}>
+        <LayoutGridIcon size={13} />
+        <span className="truncate">Overview</span>
+      </SidebarPageButton>
+    </SidebarPages>
+  );
+}
+
 /**
  * Left sidebar navigation for the Bots rail section.
  * Shares BotTreeList directly with the workspace sidebar's BotsSection so rows,
@@ -105,9 +124,7 @@ export function BotsOverviewNav({
   threads,
   maxDepth,
   waitingMap,
-  overviewActive,
   selectedBotId,
-  onSelectOverview,
   onSelectBot,
   onNewBot,
   onBotSettings,
@@ -119,9 +136,7 @@ export function BotsOverviewNav({
   threads: readonly ThreadSummary[];
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
-  overviewActive: boolean;
   selectedBotId: string | null;
-  onSelectOverview: () => void;
   onSelectBot: (bot: Bot) => void;
   onNewBot: (draft?: BotInput) => void;
   onBotSettings: (bot: Bot) => void;
@@ -132,22 +147,10 @@ export function BotsOverviewNav({
   const bots = botsView?.bots ?? EMPTY_BOTS;
 
   return (
-    <div className="flex flex-col gap-3 pt-0.5 pb-4">
-      <div className="flex flex-col gap-0.5">
-        <SidebarNav
-          active={overviewActive}
-          onClick={onSelectOverview}
-          aria-current={overviewActive ? 'page' : undefined}
-        >
-          <LayoutGridIcon size={14} />
-          Overview
-        </SidebarNav>
-      </div>
-
+    <div className="flex flex-col pb-4">
       <div>
-        <SidebarSection
-          className="mt-1"
-          action={
+        <SidebarCaption
+          actions={
             <SidebarAction
               title="New bot"
               aria-label="New bot"
@@ -158,7 +161,7 @@ export function BotsOverviewNav({
           }
         >
           Bots
-        </SidebarSection>
+        </SidebarCaption>
         {bots.length > 0 ? (
           <BotTreeList
             bots={bots}

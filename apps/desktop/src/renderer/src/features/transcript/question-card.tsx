@@ -50,6 +50,57 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
 /** The row the keyboard is on, or the pointer is over. */
 const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
 
+interface PendingDraftState {
+  drafts: Draft[];
+  step: number;
+  busy: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Shared by request ID so switching between the browser panel and an already-mounted (or remounted)
+ * chat pane keeps in-progress answers, current step, busy state, and any 500ms advance/submit timer in sync.
+ */
+const pendingDraftStore = new Map<string, PendingDraftState>();
+const pendingDraftListeners = new Map<string, Set<() => void>>();
+
+function notifyPendingDraft(id: string) {
+  const listeners = pendingDraftListeners.get(id);
+  if (!listeners) return;
+  for (const fn of listeners) fn();
+}
+
+function subscribePendingDraft(id: string, fn: () => void): () => void {
+  let set = pendingDraftListeners.get(id);
+
+  if (!set) {
+    set = new Set();
+    pendingDraftListeners.set(id, set);
+  }
+
+  set.add(fn);
+
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) pendingDraftListeners.delete(id);
+  };
+}
+
+function clearPendingTimer(id: string) {
+  const saved = pendingDraftStore.get(id);
+
+  if (saved?.timer) {
+    clearTimeout(saved.timer);
+    saved.timer = undefined;
+  }
+}
+
+function clearPendingDraft(id: string) {
+  clearPendingTimer(id);
+  pendingDraftStore.delete(id);
+  notifyPendingDraft(id);
+}
+
 /** Questions the agent asked: a form while waiting, then the answers given, left in place. */
 export function QuestionCard({
   item,
@@ -62,10 +113,14 @@ export function QuestionCard({
   if (action.kind !== 'question') return null;
 
   // Skipped or dismissed, the questions settle into the same card as answers, each row reading "Skipped".
-  if (item.status === 'rejected')
+  if (item.status === 'rejected') {
+    clearPendingDraft(item.id);
+
     return <Answered questions={action.questions} status="not answered" />;
+  }
 
   if (item.status === 'approved') {
+    clearPendingDraft(item.id);
     if (action.skipped || !action.answers)
       return <Answered questions={action.questions} status="skipped" />;
 
@@ -103,19 +158,59 @@ function Pending({
   questions: Question[];
   onAnswer: Answer;
 }) {
-  const [drafts, setDrafts] = useState<Draft[]>(() =>
-    questions.map(initialDraft),
-  );
+  const readShared = (): PendingDraftState => {
+    const saved = pendingDraftStore.get(item.id);
+    if (saved && saved.drafts.length === questions.length) return saved;
+    const fresh: PendingDraftState = {
+      drafts: questions.map(initialDraft),
+      step: 0,
+      busy: false,
+    };
 
-  const [step, setStep] = useState(0);
+    pendingDraftStore.set(item.id, fresh);
+
+    return fresh;
+  };
+
+  const [shared, setShared] = useState<PendingDraftState>(readShared);
+  const {drafts, step, busy} = shared;
+
   // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
   // on the way to Send, or leaving it, gives back the row the keyboard chose.
   const [cursor, setCursor] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const lastStepRef = useRef(step);
+
+  // Keep every mounted QuestionCard for this request ID (chat pane + browser panel) in sync,
+  // resetting local filter/selection state whenever the shared step advances in any card.
+  useEffect(() => {
+    const refresh = () => {
+      const saved = pendingDraftStore.get(item.id);
+      if (!saved || saved.drafts.length !== questions.length) return;
+
+      if (saved.step !== lastStepRef.current) {
+        lastStepRef.current = saved.step;
+        setQuery('');
+        setCursor(0);
+        setHovered(null);
+      }
+
+      setShared({...saved});
+    };
+
+    return subscribePendingDraft(item.id, refresh);
+  }, [item.id, questions.length]);
+
+  const patchShared = (
+    updater: (prev: PendingDraftState) => Partial<PendingDraftState>,
+  ) => {
+    const prev = readShared();
+    const next: PendingDraftState = {...prev, ...updater(prev)};
+    pendingDraftStore.set(item.id, next);
+    notifyPendingDraft(item.id);
+  };
+
   const answers = questions.map((q, i) => toAnswer(q, drafts[i]!));
   const answered = answers.filter(a => a !== null).length;
   const multi = questions.length > 1;
@@ -138,28 +233,36 @@ function Pending({
   };
 
   const go = (i: number) => {
-    clearTimeout(timer.current);
+    clearPendingTimer(item.id);
+    const nextStep = Math.max(0, Math.min(questions.length - 1, i));
     setQuery('');
     selectRow(0);
-    setStep(Math.max(0, Math.min(questions.length - 1, i)));
+    patchShared(() => ({step: nextStep}));
   };
 
   const update = (i: number, change: Partial<Draft>) =>
-    setDrafts(ds => ds.map((x, j) => (j === i ? {...x, ...change} : x)));
+    patchShared(prev => ({
+      drafts: prev.drafts.map((x, j) => (j === i ? {...x, ...change} : x)),
+    }));
 
   const respond = async (skipped: boolean, given = answers) => {
-    if (busy || (!skipped && !given.some(Boolean))) return;
-    clearTimeout(timer.current);
-    setBusy(true);
+    const current = readShared();
+    if (current.busy || (!skipped && !given.some(Boolean))) return;
+    clearPendingTimer(item.id);
+    patchShared(() => ({busy: true}));
     const revised = {
       kind: 'question' as const,
       questions,
       ...(skipped ? {skipped: true} : {answers: given}),
     };
 
-    await onAnswer(item.id, true, undefined, revised).catch(() =>
-      setBusy(false),
-    );
+    await onAnswer(item.id, true, undefined, revised)
+      .then(() => {
+        clearPendingDraft(item.id);
+      })
+      .catch(() => {
+        patchShared(() => ({busy: false}));
+      });
   };
 
   const rows = rowsOf(q, d, query);
@@ -193,17 +296,22 @@ function Pending({
   /** A single answer was picked: show it for a beat, then move on, sending after the last question. */
   const picked = (change: Partial<Draft>) => {
     update(step, change);
-    clearTimeout(timer.current);
+    clearPendingTimer(item.id);
     const from = step;
     const given = answersWith(change);
 
-    timer.current = setTimeout(
-      () =>
-        from === questions.length - 1
-          ? void respond(false, given)
-          : go(from + 1),
-      ADVANCE_MS,
-    );
+    // Stored by request ID so bringing chat to the front during the 500ms beat keeps advancing/submitting.
+    const timer = setTimeout(() => {
+      clearPendingTimer(item.id);
+
+      if (from === questions.length - 1) {
+        void respond(false, given);
+      } else {
+        go(from + 1);
+      }
+    }, ADVANCE_MS);
+
+    patchShared(() => ({timer}));
   };
 
   /** What picking a row does to the open question's draft. */

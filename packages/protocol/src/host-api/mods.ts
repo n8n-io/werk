@@ -93,11 +93,14 @@ export const ModPermission = z.enum([
   'bots.read',
   'bots.events',
   'bots.prompt',
+  'bots.triggers',
   'ui.slots',
   'browser.open',
   'workspace.read',
   'mcp.read',
   'mcp.write',
+  'tasks.read',
+  'tasks.write',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
@@ -183,6 +186,43 @@ export interface ModMcpSlotBindingView {
   boundServers: string[];
 }
 
+/** Identifier for a bot trigger event registered by a host mod. */
+export const ModTriggerEventId = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+export type ModTriggerEventId = z.infer<typeof ModTriggerEventId>;
+
+/** One selectable option for a mod trigger event field. */
+export const ModTriggerFieldOption = z.object({
+  value: z.string().min(1).max(200),
+  label: z.string().min(1).max(80),
+  description: z.string().max(240).optional(),
+});
+export type ModTriggerFieldOption = z.infer<typeof ModTriggerFieldOption>;
+
+/** One filterable field on a mod trigger event, shown as a picker in Bot Settings and to bots. */
+export const ModTriggerFieldSpec = z.object({
+  key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/),
+  label: z.string().min(1).max(80),
+  /** How the picker reads with nothing picked, e.g. "Any environment". */
+  any: z.string().min(1).max(80).optional(),
+  /** Known values shown in a dropdown picker; when omitted, users and bots can still match by exact value. */
+  options: z.array(ModTriggerFieldOption).max(50).optional(),
+  /** True when values are workspace/project IDs. */
+  projects: z.boolean().optional(),
+});
+export type ModTriggerFieldSpec = z.infer<typeof ModTriggerFieldSpec>;
+
+/** One trigger event type a host mod registers for bots to listen to. */
+export const ModTriggerEventSpec = z.object({
+  id: ModTriggerEventId,
+  label: z.string().min(1).max(80),
+  description: z.string().max(240).optional(),
+  fields: z.array(ModTriggerFieldSpec).max(10).optional(),
+  example: z.string().max(240).optional(),
+});
+export type ModTriggerEventSpec = z.infer<typeof ModTriggerEventSpec>;
+
 export interface ModView {
   id: string;
   name: string;
@@ -210,6 +250,7 @@ export interface ModView {
   hasHost: boolean;
   rpcMethods: string[];
   tools: string[];
+  triggerEvents: ModTriggerEventSpec[];
   files: ModFile[];
 }
 

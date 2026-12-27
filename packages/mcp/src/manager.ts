@@ -906,6 +906,8 @@ const notionReads = new Set([
   'notion-search',
   'notion-fetch',
   'notion-get-comments',
+  'notion-get-self',
+  'notion-query-data-sources',
 ]);
 
 export function isReadableTool(conn: Connection, info: McpToolInfo): boolean {

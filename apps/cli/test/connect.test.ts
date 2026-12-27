@@ -14,7 +14,7 @@ import {tmpdir, uptime} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {connectHost} from '../src/host/connect.ts';
+import {cliTelemetry, connectHost} from '../src/host/connect.ts';
 import {resolveDataDir, signedInAccount} from '../src/host/data-dir.ts';
 
 // Hosts booted here must not read the user's home: MCP servers, themes, the Personal folder.
@@ -172,7 +172,7 @@ test('loop boots a host on a free folder, and a second connect attaches over hos
 
   await changed;
   const workspace = await second.client.invoke('getAppState');
-  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
+  assert.ok(workspace.workspaces.some(p => p.name === 'Demo'));
 
   await second.close();
   await first.close();
@@ -229,5 +229,113 @@ test('attaching to a host of another version says which side to update', async (
 
     await assert.rejects(connectHost({dataDir, env}), side);
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('cliTelemetry stays off in dev/test runs and respects local opt-out in release builds', async () => {
+  // Always point at loopback so unit tests never touch PostHog Cloud.
+  const cleanEnv = {POSTHOG_HOST: 'http://127.0.0.1:1'} as NodeJS.ProcessEnv;
+
+  // Under node --test with default process.env, even a release build stays disabled.
+  const testRunClient = cliTelemetry(tempDir(), {
+    isReleaseBuild: true,
+    appVersion: '0.1.0',
+  });
+
+  assert.equal(testRunClient.isEnabled(), false);
+  await testRunClient.shutdown();
+
+  for (const testEnv of [
+    {...cleanEnv, NODE_TEST_CONTEXT: 'child-v8'},
+    {...cleanEnv, NODE_ENV: 'test'},
+    {...cleanEnv, CI: '1'},
+    {...cleanEnv, DO_NOT_TRACK: '1'},
+  ]) {
+    const client = cliTelemetry(tempDir(), {
+      isReleaseBuild: true,
+      appVersion: '0.1.0',
+      env: testEnv,
+    });
+
+    assert.equal(client.isEnabled(), false);
+    await client.shutdown();
+  }
+
+  const devDir = tempDir();
+  const devClient = cliTelemetry(devDir, {
+    isReleaseBuild: false,
+    appVersion: '0.1.0',
+    env: cleanEnv,
+  });
+
+  assert.equal(devClient.isEnabled(), false);
+  assert.equal(existsSync(join(devDir, 'host-id')), true);
+  await devClient.shutdown();
+
+  // Before the user has seen the first-run notice, CLI telemetry stays off.
+  const freshReleaseDir = tempDir();
+  const freshReleaseClient = cliTelemetry(freshReleaseDir, {
+    isReleaseBuild: true,
+    appVersion: '0.1.0',
+    env: cleanEnv,
+  });
+
+  assert.equal(freshReleaseClient.isEnabled(), false);
+  await freshReleaseClient.shutdown();
+
+  const releaseDir = tempDir();
+  writeFileSync(join(releaseDir, 'cli-terms-accepted'), '');
+  const releaseClient = cliTelemetry(releaseDir, {
+    isReleaseBuild: true,
+    appVersion: '0.1.0',
+    env: cleanEnv,
+  });
+
+  assert.equal(releaseClient.isEnabled(), true);
+  await releaseClient.shutdown();
+
+  const optedOutSettingsDir = tempDir();
+  writeFileSync(join(optedOutSettingsDir, 'cli-terms-accepted'), '');
+  writeFileSync(
+    join(optedOutSettingsDir, 'settings.json'),
+    JSON.stringify({telemetryEnabled: false}),
+  );
+
+  const optedOutSettings = cliTelemetry(optedOutSettingsDir, {
+    isReleaseBuild: true,
+    appVersion: '0.1.0',
+    env: cleanEnv,
+  });
+
+  assert.equal(optedOutSettings.isEnabled(), false);
+  await optedOutSettings.shutdown();
+
+  const optedOutMarkerDir = tempDir();
+  writeFileSync(join(optedOutMarkerDir, 'cli-terms-accepted'), '');
+  writeFileSync(join(optedOutMarkerDir, 'telemetry-disabled'), '');
+
+  const optedOutMarker = cliTelemetry(optedOutMarkerDir, {
+    isReleaseBuild: true,
+    appVersion: '0.1.0',
+    env: cleanEnv,
+  });
+
+  assert.equal(optedOutMarker.isEnabled(), false);
+  await optedOutMarker.shutdown();
+});
+
+test('telemetry-disabled marker survives a full connectHost boot and keeps telemetryEnabled false', async () => {
+  const dir = tempDir();
+  const marker = join(dir, 'telemetry-disabled');
+  writeFileSync(marker, '1\n');
+
+  const conn = await connectHost({dataDir: dir, local: true});
+
+  try {
+    const settings = await conn.client.invoke('getSettings');
+    assert.equal(settings.telemetryEnabled, false);
+    assert.equal(existsSync(marker), true);
+  } finally {
+    await conn.close();
   }
 });

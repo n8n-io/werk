@@ -251,7 +251,15 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
       console.warn('[memory] could not move repository memory:', error),
     )
     .finally(() => {
-      if (!deps.telemetry || env.ephemeral || env.reviewProfile) return;
+      if (
+        !deps.telemetry ||
+        env.ephemeral ||
+        env.reviewProfile ||
+        env.skipMemorySnapshot
+      ) {
+        return;
+      }
+
       void buildMemorySnapshot(memory)
         .then(snapshot => {
           deps.telemetry?.track('memory_snapshot', snapshot);

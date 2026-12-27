@@ -51,12 +51,15 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'bots.read': 'See your bots',
   'bots.events': 'React when bots change',
   'bots.prompt': 'Add instructions to bots',
+  'bots.triggers': 'Emit custom events that bots can subscribe to',
   'ui.slots': 'Add panels, pages, badges, and commands to n8n Werk',
   'browser.open':
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
   'mcp.read': 'Read data from connected MCP apps',
   'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
+  'tasks.read': 'Read your tasks across connected sources',
+  'tasks.write': 'Create, update, and link tasks to threads',
   network: 'Connect to the internet',
 };
 
@@ -779,6 +782,29 @@ export function ModRightSidebar({
                       </li>
                     ))}
                   </ul>
+                  {mod.triggerEvents.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-1">
+                      <p className="type-caption font-medium text-ink">
+                        Bot trigger events
+                      </p>
+                      <ul className="flex flex-col gap-1">
+                        {mod.triggerEvents.map(ev => (
+                          <li
+                            key={ev.id}
+                            className="type-caption text-muted-ink"
+                          >
+                            <span className="font-medium text-ink">
+                              {ev.label}
+                            </span>
+                            <span className="ml-1.5 font-mono text-muted-soft">
+                              {ev.id}
+                            </span>
+                            {ev.description && ` — ${ev.description}`}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {mod.tools.length > 0 && (
                     <div className="mt-2.5 flex flex-col gap-1">
                       <p className="type-caption font-medium text-ink">

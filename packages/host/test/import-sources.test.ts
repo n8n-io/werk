@@ -627,7 +627,7 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     assert.equal(secrets.get('SHARED_API_KEY'), 'claude-secret-value');
 
     const workspace = await client.invoke('getAppState');
-    const project = workspace.workspaces.find(p => p.name === 'app');
+    const project = workspace.workspaces.find(p => p.name === 'App');
     assert.equal(project?.sources[0]?.kind, 'folder');
     // An imported project gets an icon of its own rather than the default.
     assert.ok(project?.icon && project.icon.glyph !== 'stack');
@@ -636,7 +636,7 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     await client.invoke('createPersonalWorkspace');
     assert.deepEqual(
       (await client.invoke('getAppState')).workspaces.map(p => p.name),
-      ['Personal', 'app'],
+      ['Personal', 'App'],
     );
 
     assert.ok(existsSync(join(home, '.agents', 'skills', 'demo', 'SKILL.md')));

@@ -11,7 +11,11 @@ import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {Placement} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {type Handlers, ProjectNotFoundError} from '../dispatcher';
+import {
+  type Handlers,
+  ProjectNotFoundError,
+  WorktreeNotFoundError,
+} from '../dispatcher';
 import {currentBranch, defaultBranch, git, isRepo} from '../git/git';
 import {sandboxMounts} from '../sources';
 import type {StoredWorkspace} from '../stores/workspace-store';
@@ -114,7 +118,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
       x => x.id === place.worktreeId,
     );
 
-    if (!w) throw new Error('Worktree not found.');
+    if (!w) throw new WorktreeNotFoundError();
 
     return w.placement ?? 'local';
   }

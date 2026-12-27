@@ -26,7 +26,7 @@ import {Alert, AlertDescription} from '@/components/ui/alert';
 import {ChatGptManualSignInFields} from '@/features/settings/chatgpt-manual-sign-in';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
 import type {ManualChatGptPending} from '@/features/settings/use-chatgpt-manual-sign-in';
-import {local} from '@/lib/host';
+import {local, subscriptionSignIn} from '@/lib/host';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -195,11 +195,11 @@ export function ConnectStep({
 
   const placeholder = keyPlaceholder(provider);
   const isBifrost = provider === BIFROST;
-  const isSubscriptionProvider =
-    provider === 'openai' || (Boolean(local()) && provider === 'anthropic');
+  const signIn = subscriptionSignIn(provider);
+  const isSubscriptionProvider = signIn !== null;
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
-  const useManualChatGpt = useSubscription && provider === 'openai' && !local();
+  const useManualChatGpt = useSubscription && signIn === 'callback-url';
   const hasDetectedClaude =
     useSubscription &&
     provider === 'anthropic' &&
@@ -278,7 +278,7 @@ export function ConnectStep({
         <p className="mt-1.5 text-[14px] text-muted-soft">
           {showOthers
             ? 'Pick a provider to connect. You can add others later.'
-            : local()
+            : local() || subscriptionSignIn('anthropic') !== null
               ? 'Pick a provider to get started. You can add others anytime.'
               : 'Paste an API key from your preferred provider.'}
         </p>
@@ -565,13 +565,26 @@ export function ConnectStep({
                   </div>
                   <p className="mt-1 max-w-[340px] text-[13px] leading-relaxed text-muted-soft">
                     {chatGptProblem?.description ??
-                      (provider === 'anthropic'
-                        ? hasDetectedClaude
-                          ? 'Your local Claude Code CLI is already signed in. No browser sign-in needed.'
-                          : 'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
-                        : useManualChatGpt
-                          ? 'Opens OpenAI in a new tab, then lets you paste the callback URL back here.'
-                          : 'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.')}
+                      (provider === 'anthropic' ? (
+                        hasDetectedClaude ? (
+                          'Your local Claude Code CLI is already signed in. No browser sign-in needed.'
+                        ) : local() ? (
+                          'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
+                        ) : (
+                          <>
+                            Uses your Claude Pro or Max subscription via Claude
+                            Code where n8n Werk runs. Run{' '}
+                            <code className="font-mono text-ink">
+                              claude auth login
+                            </code>{' '}
+                            there first.
+                          </>
+                        )
+                      ) : useManualChatGpt ? (
+                        'Opens OpenAI in a new tab, then lets you paste the callback URL back here.'
+                      ) : (
+                        'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.'
+                      ))}
                   </p>
 
                   {useManualChatGpt &&

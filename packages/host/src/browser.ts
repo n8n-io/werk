@@ -461,6 +461,8 @@ async function runBrowserScript(
         'condition',
       ),
     eval: evalInPage,
+    // Playwright-style alias: models often call `page.evaluate(...)` instead of `page.eval(...)`.
+    evaluate: evalInPage,
     frames: async () => {
       checkActive();
 

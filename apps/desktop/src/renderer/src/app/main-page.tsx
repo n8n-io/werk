@@ -11,6 +11,7 @@ import type {
   ModArtifactContribution,
   ModPanelContribution,
 } from '@n8n-werk/protocol/host-api/mods';
+import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
   AppSettings,
   Workspace,
@@ -67,12 +68,13 @@ import {UsagePage, type useUsage} from '@/features/usage';
 import {GroupPage} from '@/features/workspace-groups/page';
 import {useGroupPage} from '@/features/workspace-groups/state';
 import {
+  AllThreadsOverview,
   OverviewPage,
   ProjectPage,
   type ProjectTabId,
 } from '@/features/workspaces';
 import {deferred} from '@/lib/deferred';
-import {host, local as localApi} from '@/lib/host';
+import {host} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -102,6 +104,7 @@ export type MainPageKind =
   | 'context'
   | 'project'
   | 'overview'
+  | 'threads'
   | 'board'
   | 'welcome'
   | 'start-error'
@@ -134,6 +137,8 @@ interface Props {
   /** The element the page scrolls in, shared by every kind. */
   scroller: HTMLElement | null;
   workspace: AppState;
+  /** The workspace as its lists show it: bots' places and conversations, which live under Bots, left out. */
+  listedWorkspace: AppState;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
   session: SessionInfo;
@@ -150,6 +155,7 @@ interface Props {
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Workspace[];
+  onStartTaskDraftThread(task: TodoItem, workspaceId: string): Promise<void>;
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
   modPage?: {modId: string; pageId: string; title: string} | null;
@@ -298,6 +304,7 @@ export function MainPage(props: Props): ReactNode {
             defaultProjectId={
               props.project?.id ?? props.todoProjects[0]?.id ?? null
             }
+            onStartDraftThread={props.onStartTaskDraftThread}
             onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
@@ -375,18 +382,12 @@ export function MainPage(props: Props): ReactNode {
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
             signInSubscription: async (provider, credentialId) => {
-              const api = localApi();
-
-              if (!api) {
-                throw new Error(
-                  'Subscription sign-in is only available in the desktop app.',
-                );
-              }
-
-              setSettings(await api.signInSubscription(provider, credentialId));
+              setSettings(
+                await host.signInSubscription(provider, credentialId),
+              );
             },
             cancelSignIn: async provider => {
-              await localApi()?.cancelSubscriptionSignIn(provider);
+              await host.cancelSubscriptionSignIn(provider);
             },
             applySettings: next => setSettings(next),
           }}
@@ -530,6 +531,7 @@ export function MainPage(props: Props): ReactNode {
             key={project.id}
             project={project}
             onEditProject={() => nav.openProject(project)}
+            onOpenThread={nav.openThread}
             // Runs of the old automations are listed with the bot that took each over.
             threads={workspace.threads.filter(
               t =>
@@ -540,6 +542,22 @@ export function MainPage(props: Props): ReactNode {
             )}
           />
         )
+      );
+
+    case 'threads':
+      return (
+        <AllThreadsOverview
+          onOpenThread={nav.openThread}
+          truncated={Boolean(props.listedWorkspace.threadsTruncated)}
+          projects={props.listedWorkspace.workspaces}
+          newThreadIn={props.listedWorkspace.workspaces.find(
+            p => p.id === project?.id,
+          )}
+          // As Recent lists them: a review, a bot's own thread and an old automation's run each open from elsewhere.
+          threads={props.listedWorkspace.threads.filter(
+            t => !t.automationId && !t.reviewOf && !t.privateTo,
+          )}
+        />
       );
 
     case 'board':

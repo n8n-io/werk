@@ -481,7 +481,9 @@ function addModPermissionSlots(
   if (
     perms.has('bots.read') ||
     perms.has('bots.events') ||
-    perms.has('bots.prompt')
+    perms.has('bots.prompt') ||
+    perms.has('bots.triggers') ||
+    mod.triggerEvents.length > 0
   ) {
     add('bot-hooks', mod.id);
   }

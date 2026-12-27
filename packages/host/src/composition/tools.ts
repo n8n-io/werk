@@ -315,13 +315,18 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       maxDepth: () => settings.botTeamMaxDepth,
       self: () => {
         const bot = ctx.bots.ofThread(threadId);
-        if (bot) ctx.botEvents?.describe([bot]);
+
+        if (bot) {
+          ctx.botEvents?.describe([bot]);
+          ctx.mods?.describeTriggers([bot]);
+        }
 
         return bot;
       },
       bots: () => {
         const bots = ctx.bots.all();
         ctx.botEvents?.describe(bots);
+        ctx.mods?.describeTriggers(bots);
 
         return bots;
       },
@@ -330,6 +335,22 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       apps: () => usableApps(ctx),
       appEvents: async () =>
         ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
+      modEvents: () => {
+        if (!settings.featureFlag('mods')) return [];
+        const selfBot = ctx.bots.ofThread(threadId);
+
+        if (selfBot) {
+          return ctx.mods.listTriggerEvents({bot: selfBot});
+        }
+
+        const workspaceId = store.thread(threadId)?.workspaceId;
+
+        return ctx.mods.listTriggerEvents(
+          workspaceId ? {workspaceId} : undefined,
+        );
+      },
+      modEventDisplay: (modId, event) =>
+        ctx.mods.resolveTriggerDisplay(modId, event),
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,
@@ -595,6 +616,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           settings.featureFlag('mods')
             ? ctx.mods.botPromptAdditions(toModBotInfo(bot))
             : {sections: [], hasExternalChannel: false},
+        (modId, event) => ctx.mods.resolveTriggerDisplay(modId, event),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({

@@ -23,6 +23,7 @@ import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
+import {ProjectGlyph} from '@/features/workspaces';
 import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
@@ -31,6 +32,7 @@ import {formatRelativeUpdated} from './date-filters';
 const SOURCE_LABELS: Record<TodoSourceId, string> = {
   local: 'n8n Werk',
   linear: 'Linear',
+  plain: 'Plain',
   notion: 'Notion',
   todoist: 'Todoist',
   github: 'GitHub',
@@ -114,7 +116,7 @@ export interface TodoRightSidebarProps {
   projects: Workspace[];
   onUpdate: (patch: TodoPatch) => Promise<void>;
   onDelete: () => Promise<void>;
-  onRunInLoop: (workspaceId?: string) => Promise<void>;
+  onRunInLoop: (workspaceId: string) => Promise<void>;
   onMoveThread: (workspaceId: string) => Promise<void>;
   onOpenThread: (threadId: string) => void;
 }
@@ -163,7 +165,11 @@ function TodoRightSidebarBody({
   const projectOptions = useMemo(
     () => [
       {value: '__none__', label: 'No workspace'},
-      ...projects.map(p => ({value: p.id, label: p.name})),
+      ...projects.map(p => ({
+        value: p.id,
+        label: p.name,
+        icon: <ProjectGlyph icon={p.icon} size={12} />,
+      })),
     ],
     [projects],
   );
@@ -171,8 +177,18 @@ function TodoRightSidebarBody({
   const canDelete = task.source === 'local' || Boolean(capabilities?.canDelete);
   const sourceLabel = SOURCE_LABELS[task.source] ?? task.source;
   const currentProjectId = task.thread?.workspaceId ?? task.workspaceId ?? '';
+  const selectedProject = useMemo(
+    () => projects.find(p => p.id === currentProjectId) ?? null,
+    [projects, currentProjectId],
+  );
+
   const hasWorkflowStatus =
     statusOptions.length > 0 && capabilities?.completionMode !== 'checkbox';
+
+  // A tracker task whose source offers it no statuses shows its status but can't change it.
+  const statusReadOnly =
+    capabilities?.completionMode === 'workflow' &&
+    capabilities.statusOptions?.length === 0;
 
   const runUpdate = async (
     key: string,
@@ -304,23 +320,17 @@ function TodoRightSidebarBody({
     );
   };
 
-  const handleRunInLoop = async () => {
+  const handleRunInLoop = async (projectId: string) => {
     if (running) return;
     setRunning(true);
 
     try {
-      await onRunInLoop(currentProjectId || undefined);
-      showNotice({
-        id: 'todo-run',
-        tone: 'done',
-        title: 'Started in n8n Werk',
-        duration: 2500,
-      });
+      await onRunInLoop(projectId);
     } catch (err) {
       showNotice({
         id: 'todo-run-err',
         tone: 'error',
-        title: 'Could not start in n8n Werk',
+        title: 'Could not open draft thread',
         lines: [err instanceof Error ? err.message : String(err)],
       });
     } finally {
@@ -443,7 +453,20 @@ function TodoRightSidebarBody({
         <SidebarSection title="Details">
           <div className="flex flex-col">
             <DetailRow label="Status">
-              {hasWorkflowStatus ? (
+              {statusReadOnly ? (
+                <span
+                  className="inline-flex min-w-0 items-center gap-1.5 text-ink"
+                  title="Status can't be edited from n8n Werk for this item"
+                >
+                  <span className="truncate">
+                    {task.remoteStatus?.label ??
+                      (task.completed ? 'Completed' : 'Open')}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-muted-soft">
+                    (read-only)
+                  </span>
+                </span>
+              ) : hasWorkflowStatus ? (
                 <SettingsSelect
                   small
                   label={
@@ -733,21 +756,57 @@ function TodoRightSidebarBody({
               )}
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[12px] text-muted-ink">
-                No thread linked yet.
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={running}
-                onClick={() => void handleRunInLoop()}
-                className="h-7 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
-              >
-                {running ? <SpinnerIcon size={11} /> : <PlayIcon size={11} />}
-                {running ? 'Starting…' : 'Run in n8n Werk'}
-              </Button>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="shrink-0 text-[12px] text-muted-ink">
+                  No thread linked yet.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!selectedProject || running}
+                  onClick={() => {
+                    if (selectedProject) {
+                      void handleRunInLoop(selectedProject.id);
+                    }
+                  }}
+                  title={
+                    selectedProject
+                      ? `Start a draft thread in ${selectedProject.name}`
+                      : projects.length > 0
+                        ? 'Choose a workspace first'
+                        : 'Add a workspace first'
+                  }
+                  className="h-7 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
+                >
+                  {running ? (
+                    <SpinnerIcon size={11} className="shrink-0" />
+                  ) : (
+                    <PlayIcon size={11} className="shrink-0" />
+                  )}
+                  <span>{running ? 'Opening…' : 'New thread'}</span>
+                </Button>
+              </div>
+
+              {selectedProject ? (
+                <p className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-soft">
+                  <span className="shrink-0">Starts a draft thread in</span>
+                  <span
+                    className="inline-flex min-w-0 items-center gap-1 text-muted-ink"
+                    title={selectedProject.name}
+                  >
+                    <ProjectGlyph icon={selectedProject.icon} size={11} />
+                    <span className="truncate">{selectedProject.name}</span>
+                  </span>
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-muted-soft">
+                  {projects.length > 0
+                    ? 'Choose a workspace to start a thread.'
+                    : 'Add a workspace before starting a thread.'}
+                </p>
+              )}
             </div>
           )}
         </SidebarSection>

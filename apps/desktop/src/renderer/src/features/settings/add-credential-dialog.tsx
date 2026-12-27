@@ -37,7 +37,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host, local} from '@/lib/host';
+import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
@@ -125,10 +125,8 @@ export function AddCredentialDialog({
       if (active) setProviders(list);
     });
 
-    const desktopApi = local();
-
-    if (desktopApi) {
-      void desktopApi
+    if (subscriptionSignIn('anthropic') === 'host') {
+      void host
         .subscriptionCliStatus('anthropic')
         .then(status => {
           if (!active) return;
@@ -153,14 +151,13 @@ export function AddCredentialDialog({
   const custom = providerId === CUSTOM;
   const isBifrost = providerId === BIFROST;
   const isLocal = isLocalProviderId(providerId);
-  const isSubscriptionProvider =
-    providerId === 'openai' || (Boolean(local()) && providerId === 'anthropic');
+  const isSubscriptionProvider = subscriptionSignIn(providerId) !== null;
 
   const useSubscription =
     isSubscriptionProvider && subscriptionAuth === 'subscription';
 
   const useManualChatGpt =
-    useSubscription && providerId === 'openai' && !local();
+    useSubscription && subscriptionSignIn(providerId) === 'callback-url';
 
   const manual = useChatGptManualSignIn({
     onConnected: next => {
@@ -644,13 +641,26 @@ export function AddCredentialDialog({
                 )}
                 {!(useManualChatGpt && manual.pending) && (
                   <p className="type-small leading-relaxed text-muted-ink">
-                    {providerId === 'anthropic'
-                      ? hasDetectedClaude
-                        ? 'Reuses your local Claude Code sign-in — no browser sign-in needed. If you already have an Anthropic API key, existing models stay on that key until you switch them.'
-                        : 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you already have an Anthropic API key, existing models stay on that key until you switch them in Settings.'
-                      : useManualChatGpt
-                        ? 'Opens OpenAI in a new tab to sign in with your ChatGPT Plus or Pro account, then asks you to paste the callback URL back here.'
-                        : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. If you already have an OpenAI API key, existing models stay on that key until you switch them in Settings.'}
+                    {providerId === 'anthropic' ? (
+                      hasDetectedClaude ? (
+                        'Reuses your local Claude Code sign-in — no browser sign-in needed. If you already have an Anthropic API key, existing models stay on that key until you switch them.'
+                      ) : local() ? (
+                        'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you already have an Anthropic API key, existing models stay on that key until you switch them in Settings.'
+                      ) : (
+                        <>
+                          Connects through Claude Code where n8n Werk runs using
+                          your Claude Pro or Max plan (run{' '}
+                          <code className="font-mono">claude auth login</code>{' '}
+                          there first). If you already have an Anthropic API
+                          key, existing models stay on that key until you switch
+                          them in Settings.
+                        </>
+                      )
+                    ) : useManualChatGpt ? (
+                      'Opens OpenAI in a new tab to sign in with your ChatGPT Plus or Pro account, then asks you to paste the callback URL back here.'
+                    ) : (
+                      'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. If you already have an OpenAI API key, existing models stay on that key until you switch them in Settings.'
+                    )}
                   </p>
                 )}
                 {useManualChatGpt && manual.pending && (

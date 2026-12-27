@@ -81,7 +81,7 @@ export interface AgentPanesOptions {
  * Bridges renderer pane layout state and agent pane commands:
  * 1. Pushes live ThreadUiLayout snapshots to the host (for per-message context + mid-turn diffs).
  * 2. Executes `werk_panes` open/move/close commands using the unified `placeTab` engine.
- * 3. Places agent-opened browser tabs into the right split lane (replacing BrowserPeek).
+ * 3. Places agent-opened browser tabs into the right split lane beside chat.
  * 4. Tracks temporary (`keep_open: false`) tabs and closes untouched ones when the turn finishes.
  */
 export function useAgentPanes(opts: AgentPanesOptions): {
@@ -655,7 +655,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     return off;
   }, [markTemporary]);
 
-  // Agent browser auto-placement: replaces BrowserPeek by placing agent browser tabs in the right split lane.
+  // Agent browser auto-placement: places agent browser tabs in the right split lane beside chat.
   const onAgentBrowserOpen = useCallback((tabId: string) => {
     const cur = optsRef.current;
     const existingPane = cur.paneOf(tabId);

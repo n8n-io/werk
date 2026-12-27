@@ -429,7 +429,7 @@ export function BotsSection({
   }
 
   return (
-    <div className="relative shrink-0 border-t border-hairline-soft px-2 pt-1">
+    <div className="relative shrink-0 border-t border-hairline-soft px-2 py-1">
       {open && bots.length > 0 && (
         <div
           role="separator"

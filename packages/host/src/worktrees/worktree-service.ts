@@ -15,7 +15,11 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {type Handlers, ProjectNotFoundError} from '../dispatcher';
+import {
+  type Handlers,
+  ProjectNotFoundError,
+  WorktreeNotFoundError,
+} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {
   inspectPullRequest,
@@ -134,7 +138,7 @@ export function worktreePlaces(ctx: AppContext) {
 
   function worktree(p: StoredWorkspace, id: string) {
     const w = p.worktrees?.find(x => x.id === id);
-    if (!w) throw new Error('Worktree not found.');
+    if (!w) throw new WorktreeNotFoundError();
 
     return w;
   }

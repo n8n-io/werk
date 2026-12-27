@@ -173,13 +173,29 @@ export function useThreadTabs({
 
   // Built-in browser tabs, opened by the user or when the agent opens a page. Agent-opened browser tabs are
   // placed in the right split pane without stealing focus from the chat composer.
-  const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
+  const [agentBrowserByThread, setAgentBrowserByThread] = useState<
+    Record<string, string>
+  >({});
+
+  const agentBrowserId = threadId
+    ? (agentBrowserByThread[threadId] ?? null)
+    : null;
+
   const onAgentBrowserReveal = useCallback(
-    (id: string) => {
-      setAgentBrowserId(id);
-      onAgentBrowserOpen?.(id);
+    (id: string, tabThreadId?: string) => {
+      const owner = tabThreadId ?? threadId;
+
+      if (owner) {
+        setAgentBrowserByThread(prev =>
+          prev[owner] === id ? prev : {...prev, [owner]: id},
+        );
+      }
+
+      if (!tabThreadId || tabThreadId === threadId) {
+        onAgentBrowserOpen?.(id);
+      }
     },
-    [onAgentBrowserOpen],
+    [threadId, onAgentBrowserOpen],
   );
 
   // A page is a view of its own over the window, so a press in it never reaches the tab it's drawn in: it comes to

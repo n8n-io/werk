@@ -55,6 +55,71 @@ function SidebarTop({
   );
 }
 
+/** The header's icon for a page with no icon of its own (Recent, Bots): the rail button's icon, bare, in the rows' 16px icon slot. */
+function SidebarTopGlyph({children}: {children: ReactNode}) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-4 shrink-0 items-center justify-center text-body-strong"
+    >
+      {children}
+    </span>
+  );
+}
+
+/** The row of a column's own pages (Overview, Board) under its header, above the scrolling list. */
+function SidebarPages({className, ...props}: ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn(
+        'grid shrink-0 gap-1 border-b border-hairline-soft px-2 pb-2',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** One of a column's own pages in `SidebarPages`: icon and name, centred, lit while it's open. */
+function SidebarPageButton({
+  active,
+  className,
+  ...props
+}: ComponentProps<'button'> & {active?: boolean}) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) px-2 text-[12px] font-medium transition-colors duration-(--duration-fast) [&_svg]:shrink-0',
+        active
+          ? 'bg-selected text-ink'
+          : 'bg-hairline-soft/40 text-muted-ink hover:bg-floor-hover hover:text-ink',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** The caption a column's list opens with (THREADS, BOTS), with its actions at the end. */
+function SidebarCaption({
+  children,
+  actions,
+}: {
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex h-7 items-center justify-between pr-1">
+      <span className="pl-2 type-caption font-medium uppercase tracking-wide text-muted-soft">
+        {children}
+      </span>
+      {actions && <span className="flex items-center gap-0.5">{actions}</span>}
+    </div>
+  );
+}
+
 /**
  * A full-width row for an app-level action: new project, settings, a settings tab. In Vim-style navigation, under the
  * keyboard it looks as a thread's row does (`SidebarRow`): the pointer's fill, and the focus ring inside its edge.
@@ -338,16 +403,20 @@ function SidebarMeta({className, ...props}: ComponentProps<'span'>) {
 
 export {
   SidebarAction,
+  SidebarCaption,
   SidebarFold,
   SidebarFoldRow,
   SidebarFrame,
   SidebarLabel,
   SidebarMeta,
   SidebarNav,
+  SidebarPageButton,
+  SidebarPages,
   SidebarRow,
   SidebarRowActions,
   SidebarRowMain,
   SidebarScroll,
   SidebarSection,
   SidebarTop,
+  SidebarTopGlyph,
 };

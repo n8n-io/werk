@@ -234,6 +234,28 @@ export const local = (): LocalApi | undefined => {
   return raw.capabilities?.local ? raw : undefined;
 };
 
+/**
+ * How a provider's subscription signs in from here: `'host'` on the host's machine (the desktop app opens a browser;
+ * Claude Code takes the session it has), `'callback-url'` by pasting the URL a browser lands on, or `null` when it
+ * can't here. A Claude subscription is one person's, so it signs in only where the host's machine is the user's own: this
+ * computer, or one person's server.
+ */
+export const subscriptionSignIn = (
+  provider: string,
+): 'host' | 'callback-url' | null => {
+  const caps = bridgeApi().capabilities;
+  if (caps?.local)
+    return provider === 'anthropic' || provider === 'openai' ? 'host' : null;
+  if (provider === 'openai') return 'callback-url';
+  if (provider === 'anthropic' && caps?.ownMachine) return 'host';
+
+  return null;
+};
+
+/** The server's folder for workspaces, when workspaces there can be folders inside it (typed as paths); undefined elsewhere. */
+export const serverFolders = (): string | undefined =>
+  bridgeApi().capabilities?.serverFolders || undefined;
+
 const LEGACY_PREVIEW_PREFIX = `${LEGACY_PREVIEW_SCHEME}://`;
 const PREVIEW_PREFIX = `${PREVIEW_SCHEME}://`;
 

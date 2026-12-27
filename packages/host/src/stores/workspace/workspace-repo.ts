@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
 import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
+import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -18,6 +19,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
 
+import {WorktreeNotFoundError} from '../../dispatcher';
 import {
   normalizeSources,
   type StoredWorktree,
@@ -87,6 +89,8 @@ export class WorkspaceRepo {
 
     return {
       ...rest,
+      // Names saved before they were capitalized show capitalized too.
+      name: workspaceName(rest.name),
       // Projects saved a plain list before there was an account-wide setting, and it replaced the default.
       ...(worktreeCopy && {
         worktreeCopy: Array.isArray(worktreeCopy)
@@ -128,7 +132,7 @@ export class WorkspaceRepo {
 
     const workspace: StoredWorkspace = {
       id: randomUUID(),
-      name: input.name.trim() || sources[0]?.name || 'Untitled',
+      name: workspaceName(input.name.trim() || sources[0]?.name || 'Untitled'),
       sources,
       ...(icon && {icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
@@ -166,12 +170,15 @@ export class WorkspaceRepo {
   update(id: string, input: WorkspaceInput): boolean {
     this.file.refresh();
     const workspace = this.get(id);
-    if (!workspace) throw new Error('Project not found');
+    if (!workspace) throw new Error('Workspace not found');
     const sources = normalizeSources(input.sources, workspace.sources);
     const changed =
       JSON.stringify(sources) !== JSON.stringify(workspace.sources);
 
-    workspace.name = input.name.trim() || sources[0]?.name || workspace.name;
+    workspace.name = workspaceName(
+      input.name.trim() || sources[0]?.name || workspace.name,
+    );
+
     workspace.sources = sources;
     if (input.icon) workspace.icon = input.icon;
     else if (input.icon === null) delete workspace.icon;
@@ -324,7 +331,7 @@ export class WorkspaceRepo {
   renameWorktree(workspaceId: string, worktreeId: string, name: string): void {
     this.file.refresh();
     const worktree = this.worktree(workspaceId, worktreeId);
-    if (!worktree) throw new Error('Worktree not found.');
+    if (!worktree) throw new WorktreeNotFoundError();
     const trimmed = name.trim();
     if (trimmed) worktree.name = trimmed;
     else delete worktree.name;

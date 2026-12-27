@@ -307,6 +307,12 @@ export async function settings(
         );
 
         break;
+      case 'telemetry':
+        current = await client.invoke('updateSettings', {
+          telemetryEnabled: typed(raw),
+        } as SettingsUpdate);
+
+        break;
       default:
         current = await client.invoke('updateSettings', {
           [camel(key)]: typed(raw),
@@ -344,6 +350,7 @@ export async function settings(
     `network         ${current.network}`,
     `maxSteps        ${current.maxSteps}`,
     `memoryAskFirst  ${current.memoryAskFirst}`,
+    `telemetryEnabled ${current.telemetryEnabled}`,
     `models          ${current.models.map(formatModel).join(', ') || 'none'}`,
   ];
 

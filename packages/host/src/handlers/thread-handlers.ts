@@ -20,7 +20,7 @@ import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
 import {CloudOffError} from '../cloud/cloud';
-import type {Handlers} from '../dispatcher';
+import {type Handlers, WorktreeNotFoundError} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
@@ -291,7 +291,7 @@ export function threadHandlers(
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
 
-      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      if (worktreeId && !rawWorktree) throw new WorktreeNotFoundError();
       // On a cloud-only host, drop a local-only worktreeId so starting a new cloud thread from a synced
       // local-worktree thread opens in the cloud checkout rather than failing on the local worktree.
       const worktree =
@@ -332,7 +332,7 @@ export function threadHandlers(
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
 
-      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      if (worktreeId && !rawWorktree) throw new WorktreeNotFoundError();
       const worktree =
         ctx.env.cloudOnly && rawWorktree && rawWorktree.placement !== 'cloud'
           ? undefined
@@ -340,9 +340,11 @@ export function threadHandlers(
 
       const where = worktree
         ? (worktree.placement ?? 'local')
-        : ctx.env.cloudOnly
-          ? 'cloud'
-          : 'local';
+        : ctx.defaultPlacementFor
+          ? ctx.defaultPlacementFor(workspaceId)
+          : ctx.env.cloudOnly
+            ? 'cloud'
+            : 'local';
 
       if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
       const modelId = settings.modelFor(null)?.id;
@@ -972,8 +974,13 @@ export function threadHandlers(
       if (id && store.thread(id))
         throw new Error('That thread already exists.');
       const prepared = await prepareAttachments(attachments);
-      const placement = ctx.env.cloudOnly ? 'cloud' : 'local';
-      ctx.runtime(workspaceId, null);
+      const placement = ctx.defaultPlacementFor
+        ? ctx.defaultPlacementFor(workspaceId)
+        : ctx.env.cloudOnly
+          ? 'cloud'
+          : 'local';
+
+      ctx.runtime(workspaceId, null, [], undefined, placement);
       // The app's model, effort and context window unless asked for others, checked as a thread the agent starts is.
       const choice =
         model || effort || contextLimit !== undefined

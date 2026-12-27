@@ -30,7 +30,7 @@ export type Cover =
   | {kind: 'workspace'; editor: ProjectEditor}
   | {
       kind: 'rail';
-      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots' | 'threads';
     }
   | {kind: 'mod'; modId: string; pageId: string};
 
@@ -290,7 +290,8 @@ function normalizeCover(v: unknown): Cover | null {
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
         v.page === 'todos' ||
-        v.page === 'bots'
+        v.page === 'bots' ||
+        v.page === 'threads'
         ? {kind: 'rail', page: v.page}
         : null;
     case 'mod':

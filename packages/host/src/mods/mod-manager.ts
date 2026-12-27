@@ -27,6 +27,7 @@ import {
   type Tools,
 } from '@n8n-werk/core';
 import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {
   MOD_BUNDLE_EXTENSION,
   type ModApplyImportResult,
@@ -59,6 +60,7 @@ import {
   type ModStatus,
   type ModStatusPillContribution,
   type ModThreadBadgeContribution,
+  ModTriggerEventSpec,
   type ModMenuContribution,
   type ModUiActionInput,
   type ModUiEffect,
@@ -69,6 +71,15 @@ import {
   type ModView,
   type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
+import {
+  TodoCreateInput,
+  type TodoItem,
+  TodoUpdateInput,
+} from '@n8n-werk/protocol/host-api/todos';
+import type {
+  BotModTriggerEvent,
+  ModTriggerEvent,
+} from '@n8n-werk/protocol/host-api/triggers';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {
@@ -132,10 +143,12 @@ import type {
   ModRailPageDef,
   ModSaveAttachmentInput,
   ModStatusPillInput,
+  ModTaskFilter,
   ModThreadBadgeInput,
   ModThreadInfo,
   ModThreadPromptContext,
   ModToolDef,
+  ModTriggerEmitInput,
   ModMenuDef,
   ModThreadOwner,
   ModWorkspaceDir,
@@ -182,6 +195,8 @@ export interface ModManagerDeps {
   uiChanged?(): void;
   /** Broadcasts a live event emitted by an active mod via ctx.emit(event, data). */
   emitEvent?(payload: ModEventPayload): void;
+  /** Forwards a bot trigger event emitted by an active mod via ctx.triggers.emit(...). */
+  emitTrigger?(event: ModTriggerEvent): void;
   /** Stages rendered mod HTML on disk so the preview protocol serves it across processes. */
   stageHtml?(
     html: string,
@@ -226,6 +241,15 @@ export interface ModManagerDeps {
   /** Pushes an interactive prompt dialog request (confirm/pick/prompt) to the renderer. */
   promptRequest?(request: ModPromptRequest): void;
   mcp?: ModMcpBridge;
+  tasks?: {
+    list(filter?: ModTaskFilter): TodoItem[];
+    get(id: string): TodoItem | undefined;
+    forThread(threadId: string): TodoItem[];
+    create(input: TodoCreateInput): Promise<TodoItem>;
+    update(input: TodoUpdateInput): Promise<TodoItem>;
+    linkThread(taskId: string, threadId: string): Promise<TodoItem>;
+    unlinkThread(taskId: string): Promise<TodoItem>;
+  };
   /** Shorter waits for tests. */
   timeouts?: {renderMs?: number; actionMs?: number};
 }
@@ -251,6 +275,7 @@ interface ActiveMod {
   turnFinishedHandlers: Set<(threadId: string) => void | Promise<void>>;
   botEventHandlers: Set<(event: BotModEvent) => void | Promise<void>>;
   mcpChangeHandlers: Set<() => void | Promise<void>>;
+  taskChangeHandlers: Set<() => void | Promise<void>>;
   settingChangeHandlers: Set<
     (
       changed: Record<string, ModSettingValue | undefined>,
@@ -267,6 +292,8 @@ interface ActiveMod {
     (context: ModThreadPromptContext) => string | void
   >;
   tools: Map<string, ModToolDef>;
+  triggerEvents: Map<string, ModTriggerEventSpec>;
+  triggerEmitTimestamps: number[];
   rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
   panels: Map<string, ModPanelDef>;
   railPages: Map<string, ModRailPageDef>;
@@ -298,6 +325,112 @@ interface ActiveMod {
 
 const MAX_DRAFT = 50_000;
 const MAX_TOOLS_PER_MOD = 25;
+const MAX_TRIGGER_EVENTS_PER_MOD = 20;
+const MAX_TRIGGER_EMITS_PER_MINUTE = 60;
+const TRIGGER_RATE_WINDOW_MS = 60_000;
+const MAX_TRIGGER_SUMMARY_CHARS = 500;
+const MAX_TRIGGER_DETAILS = 20;
+const MAX_TRIGGER_DETAIL_LABEL_CHARS = 80;
+const MAX_TRIGGER_DETAIL_VALUE_CHARS = 1_000;
+const MAX_TRIGGER_FIELDS = 20;
+const MAX_TRIGGER_FIELD_KEY_CHARS = 60;
+const MAX_TRIGGER_FIELD_VALUE_CHARS = 200;
+
+function cleanTriggerEventDef(def: ModTriggerEventSpec): ModTriggerEventSpec {
+  const parsed = ModTriggerEventSpec.safeParse(def);
+
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = issue?.path.length ? `${issue.path.join('.')}: ` : '';
+    throw new Error(
+      `triggers.register: ${path}${issue?.message ?? 'invalid event spec'}`,
+    );
+  }
+
+  return structuredClone(parsed.data);
+}
+
+function cleanTriggerEmitInput(
+  eventId: string,
+  input: ModTriggerEmitInput,
+): {
+  summary: string;
+  details: {label: string; value: string}[];
+  fields: Record<string, string>;
+  threadId?: string;
+} {
+  if (!input || typeof input !== 'object') {
+    throw new Error(
+      `triggers.emit("${eventId}"): expected an event payload object.`,
+    );
+  }
+
+  if (typeof input.summary !== 'string') {
+    throw new Error(
+      `triggers.emit("${eventId}"): summary must be a non-empty string.`,
+    );
+  }
+
+  const summary = input.summary
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, MAX_TRIGGER_SUMMARY_CHARS);
+
+  if (!summary) {
+    throw new Error(
+      `triggers.emit("${eventId}"): summary must be a non-empty string.`,
+    );
+  }
+
+  const details: {label: string; value: string}[] = [];
+
+  if (Array.isArray(input.details)) {
+    for (const item of input.details) {
+      if (details.length >= MAX_TRIGGER_DETAILS) break;
+      if (!item || typeof item !== 'object') continue;
+      const label =
+        typeof item.label === 'string'
+          ? item.label
+              .replace(/[\r\n]+/g, ' ')
+              .trim()
+              .slice(0, MAX_TRIGGER_DETAIL_LABEL_CHARS)
+          : '';
+
+      const value =
+        typeof item.value === 'string'
+          ? item.value.trim().slice(0, MAX_TRIGGER_DETAIL_VALUE_CHARS)
+          : '';
+
+      if (!label || !value) continue;
+      details.push({label, value});
+    }
+  }
+
+  const fields: Record<string, string> = {};
+
+  if (
+    input.fields &&
+    typeof input.fields === 'object' &&
+    !Array.isArray(input.fields)
+  ) {
+    for (const [rawKey, rawValue] of Object.entries(input.fields)) {
+      if (Object.keys(fields).length >= MAX_TRIGGER_FIELDS) break;
+      const key = rawKey.trim().slice(0, MAX_TRIGGER_FIELD_KEY_CHARS);
+      if (!key || typeof rawValue !== 'string') continue;
+      const value = rawValue.trim().slice(0, MAX_TRIGGER_FIELD_VALUE_CHARS);
+      if (!value) continue;
+      fields[key] = value;
+    }
+  }
+
+  const threadId =
+    typeof input.threadId === 'string' && input.threadId.trim()
+      ? input.threadId.trim().slice(0, 120)
+      : undefined;
+
+  return {summary, details, fields, ...(threadId ? {threadId} : {})};
+}
+
 const MAX_THREAD_PROMPT_CHARS = 4_000;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const PROMPT_TIMEOUT_MS = 5 * 60_000;
@@ -1315,6 +1448,7 @@ export class ModManager {
         hasHost: Boolean(item.manifest.host),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         tools: active ? [...active.tools.keys()].sort() : [],
+        triggerEvents: active ? [...active.triggerEvents.values()] : [],
         files: item.files,
       });
     }
@@ -1398,6 +1532,21 @@ export class ModManager {
     if (!workspaceId) return false;
 
     return scoped.includes(workspaceId);
+  }
+
+  /** Whether an active mod is allowed to interact with the given bot based on workspace restrictions. */
+  isEnabledForBot(
+    modId: string,
+    bot: Pick<Bot, 'workspaceId' | 'workspaces'>,
+  ): boolean {
+    if (this.store.paused || !this.active.has(modId)) return false;
+    const scoped = this.store.record(modId)?.enabledWorkspaces;
+    if (scoped === undefined) return true;
+    if (this.isEnabledForWorkspace(modId, bot.workspaceId)) return true;
+
+    return Boolean(
+      bot.workspaces?.some(ws => this.isEnabledForWorkspace(modId, ws)),
+    );
   }
 
   /** Restricts a mod to specific workspace IDs, or clears the restriction (`null`) for all workspaces. */
@@ -1638,6 +1787,122 @@ export class ModManager {
         fn();
       } catch (err) {
         console.warn('[mods] tool change listener threw:', err);
+      }
+    }
+  }
+
+  /** Lists all trigger events currently registered by active mods for bots to discover. */
+  listTriggerEvents(scope?: {
+    workspaceId?: string;
+    bot?: Pick<Bot, 'workspaceId' | 'workspaces'>;
+  }): BotModTriggerEvent[] {
+    if (this.store.paused) return [];
+    const events: BotModTriggerEvent[] = [];
+
+    for (const [modId, active] of this.active) {
+      if (active.triggerEvents.size === 0) continue;
+      if (scope?.bot && !this.isEnabledForBot(modId, scope.bot)) continue;
+
+      if (
+        !scope?.bot &&
+        scope?.workspaceId !== undefined &&
+        !this.isEnabledForWorkspace(modId, scope.workspaceId)
+      ) {
+        continue;
+      }
+
+      const item = this.discovered.get(modId);
+      const modName = item?.manifest.name ?? modId;
+
+      for (const spec of active.triggerEvents.values()) {
+        events.push({
+          modId,
+          modName,
+          event: spec.id,
+          label: spec.label,
+          ...(spec.description ? {description: spec.description} : {}),
+          ...(spec.fields?.length ? {fields: spec.fields} : {}),
+          ...(spec.example ? {example: spec.example} : {}),
+        });
+      }
+    }
+
+    events.sort(
+      (a, b) =>
+        a.modName.localeCompare(b.modName) || a.label.localeCompare(b.label),
+    );
+
+    return events;
+  }
+
+  /** Resolves display metadata for a mod trigger event (used by `describeTrigger`). */
+  resolveTriggerDisplay(
+    modId: string,
+    eventId: string,
+  ):
+    | {
+        modName?: string;
+        eventLabel?: string;
+        fields?: NonNullable<ModTriggerEventSpec['fields']>;
+      }
+    | undefined {
+    const item = this.discovered.get(modId);
+    const active = this.active.get(modId);
+    const spec = active?.triggerEvents.get(eventId);
+    if (!item && !spec) return undefined;
+
+    return {
+      ...(item ? {modName: item.manifest.name} : {}),
+      ...(spec ? {eventLabel: spec.label} : {}),
+      ...(spec?.fields ? {fields: spec.fields} : {}),
+    };
+  }
+
+  /** Returns a short status string for a mod-sourced bot trigger when it cannot currently fire. */
+  describeModTriggerHealth(
+    modId: string,
+    eventId: string,
+    bot?: Pick<Bot, 'workspaceId' | 'workspaces'>,
+  ): string | undefined {
+    const item = this.discovered.get(modId);
+    if (!item) return 'Mod not installed';
+    if (this.store.paused) return 'Mods paused';
+    const rec = this.store.record(modId);
+    if (!this.isApproved(item, rec)) return 'Mod needs approval';
+    if (!rec?.enabled) return 'Mod disabled';
+    const active = this.active.get(modId);
+    if (!active)
+      return item.parseError || this.runtimeErrors.has(modId)
+        ? 'Mod error'
+        : 'Mod stopped';
+    if (bot && !this.isEnabledForBot(modId, bot))
+      return 'Mod disabled in workspace';
+    if (!active.triggerEvents.has(eventId)) return 'Event unavailable';
+
+    return undefined;
+  }
+
+  /** Annotates `health` on mod-sourced triggers for bot views. */
+  describeTriggers(
+    bots: readonly Pick<Bot, 'workspaceId' | 'workspaces' | 'triggers'>[],
+  ): void {
+    for (const bot of bots) {
+      for (const trigger of bot.triggers ?? []) {
+        if (trigger.when.source !== 'mod') continue;
+
+        if (!trigger.enabled) {
+          delete trigger.health;
+          continue;
+        }
+
+        const health = this.describeModTriggerHealth(
+          trigger.when.modId,
+          trigger.when.event,
+          bot,
+        );
+
+        if (health) trigger.health = health;
+        else delete trigger.health;
       }
     }
   }
@@ -3090,6 +3355,17 @@ export class ModManager {
     }
   }
 
+  /** Notifies active mods subscribed via `ctx.tasks.onChange`. */
+  notifyTasksChanged(): void {
+    if (this.store.paused) return;
+
+    for (const [modId, active] of this.active) {
+      for (const fn of active.taskChangeHandlers) {
+        this.runSafe(modId, active, fn, () => fn());
+      }
+    }
+  }
+
   /**
    * Collects prompt additions from active mods for a bot's system context, plus whether any mod
    * gives this bot an external messaging channel (so Loop drops the "only in this app" limit).
@@ -3776,6 +4052,81 @@ export class ModManager {
             this.pushTools();
             this.deps.changed();
           };
+        },
+      },
+      triggers: {
+        register: def => {
+          requirePerm('bots.triggers');
+          const clean = cleanTriggerEventDef(def);
+
+          if (
+            !active.triggerEvents.has(clean.id) &&
+            active.triggerEvents.size >= MAX_TRIGGER_EVENTS_PER_MOD
+          ) {
+            throw new Error(
+              `Mod "${modId}" can register at most ${MAX_TRIGGER_EVENTS_PER_MOD} trigger events.`,
+            );
+          }
+
+          active.triggerEvents.set(clean.id, clean);
+
+          if (!active.starting) {
+            this.deps.changed();
+          }
+
+          return () => {
+            if (active.triggerEvents.get(clean.id) !== clean) return;
+            active.triggerEvents.delete(clean.id);
+            this.deps.changed();
+          };
+        },
+        emit: (eventId, input) => {
+          requirePerm('bots.triggers');
+          if (this.active.get(modId) !== active) return;
+
+          if (
+            typeof eventId !== 'string' ||
+            !active.triggerEvents.has(eventId)
+          ) {
+            throw new Error(
+              `triggers.emit: event "${String(eventId)}" is not registered by mod "${modId}". Call ctx.triggers.register(...) first.`,
+            );
+          }
+
+          const now = Date.now();
+          const cutoff = now - TRIGGER_RATE_WINDOW_MS;
+
+          while (
+            active.triggerEmitTimestamps.length > 0 &&
+            active.triggerEmitTimestamps[0]! < cutoff
+          ) {
+            active.triggerEmitTimestamps.shift();
+          }
+
+          if (
+            active.triggerEmitTimestamps.length >= MAX_TRIGGER_EMITS_PER_MINUTE
+          ) {
+            warn(
+              `triggers.emit("${eventId}")`,
+              `rate limit exceeded (${MAX_TRIGGER_EMITS_PER_MINUTE} events/min); dropping event`,
+            );
+
+            return;
+          }
+
+          const clean = cleanTriggerEmitInput(eventId, input);
+          active.triggerEmitTimestamps.push(now);
+
+          this.deps.emitTrigger?.({
+            source: 'mod',
+            modId,
+            type: eventId,
+            at: now,
+            fields: clean.fields,
+            summary: clean.summary,
+            details: clean.details,
+            ...(clean.threadId ? {threadId: clean.threadId} : {}),
+          });
         },
       },
       rpc: {
@@ -4668,6 +5019,138 @@ export class ModManager {
           return Boolean(!result.cancelled && result.value === true);
         },
       }),
+      tasks: (() => {
+        const sanitizeTask = (item: TodoItem): TodoItem => {
+          const cloned = structuredClone(item);
+
+          if (cloned.thread && !perms.has('threads.events')) {
+            delete cloned.thread.summary;
+          }
+
+          return cloned;
+        };
+
+        return {
+          list: (filter?: ModTaskFilter) => {
+            requirePerm('tasks.read');
+
+            return (this.deps.tasks?.list(filter) ?? []).map(sanitizeTask);
+          },
+          get: (id: string) => {
+            requirePerm('tasks.read');
+
+            if (typeof id !== 'string' || !id.trim()) {
+              throw new Error('tasks.get: id must be a non-empty string.');
+            }
+
+            const item = this.deps.tasks?.get(id.trim());
+
+            return item ? sanitizeTask(item) : undefined;
+          },
+          forThread: (threadId: string) => {
+            requirePerm('tasks.read');
+
+            if (typeof threadId !== 'string' || !threadId.trim()) {
+              throw new Error(
+                'tasks.forThread: threadId must be a non-empty string.',
+              );
+            }
+
+            return (this.deps.tasks?.forThread(threadId.trim()) ?? []).map(
+              sanitizeTask,
+            );
+          },
+          create: async (input: TodoCreateInput) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
+
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.create is not available in this host environment.',
+              );
+            }
+
+            const parsed = TodoCreateInput.parse(input);
+
+            if (parsed.runInLoop) {
+              throw new Error(
+                'tasks.create: runInLoop is not supported in the mod Tasks API. Create a mod-owned thread via ctx.threads.create and link it with ctx.tasks.linkThread instead.',
+              );
+            }
+
+            return sanitizeTask(await this.deps.tasks.create(parsed));
+          },
+          update: async (id: string, patch: Omit<TodoUpdateInput, 'id'>) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
+
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.update is not available in this host environment.',
+              );
+            }
+
+            if (typeof id !== 'string' || !id.trim()) {
+              throw new Error('tasks.update: id must be a non-empty string.');
+            }
+
+            const parsed = TodoUpdateInput.parse({...patch, id: id.trim()});
+
+            return sanitizeTask(await this.deps.tasks.update(parsed));
+          },
+          linkThread: async (taskId: string, threadId: string) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
+
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.linkThread is not available in this host environment.',
+              );
+            }
+
+            if (typeof taskId !== 'string' || !taskId.trim()) {
+              throw new Error('tasks.linkThread: taskId is required.');
+            }
+
+            if (typeof threadId !== 'string' || !threadId.trim()) {
+              throw new Error('tasks.linkThread: threadId is required.');
+            }
+
+            return sanitizeTask(
+              await this.deps.tasks.linkThread(taskId.trim(), threadId.trim()),
+            );
+          },
+          unlinkThread: async (taskId: string) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
+
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.unlinkThread is not available in this host environment.',
+              );
+            }
+
+            if (typeof taskId !== 'string' || !taskId.trim()) {
+              throw new Error('tasks.unlinkThread: taskId is required.');
+            }
+
+            return sanitizeTask(
+              await this.deps.tasks.unlinkThread(taskId.trim()),
+            );
+          },
+          onChange: fn => {
+            requirePerm('tasks.read');
+
+            if (typeof fn !== 'function') {
+              throw new Error('tasks.onChange: callback must be a function.');
+            }
+
+            active.taskChangeHandlers.add(fn);
+
+            return () => active.taskChangeHandlers.delete(fn);
+          },
+        };
+      })(),
       log: {
         info: (...args) => {
           console.info(`[mod:${modId}]`, ...args);
@@ -4704,11 +5187,14 @@ export class ModManager {
         turnFinishedHandlers: new Set(),
         botEventHandlers: new Set(),
         mcpChangeHandlers: new Set(),
+        taskChangeHandlers: new Set(),
         settingChangeHandlers: new Set(),
         workspaceEnabledChangeHandlers: new Set(),
         botPromptExtenders: new Set(),
         threadPromptExtenders: new Set(),
         tools: new Map(),
+        triggerEvents: new Map(),
+        triggerEmitTimestamps: [],
         rpcHandlers: new Map(),
         panels: new Map(),
         railPages: new Map(),
@@ -4788,6 +5274,7 @@ export class ModManager {
     active.turnFinishedHandlers.clear();
     active.botEventHandlers.clear();
     active.mcpChangeHandlers.clear();
+    active.taskChangeHandlers.clear();
     active.settingChangeHandlers.clear();
     active.workspaceEnabledChangeHandlers.clear();
     active.botPromptExtenders.clear();
@@ -4796,6 +5283,8 @@ export class ModManager {
 
     active.threadPromptExtenders.clear();
     active.tools.clear();
+    active.triggerEvents.clear();
+    active.triggerEmitTimestamps.length = 0;
 
     for (const [reqId, pending] of this.pendingPrompts) {
       if (pending.modId !== modId) continue;

@@ -17,7 +17,7 @@ import {
   sendCheckout,
   sharedBase,
 } from '../cloud/cloud-move';
-import type {Handlers} from '../dispatcher';
+import {type Handlers, WorktreeNotFoundError} from '../dispatcher';
 import {localRepos} from '../git/git';
 import type {StoredWorkspace} from '../stores/workspace-store';
 import {threadOwnSettings} from '../threads/thread-defaults';
@@ -197,7 +197,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       if (p.cloud?.state !== 'ready')
         throw new Error("Set up this project's Cloud first.");
       const w = p.worktrees?.find(x => x.id === worktreeId);
-      if (!w) throw new Error('Worktree not found.');
+      if (!w) throw new WorktreeNotFoundError();
       if (w.placement === 'cloud')
         throw new Error('That worktree is in the cloud already.');
       const machine = ctx.cloud.machine(workspaceId);

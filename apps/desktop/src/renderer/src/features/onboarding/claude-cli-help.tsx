@@ -1,6 +1,7 @@
 import {ChevronRightIcon, TerminalIcon} from 'lucide-react';
 
 import {CopyButton} from '@/components/copy-button';
+import {local} from '@/lib/host';
 import {PLATFORM, platformUi} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
@@ -32,8 +33,9 @@ function copy(problem: ClaudeCliProblem): {
 
       return {
         title: 'Claude Code isn’t installed',
-        description:
-          'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.',
+        description: local()
+          ? 'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.'
+          : 'Claude plan sign-in runs through Claude Code where n8n Werk runs. Run these in a terminal on that machine, then try again.',
         steps: [
           {
             label:
@@ -64,8 +66,9 @@ function copy(problem: ClaudeCliProblem): {
     case 'signed-out':
       return {
         title: 'Claude Code isn’t signed in',
-        description:
-          'Run this in a terminal to connect it to your Claude plan, then try again.',
+        description: local()
+          ? 'Run this in a terminal to connect it to your Claude plan, then try again.'
+          : 'Run this in a terminal where n8n Werk runs to connect it to your Claude plan, then try again.',
         steps: [SIGN_IN],
       };
     case 'login-timed-out':

@@ -27,6 +27,7 @@ import {cn} from '@/lib/utils';
 
 import {githubPresenter} from './github';
 import {linearPresenter} from './linear';
+import {plainPresenter} from './plain';
 
 /**
  * How one connector's items show on the card. Every card has the same layout (the app's logo and the item's key, the
@@ -47,6 +48,7 @@ const PRESENTERS: {
 } = {
   linear: linearPresenter,
   github: githubPresenter,
+  plain: plainPresenter,
 };
 
 /** The presenter for an item's connector. TypeScript can't tie the registry's entry to the item's own type. */
@@ -56,6 +58,7 @@ const presenterFor = <P extends LinkPreview>(item: P) =>
 const NOUN: Record<LinkPreviewKind, string> = {
   issue: 'issue',
   'pull-request': 'pull request',
+  thread: 'support thread',
 };
 
 const OPEN_DELAY_MS = 400;

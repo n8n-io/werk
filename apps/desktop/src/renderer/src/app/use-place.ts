@@ -151,12 +151,13 @@ export function usePlace(
   );
 
   const validProjectId = project ? workspaceId : null;
+  const validWorktree = !worktreeId || Boolean(rawWorktree);
   const conflictPlace = useMemo(
     () =>
-      validProjectId && !localOnCloud
+      validProjectId && validWorktree && !localOnCloud
         ? {workspaceId: validProjectId, worktreeId}
         : null,
-    [validProjectId, worktreeId, localOnCloud],
+    [validProjectId, validWorktree, worktreeId, localOnCloud],
   );
 
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
@@ -172,6 +173,7 @@ export function usePlace(
 
   return {
     worktreeId,
+    validWorktree,
     placement,
     /**
      * Whether the place was read rather than guessed: a thread's comes from the workspace's list, and until it's

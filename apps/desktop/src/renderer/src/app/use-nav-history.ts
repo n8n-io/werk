@@ -35,6 +35,9 @@ export interface NavLocation {
 function visible(l: NavLocation): string {
   const front = frontCover(l.view);
   if (front?.kind === 'hub') return JSON.stringify({hub: front.hub});
+  // The Overview of every thread hides the thread the same way.
+  if (front?.kind === 'rail' && front.page === 'threads')
+    return JSON.stringify({threads: true});
 
   const where = {
     thread: l.thread,
@@ -71,9 +74,17 @@ function visible(l: NavLocation): string {
   return JSON.stringify({...where, ...page});
 }
 
-/** Whether a Bots page is what's on screen, rather than a page over it. */
+/**
+ * Whether a page that hides the thread entirely (a Bots page, the Overview of every thread) is what's on screen,
+ * rather than a page over it. These come back over whatever thread is open.
+ */
 export function isHubPage(l: NavLocation): boolean {
-  return frontCover(l.view)?.kind === 'hub';
+  const front = frontCover(l.view);
+
+  return (
+    front?.kind === 'hub' ||
+    (front?.kind === 'rail' && front.page === 'threads')
+  );
 }
 
 /**

@@ -30,6 +30,8 @@ export type {
 import type {ThreadBoardState, WorkspaceBoard} from './board.ts';
 import type {WorkspaceHook, WorkspaceScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
+import type {TodoPlainMeta, TodoSourceId} from './todos.ts';
+import type {WorkflowStatusType} from './workflow-status.ts';
 
 /** Read-only status of an existing local CLI subscription session (e.g. Claude Code). */
 export interface SubscriptionCliStatus {
@@ -450,7 +452,36 @@ export interface ThreadTopic {
 export type IssueLinkSource = 'user' | 'start' | 'branch' | 'pr' | 'message';
 
 /** Which issue tracker a linked issue belongs to; defaults to 'linear' when omitted in older workspace data. */
-export type IssueProvider = 'linear' | 'github';
+export type IssueProvider = 'linear' | 'github' | 'plain';
+
+/** A link from a thread to a task/ticket in any Todo source (Linear, Plain, GitHub, Notion, Gmail, Todoist, Local, etc.). */
+export interface ThreadTaskLink {
+  source: TodoSourceId;
+  /** Source-specific identifier (e.g. `ENG-412`, `T-482`, `th_...`, or a `TodoItem.id`). */
+  id: string;
+  /** Short display key for compact chips (e.g. `ENG-412`, `T-482`, `#142`). */
+  key?: string;
+  origin: IssueLinkSource;
+  /** When true, the user explicitly unlinked this item so auto-detection won't re-add it. */
+  unlinked?: boolean;
+}
+
+/** A resolved task/ticket linked to a thread, from any Todo source, for sidebar chips and the right panel. */
+export interface LinkedTask {
+  source: TodoSourceId;
+  /** Matches `ThreadTaskLink.id`. */
+  id: string;
+  /** Display key shown in chips (e.g. `T-482`, `ENG-412`, `#42`, or short label). */
+  key: string;
+  title: string;
+  url?: string;
+  status?: {name: string; type: WorkflowStatusType};
+  assignee?: string;
+  priority?: string;
+  labels?: string[];
+  notes?: string;
+  plain?: TodoPlainMeta;
+}
 
 /**
  * The issue a thread works on. A source only replaces a link from a lower one; `id: null` with source `user`
@@ -486,7 +517,7 @@ export interface LinearIssue {
   attachments?: {title: string; url: string}[];
 }
 
-/** The Linear issues a project's threads link to, and the statuses of their teams. */
+/** The Linear issues and linked tasks a workspace's threads link to, and the statuses of their teams. */
 export interface WorkspaceIssues {
   /** By issue identifier. */
   issues: Record<string, LinearIssue>;
@@ -494,6 +525,8 @@ export interface WorkspaceIssues {
   statuses: Record<string, LinearStatus[]>;
   /** False when Linear isn't connected (or needs sign-in, or failed): nothing to show, and links were left alone. */
   connected: boolean;
+  /** Resolved linked tasks across all Todo sources (Plain, GitHub, Notion, Gmail, Todoist, Local, etc.), keyed by `${source}:${id}`. */
+  linkedTasks?: Record<string, LinkedTask>;
 }
 
 export interface ThreadSummary {
@@ -550,6 +583,8 @@ export interface ThreadSummary {
   topics?: ThreadTopic[];
   /** The Linear issue it works on, or that the user unlinked; absent until one is found. */
   issue?: ThreadIssueLink;
+  /** Linked tasks/tickets across all sources (Linear, Plain, GitHub, Notion, Gmail, Todoist, Local). */
+  links?: ThreadTaskLink[];
 }
 
 export interface AppState {

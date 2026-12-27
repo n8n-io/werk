@@ -29,6 +29,7 @@ import type {SettingsRequest, SubscriptionProvider} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {onOwnMachine} from '../env';
 import {logger} from '../log';
 import {
   applySettings,
@@ -378,12 +379,13 @@ export function settingsHandlers(
       return publicSettings();
     },
     async subscriptionCliStatus(provider) {
-      if (ctx.env.cloudOnly || provider !== 'anthropic') return null;
+      if (!onOwnMachine(ctx.env) || provider !== 'anthropic') return null;
 
       return inspectClaudeCliSession();
     },
     async signInSubscription(provider, credentialId) {
-      if (ctx.env.cloudOnly) {
+      // A subscription is one person's: it signs in only on a machine of their own, never on an accounts server.
+      if (!onOwnMachine(ctx.env)) {
         throw new Error(
           'Subscription sign-in is only available on the local desktop app.',
         );
@@ -415,6 +417,8 @@ export function settingsHandlers(
           const auth = await claudeSignIn({
             signal: controller.signal,
             previous,
+            // Without a desktop there's no browser here to sign in with, so only a session Claude Code already has counts.
+            login: Boolean(ctx.env.desktop),
           }).catch((err: unknown) => {
             // The UI shows a short message; what Claude Code printed goes to the log in full.
             if (err instanceof ClaudeCliError)
@@ -591,7 +595,7 @@ export function settingsHandlers(
       if (!target) throw new Error('Credential not found.');
 
       if (target.authKind === 'claude-subscription') {
-        if (ctx.env.cloudOnly) {
+        if (!onOwnMachine(ctx.env)) {
           throw new Error(
             'Claude subscription discovery is only available on the local desktop app.',
           );

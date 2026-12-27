@@ -14,7 +14,7 @@ import {type ReactNode, useEffect, useMemo, useState} from 'react';
 import {shareStructure} from '@/app/share-structure';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
-import {worktreeIssueId} from '@/features/issues/issue-link';
+import {worktreeIssueId, worktreeTaskLinks} from '@/features/issues/issue-link';
 import {
   WorkspaceIssuesContext,
   type SidebarIssues,
@@ -237,6 +237,12 @@ export function ProjectThreads({
         project.worktrees.map(w => [
           w.id,
           worktreeIssueId(threads.filter(t => t.worktreeId === w.id)),
+        ]),
+      ),
+      worktreeTasks: Object.fromEntries(
+        project.worktrees.map(w => [
+          w.id,
+          worktreeTaskLinks(threads.filter(t => t.worktreeId === w.id)),
         ]),
       ),
     }),
