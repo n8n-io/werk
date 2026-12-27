@@ -293,9 +293,7 @@ export class TodoService {
 
     this.ctx.store.updateThread(threadId, {
       links: nextLinks,
-      ...(issueId
-        ? {issue: {id: issueId, source: origin, provider: 'linear'}}
-        : {}),
+      ...(issueId ? {issue: {id: issueId, source: origin}} : {}),
     });
   }
 
@@ -978,7 +976,7 @@ export class TodoService {
 
       let threadsChanged = false;
 
-      for (const t of this.ctx.store.threads) {
+      for (const t of this.ctx.store.threads ?? []) {
         const links = t.links;
 
         if (!links?.some(l => l.source === 'local' && l.id === removed.id)) {
