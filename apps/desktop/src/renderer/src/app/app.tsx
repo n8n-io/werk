@@ -511,8 +511,15 @@ export function App() {
   );
 
   const [contextOpen, setContextOpen] = useState(false);
-  // A finished browser task's panel the user closed; a new task shows again.
-  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
+  // Finished browser tasks' panels the user closed; new tasks show again.
+  const [hiddenAskIds, setHiddenAskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const dismissAsk = useCallback((id: string) => {
+    setHiddenAskIds(prev => (prev.has(id) ? prev : new Set([...prev, id])));
+  }, []);
+
   // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
   const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
@@ -7719,8 +7726,26 @@ export function App() {
           filePulse={filePulse}
           askingClose={askingClose}
           setAskingClose={setAskingClose}
-          hiddenAsk={hiddenAsk}
-          setHiddenAsk={setHiddenAsk}
+          chatCovered={chatCovered || showingProjectPage}
+          relayedAskCount={(() => {
+            const needsYou =
+              botRequests?.filter(r => r.state === 'needs-you') ?? [];
+
+            const requestedBotIds = new Set(needsYou.map(r => r.toId));
+            const delegated = openBotOf
+              ? (
+                  botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? []
+                ).filter(
+                  source =>
+                    source.kind !== 'descendant-bot' ||
+                    !requestedBotIds.has(source.botId),
+                )
+              : [];
+
+            return needsYou.length + delegated.length;
+          })()}
+          hiddenAskIds={hiddenAskIds}
+          onDismissAsk={dismissAsk}
           answer={answer}
           onOpenArtifactTab={openArtifactTab}
           onToChat={toChat}

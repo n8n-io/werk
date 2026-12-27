@@ -1,14 +1,20 @@
-import {CheckCircle2Icon, MessageSquareIcon, XIcon} from 'lucide-react';
+import {
+  CheckCircle2Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MessageSquareIcon,
+  XIcon,
+} from 'lucide-react';
+import {useState} from 'react';
 
+import {Button} from '@/components/ui/button';
 import {type Answer, QuestionCard} from '@/features/transcript';
+import {cn} from '@/lib/utils';
 
 import type {AgentAsk} from './agent-ask';
 
 const NOTE =
-  'flex items-center gap-2 rounded-[10px] bg-surface px-3 py-2 shadow-(--shadow-md) ring-1 ring-hairline-soft';
-
-const LINK =
-  'shrink-0 cursor-pointer type-caption text-muted-ink hover:text-ink';
+  'flex items-center gap-2 rounded-(--radius-card) border border-hairline-soft bg-surface px-3 py-2 shadow-(--shadow-md)';
 
 /**
  * Sits under the browser's page: the agent's questions, to answer without leaving the page, or a one-line note that
@@ -25,42 +31,119 @@ export function AgentPanel({
   onOpenChat: () => void;
   onDismiss: () => void;
 }) {
-  if (ask.kind === 'question')
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  if (ask.kind === 'question') {
+    const total = ask.questions.length;
+    if (total === 0) return null;
+
+    const found = selectedId
+      ? ask.questions.findIndex(item => item.id === selectedId)
+      : -1;
+
+    const index = found >= 0 ? found : 0;
+    const prev = index > 0 ? ask.questions[index - 1] : undefined;
+    const next = index < total - 1 ? ask.questions[index + 1] : undefined;
+
     return (
       <section
+        data-agent-panel
         aria-label="The agent's questions"
-        className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3"
+        className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-1.5"
       >
-        {ask.questions.map(item => (
-          <QuestionCard key={item.id} item={item} onAnswer={onAnswer} />
+        {total > 1 && (
+          <div className="flex shrink-0 items-center justify-between px-1">
+            <span
+              aria-live="polite"
+              className="type-caption text-muted-ink tabular-nums"
+            >
+              Request {index + 1} of {total}
+            </span>
+            <div className="flex items-center gap-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Previous request"
+                disabled={!prev}
+                onClick={() => {
+                  if (prev) setSelectedId(prev.id);
+                }}
+                className="text-muted-ink hover:text-ink"
+              >
+                <ChevronLeftIcon size={14} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Next request"
+                disabled={!next}
+                onClick={() => {
+                  if (next) setSelectedId(next.id);
+                }}
+                className="text-muted-ink hover:text-ink"
+              >
+                <ChevronRightIcon size={14} />
+              </Button>
+            </div>
+          </div>
+        )}
+        {ask.questions.map((item, i) => (
+          <div
+            key={item.id}
+            className={cn(
+              i === index ? 'flex min-h-0 flex-1 flex-col' : 'hidden',
+            )}
+          >
+            <QuestionCard item={item} onAnswer={onAnswer} />
+          </div>
         ))}
       </section>
     );
+  }
+
+  let label = 'The agent is waiting for your approval in the chat';
+
+  if (ask.kind === 'done') {
+    label = 'The agent is done with the browser';
+  } else if (ask.count > 1) {
+    label = `The agent is waiting for ${ask.count} approvals in the chat`;
+  }
 
   return (
-    <div role="status" className={NOTE}>
+    <div data-agent-panel className={NOTE}>
       {ask.kind === 'done' ? (
         <CheckCircle2Icon size={14} className="shrink-0 text-success-ink" />
       ) : (
         <MessageSquareIcon size={14} className="shrink-0 text-attention-ink" />
       )}
-      <span className="min-w-0 flex-1 truncate type-small text-ink">
-        {ask.kind === 'done'
-          ? 'The agent is done with the browser'
-          : 'The agent is waiting for your approval in the chat'}
+      <span
+        aria-live="polite"
+        className="min-w-0 flex-1 truncate type-small text-ink"
+      >
+        {label}
       </span>
-      <button type="button" onClick={onOpenChat} className={LINK}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        onClick={onOpenChat}
+        className="text-muted-ink hover:text-ink"
+      >
         Open chat
-      </button>
+      </Button>
       {ask.kind === 'done' && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           aria-label="Dismiss"
           onClick={onDismiss}
-          className={LINK}
+          className="text-muted-ink hover:text-ink"
         >
           <XIcon size={14} />
-        </button>
+        </Button>
       )}
     </div>
   );

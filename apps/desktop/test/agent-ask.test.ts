@@ -3,9 +3,8 @@ import {test} from 'node:test';
 
 import {
   agentAsk,
-  browsingNow,
   browsingTurnId,
-  waitsOnUser,
+  resolveBrowserAsk,
 } from '../src/renderer/src/features/browser/agent-ask.ts';
 import type {Item} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
 
@@ -28,6 +27,24 @@ const browse: Item = {
   status: 'ok',
 };
 
+const deferredBrowse: Item = {
+  kind: 'tool',
+  id: 'b2',
+  tool: 'call_tool',
+  input: {namespace: 'browser', tool: 'browser_run'},
+  output: '',
+  status: 'ok',
+};
+
+const nonBrowserTool: Item = {
+  kind: 'tool',
+  id: 't1',
+  tool: 'run_script',
+  input: {code: 'return 1'},
+  output: '1',
+  status: 'ok',
+};
+
 const approval = (
   status: 'pending' | 'approved' | 'rejected',
   id = 'a1',
@@ -38,46 +55,178 @@ const approval = (
   status,
 });
 
-const question: Item = {
+const question = (id = 'q1'): Item => ({
   kind: 'approval',
-  id: 'q1',
+  id,
   action: {
     kind: 'question',
     questions: [{type: 'confirm', prompt: 'Go on?'}],
   },
   status: 'pending',
-};
+});
 
-const end: Item = {kind: 'turn-end', id: 'end1', steps: [], durationMs: 1000};
+const end = (id = 'end1'): Item => ({
+  kind: 'turn-end',
+  id,
+  steps: [],
+  durationMs: 1000,
+});
 
-test('waitsOnUser is true while an approval or question is pending in a browsing turn', () => {
-  const approvalItems = [user(), browse, approval('pending')];
-  assert.equal(browsingNow(approvalItems, true), true);
-  assert.deepEqual(agentAsk(approvalItems, true), {
+test('agentAsk prioritizes pending questions over approvals and preserves multiple questions in order', () => {
+  const mixed = [
+    user(),
+    browse,
+    approval('pending', 'a1'),
+    question('q1'),
+    question('q2'),
+  ];
+
+  const qAsk = agentAsk(mixed, true);
+  assert.equal(qAsk?.kind, 'question');
+  assert.deepEqual(
+    qAsk.kind === 'question' ? qAsk.questions.map(q => q.id) : [],
+    ['q1', 'q2'],
+  );
+
+  const multiApprovals = [
+    user(),
+    browse,
+    approval('pending', 'a1'),
+    approval('pending', 'a2'),
+  ];
+
+  assert.deepEqual(agentAsk(multiApprovals, true), {
+    kind: 'approval',
+    count: 2,
+  });
+});
+
+test('agentAsk returns done after a browsing turn finishes, including steered turns and deferred call_tool', () => {
+  assert.deepEqual(agentAsk([user(), browse, end('end1')], false), {
+    kind: 'done',
+    id: 'end1',
+  });
+
+  // Steered follow-up after the browser call must not reset the turn boundary.
+  assert.deepEqual(
+    agentAsk(
+      [user('u1', 10), browse, user('u2', 11, true), end('end2')],
+      false,
+    ),
+    {kind: 'done', id: 'end2'},
+  );
+
+  assert.deepEqual(agentAsk([user(), deferredBrowse, end('end3')], false), {
+    kind: 'done',
+    id: 'end3',
+  });
+
+  // Earlier browser turn followed by a new non-browser turn must return null.
+  assert.equal(
+    agentAsk(
+      [
+        user('u1'),
+        browse,
+        end('end-old'),
+        user('u2'),
+        nonBrowserTool,
+        end('end-new'),
+      ],
+      false,
+    ),
+    null,
+  );
+
+  // All-steered history, non-browser turns, and running turns without pending approvals return null.
+  assert.equal(
+    agentAsk([user('u1', 1, true), browse, end('end-s')], false),
+    null,
+  );
+
+  assert.equal(agentAsk([user(), nonBrowserTool, end('end4')], false), null);
+  assert.equal(agentAsk([user(), browse, approval('approved')], true), null);
+});
+
+test('resolveBrowserAsk suppresses AgentPanel when chat is visible beside the browser', () => {
+  const qAsk = agentAsk([user(), browse, question()], true);
+  const aAsk = agentAsk([user(), browse, approval('pending')], true);
+  const dAsk = agentAsk([user(), browse, end()], false);
+
+  assert.equal(resolveBrowserAsk(qAsk, {chatCovered: false}), null);
+  assert.equal(resolveBrowserAsk(aAsk, {chatCovered: false}), null);
+  assert.equal(resolveBrowserAsk(dAsk, {chatCovered: false}), null);
+  assert.equal(
+    resolveBrowserAsk(null, {chatCovered: false, relayedAskCount: 2}),
+    null,
+  );
+});
+
+test('resolveBrowserAsk shows asks, relayed bot approvals, and respects dismissed done IDs when chat is covered', () => {
+  const qAsk = agentAsk([user(), browse, question()], true);
+  const aAsk = agentAsk([user(), browse, approval('pending')], true);
+  const dAsk = agentAsk([user(), browse, end('end-a')], false);
+  const dAskNext = agentAsk([user(), browse, end('end-b')], false);
+
+  assert.equal(resolveBrowserAsk(qAsk, {chatCovered: true}), qAsk);
+  // Questions take precedence even when relayed approvals exist.
+  assert.equal(
+    resolveBrowserAsk(qAsk, {chatCovered: true, relayedAskCount: 2}),
+    qAsk,
+  );
+
+  assert.deepEqual(resolveBrowserAsk(aAsk, {chatCovered: true}), {
     kind: 'approval',
     count: 1,
   });
 
-  assert.equal(waitsOnUser(agentAsk(approvalItems, true)), true);
+  assert.equal(
+    resolveBrowserAsk(null, {chatCovered: true, relayedAskCount: 0}),
+    null,
+  );
 
-  const questionItems = [user(), browse, question];
-  assert.equal(agentAsk(questionItems, true)?.kind, 'question');
-  assert.equal(waitsOnUser(agentAsk(questionItems, true)), true);
-});
+  // Relayed approvals in bot chats surface when chat is covered and add to local approval count.
+  assert.deepEqual(
+    resolveBrowserAsk(null, {chatCovered: true, relayedAskCount: 2}),
+    {kind: 'approval', count: 2},
+  );
 
-test('once answered or finished, the agent no longer waits on the user', () => {
-  const resumed = [user(), browse, approval('approved'), browse];
-  assert.equal(waitsOnUser(agentAsk(resumed, true)), false);
-  assert.equal(browsingNow(resumed, true), true);
+  assert.deepEqual(
+    resolveBrowserAsk(aAsk, {chatCovered: true, relayedAskCount: 1}),
+    {kind: 'approval', count: 2},
+  );
 
-  const finished = [user(), browse, end];
-  assert.equal(agentAsk(finished, false)?.kind, 'done');
-  assert.equal(waitsOnUser(agentAsk(finished, false)), false);
-  assert.equal(waitsOnUser(null), false);
+  assert.deepEqual(
+    resolveBrowserAsk(dAsk, {chatCovered: true, relayedAskCount: 1}),
+    {kind: 'approval', count: 1},
+  );
+
+  // Dismissed done IDs stay hidden per ID while new turns or relayed approvals still show.
+  const hidden = new Set(['end-a']);
+
+  assert.equal(
+    resolveBrowserAsk(dAsk, {chatCovered: true, hiddenAskIds: hidden}),
+    null,
+  );
+
+  assert.deepEqual(
+    resolveBrowserAsk(dAsk, {
+      chatCovered: true,
+      relayedAskCount: 1,
+      hiddenAskIds: hidden,
+    }),
+    {kind: 'approval', count: 1},
+  );
+
+  assert.deepEqual(
+    resolveBrowserAsk(dAskNext, {chatCovered: true, hiddenAskIds: hidden}),
+    dAskNext,
+  );
 });
 
 test('browsingTurnId tracks active browsing turns across reloads and new turns', () => {
   assert.equal(browsingTurnId([user('u1'), browse], true), 'u1');
+  assert.equal(browsingTurnId([user('u1'), browse], false), null);
+  assert.equal(browsingTurnId([user('u1'), nonBrowserTool], true), null);
   assert.equal(browsingTurnId([user('local-1', 10), browse], true), '10');
   assert.equal(
     browsingTurnId(
@@ -89,7 +238,7 @@ test('browsingTurnId tracks active browsing turns across reloads and new turns',
 
   assert.equal(
     browsingTurnId(
-      [user('local-99', 10), browse, end, user('local-101', 25), browse],
+      [user('local-99', 10), browse, end(), user('local-101', 25), browse],
       true,
     ),
     '25',

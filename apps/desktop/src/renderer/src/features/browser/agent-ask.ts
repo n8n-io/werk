@@ -25,8 +25,8 @@ export function agentAsk(
   if (pending.length > 0) return {kind: 'approval', count: pending.length};
 
   if (running) return null;
-  // The latest turn: everything after the last message the user sent.
-  const start = items.findLastIndex(i => i.kind === 'user');
+  // The latest turn: everything after the last non-steered message the user sent.
+  const start = items.findLastIndex(i => i.kind === 'user' && !i.steered);
   const turn = start < 0 ? [] : items.slice(start + 1);
   const end = turn.findLast(i => i.kind === 'turn-end');
 
@@ -34,16 +34,40 @@ export function agentAsk(
 }
 
 /**
- * The agent waits on the user's answer to an approval or a question, asked by cards in the chat. Nothing should sit
- * over the chat then, or it could hide the buttons that answer them.
+ * Decides what (if anything) to show in a browser tab's AgentPanel.
+ * When chat is already visible side-by-side in a split pane, returns null so we never duplicate
+ * QuestionCards or show redundant "Open chat" banners. When chat is covered, also surfaces relayed
+ * approvals waiting in a bot chat.
  */
-export function waitsOnUser(ask: AgentAsk | null): boolean {
-  return ask?.kind === 'approval' || ask?.kind === 'question';
+export function resolveBrowserAsk(
+  ask: AgentAsk | null,
+  {
+    chatCovered,
+    relayedAskCount = 0,
+    hiddenAskIds,
+  }: {
+    chatCovered: boolean;
+    relayedAskCount?: number;
+    hiddenAskIds?: ReadonlySet<string>;
+  },
+): AgentAsk | null {
+  if (!chatCovered) return null;
+  if (ask?.kind === 'question') return ask;
+
+  if (ask?.kind === 'approval') {
+    return relayedAskCount > 0
+      ? {kind: 'approval', count: ask.count + relayedAskCount}
+      : ask;
+  }
+
+  if (relayedAskCount > 0) return {kind: 'approval', count: relayedAskCount};
+  if (ask?.kind === 'done' && !hiddenAskIds?.has(ask.id)) return ask;
+
+  return null;
 }
 
 /**
- * The current turn's id while the agent is working and has used the browser in this turn, or null otherwise. Keying
- * transient peek UI state by this id resets it automatically on a new browsing turn without resetting other threads.
+ * The current turn's id while the agent is working and has used the browser in this turn, or null otherwise.
  */
 export function browsingTurnId(
   items: readonly Item[],
@@ -56,11 +80,6 @@ export function browsingTurnId(
   if (!turnStart || turnStart.kind !== 'user') return null;
 
   return turnStart.seq !== undefined ? String(turnStart.seq) : turnStart.id;
-}
-
-/** The agent is working and has used the browser in this turn, so the chat offers a way into its page. */
-export function browsingNow(items: readonly Item[], running: boolean): boolean {
-  return browsingTurnId(items, running) !== null;
 }
 
 /** A browser tool call, made directly or through call_tool from the deferred browser namespace. */

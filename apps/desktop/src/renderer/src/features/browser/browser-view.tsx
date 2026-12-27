@@ -1,5 +1,4 @@
 import type {BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
-import {cn} from 'cn';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -17,11 +16,12 @@ import {
 
 import {IconButton} from '@/features/artifacts/parts';
 import {local as localApi} from '@/lib/host';
+import {subscribeNotices} from '@/lib/notify';
 
 import {browserTitle} from './browser-tabs';
 
 const POPUPS =
-  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [role="menu"], [role="listbox"]';
+  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="preview-card-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [data-sonner-toaster], [role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"]';
 
 /** Whether an open menu, popover, select or dialog, or a pane's drop area while a tab is dragged, reaches into `area`. */
 const popupOverlaps = (area: DOMRect): boolean => {
@@ -56,7 +56,7 @@ export function BrowserView({
   active: boolean;
   /** It has the keyboard too: with the thread area split, a page in another pane doesn't. */
   focused: boolean;
-  /** Shown beside the page, e.g. what the agent needs from the user; the page narrows to make room. */
+  /** Shown below the page, e.g. what the agent needs from the user; the page shrinks to make room. */
   aside?: ReactNode;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
@@ -93,7 +93,7 @@ export function BrowserView({
     if (!local || !el) return;
 
     if (!active) {
-      void local.browserSetBounds(id, null);
+      void local.browserSetBounds(id, null).catch(() => undefined);
 
       return;
     }
@@ -115,7 +115,9 @@ export function BrowserView({
       const key = covered ? 'hidden' : `${b.x},${b.y},${b.width},${b.height}`;
       if (key === last) return;
       last = key;
-      void local.browserSetBounds(id, covered ? null : b);
+      void local
+        .browserSetBounds(id, covered ? null : b)
+        .catch(() => undefined);
     };
 
     report();
@@ -139,6 +141,9 @@ export function BrowserView({
       childList: true,
     });
 
+    // Notices render inside #root rather than directly under body, so subscribe directly for immediate hide/show.
+    const unsubNotices = subscribeNotices(scheduleReport);
+
     // The sidebar resizing moves the slot without resizing it.
     const timer = setInterval(report, 500);
 
@@ -146,6 +151,7 @@ export function BrowserView({
       if (rafId) cancelAnimationFrame(rafId);
       observer.disconnect();
       popups.disconnect();
+      unsubNotices();
       clearInterval(timer);
       void local.browserSetBounds(id, null).catch(() => undefined);
     };
@@ -163,7 +169,15 @@ export function BrowserView({
       role="tabpanel"
       aria-label={browserTitle(tab)}
       onKeyDown={e => {
-        if (e.key !== 'Escape' || e.target === field.current) return;
+        if (
+          e.key !== 'Escape' ||
+          e.defaultPrevented ||
+          (e.target instanceof Element &&
+            e.target.closest(
+              'input, textarea, select, [contenteditable="true"], [data-agent-panel]',
+            ))
+        )
+          return;
         e.preventDefault();
         onBack();
       }}
@@ -185,15 +199,17 @@ export function BrowserView({
         >
           <IconButton
             label="Back"
+            disabled={!tab.canGoBack}
             onClick={() => go('back')}
-            className={cn('size-7', !tab.canGoBack && 'opacity-40')}
+            className="size-7"
           >
             <ArrowLeftIcon size={14} />
           </IconButton>
           <IconButton
             label="Forward"
+            disabled={!tab.canGoForward}
             onClick={() => go('forward')}
-            className={cn('size-7', !tab.canGoForward && 'opacity-40')}
+            className="size-7"
           >
             <ArrowRightIcon size={14} />
           </IconButton>
@@ -240,10 +256,7 @@ export function BrowserView({
       <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pt-1 pb-4">
         <div
           ref={slot}
-          className={cn(
-            'min-h-0 w-full flex-1 overflow-hidden rounded-[10px] shadow-(--shadow-md) ring-1 ring-hairline-soft',
-            tab.url ? 'bg-white' : 'bg-surface',
-          )}
+          className="min-h-0 w-full flex-1 overflow-hidden rounded-(--radius-card) bg-surface shadow-(--shadow-md) ring-1 ring-hairline-soft"
         >
           {!tab.url && (
             <div className="flex size-full items-center justify-center px-6 text-center type-small text-muted-ink">
