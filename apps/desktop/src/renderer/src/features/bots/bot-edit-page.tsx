@@ -1190,7 +1190,7 @@ export function BotEditPage({
             </TabsList>
           </div>
 
-          <TabsContent value="general">
+          <TabsContent value="general" keepMounted>
             <SettingsSection
               title="Name and job"
               hint="Describe what it should automate and how it should behave. It reads this before every run."
@@ -1243,7 +1243,7 @@ export function BotEditPage({
             )}
           </TabsContent>
 
-          <TabsContent value="behavior">
+          <TabsContent value="behavior" keepMounted>
             <SettingsSection
               title="How it acts"
               hint="What it may do in its own folder without asking, and the model it answers with."
@@ -1386,7 +1386,7 @@ export function BotEditPage({
             )}
           </TabsContent>
 
-          <TabsContent value="automations">
+          <TabsContent value="automations" keepMounted>
             <SettingsSection
               title="Automations"
               hint="Runs while n8n Werk is open. When you return, it checks for missed events where the app supports it."
@@ -1460,7 +1460,7 @@ export function BotEditPage({
             </SettingsSection>
           </TabsContent>
 
-          <TabsContent value="apps">
+          <TabsContent value="apps" keepMounted>
             <SettingsSection
               title="Apps it can use"
               hint="The browser and the connected apps it may use, and how far it may go in each."
