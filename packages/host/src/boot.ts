@@ -110,13 +110,19 @@ export async function bootHost({
       : undefined,
   );
 
+  const baseCloudFlag =
+    env.featureFlags?.cloud ?? HOST_FLAG_DEFAULTS.cloud ?? false;
+
+  const mutableFeatureFlags: Record<string, boolean | undefined> = {
+    ...HOST_FLAG_DEFAULTS,
+    ...env.featureFlags,
+    ...(account && {cloud: true}),
+  };
+
   const mutableEnv = {
     ...env,
     ...(account && {cloudProvider: remoteCloudProvider(account)}),
-    featureFlags: {
-      ...HOST_FLAG_DEFAULTS,
-      ...env.featureFlags,
-    },
+    featureFlags: mutableFeatureFlags,
   };
 
   const built = await createHost({
@@ -131,6 +137,7 @@ export async function bootHost({
 
     if (next) {
       mutableEnv.cloudProvider = remoteCloudProvider(next);
+      mutableFeatureFlags.cloud = true;
       built.context.cloudChanged();
       built.context.broadcastSettings();
       built.context.broadcastWorkspace();
@@ -167,6 +174,7 @@ export async function bootHost({
       syncEngine.start();
     } else {
       mutableEnv.cloudProvider = undefined;
+      mutableFeatureFlags.cloud = baseCloudFlag;
       built.context.cloudChanged();
       built.context.broadcastSettings();
       built.context.broadcastWorkspace();

@@ -263,6 +263,7 @@ export function accountGate(
           128 * 1024 * 1024,
         )) as SyncMeta & {
           mode?: 'merge' | 'replace';
+          preferIncoming?: boolean;
         };
 
         if (
@@ -293,6 +294,7 @@ export function accountGate(
             mode,
             clientHostId,
             origin,
+            Boolean(body.preferIncoming),
           ),
         );
 

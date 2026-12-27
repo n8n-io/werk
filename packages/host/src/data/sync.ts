@@ -170,6 +170,7 @@ function isNewerChatGptOAuth(
 export function mergeAuthJson(
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -209,6 +210,7 @@ export function mergeAuthJson(
       if (
         typeof prev !== 'string' ||
         prev.length === 0 ||
+        (preferIncoming && prev !== v) ||
         (field === 'credentials' && isNewerChatGptOAuth(prev, v))
       ) {
         existingMap[k] = v;
@@ -238,7 +240,11 @@ export function mergeAuthJson(
       if (typeof incomingVal !== 'string' || incomingVal.length === 0) continue;
       const prev = existingDaytona[field];
 
-      if (typeof prev !== 'string' || prev.length === 0) {
+      if (
+        typeof prev !== 'string' ||
+        prev.length === 0 ||
+        (preferIncoming && prev !== incomingVal)
+      ) {
         existingDaytona[field] = incomingVal;
         daytonaChanged = true;
       }
@@ -260,7 +266,10 @@ export function mergeAuthJson(
       continue;
     }
 
-    if (merged[k] === undefined && v !== undefined) {
+    if (
+      (merged[k] === undefined || (preferIncoming && merged[k] !== v)) &&
+      v !== undefined
+    ) {
       merged[k] = v;
       changed = true;
     }
@@ -272,11 +281,13 @@ export function mergeAuthJson(
 /**
  * Merges an incoming `settings.json` into an existing target `settings.json`,
  * adding missing credentials/models by id and filling unset model defaults without overwriting target settings.
+ * When `preferIncoming` is true (incremental live sync), changed scalar/object fields update existing values.
  * Returns `null` when nothing changed.
  */
 function mergeSettingsJson(
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -319,7 +330,25 @@ function mergeSettingsJson(
 
     for (const item of incomingList) {
       if (!isPlainObject(item) || typeof item.id !== 'string') continue;
-      if (seenIds.has(item.id)) continue;
+
+      if (seenIds.has(item.id)) {
+        if (preferIncoming) {
+          const idx = existingList.findIndex(
+            e => isPlainObject(e) && e.id === item.id,
+          );
+
+          if (
+            idx >= 0 &&
+            JSON.stringify(existingList[idx]) !== JSON.stringify(item)
+          ) {
+            existingList[idx] = item;
+            listChanged = true;
+          }
+        }
+
+        continue;
+      }
+
       existingList.push(item);
       seenIds.add(item.id);
       listChanged = true;
@@ -347,7 +376,10 @@ function mergeSettingsJson(
     const next = incoming[field];
 
     if (
-      (prev === undefined || prev === null || prev === '') &&
+      (prev === undefined ||
+        prev === null ||
+        prev === '' ||
+        (preferIncoming && prev !== next)) &&
       typeof next === 'string' &&
       next.length > 0
     ) {
@@ -368,6 +400,7 @@ function mergeSettingsJson(
 
       if (
         existingFlags[flag] === undefined ||
+        (preferIncoming && existingFlags[flag] !== val) ||
         (flag === 'cloud' && val && !existingFlags[flag])
       ) {
         existingFlags[flag] = val;
@@ -397,7 +430,11 @@ function mergeSettingsJson(
       continue;
     }
 
-    if (merged[k] === undefined && v !== undefined) {
+    if (
+      v !== undefined &&
+      (merged[k] === undefined ||
+        (preferIncoming && JSON.stringify(merged[k]) !== JSON.stringify(v)))
+    ) {
       merged[k] = v;
       changed = true;
     }
@@ -928,6 +965,7 @@ export async function importSyncMeta(
   meta: SyncMeta,
   mode: 'merge' | 'replace',
   encrypt?: Pick<SecretCipher, 'encrypt'>,
+  options?: {preferIncoming?: boolean},
 ): Promise<SyncMetaResult> {
   const result: SyncMetaResult = {records: 0, documents: 0, logEntries: 0};
 
@@ -1033,11 +1071,12 @@ export async function importSyncMeta(
       const existing = await target.documents.read(name);
 
       if (existing !== undefined) {
+        const preferIncoming = Boolean(options?.preferIncoming);
         const merged =
           name === 'auth.json'
-            ? mergeAuthJson(existing, text)
+            ? mergeAuthJson(existing, text, preferIncoming)
             : name === 'settings.json'
-              ? mergeSettingsJson(existing, text)
+              ? mergeSettingsJson(existing, text, preferIncoming)
               : mergeCollectionDocJson(name, existing, text);
 
         if (merged === null) continue;

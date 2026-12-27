@@ -374,6 +374,7 @@ export class AppContext {
     /** Where everything the host saves is kept, apart from blobs. */
     readonly storage: Storage,
     mcpStore: McpConfigStore | undefined,
+    private readonly refreshMcpConfig?: () => Promise<boolean>,
   ) {
     settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
@@ -1209,11 +1210,19 @@ export class AppContext {
     storage: Storage = fileStorage(env.dataDir),
   ): Promise<AppContext> {
     // Empty storage normally triggers legacy file migration. Hosts that override MCP never open or migrate it.
-    const mcpStore = env.mcp
+    const mcpOpened = env.mcp
       ? undefined
       : await openMcpConfig(storage, Boolean(env.cloudOnly));
 
-    const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
+    const ctx = new AppContext(
+      settings,
+      store,
+      env,
+      events,
+      storage,
+      mcpOpened?.store,
+      mcpOpened?.refresh,
+    );
 
     // Warm the active thread's tail in parallel with subsystem opens so the first sessionView() is instant.
     if (store.activeThreadId) {
@@ -1589,6 +1598,11 @@ export class AppContext {
   async syncFromDisk(): Promise<void> {
     await this.store.refreshAsync();
     if (await this.settings.refresh()) this.threads.invalidateAll();
+
+    if (await this.refreshMcpConfig?.()) {
+      void this.mcpService?.start().catch(() => {});
+    }
+
     this.follows?.sync();
     this.botEvents?.sync();
   }
@@ -2010,7 +2024,7 @@ export class AppContext {
 async function openMcpConfig(
   storage: Storage,
   cloudOnly: boolean,
-): Promise<McpConfigStore> {
+): Promise<{store: McpConfigStore; refresh: () => Promise<boolean>}> {
   const name = 'mcp/servers.json';
   let cached = await storage.documents.read(name);
 
@@ -2047,5 +2061,14 @@ async function openMcpConfig(
     },
   };
 
-  return new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly});
+  return {
+    store: new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly}),
+    refresh: async () => {
+      const next = await storage.documents.read(name);
+      if (next === cached) return false;
+      cached = next;
+
+      return true;
+    },
+  };
 }

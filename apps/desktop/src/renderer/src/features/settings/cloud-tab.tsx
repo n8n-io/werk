@@ -113,33 +113,35 @@ export function CloudTab({
             hint="Where new threads run and the machine size for cloud sandboxes."
           >
             <SettingsCard>
-              <SettingsRow
-                title="New threads run in"
-                description="You can still switch individual threads between this computer and a cloud sandbox."
-              >
-                <Select
-                  value={placement}
-                  onValueChange={value => {
-                    if (value === 'local' || value === 'cloud') {
-                      void onSave({defaultPlacement: value});
-                    }
-                  }}
+              {isDesktop && (
+                <SettingsRow
+                  title="New threads run in"
+                  description="You can still switch individual threads between this computer and a cloud sandbox."
                 >
-                  <SelectTrigger className="h-8 w-44">
-                    <SelectValue>
-                      {PLACEMENTS.find(p => p.value === placement)?.label ??
-                        placement}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PLACEMENTS.map(p => (
-                      <SelectItem key={p.value} value={p.value}>
-                        {p.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </SettingsRow>
+                  <Select
+                    value={placement}
+                    onValueChange={value => {
+                      if (value === 'local' || value === 'cloud') {
+                        void onSave({defaultPlacement: value});
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-44">
+                      <SelectValue>
+                        {PLACEMENTS.find(p => p.value === placement)?.label ??
+                          placement}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PLACEMENTS.map(p => (
+                        <SelectItem key={p.value} value={p.value}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </SettingsRow>
+              )}
               <SettingsRow
                 title="Machine size"
                 description="Applied to new cloud sandboxes."

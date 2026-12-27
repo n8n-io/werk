@@ -275,6 +275,7 @@ async function main() {
   let failNextRequests = 0;
   let metaUploads = 0;
   let threadBatchUploads = 0;
+  let batchBlobUploads = 0;
   let blobUploads = 0;
 
   const server = createServer(async (req, res) => {
@@ -348,14 +349,14 @@ async function main() {
         return;
       }
 
-      if (req.method === 'POST' && url.pathname === '/api/sync/blobs/batch') {
-        blobUploads++;
+      if (req.method === 'POST' && url.pathname === '/api/sync/blobs-batch') {
+        batchBlobUploads++;
         const body = JSON.parse((await readBody(req)).toString('utf8')) as {
-          blobs: Array<{key: string; data: string}>;
+          blobs: Record<string, string>;
         };
 
-        for (const b of body.blobs) {
-          await writeSyncBlob(b.key, Buffer.from(b.data, 'base64'), {
+        for (const [key, data] of Object.entries(body.blobs)) {
+          await writeSyncBlob(key, Buffer.from(data, 'base64'), {
             dataDir: remoteDir,
           });
         }
@@ -450,9 +451,10 @@ async function main() {
         firstSyncing: p.syncingThreadIds?.[0],
       });
 
-      // Perform a LIVE local write mid-import to prove user can keep working without losing data!
+      // Simulate a brief transient network blip and perform a LIVE local write mid-import!
       if (!liveWriteDone && p.stage === 'threads' && p.done > 0) {
         liveWriteDone = true;
+        failNextRequests = 2;
         void local.threadLog.write('live-edit-during-sync', {
           meta: {
             id: 'live-edit-during-sync',
@@ -641,7 +643,12 @@ async function main() {
           fullConvergeMs,
           detachMs,
         },
-        network: {metaUploads, threadBatchUploads, blobUploads},
+        network: {
+          metaUploads,
+          threadBatchUploads,
+          batchBlobUploads,
+          blobUploads,
+        },
         uxProgressSamples: [
           progressLog[0]?.label,
           progressLog[Math.floor(progressLog.length / 2)]?.label,

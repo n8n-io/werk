@@ -16,6 +16,7 @@ import {
   exportSyncMeta,
   importSyncMeta,
   importSyncThreadBatch,
+  listDataDirBlobManifest,
   readSyncBlob,
   SYNC_BLOB_BATCH_BYTES,
   SYNC_SMALL_BLOB_BYTES,
@@ -260,11 +261,12 @@ export class CloudSyncEngine {
   private readonly ac = new AbortController();
   private watcher: RemoteSyncWatcher | undefined;
   private stopped = false;
-  private applyingRemote = false;
   private initialSyncDone = false;
   private blobBatchSupported = true;
   private dirtyMeta = false;
   private readonly dirtyThreads = new Set<string>();
+  /** Tracks blob keys already known to match Cloud (key -> sha256 or md5) so new attachments upload incrementally. */
+  private readonly syncedBlobHashes = new Map<string, string>();
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private flushRunning = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -300,9 +302,13 @@ export class CloudSyncEngine {
     this.opts.onProgress(undefined);
   }
 
-  /** Called by `observeStorage` whenever local storage mutates. */
+  /**
+   * Called by `observeStorage` whenever local storage mutates.
+   * Remote imports write directly to the underlying unobserved storage, so every
+   * notification arriving here is a genuine local write (even during a concurrent import).
+   */
   notifyLocalWrite(change: LocalStorageChange): void {
-    if (this.stopped || this.applyingRemote) return;
+    if (this.stopped) return;
 
     if (change.kind === 'meta') {
       this.dirtyMeta = true;
@@ -357,7 +363,9 @@ export class CloudSyncEngine {
       origin: this.origin,
       fetch: this.fetchImpl,
       onUnauthorized: () => {
-        this.stop();
+        // Pause and ask AccountManager to verify the session rather than stopping permanently:
+        // if the session is revoked, AccountManager detaches the engine via setAccount(null).
+        this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
       },
       onChange: scope => {
@@ -377,25 +385,19 @@ export class CloudSyncEngine {
       const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
       if (this.stopped) return;
 
-      this.applyingRemote = true;
+      const imported = await importSyncMeta(
+        this.opts.storage,
+        remoteMeta,
+        'merge',
+        plainCipher,
+      );
 
-      try {
-        const imported = await importSyncMeta(
-          this.opts.storage,
-          remoteMeta,
-          'merge',
-          plainCipher,
-        );
-
-        if (
-          imported.records > 0 ||
-          imported.documents > 0 ||
-          imported.logEntries > 0
-        ) {
-          await this.opts.onRemoteApplied('all');
-        }
-      } finally {
-        this.applyingRemote = false;
+      if (
+        imported.records > 0 ||
+        imported.documents > 0 ||
+        imported.logEntries > 0
+      ) {
+        await this.opts.onRemoteApplied('all');
       }
 
       if (this.stopped) return;
@@ -430,6 +432,20 @@ export class CloudSyncEngine {
         remoteManifest,
         localManifest,
         'merge',
+      );
+
+      // Record already-synced remote blobs so incremental flushes only upload newly added/edited attachments.
+      for (const [key, meta] of Object.entries(remoteManifest.blobs)) {
+        const hash = meta.sha256 ?? meta.md5 ?? String(meta.size);
+        this.syncedBlobHashes.set(key, hash);
+      }
+
+      // Detect blob conflicts (same path modified on both local and Cloud).
+      // Preserve both versions: save the Cloud copy as a `.cloud-conflict` sibling instead of
+      // overwriting the local file before upload.
+      const uploadBlobSet = new Set(toUpload.blobKeys);
+      const conflictBlobKeys = new Set(
+        toDownload.blobKeys.filter(k => uploadBlobSet.has(k)),
       );
 
       const sortNewest = (
@@ -485,7 +501,11 @@ export class CloudSyncEngine {
       const bgDownloadBlobs = toDownload.blobKeys.filter(k => !isEager(k));
 
       if (eagerDownloadBlobs.length > 0) {
-        await this.downloadBlobs(eagerDownloadBlobs);
+        await this.downloadBlobs(
+          eagerDownloadBlobs,
+          conflictBlobKeys,
+          remoteManifest,
+        );
       }
 
       if (eagerUploadBlobs.length > 0 && !this.stopped) {
@@ -521,17 +541,11 @@ export class CloudSyncEngine {
 
           if (this.stopped) return;
 
-          this.applyingRemote = true;
-
-          try {
-            await importSyncThreadBatch(this.opts.storage, {
-              version: 1,
-              mode: 'merge',
-              threads: res.threads ?? {},
-            });
-          } finally {
-            this.applyingRemote = false;
-          }
+          await importSyncThreadBatch(this.opts.storage, {
+            version: 1,
+            mode: 'merge',
+            threads: res.threads ?? {},
+          });
 
           for (const id of batchIds) {
             syncingThreadIds.delete(id);
@@ -547,7 +561,7 @@ export class CloudSyncEngine {
       }
 
       if (uploadThreadIds.length > 0 && !this.stopped) {
-        await this.uploadThreadIds(uploadThreadIds, sentIds => {
+        await this.uploadThreadIds(uploadThreadIds, 'merge', sentIds => {
           for (const id of sentIds) syncingThreadIds.delete(id);
           doneThreads += sentIds.length;
           emitThreadProgress(
@@ -577,7 +591,11 @@ export class CloudSyncEngine {
       }
 
       if (bgDownloadBlobs.length > 0 && !this.stopped) {
-        await this.downloadBlobs(bgDownloadBlobs);
+        await this.downloadBlobs(
+          bgDownloadBlobs,
+          conflictBlobKeys,
+          remoteManifest,
+        );
       }
 
       if (bgUploadBlobs.length > 0 && !this.stopped) {
@@ -599,8 +617,10 @@ export class CloudSyncEngine {
       if (this.stopped || isAbortError(err)) return;
 
       if (err instanceof HttpStatusError && err.status === 401) {
-        this.stop();
+        this.opts.onProgress(undefined);
+        this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
+        this.scheduleRetry(() => this.runInitialSync());
 
         return;
       }
@@ -632,8 +652,30 @@ export class CloudSyncEngine {
     this.dirtyThreads.clear();
 
     try {
-      if (threadIds.length > 0) {
-        await this.uploadThreadIds(threadIds, () => {});
+      // Upload any newly added or edited local attachments/blobs before publishing the threads referencing them.
+      if (this.opts.dataDir && !this.stopped) {
+        const localBlobs = await listDataDirBlobManifest(this.opts.dataDir);
+        const newBlobKeys = Object.entries(localBlobs)
+          .filter(([key, meta]) => {
+            const hash = meta.sha256 ?? meta.md5 ?? String(meta.size);
+
+            return this.syncedBlobHashes.get(key) !== hash;
+          })
+          .map(([key]) => key);
+
+        if (newBlobKeys.length > 0 && !this.stopped) {
+          await this.uploadBlobsBatched(newBlobKeys, {
+            version: 1,
+            threads: {},
+            blobs: localBlobs,
+            recordCounts: {},
+          });
+        }
+      }
+
+      if (threadIds.length > 0 && !this.stopped) {
+        // Incremental pushes use `replace` so in-place event patches (same event count) propagate.
+        await this.uploadThreadIds(threadIds, 'replace', () => {});
       }
 
       if (pushMeta && !this.stopped) {
@@ -641,6 +683,7 @@ export class CloudSyncEngine {
         await this.postGzipJson(API_ROUTES.syncMeta, {
           ...localMeta,
           mode: 'merge',
+          preferIncoming: true,
           hostId: this.opts.hostId,
         });
       }
@@ -652,16 +695,17 @@ export class CloudSyncEngine {
     } catch (err) {
       if (this.stopped || isAbortError(err)) return;
 
+      // Put dirty markers back so the retry pushes them once reconnected/verified.
+      if (pushMeta) this.dirtyMeta = true;
+      for (const id of threadIds) this.dirtyThreads.add(id);
+
       if (err instanceof HttpStatusError && err.status === 401) {
-        this.stop();
+        this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
+        this.scheduleRetry(() => this.flushDirty());
 
         return;
       }
-
-      // Put dirty markers back so the retry pushes them once reconnected.
-      if (pushMeta) this.dirtyMeta = true;
-      for (const id of threadIds) this.dirtyThreads.add(id);
 
       if (isLikelyOfflineError(err)) {
         this.opts.onState('offline');
@@ -698,17 +742,12 @@ export class CloudSyncEngine {
 
         if (this.stopped) return;
 
-        this.applyingRemote = true;
-
-        try {
-          await importSyncThreadBatch(this.opts.storage, {
-            version: 1,
-            mode: 'merge',
-            threads: res.threads ?? {},
-          });
-        } finally {
-          this.applyingRemote = false;
-        }
+        // Single-thread live updates use `replace` so in-place event patches propagate.
+        await importSyncThreadBatch(this.opts.storage, {
+          version: 1,
+          mode: 'replace',
+          threads: res.threads ?? {},
+        });
 
         await this.opts.onRemoteApplied(scope);
 
@@ -718,17 +757,65 @@ export class CloudSyncEngine {
       const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
       if (this.stopped) return;
 
-      this.applyingRemote = true;
+      await importSyncMeta(
+        this.opts.storage,
+        remoteMeta,
+        'merge',
+        plainCipher,
+        {preferIncoming: true},
+      );
 
-      try {
-        await importSyncMeta(
-          this.opts.storage,
-          remoteMeta,
-          'merge',
-          plainCipher,
-        );
-      } finally {
-        this.applyingRemote = false;
+      // Multi-thread updates and SSE reconnects emit `all`: diff manifests and pull any changed threads & blobs.
+      if (!this.stopped) {
+        const [localManifest, remoteManifest] = await Promise.all([
+          buildSyncManifest(this.opts.storage, {dataDir: this.opts.dataDir}),
+          this.fetchJson<SyncManifest>(API_ROUTES.syncManifest),
+        ]);
+
+        if (!this.stopped) {
+          const toPull = diffSyncManifests(
+            remoteManifest,
+            localManifest,
+            'merge',
+          );
+
+          for (
+            let i = 0;
+            i < toPull.threadIds.length;
+            i += THREAD_FETCH_BATCH_SIZE
+          ) {
+            if (this.stopped) break;
+            const batchIds = toPull.threadIds.slice(
+              i,
+              i + THREAD_FETCH_BATCH_SIZE,
+            );
+
+            const res = await this.postJson<{
+              version: 1;
+              threads: Record<string, ThreadData>;
+            }>(API_ROUTES.syncThreadsFetch, {ids: batchIds});
+
+            if (this.stopped) break;
+
+            await importSyncThreadBatch(this.opts.storage, {
+              version: 1,
+              mode: 'merge',
+              threads: res.threads ?? {},
+            });
+
+            for (const id of batchIds) {
+              await this.opts.onRemoteApplied({threadId: id});
+            }
+          }
+
+          if (toPull.blobKeys.length > 0 && !this.stopped) {
+            await this.downloadBlobs(
+              toPull.blobKeys,
+              new Set(),
+              remoteManifest,
+            );
+          }
+        }
       }
 
       await this.opts.onRemoteApplied(scope);
@@ -736,14 +823,16 @@ export class CloudSyncEngine {
       if (this.stopped || isAbortError(err)) return;
 
       if (err instanceof HttpStatusError && err.status === 401) {
-        this.stop();
+        this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
+        this.scheduleRetry(() => this.handleRemoteChange(scope));
       }
     }
   }
 
   private async uploadThreadIds(
     threadIds: readonly string[],
+    mode: 'merge' | 'replace',
     onBatchDone: (sentIds: string[]) => void,
   ): Promise<void> {
     interface Chunk {
@@ -751,25 +840,33 @@ export class CloudSyncEngine {
       threads: Record<string, ThreadData>;
     }
 
-    const inFlight = new Set<Promise<void>>();
+    const active = new Set<Promise<void>>();
+    const allPromises: Promise<void>[] = [];
+    let firstError: unknown;
 
     const enqueue = async (chunk: Chunk) => {
-      const p = (async () => {
+      const p: Promise<void> = (async () => {
         if (this.stopped) return;
         await this.postGzipJson(API_ROUTES.syncThreads, {
           version: 1 as const,
-          mode: 'merge' as const,
+          mode,
           threads: chunk.threads,
         });
 
         if (!this.stopped) onBatchDone(chunk.ids);
-      })();
+      })()
+        .catch(err => {
+          firstError ??= err;
+        })
+        .finally(() => {
+          active.delete(p);
+        });
 
-      inFlight.add(p);
-      void p.finally(() => inFlight.delete(p));
+      active.add(p);
+      allPromises.push(p);
 
-      if (inFlight.size >= THREAD_UPLOAD_CONCURRENCY) {
-        await Promise.race(inFlight);
+      if (active.size >= THREAD_UPLOAD_CONCURRENCY) {
+        await Promise.race(active);
       }
     };
 
@@ -779,7 +876,7 @@ export class CloudSyncEngine {
 
     try {
       for (const id of threadIds) {
-        if (this.stopped) break;
+        if (this.stopped || firstError) break;
         if ((await this.opts.storage.threadLog.version(id)) === 0) continue;
         const data = await this.opts.storage.threadLog.read(id);
         const est = Buffer.byteLength(JSON.stringify(data), 'utf8');
@@ -806,14 +903,14 @@ export class CloudSyncEngine {
         }
       }
 
-      if (currentIds.length > 0 && !this.stopped) {
+      if (currentIds.length > 0 && !this.stopped && !firstError) {
         await enqueue({ids: currentIds, threads: currentThreads});
       }
-
-      await Promise.all(inFlight);
     } finally {
-      await Promise.allSettled(inFlight);
+      await Promise.all(allPromises);
     }
+
+    if (firstError) throw firstError;
   }
 
   private async uploadBlobsBatched(
@@ -902,6 +999,12 @@ export class CloudSyncEngine {
             const payload: SyncBlobBatch = {version: 1, blobs};
             await this.postGzipJson(API_ROUTES.syncBlobsBatch, payload);
 
+            for (const {key} of loaded) {
+              const meta = manifest.blobs[key];
+              const hash = meta?.sha256 ?? meta?.md5 ?? String(meta?.size ?? 0);
+              this.syncedBlobHashes.set(key, hash);
+            }
+
             return;
           } catch (err) {
             if (err instanceof HttpStatusError && err.status === 404) {
@@ -915,6 +1018,9 @@ export class CloudSyncEngine {
         for (const {key, bytes} of loaded) {
           if (this.stopped) return;
           await uploadSingle(key, bytes);
+          const meta = manifest.blobs[key];
+          const hash = meta?.sha256 ?? meta?.md5 ?? String(meta?.size ?? 0);
+          this.syncedBlobHashes.set(key, hash);
         }
       },
       this.ac.signal,
@@ -925,13 +1031,23 @@ export class CloudSyncEngine {
       LARGE_BLOB_CONCURRENCY,
       async key => {
         const bytes = await readSyncBlob(key, {dataDir: this.opts.dataDir});
-        if (bytes) await uploadSingle(key, bytes);
+
+        if (bytes) {
+          await uploadSingle(key, bytes);
+          const meta = manifest.blobs[key];
+          const hash = meta?.sha256 ?? meta?.md5 ?? String(meta?.size ?? 0);
+          this.syncedBlobHashes.set(key, hash);
+        }
       },
       this.ac.signal,
     );
   }
 
-  private async downloadBlobs(keys: readonly string[]): Promise<void> {
+  private async downloadBlobs(
+    keys: readonly string[],
+    conflictKeys: ReadonlySet<string>,
+    remoteManifest: SyncManifest,
+  ): Promise<void> {
     await runWithConcurrency(
       keys,
       LARGE_BLOB_CONCURRENCY,
@@ -961,7 +1077,24 @@ export class CloudSyncEngine {
         });
 
         if (bytes && !this.stopped) {
-          await writeSyncBlob(key, bytes, {dataDir: this.opts.dataDir});
+          if (conflictKeys.has(key)) {
+            // Preserve both versions when the same blob path was edited locally and on Cloud.
+            const dot = key.lastIndexOf('.');
+            const slash = key.lastIndexOf('/');
+            const conflictKey =
+              dot > slash
+                ? `${key.slice(0, dot)}.cloud-conflict${key.slice(dot)}`
+                : `${key}.cloud-conflict`;
+
+            await writeSyncBlob(conflictKey, bytes, {
+              dataDir: this.opts.dataDir,
+            });
+          } else {
+            await writeSyncBlob(key, bytes, {dataDir: this.opts.dataDir});
+            const meta = remoteManifest.blobs[key];
+            const hash = meta?.sha256 ?? meta?.md5 ?? String(meta?.size ?? 0);
+            this.syncedBlobHashes.set(key, hash);
+          }
         }
       },
       this.ac.signal,

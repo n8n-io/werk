@@ -514,6 +514,7 @@ export class AccountHosts {
     mode: 'merge' | 'replace' = 'merge',
     clientHostId?: string,
     origin?: string,
+    preferIncoming = false,
   ): Promise<SyncMetaResult> {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
@@ -534,7 +535,9 @@ export class AccountHosts {
       };
     }
 
-    const result = await importSyncMeta(targetStorage, meta, mode, cipher);
+    const result = await importSyncMeta(targetStorage, meta, mode, cipher, {
+      preferIncoming,
+    });
 
     const warm = this.hosts.get(accountId);
 

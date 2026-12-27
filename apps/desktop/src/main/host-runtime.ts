@@ -311,6 +311,7 @@ export class HostRuntime {
     this.remoteStorage = next;
 
     if (this.deps.server) {
+      this.deps.server.setRemoteStorage(next);
       await this.deps.server.call('setAccount', next ?? null);
 
       return;

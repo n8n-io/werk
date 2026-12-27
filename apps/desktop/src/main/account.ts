@@ -415,8 +415,16 @@ export class AccountManager {
   private load(): void {
     const loaded = loadAccountState(this.dataDir());
     this.serverUrl = loaded.serverUrl;
-    this.session = loaded.session;
     this.hasUnreadableSession = Boolean(loaded.hasUnreadableSession);
+
+    // Do not auto-start background uploads for legacy sessions where the user previously
+    // signed in with auto-sync disabled and never completed initial sync.
+    if (loaded.session?.synced === false) {
+      this.session = null;
+      this.save();
+    } else {
+      this.session = loaded.session;
+    }
 
     if (loaded.hasUnreadableSession && loaded.loadError) {
       this.unexpectedSignOut = {

@@ -127,6 +127,15 @@ export class ServerProcess {
     return this.peer.call(name, args) as Promise<T>;
   }
 
+  /** Updates the saved remote storage config so any future crash-restart uses the latest account state. */
+  setRemoteStorage(remoteStorage: ServerStart['remoteStorage']): void {
+    if (!this.config) return;
+
+    this.config = remoteStorage
+      ? {...this.config, remoteStorage}
+      : {...this.config, remoteStorage: undefined};
+  }
+
   /** Tells the running server, if there is one. */
   push(name: MainPush, payload: unknown): void {
     this.peer?.push(name, payload);
