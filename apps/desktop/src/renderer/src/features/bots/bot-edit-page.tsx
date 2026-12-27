@@ -956,10 +956,7 @@ function ModFreeTextFieldInput({
         setDraft(raw);
         onChange(parseFreeTextValues(raw));
       }}
-      onBlur={() => {
-        if (draft !== null) onChange(parseFreeTextValues(draft));
-        setDraft(null);
-      }}
+      onBlur={() => setDraft(null)}
       className="h-7 w-36 type-caption"
     />
   );
