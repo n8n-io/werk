@@ -309,14 +309,14 @@ test(
     assert.equal(down.status, 200);
     const downloaded = (await down.json()) as {
       version: number;
-      collections: {workspaces: {id: string}[]};
+      collections: {projects: {id: string}[]};
       documents: Record<string, string>;
       threads: Record<string, string>;
     };
 
     assert.equal(downloaded.version, 1);
     assert.ok(
-      downloaded.collections.workspaces.some(p => p.id === 'proj-local-1'),
+      downloaded.collections.projects.some(p => p.id === 'proj-local-1'),
     );
 
     assert.ok(downloaded.threads['thread-local-1']);
