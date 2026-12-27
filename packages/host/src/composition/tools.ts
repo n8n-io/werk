@@ -399,6 +399,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(settings.featureFlag('mods') && {
               mods: modAppTool(ctx.mods, {
                 bot: isBot,
+                workspaceId: project.id,
                 inspect: env.desktop?.inspectPage,
               }),
             }),
@@ -420,7 +421,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           });
 
     const modsEnabled = !headless && settings.featureFlag('mods');
-    const modToolCtx = {threadId, projectId: project.id, isBot};
+    const modToolCtx = {
+      threadId,
+      workspaceId: project.id,
+      projectId: project.id,
+      isBot,
+    };
+
     const modNamespaces = modsEnabled
       ? ctx.mods.toolNamespaces(modToolCtx)
       : [];
@@ -485,6 +492,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? ctx.mods
             .threadPromptAdditions({
               threadId,
+              workspaceId: project.id,
               projectId: project.id,
               branch: store.worktreeOf(project.id, threadId)?.name,
               workspaceDirs: store.mounts(project.id, threadId),

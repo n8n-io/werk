@@ -151,6 +151,11 @@ export interface ModGroup {
   name: string;
 }
 
+export interface ModWorkspaceOption {
+  id: string;
+  name: string;
+}
+
 export interface ModFile {
   name: string;
   content: string;
@@ -188,6 +193,8 @@ export interface ModView {
   folderPath: string;
   groupId: string;
   enabled: boolean;
+  /** Workspace IDs where this mod is enabled; absent means enabled for all workspaces. */
+  enabledWorkspaces?: string[];
   approved: boolean;
   status: ModStatus;
   error?: string;
@@ -196,6 +203,8 @@ export interface ModView {
   mcp?: Record<string, string[]>;
   mcpSlots?: ModMcpSlotBindingView[];
   settings: ModSettingView[];
+  /** Stored per-workspace setting overrides, keyed by workspace ID then setting key. */
+  workspaceSettings?: Record<string, Record<string, ModSettingValue>>;
   secrets: ModSecretView[];
   hasHost: boolean;
   rpcMethods: string[];
@@ -206,6 +215,8 @@ export interface ModView {
 export interface ModsView {
   mods: ModView[];
   groups: ModGroup[];
+  /** Available workspaces that a mod can be scoped to. */
+  workspaces: ModWorkspaceOption[];
   paused: boolean;
   userDir: string;
 }
@@ -215,6 +226,13 @@ export const ModSetEnabledInput = z.object({
   enabled: z.boolean(),
 });
 export type ModSetEnabledInput = z.infer<typeof ModSetEnabledInput>;
+
+export const ModSetWorkspacesInput = z.object({
+  id: ModId,
+  /** Workspace IDs where this mod is enabled, or `null` for all workspaces. */
+  workspaceIds: z.array(z.string().min(1).max(120)).max(200).nullable(),
+});
+export type ModSetWorkspacesInput = z.infer<typeof ModSetWorkspacesInput>;
 
 export const ModSetGroupInput = z.object({
   id: ModId,
@@ -231,7 +249,9 @@ export type ModSetSecretsInput = z.infer<typeof ModSetSecretsInput>;
 
 export const ModSetSettingsInput = z.object({
   id: ModId,
-  /** Map of setting key -> new value (`null` resets the key to its manifest default). */
+  /** When set, saves or resets setting overrides for this workspace only. */
+  workspaceId: z.string().min(1).max(120).optional(),
+  /** Map of setting key -> new value (`null` resets the key to its global value or manifest default). */
   settings: z.record(z.string(), z.union([ModSettingValue, z.null()])),
 });
 export type ModSetSettingsInput = z.infer<typeof ModSetSettingsInput>;
@@ -257,6 +277,7 @@ export const ModRpcInput = z.object({
   id: ModId,
   method: z.string().min(1).max(80),
   payload: z.unknown().optional(),
+  workspaceId: z.string().min(1).max(120).optional(),
 });
 export type ModRpcInput = z.infer<typeof ModRpcInput>;
 
@@ -430,6 +451,8 @@ export interface ModStatusPillContribution {
   detail?: string;
   icon?: string;
   tone?: ModUiTone;
+  /** Only shown when this workspace is active; in every enabled workspace when absent. */
+  workspaceId?: string;
   rpcMethod?: string;
   rpcPayload?: unknown;
 }
@@ -445,6 +468,8 @@ export interface ModComposerBannerContribution {
   tone: ModUiTone;
   /** Only shown in this thread; in every thread when absent. */
   threadId?: string;
+  /** Only shown in this workspace; in every enabled workspace when absent. */
+  workspaceId?: string;
   action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
 }
 
@@ -452,6 +477,8 @@ export interface ModComposerBannerContribution {
 export interface ModUiSnapshot {
   /** Active mods allowed to open local tools in the signed-in browser. */
   browserOpenModIds?: string[];
+  /** Per-mod workspace allowlist for active mods restricted to specific workspaces (absent = all workspaces). */
+  enabledWorkspaces?: Record<string, string[]>;
   panels: ModPanelContribution[];
   railPages: ModRailContribution[];
   artifacts?: ModArtifactContribution[];
@@ -467,6 +494,7 @@ export interface ModUiSnapshot {
 /** Active UI context passed from the renderer when rendering a mod slot or running a mod UI action. */
 export const ModRenderContext = z.object({
   threadId: z.string().optional(),
+  workspaceId: z.string().optional(),
   projectId: z.string().optional(),
   workspacePath: z.string().optional(),
   branch: z.string().optional(),

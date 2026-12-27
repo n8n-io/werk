@@ -356,6 +356,7 @@ export const invokeChannels = {
   modsRefresh: 'mods:refresh',
   modsRetry: 'mods:retry',
   modsSetEnabled: 'mods:set-enabled',
+  modsSetWorkspaces: 'mods:set-workspaces',
   modsApprove: 'mods:approve',
   modsSetGroup: 'mods:set-group',
   modsSetSecrets: 'mods:set-secrets',

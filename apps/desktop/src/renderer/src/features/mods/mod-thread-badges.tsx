@@ -4,7 +4,7 @@ import {cn} from '@/lib/utils';
 
 import {ModBoundary} from './mod-boundary';
 import {splitBadges} from './mod-display';
-import {modIcon, useModUiContext} from './use-mod-ui';
+import {isModEnabledForWorkspace, modIcon, useModUiContext} from './use-mod-ui';
 
 const BADGE_TONE: Record<ModUiTone, string> = {
   neutral: 'bg-surface-soft text-muted-ink',
@@ -16,16 +16,24 @@ const BADGE_TONE: Record<ModUiTone, string> = {
 /** The badges mods put on a thread, wherever it's listed: its sidebar row and its board card. */
 export function ModThreadBadges({
   threadId,
+  workspaceId,
   max = Infinity,
   className,
 }: {
   threadId: string;
+  workspaceId?: string | null;
   /** Where room is short, how many to show before "+2"; the most urgent win. */
   max?: number;
   className?: string;
 }) {
-  const {snapshot} = useModUiContext();
-  const badges = snapshot.threadBadges.filter(b => b.threadId === threadId);
+  const {snapshot, activeWorkspaceId} = useModUiContext();
+  const effectiveWorkspaceId = workspaceId ?? activeWorkspaceId ?? null;
+  const badges = snapshot.threadBadges.filter(
+    b =>
+      b.threadId === threadId &&
+      isModEnabledForWorkspace(snapshot, b.modId, effectiveWorkspaceId),
+  );
+
   if (badges.length === 0) return null;
   const {shown, hidden} = splitBadges(badges, max);
   const rest = hidden.map(b => b.label).join(', ');

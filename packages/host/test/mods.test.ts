@@ -2491,6 +2491,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
   );
 
   const context = {projectId: 'p1'};
+  const normalizedContext = {projectId: 'p1', workspaceId: 'p1'};
   assert.deepEqual(
     await h.manager.runUiAction({
       modId: 'probe',
@@ -2498,7 +2499,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
       itemId: 'same',
       context,
     }),
-    ['source', context],
+    ['source', normalizedContext],
   );
 
   assert.deepEqual(
@@ -2508,7 +2509,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
       itemId: 'same',
       context,
     }),
-    ['workspace', context],
+    ['workspace', normalizedContext],
   );
 
   await h.manager.setEnabled('probe', false);

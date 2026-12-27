@@ -153,6 +153,7 @@ import {
   ModRenameGroupInput,
   ModRpcInput,
   ModSetEnabledInput,
+  ModSetWorkspacesInput,
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
@@ -1785,6 +1786,8 @@ export const invokes = {
   modsRetry: returns<ModsView>()(z.tuple([ModId])),
   /** Turns a mod on or off. */
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Sets which workspaces a mod is enabled for (null = all workspaces). */
+  modsSetWorkspaces: returns<ModsView>()(z.tuple([ModSetWorkspacesInput])),
   /** Approves a workspace mod (and optionally enables it). */
   modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
   /** Moves a mod into another group. */

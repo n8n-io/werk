@@ -91,7 +91,7 @@ export function useModArtifactTabs(
     [kept, availableByKey],
   );
 
-  const has = useCallback((id: string) => kept.some(t => t.id === id), [kept]);
+  const has = useCallback((id: string) => tabs.some(t => t.id === id), [tabs]);
 
   const open = useCallback(
     (input: OpenModArtifactInput): string => {

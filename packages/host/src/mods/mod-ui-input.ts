@@ -81,9 +81,16 @@ function text(value: unknown, field: string, max: number): string {
 }
 
 /** Ids are matched exactly later, so a bad one is refused rather than shortened. */
-export function modUiId(value: unknown, field = 'id'): string {
-  if (typeof value !== 'string' || !value || value.length > MAX_ID) {
-    throw new Error(`"${field}" must be text of 1 to ${MAX_ID} characters`);
+const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function modUiId(value: unknown, field = 'id', max = MAX_ID): string {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > max ||
+    FORBIDDEN_IDS.has(value)
+  ) {
+    throw new Error(`"${field}" must be text of 1 to ${max} characters`);
   }
 
   return value;
@@ -340,6 +347,10 @@ export function cleanStatusPill(input: unknown): ModStatusPillInput {
     detail: optionalText(pill.detail, 120),
     icon: optionalText(pill.icon, MAX_ICON),
     tone: tone(pill.tone),
+    // Refused when wrong, not ignored: a pill for one workspace mustn't end up in all of them.
+    ...(pill.workspaceId === undefined
+      ? {}
+      : {workspaceId: modUiId(pill.workspaceId, 'workspaceId', 120)}),
     ...(pill.rpcMethod === undefined
       ? {}
       : {
@@ -359,11 +370,14 @@ export function cleanComposerBanner(input: unknown): ModComposerBannerInput {
     detail: optionalText(banner.detail, 120),
     icon: optionalText(banner.icon, MAX_ICON),
     tone: tone(banner.tone),
-    // Refused when wrong, not ignored: a banner for one thread mustn't end up in all of them.
+    // Refused when wrong, not ignored: a banner for one thread or workspace mustn't end up in all of them.
     threadId:
       banner.threadId === undefined
         ? undefined
         : modUiId(banner.threadId, 'threadId'),
+    ...(banner.workspaceId === undefined
+      ? {}
+      : {workspaceId: modUiId(banner.workspaceId, 'workspaceId', 120)}),
     action: action && {
       label: text(action.label, 'action.label', 24),
       rpcMethod: modUiId(action.rpcMethod, 'action.rpcMethod'),
