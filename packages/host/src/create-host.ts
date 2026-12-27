@@ -1,4 +1,4 @@
-import {BIFROST_PROVIDER_ID} from '@n8n-werk/core';
+import {BIFROST_PROVIDER_ID, isLocalProvider} from '@n8n-werk/core';
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 
 import {AppContext} from './app-context';
@@ -311,6 +311,29 @@ export async function createHost({
     );
   };
 
+  // An OpenAI-compatible endpoint, such as a LiteLLM proxy, lists its own models and prices, which change on its side, not
+  // with the catalog: asked again on each refresh, so spend is counted at its current rates without opening Settings.
+  // Local model servers (Ollama, LM Studio…) are left alone: they price nothing. A custom endpoint is asked wherever it
+  // is, since a LiteLLM proxy often runs on this machine or the company network; one that's down fails fast.
+  const refreshEndpoints = async () => {
+    if (env.ephemeral) return;
+
+    // One that can't be reached keeps the list it had.
+    await Promise.allSettled(
+      settings.credentials
+        .filter(
+          c =>
+            c.adapter === 'openai-compatible' &&
+            c.providerId !== BIFROST_PROVIDER_ID &&
+            c.authKind !== 'chatgpt-subscription' &&
+            c.authKind !== 'claude-subscription' &&
+            c.baseURL &&
+            !isLocalProvider(c.providerId),
+        )
+        .map(async c => handlers.discoverCredentialModels(c.id)),
+    );
+  };
+
   let catalogTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
 
@@ -336,7 +359,10 @@ export async function createHost({
           if (disposed) return;
           refreshGateways();
           // Nothing new was downloaded, e.g. offline: subscriptions are asked once it is.
-          if (downloadedAt !== previous) await refreshSubscriptions();
+          await Promise.all([
+            refreshEndpoints(),
+            downloadedAt !== previous ? refreshSubscriptions() : undefined,
+          ]);
         })
         .finally(() => {
           refreshing = false;

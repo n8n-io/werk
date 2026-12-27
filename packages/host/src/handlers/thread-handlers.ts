@@ -72,6 +72,8 @@ type ThreadHandlers = Pick<
   | 'openBoard'
   | 'prefetchThread'
   | 'coverThread'
+  | 'setThreadLayout'
+  | 'ackPaneCommand'
   | 'renameThread'
   | 'pinThread'
   | 'deleteThread'
@@ -393,6 +395,12 @@ export function threadHandlers(
 
     coverThread(covered) {
       ctx.coverThread(covered);
+    },
+    setThreadLayout(threadId, layout) {
+      ctx.setThreadLayout(threadId, layout);
+    },
+    ackPaneCommand(ack) {
+      ctx.ackPaneCommand(ack);
     },
 
     renameThread(id, title) {

@@ -345,6 +345,7 @@ function botToInput(bot: Bot, overrides?: Partial<BotInput>): BotInput {
     access: bot.access,
     rules: bot.rules,
     folders: bot.folders,
+    ...(bot.workspaces?.length && {workspaces: bot.workspaces}),
     policy: bot.policy,
     model: bot.model,
     ...(bot.canCreateBots !== undefined && {

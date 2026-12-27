@@ -74,6 +74,18 @@ async function makeBots(now: {t: number}, maxDepth?: () => number) {
   return {bots, sent, invalidated};
 }
 
+test('workspaces persist deduplicated; an empty list means every workspace and is not kept', async () => {
+  const {bots} = await makeBots({t: NINE});
+  const a = bots.save(null, {...input, workspaces: ['w1', 'w1', 'w2']});
+  assert.deepEqual(bots.all().find(x => x.id === a.id)?.workspaces, [
+    'w1',
+    'w2',
+  ]);
+
+  bots.save(a.id, {...input, workspaces: []});
+  assert.equal(bots.all().find(x => x.id === a.id)?.workspaces, undefined);
+});
+
 test('flat and sibling moves persist, clamping indices and keeping children attached', async () => {
   const {bots} = await makeBots({t: NINE});
   const a = bots.save(null, input);

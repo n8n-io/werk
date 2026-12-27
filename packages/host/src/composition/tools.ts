@@ -39,6 +39,11 @@ import {
 } from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
 import {modAppTool} from '../mods/mod-tool';
+import {
+  filterActiveModArtifacts,
+  workspaceLayoutProvider,
+} from '../panes/layout-context';
+import {paneAppTool} from '../panes/pane-tool';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import {NEW_THREAD_TITLE} from '../stores/workspace/thread-index';
@@ -398,6 +403,25 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 inspect: env.desktop?.inspectPage,
               }),
             }),
+            ...(!reviewer && {
+              panes: paneAppTool({
+                threadId,
+                getLayout: () => ctx.threadLayout(threadId),
+                modsEnabled: () => !headless && settings.featureFlag('mods'),
+                getActiveModArtifacts: () => {
+                  if (!settings.featureFlag('mods')) return [];
+                  const ui = ctx.mods.uiSnapshot();
+
+                  return filterActiveModArtifacts(
+                    ui.artifacts,
+                    ui.enabledWorkspaces,
+                    project.id,
+                  );
+                },
+                emitCommand: command => ctx.dispatchPaneCommand(command),
+                markAgentAction: () => ctx.markAgentLayoutAction(threadId),
+              }),
+            }),
             ...(!isBot && {
               bots: botSettings.tools.werk_bots,
               ...(boardTool && {board: boardTool.tools.werk_board}),
@@ -516,9 +540,25 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         : {}),
     };
 
+    const layoutProvider = workspaceLayoutProvider({
+      getLayout: () => ctx.threadLayout(threadId),
+      getActiveModArtifacts: () => {
+        if (headless || !settings.featureFlag('mods')) return [];
+        const ui = ctx.mods.uiSnapshot();
+
+        return filterActiveModArtifacts(
+          ui.artifacts,
+          ui.enabledWorkspaces,
+          project.id,
+        );
+      },
+      getAgentActionTime: () => ctx.agentLayoutActionTime(threadId),
+    });
+
     const tools = mergeProviders(
       harness,
       modThreadProvider,
+      layoutProvider,
       ...(attribution
         ? [{tools: {}, notes: attributionNotes} as ToolProvider]
         : []),
@@ -626,8 +666,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             browserTools({
               browser: env.desktop.browser.forThread(threadId),
               threadDir: store.attachmentsDir(threadId),
-              onOpen: () =>
-                ctx.telemetry.track('browser_opened', {source: 'agent'}),
+              onOpen: () => {
+                ctx.markAgentLayoutAction(threadId);
+                ctx.telemetry.track('browser_opened', {source: 'agent'});
+              },
             }),
           ]
         : ctx.isCloudThread(threadId)
@@ -703,9 +745,9 @@ export function displayTools({
     body: [
       'Several visual surfaces can render directly in the conversation instead of walls of text or ASCII art. Choose the one that fits what the user needs to see or do:',
       `- \`show_view\` (${viewWhere}): a native inline card in the reply built from the app's own UI components (rows, stats, tables, charts, forms, choices, buttons). Non-blocking: buttons send a follow-up message or open a link (\`werk://thread/<id>\` or URL). Fits scannable lists, statuses, comparisons, numbers, or quick picks attached to data.`,
-      "- `show_page` with `html` (in the tool catalog's `display` namespace): renders inline inside the reply at chat width, auto-sized, following the app's light or dark theme via the canvas kit, with a pop-out button. Load the `canvas` skill before calling it so you use the kit's helpers and theme variables instead of raw colours. Fits flows, diagrams (including Mermaid: raw markdown ```mermaid fences do not render in chat), charts, and visual explanations.",
-      "- `show_page` with `dir` (in the tool catalog's `display` namespace): renders as a thumbnail card (or side-by-side `pages[]` tabs) that opens full size in a tab or split pane from static files built into this thread's pages folder (sandboxed, no network). Load the `prototype` skill before calling it. Fits interactive prototypes, real component renders, before/after UI options, and rich standalone HTML pages.",
-      "- `show_code_guide` (in the tool catalog's `display` namespace): opens a side-by-side interactive code walkthrough with snapshotted files, ordered line-range notes, a jump navigator, and optional per-step diagrams. Fits explaining an implementation or walking through source files.",
+      "- `show_page` with `html` (in the tool catalog's `display` namespace): renders inline directly inside your chat reply at chat width, auto-sized, following the app's light or dark theme via the canvas kit, with a pop-out button (do not open it in a separate pane unless needed). Load the `canvas` skill before calling it so you use the kit's helpers and theme variables instead of raw colours. Fits flows, diagrams (including Mermaid: raw markdown ```mermaid fences do not render in chat), charts, and visual explanations.",
+      "- `show_page` with `dir` (in the tool catalog's `display` namespace): renders as a UI thumbnail card in chat (does not auto-open in a pane; the card is enough unless opening it via `werk_panes` is helpful or asked for) from static files built into this thread's pages folder (sandboxed, no network). Load the `prototype` skill before calling it. Fits interactive prototypes, real component renders, before/after UI options, and rich standalone HTML pages.",
+      "- `show_code_guide` (in the tool catalog's `display` namespace): renders as a UI card in chat for a side-by-side interactive code walkthrough with snapshotted files, ordered line-range notes, a jump navigator, and optional per-step diagrams (does not auto-open in a pane; the card is enough unless asked). Fits explaining an implementation or walking through source files.",
       ...(canAskUser
         ? [
             "- `ask_user`: a blocking mid-turn question card that waits for the user's answer before you continue. Fits decisions or missing details you need before acting.",

@@ -63,9 +63,7 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
-import {computeBotWaitingMap} from '@/features/bots/bot-tree';
-import {showBrowserPeek} from '@/features/browser/agent-ask';
-import {BrowserPeek} from '@/features/browser/browser-peek';
+import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
 import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
@@ -343,6 +341,7 @@ import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
 import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
+import {useAgentPanes} from './use-agent-panes';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
 import {useCheckoutGit} from './use-checkout-git';
@@ -1120,6 +1119,21 @@ export function App() {
   const currentFrontCover = frontCover(view);
   const activeWorkspaceId = currentProject?.id ?? null;
 
+  // A bot can be listed in only some workspaces' sidebars; Bots in the rail always lists every one. The column's
+  // workspace decides, not the open thread's, so a bot's own conversation (in its own place) keeps the same list.
+  const sidebarWorkspaceId =
+    column.section.kind === 'workspace' ? column.section.workspaceId : null;
+
+  const sidebarBots = useMemo(
+    () =>
+      botsInWorkspace(
+        botsView?.bots ?? [],
+        sidebarWorkspaceId,
+        new Set((listed ?? workspace)?.workspaces.map(w => w.id)),
+      ),
+    [botsView?.bots, sidebarWorkspaceId, listed, workspace],
+  );
+
   const workspaceModPanels = useMemo(
     () =>
       modUi.snapshot.panels.filter(p =>
@@ -1276,6 +1290,11 @@ export function App() {
     else openReviews.current.delete(threadId);
   }, [threadId, showChanges, reviewBehind, reviewMode]);
 
+  const onAgentBrowserOpenRef = useRef<((id: string) => void) | null>(null);
+  const handleAgentBrowserOpen = useCallback((id: string) => {
+    onAgentBrowserOpenRef.current?.(id);
+  }, []);
+
   const tabs = useThreadTabs({
     threadId,
     explorerKey,
@@ -1288,6 +1307,7 @@ export function App() {
     items: transcript.items,
     running: transcript.running,
     setActiveTabId,
+    onAgentBrowserOpen: handleAgentBrowserOpen,
   });
 
   const {
@@ -2317,10 +2337,10 @@ export function App() {
         dispatch({type: 'leave'});
         const id = tabs.modArtifactTabs.open(input);
 
-        if (input.split && !split) {
-          panes.splitOff(id, panes.chatPane, 'right');
-        } else {
+        if (input.split === false) {
           setActiveTabId(id);
+        } else {
+          panes.placeTab(id, {focus: true});
         }
       },
     });
@@ -2387,6 +2407,68 @@ export function App() {
   useEffect(() => {
     void host.coverThread(threadCovered);
   }, [threadCovered]);
+
+  const closeTabNowRef = useRef<(id: string) => void>(() => {});
+  const marksOf = marks.of;
+  const isPinnedTab = useCallback(
+    (id: string) => Boolean(marksOf(id)?.pinned),
+    [marksOf],
+  );
+
+  const openAgentBrowserUrl = useCallback(
+    async (url: string): Promise<string | null> => {
+      if (!local) return null;
+      const id = await browserTabs.open('mod');
+      if (!id) return null;
+      await local.browserNavigate(id, url);
+
+      return id;
+    },
+    [local, browserTabs],
+  );
+
+  const closeTabFromAgent = useCallback((id: string) => {
+    closeTabNowRef.current(id);
+  }, []);
+
+  const agentPanes = useAgentPanes({
+    threadId,
+    running: transcript.running,
+    cloudThread,
+    targetWorkspaceId: targetWorkspaceForOpening(),
+    canSplit: !isMobile,
+    leftSidebarOpen: isSidebarOpen('main'),
+    rightSidebarOpen: Boolean(
+      panelOpen || requestsOpen || todos.inspectorOpen || mods.inspectorOpen,
+    ),
+    panes: panes.panes,
+    chatPane: panes.chatPane,
+    focusedPane: panes.focus,
+    activeTabId,
+    artifacts,
+    artifactTabs: artifactTabs.tabs,
+    modArtifactTabs: tabs.modArtifactTabs.tabs,
+    fileTabs: fileTabs.tabs,
+    commandTabs: commandTabs.tabs,
+    browserTabs: browserTabs.tabs,
+    toolTabs: tabs.toolTabs,
+    modSnapshot: modUi.snapshot,
+    isPinned: isPinnedTab,
+    paneOf: panes.paneOf,
+    placeTab: panes.placeTab,
+    openArtifactTab,
+    openFileTab,
+    openProjectFile,
+    revealFileLine,
+    openModArtifactTab: tabs.modArtifactTabs.open,
+    openBrowserUrl: openAgentBrowserUrl,
+    closeTabNow: closeTabFromAgent,
+    leaveOverlay: leavePage,
+  });
+
+  useEffect(() => {
+    onAgentBrowserOpenRef.current = agentPanes.onAgentBrowserOpen;
+  }, [agentPanes.onAgentBrowserOpen]);
 
   const botConversations = useMemo(
     () => new Map(botsView?.bots.map(b => [b.id, b.threadId])),
@@ -3057,6 +3139,7 @@ export function App() {
       : undefined;
 
   const columnShown = isSidebarOpen('main');
+
   const toggleSidebar = () => toggleSidebarIn('main');
 
   // The bot currently open in the main pane (its conversation or settings), highlighted in the Bots section.
@@ -4521,17 +4604,8 @@ export function App() {
     terminalCwds,
   });
 
-  // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it:
-  // from another pane it goes back to the chat's, behind it. A file with unsaved edits comes to the front and asks
-  // whether to save them first.
+  // A file with unsaved edits comes to the front and asks whether to save them first.
   const closeStripTab = (id: string) => {
-    if (id === tabs.peekBrowser?.id) {
-      if (panes.paneOf(id)?.id !== panes.chatPane)
-        panes.moveTo(id, panes.chatPane);
-
-      return toChat();
-    }
-
     const file = fileTabs.tabs.find(t => t.id === id);
 
     if (file && !file.pick && unsavedPaths.has(file.path)) {
@@ -4563,7 +4637,9 @@ export function App() {
       closeTab(id);
     });
 
-  const isPinned = (id: string) => Boolean(marks.of(id)?.pinned);
+  // Route agent close commands through closeStripTab so unsaved file edits prompt the user.
+  closeTabNowRef.current = closeStripTab;
+  const isPinned = isPinnedTab;
 
   /** A pane's tabs but the chat, as its strip lists them: the pinned ones first. */
   const tabsOf = (pane: ShownPane) =>
@@ -4574,7 +4650,7 @@ export function App() {
 
   /** Whether a tab's menu may close it along with others: not a pinned tab, nor the page the agent still works in. */
   const closesWithOthers = (id: string) =>
-    !isPinned(id) && id !== tabs.peekBrowser?.id;
+    !isPinned(id) && id !== tabs.agentBrowser?.id;
 
   /** What Close others closes: every closable tab in the pane except `keep`, the tab that was right-clicked. */
   const othersOf = (pane: ShownPane, keep: string) =>
@@ -7293,10 +7369,6 @@ export function App() {
     };
   };
 
-  // The agent's page is already in view in a pane of its own.
-  const peekInView =
-    tabs.peekBrowser !== undefined && slotOf(tabs.peekBrowser.id).shown;
-
   const mainNav = {
     openHub,
     leaveBotPage,
@@ -7555,39 +7627,6 @@ export function App() {
                 />
               </div>
             </BackdropHostContext.Provider>
-
-            {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
-              capture the page every second or so, and capturing a page that's on screen makes it blink. Not while
-              an approval or question card waits in the chat (including relayed asks in bot chats), whose buttons it
-              would cover. */}
-            {showBrowserPeek({
-              hasPeek: Boolean(tabs.peekBrowser),
-              chatCovered,
-              peekInView,
-              ask: tabs.browserAsk,
-              relayedAskWaiting: Boolean(
-                (openBotOf &&
-                  botWaitingMap.get(openBotOf.id)?.delegatedWaiting.length) ||
-                botRequests?.some(r => r.state === 'needs-you'),
-              ),
-              showingProjectPage,
-              hasProject: Boolean(project),
-              hasItems,
-            }) &&
-              tabs.peekBrowser && (
-                // Lined up with the composer's right edge, just above it.
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
-                  <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
-                    <BrowserPeek
-                      tab={tabs.peekBrowser}
-                      minimized={tabs.peekMinimized}
-                      onToggleMinimized={tabs.togglePeekMinimized}
-                      onOpen={() => selectTab(tabs.peekBrowser!.id)}
-                      onClose={tabs.closePeek}
-                    />
-                  </div>
-                </div>
-              )}
           </div>
 
           {!showingProjectPage && project && session.error && hasItems && (
@@ -8089,7 +8128,8 @@ export function App() {
                       onSettingsTab={selectSettingsTab}
                       botsSection={
                         <BotsSection
-                          bots={botsView?.bots ?? []}
+                          bots={sidebarBots}
+                          allBots={botsView?.bots ?? []}
                           threads={botThreads}
                           maxDepth={settings.botTeamMaxDepth}
                           waitingMap={botWaitingMap}

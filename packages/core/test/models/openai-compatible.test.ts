@@ -229,3 +229,93 @@ test('withMaxCompletionTokensFallback retries once with max_completion_tokens on
   assert.equal(seen[1]!.max_tokens, undefined);
   assert.equal(seen[1]!.max_completion_tokens, 32);
 });
+
+test('discoverOpenAICompatibleModels prices models from a LiteLLM proxy /model/info', async () => {
+  const catalog = snapshotCatalog();
+  const asked: string[] = [];
+
+  const models = await discoverOpenAICompatibleModels(
+    'https://litellm.example.com/v1',
+    'sk-litellm',
+    'custom',
+    catalog,
+    {
+      fetch: async input => {
+        const url = String(input);
+        asked.push(url);
+
+        const body = url.endsWith('/model/info')
+          ? {
+              data: [
+                {
+                  model_name: 'qwen3.8-flash-next',
+                  model_info: {
+                    input_cost_per_token: 0.0000025,
+                    output_cost_per_token: 0.00001,
+                    cache_read_input_token_cost: 2.5e-7,
+                    max_input_tokens: 262144,
+                    max_output_tokens: 32768,
+                    supports_reasoning: true,
+                  },
+                },
+                // Half a price is none.
+                {
+                  model_name: 'unpriced',
+                  model_info: {input_cost_per_token: 1e-6},
+                },
+              ],
+            }
+          : {data: [{id: 'qwen3.8-flash-next'}, {id: 'unpriced'}]};
+
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: {'content-type': 'application/json'},
+        });
+      },
+    },
+  );
+
+  assert.ok(asked.includes('https://litellm.example.com/v1/model/info'));
+  assert.ok(models);
+  const qwen = models.find(m => m.id === 'qwen3.8-flash-next')!;
+  assert.deepEqual(qwen.cost, {input: 2.5, output: 10, cacheRead: 0.25});
+  assert.equal(qwen.contextWindow, 262144);
+  assert.equal(qwen.maxOutput, 32768);
+  assert.equal(qwen.capabilities?.reasoning, true);
+  assert.equal(models.find(m => m.id === 'unpriced')!.cost, undefined);
+
+  // The price travels into the model's config, where nothing in the catalog would price it.
+  const config = configFromOpenAICompatibleModel(
+    'custom',
+    'LiteLLM',
+    qwen.id,
+    catalog,
+    qwen,
+    'https://litellm.example.com/v1',
+  );
+
+  assert.deepEqual(config.price, {input: 2.5, output: 10, cacheRead: 0.25});
+});
+
+test('discoverOpenAICompatibleModels still lists models when /model/info is missing', async () => {
+  const models = await discoverOpenAICompatibleModels(
+    'https://api.example.com/v1',
+    undefined,
+    'custom',
+    snapshotCatalog(),
+    {
+      fetch: async input =>
+        String(input).endsWith('/model/info')
+          ? new Response('not found', {status: 404})
+          : new Response(JSON.stringify({data: [{id: 'some-model'}]}), {
+              status: 200,
+              headers: {'content-type': 'application/json'},
+            }),
+    },
+  );
+
+  assert.deepEqual(
+    models?.map(m => [m.id, m.cost]),
+    [['some-model', undefined]],
+  );
+});

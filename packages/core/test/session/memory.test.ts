@@ -3278,6 +3278,59 @@ test('condense catches up a multi-chunk backlog even after a prior observer fail
   assert.doesNotMatch(textOf(model.doStreamCalls[0]!.prompt), /aaaa/);
 });
 
+test('a retried observation reads a smaller batch than the one that failed, and skips the rewrite', async () => {
+  const {sandbox} = tempSandbox();
+  const seed = new Session({
+    model: new MockLanguageModelV4({
+      doStream: Array.from({length: 7}, (_, i) => textStep(`Reply ${i}.`)),
+    }),
+    memory: false,
+    sandbox,
+    onEvent: () => {},
+  });
+
+  for (let i = 0; i < 7; i++) {
+    await seed.run(`turn ${i} ${'a'.repeat(35_000)}`);
+  }
+
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      // A slow model running out of time, as the first try did in WERK-90.
+      if (calls === 1)
+        throw new Error('The operation was aborted due to timeout');
+
+      return reply(`<observations>\n* 🔴 Batch ${calls}\n</observations>`, 50);
+    },
+  });
+
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Done.')]}),
+    history: [...seed.history],
+    contextWindow: 100_000,
+    memory: {
+      model: {model: observer, contextWindow: 100_000},
+      observeAtShare: 0.1,
+      retryMs: 1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('go');
+  await session.settled();
+  await new Promise(r => setTimeout(r, 20));
+  await session.settled();
+
+  assert.ok(calls >= 2, `expected a retry, got ${calls} calls`);
+  const sizes = observer.doStreamCalls.map(c => textOf(c.prompt).length);
+  assert.ok(
+    sizes[1]! < sizes[0]! * 0.75,
+    `retry read ${sizes[1]} chars, the failed try ${sizes[0]}`,
+  );
+});
+
 test('observe keeps completed batches when the abort signal fires before reflection', async () => {
   const controller = new AbortController();
   let calls = 0;

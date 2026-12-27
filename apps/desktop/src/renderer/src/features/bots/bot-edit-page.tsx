@@ -88,6 +88,7 @@ import {relativeTime} from '@/lib/relative-time';
 import {BotFacePicker} from './bot-face';
 import {BotImportDialog} from './bot-import-dialog';
 import {BotShareDialog} from './bot-share-dialog';
+import {BotWorkspacesPicker} from './bot-workspaces-picker';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
 const ACCESS: {value: BotAccess | 'off'; label: string; description: string}[] =
@@ -171,6 +172,8 @@ interface Draft {
   access: Record<string, BotAccess>;
   rules: PermissionRule[];
   folders: string[];
+  /** The workspaces whose sidebar lists it, by id; empty for every workspace. */
+  workspaces: string[];
   policy: ApprovalPolicy;
   /** Null until picked here: a new bot then starts on the quick model the host picks. */
   model: string | null;
@@ -198,6 +201,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       access: start.access ?? {},
       rules: start.rules ?? [],
       folders: start.folders ?? [],
+      workspaces: start.workspaces ?? [],
       policy: start.policy,
       model: start.model ?? null,
       routines: start.routines,
@@ -215,6 +219,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       access: {},
       rules: [],
       folders: [],
+      workspaces: [],
       policy: 'ask',
       model: null,
       routines: [],
@@ -232,6 +237,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
     access: bot.access ?? {},
     rules: bot.rules ?? [],
     folders: bot.folders ?? [],
+    workspaces: bot.workspaces ?? [],
     policy: bot.policy,
     model: bot.model ?? null,
     routines: bot.routines.map(({id, prompt, schedule, enabled}) => ({
@@ -967,6 +973,13 @@ export function BotEditPage({
     !models.some(m => m.id === d.model);
 
   const model = missingModel ? null : d.model;
+  // A workspace removed since it was picked is left out; with none left, it shows in every workspace again.
+  // Before the workspaces have loaded, what's picked is kept as it is.
+  const botWorkspaces = d.workspaces ?? [];
+  const shownIn = projects.length
+    ? botWorkspaces.filter(id => projects.some(p => p.id === id))
+    : botWorkspaces;
+
   const botMcpServers = d.mcpServers ?? [];
   const keptServers = botMcpServers.filter(n =>
     servers.some(s => s.name === n),
@@ -1045,6 +1058,7 @@ export function BotEditPage({
         },
         rules: d.rules,
         folders: d.folders,
+        ...(shownIn.length && {workspaces: shownIn}),
         policy: d.policy,
         ...(model && {model}),
         routines: d.routines,
@@ -1220,6 +1234,32 @@ export function BotEditPage({
             ))}
           </SettingsCard>
         </SettingsSection>
+
+        {projects.length > 0 && (
+          <SettingsSection
+            title="Workspaces"
+            hint="Where it shows in the sidebar. Outside a workspace, the sidebar lists every bot."
+          >
+            <SettingsCard>
+              <SettingsRow
+                title="Shows in"
+                description={
+                  shownIn.length === 0
+                    ? 'The sidebar of every workspace.'
+                    : shownIn.length === 1
+                      ? 'Only the sidebar of this workspace.'
+                      : `Only the sidebars of these ${shownIn.length} workspaces.`
+                }
+              >
+                <BotWorkspacesPicker
+                  workspaces={projects}
+                  value={shownIn}
+                  onChange={workspaces => set({workspaces})}
+                />
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
+        )}
 
         <SettingsSection
           title="Automations"

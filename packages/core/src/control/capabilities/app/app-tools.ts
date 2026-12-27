@@ -49,6 +49,8 @@ export interface AppToolsOptions {
   board?: Tool;
   /** Inspecting, reloading on demand, toggling, and testing n8n Werk mods; provided by the host. */
   mods?: Tool;
+  /** Opening, moving, and closing tabs in the thread's split panes; provided by the host. */
+  panes?: Tool;
   /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
   threadsReportBack?: boolean;
   /** Whether workspace projects are on; the agent hears nothing of them when absent or false. */
@@ -89,6 +91,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   if (opts.bots) deferred[APP_TOOLS.bot] = opts.bots;
   if (opts.board) deferred[APP_TOOLS.board] = opts.board;
   if (opts.mods) deferred.werk_mods = opts.mods;
+  if (opts.panes) deferred.werk_panes = opts.panes;
   if (Object.keys(deferred).length === 0) return {tools: {}};
   const setupTools = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -126,8 +129,12 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     ? `\n\nTo send this thread (or a new worktree thread) to the workspace's board, move a board thread to another stage, or send it back with a reason, use ${APP_TOOLS.board} (in the ${WERK_NAMESPACE} namespace). Gated stages pause for the user's approval before advancing.`
     : '';
 
+  const panes = opts.panes
+    ? `\n\nTo open, move, or close a tab in the thread's split panes (a file, saved page/code-guide artifact, browser tab, or active mod artifact), use werk_panes (in the ${WERK_NAMESPACE} namespace). When the user asks to view or open a file side by side or in a split pane, use werk_panes rather than show_code_guide. Target any pane by its ID from # Workspace layout, or split a new pane beside it. Don't auto-open show_page/show_code_guide cards or edited files unless it is genuinely helpful to the user or they asked for it; keep open tabs tidy and set keep_open: false for temporary working tabs.`
+    : '';
+
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. In a thread with Full access (the yolo policy) that isn't doing a bot's work, every change here runs without a card, whatever a tool's description says, except where the user enters a key, signs in, fixes a server or lets saved credentials go somewhere new. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
+  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. In a thread with Full access (the yolo policy) that isn't doing a bot's work, every change here runs without a card, whatever a tool's description says, except where the user enters a key, signs in, fixes a server or lets saved credentials go somewhere new. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}${panes}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
@@ -161,6 +168,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
             : 'inspecting, reloading on demand, toggling, and testing mods',
         ]
       : []),
+    ...(opts.panes ? ['opening, moving, and closing tabs in split panes'] : []),
   ];
 
   const namespace: ToolNamespace = {

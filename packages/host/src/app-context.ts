@@ -27,6 +27,11 @@ import {
 } from '@n8n-werk/mcp';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
+  PaneCommand,
+  PaneCommandAck,
+  ThreadUiLayout,
+} from '@n8n-werk/protocol/host-api/panes';
+import type {
   ModelPricing,
   Placement,
   SessionInfo,
@@ -1873,6 +1878,94 @@ export class AppContext {
     if (focused) this.refreshModelsIfDue?.();
     if (focused && this.attention.seen(this.store.activeThreadId))
       this.broadcastWorkspace();
+  }
+
+  /** Latest pane & sidebar UI layout reported by the renderer, keyed by thread ID. */
+  private readonly threadLayouts = new Map<string, ThreadUiLayout>();
+
+  /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
+  private readonly agentLayoutActionAt = new Map<string, number>();
+
+  /** Pending renderer acknowledgments for host-issued PaneCommands. */
+  private readonly pendingPaneAcks = new Map<
+    string,
+    {
+      resolve: (ack: {ok: boolean; error?: string}) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  private paneReqSeq = 0;
+
+  /** Dispatches a PaneCommand to the renderer and waits for its acknowledgment. */
+  dispatchPaneCommand(
+    command: PaneCommand,
+  ): Promise<{ok: boolean; error?: string}> {
+    this.paneReqSeq += 1;
+    const requestId = `pane-${Date.now()}-${this.paneReqSeq}`;
+
+    // Browser opens wait for navigation (up to 30s); other pane commands complete quickly.
+    const timeoutMs =
+      command.action === 'open' && command.target.kind === 'browser'
+        ? 35_000
+        : 5_000;
+
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.pendingPaneAcks.delete(requestId);
+        resolve({
+          ok: false,
+          error:
+            'Renderer did not acknowledge the pane command (the thread may not be active in the UI).',
+        });
+      }, timeoutMs);
+
+      this.pendingPaneAcks.set(requestId, {resolve, timer});
+      this.events.push('paneCommand', {...command, requestId});
+    });
+  }
+
+  ackPaneCommand(ack: PaneCommandAck): void {
+    const pending = this.pendingPaneAcks.get(ack.requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingPaneAcks.delete(ack.requestId);
+    pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
+  }
+
+  setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
+    // Refresh insertion order for true LRU eviction.
+    this.threadLayouts.delete(threadId);
+    this.threadLayouts.set(threadId, layout);
+
+    if (this.threadLayouts.size > 200) {
+      const oldest = this.threadLayouts.keys().next().value;
+      if (oldest && oldest !== threadId) this.threadLayouts.delete(oldest);
+    }
+  }
+
+  threadLayout(threadId: string): ThreadUiLayout | undefined {
+    return this.threadLayouts.get(threadId);
+  }
+
+  clearThreadLayout(threadId: string): void {
+    this.threadLayouts.delete(threadId);
+    this.agentLayoutActionAt.delete(threadId);
+  }
+
+  markAgentLayoutAction(threadId: string): void {
+    this.agentLayoutActionAt.delete(threadId);
+    this.agentLayoutActionAt.set(threadId, Date.now());
+
+    if (this.agentLayoutActionAt.size > 200) {
+      const oldest = this.agentLayoutActionAt.keys().next().value;
+      if (oldest && oldest !== threadId)
+        this.agentLayoutActionAt.delete(oldest);
+    }
+  }
+
+  agentLayoutActionTime(threadId: string): number {
+    return this.agentLayoutActionAt.get(threadId) ?? 0;
   }
 
   /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */

@@ -77,6 +77,7 @@ export {withOpenAICompatibleDialect} from './intelligence/models/adapters/openai
 export {
   configFromOpenAICompatibleModel,
   discoverOpenAICompatibleModels,
+  endpointPrice,
 } from './intelligence/models/openai-compatible-discovery.ts';
 export {
   detectLocalProviders,
