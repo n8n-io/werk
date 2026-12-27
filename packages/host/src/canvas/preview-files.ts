@@ -114,11 +114,8 @@ const MAX_SYMLINK_DEPTH = 40;
  */
 export function realish(p: string, depth = 0): string {
   try {
-    // On macOS, realpathSync.native returns canonical APFS casing; on Windows, keep realpathSync so 8.3 short paths
-    // stay consistent with os.tmpdir() and other Node path APIs.
-    return process.platform === 'darwin'
-      ? realpathSync.native(p)
-      : realpathSync(p);
+    // realpathSync.native resolves symlinks, canonical APFS casing on macOS, and Windows 8.3 short names.
+    return realpathSync.native(p);
   } catch {
     // A dangling symlink fails realpathSync with ENOENT even though the link itself exists; follow its target so
     // containment checks see where it actually points instead of treating it as a plain folder inside the parent.

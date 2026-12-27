@@ -189,11 +189,8 @@ function foldersRoot(
   if (!statSync(dir, {throwIfNoEntry: false})?.isDirectory())
     throw new Error(`N8N_WERK_FOLDERS must be an existing folder: ${dir}`);
 
-  // Symlinks (and canonical APFS casing on macOS) resolved once, so every check after compares real paths.
-  const realRoot =
-    process.platform === 'darwin'
-      ? realpathSync.native(dir)
-      : realpathSync(dir);
+  // Resolve symlinks, canonical casing, and Windows 8.3 short names once so every check after compares real paths.
+  const realRoot = realpathSync.native(dir);
 
   if (
     insideFoldersRoot(realRoot, dataDir) ||
