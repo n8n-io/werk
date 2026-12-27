@@ -92,8 +92,10 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('open'),
     requestId: z.string().min(1).max(100).optional(),
-    /** When true, no client has this thread active and an inactive client may handle or queue it. */
+    /** When true, no client has this thread active and the assigned inactive client handles or queues it. */
     background: z.boolean().optional(),
+    /** When set on a background command, only the client with this ID should handle it. */
+    targetClientId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     target: PaneOpenTarget,
     pane: z.string().min(1).max(40).optional(),
@@ -104,8 +106,10 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('move'),
     requestId: z.string().min(1).max(100).optional(),
-    /** When true, no client has this thread active and an inactive client may handle or queue it. */
+    /** When true, no client has this thread active and the assigned inactive client handles or queues it. */
     background: z.boolean().optional(),
+    /** When set on a background command, only the client with this ID should handle it. */
+    targetClientId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
     pane: z.string().min(1).max(40).optional(),
@@ -114,8 +118,10 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('close'),
     requestId: z.string().min(1).max(100).optional(),
-    /** When true, no client has this thread active and an inactive client may handle or queue it. */
+    /** When true, no client has this thread active and the assigned inactive client handles or queues it. */
     background: z.boolean().optional(),
+    /** When set on a background command, only the client with this ID should handle it. */
+    targetClientId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
   }),
@@ -128,6 +134,12 @@ export const PaneCommandAck = z.object({
   ok: z.boolean(),
   /** Sent immediately by an active client before awaiting an async open so the host does not fall back to inactive clients. */
   accepted: z.boolean().optional(),
+  /** Sent by an inactive client on phase 1 so the host can assign one background client once no active client owns the thread. */
+  inactive: z.boolean().optional(),
+  /** Stable per-renderer identifier used when the host assigns a background command to one client. */
+  clientId: z.string().min(1).max(100).optional(),
+  /** Whether the reporting client can open built-in desktop browser tabs. */
+  canOpenBrowser: z.boolean().optional(),
   error: z.string().max(500).optional(),
 });
 export type PaneCommandAck = z.infer<typeof PaneCommandAck>;

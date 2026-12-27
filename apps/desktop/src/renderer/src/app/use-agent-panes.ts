@@ -509,12 +509,57 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     [],
   );
 
+  const clientIdRef = useRef<string | null>(null);
+
+  const getClientId = useCallback((): string => {
+    clientIdRef.current ??=
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `client-${Math.random().toString(36).slice(2)}`;
+
+    return clientIdRef.current;
+  }, []);
+
+  // Deduplicate requestIds so a delayed ack or fallback delivery never executes the same command twice.
+  const handledRequestIdsRef = useRef<Set<string>>(new Set());
+
+  const claimRequestId = useCallback((requestId: string | undefined) => {
+    if (!requestId) return true;
+    const seen = handledRequestIdsRef.current;
+    if (seen.has(requestId)) return false;
+    seen.add(requestId);
+
+    if (seen.size > 200) {
+      const oldest = seen.values().next().value;
+      if (oldest) seen.delete(oldest);
+    }
+
+    return true;
+  }, []);
+
   const acceptPaneCommand = useCallback((requestId: string | undefined) => {
     if (!requestId) return;
     void host
       .ackPaneCommand({requestId, ok: true, accepted: true})
       .catch(() => {});
   }, []);
+
+  const reportInactiveCommand = useCallback(
+    (requestId: string | undefined, canOpenBrowser: boolean | undefined) => {
+      if (!requestId) return;
+
+      void host
+        .ackPaneCommand({
+          requestId,
+          ok: true,
+          inactive: true,
+          clientId: getClientId(),
+          ...(canOpenBrowser !== undefined ? {canOpenBrowser} : {}),
+        })
+        .catch(() => {});
+    },
+    [getClientId],
+  );
 
   const deferPlacement = useCallback(
     (
@@ -523,7 +568,24 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       alreadyOpen: boolean,
       prefer?: (id: string) => boolean,
     ) => {
+      const latest = optsRef.current;
       const shouldBeTemp = cmd.keepOpen === false && !alreadyOpen;
+
+      // If the turn already ended while a temporary background browser was navigating, close it right away instead of leaving it open.
+      if (
+        shouldBeTemp &&
+        isBrowserTabId(tabId) &&
+        latest.runningThreadIds &&
+        !latest.runningThreadIds.has(cmd.threadId)
+      ) {
+        if (!latest.isPinned(tabId)) {
+          latest.closeBrowserTab?.(tabId);
+        }
+
+        ackPaneCommand(cmd.requestId, true);
+
+        return;
+      }
 
       if (shouldBeTemp || cmd.keepOpen === true) {
         markTemporary(cmd.threadId, tabId, shouldBeTemp);
@@ -811,8 +873,25 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     (cmd: PaneCommand): Promise<void> => {
       const cur = optsRef.current;
 
-      // Only handle background commands after the host confirmed no client has this thread active.
-      if (!cmd.background) return Promise.resolve();
+      // Phase 1: report that this client does not have the target thread active; wait for host assignment.
+      if (!cmd.background) {
+        reportInactiveCommand(cmd.requestId, cur.canOpenBrowser);
+
+        return Promise.resolve();
+      }
+
+      // Phase 2: only the client assigned by the host handles the background command.
+      if (cmd.targetClientId && cmd.targetClientId !== getClientId()) {
+        return Promise.resolve();
+      }
+
+      if (!claimRequestId(cmd.requestId)) return Promise.resolve();
+
+      if (cmd.action === 'close' && cmd.tabId === CHAT) {
+        ackPaneCommand(cmd.requestId, false, 'Cannot close the chat tab.');
+
+        return Promise.resolve();
+      }
 
       if (cmd.action === 'open' && cmd.target.kind === 'browser') {
         return openBrowserCommand(cmd, cmd.target.url, false, null);
@@ -843,10 +922,13 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     },
     [
       ackPaneCommand,
+      claimRequestId,
       enqueuePending,
+      getClientId,
       markTemporary,
       openBrowserCommand,
       removePendingPlacements,
+      reportInactiveCommand,
     ],
   );
 
@@ -856,16 +938,16 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       const active = Boolean(cur.threadId && cmd.threadId === cur.threadId);
       const startGen = active ? turnGenRef.current : null;
 
-      if (cmd.action === 'close' && cmd.tabId === CHAT) {
-        if (active || cmd.background) {
-          ackPaneCommand(cmd.requestId, false, 'Cannot close the chat tab.');
-        }
-
-        return Promise.resolve();
-      }
-
       if (!active) {
         return handleInactiveCommand(cmd);
+      }
+
+      if (!claimRequestId(cmd.requestId)) return Promise.resolve();
+
+      if (cmd.action === 'close' && cmd.tabId === CHAT) {
+        ackPaneCommand(cmd.requestId, false, 'Cannot close the chat tab.');
+
+        return Promise.resolve();
       }
 
       if (
@@ -927,6 +1009,7 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     },
     [
       ackPaneCommand,
+      claimRequestId,
       handleInactiveCommand,
       markTemporary,
       openBrowserCommand,

@@ -1929,13 +1929,41 @@ export class AppContext {
   private readonly pendingPaneAcks = new Map<
     string,
     {
+      command: PaneCommand;
       resolve: (ack: {ok: boolean; error?: string}) => void;
       timer: ReturnType<typeof setTimeout>;
       fallbackTimer?: ReturnType<typeof setTimeout>;
+      expectedListeners: number;
+      accepted: boolean;
+      backgroundDispatched: boolean;
+      inactiveClients: Array<{clientId?: string; canOpenBrowser?: boolean}>;
     }
   >();
 
   private paneReqSeq = 0;
+
+  private dispatchBackgroundPaneCommand(requestId: string): void {
+    const entry = this.pendingPaneAcks.get(requestId);
+    if (!entry || entry.accepted || entry.backgroundDispatched) return;
+    entry.backgroundDispatched = true;
+
+    if (entry.fallbackTimer) {
+      clearTimeout(entry.fallbackTimer);
+      entry.fallbackTimer = undefined;
+    }
+
+    // Assign the background command to exactly one client, preferring a desktop client that can open browser tabs.
+    const chosen =
+      entry.inactiveClients.find(c => c.canOpenBrowser) ??
+      entry.inactiveClients[0];
+
+    this.events.push('paneCommand', {
+      ...entry.command,
+      requestId,
+      background: true,
+      ...(chosen?.clientId ? {targetClientId: chosen.clientId} : {}),
+    });
+  }
 
   /** Dispatches a PaneCommand to the renderer and waits for its acknowledgment. */
   dispatchPaneCommand(
@@ -1962,19 +1990,22 @@ export class AppContext {
         });
       }, timeoutMs);
 
-      // Give any client currently viewing the target thread first dibs; if none accepts within 150ms, fall back to background handling.
+      // Safety fallback when non-UI subscribers keep listenerCount higher than replying renderers.
       const fallbackTimer = setTimeout(() => {
-        const entry = this.pendingPaneAcks.get(requestId);
-        if (!entry) return;
-        entry.fallbackTimer = undefined;
-        this.events.push('paneCommand', {
-          ...command,
-          requestId,
-          background: true,
-        });
-      }, 150);
+        this.dispatchBackgroundPaneCommand(requestId);
+      }, 1_000);
 
-      this.pendingPaneAcks.set(requestId, {resolve, timer, fallbackTimer});
+      this.pendingPaneAcks.set(requestId, {
+        command,
+        resolve,
+        timer,
+        fallbackTimer,
+        expectedListeners: Math.max(1, this.events.listenerCount),
+        accepted: false,
+        backgroundDispatched: false,
+        inactiveClients: [],
+      });
+
       this.events.push('paneCommand', {
         ...command,
         requestId,
@@ -1988,9 +2019,28 @@ export class AppContext {
     if (!pending) return;
 
     if (ack.accepted) {
+      pending.accepted = true;
+
       if (pending.fallbackTimer) {
         clearTimeout(pending.fallbackTimer);
         pending.fallbackTimer = undefined;
+      }
+
+      return;
+    }
+
+    if (ack.inactive) {
+      if (pending.accepted || pending.backgroundDispatched) return;
+
+      pending.inactiveClients.push({
+        ...(ack.clientId ? {clientId: ack.clientId} : {}),
+        ...(ack.canOpenBrowser !== undefined
+          ? {canOpenBrowser: ack.canOpenBrowser}
+          : {}),
+      });
+
+      if (pending.inactiveClients.length >= pending.expectedListeners) {
+        this.dispatchBackgroundPaneCommand(ack.requestId);
       }
 
       return;
