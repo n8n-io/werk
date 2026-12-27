@@ -71,6 +71,9 @@ function buildSelectionBox(
   inReply: boolean,
 ): HTMLDivElement | null {
   const fragment = range.cloneContents();
+  // Custom file icon themes render decorative <img> inside file chips; strip them before checking for content images.
+  for (const img of fragment.querySelectorAll('[data-file-path] img'))
+    img.remove();
   if (fragment.querySelector('table, img')) return null;
 
   const box = document.createElement('div');
@@ -257,10 +260,28 @@ function markdownList(list: Element): string {
 }
 
 /** Replaces shortened file chips in a cloned HTML fragment with their full paths for rich-text paste. */
-function expandFileChips(root: Element): void {
+export function expandFileChips(root: Element): void {
   for (const chip of root.querySelectorAll<HTMLElement>('[data-file-path]')) {
     if (chip.dataset.filePath) chip.textContent = chip.dataset.filePath;
   }
+}
+
+/**
+ * Serializes a cloned selection fragment containing shortened file chips into plain Markdown
+ * (preserving block boundaries and line breaks) and HTML with every chip expanded to its full path.
+ */
+export function serializeFileChipFragment(fragment: DocumentFragment): {
+  plain: string;
+  html: string;
+} {
+  const box = document.createElement('div');
+  box.append(fragment);
+  for (const img of box.querySelectorAll('[data-file-path] img')) img.remove();
+  for (const button of box.querySelectorAll('button')) button.remove();
+  const plain = markdown(box).replace(/^\n+|\n+$/g, '');
+  expandFileChips(box);
+
+  return {plain, html: box.innerHTML};
 }
 
 function backticks(text: string, min: number): string {

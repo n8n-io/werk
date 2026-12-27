@@ -48,7 +48,7 @@ interface FoundFile {
 }
 
 const CHIP_TRIGGER =
-  'mx-px inline cursor-pointer rounded-[6px] box-decoration-clone bg-ink/6 py-px pr-1.5 pl-1 align-baseline font-mono text-[0.86em] whitespace-nowrap text-ink no-underline transition-colors duration-(--duration-fast) hover:bg-ink/11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:bg-ink/11';
+  'mx-px inline cursor-pointer rounded-[6px] box-decoration-clone bg-ink/6 py-px pr-1.5 pl-1 align-baseline font-mono text-[0.86em] whitespace-normal wrap-anywhere text-ink no-underline transition-colors duration-(--duration-fast) hover:bg-ink/11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:bg-ink/11';
 
 const INLINE_TRIGGER =
   'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:decoration-current';

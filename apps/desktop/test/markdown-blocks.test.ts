@@ -255,6 +255,13 @@ test('shortFileLabels uses basenames when unique and shortest unique suffix on c
   );
 });
 
+test('shortFileLabels disambiguates directories regardless of trailing slash', () => {
+  const labels = shortFileLabels(['apps/frontend/src', 'apps/backend/src/']);
+
+  assert.equal(labels.get('apps/frontend/src'), 'frontend/src');
+  assert.equal(labels.get('apps/backend/src/'), 'backend/src/');
+});
+
 test('extractInlinePaths finds inline code paths while ignoring fenced code blocks', () => {
   const md = [
     'Checked `apps/desktop/src/app.tsx` and `openFileTab`.',

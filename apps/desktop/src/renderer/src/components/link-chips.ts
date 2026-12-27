@@ -1,5 +1,7 @@
 import {type ClipboardEvent, type RefObject, useEffect} from 'react';
 
+import {serializeFileChipFragment} from '@/features/comments/reply-copy';
+
 /**
  * A short label for a link: its page title when known, else the domain and a short path, e.g. `eu.hex.tech/…/logic`.
  * The full URL is never replaced in what's sent or stored; this only changes how it's shown.
@@ -114,14 +116,14 @@ export function copyFilePaths(e: ClipboardEvent<HTMLElement>): boolean {
   }
 
   const fragment = range.cloneContents();
-  const chips = fragment.querySelectorAll<HTMLElement>('[data-file-path]');
-  if (chips.length === 0) return false;
+  if (!fragment.querySelector('[data-file-path]')) return false;
 
-  for (const chip of chips) chip.replaceWith(chip.dataset.filePath ?? '');
-  for (const button of fragment.querySelectorAll('button')) button.remove();
+  const {plain, html} = serializeFileChipFragment(fragment);
+  if (!plain) return false;
 
   e.preventDefault();
-  e.clipboardData.setData('text/plain', fragment.textContent ?? '');
+  e.clipboardData.setData('text/plain', plain);
+  e.clipboardData.setData('text/html', html);
 
   return true;
 }

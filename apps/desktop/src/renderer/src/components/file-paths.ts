@@ -207,8 +207,8 @@ export function shortFileLabels(paths: Iterable<string>): Map<string, string> {
 
   const byBase = new Map<string, string[]>();
 
-  for (const [clean, {parts, isDir}] of entries) {
-    const key = `${parts[parts.length - 1]}${isDir ? '/' : ''}`;
+  for (const [clean, {parts}] of entries) {
+    const key = parts[parts.length - 1] ?? clean;
     const group = byBase.get(key);
     if (group) group.push(clean);
     else byBase.set(key, [clean]);
@@ -229,44 +229,55 @@ export function shortFileLabels(paths: Iterable<string>): Map<string, string> {
       continue;
     }
 
-    let depth = 2;
-    let remaining = group;
-
-    while (remaining.length > 0) {
-      const buckets = new Map<string, string[]>();
-
-      for (const clean of remaining) {
-        const entry = entries.get(clean);
-        if (!entry) continue;
-
-        const suffix =
-          entry.parts.slice(-Math.min(depth, entry.parts.length)).join('/') +
-          (entry.isDir ? '/' : '');
-
-        const bucket = buckets.get(suffix);
-        if (bucket) bucket.push(clean);
-        else buckets.set(suffix, [clean]);
-      }
-
-      const next: string[] = [];
-
-      for (const [suffix, bucket] of buckets) {
-        if (
-          bucket.length === 1 ||
-          bucket.every(c => (entries.get(c)?.parts.length ?? 0) <= depth)
-        ) {
-          for (const clean of bucket) labels.set(clean, suffix);
-        } else {
-          next.push(...bucket);
-        }
-      }
-
-      remaining = next;
-      depth += 1;
-    }
+    disambiguateGroup(group, entries, labels);
   }
 
   return labels;
+}
+
+function disambiguateGroup(
+  group: string[],
+  entries: Map<string, {parts: string[]; isDir: boolean}>,
+  labels: Map<string, string>,
+): void {
+  let depth = 2;
+  let remaining = group;
+
+  while (remaining.length > 0) {
+    const buckets = new Map<string, string[]>();
+
+    for (const clean of remaining) {
+      const entry = entries.get(clean);
+      if (!entry) continue;
+
+      const suffix = entry.parts
+        .slice(-Math.min(depth, entry.parts.length))
+        .join('/');
+
+      const bucket = buckets.get(suffix);
+      if (bucket) bucket.push(clean);
+      else buckets.set(suffix, [clean]);
+    }
+
+    const next: string[] = [];
+
+    for (const [suffix, bucket] of buckets) {
+      if (
+        bucket.length === 1 ||
+        bucket.every(c => (entries.get(c)?.parts.length ?? 0) <= depth)
+      ) {
+        for (const clean of bucket) {
+          const isDir = entries.get(clean)?.isDir ?? false;
+          labels.set(clean, `${suffix}${isDir ? '/' : ''}`);
+        }
+      } else {
+        next.push(...bucket);
+      }
+    }
+
+    remaining = next;
+    depth += 1;
+  }
 }
 
 /** Inline backtick spans in Markdown that look like file paths (skipping fenced code blocks). */
