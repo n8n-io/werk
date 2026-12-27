@@ -90,3 +90,24 @@ test('leaving for a thread clears Usage and the cover underneath it', async () =
   assert.deepEqual(thread.covers, []);
   assert.equal(frontCover(thread), undefined);
 });
+
+test('switching threads from Usage clears Usage and the cover underneath it', async () => {
+  const {frontCover, viewReducer} = await load();
+  const bots = viewReducer(conversation, {
+    type: 'cover',
+    cover: {kind: 'rail', page: 'bots'},
+  });
+
+  const usage = viewReducer(bots, {
+    type: 'cover',
+    cover: {kind: 'usage'},
+  });
+
+  const next = viewReducer(usage, {
+    type: 'thread-shown',
+    keepCovers: false,
+  });
+
+  assert.deepEqual(next.covers, []);
+  assert.equal(frontCover(next), undefined);
+});

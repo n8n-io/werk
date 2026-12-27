@@ -298,10 +298,7 @@ export function MainPage(props: Props): ReactNode {
             defaultProjectId={
               props.project?.id ?? props.todoProjects[0]?.id ?? null
             }
-            onOpenThread={id => {
-              nav.uncover('rail');
-              void host.openThread(id);
-            }}
+            onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
         </McpIconsContext.Provider>
@@ -331,10 +328,7 @@ export function MainPage(props: Props): ReactNode {
           threads={workspace.threads}
           settings={settings}
           onSave={save}
-          onOpenThread={id => {
-            nav.uncover('rail');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 
@@ -416,10 +410,7 @@ export function MainPage(props: Props): ReactNode {
           bots={props.bots?.bots ?? []}
           settings={settings}
           onClose={() => nav.uncover('usage')}
-          onOpenThread={id => {
-            nav.uncover('usage');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 

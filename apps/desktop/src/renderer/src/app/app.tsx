@@ -3032,13 +3032,12 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
-  // A thread opened from a page over the thread view, e.g. Bots.
+  // A thread opened from a page over the thread view, e.g. Bots or Usage.
   const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the thread, so Back would land there instead of on the page.
     if (id === session?.threadId) {
-      dispatch({type: 'uncover', kind: 'hub'});
-      dispatch({type: 'uncover', kind: 'mod'});
+      dispatch({type: 'leave'});
     }
 
     void host.openThread(id);
@@ -7986,11 +7985,7 @@ export function App() {
                                 projectId,
                               );
                             }}
-                            onOpenThread={id => {
-                              dispatch({type: 'uncover', kind: 'rail'});
-                              dispatch({type: 'uncover', kind: 'mod'});
-                              void host.openThread(id);
-                            }}
+                            onOpenThread={openFromPage}
                           />
                         </PanelAside>
                       )}
