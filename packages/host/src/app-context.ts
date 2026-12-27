@@ -1931,6 +1931,7 @@ export class AppContext {
     {
       resolve: (ack: {ok: boolean; error?: string}) => void;
       timer: ReturnType<typeof setTimeout>;
+      fallbackTimer?: ReturnType<typeof setTimeout>;
     }
   >();
 
@@ -1951,6 +1952,8 @@ export class AppContext {
 
     return new Promise(resolve => {
       const timer = setTimeout(() => {
+        const entry = this.pendingPaneAcks.get(requestId);
+        if (entry?.fallbackTimer) clearTimeout(entry.fallbackTimer);
         this.pendingPaneAcks.delete(requestId);
         resolve({
           ok: false,
@@ -1959,15 +1962,42 @@ export class AppContext {
         });
       }, timeoutMs);
 
-      this.pendingPaneAcks.set(requestId, {resolve, timer});
-      this.events.push('paneCommand', {...command, requestId});
+      // Give any client currently viewing the target thread first dibs; if none accepts within 150ms, fall back to background handling.
+      const fallbackTimer = setTimeout(() => {
+        const entry = this.pendingPaneAcks.get(requestId);
+        if (!entry) return;
+        entry.fallbackTimer = undefined;
+        this.events.push('paneCommand', {
+          ...command,
+          requestId,
+          background: true,
+        });
+      }, 150);
+
+      this.pendingPaneAcks.set(requestId, {resolve, timer, fallbackTimer});
+      this.events.push('paneCommand', {
+        ...command,
+        requestId,
+        background: false,
+      });
     });
   }
 
   ackPaneCommand(ack: PaneCommandAck): void {
     const pending = this.pendingPaneAcks.get(ack.requestId);
     if (!pending) return;
+
+    if (ack.accepted) {
+      if (pending.fallbackTimer) {
+        clearTimeout(pending.fallbackTimer);
+        pending.fallbackTimer = undefined;
+      }
+
+      return;
+    }
+
     clearTimeout(pending.timer);
+    if (pending.fallbackTimer) clearTimeout(pending.fallbackTimer);
     this.pendingPaneAcks.delete(ack.requestId);
     pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
   }

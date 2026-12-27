@@ -2471,9 +2471,22 @@ export function App() {
     closeTabNowRef.current(id);
   }, []);
 
+  const runningThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.status !== 'idle') ids.add(t.id);
+    }
+
+    if (transcript.running && threadId) ids.add(threadId);
+
+    return ids;
+  }, [workspace?.threads, transcript.running, threadId]);
+
   const agentPanes = useAgentPanes({
     threadId,
     running: transcript.running,
+    runningThreadIds,
     cloudThread,
     targetWorkspaceId: targetWorkspaceForOpening(),
     canSplit: !isMobile,
@@ -2504,6 +2517,7 @@ export function App() {
     openModArtifactTab: tabs.modArtifactTabs.open,
     canOpenBrowser: Boolean(local),
     openBrowserUrl: openAgentBrowserUrl,
+    closeBrowserTab: browserTabs.close,
     closeTabNow: closeTabFromAgent,
     leaveOverlay: leavePage,
   });

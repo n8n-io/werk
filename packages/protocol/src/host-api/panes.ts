@@ -92,6 +92,8 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('open'),
     requestId: z.string().min(1).max(100).optional(),
+    /** When true, no client has this thread active and an inactive client may handle or queue it. */
+    background: z.boolean().optional(),
     threadId: z.string().min(1).max(200),
     target: PaneOpenTarget,
     pane: z.string().min(1).max(40).optional(),
@@ -102,6 +104,8 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('move'),
     requestId: z.string().min(1).max(100).optional(),
+    /** When true, no client has this thread active and an inactive client may handle or queue it. */
+    background: z.boolean().optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
     pane: z.string().min(1).max(40).optional(),
@@ -110,6 +114,8 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('close'),
     requestId: z.string().min(1).max(100).optional(),
+    /** When true, no client has this thread active and an inactive client may handle or queue it. */
+    background: z.boolean().optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
   }),
@@ -120,6 +126,8 @@ export type PaneCommand = z.infer<typeof PaneCommand>;
 export const PaneCommandAck = z.object({
   requestId: z.string().min(1).max(100),
   ok: z.boolean(),
+  /** Sent immediately by an active client before awaiting an async open so the host does not fall back to inactive clients. */
+  accepted: z.boolean().optional(),
   error: z.string().max(500).optional(),
 });
 export type PaneCommandAck = z.infer<typeof PaneCommandAck>;
