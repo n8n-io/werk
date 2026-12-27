@@ -175,24 +175,32 @@ function Pending({
   const [shared, setShared] = useState<PendingDraftState>(readShared);
   const {drafts, step, busy} = shared;
 
-  // Keep every mounted QuestionCard for this request ID (chat pane + browser panel) in sync.
-  useEffect(() => {
-    const refresh = () => {
-      const saved = pendingDraftStore.get(item.id);
-      if (!saved || saved.drafts.length !== questions.length) return;
-      setShared({...saved});
-    };
-
-    refresh();
-
-    return subscribePendingDraft(item.id, refresh);
-  }, [item.id, questions.length]);
-
   // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
   // on the way to Send, or leaving it, gives back the row the keyboard chose.
   const [cursor, setCursor] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const [query, setQuery] = useState('');
+  const lastStepRef = useRef(step);
+
+  // Keep every mounted QuestionCard for this request ID (chat pane + browser panel) in sync,
+  // resetting local filter/selection state whenever the shared step advances in any card.
+  useEffect(() => {
+    const refresh = () => {
+      const saved = pendingDraftStore.get(item.id);
+      if (!saved || saved.drafts.length !== questions.length) return;
+
+      if (saved.step !== lastStepRef.current) {
+        lastStepRef.current = saved.step;
+        setQuery('');
+        setCursor(0);
+        setHovered(null);
+      }
+
+      setShared({...saved});
+    };
+
+    return subscribePendingDraft(item.id, refresh);
+  }, [item.id, questions.length]);
 
   const patchShared = (
     updater: (prev: PendingDraftState) => Partial<PendingDraftState>,
