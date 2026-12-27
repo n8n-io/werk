@@ -412,15 +412,8 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       const cur = optsRef.current;
       const startGen = turnGenRef.current;
 
-      if (!cur.threadId || cmd.threadId !== cur.threadId) {
-        ack(
-          cmd.requestId,
-          false,
-          'Thread is not currently active in the UI, so the pane command could not be applied.',
-        );
-
-        return;
-      }
+      // Ignore commands for other threads so an inactive client does not reject a command another client is applying.
+      if (!cur.threadId || cmd.threadId !== cur.threadId) return;
 
       if (cmd.action === 'close') {
         if (cmd.tabId === CHAT) {
@@ -465,14 +458,17 @@ export function useAgentPanes(opts: AgentPanesOptions): {
           return;
         }
 
-        // If an async open for a newly created temporary tab finished after the turn ended, close it right away.
+        // If an async open for a newly created temporary tab finished after the turn ended, close it right away unless pinned.
         if (
           cmd.keepOpen === false &&
           !alreadyOpen &&
           !latest.running &&
           turnGenRef.current !== startGen
         ) {
-          latest.closeTabNow(tabId);
+          if (tabId !== CHAT && !latest.isPinned(tabId)) {
+            latest.closeTabNow(tabId);
+          }
+
           ack(cmd.requestId, true);
 
           return;

@@ -1892,6 +1892,12 @@ export class AppContext {
     this.paneReqSeq += 1;
     const requestId = `pane-${Date.now()}-${this.paneReqSeq}`;
 
+    // Browser opens wait for navigation (up to 30s); other pane commands complete quickly.
+    const timeoutMs =
+      command.action === 'open' && command.target.kind === 'browser'
+        ? 35_000
+        : 5_000;
+
     return new Promise(resolve => {
       const timer = setTimeout(() => {
         this.pendingPaneAcks.delete(requestId);
@@ -1900,7 +1906,7 @@ export class AppContext {
           error:
             'Renderer did not acknowledge the pane command (the thread may not be active in the UI).',
         });
-      }, 5_000);
+      }, timeoutMs);
 
       this.pendingPaneAcks.set(requestId, {resolve, timer});
       this.events.push('paneCommand', {...command, requestId});
