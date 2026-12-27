@@ -479,8 +479,9 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     }
   }, [threadId, running, scheduleLayoutPush]);
 
-  // Keep client registration fresh while mounted and unregister immediately on unload or unmount.
+  // Register immediately on mount (even when no thread is selected), keep registration fresh, and unregister on unload or unmount.
   useEffect(() => {
+    pushLayoutNow(true);
     const heartbeat = setInterval(() => pushLayoutNow(true), 20_000);
 
     const unregister = () => {
@@ -722,8 +723,17 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       startGen: number | null,
     ): Promise<void> => {
       const cur = optsRef.current;
-      // On a web/remote client that cannot open browser tabs, ignore background commands so a desktop client can handle them.
-      if (!active && cur.canOpenBrowser === false) return Promise.resolve();
+
+      // On a web/remote client that cannot open browser tabs, fail fast when the host assigned this client (no desktop client connected).
+      if (!active && cur.canOpenBrowser === false) {
+        ackPaneCommand(
+          cmd.requestId,
+          false,
+          'Built-in browser tabs require the desktop app.',
+        );
+
+        return Promise.resolve();
+      }
 
       const threadBrowsers = active
         ? cur.browserTabs
@@ -921,7 +931,15 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       }
 
       if (cmd.action === 'close' && isBrowserTabId(cmd.tabId)) {
-        if (cur.canOpenBrowser === false) return Promise.resolve();
+        if (cur.canOpenBrowser === false) {
+          ackPaneCommand(
+            cmd.requestId,
+            false,
+            'Built-in browser tabs require the desktop app.',
+          );
+
+          return Promise.resolve();
+        }
 
         const owned = (cur.allBrowserTabs ?? cur.browserTabs).some(
           t => t.id === cmd.tabId && t.threadId === cmd.threadId,

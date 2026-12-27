@@ -2002,9 +2002,19 @@ export class AppContext {
 
     const assigned = this.selectPaneClient(command.threadId);
 
+    const dispatchedEntry = assigned
+      ? this.paneClients.get(assigned.clientId)
+      : undefined;
+
     return new Promise(resolve => {
       const timer = setTimeout(() => {
-        if (assigned) this.paneClients.delete(assigned.clientId);
+        if (
+          assigned &&
+          this.paneClients.get(assigned.clientId) === dispatchedEntry
+        ) {
+          this.paneClients.delete(assigned.clientId);
+        }
+
         this.pendingPaneAcks.delete(requestId);
         resolve({
           ok: false,
