@@ -161,10 +161,7 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
         /^[a-zA-Z]:[\\/]|^\\\\/.test(action.directory);
 
       const normWin = (p: string) =>
-        p
-          .replaceAll('\\', '/')
-          .replace(/(?<!^[a-zA-Z]:)\/+$/, '')
-          .toLowerCase();
+        p.replaceAll('\\', '/').replace(/(?<!^[a-zA-Z]:)\/+$/, '');
 
       const dir = win ? normWin(action.directory) : action.directory;
       const ruleDir = win ? normWin(m.directory) : m.directory;
