@@ -195,6 +195,7 @@ export function ProjectMemoryCard({proposalId}: {proposalId: string}) {
           </p>
         ) : (
           <textarea
+            dir="auto"
             ref={field}
             aria-label="Memory"
             value={text}

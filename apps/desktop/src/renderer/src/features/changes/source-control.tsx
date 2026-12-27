@@ -1320,6 +1320,7 @@ export const SourceControl = memo(function SourceControl({
         {!cloud && hasChanges && (
           <div className="mt-2.5 rounded-(--radius-sm) bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
             <textarea
+              dir="auto"
               aria-label="Commit message"
               placeholder="Write a commit message…"
               rows={4}

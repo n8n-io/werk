@@ -579,6 +579,7 @@ function ScheduleForm({
       }}
     >
       <textarea
+        dir="auto"
         autoFocus
         rows={2}
         aria-label="Schedule message"

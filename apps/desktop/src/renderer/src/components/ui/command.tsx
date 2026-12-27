@@ -34,6 +34,7 @@ export function CommandSearch({
     <div className={menuSearchClass}>
       <SearchIcon />
       <input
+        dir="auto"
         spellCheck={false}
         aria-label={props.placeholder}
         className={cn(menuSearchInputClass, className)}

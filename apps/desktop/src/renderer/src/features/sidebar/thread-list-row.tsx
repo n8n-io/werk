@@ -307,6 +307,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
           <SidebarLabel
+            dir="auto"
             className={cn(
               'text-[12.5px] in-[[data-project-group]]:type-caption',
               needsYou && 'font-medium text-ink',
@@ -484,6 +485,7 @@ function RenameInput({
 
   return (
     <input
+      dir="auto"
       // It appears because the user asked to rename the thread.
       autoFocus
       aria-label="Thread name"

@@ -209,6 +209,7 @@ export function NewArtifactPage({
       <div className="mb-4 flex items-center gap-2 border-b border-hairline px-3 pb-3">
         <SearchIcon size={16} className="shrink-0 text-muted-soft" />
         <input
+          dir="auto"
           autoFocus
           value={query}
           onChange={e => {

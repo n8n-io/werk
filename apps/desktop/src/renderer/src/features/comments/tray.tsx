@@ -187,6 +187,7 @@ function TrayRow({
         {editing ? (
           <textarea
             autoFocus
+            dir="auto"
             value={text}
             rows={1}
             placeholder="Add a comment…"
@@ -209,7 +210,10 @@ function TrayRow({
           />
         ) : (
           comment && (
-            <p className="type-small leading-snug whitespace-pre-wrap wrap-break-word text-ink">
+            <p
+              dir="auto"
+              className="w-full type-small leading-snug whitespace-pre-wrap wrap-break-word text-ink [unicode-bidi:plaintext]"
+            >
               {comment}
             </p>
           )

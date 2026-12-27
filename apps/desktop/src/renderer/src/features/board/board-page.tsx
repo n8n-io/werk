@@ -656,6 +656,7 @@ export function BoardPage({
                           {isSendingBack ? (
                             <div className="flex flex-col gap-1.5 pt-1">
                               <input
+                                dir="auto"
                                 type="text"
                                 autoFocus
                                 value={sendBackReason}
@@ -1088,6 +1089,7 @@ function StageDrawer({
             when it is done and calls werk_board.
           </p>
           <textarea
+            dir="auto"
             id="board-stage-prompt"
             rows={7}
             maxLength={4000}
@@ -1119,6 +1121,7 @@ function StageDrawer({
           {addingBot && (
             <div className="flex flex-col gap-2 rounded-[10px] border border-hairline bg-surface-card p-3">
               <input
+                dir="auto"
                 type="text"
                 autoFocus
                 maxLength={60}
@@ -1128,6 +1131,7 @@ function StageDrawer({
                 className="rounded-[7px] border border-hairline bg-surface px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
               />
               <textarea
+                dir="auto"
                 rows={3}
                 maxLength={4000}
                 value={botJob}

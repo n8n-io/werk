@@ -8,6 +8,7 @@ import {linkChipClass, linkLabel} from './link-chips';
 export function LinkChip({url, title}: {url: string; title?: string}) {
   return (
     <a
+      dir="ltr"
       href={url}
       target="_blank"
       rel="noreferrer"

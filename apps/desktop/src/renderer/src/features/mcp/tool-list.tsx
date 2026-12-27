@@ -79,6 +79,7 @@ export function ToolList({
           <label className="flex h-8 items-center gap-2 rounded-(--radius-xs) bg-surface px-2.5 ring-1 ring-hairline-soft focus-within:ring-hairline">
             <SearchIcon size={13} className="shrink-0 text-muted-ink" />
             <input
+              dir="auto"
               value={query}
               onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {

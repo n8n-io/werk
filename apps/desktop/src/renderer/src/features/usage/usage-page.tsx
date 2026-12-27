@@ -1030,6 +1030,7 @@ function Explorer({
                   className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
                 />
                 <input
+                  dir="auto"
                   value={threadQuery}
                   onChange={e => {
                     setThreadQuery(e.target.value);

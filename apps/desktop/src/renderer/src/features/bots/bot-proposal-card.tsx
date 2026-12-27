@@ -123,6 +123,7 @@ export function BotProposalCard({
         <div className="flex items-center gap-1.5 py-2 pr-2.5 pl-4">
           {/* A quiet line rather than a field, as on the approval card: most answers are a click. */}
           <input
+            dir="auto"
             className="h-7 min-w-0 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-soft"
             placeholder="Or tell the bot what to do instead…"
             aria-label="Note for the bot"

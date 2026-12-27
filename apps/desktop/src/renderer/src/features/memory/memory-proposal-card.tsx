@@ -135,6 +135,7 @@ export function MemoryProposalCard({
         )}
         {editable && (
           <textarea
+            dir="auto"
             aria-label="Memory"
             value={text}
             onChange={e => setText(e.target.value)}
