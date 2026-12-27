@@ -330,6 +330,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       apps: () => usableApps(ctx),
       appEvents: async () =>
         ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
+      modEvents: () =>
+        settings.featureFlag('mods') ? ctx.mods.listTriggerEvents() : [],
+      modEventDisplay: (modId, event) =>
+        ctx.mods.resolveTriggerDisplay(modId, event),
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,
@@ -595,6 +599,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           settings.featureFlag('mods')
             ? ctx.mods.botPromptAdditions(toModBotInfo(bot))
             : {sections: [], hasExternalChannel: false},
+        (modId, event) => ctx.mods.resolveTriggerDisplay(modId, event),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({

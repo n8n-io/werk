@@ -124,6 +124,7 @@ import {
   attributeCommitThread,
 } from './triggers/git-commit-watch';
 import {LoopTriggerSource} from './triggers/loop-source';
+import {ModTriggerSource} from './triggers/mod-source';
 import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
 import {
@@ -247,6 +248,8 @@ export class AppContext {
 
   /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
+  /** Events emitted by active host mods for bots' triggers. */
+  readonly modEvents: ModTriggerSource = new ModTriggerSource();
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
   /** The canvas style the user named for each project. */
@@ -471,6 +474,7 @@ export class AppContext {
     );
 
     this.triggers.add(this.loopEvents);
+    this.triggers.add(this.modEvents);
 
     // A deleted thread's schedules go with it, however it was deleted.
     store.onDeleted = id => {

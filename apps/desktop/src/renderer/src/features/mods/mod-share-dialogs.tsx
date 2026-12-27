@@ -121,6 +121,12 @@ const PERMISSION_META: Record<
     detail: 'Add instructions to bots',
     shortLabel: 'add instructions to bots',
   },
+  'bots.triggers': {
+    icon: ZapIcon,
+    title: 'Bot triggers',
+    detail: 'Emit custom events that bots can subscribe to',
+    shortLabel: 'trigger bot automations',
+  },
   'ui.slots': {
     icon: LayoutGridIcon,
     title: 'App interface',

@@ -164,6 +164,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     changed: () => ctx.events.push('modsChanged', null),
     uiChanged: () => ctx.events.push('modsUiChanged', null),
     emitEvent: payload => ctx.events.push('modEvent', payload),
+    emitTrigger: event => ctx.modEvents.emit(event),
     uiEffect: effect => ctx.events.push('modUiEffect', effect),
     promptRequest: request => ctx.events.push('modPromptRequest', request),
     hasThread: threadId => Boolean(ctx.store.thread(threadId)),

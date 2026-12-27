@@ -25,6 +25,7 @@ export function botHandlers(
     AppContext,
     | 'bots'
     | 'botEvents'
+    | 'mods'
     | 'settings'
     | 'catalog'
     | 'mcp'
@@ -36,6 +37,7 @@ export function botHandlers(
     listBots: async () => {
       const view = await ctx.bots.view();
       ctx.botEvents?.describe(view.bots);
+      ctx.mods?.describeTriggers(view.bots);
 
       return view;
     },

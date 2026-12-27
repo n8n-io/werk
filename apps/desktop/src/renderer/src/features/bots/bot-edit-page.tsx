@@ -15,6 +15,7 @@ import {
   randomBotFace,
   randomBotShape,
 } from '@n8n-werk/protocol/host-api/bots';
+import type {ModView} from '@n8n-werk/protocol/host-api/mods';
 import {
   describeSchedule,
   type Schedule,
@@ -28,6 +29,8 @@ import {
   TRIGGER_EVENTS,
   TRIGGER_SUBJECTS,
   type LoopWhen,
+  type ModTriggerDisplay,
+  type ModWhen,
   type TriggerSubject,
   gatherWords,
   subjectActions,
@@ -78,6 +81,7 @@ import {
   signInFileOf,
   useMcpView,
 } from '@/features/mcp';
+import {useMods} from '@/features/mods/use-mods';
 import {POLICIES} from '@/features/settings/policies';
 import {useSettings} from '@/features/settings/use-settings';
 import {useLatest} from '@/lib/hooks';
@@ -266,6 +270,7 @@ function AutomationRow({
   enabled,
   onToggle,
   status,
+  defaultOpen = false,
   children,
 }: {
   title: string;
@@ -273,9 +278,10 @@ function AutomationRow({
   enabled: boolean;
   onToggle: (enabled: boolean) => void;
   status: string;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(defaultOpen);
 
   return (
     <div className="py-4 [&+&]:border-t [&+&]:border-hairline-soft">
@@ -618,19 +624,55 @@ function lastRunText(at: number) {
   return 'Last ran ' + (ago === 'now' ? 'just now' : ago + ' ago');
 }
 
+const MOD_SUBJECT_PREFIX = 'mod:';
+
+function buildSubjectOptions(
+  boardOn: boolean,
+  includeBoard: boolean,
+  mods: readonly ModView[],
+  currentMod?: {id: string; name: string},
+): {value: string; label: string; description?: string}[] {
+  const loopChoices: {value: string; label: string; description?: string}[] =
+    SUBJECT_CHOICES.filter(s => s.value !== 'board' || boardOn || includeBoard);
+
+  const activeMods = mods.filter(
+    m => m.enabled && m.status === 'active' && m.triggerEvents.length > 0,
+  );
+
+  const modChoices = activeMods.map(m => ({
+    value: `${MOD_SUBJECT_PREFIX}${m.id}`,
+    label: m.name,
+    description: 'Mod',
+  }));
+
+  if (currentMod && !activeMods.some(m => m.id === currentMod.id)) {
+    modChoices.push({
+      value: `${MOD_SUBJECT_PREFIX}${currentMod.id}`,
+      label: currentMod.name,
+      description: 'Mod',
+    });
+  }
+
+  return [...loopChoices, ...modChoices];
+}
+
 function LoopEventFields({
   when,
   projects,
+  mods,
   onChange,
 }: {
   when: LoopWhen;
   projects: readonly TriggerProject[];
-  onChange: (when: LoopWhen) => void;
+  mods: readonly ModView[];
+  onChange: (when: LoopWhen | ModWhen) => void;
 }) {
   const boardOn = useFeatureFlag('board');
   const spec = triggerEventSpec(when.event);
-  const subjectChoices = SUBJECT_CHOICES.filter(
-    s => s.value !== 'board' || boardOn || spec.subject === 'board',
+  const subjectChoices = buildSubjectOptions(
+    boardOn,
+    spec.subject === 'board',
+    mods,
   );
 
   const lead = leadField(spec);
@@ -680,6 +722,16 @@ function LoopEventFields({
         onValueChange={v => {
           // A new subject starts at its first action; staying on the same one keeps what's picked.
           if (v === spec.subject) return;
+
+          if (v.startsWith(MOD_SUBJECT_PREFIX)) {
+            const modId = v.slice(MOD_SUBJECT_PREFIX.length);
+            const mod = mods.find(m => m.id === modId);
+            const first = mod?.triggerEvents[0];
+            if (first) onChange({source: 'mod', modId, event: first.id});
+
+            return;
+          }
+
           choose(subjectActions(v as TriggerSubject)[0]!.event);
         }}
         options={subjectChoices}
@@ -733,9 +785,154 @@ function LoopEventFields({
   );
 }
 
+function ModEventFields({
+  when,
+  projects,
+  mods,
+  onChange,
+}: {
+  when: ModWhen;
+  projects: readonly TriggerProject[];
+  mods: readonly ModView[];
+  onChange: (when: LoopWhen | ModWhen) => void;
+}) {
+  const boardOn = useFeatureFlag('board');
+  const mod = mods.find(m => m.id === when.modId);
+  const modName = mod?.name ?? when.modId;
+  const events = mod?.triggerEvents ?? [];
+  const spec = events.find(e => e.id === when.event);
+  const match = when.match ?? {};
+  const subjectChoices = buildSubjectOptions(boardOn, false, mods, {
+    id: when.modId,
+    name: modName,
+  });
+
+  const setMatch = (next: Record<string, string[]>) => {
+    const {match: _, ...rest} = when;
+    onChange(Object.keys(next).length ? {...rest, match: next} : rest);
+  };
+
+  const eventOptions = events.map(e => ({
+    value: e.id,
+    label: e.label,
+    ...(e.description ? {description: e.description} : {}),
+  }));
+
+  if (!spec) {
+    eventOptions.push({value: when.event, label: when.event});
+  }
+
+  return (
+    <>
+      <SettingsSelect
+        small
+        align="start"
+        aria-label="When"
+        heading="When"
+        label={modName}
+        value={`${MOD_SUBJECT_PREFIX}${when.modId}`}
+        onValueChange={v => {
+          if (v === `${MOD_SUBJECT_PREFIX}${when.modId}`) return;
+
+          if (v.startsWith(MOD_SUBJECT_PREFIX)) {
+            const nextModId = v.slice(MOD_SUBJECT_PREFIX.length);
+            const nextMod = mods.find(m => m.id === nextModId);
+            const first = nextMod?.triggerEvents[0];
+            if (first)
+              onChange({source: 'mod', modId: nextModId, event: first.id});
+
+            return;
+          }
+
+          onChange({
+            source: 'loop',
+            event: subjectActions(v as TriggerSubject)[0]!.event,
+          });
+        }}
+        options={subjectChoices}
+      />
+      {eventOptions.length > 1 ? (
+        <SettingsSelect
+          small
+          variant="ghost"
+          align="start"
+          aria-label="Event"
+          heading={`${modName}…`}
+          label={spec?.label ?? when.event}
+          value={when.event}
+          onValueChange={v => {
+            if (v === when.event) return;
+            onChange({source: 'mod', modId: when.modId, event: v});
+          }}
+          options={eventOptions}
+        />
+      ) : (
+        <span className="px-1.5 type-caption text-ink">
+          {spec?.label ?? when.event}
+        </span>
+      )}
+      {spec?.description && (
+        <InfoHint
+          size={13}
+          contentClassName="max-w-64"
+          label="About this trigger"
+        >
+          {spec.description}
+        </InfoHint>
+      )}
+      {(spec?.fields ?? []).map(f => {
+        const fieldValues = match[f.key] ?? [];
+        const anyLabel = f.any ?? `Any ${f.label.toLowerCase()}`;
+
+        if (f.projects || f.options?.length) {
+          return (
+            <FieldPicker
+              key={f.key}
+              field={{
+                key: f.key,
+                label: f.label,
+                any: anyLabel,
+                ...(f.options ? {options: f.options} : {}),
+                ...(f.projects ? {projects: true} : {}),
+              }}
+              values={fieldValues}
+              projects={projects}
+              onChange={values => {
+                const {[f.key]: _, ...rest} = match;
+                setMatch(values.length ? {...rest, [f.key]: values} : rest);
+              }}
+            />
+          );
+        }
+
+        return (
+          <Input
+            key={f.key}
+            aria-label={f.label}
+            placeholder={anyLabel}
+            value={fieldValues.join(', ')}
+            onChange={e => {
+              const values = e.target.value
+                .split(',')
+                .map(s => s.trim())
+                .filter(Boolean);
+
+              const {[f.key]: _, ...rest} = match;
+              setMatch(values.length ? {...rest, [f.key]: values} : rest);
+            }}
+            className="h-7 w-36 type-caption"
+          />
+        );
+      })}
+    </>
+  );
+}
+
 function TriggerRow({
   trigger,
   projects,
+  mods,
+  modEventDisplay,
   fired,
   health,
   onChange,
@@ -744,6 +941,11 @@ function TriggerRow({
   trigger: BotTriggerInput;
   health?: string;
   projects: readonly TriggerProject[];
+  mods: readonly ModView[];
+  modEventDisplay: (
+    modId: string,
+    event: string,
+  ) => ModTriggerDisplay | undefined;
   /** How often the saved trigger fired, and when last; absent for one not saved yet. */
   fired?: {count: number; lastAt: number | null};
   onChange: (next: BotTriggerInput) => void;
@@ -753,6 +955,7 @@ function TriggerRow({
   const title = describeTrigger(
     when,
     id => projects.find(p => p.id === id)?.name,
+    modEventDisplay,
   );
 
   const status = [
@@ -760,7 +963,7 @@ function TriggerRow({
       ? 'Paused'
       : health && health !== 'Off'
         ? health.replace(/^Listening\b/, 'Watching')
-        : when.source === 'loop'
+        : when.source === 'loop' || when.source === 'mod'
           ? 'Watching'
           : 'Enabled',
     trigger.gather ? gatherLabel(trigger.gather) : null,
@@ -772,10 +975,17 @@ function TriggerRow({
     .filter(Boolean)
     .join(' · ');
 
+  const modSpec =
+    when.source === 'mod'
+      ? mods
+          .find(m => m.id === when.modId)
+          ?.triggerEvents.find(e => e.id === when.event)
+      : undefined;
+
   const example =
     trigger.when.source === 'loop'
       ? triggerEventSpec(trigger.when.event).example
-      : 'Summarize what changed and flag anything urgent';
+      : (modSpec?.example ?? 'Summarize what changed and flag anything urgent');
 
   const changeWhen = (when: BotTriggerInput['when']) =>
     onChange({...trigger, when});
@@ -787,6 +997,7 @@ function TriggerRow({
       enabled={trigger.enabled}
       onToggle={enabled => onChange({...trigger, enabled})}
       status={status}
+      defaultOpen={!trigger.id && !trigger.prompt}
     >
       <div className="mt-3 flex flex-col gap-2">
         {trigger.when.source === 'mcp' && (
@@ -817,6 +1028,15 @@ function TriggerRow({
             <LoopEventFields
               when={trigger.when}
               projects={projects}
+              mods={mods}
+              onChange={changeWhen}
+            />
+          )}
+          {trigger.when.source === 'mod' && (
+            <ModEventFields
+              when={trigger.when}
+              projects={projects}
+              mods={mods}
               onChange={changeWhen}
             />
           )}
@@ -961,6 +1181,24 @@ export function BotEditPage({
   };
 
   const {view: mcp, send, run} = useMcpView();
+  const modsState = useMods(true);
+  const mods = modsState.view?.mods ?? [];
+
+  const modEventDisplay = (
+    modId: string,
+    event: string,
+  ): ModTriggerDisplay | undefined => {
+    const mod = mods.find(m => m.id === modId);
+    if (!mod) return undefined;
+    const spec = mod.triggerEvents.find(e => e.id === event);
+
+    return {
+      modName: mod.name,
+      ...(spec ? {eventLabel: spec.label} : {}),
+      ...(spec?.fields ? {fields: spec.fields} : {}),
+    };
+  };
+
   const servers = (mcp?.servers ?? []).filter(s => s.state !== 'disabled');
   const isNew = !existing;
   const policy = POLICIES.find(p => p.value === d.policy)!;
@@ -1297,6 +1535,8 @@ export function BotEditPage({
                   trigger={t}
                   health={saved?.health}
                   projects={projects}
+                  mods={mods}
+                  modEventDisplay={modEventDisplay}
                   {...(saved && {
                     fired: {count: saved.fired, lastAt: saved.lastFiredAt},
                   })}
@@ -1312,15 +1552,39 @@ export function BotEditPage({
               );
             })}
           </SettingsCard>
-          {existing && d === initial ? (
-            <AutomationRequest bot={existing} openChat={onCancel} />
-          ) : (
-            <span className="type-caption text-muted-ink">
-              {isNew
-                ? 'Once you create this bot, ask it in chat to add an automation.'
-                : 'Save your changes before asking for a new automation in chat.'}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() =>
+                set({
+                  triggers: [
+                    ...d.triggers,
+                    {
+                      when: {
+                        source: 'loop',
+                        event: 'thread.finished',
+                        match: {status: ['failed']},
+                      },
+                      prompt: '',
+                      enabled: true,
+                    },
+                  ],
+                })
+              }
+            >
+              <PlusIcon size={12} /> Add trigger
+            </Button>
+            {existing && d === initial ? (
+              <AutomationRequest bot={existing} openChat={onCancel} />
+            ) : (
+              <span className="type-caption text-muted-ink">
+                {isNew
+                  ? 'Or ask this bot in chat after creating it.'
+                  : 'Save your changes before asking in chat.'}
+              </span>
+            )}
+          </div>
         </SettingsSection>
 
         <SettingsSection

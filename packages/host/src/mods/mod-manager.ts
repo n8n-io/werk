@@ -27,6 +27,7 @@ import {
   type Tools,
 } from '@n8n-werk/core';
 import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {
   MOD_BUNDLE_EXTENSION,
   type ModApplyImportResult,
@@ -59,6 +60,7 @@ import {
   type ModStatus,
   type ModStatusPillContribution,
   type ModThreadBadgeContribution,
+  ModTriggerEventSpec,
   type ModMenuContribution,
   type ModUiActionInput,
   type ModUiEffect,
@@ -69,6 +71,10 @@ import {
   type ModView,
   type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
+import type {
+  BotModTriggerEvent,
+  ModTriggerEvent,
+} from '@n8n-werk/protocol/host-api/triggers';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {
@@ -136,6 +142,7 @@ import type {
   ModThreadInfo,
   ModThreadPromptContext,
   ModToolDef,
+  ModTriggerEmitInput,
   ModMenuDef,
   ModThreadOwner,
   ModWorkspaceDir,
@@ -182,6 +189,8 @@ export interface ModManagerDeps {
   uiChanged?(): void;
   /** Broadcasts a live event emitted by an active mod via ctx.emit(event, data). */
   emitEvent?(payload: ModEventPayload): void;
+  /** Forwards a bot trigger event emitted by an active mod via ctx.triggers.emit(...). */
+  emitTrigger?(event: ModTriggerEvent): void;
   /** Stages rendered mod HTML on disk so the preview protocol serves it across processes. */
   stageHtml?(
     html: string,
@@ -267,6 +276,8 @@ interface ActiveMod {
     (context: ModThreadPromptContext) => string | void
   >;
   tools: Map<string, ModToolDef>;
+  triggerEvents: Map<string, ModTriggerEventSpec>;
+  triggerEmitTimestamps: number[];
   rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
   panels: Map<string, ModPanelDef>;
   railPages: Map<string, ModRailPageDef>;
@@ -298,6 +309,112 @@ interface ActiveMod {
 
 const MAX_DRAFT = 50_000;
 const MAX_TOOLS_PER_MOD = 25;
+const MAX_TRIGGER_EVENTS_PER_MOD = 20;
+const MAX_TRIGGER_EMITS_PER_MINUTE = 60;
+const TRIGGER_RATE_WINDOW_MS = 60_000;
+const MAX_TRIGGER_SUMMARY_CHARS = 500;
+const MAX_TRIGGER_DETAILS = 20;
+const MAX_TRIGGER_DETAIL_LABEL_CHARS = 80;
+const MAX_TRIGGER_DETAIL_VALUE_CHARS = 1_000;
+const MAX_TRIGGER_FIELDS = 20;
+const MAX_TRIGGER_FIELD_KEY_CHARS = 60;
+const MAX_TRIGGER_FIELD_VALUE_CHARS = 200;
+
+function cleanTriggerEventDef(def: ModTriggerEventSpec): ModTriggerEventSpec {
+  const parsed = ModTriggerEventSpec.safeParse(def);
+
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = issue?.path.length ? `${issue.path.join('.')}: ` : '';
+    throw new Error(
+      `triggers.register: ${path}${issue?.message ?? 'invalid event spec'}`,
+    );
+  }
+
+  return structuredClone(parsed.data);
+}
+
+function cleanTriggerEmitInput(
+  eventId: string,
+  input: ModTriggerEmitInput,
+): {
+  summary: string;
+  details: {label: string; value: string}[];
+  fields: Record<string, string>;
+  threadId?: string;
+} {
+  if (!input || typeof input !== 'object') {
+    throw new Error(
+      `triggers.emit("${eventId}"): expected an event payload object.`,
+    );
+  }
+
+  if (typeof input.summary !== 'string') {
+    throw new Error(
+      `triggers.emit("${eventId}"): summary must be a non-empty string.`,
+    );
+  }
+
+  const summary = input.summary
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, MAX_TRIGGER_SUMMARY_CHARS);
+
+  if (!summary) {
+    throw new Error(
+      `triggers.emit("${eventId}"): summary must be a non-empty string.`,
+    );
+  }
+
+  const details: {label: string; value: string}[] = [];
+
+  if (Array.isArray(input.details)) {
+    for (const item of input.details) {
+      if (details.length >= MAX_TRIGGER_DETAILS) break;
+      if (!item || typeof item !== 'object') continue;
+      const label =
+        typeof item.label === 'string'
+          ? item.label
+              .replace(/[\r\n]+/g, ' ')
+              .trim()
+              .slice(0, MAX_TRIGGER_DETAIL_LABEL_CHARS)
+          : '';
+
+      const value =
+        typeof item.value === 'string'
+          ? item.value.trim().slice(0, MAX_TRIGGER_DETAIL_VALUE_CHARS)
+          : '';
+
+      if (!label || !value) continue;
+      details.push({label, value});
+    }
+  }
+
+  const fields: Record<string, string> = {};
+
+  if (
+    input.fields &&
+    typeof input.fields === 'object' &&
+    !Array.isArray(input.fields)
+  ) {
+    for (const [rawKey, rawValue] of Object.entries(input.fields)) {
+      if (Object.keys(fields).length >= MAX_TRIGGER_FIELDS) break;
+      const key = rawKey.trim().slice(0, MAX_TRIGGER_FIELD_KEY_CHARS);
+      if (!key || typeof rawValue !== 'string') continue;
+      const value = rawValue.trim().slice(0, MAX_TRIGGER_FIELD_VALUE_CHARS);
+      if (!value) continue;
+      fields[key] = value;
+    }
+  }
+
+  const threadId =
+    typeof input.threadId === 'string' && input.threadId.trim()
+      ? input.threadId.trim().slice(0, 120)
+      : undefined;
+
+  return {summary, details, fields, ...(threadId ? {threadId} : {})};
+}
+
 const MAX_THREAD_PROMPT_CHARS = 4_000;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const PROMPT_TIMEOUT_MS = 5 * 60_000;
@@ -1299,6 +1416,7 @@ export class ModManager {
         hasHost: Boolean(item.manifest.host),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         tools: active ? [...active.tools.keys()].sort() : [],
+        triggerEvents: active ? [...active.triggerEvents.values()] : [],
         files: item.files,
       });
     }
@@ -1621,6 +1739,100 @@ export class ModManager {
         fn();
       } catch (err) {
         console.warn('[mods] tool change listener threw:', err);
+      }
+    }
+  }
+
+  /** Lists all trigger events currently registered by active mods for bots to discover. */
+  listTriggerEvents(): BotModTriggerEvent[] {
+    if (this.store.paused) return [];
+    const events: BotModTriggerEvent[] = [];
+
+    for (const [modId, active] of this.active) {
+      if (active.triggerEvents.size === 0) continue;
+      const item = this.discovered.get(modId);
+      const modName = item?.manifest.name ?? modId;
+
+      for (const spec of active.triggerEvents.values()) {
+        events.push({
+          modId,
+          modName,
+          event: spec.id,
+          label: spec.label,
+          ...(spec.description ? {description: spec.description} : {}),
+          ...(spec.fields?.length ? {fields: spec.fields} : {}),
+          ...(spec.example ? {example: spec.example} : {}),
+        });
+      }
+    }
+
+    events.sort(
+      (a, b) =>
+        a.modName.localeCompare(b.modName) || a.label.localeCompare(b.label),
+    );
+
+    return events;
+  }
+
+  /** Resolves display metadata for a mod trigger event (used by `describeTrigger`). */
+  resolveTriggerDisplay(
+    modId: string,
+    eventId: string,
+  ):
+    | {
+        modName?: string;
+        eventLabel?: string;
+        fields?: NonNullable<ModTriggerEventSpec['fields']>;
+      }
+    | undefined {
+    const item = this.discovered.get(modId);
+    const active = this.active.get(modId);
+    const spec = active?.triggerEvents.get(eventId);
+    if (!item && !spec) return undefined;
+
+    return {
+      ...(item ? {modName: item.manifest.name} : {}),
+      ...(spec ? {eventLabel: spec.label} : {}),
+      ...(spec?.fields ? {fields: spec.fields} : {}),
+    };
+  }
+
+  /** Returns a short status string for a mod-sourced bot trigger when it cannot currently fire. */
+  describeModTriggerHealth(modId: string, eventId: string): string | undefined {
+    const item = this.discovered.get(modId);
+    if (!item) return 'Mod not installed';
+    if (this.store.paused) return 'Mods paused';
+    const rec = this.store.record(modId);
+    if (!this.isApproved(item, rec)) return 'Mod needs approval';
+    if (!rec?.enabled) return 'Mod disabled';
+    const active = this.active.get(modId);
+    if (!active)
+      return item.parseError || this.runtimeErrors.has(modId)
+        ? 'Mod error'
+        : 'Mod stopped';
+    if (!active.triggerEvents.has(eventId)) return 'Event unavailable';
+
+    return undefined;
+  }
+
+  /** Annotates `health` on mod-sourced triggers for bot views. */
+  describeTriggers(bots: readonly Pick<Bot, 'triggers'>[]): void {
+    for (const bot of bots) {
+      for (const trigger of bot.triggers ?? []) {
+        if (trigger.when.source !== 'mod') continue;
+
+        if (!trigger.enabled) {
+          delete trigger.health;
+          continue;
+        }
+
+        const health = this.describeModTriggerHealth(
+          trigger.when.modId,
+          trigger.when.event,
+        );
+
+        if (health) trigger.health = health;
+        else delete trigger.health;
       }
     }
   }
@@ -3772,6 +3984,81 @@ export class ModManager {
           };
         },
       },
+      triggers: {
+        register: def => {
+          requirePerm('bots.triggers');
+          const clean = cleanTriggerEventDef(def);
+
+          if (
+            !active.triggerEvents.has(clean.id) &&
+            active.triggerEvents.size >= MAX_TRIGGER_EVENTS_PER_MOD
+          ) {
+            throw new Error(
+              `Mod "${modId}" can register at most ${MAX_TRIGGER_EVENTS_PER_MOD} trigger events.`,
+            );
+          }
+
+          active.triggerEvents.set(clean.id, clean);
+
+          if (!active.starting) {
+            this.deps.changed();
+          }
+
+          return () => {
+            if (active.triggerEvents.get(clean.id) !== clean) return;
+            active.triggerEvents.delete(clean.id);
+            this.deps.changed();
+          };
+        },
+        emit: (eventId, input) => {
+          requirePerm('bots.triggers');
+          if (this.active.get(modId) !== active) return;
+
+          if (
+            typeof eventId !== 'string' ||
+            !active.triggerEvents.has(eventId)
+          ) {
+            throw new Error(
+              `triggers.emit: event "${String(eventId)}" is not registered by mod "${modId}". Call ctx.triggers.register(...) first.`,
+            );
+          }
+
+          const now = Date.now();
+          const cutoff = now - TRIGGER_RATE_WINDOW_MS;
+
+          while (
+            active.triggerEmitTimestamps.length > 0 &&
+            active.triggerEmitTimestamps[0]! < cutoff
+          ) {
+            active.triggerEmitTimestamps.shift();
+          }
+
+          if (
+            active.triggerEmitTimestamps.length >= MAX_TRIGGER_EMITS_PER_MINUTE
+          ) {
+            warn(
+              `triggers.emit("${eventId}")`,
+              `rate limit exceeded (${MAX_TRIGGER_EMITS_PER_MINUTE} events/min); dropping event`,
+            );
+
+            return;
+          }
+
+          const clean = cleanTriggerEmitInput(eventId, input);
+          active.triggerEmitTimestamps.push(now);
+
+          this.deps.emitTrigger?.({
+            source: 'mod',
+            modId,
+            type: eventId,
+            at: now,
+            fields: clean.fields,
+            summary: clean.summary,
+            details: clean.details,
+            ...(clean.threadId ? {threadId: clean.threadId} : {}),
+          });
+        },
+      },
       rpc: {
         handle: (method, fn) => {
           active.rpcHandlers.set(method, fn);
@@ -4698,6 +4985,8 @@ export class ModManager {
         botPromptExtenders: new Set(),
         threadPromptExtenders: new Set(),
         tools: new Map(),
+        triggerEvents: new Map(),
+        triggerEmitTimestamps: [],
         rpcHandlers: new Map(),
         panels: new Map(),
         railPages: new Map(),
@@ -4785,6 +5074,8 @@ export class ModManager {
 
     active.threadPromptExtenders.clear();
     active.tools.clear();
+    active.triggerEvents.clear();
+    active.triggerEmitTimestamps.length = 0;
 
     for (const [reqId, pending] of this.pendingPrompts) {
       if (pending.modId !== modId) continue;

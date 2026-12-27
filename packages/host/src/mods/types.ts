@@ -16,6 +16,7 @@ import type {
   ModRenderContext,
   ModSettingValue,
   ModStatusPillSlot,
+  ModTriggerEventSpec,
   ModUiTone,
 } from '@n8n-werk/protocol/host-api/mods';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
@@ -62,6 +63,18 @@ interface ModToolRunContext {
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
   signal: AbortSignal;
+}
+
+/** Payload passed by a host mod to `ctx.triggers.emit(eventId, input)`. */
+export interface ModTriggerEmitInput {
+  /** One-line summary of what happened, e.g. "Production deploy failed on api-service". */
+  summary: string;
+  /** Structured key/value lines shown to listening bots under "What happened:". */
+  details?: readonly {label: string; value: string}[];
+  /** Filterable field values matched against a bot trigger's `match` map (e.g. `{env: "prod"}`). */
+  fields?: Record<string, string>;
+  /** Optional Werk thread ID related to this event (prevents self-trigger loops). */
+  threadId?: string;
 }
 
 /** One first-class agent tool registered by a host mod via `ctx.tools.register`. */
@@ -410,6 +423,11 @@ export interface HostModContext {
   /** First-class tools exposed to agents in threads and bots via the tool catalog (`mod:<modId>`). Needs `agent.tools`. */
   readonly tools: {
     register(def: ModToolDef): () => void;
+  };
+  /** Bot trigger events exposed by this mod for bots to subscribe to. Needs `bots.triggers`. */
+  readonly triggers: {
+    register(def: ModTriggerEventSpec): () => void;
+    emit(eventId: string, input: ModTriggerEmitInput): void;
   };
   readonly rpc: {
     handle(
