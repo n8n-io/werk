@@ -1562,7 +1562,11 @@ export const invokes = {
    * with more than that, `now` waits as `idle` does, so the windows can say so first.
    */
   updateInstall: returns()(
-    z.tuple([z.enum(['now', 'idle']).optional(), z.number().optional()]),
+    z.tuple([
+      z.enum(['now', 'idle']).optional(),
+      z.number().optional(),
+      z.enum(['navbar', 'notice', 'settings']).optional(),
+    ]),
   ),
   /** Takes back a restart that waits for agents to finish; the update stays ready. */
   updateCancelRestart: returns()(none),
@@ -2085,6 +2089,9 @@ export interface RunningWork {
  * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
  * version has downloaded and installs on restart or the next quit.
  */
+/** Where the user triggered the restart to install an update. */
+export type UpdateInstallSource = 'navbar' | 'notice' | 'settings';
+
 export interface UpdateState {
   version: string;
   status:

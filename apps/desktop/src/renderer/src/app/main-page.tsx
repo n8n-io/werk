@@ -6,6 +6,7 @@ import type {
   BotRoutine,
   BotsView,
 } from '@n8n-werk/protocol/host-api/bots';
+import type {UpdateInstallSource} from '@n8n-werk/protocol/host-api/ipc';
 import type {
   ModArtifactContribution,
   ModPanelContribution,
@@ -144,6 +145,7 @@ interface Props {
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
   settingsSection: string | null;
+  updatesSource?: UpdateInstallSource;
   onSettingsSectionScrolled(): void;
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
@@ -363,6 +365,7 @@ export function MainPage(props: Props): ReactNode {
           tab={props.settingsTab}
           provider={props.settingsProvider}
           section={props.settingsSection}
+          updatesSource={props.updatesSource}
           onSectionScrolled={props.onSettingsSectionScrolled}
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}

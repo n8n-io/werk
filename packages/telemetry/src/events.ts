@@ -427,9 +427,21 @@ export interface TelemetryEventMap {
   };
   update_installed: {
     version: string;
+    /** Where the user triggered the restart to install the update. */
+    source?: 'navbar' | 'notice' | 'settings';
+    /** `'now'` for "Restart now"; `'idle'` for "Restart when done" (or immediate restart when already idle). */
+    mode?: 'now' | 'idle';
   };
   update_failed: {
     stage: 'check' | 'download' | 'install';
+  };
+  /** User clicked the update button in the title bar to view release notes and restart options. */
+  update_button_clicked: {
+    version: string;
+    /** Published releases behind the ready update, when known from the release feed. */
+    releases_behind?: number;
+    /** True when the user is further behind than the release feed covers (e.g. `5+ behind`). */
+    releases_behind_capped?: boolean;
   };
   // User interview sign-up. Sent unlinked, see `isUnlinkedEvent`.
   user_interview_prompt_shown: Record<string, never>;
