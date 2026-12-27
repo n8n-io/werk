@@ -1391,28 +1391,27 @@ export type BtwEvent =
   | {threadId: string; id: string; type: 'done'}
   | {threadId: string; id: string; type: 'error'; message: string};
 
-/** Live progress reported during chunked sign-in upload or sign-out copy-down. */
+/** Live progress reported during background cloud sync. */
 export interface AccountSyncProgress {
-  direction: 'upload' | 'download';
+  direction: 'upload' | 'download' | 'sync';
   stage: 'preparing' | 'blobs' | 'threads' | 'meta';
-  /** Human-readable current step, e.g. "Uploading threads (412 / 1,420)". */
+  /** Human-readable current step, e.g. "Syncing threads (12 / 48)". */
   label: string;
   done: number;
   total: number;
   bytesDone: number;
   bytesTotal: number;
-  /** Number of threads skipped because the destination already had the latest version. */
+  /** Number of threads skipped because both sides already had the latest version. */
   alreadySynced?: number;
+  /** Thread IDs whose history is currently queued or actively syncing, for subtle per-thread UI indicators. */
+  syncingThreadIds?: string[];
 }
 
-/** Desktop cloud account state: signed out (all local) or signed in to an account server. */
+/** Desktop cloud account state: signed out (local only) or signed in (local-first with live cloud sync). */
 export interface AccountStatus {
   /** Whether the desktop is currently signed in to a cloud account. */
   signedIn: boolean;
-  /**
-   * True when the desktop is actively connected to the remote cloud host (signed in and initial sync completed).
-   * False when signed out or when signed in with `pendingInitialSync` (still running on the local host).
-   */
+  /** True when cloud features and sync are active (always true while signed in). */
   cloudActive: boolean;
   /** The configured account server URL (e.g. `http://localhost:4317`). */
   serverUrl: string;
@@ -1422,13 +1421,11 @@ export interface AccountStatus {
     email: string;
     name: string;
   };
-  /** Whether to automatically sync local and cloud data on sign-in and sign-out (default: false). */
-  autoSync?: boolean;
-  /** True when signed in while still running on the local host until an initial sync to the cloud completes. */
-  pendingInitialSync?: boolean;
-  /** Sign-in or sync activity currently in progress, if any. */
+  /** Background cloud sync state while signed in. */
+  syncState?: 'idle' | 'syncing' | 'offline' | 'error';
+  /** Sign-in or sign-out activity currently in progress, if any. */
   busy?: 'signing-in' | 'uploading' | 'signing-out';
-  /** Granular progress during sign-in upload, sign-out download, or manual background sync. */
+  /** Granular progress while background sync is transferring threads or blobs. */
   syncProgress?: AccountSyncProgress;
   /** Last error from sign-in or sync, if any. */
   error?: string;

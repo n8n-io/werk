@@ -291,9 +291,13 @@ export class SettingsStore {
   private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
-  private readonly cloudManaged: boolean;
+  private readonly cloudEnv: Pick<HostEnv, 'cloudProvider' | 'cloudOnly'>;
   private readonly cloudOnly: boolean;
   private readonly ownMachine: boolean;
+
+  private get cloudManaged(): boolean {
+    return Boolean(this.cloudEnv.cloudProvider || this.cloudEnv.cloudOnly);
+  }
   private readonly dataDir: string;
   private readonly installHostId: string;
 
@@ -324,7 +328,7 @@ export class SettingsStore {
     this.docs = docs ?? new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
-    this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
+    this.cloudEnv = env;
     this.cloudOnly = Boolean(env.cloudOnly);
     this.ownMachine = onOwnMachine(env);
     this.dataDir = env.dataDir;
