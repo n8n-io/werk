@@ -1486,6 +1486,7 @@ export class AppContext {
     threadId: string | null,
     skillDirs: readonly string[] = [],
     toolOutputFiles?: Set<string>,
+    placementOverride?: 'local' | 'cloud',
   ) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
@@ -1532,6 +1533,7 @@ export class AppContext {
       botRules,
       botDir,
       readOnly,
+      placementOverride,
     );
 
     return {
@@ -1719,6 +1721,31 @@ export class AppContext {
   }
 
   /**
+   * Default placement for a new thread in `projectId`: `'cloud'` on a cloud-only host, or on a server with a folder
+   * root when the workspace has only repositories (so there is no local folder here to work in) and cloud placement is
+   * available.
+   */
+  defaultPlacementFor(projectId: string | null): 'local' | 'cloud' {
+    if (this.env.cloudOnly) return 'cloud';
+
+    if (
+      this.env.foldersRoot &&
+      projectId &&
+      this.placements().includes('cloud')
+    ) {
+      const p = this.store.project(projectId);
+      if (
+        p &&
+        p.sources.length > 0 &&
+        !p.sources.some(s => s.kind === 'folder')
+      )
+        return 'cloud';
+    }
+
+    return 'local';
+  }
+
+  /**
    * Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local), as a
    * sub-thread of `parentId` when given.
    */
@@ -1730,22 +1757,8 @@ export class AppContext {
     parentId: string | null = null,
     groupId?: string,
   ): void {
-    // On a server with a folder root, a workspace of repositories only has no folder here to work in: its threads run
-    // where the repositories are cloned, as on a cloud-only host.
-    if (
-      this.env.foldersRoot &&
-      placement === 'local' &&
-      !worktreeId &&
-      projectId &&
-      this.placements().includes('cloud')
-    ) {
-      const p = this.store.project(projectId);
-      if (
-        p &&
-        p.sources.length > 0 &&
-        !p.sources.some(s => s.kind === 'folder')
-      )
-        placement = 'cloud';
+    if (placement === 'local' && !worktreeId && projectId) {
+      placement = this.defaultPlacementFor(projectId);
     }
 
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.

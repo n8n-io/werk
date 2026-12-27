@@ -1,6 +1,6 @@
 import {existsSync, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, join, resolve, sep} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
@@ -143,8 +143,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ? parseMcpOAuthClients(mcpOAuthRaw)
     : undefined;
 
+  const dataDir = resolve(get('DATA_DIR') ?? defaultDataDir());
+
   return {
-    dataDir: resolve(get('DATA_DIR') ?? defaultDataDir()),
+    dataDir,
     secretKey,
     // Tailscale or the LAN only for now: bind to localhost unless told otherwise.
     host: get('HOST') ?? '127.0.0.1',
@@ -166,7 +168,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     daytonaApiKey: env.DAYTONA_API_KEY || get('DAYTONA_API_KEY'),
     daytonaApiUrl: env.DAYTONA_API_URL || get('DAYTONA_API_URL'),
     mcpOAuthClients,
-    foldersRoot: foldersRoot(get('FOLDERS'), get('DATABASE_URL')),
+    foldersRoot: foldersRoot(get('FOLDERS'), get('DATABASE_URL'), dataDir),
   };
 }
 
@@ -174,6 +176,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 function foldersRoot(
   raw: string | undefined,
   databaseUrl: string | undefined,
+  dataDir: string,
 ): string | undefined {
   if (!raw) return undefined;
 
@@ -186,8 +189,17 @@ function foldersRoot(
   if (!statSync(dir, {throwIfNoEntry: false})?.isDirectory())
     throw new Error(`N8N_WERK_FOLDERS must be an existing folder: ${dir}`);
 
-  // Symlinks resolved once, so every check after compares real paths.
-  return realpathSync(dir);
+  // Symlinks and canonical casing resolved once, so every check after compares real paths.
+  const realRoot = realpathSync.native(dir);
+  if (
+    insideFoldersRoot(realRoot, dataDir) ||
+    insideFoldersRoot(dataDir, realRoot)
+  )
+    throw new Error(
+      `N8N_WERK_FOLDERS cannot be or overlap the server data folder (${dataDir}).`,
+    );
+
+  return realRoot;
 }
 
 /**
@@ -195,18 +207,29 @@ function foldersRoot(
  * Werk makes in its data folder; never in the data folder itself, which holds settings and secrets.
  */
 function folderSandboxes(dataDir: string, foldersRoot: string): SandboxFactory {
-  const roots = [
-    foldersRoot,
-    join(dataDir, 'worktrees'),
-    join(dataDir, 'bots'),
-  ];
-
+  const worktreesRoot = join(dataDir, 'worktrees');
+  const botsRoot = join(dataDir, 'bots');
   const local = localSandboxes('auto');
+
+  const mountAllowed = (mountPath: string): boolean => {
+    if (
+      insideFoldersRoot(worktreesRoot, mountPath) ||
+      insideFoldersRoot(botsRoot, mountPath)
+    )
+      return true;
+    // Never allow mounting the data folder itself, other subdirs inside it, or an ancestor containing it.
+    if (
+      insideFoldersRoot(dataDir, mountPath) ||
+      insideFoldersRoot(mountPath, dataDir)
+    )
+      return false;
+
+    return insideFoldersRoot(foldersRoot, mountPath);
+  };
 
   return req => {
     const allowed =
-      req.mounts.length > 0 &&
-      req.mounts.every(m => roots.some(r => insideFoldersRoot(r, m.path)));
+      req.mounts.length > 0 && req.mounts.every(m => mountAllowed(m.path));
 
     if (!allowed)
       throw new Error(
@@ -222,13 +245,13 @@ function folderSandboxes(dataDir: string, foldersRoot: string): SandboxFactory {
  * `<dataDir>/bots/` are the only local sandboxes allowed here.
  */
 function botOnlySandboxes(dataDir: string): SandboxFactory {
-  const botsRoot = resolve(dataDir, 'bots') + sep;
+  const botsRoot = join(dataDir, 'bots');
   const local = localSandboxes('auto');
 
   return req => {
     const allowed =
       req.mounts.length > 0 &&
-      req.mounts.every(m => resolve(m.path).startsWith(botsRoot));
+      req.mounts.every(m => insideFoldersRoot(botsRoot, m.path));
 
     if (!allowed) {
       throw new Error(

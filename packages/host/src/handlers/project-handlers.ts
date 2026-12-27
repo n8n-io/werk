@@ -319,9 +319,11 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
     // Opens the project on the Personal folder, making both when they don't exist yet.
     createPersonalProject() {
-      if (ctx.env.cloudOnly)
+      if (ctx.env.cloudOnly || ctx.env.foldersRoot)
         throw new Error(
-          'This host runs every thread in the cloud; add a project from a git repository instead.',
+          ctx.env.foldersRoot
+            ? `Create a workspace with a folder inside ${ctx.env.foldersRoot} instead.`
+            : 'This host runs every thread in the cloud; add a project from a git repository instead.',
         );
       const folder = personalFolder(ctx.env.homeDir);
       mkdirSync(folder, {recursive: true});
@@ -485,7 +487,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       // A new project starts with one empty thread, pinned to its top, as the user's "New thread" there would make.
       if (mode === 'create' && !ctx.bots.ofProject(id)) {
-        const where = ctx.env.cloudOnly ? 'cloud' : 'local';
+        const where = ctx.defaultPlacementFor(id);
 
         if (ctx.placements().includes(where)) {
           const modelId = ctx.settings.modelFor(null)?.id;

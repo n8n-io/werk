@@ -57,14 +57,33 @@ export function useWslDistros(): WslDistroOption[] {
 
 /** A folder source from a path typed for a self-hosted server: absolute, or relative to its folder root. */
 export function serverFolderInput(text: string): SourceInput | null {
-  const path = text.trim().replace(/\/+$/, '');
-  if (!path || /[\0\n]/.test(path)) return null;
+  const trimmed = text.trim();
+  if (!trimmed || /[\0\r\n]/.test(trimmed)) return null;
   const root = serverFolders();
   if (!root) return null;
 
+  const isAbs =
+    trimmed.startsWith('/') ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('\\\\');
+
+  if (isAbs) {
+    const cleaned = /^[a-zA-Z]:[\\/]+$/.test(trimmed)
+      ? trimmed.slice(0, 3)
+      : trimmed === '/'
+        ? '/'
+        : trimmed.replace(/[\\/]+$/, '');
+
+    return {kind: 'folder', path: cleaned};
+  }
+
+  const path = trimmed.replace(/[\\/]+$/, '');
+  if (!path) return null;
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+
   return {
     kind: 'folder',
-    path: path.startsWith('/') ? path : `${root.replace(/\/+$/, '')}/${path}`,
+    path: `${root.replace(/[\\/]+$/, '')}${sep}${path}`,
   };
 }
 

@@ -145,7 +145,10 @@ test('workspaces can be folders under the root, as in the desktop app', async ()
 
 test('a repository workspace still runs its threads in the cloud checkout', async () => {
   const token = await pair();
-  await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
+  await call(token, 'updateSettings', [
+    {gitToken: 'ghp_test', featureFlags: {projects: true}},
+  ]);
+
   const made = await call(token, 'createProject', [
     {name: 'Repo', sources: [{kind: 'repo', url: 'https://github.com/o/r'}]},
   ]);
@@ -155,8 +158,60 @@ test('a repository workspace still runs its threads in the cloud checkout', asyn
   const ws = (await call(token, 'getWorkspace')).value as {
     placements: string[];
     activePlacement: string;
+    projects: {id: string; name: string}[];
   };
 
   assert.deepEqual(ws.placements, ['local', 'cloud']);
   assert.equal(ws.activePlacement, 'cloud');
+
+  // Review threads and new named groups in a repo-only workspace also default to cloud placement.
+  const repoProject = ws.projects.find(p => p.name === 'Repo');
+  assert.ok(repoProject);
+  const reviewId = await call(token, 'createReviewThread', [
+    repoProject.id,
+    null,
+    'Review',
+  ]);
+
+  assert.equal(reviewId.ok, true, reviewId.error);
+
+  const groupRes = await call(token, 'saveWorkspaceGroup', [
+    repoProject.id,
+    {
+      id: 'grp-1',
+      name: 'Feature',
+      description: '',
+      worktreeIds: [],
+      issueIds: [],
+      linearProjectIds: [],
+      notes: '',
+    },
+    'create',
+  ]);
+
+  assert.equal(groupRes.ok, true, groupRes.error);
+
+  const wsAfter = (await call(token, 'getWorkspace')).value as {
+    threads: {
+      id: string;
+      projectId: string;
+      placement?: string;
+      workspaceGroupId?: string;
+    }[];
+  };
+
+  const threads = wsAfter.threads.filter(t => t.projectId === repoProject.id);
+  const reviewThread = threads.find(t => t.id === reviewId.value);
+  assert.equal(reviewThread?.placement, 'cloud');
+  const groupThread = threads.find(t => t.workspaceGroupId === 'grp-1');
+  assert.equal(groupThread?.placement, 'cloud');
+});
+
+test('createPersonalProject is refused on a server with a folder root', async () => {
+  const token = await pair();
+  const res = await call(token, 'createPersonalProject');
+
+  assert.equal(res.ok, false);
+  assert.match(res.error ?? '', /inside/);
+  assert.equal(existsSync(join(dir, 'data', 'n8n Werk', 'Personal')), false);
 });

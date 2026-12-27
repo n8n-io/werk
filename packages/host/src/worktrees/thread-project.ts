@@ -1165,6 +1165,13 @@ export function threadProjectHost(
           patch.machineSize !== undefined;
 
         if (hasProjectFields) {
+          if (patch.sources) {
+            for (const s of patch.sources) {
+              if (s.kind === 'folder')
+                assertInsideFoldersRoot(ctx.env?.foldersRoot, s.path);
+            }
+          }
+
           const sources: SourceInput[] =
             patch.sources ??
             target.sources.map(s =>

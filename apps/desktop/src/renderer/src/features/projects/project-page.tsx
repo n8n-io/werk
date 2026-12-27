@@ -241,12 +241,16 @@ function ProjectEditor({
       project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))),
   );
 
+  const gitPlacement: 'local' | 'cloud' =
+    onLaptop ||
+    (Boolean(serverFolders()) &&
+      project?.sources.some(s => s.kind === 'folder'))
+      ? 'local'
+      : 'cloud';
+
   const [probedGit, setProbedGit] = useState<boolean>(() => {
     if (!project || hasKnownGit) return false;
-    const cached = cachedWorktreeStatus(
-      project.id,
-      onLaptop ? 'local' : 'cloud',
-    );
+    const cached = cachedWorktreeStatus(project.id, gitPlacement);
 
     return cached?.git === true;
   });
@@ -267,7 +271,7 @@ function ProjectEditor({
 
     let cancelled = false;
     void host
-      .getWorktreeStatus(project.id, onLaptop ? 'local' : 'cloud')
+      .getWorktreeStatus(project.id, gitPlacement)
       .then(status => {
         if (!cancelled) setProbedGit(status.git);
       })
@@ -278,7 +282,7 @@ function ProjectEditor({
     return () => {
       cancelled = true;
     };
-  }, [project, onLaptop, hasKnownGit]);
+  }, [project, gitPlacement, hasKnownGit]);
 
   const add = (inputs: SourceInput[]) => {
     if (!inputs.length) return;
@@ -979,7 +983,13 @@ function RepoUrlForm({
         value={url}
         placeholder={
           kind === 'folder'
-            ? `${serverFolders() ?? ''}/my-project`
+            ? (() => {
+                const root = serverFolders() ?? '';
+                const sep =
+                  root.includes('\\') && !root.includes('/') ? '\\' : '/';
+
+                return `${root.replace(/[\\/]+$/, '')}${sep}my-project`;
+              })()
             : 'https://github.com/owner/repo'
         }
         aria-label={

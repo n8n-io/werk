@@ -47,6 +47,8 @@ export function resolveRuntime(
   botDir?: string,
   /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
   readOnly: readonly string[] = [],
+  /** Placement chosen for a thread being created (when `threadId` is null). */
+  placementOverride?: 'local' | 'cloud',
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -56,7 +58,7 @@ export function resolveRuntime(
     ? 'local'
     : cloud?.only
       ? 'cloud'
-      : store.placement(threadId);
+      : (placementOverride ?? store.placement(threadId));
 
   const thread = threadId ? store.thread(threadId) : undefined;
   let sandbox: Sandbox;

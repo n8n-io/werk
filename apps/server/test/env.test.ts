@@ -155,6 +155,43 @@ test("readConfig takes N8N_WERK_FOLDERS as a real, existing folder, on one perso
         }),
       /one person's server/,
     );
+
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const nestedInRoot = join(root, 'nested-data');
+    mkdirSync(nestedInRoot);
+    const nestedInData = join(dataDir, 'nested-workspaces');
+    mkdirSync(nestedInData);
+
+    assert.throws(
+      () =>
+        readConfig({
+          ...key,
+          N8N_WERK_DATA_DIR: dataDir,
+          N8N_WERK_FOLDERS: dataDir,
+        }),
+      /overlap the server data folder/,
+    );
+
+    assert.throws(
+      () =>
+        readConfig({
+          ...key,
+          N8N_WERK_DATA_DIR: nestedInRoot,
+          N8N_WERK_FOLDERS: root,
+        }),
+      /overlap the server data folder/,
+    );
+
+    assert.throws(
+      () =>
+        readConfig({
+          ...key,
+          N8N_WERK_DATA_DIR: dataDir,
+          N8N_WERK_FOLDERS: nestedInData,
+        }),
+      /overlap the server data folder/,
+    );
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
