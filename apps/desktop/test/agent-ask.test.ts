@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {
   agentAsk,
   browsingTurnId,
+  countRelayedAsks,
   resolveBrowserAsk,
 } from '../src/renderer/src/features/browser/agent-ask.ts';
 import type {Item} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
@@ -107,13 +108,13 @@ test('agentAsk returns done after a browsing turn finishes, including steered tu
     id: 'end1',
   });
 
-  // Steered follow-up after the browser call must not reset the turn boundary.
+  // Steered follow-up after the browser call must not reset the turn boundary, and uses stable user seq.
   assert.deepEqual(
     agentAsk(
       [user('u1', 10), browse, user('u2', 11, true), end('end2')],
       false,
     ),
-    {kind: 'done', id: 'end2'},
+    {kind: 'done', id: '10'},
   );
 
   assert.deepEqual(agentAsk([user(), deferredBrowse, end('end3')], false), {
@@ -184,20 +185,20 @@ test('resolveBrowserAsk shows asks, relayed bot approvals, and respects dismisse
     null,
   );
 
-  // Relayed approvals in bot chats surface when chat is covered and add to local approval count.
+  // Relayed approvals in bot chats surface when chat is covered and flag hasRelayed so the banner omits exact counts.
   assert.deepEqual(
     resolveBrowserAsk(null, {chatCovered: true, relayedAskCount: 2}),
-    {kind: 'approval', count: 2},
+    {kind: 'approval', count: 2, hasRelayed: true},
   );
 
   assert.deepEqual(
     resolveBrowserAsk(aAsk, {chatCovered: true, relayedAskCount: 1}),
-    {kind: 'approval', count: 2},
+    {kind: 'approval', count: 2, hasRelayed: true},
   );
 
   assert.deepEqual(
     resolveBrowserAsk(dAsk, {chatCovered: true, relayedAskCount: 1}),
-    {kind: 'approval', count: 1},
+    {kind: 'approval', count: 1, hasRelayed: true},
   );
 
   // Dismissed done IDs stay hidden per ID while new turns or relayed approvals still show.
@@ -214,7 +215,7 @@ test('resolveBrowserAsk shows asks, relayed bot approvals, and respects dismisse
       relayedAskCount: 1,
       hiddenAskIds: hidden,
     }),
-    {kind: 'approval', count: 1},
+    {kind: 'approval', count: 1, hasRelayed: true},
   );
 
   assert.deepEqual(
@@ -242,5 +243,64 @@ test('browsingTurnId tracks active browsing turns across reloads and new turns',
       true,
     ),
     '25',
+  );
+
+  assert.equal(browsingTurnId([user('u1', 1, true), browse], true), null);
+});
+
+test('agentAsk uses stable user seq IDs for done banners and handles non-browser call_tool / interrupted turns', () => {
+  const seqEnd: Item = {kind: 'turn-end', id: 'local-99', steps: []};
+  assert.deepEqual(agentAsk([user('local-1', 42), browse, seqEnd], false), {
+    kind: 'done',
+    id: '42',
+  });
+
+  // Interrupted browsing turn without turn-end returns null.
+  assert.equal(agentAsk([user(), browse], false), null);
+
+  // call_tool targeting a non-browser namespace or null input does not trigger done.
+  const otherCall: Item = {
+    kind: 'tool',
+    id: 't-other',
+    tool: 'call_tool',
+    input: {namespace: 'linear', tool: 'list_issues'},
+    output: '',
+    status: 'ok',
+  };
+
+  const nullInputCall: Item = {
+    kind: 'tool',
+    id: 't-null',
+    tool: 'call_tool',
+    input: null,
+    output: '',
+    status: 'ok',
+  };
+
+  assert.equal(
+    agentAsk([user(), otherCall, nullInputCall, seqEnd], false),
+    null,
+  );
+
+  // resolveBrowserAsk shows done when hiddenAskIds is omitted.
+  assert.deepEqual(
+    resolveBrowserAsk({kind: 'done', id: '42'}, {chatCovered: true}),
+    {kind: 'done', id: '42'},
+  );
+});
+
+test('countRelayedAsks deduplicates descendant bots already present in needs-you requests', () => {
+  assert.equal(countRelayedAsks([], []), 0);
+  assert.equal(countRelayedAsks(['bot-a', 'bot-b'], []), 2);
+  assert.equal(
+    countRelayedAsks(
+      ['bot-a'],
+      [
+        {kind: 'descendant-bot', botId: 'bot-a'},
+        {kind: 'descendant-bot', botId: 'bot-b'},
+        {kind: 'child-thread'},
+      ],
+    ),
+    3,
   );
 });

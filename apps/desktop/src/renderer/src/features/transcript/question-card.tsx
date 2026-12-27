@@ -50,6 +50,32 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
 /** The row the keyboard is on, or the pointer is over. */
 const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
 
+interface PendingDraftState {
+  drafts: Draft[];
+  step: number;
+  submitTimer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Shared by request ID so switching between the browser panel and the chat pane keeps in-progress
+ * answers, current step, and any 500ms auto-submit timer alive across unmount/remount.
+ */
+const pendingDraftStore = new Map<string, PendingDraftState>();
+
+function clearPendingSubmit(id: string) {
+  const saved = pendingDraftStore.get(id);
+
+  if (saved?.submitTimer) {
+    clearTimeout(saved.submitTimer);
+    saved.submitTimer = undefined;
+  }
+}
+
+function clearPendingDraft(id: string) {
+  clearPendingSubmit(id);
+  pendingDraftStore.delete(id);
+}
+
 /** Questions the agent asked: a form while waiting, then the answers given, left in place. */
 export function QuestionCard({
   item,
@@ -62,10 +88,14 @@ export function QuestionCard({
   if (action.kind !== 'question') return null;
 
   // Skipped or dismissed, the questions settle into the same card as answers, each row reading "Skipped".
-  if (item.status === 'rejected')
+  if (item.status === 'rejected') {
+    clearPendingDraft(item.id);
+
     return <Answered questions={action.questions} status="not answered" />;
+  }
 
   if (item.status === 'approved') {
+    clearPendingDraft(item.id);
     if (action.skipped || !action.answers)
       return <Answered questions={action.questions} status="skipped" />;
 
@@ -103,19 +133,48 @@ function Pending({
   questions: Question[];
   onAnswer: Answer;
 }) {
-  const [drafts, setDrafts] = useState<Draft[]>(() =>
-    questions.map(initialDraft),
-  );
+  const [drafts, setDrafts] = useState<Draft[]>(() => {
+    const saved = pendingDraftStore.get(item.id);
 
-  const [step, setStep] = useState(0);
+    return saved && saved.drafts.length === questions.length
+      ? saved.drafts
+      : questions.map(initialDraft);
+  });
+
+  const [step, setStep] = useState(() => {
+    const saved = pendingDraftStore.get(item.id);
+
+    return saved && saved.drafts.length === questions.length
+      ? Math.max(0, Math.min(questions.length - 1, saved.step))
+      : 0;
+  });
+
   // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
   // on the way to Send, or leaving it, gives back the row the keyboard chose.
   const [cursor, setCursor] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const stepTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      clearTimeout(stepTimer.current);
+    };
+  }, []);
+
+  const syncStore = (nextDrafts: Draft[], nextStep: number) => {
+    const prev = pendingDraftStore.get(item.id);
+    pendingDraftStore.set(item.id, {
+      drafts: nextDrafts,
+      step: nextStep,
+      submitTimer: prev?.submitTimer,
+    });
+  };
+
   const answers = questions.map((q, i) => toAnswer(q, drafts[i]!));
   const answered = answers.filter(a => a !== null).length;
   const multi = questions.length > 1;
@@ -138,28 +197,41 @@ function Pending({
   };
 
   const go = (i: number) => {
-    clearTimeout(timer.current);
+    clearTimeout(stepTimer.current);
+    clearPendingSubmit(item.id);
+    const nextStep = Math.max(0, Math.min(questions.length - 1, i));
     setQuery('');
     selectRow(0);
-    setStep(Math.max(0, Math.min(questions.length - 1, i)));
+    setStep(nextStep);
+    syncStore(drafts, nextStep);
   };
 
   const update = (i: number, change: Partial<Draft>) =>
-    setDrafts(ds => ds.map((x, j) => (j === i ? {...x, ...change} : x)));
+    setDrafts(ds => {
+      const nextDrafts = ds.map((x, j) => (j === i ? {...x, ...change} : x));
+      syncStore(nextDrafts, step);
+
+      return nextDrafts;
+    });
 
   const respond = async (skipped: boolean, given = answers) => {
     if (busy || (!skipped && !given.some(Boolean))) return;
-    clearTimeout(timer.current);
-    setBusy(true);
+    clearTimeout(stepTimer.current);
+    clearPendingSubmit(item.id);
+    if (mounted.current) setBusy(true);
     const revised = {
       kind: 'question' as const,
       questions,
       ...(skipped ? {skipped: true} : {answers: given}),
     };
 
-    await onAnswer(item.id, true, undefined, revised).catch(() =>
-      setBusy(false),
-    );
+    await onAnswer(item.id, true, undefined, revised)
+      .then(() => {
+        clearPendingDraft(item.id);
+      })
+      .catch(() => {
+        if (mounted.current) setBusy(false);
+      });
   };
 
   const rows = rowsOf(q, d, query);
@@ -193,17 +265,29 @@ function Pending({
   /** A single answer was picked: show it for a beat, then move on, sending after the last question. */
   const picked = (change: Partial<Draft>) => {
     update(step, change);
-    clearTimeout(timer.current);
+    clearTimeout(stepTimer.current);
+    clearPendingSubmit(item.id);
     const from = step;
     const given = answersWith(change);
 
-    timer.current = setTimeout(
-      () =>
-        from === questions.length - 1
-          ? void respond(false, given)
-          : go(from + 1),
-      ADVANCE_MS,
-    );
+    if (from === questions.length - 1) {
+      // Stored by request ID so bringing chat to the front during the 500ms beat still submits.
+      const submitTimer = setTimeout(() => {
+        clearPendingSubmit(item.id);
+        void respond(false, given);
+      }, ADVANCE_MS);
+
+      const prev = pendingDraftStore.get(item.id);
+      pendingDraftStore.set(item.id, {
+        drafts: prev?.drafts ?? drafts,
+        step: from,
+        submitTimer,
+      });
+
+      return;
+    }
+
+    stepTimer.current = setTimeout(() => go(from + 1), ADVANCE_MS);
   };
 
   /** What picking a row does to the open question's draft. */

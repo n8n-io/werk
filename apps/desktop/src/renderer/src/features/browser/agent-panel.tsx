@@ -31,25 +31,34 @@ export function AgentPanel({
   onOpenChat: () => void;
   onDismiss: () => void;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{id: string; index: number} | null>(
+    null,
+  );
 
   if (ask.kind === 'question') {
     const total = ask.questions.length;
     if (total === 0) return null;
 
-    const found = selectedId
-      ? ask.questions.findIndex(item => item.id === selectedId)
+    const found = selected
+      ? ask.questions.findIndex(item => item.id === selected.id)
       : -1;
 
-    const index = found >= 0 ? found : 0;
+    let index = 0;
+
+    if (found >= 0) {
+      index = found;
+    } else if (selected) {
+      index = Math.min(selected.index, total - 1);
+    }
+
     const prev = index > 0 ? ask.questions[index - 1] : undefined;
     const next = index < total - 1 ? ask.questions[index + 1] : undefined;
 
     return (
       <section
-        data-agent-panel
+        data-agent-panel="question"
         aria-label="The agent's questions"
-        className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-1.5"
+        className="flex max-h-[50%] min-h-0 shrink-0 flex-col gap-1.5"
       >
         {total > 1 && (
           <div className="flex shrink-0 items-center justify-between px-1">
@@ -67,7 +76,7 @@ export function AgentPanel({
                 aria-label="Previous request"
                 disabled={!prev}
                 onClick={() => {
-                  if (prev) setSelectedId(prev.id);
+                  if (prev) setSelected({id: prev.id, index: index - 1});
                 }}
                 className="text-muted-ink hover:text-ink"
               >
@@ -80,7 +89,7 @@ export function AgentPanel({
                 aria-label="Next request"
                 disabled={!next}
                 onClick={() => {
-                  if (next) setSelectedId(next.id);
+                  if (next) setSelected({id: next.id, index: index + 1});
                 }}
                 className="text-muted-ink hover:text-ink"
               >
@@ -107,12 +116,14 @@ export function AgentPanel({
 
   if (ask.kind === 'done') {
     label = 'The agent is done with the browser';
+  } else if (ask.hasRelayed) {
+    label = 'Approvals are waiting in the chat';
   } else if (ask.count > 1) {
     label = `The agent is waiting for ${ask.count} approvals in the chat`;
   }
 
   return (
-    <div data-agent-panel className={NOTE}>
+    <div data-agent-panel="note" role="status" className={NOTE}>
       {ask.kind === 'done' ? (
         <CheckCircle2Icon size={14} className="shrink-0 text-success-ink" />
       ) : (

@@ -21,7 +21,10 @@ import {subscribeNotices} from '@/lib/notify';
 import {browserTitle} from './browser-tabs';
 
 const POPUPS =
-  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="preview-card-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [data-sonner-toaster], [role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"]';
+  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="preview-card-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"]';
+
+const NOTICE_PAD = 8;
+const MIN_VISIBLE_BROWSER_HEIGHT = 80;
 
 /** Whether an open menu, popover, select or dialog, or a pane's drop area while a tab is dragged, reaches into `area`. */
 const popupOverlaps = (area: DOMRect): boolean => {
@@ -38,6 +41,42 @@ const popupOverlaps = (area: DOMRect): boolean => {
   }
 
   return false;
+};
+
+/**
+ * Reserves space above the native browser view for any visible top-right notifications that overlap `area`,
+ * so the page stays visible and usable below the toast instead of going completely blank.
+ */
+const boundsClearingNotices = (
+  area: DOMRect,
+): {x: number; y: number; width: number; height: number} | null => {
+  let top = Math.max(0, area.top);
+
+  for (const toast of document.querySelectorAll(
+    '[data-sonner-toaster] > div, [data-sonner-toast]',
+  )) {
+    const r = toast.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+
+    if (
+      r.left < area.right &&
+      r.right > area.left &&
+      r.top < area.bottom &&
+      r.bottom > top
+    ) {
+      top = Math.max(top, r.bottom + NOTICE_PAD);
+    }
+  }
+
+  const height = Math.max(0, area.bottom - top);
+  if (height < MIN_VISIBLE_BROWSER_HEIGHT) return null;
+
+  return {
+    x: Math.max(0, area.left),
+    y: top,
+    width: Math.max(0, area.width),
+    height,
+  };
 };
 
 /**
@@ -102,22 +141,17 @@ export function BrowserView({
 
     const report = () => {
       const r = el.getBoundingClientRect();
-      const b = {
-        x: Math.max(0, r.left),
-        y: Math.max(0, r.top),
-        width: Math.max(0, r.width),
-        height: Math.max(0, r.height),
-      };
-
       // The page is a native view drawn above the whole renderer, so a menu or dialog that reaches into
-      // it would be hidden behind it. Hide the page while one does.
-      const covered = popupOverlaps(r);
-      const key = covered ? 'hidden' : `${b.x},${b.y},${b.width},${b.height}`;
+      // it would be hidden behind it. Hide the page while one does; for top-right notifications, reserve
+      // space above the page so the rest of the browser remains visible.
+      const next = popupOverlaps(r) ? null : boundsClearingNotices(r);
+      const key = next
+        ? `${next.x},${next.y},${next.width},${next.height}`
+        : 'hidden';
+
       if (key === last) return;
       last = key;
-      void local
-        .browserSetBounds(id, covered ? null : b)
-        .catch(() => undefined);
+      void local.browserSetBounds(id, next).catch(() => undefined);
     };
 
     report();
@@ -141,8 +175,23 @@ export function BrowserView({
       childList: true,
     });
 
-    // Notices render inside #root rather than directly under body, so subscribe directly for immediate hide/show.
-    const unsubNotices = subscribeNotices(scheduleReport);
+    // Notices render inside #root rather than directly under body, so subscribe directly for immediate hide/show
+    // and observe the toaster for height animations / hover-expansion.
+    let observedToaster: Element | null = null;
+
+    const syncToasterObserver = () => {
+      const toaster = document.querySelector('[data-sonner-toaster]');
+      if (toaster === observedToaster) return;
+      if (observedToaster) observer.unobserve(observedToaster);
+      observedToaster = toaster;
+      if (toaster) observer.observe(toaster);
+    };
+
+    syncToasterObserver();
+    const unsubNotices = subscribeNotices(() => {
+      scheduleReport();
+      requestAnimationFrame(syncToasterObserver);
+    });
 
     // The sidebar resizing moves the slot without resizing it.
     const timer = setInterval(report, 500);
@@ -174,7 +223,7 @@ export function BrowserView({
           e.defaultPrevented ||
           (e.target instanceof Element &&
             e.target.closest(
-              'input, textarea, select, [contenteditable="true"], [data-agent-panel]',
+              'input, textarea, select, [contenteditable="true"], [data-agent-panel="question"]',
             ))
         )
           return;

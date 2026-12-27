@@ -5,7 +5,7 @@ type ApprovalItem = Extract<Item, {kind: 'approval'}>;
 /** What the agent needs from the user right now, judged from the thread's transcript. */
 export type AgentAsk =
   | {kind: 'question'; questions: ApprovalItem[]}
-  | {kind: 'approval'; count: number}
+  | {kind: 'approval'; count: number; hasRelayed?: boolean}
   | {kind: 'done'; id: string};
 
 /**
@@ -27,10 +27,17 @@ export function agentAsk(
   if (running) return null;
   // The latest turn: everything after the last non-steered message the user sent.
   const start = items.findLastIndex(i => i.kind === 'user' && !i.steered);
+  const turnStart = start >= 0 ? items[start] : undefined;
   const turn = start < 0 ? [] : items.slice(start + 1);
   const end = turn.findLast(i => i.kind === 'turn-end');
+  const doneId =
+    turnStart?.kind === 'user' && turnStart.seq !== undefined
+      ? String(turnStart.seq)
+      : end?.id;
 
-  return end && turn.some(usedBrowser) ? {kind: 'done', id: end.id} : null;
+  return end && doneId && turn.some(usedBrowser)
+    ? {kind: 'done', id: doneId}
+    : null;
 }
 
 /**
@@ -56,14 +63,45 @@ export function resolveBrowserAsk(
 
   if (ask?.kind === 'approval') {
     return relayedAskCount > 0
-      ? {kind: 'approval', count: ask.count + relayedAskCount}
+      ? {
+          kind: 'approval',
+          count: ask.count + relayedAskCount,
+          hasRelayed: true,
+        }
       : ask;
   }
 
-  if (relayedAskCount > 0) return {kind: 'approval', count: relayedAskCount};
+  if (relayedAskCount > 0) {
+    return {kind: 'approval', count: relayedAskCount, hasRelayed: true};
+  }
+
   if (ask?.kind === 'done' && !hiddenAskIds?.has(ask.id)) return ask;
 
   return null;
+}
+
+/**
+ * Counts relayed approvals/questions waiting in other threads or descendant bots without double-counting
+ * descendant bots that are already represented by a direct `needs-you` bot request.
+ */
+export function countRelayedAsks(
+  needsYouToIds: readonly string[],
+  delegatedWaiting: readonly {kind: string; botId?: string}[] = [],
+): number {
+  const requestedBotIds = new Set(needsYouToIds);
+  let delegated = 0;
+
+  for (const source of delegatedWaiting) {
+    if (
+      source.kind !== 'descendant-bot' ||
+      !source.botId ||
+      !requestedBotIds.has(source.botId)
+    ) {
+      delegated += 1;
+    }
+  }
+
+  return needsYouToIds.length + delegated;
 }
 
 /**

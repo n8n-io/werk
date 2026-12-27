@@ -66,6 +66,7 @@ import {
   useBots,
 } from '@/features/bots';
 import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {countRelayedAsks} from '@/features/browser/agent-ask';
 import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
@@ -7727,23 +7728,14 @@ export function App() {
           askingClose={askingClose}
           setAskingClose={setAskingClose}
           chatCovered={chatCovered || showingProjectPage}
-          relayedAskCount={(() => {
-            const needsYou =
-              botRequests?.filter(r => r.state === 'needs-you') ?? [];
-
-            const requestedBotIds = new Set(needsYou.map(r => r.toId));
-            const delegated = openBotOf
-              ? (
-                  botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? []
-                ).filter(
-                  source =>
-                    source.kind !== 'descendant-bot' ||
-                    !requestedBotIds.has(source.botId),
-                )
-              : [];
-
-            return needsYou.length + delegated.length;
-          })()}
+          relayedAskCount={countRelayedAsks(
+            (botRequests ?? [])
+              .filter(r => r.state === 'needs-you')
+              .map(r => r.toId),
+            openBotOf
+              ? (botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? [])
+              : [],
+          )}
           hiddenAskIds={hiddenAskIds}
           onDismissAsk={dismissAsk}
           answer={answer}

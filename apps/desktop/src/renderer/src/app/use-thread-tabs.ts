@@ -182,14 +182,18 @@ export function useThreadTabs({
     : null;
 
   const onAgentBrowserReveal = useCallback(
-    (id: string) => {
-      if (threadId) {
+    (id: string, tabThreadId?: string) => {
+      const owner = tabThreadId ?? threadId;
+
+      if (owner) {
         setAgentBrowserByThread(prev =>
-          prev[threadId] === id ? prev : {...prev, [threadId]: id},
+          prev[owner] === id ? prev : {...prev, [owner]: id},
         );
       }
 
-      onAgentBrowserOpen?.(id);
+      if (!tabThreadId || tabThreadId === threadId) {
+        onAgentBrowserOpen?.(id);
+      }
     },
     [threadId, onAgentBrowserOpen],
   );
