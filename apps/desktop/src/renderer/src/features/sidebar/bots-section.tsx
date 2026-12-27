@@ -101,6 +101,16 @@ const DEFAULT_HEIGHT = 290;
 const MIN_HEIGHT = 140;
 const MAX_HEIGHT = 520;
 
+/** The threads of the bots listed here: a bot hidden from this workspace doesn't light the collapsed section. */
+function threadsOf(
+  bots: readonly Bot[],
+  threads: readonly ThreadSummary[],
+): ThreadSummary[] {
+  const places = new Set(bots.map(bot => bot.projectId));
+
+  return threads.filter(thread => places.has(thread.projectId));
+}
+
 function dropProps(target: BotDropTarget | null, dragging: boolean) {
   return {
     'data-drop-kind': target?.kind,
@@ -415,7 +425,7 @@ export function BotsSection({
   if (!open && bots.length > 0) {
     collapsedNeed = bots.some(bot => waitingMap.get(bot.id)?.waiting)
       ? {dot: NEED_DOT.waiting, text: 'A bot needs your input'}
-      : sideNeed([...threads]);
+      : sideNeed(threadsOf(bots, threads));
   }
 
   return (
@@ -502,7 +512,8 @@ export function BotsSection({
 
       {open && bots.length === 0 && !!allBots?.length && (
         <p className="px-2 pt-1 pb-3 type-caption text-muted-soft">
-          No bots in this workspace. Bots in the rail lists them all.
+          No bots in this workspace. Outside a workspace, the sidebar lists them
+          all.
         </p>
       )}
 
@@ -605,9 +616,12 @@ export function BotTreeList({
   const destinations = useMemo(
     () =>
       new Map(
-        bots.map(bot => [bot.id, validMoveTargets(bots, bot.id, maxDepth)]),
+        bots.map(bot => [
+          bot.id,
+          validMoveTargets(bots, bot.id, maxDepth, allBots ?? bots),
+        ]),
       ),
-    [bots, maxDepth],
+    [bots, allBots, maxDepth],
   );
 
   function move(id: string, index: number, parentId: string | null) {
@@ -632,6 +646,7 @@ export function BotTreeList({
 
   const dnd = useBotTreeDnd(bots, rows, move, {
     maxDepth,
+    ...(allBots && {allBots}),
     onExpand: id => setFolded(id, false),
     onDragChange,
     boundsContainer: () => listRef.current,

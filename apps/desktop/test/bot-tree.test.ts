@@ -61,6 +61,26 @@ test('Move to excludes current parent, self, cycles and destinations too deep fo
   assert.equal(canMoveBotUnder(bots, 'vp', 'solo', 3), false);
 });
 
+test('a filtered list still counts hidden reports towards the depth limit', () => {
+  // A workspace's sidebar shows lead but not its report dev.
+  const shown = bots.filter(b => b.id !== 'dev');
+  const parents = (all?: typeof bots) =>
+    validMoveTargets(shown, 'lead', 2, all).parents.map(p => p.bot.id);
+
+  assert.deepEqual(parents(), ['solo']);
+  assert.deepEqual(parents(bots), []);
+
+  const solo = flattenBotTree(buildBotTree(shown), new Set()).find(
+    row => row.bot.id === 'solo',
+  )!;
+
+  assert.equal(computeDropTarget(shown, 'lead', solo, 0.5, 2).valid, true);
+  assert.equal(
+    computeDropTarget(shown, 'lead', solo, 0.5, 2, {all: bots}).valid,
+    false,
+  );
+});
+
 test('drop quarters reorder relative to remaining siblings; center appends a child within depth limits', () => {
   const rows = flattenBotTree(tree, new Set());
   const other = rows.find(row => row.bot.id === 'other');

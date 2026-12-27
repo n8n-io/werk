@@ -227,15 +227,20 @@ export function canMoveBotUnder(
   return validateMoveUnder(bots, id, parentId, maxLevels).valid;
 }
 
+/**
+ * Where a bot may move to among `bots`. `all` is every bot when `bots` is a filtered list (a workspace's sidebar):
+ * its hidden reports still count towards the depth limit the host enforces.
+ */
 export function validMoveTargets<T extends BotNodeLike>(
   bots: readonly T[],
   id: string,
   maxLevels: number = DEFAULT_BOT_TEAM_MAX_DEPTH,
+  all: readonly BotNodeLike[] = bots,
 ): {canMoveToTopLevel: boolean; parents: {bot: T; depth: number}[]} {
   const current = bots.find(bot => bot.id === id);
   if (!current) return {canMoveToTopLevel: false, parents: []};
   const parents: {bot: T; depth: number}[] = [];
-  const height = subtreeHeight(bots, id);
+  const height = subtreeHeight(all, id);
 
   function visit(nodes: BotTreeNode<T>[]) {
     for (const {bot, depth, children} of nodes) {
@@ -343,6 +348,8 @@ export function computeDropTarget(
     projectedDepth?: number;
     /** Visible row list, used to resolve ancestor rows when outdenting. */
     rows?: readonly FlatBotNode<BotNodeLike>[];
+    /** Every bot, when `bots` is a filtered list: hidden reports still count towards the depth limit. */
+    all?: readonly BotNodeLike[];
   },
 ): BotDropTarget {
   let kind: BotDropTarget['kind'] = 'into';
@@ -389,7 +396,7 @@ export function computeDropTarget(
   // Lowering the limit must not prevent existing siblings from reordering.
   const check = sameParent
     ? ({valid: true} as const)
-    : validateMoveUnder(bots, dragId, parentId, maxLevels);
+    : validateMoveUnder(options?.all ?? bots, dragId, parentId, maxLevels);
 
   let index = anchor.siblingIndex;
 

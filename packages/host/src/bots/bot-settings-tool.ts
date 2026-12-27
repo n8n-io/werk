@@ -657,8 +657,16 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       );
   };
 
-  const projectName = (id: string) =>
-    deps.projects?.().find(p => p.id === id)?.name;
+  /** A workspace's name, with its id when another workspace shares the name. */
+  const projectName = (id: string) => {
+    const all = deps.projects?.() ?? [];
+    const name = all.find(p => p.id === id)?.name;
+    if (name === undefined) return undefined;
+
+    return all.filter(p => p.name === name).length > 1
+      ? `${name} (${id})`
+      : name;
+  };
 
   const botName = (id: string) => deps.bots().find(b => b.id === id)?.name;
 
@@ -668,13 +676,18 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
     const unknown: string[] = [];
     const ids = raw.flatMap(r => {
       const want = r.trim().toLowerCase();
-      const found =
-        all.find(p => p.id === r.trim()) ??
-        all.find(p => p.name.trim().toLowerCase() === want);
+      const byId = all.find(p => p.id === r.trim());
+      if (byId) return [byId.id];
+      const named = all.filter(p => p.name.trim().toLowerCase() === want);
 
-      if (!found) unknown.push(r);
+      if (named.length > 1)
+        throw new Error(
+          `More than one workspace is called ${r}. Name it by id: ${named.map(p => p.id).join(', ')}.`,
+        );
 
-      return found ? [found.id] : [];
+      if (!named[0]) unknown.push(r);
+
+      return named[0] ? [named[0].id] : [];
     });
 
     if (unknown.length)
@@ -963,9 +976,17 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       appTriggers(after),
     );
 
+    // Workspace names needn't be unique: compare the ids, not the names shown.
+    const workspacesChanged = !isDeepStrictEqual(
+      before.workspaces ?? [],
+      after.workspaces ?? [],
+    );
+
     const changed = describe(after, projectName, botName, before).filter(
       d =>
-        (d.key === 'triggers' && appChanged) || was.get(d.key)?.text !== d.text,
+        (d.key === 'triggers' && appChanged) ||
+        (d.key === 'workspaces' && workspacesChanged) ||
+        was.get(d.key)?.text !== d.text,
     );
 
     if (!changed.length)

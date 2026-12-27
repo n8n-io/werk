@@ -1233,7 +1233,7 @@ export function BotEditPage({
         {projects.length > 0 && (
           <SettingsSection
             title="Workspaces"
-            hint="Where it shows in the sidebar. You can always reach it from Bots in the rail."
+            hint="Where it shows in the sidebar. Outside a workspace, the sidebar lists every bot."
           >
             <SettingsCard>
               <SettingsRow
