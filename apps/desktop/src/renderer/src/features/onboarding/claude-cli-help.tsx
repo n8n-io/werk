@@ -26,14 +26,19 @@ function copy(problem: ClaudeCliProblem): {
       const hostPlatform =
         typeof window !== 'undefined' ? window.n8nWerk?.platform : undefined;
 
+      const ui = platformUi(hostPlatform);
+
       return {
         title: 'Claude Code isn’t installed',
         description:
           'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.',
         steps: [
           {
-            label: 'Install Claude Code',
-            command: platformUi(hostPlatform).claudeInstallCommand,
+            label:
+              ui.os === 'win32'
+                ? 'Install Claude Code in PowerShell'
+                : 'Install Claude Code',
+            command: ui.claudeInstallCommand,
           },
           SIGN_IN,
         ],
