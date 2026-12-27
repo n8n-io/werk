@@ -19,6 +19,7 @@ import {
   configFromCustom,
   DEFAULT_MODELS,
   DEFAULT_SMALL_MODELS,
+  endpointPrice,
   findApiKey,
   HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
@@ -918,6 +919,20 @@ export class SettingsStore {
     );
   }
 
+  /**
+   * The latest rates its endpoint listed for an enabled model it discovered (a LiteLLM proxy's own prices), which a
+   * saved model may predate or have outlived; undefined for any other model, which keeps its own.
+   */
+  private discoveredPrice(m: ModelConfig): ModelConfig['price'] {
+    if (m.source !== 'catalog' || m.adapter !== 'openai-compatible') return;
+    if (!m.credentialId) return;
+    const cost = this.discoveredByCredential
+      .get(m.credentialId)
+      ?.get(m.modelId)?.cost;
+
+    return cost && endpointPrice(cost);
+  }
+
   private isExcludedCatalogModel(
     m: ModelConfig,
     c: StoredCredential | undefined,
@@ -961,7 +976,12 @@ export class SettingsStore {
       const c = this.data.credentials.find(c => c.id === m.credentialId);
       if (this.isExcludedCatalogModel(m, c)) continue;
       const fastMode = modelFastMode(this.catalog, m);
-      models.set(m.id, fastMode ? {...m, fastMode} : m);
+      const price = this.discoveredPrice(m);
+      models.set(m.id, {
+        ...m,
+        ...(fastMode && {fastMode}),
+        ...(price && {price}),
+      });
     }
 
     for (const c of this.data.credentials) {
