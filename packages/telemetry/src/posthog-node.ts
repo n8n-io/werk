@@ -14,6 +14,9 @@ export interface PostHogNodeAdapterOptions {
   enableExceptionAutocapture?: boolean;
   flushAt?: number;
   flushInterval?: number;
+  requestTimeout?: number;
+  fetchRetryCount?: number;
+  shutdownTimeoutMs?: number;
 }
 
 /**
@@ -23,15 +26,60 @@ export function createPostHogNodeAdapter(
   options: PostHogNodeAdapterOptions,
 ): TelemetryAdapter {
   let enabled = true;
+  let pendingCount = 0;
   let superProperties: TelemetrySuperProperties = {};
 
+  const flushAt = Math.max(1, options.flushAt ?? 20);
+  const flushIntervalMs = options.flushInterval ?? 10_000;
+  const shutdownTimeoutMs = options.shutdownTimeoutMs ?? 30_000;
+
+  // Manage batching and periodic flushing ourselves via client.flush() so
+  // @posthog/core's internal flushBackground() / _shutdown() never dump
+  // console.error stack traces on offline, timeout, or HTTP 4xx/5xx responses,
+  // while still letting PostHog retain queued batches across transient errors.
   const client = new PostHog(options.apiKey, {
     host: options.host,
-    flushAt: options.flushAt ?? 20,
-    flushInterval: options.flushInterval ?? 10_000,
+    flushAt: Number.MAX_SAFE_INTEGER,
+    flushInterval: 0,
+    ...(options.requestTimeout !== undefined && {
+      requestTimeout: options.requestTimeout,
+    }),
+    ...(options.fetchRetryCount !== undefined && {
+      fetchRetryCount: options.fetchRetryCount,
+    }),
     enableExceptionAutocapture: options.enableExceptionAutocapture ?? false,
     disableGeoip: true,
   });
+
+  client.on('error', () => {});
+
+  const flushQuietly = async (): Promise<void> => {
+    try {
+      await client.flush();
+    } catch {
+      // Never pollute host/CLI stderr on transient network or ingestion errors.
+    }
+  };
+
+  const noteQueued = (): void => {
+    pendingCount += 1;
+
+    if (pendingCount >= flushAt) {
+      pendingCount = 0;
+      void flushQuietly();
+    }
+  };
+
+  const interval =
+    flushIntervalMs > 0
+      ? setInterval(() => {
+          if (!enabled || pendingCount === 0) return;
+          pendingCount = 0;
+          void flushQuietly();
+        }, flushIntervalMs)
+      : undefined;
+
+  interval?.unref?.();
 
   return {
     name: 'posthog-node',
@@ -53,6 +101,8 @@ export function createPostHogNodeAdapter(
         },
         disableGeoip: true,
       });
+
+      noteQueued();
     },
 
     captureException(
@@ -67,6 +117,8 @@ export function createPostHogNodeAdapter(
         $geoip_disable: true,
         $process_person_profile: false,
       });
+
+      noteQueued();
     },
 
     identify(): void {
@@ -93,11 +145,32 @@ export function createPostHogNodeAdapter(
     },
 
     async flush(): Promise<void> {
-      await client.flush();
+      pendingCount = 0;
+      await flushQuietly();
     },
 
     async shutdown(): Promise<void> {
-      await client.shutdown();
+      if (interval) clearInterval(interval);
+
+      if (enabled && pendingCount > 0) {
+        pendingCount = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+          await Promise.race([
+            flushQuietly(),
+            new Promise<void>(resolve => {
+              timer = setTimeout(resolve, shutdownTimeoutMs);
+              timer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      enabled = false;
+      await client.disable().catch(() => {});
     },
   };
 }

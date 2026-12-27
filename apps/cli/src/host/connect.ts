@@ -14,6 +14,8 @@ import {
   type DesktopShell,
   type HostClient,
   type HostEdge,
+  hostId,
+  hostTelemetry,
   KeyCipher,
   plainCipher,
   readRunConfig,
@@ -83,9 +85,74 @@ const WATCH_THREAD = existsSync(WATCH_THREAD_BESIDE)
   ? fileURLToPath(WATCH_THREAD_BESIDE)
   : undefined;
 
+declare const __WERK_VERSION__: string | undefined;
+declare const __RELEASE_BUILD__: boolean | undefined;
+
 /** Data folders this process booted a host on: a second connect attaches to it rather than taking the lock again. */
 const booted = new Set<string>();
 let toldNoIsolation = false;
+
+/** Max time a short-lived CLI process waits to flush telemetry before exiting. */
+const CLI_TELEMETRY_SHUTDOWN_MS = 1_000;
+
+/** Creates the CLI host's telemetry client, mirroring `desktop-server` (`runtime: 'cli'`). */
+export function cliTelemetry(
+  dataDir: string,
+  options?: {
+    isReleaseBuild?: boolean;
+    appVersion?: string;
+    env?: NodeJS.ProcessEnv;
+  },
+) {
+  const isReleaseBuild =
+    options?.isReleaseBuild ??
+    (typeof __RELEASE_BUILD__ === 'boolean' ? __RELEASE_BUILD__ : false);
+
+  const appVersion =
+    options?.appVersion ??
+    (typeof __WERK_VERSION__ === 'string' && __WERK_VERSION__.length > 0
+      ? __WERK_VERSION__
+      : undefined);
+
+  const telemetry = hostTelemetry({
+    runtime: 'cli',
+    isProduction: isReleaseBuild,
+    appVersion,
+    dataDir,
+    env: options?.env,
+    requestTimeout: CLI_TELEMETRY_SHUTDOWN_MS,
+    fetchRetryCount: 0,
+    shutdownTimeoutMs: CLI_TELEMETRY_SHUTDOWN_MS,
+  });
+
+  const installId = hostId(dataDir);
+  telemetry.setDefaultDistinctId(installId);
+  telemetry.setSuperProperties({install_id: installId});
+
+  return telemetry;
+}
+
+async function shutdownTelemetry(
+  telemetry: ReturnType<typeof cliTelemetry> | undefined,
+): Promise<void> {
+  if (!telemetry) return;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    await Promise.race([
+      telemetry.shutdown(),
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, CLI_TELEMETRY_SHUTDOWN_MS);
+        timer.unref();
+      }),
+    ]);
+  } catch {
+    // Best-effort flush; never fail or stall CLI exit on telemetry errors.
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /**
  * Connects `loop` to the host of its data folder: boots one, as the desktop app does, when the folder is free, or
@@ -227,7 +294,8 @@ export function cliEdge(
     storage: databaseInUse(dataDir) ? 'database' : 'files',
     ...(account && {
       account: {
-        ...account,
+        serverUrl: account.serverUrl,
+        token: account.token,
         onUnauthorized: () =>
           process.stderr.write(
             'werk: the account server refused the saved session. Sign in again.\n',
@@ -301,8 +369,16 @@ async function boot(
     ...(notify && {notify}),
   });
 
+  let telemetry: ReturnType<typeof cliTelemetry> | undefined;
+
   try {
+    telemetry = ephemeral ? undefined : cliTelemetry(dataDir, {env});
     const edge = cliEdge(dataDir, desktop, {local, env, loadCatalog});
+
+    if (telemetry) {
+      edge.env.telemetry = telemetry;
+      edge.env.skipMemorySnapshot = true;
+    }
 
     // A private scratch folder has no other clients, lock or listening socket.
     if (!lock) {
@@ -334,12 +410,14 @@ async function boot(
         await built.dispose(5_000);
         await desktop.dispose();
         free();
+        await shutdownTelemetry(telemetry);
       },
     };
   } catch (err) {
     await host?.dispose(1_000).catch(() => {});
     await desktop.dispose();
     free();
+    await shutdownTelemetry(telemetry);
     throw err;
   }
 }

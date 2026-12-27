@@ -220,13 +220,17 @@ function isLocallyOptedOut(dataDir: string): boolean {
   return false;
 }
 
-/** A Node process's telemetry client, configured from the environment (`N8N_LOOP_TELEMETRY`, `DO_NOT_TRACK`…). */
+/** A Node process's telemetry client, configured from the environment (`N8N_WERK_TELEMETRY`, `DO_NOT_TRACK`…). */
 export function hostTelemetry({
   runtime,
   isProduction,
   isPackaged,
   appVersion,
   dataDir,
+  env,
+  requestTimeout,
+  fetchRetryCount,
+  shutdownTimeoutMs,
 }: {
   runtime: TelemetryRuntime;
   isProduction: boolean;
@@ -235,10 +239,15 @@ export function hostTelemetry({
   appVersion?: string;
   /** When provided, checks `telemetry-disabled` / `settings.json` synchronously before enabling. */
   dataDir?: string;
+  /** Process environment variables (defaults to `process.env`). */
+  env?: Record<string, string | undefined>;
+  requestTimeout?: number;
+  fetchRetryCount?: number;
+  shutdownTimeoutMs?: number;
 }): TelemetryClient {
-  const config = resolveNodeTelemetryConfig({isProduction});
+  const config = resolveNodeTelemetryConfig({isProduction, env});
   const optedOut = dataDir ? isLocallyOptedOut(dataDir) : false;
-  const osInfo = detectNodeOsInfo({isPackaged});
+  const osInfo = detectNodeOsInfo({isPackaged, env});
 
   return createTelemetryClient({
     adapter:
@@ -246,6 +255,9 @@ export function hostTelemetry({
         ? createPostHogNodeAdapter({
             apiKey: config.posthogKey,
             host: config.posthogHost,
+            requestTimeout,
+            fetchRetryCount,
+            shutdownTimeoutMs,
           })
         : new NoopTelemetryAdapter(),
     superProperties: {

@@ -222,6 +222,8 @@ export interface HostEnv {
   ephemeral?: boolean;
   /** Compact read-only review defaults (200-line reads, 30-match searches, concise review role). */
   reviewProfile?: boolean;
+  /** Skip the startup `memory_snapshot` telemetry event (e.g. short-lived CLI host boots). */
+  skipMemorySnapshot?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.

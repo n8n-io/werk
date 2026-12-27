@@ -27,7 +27,7 @@ export async function acceptTermsOnFirstRun(
   );
 
   io.stdout.write(
-    'Werk shares usage data and crash reports with n8n to improve the app. You can turn this off in Settings.\n\n',
+    'Werk shares usage data and crash reports with n8n to improve the app. You can turn this off in Settings. (Run `werk settings set telemetryEnabled false`.)\n\n',
   );
 
   const accepted = await new Promise<boolean>(resolve => {
