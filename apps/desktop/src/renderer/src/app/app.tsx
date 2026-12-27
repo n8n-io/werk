@@ -3687,13 +3687,19 @@ export function App() {
           ? newArtifactPane.id
           : panes.focus;
 
-      const targetKey = panes.key;
+      const target =
+        panes.openingIn?.pane === targetPane
+          ? panes.openingIn
+          : panes.key
+            ? {key: panes.key, pane: targetPane}
+            : null;
+
       if (showingNewArtifact) closePage('new-artifact');
       void tabs.browserTabs
         .open()
         .then(id => {
           if (!id) return;
-          if (targetKey) panes.putIn(id, {key: targetKey, pane: targetPane});
+          if (target) panes.putIn(id, target);
           setActiveTabId(id);
         })
         .catch((err: unknown) => console.error(err));
@@ -6936,11 +6942,16 @@ export function App() {
   /** Options for a pane's + dropdown: new tabs, split pane, open tabs/artefacts, and mod views. */
   const newTabMenuOf = (pane: ShownPane): NewTabMenuProps => {
     const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
-    const targetKey = panes.key;
+    const target =
+      panes.openingIn?.pane === pane.id
+        ? panes.openingIn
+        : panes.key
+          ? {key: panes.key, pane: pane.id}
+          : null;
 
     const showInPane = (id: string) => {
       if (showingNewArtifact) closePage('new-artifact');
-      if (targetKey) panes.putIn(id, {key: targetKey, pane: pane.id});
+      if (target) panes.putIn(id, target);
       setActiveTabId(id);
     };
 
@@ -6991,8 +7002,7 @@ export function App() {
         ? (i?: number) => {
             if (showingNewArtifact) closePage('new-artifact');
             void tabs.openTerminalTab(i).then(id => {
-              if (id && targetKey)
-                panes.putIn(id, {key: targetKey, pane: pane.id});
+              if (id && target) panes.putIn(id, target);
             });
           }
         : undefined,
