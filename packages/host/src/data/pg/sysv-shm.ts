@@ -1,12 +1,22 @@
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {userInfo} from 'node:os';
+
+export interface PostmasterShmRef {
+  key: number;
+  shmid: number;
+}
 
 export interface SysvShmSegment {
   id: number;
+  key: number;
   owner: string;
+  uid: number | null;
   mode: string;
   nattch: number;
   segsz: number;
+  cpid: number | null;
+  lpid: number | null;
   detached: boolean;
   markedDest: boolean;
 }
@@ -14,20 +24,44 @@ export interface SysvShmSegment {
 /** PostgreSQL's POSIX interlock segment size (sizeof(PGShmemHeader): 56 bytes on 64-bit, 40 on 32-bit). */
 const PG_SHMEM_HEADER_SIZES = new Set([56, 40]);
 
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'EPERM';
+  }
+}
+
 /**
- * Extracts the System V shared memory ID from line 7 (`<shm_key> <shmid>`) of PostgreSQL's `postmaster.pid`.
- * Returns `null` if the line is absent or malformed.
+ * Extracts the System V shared memory key and ID from line 7 (`<shm_key> <shmid>`) of PostgreSQL's `postmaster.pid`.
+ * Returns `null` if the line is absent or malformed. Accepts nonnegative `shmid` values (including `0` on Linux).
  */
-export function parsePostmasterShmId(pidFileContent: string): number | null {
+export function parsePostmasterShm(
+  pidFileContent: string,
+): PostmasterShmRef | null {
   const line = pidFileContent.split(/\r?\n/)[6]?.trim();
   if (!line) return null;
 
-  const match = /^\d+\s+(\d+)$/.exec(line);
+  const match = /^(\d+)\s+(\d+)$/.exec(line);
   if (!match) return null;
 
-  const id = Number(match[1]);
+  const key = Number(match[1]);
+  const shmid = Number(match[2]);
 
-  return Number.isInteger(id) && id > 0 ? id : null;
+  if (
+    !Number.isInteger(key) ||
+    key <= 0 ||
+    !Number.isInteger(shmid) ||
+    shmid < 0
+  ) {
+    return null;
+  }
+
+  return {key: key >>> 0, shmid};
 }
 
 /**
@@ -43,7 +77,7 @@ export function isSysvShmExhaustedError(text: string): boolean {
 }
 
 /**
- * Parses `ipcs -ma` (macOS) or `ipcs -m` (Linux) output into structured System V shared memory records.
+ * Parses `ipcs -ma` (macOS) or `/proc/sysvipc/shm` (Linux) output into structured System V shared memory records.
  */
 export function parseIpcsOutput(
   output: string,
@@ -61,14 +95,19 @@ export function parseIpcsOutput(
       if (parts.length < 14) continue;
 
       const id = Number(parts[1]);
+      const key = Number.parseInt(parts[2] ?? '', 16);
       const mode = parts[3] ?? '';
       const owner = parts[4] ?? '';
       const nattch = Number(parts[8]);
       const segsz = Number(parts[9]);
+      const cpid = Number(parts[10]);
+      const lpid = Number(parts[11]);
       const dtime = parts[13] ?? '';
 
       if (
         !Number.isInteger(id) ||
+        id < 0 ||
+        !Number.isInteger(key) ||
         !Number.isInteger(nattch) ||
         !Number.isInteger(segsz)
       ) {
@@ -77,10 +116,14 @@ export function parseIpcsOutput(
 
       segments.push({
         id,
+        key: key >>> 0,
         owner,
+        uid: null,
         mode,
         nattch,
         segsz,
+        cpid: Number.isInteger(cpid) && cpid > 0 ? cpid : null,
+        lpid: Number.isInteger(lpid) && lpid > 0 ? lpid : null,
         detached: dtime !== '' && dtime !== 'no-entry',
         markedDest: mode.startsWith('D'),
       });
@@ -90,37 +133,55 @@ export function parseIpcsOutput(
   }
 
   if (platform === 'linux') {
+    // Parse /proc/sysvipc/shm:
+    // key shmid perms size cpid lpid nattch uid gid cuid cgid atime dtime ctime [rss swap]
     for (const rawLine of output.split(/\r?\n/)) {
       const line = rawLine.trim();
-      if (!line.startsWith('0x')) continue;
+      if (!line || line.startsWith('key')) continue;
 
       const parts = line.split(/\s+/);
-      // key shmid owner perms bytes nattch [status]
-      if (parts.length < 6) continue;
+      if (parts.length < 14) continue;
 
+      const key = Number(parts[0]);
       const id = Number(parts[1]);
-      const owner = parts[2] ?? '';
-      const mode = parts[3] ?? '';
-      const segsz = Number(parts[4]);
-      const nattch = Number(parts[5]);
-      const status = parts[6] ?? '';
+      const perms = Number(parts[2]);
+      const segsz = Number(parts[3]);
+      const cpid = Number(parts[4]);
+      const lpid = Number(parts[5]);
+      const nattch = Number(parts[6]);
+      const uid = Number(parts[7]);
+      const dtime = Number(parts[12]);
 
       if (
+        !Number.isInteger(key) ||
         !Number.isInteger(id) ||
+        id < 0 ||
+        !Number.isInteger(perms) ||
+        !Number.isInteger(segsz) ||
         !Number.isInteger(nattch) ||
-        !Number.isInteger(segsz)
+        !Number.isInteger(uid) ||
+        !Number.isInteger(dtime)
       ) {
         continue;
       }
 
+      // In /proc/sysvipc/shm, perms is printed in octal (e.g. 600, or 1600 when SHM_DEST bit 01000 is set).
+      const permsStr = String(perms);
+      const markedDest = permsStr.length >= 4 && permsStr.startsWith('1');
+      const mode = permsStr.slice(-3);
+
       segments.push({
         id,
-        owner,
+        key: key >>> 0,
+        owner: '',
+        uid,
         mode,
         nattch,
         segsz,
-        detached: true,
-        markedDest: status.includes('dest'),
+        cpid: Number.isInteger(cpid) && cpid > 0 ? cpid : null,
+        lpid: Number.isInteger(lpid) && lpid > 0 ? lpid : null,
+        detached: dtime > 0,
+        markedDest,
       });
     }
   }
@@ -128,46 +189,95 @@ export function parseIpcsOutput(
   return segments;
 }
 
+function matchesOwner(
+  seg: SysvShmSegment,
+  currentUser: string,
+  currentUid: number | null,
+  platform: NodeJS.Platform,
+): boolean {
+  if (platform === 'linux') {
+    return currentUid !== null && seg.uid === currentUid;
+  }
+
+  return seg.owner === currentUser;
+}
+
+function isOrphanedPostgresSegment(
+  seg: SysvShmSegment,
+  currentUser: string,
+  currentUid: number | null,
+  platform: NodeJS.Platform,
+  pidAlive: (pid: number) => boolean,
+): boolean {
+  const expectedMode = platform === 'darwin' ? '--rw-------' : '600';
+
+  if (!matchesOwner(seg, currentUser, currentUid, platform)) return false;
+  if (seg.nattch !== 0) return false;
+  if (!PG_SHMEM_HEADER_SIZES.has(seg.segsz)) return false;
+  if (seg.mode !== expectedMode) return false;
+  if (!seg.detached || seg.markedDest) return false;
+  // Require a dead creator PID (and dead last-attacher PID if present) so we never remove a segment
+  // whose owning process is still alive.
+  if (seg.cpid === null || pidAlive(seg.cpid)) return false;
+  if (seg.lpid !== null && pidAlive(seg.lpid)) return false;
+
+  return true;
+}
+
 /**
  * Selects System V shared memory segments that are unmistakably orphaned PostgreSQL interlock segments
- * owned by `currentUser`: zero attached processes, 0600 permissions, PGShmemHeader byte size (56/40),
- * previously detached (never racing with a brand-new `shmget` before `shmat`), and not already marked dest.
+ * owned by `currentUser` / `currentUid`: zero attached processes, 0600 permissions, PGShmemHeader byte
+ * size (56/40), previously detached (never racing with a brand-new `shmget` before `shmat`), dead
+ * creator and last-attacher PIDs, and not already marked dest.
  */
 export function selectOrphanedPostgresShmSegments(
   segments: readonly SysvShmSegment[],
   currentUser: string,
   platform: NodeJS.Platform = process.platform,
+  options?: {
+    currentUid?: number | null;
+    isPidAlive?: (pid: number) => boolean;
+  },
 ): SysvShmSegment[] {
-  const expectedMode = platform === 'darwin' ? '--rw-------' : '600';
+  const currentUid =
+    options?.currentUid ??
+    (typeof process.getuid === 'function' ? process.getuid() : null);
 
-  return segments.filter(
-    seg =>
-      seg.owner === currentUser &&
-      seg.nattch === 0 &&
-      PG_SHMEM_HEADER_SIZES.has(seg.segsz) &&
-      seg.mode === expectedMode &&
-      seg.detached &&
-      !seg.markedDest,
+  const pidAlive = options?.isPidAlive ?? isPidAlive;
+
+  return segments.filter(seg =>
+    isOrphanedPostgresSegment(seg, currentUser, currentUid, platform, pidAlive),
   );
 }
 
 function listSysvShmSegments(
   platform: NodeJS.Platform = process.platform,
 ): SysvShmSegment[] {
-  if (platform !== 'darwin' && platform !== 'linux') return [];
+  if (platform === 'linux') {
+    try {
+      const out = readFileSync('/proc/sysvipc/shm', 'utf8');
 
-  try {
-    const args = platform === 'darwin' ? ['-ma'] : ['-m'];
-    const out = execFileSync('ipcs', args, {
-      encoding: 'utf8',
-      timeout: 2_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-
-    return parseIpcsOutput(out, platform);
-  } catch {
-    return [];
+      return parseIpcsOutput(out, 'linux');
+    } catch {
+      return [];
+    }
   }
+
+  if (platform === 'darwin') {
+    try {
+      const out = execFileSync('ipcs', ['-ma'], {
+        encoding: 'utf8',
+        timeout: 2_000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+
+      return parseIpcsOutput(out, 'darwin');
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
 }
 
 function removeShmId(id: number): boolean {
@@ -184,20 +294,55 @@ function removeShmId(id: number): boolean {
 }
 
 /**
- * Removes a specific System V shared memory segment (e.g. from a stale `postmaster.pid`) only if
- * `ipcs` confirms it currently has zero attached processes (`nattch === 0`). No-op on Windows.
+ * Removes a specific System V shared memory segment recorded in a stale `postmaster.pid` only if
+ * the live segment matches the recorded IPC key, segment ID, current user, PostgreSQL interlock size/mode,
+ * zero attachments, detached state, and dead creator/attacher PIDs. No-op on Windows.
  */
 export function removeOrphanedShmSegment(
-  shmid: number | null | undefined,
+  shm: PostmasterShmRef | null | undefined,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (platform !== 'darwin' && platform !== 'linux') return false;
-  if (!shmid || !Number.isInteger(shmid) || shmid <= 0) return false;
 
-  const seg = listSysvShmSegments(platform).find(s => s.id === shmid);
-  if (!seg || seg.nattch !== 0 || seg.markedDest) return false;
+  if (
+    !shm ||
+    !Number.isInteger(shm.shmid) ||
+    shm.shmid < 0 ||
+    !Number.isInteger(shm.key) ||
+    shm.key <= 0
+  ) {
+    return false;
+  }
 
-  return removeShmId(shmid);
+  let currentUser: string;
+
+  try {
+    currentUser = userInfo().username;
+  } catch {
+    return false;
+  }
+
+  const currentUid =
+    typeof process.getuid === 'function' ? process.getuid() : null;
+
+  const seg = listSysvShmSegments(platform).find(
+    s => s.id === shm.shmid && s.key === shm.key >>> 0,
+  );
+
+  if (
+    !seg ||
+    !isOrphanedPostgresSegment(
+      seg,
+      currentUser,
+      currentUid,
+      platform,
+      isPidAlive,
+    )
+  ) {
+    return false;
+  }
+
+  return removeShmId(shm.shmid);
 }
 
 /**

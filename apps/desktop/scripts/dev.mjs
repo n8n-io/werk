@@ -1,7 +1,14 @@
 // Runs electron-vite in watch mode against a warm embedded Postgres cluster and treats Ctrl+C
 // as a clean exit, so pnpm doesn't report ELIFECYCLE / ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL on shutdown.
 import {execFileSync, spawn} from 'node:child_process';
-import {existsSync, mkdirSync, readFileSync, rmSync, unlinkSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+} from 'node:fs';
 import {createRequire} from 'node:module';
 import {createServer} from 'node:net';
 import {homedir, userInfo} from 'node:os';
@@ -117,12 +124,50 @@ function resolveDevPgDir(userDataDir, env = process.env) {
 
 const PG_SHMEM_HEADER_SIZES = new Set([56, 40]);
 
-function parsePostmasterShmId(pidContent) {
-  const line = pidContent.split(/\r?\n/)[6]?.trim();
-  const match = line ? /^\d+\s+(\d+)$/.exec(line) : null;
-  const id = match ? Number(match[1]) : NaN;
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
 
-  return Number.isInteger(id) && id > 0 ? id : null;
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function normalizeDirKey(dir) {
+  let resolved = dir;
+
+  try {
+    resolved = realpathSync(dir);
+  } catch {}
+
+  const cleaned = resolved.replaceAll('\\', '/').replace(/\/+$/, '');
+
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? cleaned.toLowerCase()
+    : cleaned;
+}
+
+function parsePostmasterShm(pidContent) {
+  const line = pidContent.split(/\r?\n/)[6]?.trim();
+  const match = line ? /^(\d+)\s+(\d+)$/.exec(line) : null;
+  if (!match) return null;
+
+  const key = Number(match[1]);
+  const shmid = Number(match[2]);
+
+  if (
+    !Number.isInteger(key) ||
+    key <= 0 ||
+    !Number.isInteger(shmid) ||
+    shmid < 0
+  ) {
+    return null;
+  }
+
+  return {key: key >>> 0, shmid};
 }
 
 function isSysvShmExhaustedError(text) {
@@ -134,74 +179,111 @@ function isSysvShmExhaustedError(text) {
 }
 
 function listSysvShmSegments() {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return [];
+  const segments = [];
 
-  try {
-    const out = execFileSync(
-      'ipcs',
-      process.platform === 'darwin' ? ['-ma'] : ['-m'],
-      {encoding: 'utf8', timeout: 2_000, stdio: ['ignore', 'pipe', 'ignore']},
-    );
+  if (process.platform === 'linux') {
+    try {
+      const out = readFileSync('/proc/sysvipc/shm', 'utf8');
 
-    const segments = [];
+      for (const rawLine of out.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('key')) continue;
 
-    for (const rawLine of out.split(/\r?\n/)) {
-      const line = rawLine.trim();
-
-      if (process.platform === 'darwin') {
-        if (!line.startsWith('m ')) continue;
         const parts = line.split(/\s+/);
         if (parts.length < 14) continue;
 
+        const key = Number(parts[0]);
         const id = Number(parts[1]);
-        const mode = parts[3] ?? '';
-        const owner = parts[4] ?? '';
-        const nattch = Number(parts[8]);
-        const segsz = Number(parts[9]);
-        const dtime = parts[13] ?? '';
+        const perms = Number(parts[2]);
+        const segsz = Number(parts[3]);
+        const cpid = Number(parts[4]);
+        const lpid = Number(parts[5]);
+        const nattch = Number(parts[6]);
+        const uid = Number(parts[7]);
+        const dtime = Number(parts[12]);
 
         if (
-          Number.isInteger(id) &&
-          Number.isInteger(nattch) &&
-          Number.isInteger(segsz)
+          !Number.isInteger(key) ||
+          !Number.isInteger(id) ||
+          id < 0 ||
+          !Number.isInteger(perms) ||
+          !Number.isInteger(segsz) ||
+          !Number.isInteger(nattch) ||
+          !Number.isInteger(uid) ||
+          !Number.isInteger(dtime)
         ) {
-          segments.push({
-            id,
-            owner,
-            mode,
-            nattch,
-            segsz,
-            detached: dtime !== '' && dtime !== 'no-entry',
-            markedDest: mode.startsWith('D'),
-          });
+          continue;
         }
-      } else {
-        if (!line.startsWith('0x')) continue;
-        const parts = line.split(/\s+/);
-        if (parts.length < 6) continue;
 
-        const id = Number(parts[1]);
-        const owner = parts[2] ?? '';
-        const mode = parts[3] ?? '';
-        const segsz = Number(parts[4]);
-        const nattch = Number(parts[5]);
-        const status = parts[6] ?? '';
+        const permsStr = String(perms);
+        const markedDest = permsStr.length >= 4 && permsStr.startsWith('1');
+        const mode = permsStr.slice(-3);
 
-        if (
-          Number.isInteger(id) &&
-          Number.isInteger(nattch) &&
-          Number.isInteger(segsz)
-        ) {
-          segments.push({
-            id,
-            owner,
-            mode,
-            nattch,
-            segsz,
-            detached: true,
-            markedDest: status.includes('dest'),
-          });
-        }
+        segments.push({
+          id,
+          key: key >>> 0,
+          owner: '',
+          uid,
+          mode,
+          nattch,
+          segsz,
+          cpid: Number.isInteger(cpid) && cpid > 0 ? cpid : null,
+          lpid: Number.isInteger(lpid) && lpid > 0 ? lpid : null,
+          detached: dtime > 0,
+          markedDest,
+        });
+      }
+    } catch {}
+
+    return segments;
+  }
+
+  if (process.platform !== 'darwin') return [];
+
+  try {
+    const out = execFileSync('ipcs', ['-ma'], {
+      encoding: 'utf8',
+      timeout: 2_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+
+    for (const rawLine of out.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('m ')) continue;
+
+      const parts = line.split(/\s+/);
+      if (parts.length < 14) continue;
+
+      const id = Number(parts[1]);
+      const key = Number.parseInt(parts[2] ?? '', 16);
+      const mode = parts[3] ?? '';
+      const owner = parts[4] ?? '';
+      const nattch = Number(parts[8]);
+      const segsz = Number(parts[9]);
+      const cpid = Number(parts[10]);
+      const lpid = Number(parts[11]);
+      const dtime = parts[13] ?? '';
+
+      if (
+        Number.isInteger(id) &&
+        id >= 0 &&
+        Number.isInteger(key) &&
+        Number.isInteger(nattch) &&
+        Number.isInteger(segsz)
+      ) {
+        segments.push({
+          id,
+          key: key >>> 0,
+          owner,
+          uid: null,
+          mode,
+          nattch,
+          segsz,
+          cpid: Number.isInteger(cpid) && cpid > 0 ? cpid : null,
+          lpid: Number.isInteger(lpid) && lpid > 0 ? lpid : null,
+          detached: dtime !== '' && dtime !== 'no-entry',
+          markedDest: mode.startsWith('D'),
+        });
       }
     }
 
@@ -209,6 +291,24 @@ function listSysvShmSegments() {
   } catch {
     return [];
   }
+}
+
+function isOrphanedPostgresSegment(seg, currentUser, currentUid) {
+  const expectedMode = process.platform === 'darwin' ? '--rw-------' : '600';
+  const ownerMatches =
+    process.platform === 'linux'
+      ? currentUid !== null && seg.uid === currentUid
+      : seg.owner === currentUser;
+
+  if (!ownerMatches) return false;
+  if (seg.nattch !== 0) return false;
+  if (!PG_SHMEM_HEADER_SIZES.has(seg.segsz)) return false;
+  if (seg.mode !== expectedMode) return false;
+  if (!seg.detached || seg.markedDest) return false;
+  if (seg.cpid === null || isPidAlive(seg.cpid)) return false;
+  if (seg.lpid !== null && isPidAlive(seg.lpid)) return false;
+
+  return true;
 }
 
 function removeShmId(id) {
@@ -224,14 +324,38 @@ function removeShmId(id) {
   }
 }
 
-function removeOrphanedShmSegment(shmid) {
-  if (!shmid || (process.platform !== 'darwin' && process.platform !== 'linux'))
+function removeOrphanedShmSegment(shm) {
+  if (
+    !shm ||
+    !Number.isInteger(shm.shmid) ||
+    shm.shmid < 0 ||
+    !Number.isInteger(shm.key) ||
+    shm.key <= 0 ||
+    (process.platform !== 'darwin' && process.platform !== 'linux')
+  ) {
     return false;
+  }
 
-  const seg = listSysvShmSegments().find(s => s.id === shmid);
-  if (!seg || seg.nattch !== 0 || seg.markedDest) return false;
+  let currentUser;
 
-  return removeShmId(shmid);
+  try {
+    currentUser = userInfo().username;
+  } catch {
+    return false;
+  }
+
+  const currentUid =
+    typeof process.getuid === 'function' ? process.getuid() : null;
+
+  const seg = listSysvShmSegments().find(
+    s => s.id === shm.shmid && s.key === shm.key >>> 0,
+  );
+
+  if (!seg || !isOrphanedPostgresSegment(seg, currentUser, currentUid)) {
+    return false;
+  }
+
+  return removeShmId(shm.shmid);
 }
 
 function reclaimOrphanedPostgresShmSegments() {
@@ -245,17 +369,14 @@ function reclaimOrphanedPostgresShmSegments() {
     return 0;
   }
 
-  const expectedMode = process.platform === 'darwin' ? '--rw-------' : '600';
+  const currentUid =
+    typeof process.getuid === 'function' ? process.getuid() : null;
+
   let removed = 0;
 
   for (const seg of listSysvShmSegments()) {
     if (
-      seg.owner === currentUser &&
-      seg.nattch === 0 &&
-      PG_SHMEM_HEADER_SIZES.has(seg.segsz) &&
-      seg.mode === expectedMode &&
-      seg.detached &&
-      !seg.markedDest &&
+      isOrphanedPostgresSegment(seg, currentUser, currentUid) &&
       removeShmId(seg.id)
     ) {
       removed++;
@@ -277,11 +398,17 @@ function clearStalePid(pgDir) {
 
   try {
     const content = readFileSync(pidFile, 'utf8');
-    const pid = Number(content.split(/\r?\n/, 1)[0]?.trim());
-    const shmid = parsePostmasterShmId(content);
+    const lines = content.split(/\r?\n/);
+    const pid = Number(lines[0]?.trim());
+    const recordedDir = lines[1]?.trim();
+    const recordedDirMatches =
+      Boolean(recordedDir) &&
+      normalizeDirKey(recordedDir) === normalizeDirKey(pgDir);
+
+    const shm = recordedDirMatches ? parsePostmasterShm(content) : null;
 
     if (!Number.isInteger(pid) || pid <= 0) {
-      removeOrphanedShmSegment(shmid);
+      if (shm) removeOrphanedShmSegment(shm);
       unlinkSync(pidFile);
 
       return;
@@ -291,7 +418,7 @@ function clearStalePid(pgDir) {
       process.kill(pid, 0);
     } catch (err) {
       if (err?.code !== 'EPERM') {
-        removeOrphanedShmSegment(shmid);
+        if (shm) removeOrphanedShmSegment(shm);
         unlinkSync(pidFile);
       }
     }

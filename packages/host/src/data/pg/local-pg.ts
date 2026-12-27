@@ -29,7 +29,7 @@ import {ServerSql} from './server-sql';
 import type {Sql, SqlValue} from './sql';
 import {
   isSysvShmExhaustedError,
-  parsePostmasterShmId,
+  parsePostmasterShm,
   reclaimOrphanedPostgresShmSegments,
   removeOrphanedShmSegment,
 } from './sysv-shm';
@@ -467,24 +467,24 @@ export async function clearStalePid(
     const lines = pidContent.split(/\r?\n/);
     const pid = Number(lines[0]?.trim());
     const recordedDir = lines[1]?.trim();
-    const shmid = parsePostmasterShmId(pidContent);
+    const targetDir = normalizePath(pgDir);
+    const recordedDirMatches = recordedDir
+      ? osPlatform.pathKey(normalizePath(recordedDir)) ===
+        osPlatform.pathKey(targetDir)
+      : false;
+
+    const shm = recordedDirMatches ? parsePostmasterShm(pidContent) : null;
 
     if (!isProcessAlive(pid)) {
-      removeOrphanedShmSegment(shmid);
+      if (shm) removeOrphanedShmSegment(shm);
       unlinkSync(pidFile);
 
       return;
     }
 
-    const targetDir = normalizePath(pgDir);
-
     // A `postmaster.pid` copied from another live cluster (e.g. APFS clone) points at a different directory:
     // remove our stale copy without touching that other cluster's process.
-    if (
-      recordedDir &&
-      osPlatform.pathKey(normalizePath(recordedDir)) !==
-        osPlatform.pathKey(targetDir)
-    ) {
+    if (recordedDir && !recordedDirMatches) {
       unlinkSync(pidFile);
 
       return;
@@ -545,7 +545,7 @@ export async function clearStalePid(
       log(`orphaned postgres (pid ${pid}) did not exit; forcing termination`);
       osPlatform.killProcessTree(pid, 'SIGKILL');
       exited = await waitForExit(pid, 1_000);
-      removeOrphanedShmSegment(shmid);
+      if (shm) removeOrphanedShmSegment(shm);
     }
 
     if (exited && existsSync(pidFile)) unlinkSync(pidFile);
@@ -848,6 +848,7 @@ export async function startEmbeddedPostgres(options: {
     await ensureBinaryExecutable(bins.postgres);
 
     await new Promise<void>((resolveStart, rejectStart) => {
+      const MAX_STARTUP_STDERR_CHARS = 16 * 1024;
       let settled = false;
       let stderrOutput = '';
       const proc = spawn(
@@ -864,14 +865,20 @@ export async function startEmbeddedPostgres(options: {
 
       proc.stderr?.on('data', (chunk: Buffer) => {
         const text = chunk.toString('utf8');
-        stderrOutput += text;
         recordLog(text);
 
-        if (
-          !settled &&
-          text.includes('database system is ready to accept connections')
-        ) {
+        if (settled) return;
+
+        if (stderrOutput.length < MAX_STARTUP_STDERR_CHARS) {
+          stderrOutput += text.slice(
+            0,
+            MAX_STARTUP_STDERR_CHARS - stderrOutput.length,
+          );
+        }
+
+        if (text.includes('database system is ready to accept connections')) {
           settled = true;
+          stderrOutput = '';
           resolveStart();
         }
       });
@@ -879,6 +886,7 @@ export async function startEmbeddedPostgres(options: {
       proc.once('error', err => {
         if (settled) return;
         settled = true;
+        stderrOutput = '';
         rejectStart(err);
       });
 
@@ -886,6 +894,7 @@ export async function startEmbeddedPostgres(options: {
         if (settled) return;
         settled = true;
         const detail = stderrOutput.trim();
+        stderrOutput = '';
         rejectStart(
           new Error(
             detail
