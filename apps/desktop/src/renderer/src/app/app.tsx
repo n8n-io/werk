@@ -412,7 +412,11 @@ export function App() {
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
   const [view, dispatch] = useView();
-  const rail = coverOf(view, 'rail');
+  const front = frontCover(view);
+  // Usage keeps the page underneath in the stack so closing it returns there, but only Usage is visible meanwhile.
+  const usageInFront = front?.kind === 'usage';
+  const railCover = coverOf(view, 'rail');
+  const rail = usageInFront ? undefined : railCover;
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
   const showBotsInRail = useRailBots();
@@ -423,7 +427,7 @@ export function App() {
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
-  const editor = coverOf(view, 'project')?.editor;
+  const editor = usageInFront ? undefined : coverOf(view, 'project')?.editor;
   // The thread's open pages: the one in front, and code review kept open under another.
   const pageOf = <K extends ThreadPage['kind']>(kind: K) =>
     [view.page, view.under].find(
@@ -838,8 +842,8 @@ export function App() {
   useEffect(() => {
     if (showBotsInRail) return;
     if (column.bots) column.leaveBots();
-    if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
-  }, [showBotsInRail, column, rail?.page, dispatch]);
+    if (railCover?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
+  }, [showBotsInRail, column, railCover?.page, dispatch]);
 
   const isBotHubOpen = coverOf(view, 'hub')?.hub.page === 'bot';
   // Leaving Bots (e.g. via Back, even through Settings → Bots → Back → Back) over a non-bot conversation gives the
@@ -849,13 +853,13 @@ export function App() {
       workspace !== null &&
       botsView !== null &&
       column.bots &&
-      !rail &&
+      !railCover &&
       !isBotHubOpen &&
       !activeThreadIsBot
     ) {
       column.leaveBots();
     }
-  }, [workspace, botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
+  }, [workspace, botsView, column, railCover, isBotHubOpen, activeThreadIsBot]);
 
   const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
     ? 'bots'
@@ -1499,7 +1503,6 @@ export function App() {
     [modUi, openModBrowserTab],
   );
 
-  const front = frontCover(view);
   // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
   const overviewOpen =
     Boolean(currentProject && workspace?.overview) && !session?.threadId;
@@ -2691,7 +2694,7 @@ export function App() {
   const project = currentProject;
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
-  const showingUsage = front?.kind === 'usage';
+  const showingUsage = usageInFront;
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
 

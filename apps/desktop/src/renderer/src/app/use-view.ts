@@ -51,10 +51,10 @@ export interface View {
   under?: ThreadPage;
 }
 
-/** Covers stack in this order: settings opens over a project page, a project page over Bots. */
+/** Covers stack from the thread upwards, with Usage over the page it was opened from. */
 const RANK: Record<Cover['kind'], number> = {
   hub: 0,
-  usage: 1,
+  usage: 4,
   project: 2,
   rail: 3,
   mod: 3,
@@ -147,7 +147,7 @@ function restoreView(view: View, back: View): View {
   };
 }
 
-function viewReducer(view: View, action: ViewAction): View {
+export function viewReducer(view: View, action: ViewAction): View {
   switch (action.type) {
     case 'cover': {
       const rank = RANK[action.cover.kind];

@@ -35,6 +35,16 @@ export interface NavLocation {
 function visible(l: NavLocation): string {
   const front = frontCover(l.view);
   if (front?.kind === 'hub') return JSON.stringify({hub: front.hub});
+
+  const where = {
+    thread: l.thread,
+    overview: l.overview,
+    groupId: l.groupId,
+    board: l.board,
+  };
+
+  if (front?.kind === 'usage') return JSON.stringify({...where, usage: true});
+
   // A project page stays where it is while settings is open over it.
   const editor = coverOf(l.view, 'project')?.editor;
 
@@ -52,21 +62,13 @@ function visible(l: NavLocation): string {
               : {settings: l.settingsTab, provider: l.settingsProvider}
       : front?.kind === 'mod'
         ? {mod: `${front.modId}:${front.pageId}`}
-        : front?.kind === 'usage'
-          ? {usage: true}
-          : {
-              tab: l.view.tab,
-              changes: l.view.page.kind === 'changes',
-              context: l.view.page.kind === 'context',
-            };
+        : {
+            tab: l.view.tab,
+            changes: l.view.page.kind === 'changes',
+            context: l.view.page.kind === 'context',
+          };
 
-  return JSON.stringify({
-    thread: l.thread,
-    overview: l.overview,
-    groupId: l.groupId,
-    board: l.board,
-    ...page,
-  });
+  return JSON.stringify({...where, ...page});
 }
 
 /** Whether a Bots page is what's on screen, rather than a page over it. */
