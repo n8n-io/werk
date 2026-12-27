@@ -63,8 +63,8 @@ export function checkRules(
     return covered && parts.some(part => !isSafeOne(part)) ? 'allow' : null;
   }
 
-  if (deny.some(m => matches(m, action))) return 'deny';
-  if (allow.some(m => matches(m, action))) return 'allow';
+  if (deny.some(m => matches(m, action, 'deny'))) return 'deny';
+  if (allow.some(m => matches(m, action, 'allow'))) return 'allow';
 
   return null;
 }
@@ -144,7 +144,11 @@ function commandPrefix(cmd: string): string {
   return `${keep.join(' ')} *`;
 }
 
-function matches(m: RuleMatch, action: PendingAction): boolean {
+function matches(
+  m: RuleMatch,
+  action: PendingAction,
+  decision: 'allow' | 'deny' = 'allow',
+): boolean {
   switch (m.kind) {
     case 'exec':
       return false;
@@ -160,8 +164,13 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
         /^[a-zA-Z]:[\\/]|^\\\\/.test(m.directory) &&
         /^[a-zA-Z]:[\\/]|^\\\\/.test(action.directory);
 
-      const normWin = (p: string) =>
-        p.replaceAll('\\', '/').replace(/(?<!^[a-zA-Z]:)\/+$/, '');
+      const normWin = (p: string) => {
+        const normalized = p
+          .replaceAll('\\', '/')
+          .replace(/(?<!^[a-zA-Z]:)\/+$/, '');
+
+        return decision === 'deny' ? normalized.toLowerCase() : normalized;
+      };
 
       const dir = win ? normWin(action.directory) : action.directory;
       const ruleDir = win ? normWin(m.directory) : m.directory;
