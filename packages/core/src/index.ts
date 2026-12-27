@@ -135,6 +135,7 @@ export {
   claudeChildEnv,
   claudeCliAuthSchema,
   claudeCliRefresh,
+  claudeInstallHint,
   claudeInvocation,
   claudePickerModels,
   claudeSignIn,

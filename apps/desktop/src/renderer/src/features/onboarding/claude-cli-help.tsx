@@ -1,6 +1,7 @@
 import {ChevronRightIcon, TerminalIcon} from 'lucide-react';
 
 import {CopyButton} from '@/components/copy-button';
+import {platformUi} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
 import type {ClaudeCliIssue, ClaudeCliProblem} from './claude-cli-problem';
@@ -21,7 +22,10 @@ function copy(problem: ClaudeCliProblem): {
   steps: Step[];
 } {
   switch (problem) {
-    case 'missing':
+    case 'missing': {
+      const hostPlatform =
+        typeof window !== 'undefined' ? window.n8nWerk?.platform : undefined;
+
       return {
         title: 'Claude Code isn’t installed',
         description:
@@ -29,11 +33,13 @@ function copy(problem: ClaudeCliProblem): {
         steps: [
           {
             label: 'Install Claude Code',
-            command: 'curl -fsSL https://claude.ai/install.sh | bash',
+            command: platformUi(hostPlatform).claudeInstallCommand,
           },
           SIGN_IN,
         ],
       };
+    }
+
     case 'outdated':
       return {
         title: 'Claude Code needs an update',
