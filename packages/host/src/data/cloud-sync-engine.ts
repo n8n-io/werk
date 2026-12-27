@@ -274,6 +274,8 @@ export class CloudSyncEngine {
   /** Documents and threads currently being uploaded so concurrent remote updates never overwrite in-flight local edits. */
   private readonly inflightDocs = new Set<string>();
   private readonly inflightThreads = new Set<string>();
+  /** Threads whose shorter local revision was rejected by Cloud because another device changed the thread; protected from remote overwrite without retry-looping. */
+  private readonly conflictedThreads = new Set<string>();
   private pendingRemoteResync = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
@@ -856,8 +858,11 @@ export class CloudSyncEngine {
 
         if (this.stopped) return;
 
-        // If local has unsent or in-flight edits for this thread, defer applying the remote copy
-        // until our active upload finishes so remote updates never erase unsent local edits.
+        // If local has unsent, in-flight, or conflicted edits for this thread, do not overwrite it with the remote copy.
+        if (this.conflictedThreads.has(scope.threadId)) {
+          return;
+        }
+
         const hasLocalEdit =
           this.dirtyThreads.has(scope.threadId) ||
           this.inflightThreads.has(scope.threadId);
@@ -937,13 +942,26 @@ export class CloudSyncEngine {
             'merge',
           );
 
+          const pullableThreadIds: string[] = [];
+
+          for (const id of toPull.threadIds) {
+            if (this.conflictedThreads.has(id)) continue;
+
+            if (this.dirtyThreads.has(id) || this.inflightThreads.has(id)) {
+              this.pendingRemoteResync = true;
+              continue;
+            }
+
+            pullableThreadIds.push(id);
+          }
+
           for (
             let i = 0;
-            i < toPull.threadIds.length;
+            i < pullableThreadIds.length;
             i += THREAD_FETCH_BATCH_SIZE
           ) {
             if (this.stopped) break;
-            const batchIds = toPull.threadIds.slice(
+            const batchIds = pullableThreadIds.slice(
               i,
               i + THREAD_FETCH_BATCH_SIZE,
             );
@@ -955,7 +973,21 @@ export class CloudSyncEngine {
 
             if (this.stopped) break;
 
-            const fetched = res.threads ?? {};
+            // Re-check dirty/in-flight/conflicted after the async fetch so edits made while fetching are never overwritten.
+            const fetched: Record<string, ThreadData> = {};
+
+            for (const [id, data] of Object.entries(res.threads ?? {})) {
+              if (this.conflictedThreads.has(id)) continue;
+
+              if (this.dirtyThreads.has(id) || this.inflightThreads.has(id)) {
+                this.pendingRemoteResync = true;
+                continue;
+              }
+
+              fetched[id] = data;
+            }
+
+            if (Object.keys(fetched).length === 0) continue;
 
             await importSyncThreadBatch(this.opts.storage, {
               version: 1,
@@ -1063,18 +1095,19 @@ export class CloudSyncEngine {
           result?.writtenIds ?? ((result?.skipped ?? 0) === 0 ? chunk.ids : []);
 
         for (const id of acceptedIds) {
+          this.conflictedThreads.delete(id);
           this.syncedThreadCounts.set(
             id,
             chunk.threads[id]?.events?.length ?? 0,
           );
         }
 
-        // If Cloud rejected any thread as a concurrent conflict (e.g. shorter edit against a newer remote revision),
-        // preserve the local edit in the dirty queue rather than silently dropping it.
+        // If Cloud rejected a thread because another device updated it concurrently, park it in conflictedThreads
+        // instead of re-queuing into dirtyThreads (which would retry every 2.5s) while still protecting the local copy from remote overwrite.
         const rejectedIds = result?.skippedIds ?? [];
 
         for (const id of rejectedIds) {
-          this.dirtyThreads.add(id);
+          this.conflictedThreads.add(id);
         }
 
         if (!this.stopped) onBatchDone(chunk.ids);
