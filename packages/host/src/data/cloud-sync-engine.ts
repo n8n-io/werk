@@ -283,6 +283,8 @@ export class CloudSyncEngine {
   private readonly threadUploadGen = new Map<string, number>();
   /** In-flight remote-change promises so flushDirty waits for any active re-fetch before uploading. */
   private readonly activeRemoteChanges = new Set<Promise<void>>();
+  /** Specific thread IDs whose single-thread remote fetch was deferred while local edits were active (drains even when event counts match). */
+  private readonly pendingRefetchThreads = new Set<string>();
   private pendingRemoteResync = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
@@ -739,14 +741,10 @@ export class CloudSyncEngine {
       this.opts.onProgress(undefined);
       this.opts.onState('idle');
 
-      // Wait for any in-flight live fetches started during initial sync, then drain deferred remote updates
+      // Wait for any in-flight live fetches started during initial sync, then drain deferred remote updates once
       // before scheduling any follow-up local flush.
       await this.waitForActiveRemoteChanges();
-
-      while (this.pendingRemoteResync && !this.stopped) {
-        this.pendingRemoteResync = false;
-        await this.handleRemoteChange('all');
-      }
+      await this.drainDeferredRemoteUpdates();
 
       // Flush any local writes that happened while initial sync was running.
       if (this.dirtyMeta || this.dirtyThreads.size > 0) {
@@ -786,21 +784,26 @@ export class CloudSyncEngine {
     if (this.stopped || this.flushRunning) return;
     if (!this.dirtyMeta && this.dirtyThreads.size === 0) return;
 
-    // Wait for any in-flight remote re-fetch to finish before reading local state for upload.
-    await this.waitForActiveRemoteChanges();
-    if (this.stopped) return;
-
     this.flushRunning = true;
-    const pushMeta = this.dirtyMeta;
-    const docNames = [...this.dirtyDocs];
-    const threadIds = [...this.dirtyThreads];
-    this.dirtyMeta = false;
-    this.dirtyDocs.clear();
-    this.dirtyThreads.clear();
-    for (const doc of docNames) this.inflightDocs.add(doc);
-    for (const id of threadIds) this.inflightThreads.add(id);
+    let pushMeta = false;
+    let docNames: string[] = [];
+    let threadIds: string[] = [];
+    let succeeded = false;
 
     try {
+      // Wait for any in-flight remote re-fetch to finish before taking the local edit snapshot.
+      await this.waitForActiveRemoteChanges();
+      if (this.stopped) return;
+
+      pushMeta = this.dirtyMeta;
+      docNames = [...this.dirtyDocs];
+      threadIds = [...this.dirtyThreads];
+      this.dirtyMeta = false;
+      this.dirtyDocs.clear();
+      this.dirtyThreads.clear();
+      for (const doc of docNames) this.inflightDocs.add(doc);
+      for (const id of threadIds) this.inflightThreads.add(id);
+
       // Upload any newly added or edited local attachments/blobs (stat-cached so unchanged files are never read).
       if (this.opts.dataDir && !this.stopped) {
         const dirtyBlobs = await findDirtyLocalBlobs(
@@ -852,11 +855,7 @@ export class CloudSyncEngine {
         if (!this.watcher) this.startWatcher();
         this.resetRetry();
         this.opts.onState('idle');
-
-        while (this.pendingRemoteResync && !this.stopped) {
-          this.pendingRemoteResync = false;
-          await this.handleRemoteChange('all');
-        }
+        succeeded = true;
       }
     } catch (err) {
       if (this.stopped || isAbortError(err)) return;
@@ -889,7 +888,18 @@ export class CloudSyncEngine {
       this.inflightThreads.clear();
       this.flushRunning = false;
 
-      if (
+      // Release upload markers first, then drain any deferred remote updates once before scheduling the next flush.
+      if (succeeded && !this.stopped) {
+        void this.drainDeferredRemoteUpdates().finally(() => {
+          if (
+            !this.stopped &&
+            (this.dirtyMeta || this.dirtyThreads.size > 0) &&
+            !this.retryTimer
+          ) {
+            this.scheduleFlush();
+          }
+        });
+      } else if (
         !this.stopped &&
         (this.dirtyMeta || this.dirtyThreads.size > 0) &&
         !this.retryTimer
@@ -902,6 +912,32 @@ export class CloudSyncEngine {
   private async waitForActiveRemoteChanges(): Promise<void> {
     while (this.activeRemoteChanges.size > 0 && !this.stopped) {
       await Promise.allSettled(this.activeRemoteChanges);
+    }
+  }
+
+  /** Processes deferred single-thread refetches (for clean threads) and one deferred full resync. */
+  private async drainDeferredRemoteUpdates(): Promise<void> {
+    if (this.stopped) return;
+
+    const cleanThreadIds = [...this.pendingRefetchThreads].filter(
+      id =>
+        !this.conflictedThreads.has(id) &&
+        !this.dirtyThreads.has(id) &&
+        !this.inflightThreads.has(id) &&
+        !this.pendingConflictBases.has(id),
+    );
+
+    for (const id of cleanThreadIds) {
+      this.pendingRefetchThreads.delete(id);
+
+      if (!this.stopped) {
+        await this.handleRemoteChange({threadId: id});
+      }
+    }
+
+    if (this.pendingRemoteResync && !this.stopped) {
+      this.pendingRemoteResync = false;
+      await this.handleRemoteChange('all');
     }
   }
 
@@ -932,7 +968,7 @@ export class CloudSyncEngine {
           this.inflightThreads.has(scope.threadId) ||
           this.pendingConflictBases.has(scope.threadId)
         ) {
-          this.pendingRemoteResync = true;
+          this.pendingRefetchThreads.add(scope.threadId);
 
           return;
         }
@@ -961,7 +997,7 @@ export class CloudSyncEngine {
           this.pendingConflictBases.has(scope.threadId);
 
         if (hasLocalEdit) {
-          this.pendingRemoteResync = true;
+          this.pendingRefetchThreads.add(scope.threadId);
 
           return;
         }
@@ -1110,29 +1146,31 @@ export class CloudSyncEngine {
               fetched[id] = data;
             }
 
-            for (const id of refetchCleanIds) {
-              await this.runRemoteChange({threadId: id});
+            // Import clean threads in this batch FIRST before awaiting any individual re-fetches
+            // so a local edit arriving during a re-fetch cannot be overwritten by an older batch entry.
+            if (Object.keys(fetched).length > 0) {
+              await importSyncThreadBatch(this.opts.storage, {
+                version: 1,
+                mode: 'merge',
+                threads: fetched,
+              });
+
+              for (const id of Object.keys(fetched)) {
+                const incomingLen = fetched[id]?.events?.length;
+
+                if (
+                  incomingLen !== undefined &&
+                  incomingLen >= (this.syncedThreadCounts.get(id) ?? 0)
+                ) {
+                  this.syncedThreadCounts.set(id, incomingLen);
+                }
+
+                await this.opts.onRemoteApplied({threadId: id});
+              }
             }
 
-            if (Object.keys(fetched).length === 0) continue;
-
-            await importSyncThreadBatch(this.opts.storage, {
-              version: 1,
-              mode: 'merge',
-              threads: fetched,
-            });
-
-            for (const id of batchIds) {
-              const incomingLen = fetched[id]?.events?.length;
-
-              if (
-                incomingLen !== undefined &&
-                incomingLen >= (this.syncedThreadCounts.get(id) ?? 0)
-              ) {
-                this.syncedThreadCounts.set(id, incomingLen);
-              }
-
-              await this.opts.onRemoteApplied({threadId: id});
+            for (const id of refetchCleanIds) {
+              await this.runRemoteChange({threadId: id});
             }
           }
 
