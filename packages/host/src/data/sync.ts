@@ -216,11 +216,17 @@ export function mergeAuthJson(
       if (typeof v !== 'string' || v.length === 0) continue;
       const prev = existingMap[k];
 
+      const prevIsNewerChatGpt =
+        field === 'credentials' &&
+        typeof prev === 'string' &&
+        isNewerChatGptOAuth(v, prev);
+
       if (
-        typeof prev !== 'string' ||
-        prev.length === 0 ||
-        (preferIncoming && prev !== v) ||
-        (field === 'credentials' && isNewerChatGptOAuth(prev, v))
+        !prevIsNewerChatGpt &&
+        (typeof prev !== 'string' ||
+          prev.length === 0 ||
+          (preferIncoming && prev !== v) ||
+          (field === 'credentials' && isNewerChatGptOAuth(prev, v)))
       ) {
         existingMap[k] = v;
         fieldChanged = true;
@@ -847,6 +853,22 @@ export async function listBlobManifest(options: {
   }
 
   return out;
+}
+
+/** Returns true if a safe blob key already exists on disk under `dataDir` (including files larger than `SYNC_MAX_BLOB_BYTES`). */
+export async function blobExistsOnDisk(
+  key: string,
+  dataDir: string,
+): Promise<boolean> {
+  if (!isSafeSyncBlobKey(key)) return false;
+
+  try {
+    await stat(join(dataDir, ...key.split('/')));
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Reads one blob by safe key from `dataDir` (or falls back to `blobs` store). */

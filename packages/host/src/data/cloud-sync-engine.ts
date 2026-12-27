@@ -11,6 +11,7 @@ import {EAGER_BLOB_PREFIXES} from './blob-sync';
 import {RemoteSyncWatcher, type RemoteSyncScope} from './remote-sync-watcher';
 import type {Storage} from './storage';
 import {
+  blobExistsOnDisk,
   blobsMatch,
   type BlobStatCache,
   buildSyncManifest,
@@ -270,6 +271,10 @@ export class CloudSyncEngine {
   /** Exact document paths modified locally since last flush, so unrelated workspace edits never overwrite newer remote settings/credentials. */
   private readonly dirtyDocs = new Set<string>();
   private readonly dirtyThreads = new Set<string>();
+  /** Documents and threads currently being uploaded so concurrent remote updates never overwrite in-flight local edits. */
+  private readonly inflightDocs = new Set<string>();
+  private readonly inflightThreads = new Set<string>();
+  private pendingRemoteResync = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
   /** Tracks local SHA-256 hashes of blobs known to match Cloud so unchanged local files are never treated as conflicts. */
@@ -348,14 +353,31 @@ export class CloudSyncEngine {
     this.flushTimer.unref?.();
   }
 
-  private scheduleRetry(fn: () => Promise<void>): void {
+  private scheduleRetry(): void {
     if (this.stopped || this.retryTimer) return;
     const delay = this.retryDelayMs;
     this.retryDelayMs = Math.min(this.retryDelayMs * 2, RETRY_MAX_MS);
 
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
-      if (!this.stopped) void fn();
+      if (this.stopped) return;
+
+      void (async () => {
+        if (!this.initialSyncDone) {
+          await this.runInitialSync();
+
+          return;
+        }
+
+        if (this.dirtyMeta || this.dirtyThreads.size > 0) {
+          await this.flushDirty();
+        }
+
+        if (this.pendingRemoteResync && !this.stopped) {
+          this.pendingRemoteResync = false;
+          await this.handleRemoteChange('all');
+        }
+      })();
     }, delay);
 
     this.retryTimer.unref?.();
@@ -678,7 +700,7 @@ export class CloudSyncEngine {
         this.opts.onProgress(undefined);
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-        this.scheduleRetry(() => this.runInitialSync());
+        this.scheduleRetry();
 
         return;
       }
@@ -687,14 +709,14 @@ export class CloudSyncEngine {
 
       if (isLikelyOfflineError(err)) {
         this.opts.onState('offline');
-        this.scheduleRetry(() => this.runInitialSync());
+        this.scheduleRetry();
       } else {
         this.opts.onState(
           'error',
           err instanceof Error ? err.message : String(err),
         );
 
-        this.scheduleRetry(() => this.runInitialSync());
+        this.scheduleRetry();
       }
     } finally {
       this.initialSyncRunning = false;
@@ -712,6 +734,8 @@ export class CloudSyncEngine {
     this.dirtyMeta = false;
     this.dirtyDocs.clear();
     this.dirtyThreads.clear();
+    for (const doc of docNames) this.inflightDocs.add(doc);
+    for (const id of threadIds) this.inflightThreads.add(id);
 
     try {
       // Upload any newly added or edited local attachments/blobs (stat-cached so unchanged files are never read).
@@ -777,7 +801,7 @@ export class CloudSyncEngine {
       if (err instanceof HttpStatusError && err.status === 401) {
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-        this.scheduleRetry(() => this.flushDirty());
+        this.scheduleRetry();
 
         return;
       }
@@ -791,8 +815,10 @@ export class CloudSyncEngine {
         );
       }
 
-      this.scheduleRetry(() => this.flushDirty());
+      this.scheduleRetry();
     } finally {
+      this.inflightDocs.clear();
+      this.inflightThreads.clear();
       this.flushRunning = false;
 
       if (
@@ -820,7 +846,9 @@ export class CloudSyncEngine {
         // If local has no unsent edits for this thread, replace so intentional earlier-message rewrites from another device apply cleanly;
         // if local has unsent edits, merge with preferIncoming so shorter remote copies never erase unsent local events.
         const incomingThreads = res.threads ?? {};
-        const hasLocalEdit = this.dirtyThreads.has(scope.threadId);
+        const hasLocalEdit =
+          this.dirtyThreads.has(scope.threadId) ||
+          this.inflightThreads.has(scope.threadId);
 
         await importSyncThreadBatch(this.opts.storage, {
           version: 1,
@@ -851,7 +879,7 @@ export class CloudSyncEngine {
       const dirtyRemoteDocs: Record<string, string> = {};
 
       for (const [name, text] of Object.entries(remoteMeta.documents)) {
-        if (this.dirtyDocs.has(name)) {
+        if (this.dirtyDocs.has(name) || this.inflightDocs.has(name)) {
           dirtyRemoteDocs[name] = text;
         } else {
           cleanRemoteDocs[name] = text;
@@ -908,13 +936,24 @@ export class CloudSyncEngine {
 
             if (this.stopped) break;
 
+            const fetched = res.threads ?? {};
+
             await importSyncThreadBatch(this.opts.storage, {
               version: 1,
               mode: 'merge',
-              threads: res.threads ?? {},
+              threads: fetched,
             });
 
             for (const id of batchIds) {
+              const incomingLen = fetched[id]?.events?.length;
+
+              if (
+                incomingLen !== undefined &&
+                incomingLen >= (this.syncedThreadCounts.get(id) ?? 0)
+              ) {
+                this.syncedThreadCounts.set(id, incomingLen);
+              }
+
               await this.opts.onRemoteApplied({threadId: id});
             }
           }
@@ -949,9 +988,10 @@ export class CloudSyncEngine {
       if (this.stopped || isAbortError(err)) return;
 
       if (err instanceof HttpStatusError && err.status === 401) {
+        this.pendingRemoteResync = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-        this.scheduleRetry(() => this.handleRemoteChange(scope));
+        this.scheduleRetry();
       }
     }
   }
@@ -983,7 +1023,10 @@ export class CloudSyncEngine {
           }
         }
 
-        await this.postGzipJson(API_ROUTES.syncThreads, {
+        const result = await this.postGzipJson<{
+          written?: number;
+          skipped?: number;
+        }>(API_ROUTES.syncThreads, {
           version: 1 as const,
           mode,
           ...(preferIncoming && {preferIncoming: true}),
@@ -991,11 +1034,13 @@ export class CloudSyncEngine {
           threads: chunk.threads,
         });
 
-        for (const id of chunk.ids) {
-          this.syncedThreadCounts.set(
-            id,
-            chunk.threads[id]?.events?.length ?? 0,
-          );
+        if ((result?.skipped ?? 0) === 0) {
+          for (const id of chunk.ids) {
+            this.syncedThreadCounts.set(
+              id,
+              chunk.threads[id]?.events?.length ?? 0,
+            );
+          }
         }
 
         if (!this.stopped) onBatchDone(chunk.ids);
@@ -1221,7 +1266,14 @@ export class CloudSyncEngine {
         });
 
         if (bytes && !this.stopped) {
-          if (conflictKeys.has(key)) {
+          // Also preserve any existing on-disk file excluded from the manifest (e.g. local file grown past 25 MiB).
+          const existsUnmanifested =
+            !conflictKeys.has(key) &&
+            !this.syncedBlobHashes.has(key) &&
+            Boolean(this.opts.dataDir) &&
+            (await blobExistsOnDisk(key, this.opts.dataDir));
+
+          if (conflictKeys.has(key) || existsUnmanifested) {
             // Preserve both versions when the same blob path was edited locally and on Cloud.
             const dot = key.lastIndexOf('.');
             const slash = key.lastIndexOf('/');
@@ -1290,10 +1342,13 @@ export class CloudSyncEngine {
     });
   }
 
-  private async postGzipJson(path: string, body: unknown): Promise<void> {
+  private async postGzipJson<T = unknown>(
+    path: string,
+    body: unknown,
+  ): Promise<T | undefined> {
     const gz = await gzipAsync(Buffer.from(JSON.stringify(body), 'utf8'));
 
-    await this.withRetry(async () => {
+    return this.withRetry(async () => {
       const res = await this.fetchImpl(`${this.base}${path}`, {
         method: 'POST',
         headers: {
@@ -1313,6 +1368,8 @@ export class CloudSyncEngine {
           `POST ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
         );
       }
+
+      return (await res.json().catch(() => undefined)) as T | undefined;
     });
   }
 
