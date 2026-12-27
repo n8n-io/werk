@@ -80,6 +80,7 @@ function ReplyBox({
   return (
     <div className="mt-3 mr-2 flex items-end gap-1.5 rounded-[12px] border border-hairline py-1.5 pr-1.5 pl-3 focus-within:border-hairline-strong/30">
       <textarea
+        dir="auto"
         value={text}
         rows={1}
         placeholder="Ask a follow-up…"
@@ -224,6 +225,7 @@ export function StepAsk({
       {open ? (
         <div className="flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) focus-within:border-hairline-strong/30">
           <textarea
+            dir="auto"
             autoFocus
             value={text}
             rows={1}

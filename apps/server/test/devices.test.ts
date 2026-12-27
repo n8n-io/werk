@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
-import {existsSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -22,47 +22,63 @@ import {LocalSandbox, localBoxes, localSandboxes} from '@n8n-werk/sandbox';
 
 import {type CloudServer, createCloudServer} from '../src/server';
 
-/** A computer and a phone on one account, over the real server: the phone only ever calls the web API. */
+/**
+ * One account's computer, which keeps its own threads and syncs them, and two servers of the cloud on one database, over
+ * HTTP: a phone may reach either.
+ */
 const url = process.env.LOOP_TEST_PG_URL;
-/** Sooner than anything looks by itself: a run is renewed every 10 seconds, and work looked for every 30. */
-const AT_ONCE = 5_000;
 
 let dir: string;
-let server: CloudServer;
-let base: string;
+const servers: CloudServer[] = [];
+const bases: string[] = [];
 let token: string;
 let laptop: Host;
-let release = () => {};
+let gate = Promise.resolve();
+
+let open = () => {};
 
 const usage = {
   inputTokens: {total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0},
   outputTokens: {total: 1, text: 1, reasoning: 0},
 };
 
-/** Runs the command in a `run <command>!` message, waits for `release` after `wait`, and else says what it was told. */
+/** Asks the user for `ask me`, waits for `open` after `please wait`, and else says `done`. */
 const model = {
   specificationVersion: 'v4',
   provider: 'fake',
   modelId: 'fake',
   supportedUrls: {},
-  doStream: async ({prompt}: {prompt: {role: string; content: unknown}[]}) => {
+  doStream: async ({
+    prompt,
+    abortSignal,
+  }: {
+    prompt: {role: string; content: unknown}[];
+    abortSignal?: AbortSignal;
+  }) => {
     const last = prompt.at(-1)!;
-    const text = JSON.stringify(last.content);
-    const command = last.role === 'user' && /run ([\w ]+)!/.exec(text)?.[1];
-    if (last.role === 'user' && /please wait/.test(text))
-      await new Promise<void>(resolve => {
-        release = resolve;
-      });
+    const text = last.role === 'user' ? JSON.stringify(last.content) : '';
+    const asks = text.includes('ask me');
+    if (text.includes('please wait'))
+      await Promise.race([
+        gate,
+        new Promise((_, reject) => {
+          abortSignal?.addEventListener('abort', () =>
+            reject(abortSignal.reason),
+          );
+        }),
+      ]);
 
     return {
       stream: new ReadableStream({
         start(c) {
-          if (command)
+          if (asks)
             c.enqueue({
               type: 'tool-call',
               toolCallId: randomBytes(4).toString('hex'),
-              toolName: 'run_command',
-              input: JSON.stringify({command}),
+              toolName: 'ask_user',
+              input: JSON.stringify({
+                questions: [{type: 'confirm', prompt: 'Is red fine?'}],
+              }),
             });
           else {
             c.enqueue({type: 'text-start', id: 't'});
@@ -73,7 +89,7 @@ const model = {
           c.enqueue({
             type: 'finish',
             usage,
-            finishReason: {unified: command ? 'tool-calls' : 'stop', raw: 'x'},
+            finishReason: {unified: asks ? 'tool-calls' : 'stop', raw: 'x'},
           });
 
           c.close();
@@ -83,25 +99,34 @@ const model = {
   },
 };
 
+const runtime = () =>
+  ({
+    model,
+    sandbox: new LocalSandbox({root: join(dir, 'work'), isolation: 'none'}),
+    inputs: {image: true, pdf: false},
+    label: 'fake',
+  }) as never;
+
 async function signIn(email: string): Promise<string> {
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
   const page = await fetch(
-    `${base}/auth/start?${new URLSearchParams({redirect: '/', challenge, device: 'Test'})}`,
+    `${bases[0]}/auth/start?${new URLSearchParams({redirect: '/', challenge, device: 'Test'})}`,
   );
 
   const state = /name="state" value="([^"]+)"/.exec(await page.text())![1]!;
-  const back = await fetch(`${base}/auth/local`, {
+  const back = await fetch(`${bases[0]}/auth/local`, {
     method: 'POST',
     body: new URLSearchParams({state, email, name: ''}),
     redirect: 'manual',
   });
 
-  const code = new URL(back.headers.get('location')!, base).searchParams.get(
-    'code',
-  );
+  const code = new URL(
+    back.headers.get('location')!,
+    bases[0],
+  ).searchParams.get('code');
 
-  const res = await fetch(`${base}/auth/token`, {
+  const res = await fetch(`${bases[0]}/auth/token`, {
     method: 'POST',
     body: JSON.stringify({code, verifier}),
   });
@@ -109,8 +134,9 @@ async function signIn(email: string): Promise<string> {
   return ((await res.json()) as {token: string}).token;
 }
 
-const phone = async (name: string, ...args: unknown[]) => {
-  const res = await fetch(`${base}/api/call`, {
+/** The phone, through one of the servers. */
+const phone = async (at: number, name: string, ...args: unknown[]) => {
+  const res = await fetch(`${bases[at]}/api/call`, {
     method: 'POST',
     headers: {
       [API_VERSION_HEADER]: String(HOST_API_VERSION),
@@ -133,7 +159,7 @@ const phone = async (name: string, ...args: unknown[]) => {
 async function until(
   check: () => unknown,
   what: string,
-  ms = AT_ONCE,
+  ms = 15_000,
 ): Promise<void> {
   const deadline = Date.now() + ms;
 
@@ -143,6 +169,19 @@ async function until(
   }
 }
 
+const accountId = async () =>
+  (await servers[0]!.accounts!.directory.authenticate(token))!.accountId;
+
+/** What `server` runs the account's threads with. */
+async function cloud(at: number) {
+  const {context} = (await servers[at]!.accounts!.hosts.get(await accountId()))
+    .host;
+
+  context.runtime = runtime;
+
+  return context;
+}
+
 before(async () => {
   if (!url) return;
   const db = `loop_test_${randomBytes(4).toString('hex')}`;
@@ -150,25 +189,33 @@ before(async () => {
   await admin.exec(`create database ${db}`);
   await admin.close();
   dir = mkdtempSync(join(tmpdir(), 'werk-devices-'));
-  server = await createCloudServer(
-    {
-      dataDir: join(dir, 'server'),
-      secretKey: randomBytes(32).toString('base64'),
-      databaseUrl: url.replace(/\/[^/]*$/, `/${db}`),
-      publicUrl: 'http://localhost:1',
-    },
-    {cloudProvider: localBoxes(join(dir, 'boxes')), loadCatalog: false},
-  );
-
-  await new Promise<void>(resolve =>
-    server.http.listen(0, '127.0.0.1', resolve),
-  );
-
-  base = `http://127.0.0.1:${(server.http.address() as AddressInfo).port}`;
-  token = await signIn('ada@example.com');
   mkdirSync(join(dir, 'work'));
+  const secretKey = randomBytes(32).toString('base64');
+
+  for (const name of ['one', 'two']) {
+    const server = await createCloudServer(
+      {
+        dataDir: join(dir, name),
+        secretKey,
+        databaseUrl: url.replace(/\/[^/]*$/, `/${db}`),
+        publicUrl: 'http://localhost:1',
+      },
+      {cloudProvider: localBoxes(join(dir, 'boxes')), loadCatalog: false},
+    );
+
+    await new Promise<void>(resolve =>
+      server.http.listen(0, '127.0.0.1', resolve),
+    );
+
+    servers.push(server);
+    bases.push(
+      `http://127.0.0.1:${(server.http.address() as AddressInfo).port}`,
+    );
+  }
+
+  token = await signIn('ada@example.com');
   laptop = await bootHost({
-    account: {serverUrl: base, token},
+    account: {serverUrl: bases[0]!, token},
     env: {
       dataDir: join(dir, 'laptop'),
       homeDir: join(dir, 'home'),
@@ -177,106 +224,161 @@ before(async () => {
       images: passthroughImages,
       mcp: 'disabled',
       globalSkills: false,
-      featureFlags: {scriptMode: false},
     },
     loadCatalog: false,
   });
 
-  laptop.context.runtime = () =>
-    ({
-      model,
-      sandbox: new LocalSandbox({root: join(dir, 'work'), isolation: 'none'}),
-      inputs: {image: true, pdf: false},
-      label: 'fake',
-    }) as never;
+  laptop.context.runtime = runtime;
 });
 
 after(async () => {
   if (!url) return;
   await laptop.dispose(500);
-  await server.close();
+  for (const server of servers) await server.close();
   rmSync(dir, {recursive: true, force: true});
 });
 
-/** A thread on the computer, which the phone sees. */
-async function newThread(policy: 'ask' | 'yolo'): Promise<string> {
-  const {store} = laptop.context;
-  const project = store.createProject({
+type Context = Host['context'];
+
+async function newThread(on: Context): Promise<string> {
+  const project = on.store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: join(dir, 'work')}],
   });
 
-  const {id} = store.createThread(
-    project.id,
-    't',
-    undefined,
-    undefined,
-    'local',
-    {policy} as never,
-  );
-
-  await store.flush();
-  await phone('openThread', id);
+  const {id} = on.store.createThread(project.id, 't');
+  await on.store.flush();
 
   return id;
 }
 
-const events = (id: string) => laptop.context.threads.cachedEvents(id);
-const status = (id: string) => laptop.context.threads.status(id);
+const say = (on: Context, id: string, text: string) =>
+  on.startTurn(id, {text, attachments: []});
+
+const said = async (on: Context, id: string) =>
+  (await on.store.loadThread(id)).events.flatMap(e =>
+    e.type === 'turn.started' || e.type === 'turn.steered' ? [e.text] : [],
+  );
+
+const hold = () => {
+  gate = new Promise(resolve => {
+    open = resolve;
+  });
+};
 
 test(
-  'an answer from the phone runs the call on the computer at once',
+  'a turn on the computer reaches the phone, and one from the phone reaches the computer',
   {skip: !url},
   async () => {
-    const id = await newThread('ask');
-    await laptop.context.startTurn(id, {
-      text: 'run touch answered!',
-      attachments: [],
-    });
+    const id = await newThread(laptop.context);
+    await say(laptop.context, id, 'from the computer');
+    const there = await cloud(0);
+    await until(
+      async () => (await said(there, id)).length === 1,
+      'it reached the cloud',
+    );
 
-    await until(() => status(id) === 'waiting', 'the question is asked');
-    const request = events(id).find(e => e.type === 'approval.request');
-    assert.ok(request);
-    await phone('sendToThread', id, {
+    await phone(0, 'openThread', id);
+    await say(there, id, 'from the phone');
+    await until(
+      async () => (await said(laptop.context, id)).length === 2,
+      'it reached the computer',
+    );
+
+    await until(
+      async () =>
+        (await laptop.context.threads.events(id)).at(-1)?.type ===
+        'turn.finished',
+      'the computer shows it',
+    );
+  },
+);
+
+test(
+  'both work on the thread at once: neither loses its turn',
+  {skip: !url},
+  async () => {
+    const id = await newThread(laptop.context);
+    await say(laptop.context, id, 'first');
+    const there = await cloud(0);
+    await until(async () => (await said(there, id)).length === 1, 'it synced');
+    hold();
+    await say(there, id, 'please wait');
+    await until(() => there.threads.running(id), 'the cloud runs it');
+    await say(laptop.context, id, 'meanwhile');
+    await until(
+      async () => (await said(laptop.context, id)).includes('meanwhile'),
+      'the computer ran its own',
+    );
+
+    // Long enough for its upload, which the cloud can't take now.
+    await wait(4_000);
+    assert.ok(there.threads.running(id));
+    open();
+
+    for (const on of [laptop.context, there])
+      await until(async () => {
+        const copies = on.store.threads.filter(t => t.id.startsWith(id));
+        const all = await Promise.all(copies.map(t => said(on, t.id)));
+        const texts = new Set(all.flat());
+
+        return ['first', 'please wait', 'meanwhile'].every(t => texts.has(t));
+      }, 'both turns are kept');
+  },
+);
+
+test(
+  'an answer through another server goes on with the turn',
+  {skip: !url},
+  async () => {
+    const [one, two] = [await cloud(0), await cloud(1)];
+    const id = await newThread(one);
+    await say(one, id, 'ask me');
+    await until(() => one.threads.status(id) === 'waiting', 'it asks');
+    await two.syncFromDisk();
+    await phone(1, 'openThread', id);
+    const request = (await two.threads.events(id)).find(
+      e => e.type === 'approval.request',
+    );
+
+    assert.ok(request?.type === 'approval.request');
+    await phone(1, 'sendToThread', id, {
       type: 'approval.respond',
       requestId: request.requestId,
       decision: 'approve',
     });
 
-    await until(() => existsSync(join(dir, 'work/answered')), 'the call ran');
-    await until(() => status(id) === 'idle', 'the turn ended');
-    const {place} = (await laptop.context.store.runs.run(id))!;
-    assert.equal(place, laptop.context.store.hostId, 'it stayed there');
+    await until(
+      async () => (await one.store.runs.run(id))?.state === 'idle',
+      'the turn ended',
+    );
+
+    assert.equal(await two.threads.lastEnded(id), 'completed');
   },
 );
 
 test(
-  'a message and a stop from the phone reach the turn running on the computer',
+  'a message and a stop through another server reach the running turn',
   {skip: !url},
   async () => {
-    const id = await newThread('yolo');
-    await laptop.context.startTurn(id, {text: 'please wait', attachments: []});
-    await until(() => status(id) === 'running', 'the turn runs');
-    await phone('queueMessage', {
-      threadId: id,
-      text: 'run sleep 30!',
-      attachments: [],
-      mode: 'steer',
-    });
-
-    release();
+    const [one, two] = [await cloud(0), await cloud(1)];
+    const id = await newThread(one);
+    hold();
+    await say(one, id, 'please wait');
+    await until(() => one.threads.running(id), 'the turn runs');
+    await two.syncFromDisk();
+    await say(two, id, 'please wait more');
+    open();
+    hold();
     await until(
-      () => events(id).some(e => e.type === 'turn.steered'),
-      'the message joined the turn',
+      async () =>
+        (await said(one, id)).length === 2 ||
+        one.threads.cachedEvents(id).some(e => e.type === 'turn.steered'),
+      'the message joined it',
     );
 
-    await until(
-      () => events(id).some(e => e.type === 'tool.started'),
-      'the command runs',
-    );
-
-    await phone('sendToThread', id, {type: 'session.cancel'});
-    await until(() => status(id) === 'idle', 'the turn stopped');
-    assert.equal(await laptop.context.threads.lastEnded(id), 'cancelled');
+    await phone(1, 'sendToThread', id, {type: 'session.cancel'});
+    await until(() => !one.threads.running(id), 'the turn stopped');
+    assert.equal(await one.threads.lastEnded(id), 'cancelled');
   },
 );

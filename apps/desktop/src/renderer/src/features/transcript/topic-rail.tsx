@@ -311,6 +311,7 @@ export function TopicRail({
               className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
             />
             <input
+              dir="auto"
               ref={inputRef}
               type="text"
               value={query}

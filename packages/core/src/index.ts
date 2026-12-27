@@ -77,7 +77,23 @@ export {withOpenAICompatibleDialect} from './intelligence/models/adapters/openai
 export {
   configFromOpenAICompatibleModel,
   discoverOpenAICompatibleModels,
+  endpointPrice,
 } from './intelligence/models/openai-compatible-discovery.ts';
+export {
+  detectLocalProviders,
+  discoverLMStudioModels,
+  discoverOllamaModels,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
+  LMSTUDIO_PROVIDER_ID,
+  LOCAL_PROVIDERS,
+  type LocalProviderDef,
+  localProviderDef,
+  nativeApiRoot,
+  normalizeLocalBaseURL,
+  OLLAMA_PROVIDER_ID,
+} from './intelligence/models/local-providers.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,
@@ -98,13 +114,19 @@ export {
   subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
 export {
+  ChatGptCallbackInputError,
+  type ChatGptManualCompleteResult,
+  type ChatGptManualSignInSession,
   type ChatGptOAuth,
   chatGptOAuthSchema,
   chatgptRefresh,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  resetChatGptJwksCache,
   createChatGptFetch,
   discoverChatGptSubscriptionModels,
   parseChatGptOAuth,
+  startChatGptManualSignIn,
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {
   type ClaudeCliAuth,
@@ -114,6 +136,7 @@ export {
   claudeChildEnv,
   claudeCliAuthSchema,
   claudeCliRefresh,
+  claudeInstallHint,
   claudeInvocation,
   claudePickerModels,
   claudeSignIn,

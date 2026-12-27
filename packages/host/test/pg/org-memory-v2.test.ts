@@ -16,7 +16,6 @@ import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import {SharedPgPool} from '../../src/data/pg/server-sql';
 import {
   memoryScriptNamespace,
-  memorySqlTool,
   runMemorySql,
   validateMemorySql,
 } from '../../src/memory/memory-sql-tool';
@@ -494,13 +493,17 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
 
       // Telemetry hook fires on both success and SQL errors.
       const telemetryEvents: Array<{ok: boolean; rows: number}> = [];
-      const qTool = memorySqlTool({
-        sql: pgStorage.sql,
-        accountId: pgStorage.accountId,
-        visibilities: ['org'],
-        onQuery: s => telemetryEvents.push({ok: s.ok, rows: s.rows}),
-      });
+      const memNs = memoryScriptNamespace(
+        {
+          sql: pgStorage.sql,
+          accountId: pgStorage.accountId,
+          visibilities: ['org'],
+          onQuery: s => telemetryEvents.push({ok: s.ok, rows: s.rows}),
+        },
+        {loadFull: async () => null},
+      );
 
+      const qTool = memNs.tools.query!;
       const okRes = await qTool.run(
         {sql: 'SELECT count(*)::int AS n FROM events'},
         {} as never,
@@ -517,7 +520,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.equal(telemetryEvents[0]?.ok, true);
       assert.equal(telemetryEvents[1]?.ok, false);
 
-      // Single wide row (> 20k chars) must still emit 1 truncated row rather than 0 rows.
+      // Single wide row (> 20k chars) returns the row intact in JSON payload.
       const wideRes = await qTool.run(
         {
           sql: "SELECT repeat('a', 4000) AS c1, repeat('b', 4000) AS c2, repeat('c', 4000) AS c3, repeat('d', 4000) AS c4, repeat('e', 4000) AS c5, repeat('f', 4000) AS c6 FROM events LIMIT 1",
@@ -526,8 +529,13 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       );
 
       assert.equal(wideRes.ok, true);
-      assert.match(wideRes.output, /"c1":"aaaa/);
-      assert.match(wideRes.output, /truncated at 1 row/);
+      const widePayload = JSON.parse(wideRes.output) as {
+        rows: Array<{c1: string}>;
+        truncated: boolean;
+      };
+
+      assert.equal(widePayload.rows.length, 1);
+      assert.match(widePayload.rows[0]!.c1, /^aaaa/);
     } finally {
       await storage.close?.();
       rmSync(dir, {recursive: true, force: true});

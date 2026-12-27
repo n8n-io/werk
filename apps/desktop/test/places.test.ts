@@ -15,6 +15,9 @@ import {
   groupPlaces,
   groupThreadWorktree,
   isPlainProject,
+  mainRepoView,
+  placesSignature,
+  reposOpenKey,
   showMainPlaceHeader,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
@@ -521,4 +524,170 @@ test('a new thread page in the main checkout lights only the project it was star
   // A worktree is in one project already, whichever group asks.
   assert.equal(groupDraftPlace('w', undefined, 'a'), 'w');
   assert.equal(groupDraftPlace(null, 'a', 'a'), null);
+});
+
+test('placesSignature reacts to workspace source additions, removals, edits, and order', () => {
+  const base = (sources: Project['sources']): Project => ({
+    id: 'p',
+    name: 'Multi',
+    sources,
+    worktrees: [],
+    createdAt: 0,
+    cloud: null,
+  });
+
+  const repoA: Project['sources'][number] = {
+    id: 's1',
+    kind: 'folder',
+    name: 'repo-a',
+    path: '/tmp/repo-a',
+    problem: null,
+  };
+
+  const repoB: Project['sources'][number] = {
+    id: 's2',
+    kind: 'folder',
+    name: 'repo-b',
+    path: '/tmp/repo-b',
+    problem: null,
+  };
+
+  const skills: Project['sources'][number] = {
+    id: 's3',
+    kind: 'folder',
+    name: 'skills',
+    path: '/Users/test/.claude/skills',
+    problem: null,
+  };
+
+  const remote: Project['sources'][number] = {
+    id: 's4',
+    kind: 'repo',
+    name: 'remote-api',
+    url: 'https://github.com/acme/api',
+    branch: 'main',
+    problem: null,
+  };
+
+  const idle = [t('t1', 100)];
+  const sInitial = placesSignature(base([repoA, repoB]), idle);
+  const sWithSkills = placesSignature(base([repoA, repoB, skills]), idle);
+  const sRemoved = placesSignature(base([repoA]), idle);
+  const sReordered = placesSignature(base([repoB, repoA]), idle);
+  const sProblem = placesSignature(
+    base([repoA, {...repoB, problem: 'missing'}]),
+    idle,
+  );
+
+  const sRenamed = placesSignature(
+    base([repoA, {...repoB, name: 'repo-b-renamed'}]),
+    idle,
+  );
+
+  const sRemoteMain = placesSignature(base([repoA, remote]), idle);
+  const sRemoteDev = placesSignature(
+    base([repoA, {...remote, branch: 'dev'}]),
+    idle,
+  );
+
+  assert.notEqual(sInitial, sWithSkills);
+  assert.notEqual(sInitial, sRemoved);
+  assert.notEqual(sInitial, sReordered);
+  assert.notEqual(sInitial, sProblem);
+  assert.notEqual(sInitial, sRenamed);
+  assert.notEqual(sRemoteMain, sRemoteDev);
+
+  // Running threads still do not churn the signature until they settle.
+  assert.equal(
+    placesSignature(base([repoA, repoB]), [
+      ...idle,
+      t('running', 200, {status: 'running'}),
+    ]),
+    sInitial,
+  );
+});
+
+test('mainRepoView handles single-repo, shared-branch multi-repo expansion, and split-branch multi-repo', () => {
+  // Non-git or single-repo checkouts never show multi-repo controls or tooltip breakdown.
+  assert.deepEqual(
+    mainRepoView(false, [{branch: 'main'}, {branch: 'main'}], true),
+    {
+      multiRepo: false,
+      split: false,
+      canToggleRepos: false,
+      showRepos: false,
+      showRepoTooltip: false,
+    },
+  );
+
+  assert.deepEqual(mainRepoView(true, [{branch: 'main'}], true), {
+    multiRepo: false,
+    split: false,
+    canToggleRepos: false,
+    showRepos: false,
+    showRepoTooltip: false,
+  });
+
+  // Multi-repo on the same branch (split === false): collapsed by default, expandable via reposOpen.
+  const sameBranch = [{branch: 'main'}, {branch: 'main'}, {branch: 'main'}];
+  assert.deepEqual(mainRepoView(true, sameBranch, false), {
+    multiRepo: true,
+    split: false,
+    canToggleRepos: true,
+    showRepos: false,
+    showRepoTooltip: true,
+  });
+
+  assert.deepEqual(mainRepoView(true, sameBranch, true), {
+    multiRepo: true,
+    split: false,
+    canToggleRepos: true,
+    showRepos: true,
+    showRepoTooltip: true,
+  });
+
+  // Multi-repo on different branches (split === true): always shows per-repo list regardless of reposOpen.
+  const splitBranch = [{branch: 'main'}, {branch: 'feat/sidebar'}];
+  assert.deepEqual(mainRepoView(true, splitBranch, false), {
+    multiRepo: true,
+    split: true,
+    canToggleRepos: false,
+    showRepos: true,
+    showRepoTooltip: true,
+  });
+
+  assert.deepEqual(mainRepoView(true, splitBranch, true), {
+    multiRepo: true,
+    split: true,
+    canToggleRepos: false,
+    showRepos: true,
+    showRepoTooltip: true,
+  });
+
+  // Detached HEAD across repos: same when all detached, split when mixed.
+  assert.deepEqual(
+    mainRepoView(true, [{branch: null}, {branch: null}], false),
+    {
+      multiRepo: true,
+      split: false,
+      canToggleRepos: true,
+      showRepos: false,
+      showRepoTooltip: true,
+    },
+  );
+
+  assert.deepEqual(
+    mainRepoView(true, [{branch: 'main'}, {branch: null}], false),
+    {
+      multiRepo: true,
+      split: true,
+      canToggleRepos: false,
+      showRepos: true,
+      showRepoTooltip: true,
+    },
+  );
+
+  // Persistent fold keys are distinct per placement.
+  assert.equal(reposOpenKey('local'), 'local:repos-open');
+  assert.equal(reposOpenKey('cloud'), 'cloud:repos-open');
 });

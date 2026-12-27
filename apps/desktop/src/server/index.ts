@@ -176,6 +176,8 @@ async function start(config: ServerStart): Promise<void> {
       account: {
         ...config.remoteStorage,
         onUnauthorized: () => tell('accountUnauthorized'),
+        onSyncProgress: progress => tell('accountSyncProgress', progress),
+        onSyncState: (state, error) => tell('accountSyncState', {state, error}),
       },
     }),
     path: {shellPathCache: config.shellPathCache},
@@ -293,6 +295,25 @@ async function answer(name: ServerCall, args: unknown[]): Promise<unknown> {
       return null;
     case 'projectCount':
       return host.context.projectCount();
+
+    case 'setAccount': {
+      const next = args[0] as {serverUrl: string; token: string} | null;
+
+      await host.setAccount?.(
+        next
+          ? {
+              ...next,
+              onUnauthorized: () => tell('accountUnauthorized'),
+              onSyncProgress: progress => tell('accountSyncProgress', progress),
+              onSyncState: (state, error) =>
+                tell('accountSyncState', {state, error}),
+            }
+          : null,
+      );
+
+      return null;
+    }
+
     case 'dispose':
       for (const client of clients) client.close();
       clients.clear();

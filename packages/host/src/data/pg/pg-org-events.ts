@@ -29,7 +29,7 @@ export interface OrgEventRecord extends OrgEventInput {
 
 /**
  * Writer for Postgres `org_events` (e.g. Observer `session_summary` rows).
- * Reads go through the unified `events` view via `query_memory`.
+ * Reads go through the unified `events` view via `mem.query`.
  */
 export class PgOrgEventStore {
   constructor(

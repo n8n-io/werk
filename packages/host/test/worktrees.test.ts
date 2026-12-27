@@ -845,6 +845,7 @@ test('a merge refuses to start while Local is in the middle of a rebase, and lea
     cwd: root,
     env: {...process.env, GIT_SEQUENCE_EDITOR: "sed -i -e 's/^pick/edit/'"},
   });
+
   rejectMergeCommits(root);
   assert.equal(await localRepos.integrationInProgress(root), 'rebase');
 
@@ -925,6 +926,7 @@ test('a post-checkout hook that fails on the way back still counts as switched b
     hook,
     '#!/bin/sh\n[ "$(git branch --show-current)" = other ] && exit 1\nexit 0\n',
   );
+
   chmodSync(hook, 0o755);
 
   await assert.rejects(

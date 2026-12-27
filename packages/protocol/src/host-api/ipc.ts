@@ -153,6 +153,7 @@ import {
   ModRenameGroupInput,
   ModRpcInput,
   ModSetEnabledInput,
+  ModSetWorkspacesInput,
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
@@ -164,6 +165,7 @@ import {
   type ModUiSnapshot,
   type ModsView,
 } from './mods.ts';
+import {type PaneCommand, PaneCommandAck, ThreadUiLayout} from './panes.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -199,6 +201,8 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  ChatGptSignInCompleteResult,
+  ChatGptSignInStart,
   SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
@@ -210,10 +214,12 @@ import type {
   BranchPr,
   BtwEvent,
   CatalogProviderSummary,
+  DetectedLocalProvider,
   CloudProgressEvent,
   ConflictState,
   DevDataState,
   EarlierEventsPage,
+  ToolCallDetail,
   FileDiff,
   GhTokenSyncResult,
   GitHubReposResult,
@@ -428,6 +434,8 @@ export const invokes = {
   /** Re-fetches the models.dev catalog now, bypassing the on-disk cache, and returns the updated list. */
   refreshCatalog: returns<CatalogProviderSummary[]>()(none),
   getProviders: returns<ProviderSummary[]>()(none),
+  /** Probes well-known local inference servers (Ollama, LM Studio) on this machine. */
+  detectLocalProviders: returns<DetectedLocalProvider[]>()(none),
   addCredential: returns<AppSettings>()(z.tuple([CredentialInput])),
   updateCredential: returns<AppSettings>()(z.tuple([Id, CredentialUpdate])),
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
@@ -443,6 +451,14 @@ export const invokes = {
   ),
   /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
   cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
+  /** Starts a two-step ChatGPT subscription sign-in (for remote/web hosts) and returns the authorize URL. */
+  startChatGptSignIn: returns<ChatGptSignInStart>()(z.tuple([Id.optional()])),
+  /** Finishes a two-step ChatGPT subscription sign-in using the pasted callback URL. */
+  completeChatGptSignIn: returns<ChatGptSignInCompleteResult>()(
+    z.tuple([Id, z.string().trim().min(1).max(8192)]),
+  ),
+  /** Cancels an in-progress two-step ChatGPT subscription sign-in. */
+  cancelChatGptSignIn: returns()(z.tuple([Id])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
@@ -622,6 +638,10 @@ export const invokes = {
       z.number().int().min(0),
       z.number().int().min(1).max(20_000).optional(),
     ]),
+  ),
+  /** Loads full input/output/steps for a tool call whose oversized details were omitted from the initial tail view. */
+  getToolCallDetail: returns<ToolCallDetail | null>()(
+    z.tuple([Id, z.array(z.number().int().nonnegative()).min(1).max(10)]),
   ),
   /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
   searchThreads: returns<ThreadSummary[]>()(
@@ -935,6 +955,21 @@ export const invokes = {
    */
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
+  ),
+  /** Links a thread to a task/ticket from any Todo source (by ref/URL or existing TodoItem id). */
+  linkThreadTask: returns()(
+    z.tuple([
+      Id,
+      z.object({
+        source: TodoSourceId.optional(),
+        ref: z.string().trim().min(1).max(2000),
+        key: z.string().trim().max(120).optional(),
+      }),
+    ]),
+  ),
+  /** Unlinks a specific task/ticket from a thread so auto-detection won't re-add it. */
+  unlinkThreadTask: returns()(
+    z.tuple([Id, TodoSourceId, z.string().trim().min(1).max(500)]),
   ),
   /** Read ticket status and dependencies without a model call. */
   projectTicketPlan: returns<ProjectLinearView>()(
@@ -1542,7 +1577,12 @@ export const invokes = {
    * Restarts into a downloaded update: at once, or (`idle`) as soon as no agent is working. Agents cut off by a
    * restart continue in the new version, and queued messages stay queued.
    */
-  updateInstall: returns()(z.tuple([z.enum(['now', 'idle']).optional()])),
+  updateInstall: returns()(
+    z.tuple([
+      z.enum(['now', 'idle']).optional(),
+      z.enum(['navbar', 'notice', 'settings']).optional(),
+    ]),
+  ),
   /** Takes back a restart that waits for agents to finish; the update stays ready. */
   updateCancelRestart: returns()(none),
   /** What restarting now would cut short; null when the host can't say. */
@@ -1779,6 +1819,8 @@ export const invokes = {
   modsRetry: returns<ModsView>()(z.tuple([ModId])),
   /** Turns a mod on or off. */
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Sets which workspaces a mod is enabled for (null = all workspaces). */
+  modsSetWorkspaces: returns<ModsView>()(z.tuple([ModSetWorkspacesInput])),
   /** Approves a workspace mod (and optionally enables it). */
   modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
   /** Moves a mod into another group. */
@@ -1841,6 +1883,10 @@ export const invokes = {
   requestInterview: returns<FeedbackReceipt>()(
     z.tuple([InterviewRequestInput]),
   ),
+  /** Reports the active thread's pane & sidebar layout to the host for agent awareness. */
+  setThreadLayout: returns()(z.tuple([Id, ThreadUiLayout])),
+  /** Acknowledges completion (or rejection) of a host-issued PaneCommand in the renderer. */
+  ackPaneCommand: returns()(z.tuple([PaneCommandAck])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1904,6 +1950,8 @@ export interface Pushes {
   modUiEffect: ModUiEffect;
   /** A mod asked for an interactive user prompt (confirm, pick, or text input). */
   modPromptRequest: ModPromptRequest;
+  /** The agent asked to open, move, or close a tab in a thread's split panes. */
+  paneCommand: PaneCommand;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
@@ -2064,6 +2112,9 @@ export interface RunningWork {
  * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
  * version has downloaded and installs on restart or the next quit.
  */
+/** Where the user triggered the restart to install an update. */
+export type UpdateInstallSource = 'navbar' | 'notice' | 'settings';
+
 export interface UpdateState {
   version: string;
   status:

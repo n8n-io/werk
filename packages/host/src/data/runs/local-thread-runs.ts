@@ -250,7 +250,10 @@ export class LocalThreadRuns implements ThreadRuns {
       owner !== undefined
         ? run?.owner !== owner
         : (run !== null && isLive(run, this.now())) ||
-          (writer && 'version' in writer && writer.version !== version);
+          (writer &&
+            'version' in writer &&
+            (writer.version !== version ||
+              (writer.betweenTurns && run !== null && run.state !== 'idle')));
 
     if (moved) throw new ThreadMovedError(id);
     if (run && run.state !== 'idle' && owner === undefined)

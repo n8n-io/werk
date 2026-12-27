@@ -121,6 +121,12 @@ const PERMISSION_META: Record<
     detail: 'Add instructions to bots',
     shortLabel: 'add instructions to bots',
   },
+  'bots.triggers': {
+    icon: ZapIcon,
+    title: 'Bot triggers',
+    detail: 'Emit custom events that bots can subscribe to',
+    shortLabel: 'trigger bot automations',
+  },
   'ui.slots': {
     icon: LayoutGridIcon,
     title: 'App interface',
@@ -150,6 +156,18 @@ const PERMISSION_META: Record<
     title: 'Connected app actions',
     detail: 'Run write actions on connected MCP apps with your approval',
     shortLabel: 'run approved MCP actions',
+  },
+  'tasks.read': {
+    icon: CheckCircle2Icon,
+    title: 'Read tasks',
+    detail: 'Read your tasks across connected sources',
+    shortLabel: 'read tasks',
+  },
+  'tasks.write': {
+    icon: PenLineIcon,
+    title: 'Create and update tasks',
+    detail: 'Create, update, and link tasks to threads',
+    shortLabel: 'create and update tasks',
   },
   network: {
     icon: GlobeIcon,
@@ -366,6 +384,7 @@ export function ExportModsDialog({
               <div className="mb-3 flex items-center gap-2 rounded-md border border-hairline-soft bg-surface-card px-2.5 py-1.5 transition-colors focus-within:border-hairline-strong">
                 <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
                 <input
+                  dir="auto"
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   placeholder="Search"
@@ -813,6 +832,7 @@ export function ImportModsDialog({
                   <div className="mb-3 flex items-center gap-2 rounded-md border border-hairline-soft bg-surface-card px-2.5 py-1.5 transition-colors focus-within:border-hairline-strong">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
                     <input
+                      dir="auto"
                       value={query}
                       onChange={e => setQuery(e.target.value)}
                       placeholder="Search"

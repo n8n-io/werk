@@ -511,6 +511,7 @@ export function NewProjectRow({
       <div className="flex min-h-[30px] items-center gap-2 rounded-(--radius-sm) border border-hairline-strong bg-surface pr-1 pl-2 text-muted-ink focus-within:border-primary/65">
         <FolderPlusIcon size={14} className="shrink-0" />
         <input
+          dir="auto"
           autoFocus
           ref={inputRef}
           aria-label="Project name"

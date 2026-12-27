@@ -660,3 +660,41 @@ test('restarting now does not wait for agents or queued messages', async () => {
   await handlers.updateInstall('now');
   assert.equal(fakeUpdater.quitCalls, 1);
 });
+
+test('update_installed records source and mode for now and idle installs', async t => {
+  const {getMainTelemetry} = await import('../src/main/telemetry.ts');
+  const telemetry = getMainTelemetry();
+  const tracked: Array<{event: string; props: Record<string, unknown>}> = [];
+
+  t.mock.method(
+    telemetry,
+    'track',
+    (event: string, props: Record<string, unknown>) => {
+      tracked.push({event, props});
+    },
+  );
+
+  // Immediate "Restart now" from navbar.
+  const first = await readyUpdater(() => busy);
+  await first.handlers.updateInstall('now', 'navbar');
+
+  // Waiting "Restart when done" from notice that completes once work finishes.
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+  let work: RunningWork = busy;
+  const second = await readyUpdater(() => work);
+  await second.handlers.updateInstall('idle', 'navbar');
+  await second.handlers.updateCancelRestart();
+  await second.handlers.updateInstall('idle', 'notice');
+  work = NO_WORK;
+  await pass(t, 2000);
+  await pass(t, 10_000);
+
+  const installed = tracked.filter(e => e.event === 'update_installed');
+  assert.deepEqual(
+    installed.map(e => e.props),
+    [
+      {version: '0.1.50', source: 'navbar', mode: 'now'},
+      {version: '0.1.50', source: 'notice', mode: 'idle'},
+    ],
+  );
+});

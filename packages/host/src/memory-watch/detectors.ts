@@ -22,6 +22,29 @@ interface FailPassState {
   failed: string[];
 }
 
+function recordCommand(s: FailPassState, cmd: string, ok: boolean) {
+  if (!ok) {
+    s.failed = [...s.failed, cmd].slice(-5);
+
+    return undefined;
+  }
+
+  const before = s.failed.findLast(
+    f => f !== cmd && program(f) === program(cmd),
+  );
+
+  s.failed = s.failed.filter(f => program(f) !== program(cmd));
+  if (!before || !simple(cmd) || !simple(before)) return undefined;
+
+  return {
+    source: 'fail-pass' as const,
+    scope: 'project' as const,
+    text: `Use \`${cmd}\` rather than \`${before}\`, which fails here.`,
+    confidence: 'inferred' as const,
+    reason: `\`${before}\` failed, then \`${cmd}\` worked.`,
+  };
+}
+
 /** A command failed, then a different invocation of the same program worked: a gotcha. Needs no model. */
 export const failPass: Detector<FailPassState> = {
   name: 'fail-pass',
@@ -39,33 +62,32 @@ export const failPass: Detector<FailPassState> = {
       case 'tool.finished': {
         const cmd = s.running.get(event.callId);
         s.running.delete(event.callId);
-        if (!cmd) return;
 
-        if (!event.ok) {
-          s.failed = [...s.failed, cmd].slice(-5);
+        if (cmd) {
+          const candidate = recordCommand(s, cmd, event.ok);
 
-          return;
+          return candidate
+            ? {kind: 'candidates', candidates: [candidate]}
+            : undefined;
         }
 
-        const before = s.failed.findLast(
-          f => f !== cmd && program(f) === program(cmd),
-        );
+        if (!event.scriptSteps?.length) return;
 
-        s.failed = s.failed.filter(f => program(f) !== program(cmd));
-        if (!before || !simple(cmd) || !simple(before)) return;
+        const candidates = [];
 
-        return {
-          kind: 'candidates',
-          candidates: [
-            {
-              source: 'fail-pass',
-              scope: 'project',
-              text: `Use \`${cmd}\` rather than \`${before}\`, which fails here.`,
-              confidence: 'inferred',
-              reason: `\`${before}\` failed, then \`${cmd}\` worked.`,
-            },
-          ],
-        };
+        for (const step of event.scriptSteps) {
+          if (
+            !COMMAND_TOOLS.has(step.tool) ||
+            (step.status !== 'ok' && step.status !== 'error')
+          )
+            continue;
+          const stepCmd = step.subject.trim();
+          if (!stepCmd) continue;
+          const candidate = recordCommand(s, stepCmd, step.status === 'ok');
+          if (candidate) candidates.push(candidate);
+        }
+
+        return candidates.length ? {kind: 'candidates', candidates} : undefined;
       }
 
       case 'turn.finished':

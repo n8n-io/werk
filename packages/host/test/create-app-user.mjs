@@ -7,5 +7,6 @@ await client.connect();
 await client.query(
   "create role werk_app login createrole createdb password 'werk_app'",
 );
+
 await client.query('create database werk_app owner werk_app');
 await client.end();

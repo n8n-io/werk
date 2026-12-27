@@ -301,7 +301,6 @@ export class ToolRunner {
         id: undefined,
         ...r.meta?.spill,
         toolOutputFiles: this.host.opts.sandbox.toolOutputFiles,
-        scriptMode: Boolean(this.host.tools().run_script),
       });
 
       const finalResult = spilled === r.output ? r : {...r, output: spilled};
@@ -418,9 +417,15 @@ export class ToolRunner {
       ...(jobs && {jobs}),
       ...(history && {history}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
-      askApproval: gate =>
-        this.host.approvals.request(gate, toolCallId, signal),
-      authorizeTool: (nestedDef, nestedInput, nestedToolName) =>
+      askApproval: (gate, opts) =>
+        this.host.approvals.request(
+          gate,
+          toolCallId,
+          opts?.signal ?? signal,
+          false,
+          opts?.onWait,
+        ),
+      authorizeTool: (nestedDef, nestedInput, nestedToolName, opts) =>
         this.host.approvals.authorize(
           nestedDef,
           nestedInput,
@@ -429,9 +434,10 @@ export class ToolRunner {
             callId: toolCallId,
             toolName: nestedToolName,
             input: nestedInput,
-            signal,
+            signal: opts?.signal ?? signal,
           },
           true,
+          opts?.onWait,
         ),
       approvalScope: this.host.opts.approvalScope ?? this.host.id,
       steered: () => this.host.steered(),

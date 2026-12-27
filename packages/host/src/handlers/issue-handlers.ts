@@ -7,6 +7,8 @@ type IssueHandlers = Pick<
   Handlers,
   | 'getProjectIssues'
   | 'setThreadIssue'
+  | 'linkThreadTask'
+  | 'unlinkThreadTask'
   | 'listRecentIssues'
   | 'groupLinearIssues'
 >;
@@ -27,6 +29,8 @@ export function issueHandlers(
 
       return res;
     },
+    linkThreadTask: s.linkThreadTask,
+    unlinkThreadTask: s.unlinkThreadTask,
     listRecentIssues: async (...args) => {
       const res = await s.listRecentIssues(...args);
       ctx.telemetry?.track('linear_issue_used', {action: 'list_recent'});

@@ -186,7 +186,6 @@ function memoryHost() {
     featureFlags: {
       cloud: false,
       board: false,
-      scriptMode: false,
       todos: false,
       voiceControl: false,
       mods: false,
@@ -661,6 +660,7 @@ test('a key saved while no app had the turn is found by the one that goes on wit
     finished(events)[0]?.output ?? '',
     /saved an API key for Anthropic/,
   );
+
   assert.equal(events.filter(e => e.type === 'approval.request').length, 1);
 });
 

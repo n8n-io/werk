@@ -20,21 +20,19 @@ import type {Observation, Resume} from './types.ts';
  */
 export function modelView(
   messages: readonly ModelMessage[],
-  opts?: {scriptMode?: boolean},
 ): readonly ModelMessage[] {
-  return collapseRepeatedReads(visibleHistory(messages, opts?.scriptMode));
+  return collapseRepeatedReads(visibleHistory(messages));
 }
 
 function visibleHistory(
   messages: readonly ModelMessage[],
-  scriptMode = false,
 ): readonly ModelMessage[] {
   const resume = latestResume(messages);
   if (!resume) return messages;
   const {observation} = marksOf(messages[resume.observation]);
   if (!observation) return messages;
   if (!turnStarts(messages).includes(resume.from))
-    return midTurnView(messages, resume, observation, scriptMode);
+    return midTurnView(messages, resume, observation);
   const first = messages[resume.from];
   if (first?.role !== ROLE.user) return messages;
 
@@ -44,7 +42,7 @@ function visibleHistory(
 
   const memory = {
     type: PART.text,
-    text: renderMemory(observation, resume, false, codingLedger, scriptMode),
+    text: renderMemory(observation, resume, false, codingLedger),
   };
 
   return [
@@ -61,7 +59,6 @@ function midTurnView(
   messages: readonly ModelMessage[],
   resume: Resume,
   observation: Observation,
-  scriptMode = false,
 ) {
   const start = turnStarts(messages)
     .filter(s => s < resume.from)
@@ -87,7 +84,7 @@ function midTurnView(
 
   const memory = {
     type: PART.text,
-    text: renderMemory(observation, resume, midTurn, codingLedger, scriptMode),
+    text: renderMemory(observation, resume, midTurn, codingLedger),
   };
 
   const context = state ? [{type: PART.text, text: renderState(state)}] : [];
@@ -110,7 +107,6 @@ function renderMemory(
   resume: Resume,
   midTurn = false,
   codingLedger?: string,
-  scriptMode = false,
 ): string {
   return renderNotes(
     memoryNotes(
@@ -118,7 +114,6 @@ function renderMemory(
       resume.changed,
       midTurn,
       codingLedger,
-      scriptMode,
     ),
   );
 }

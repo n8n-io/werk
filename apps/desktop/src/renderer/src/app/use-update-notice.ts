@@ -6,7 +6,7 @@ import {dismissNotice, showNotice} from '@/lib/notify';
 import {restartOffer, restartProgress} from '@/lib/restart-copy';
 import {watchRunningWork} from '@/lib/running-work';
 
-import {updateLabel} from './update-label';
+import {type UpdateBadge, updateBadge} from './update-label';
 
 const NOTICE = 'update-ready';
 
@@ -22,8 +22,8 @@ let updateOffered: string | undefined;
 export function useUpdateNotice(
   local: LocalApi | undefined,
   onReleaseNotes: () => void,
-) {
-  const [label, setLabel] = useState<string | null>(null);
+): UpdateBadge | null {
+  const [badge, setBadge] = useState<UpdateBadge | null>(null);
   const releaseNotes = useLatest(onReleaseNotes);
 
   useEffect(() => {
@@ -60,13 +60,13 @@ export function useUpdateNotice(
               label: canWait ? 'Restart when done' : 'Restart',
               primary: true,
               // Waits too if an agent started a moment ago.
-              onClick: () => void local.updateInstall('idle'),
+              onClick: () => void local.updateInstall('idle', 'notice'),
               menu: canWait
                 ? [
                     {
                       label: 'Restart now',
                       detail: nowDetail,
-                      onClick: () => void local.updateInstall('now'),
+                      onClick: () => void local.updateInstall('now', 'notice'),
                     },
                   ]
                 : undefined,
@@ -99,7 +99,7 @@ export function useUpdateNotice(
         actions: [
           {
             label: 'Restart now',
-            onClick: () => void local.updateInstall('now'),
+            onClick: () => void local.updateInstall('now', 'notice'),
           },
           phase === 'soon'
             ? {
@@ -124,7 +124,7 @@ export function useUpdateNotice(
 
     const offer = (s: UpdateState) => {
       if (gone) return;
-      setLabel(updateLabel(s));
+      setBadge(updateBadge(s));
 
       if (s.restart) {
         endOffer();
@@ -161,5 +161,5 @@ export function useUpdateNotice(
     };
   }, [local, releaseNotes]);
 
-  return local ? label : null;
+  return local ? badge : null;
 }

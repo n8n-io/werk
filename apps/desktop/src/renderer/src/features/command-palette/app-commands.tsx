@@ -307,6 +307,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'New worktree…',
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
+      meta: shortcutHint('new-worktree'),
       run: a.newWorktree,
     });
 
@@ -317,6 +318,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Manage worktrees…',
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
+      meta: shortcutHint('manage-worktrees'),
       run: a.manageWorktrees,
     });
 
@@ -745,7 +747,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             id: 'todos',
             group: 'Go to',
             label: 'Tasks',
-            keywords: 'todos checklist linear todoist reminders',
+            keywords: 'todos checklist linear plain todoist reminders',
             icon: (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                 <circle

@@ -45,7 +45,7 @@ const samePage = (a: BrowserTab, b: BrowserTab) =>
  */
 export function useBrowserTabs(
   threadId: string | null,
-  onReveal: (id: string) => void,
+  onReveal: (id: string, tabThreadId?: string) => void,
   /** The user pressed or typed in a page of the current thread: the keyboard is in that page now. */
   onPressed?: (id: string) => void,
 ) {
@@ -79,8 +79,7 @@ export function useBrowserTabs(
             : [...rest.slice(0, at), tab, ...rest.slice(at)];
         });
 
-        if (show && !closed && tab.threadId === thread.current)
-          reveal.current(tab.id);
+        if (show && !closed) reveal.current(tab.id, tab.threadId);
         if (byUser && !closed && tab.threadId === thread.current)
           pressed.current?.(tab.id);
       },

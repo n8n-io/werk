@@ -197,6 +197,11 @@ export const BotInput = z.object({
    * part of its place, so its files and commands reach them.
    */
   folders: z.array(z.string().min(1).max(4096)).max(20).optional(),
+  /**
+   * The workspaces (projects, by id) whose sidebar lists it. Absent or empty: every workspace's. It only decides where
+   * it's listed: it's always in Bots in the rail, and its routines, triggers and handoffs work wherever it's listed.
+   */
+  workspaces: z.array(Id).max(200).optional(),
   /** What it may do without asking outside its apps: files and commands in its folder. */
   policy: ApprovalPolicy,
   /**
@@ -255,7 +260,7 @@ export interface BotActivity {
   callId: string;
   /** The connected app it used, by name; absent for its own files and commands. */
   app?: string;
-  /** The action, e.g. `send_email`, `run_command`. */
+  /** The action, e.g. `send_email`, `run_script`. */
   tool: string;
   /** What happened, in a line: the tool's own summary of the call. */
   summary: string;

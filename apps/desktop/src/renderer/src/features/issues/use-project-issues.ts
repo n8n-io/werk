@@ -2,6 +2,7 @@ import type {
   Placement,
   ProjectIssues,
   ThreadSummary,
+  ThreadTaskLink,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   createContext,
@@ -107,6 +108,28 @@ function load(projectId: string, placement: Placement): Promise<void> {
               {...item, description: undefined},
             ]),
           ),
+          ...(next.linkedTasks
+            ? {
+                linkedTasks: Object.fromEntries(
+                  Object.entries(next.linkedTasks).map(([k, item]) => [
+                    k,
+                    {
+                      ...item,
+                      notes: undefined,
+                      ...(item.plain
+                        ? {
+                            plain: {
+                              ...item.plain,
+                              customerEmail: undefined,
+                              latestMessage: undefined,
+                            },
+                          }
+                        : {}),
+                    },
+                  ]),
+                ),
+              }
+            : {}),
         };
 
         const serialized = JSON.stringify(slim);
@@ -234,12 +257,14 @@ export function useProjectIssues(
   return data;
 }
 
-/** What a project's sidebar tree knows of its issues: each machine's, and the issue each worktree shows. */
+/** What a project's sidebar tree knows of its issues: each machine's, and the issue/tasks each worktree shows. */
 export interface SidebarIssues {
   local: ProjectIssues | null;
   cloud: ProjectIssues | null;
   /** By worktree id: the issue of its oldest linked thread. */
   worktrees: Record<string, string | null>;
+  /** By worktree id: deduped non-Linear linked tasks (Plain, GitHub, Notion, etc.) shown inline beside Linear. */
+  worktreeTasks: Record<string, ThreadTaskLink[]>;
 }
 
 /** Given by a project's sidebar tree to its rows; null outside it, where rows show no issue. */

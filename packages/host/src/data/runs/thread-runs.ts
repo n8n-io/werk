@@ -18,8 +18,13 @@ export interface RunStep {
   release?: 'finish' | 'wait';
 }
 
-/** Who may replace a saved conversation: the thread's owner, or anyone who saw its latest version while nobody has it. */
-export type ThreadWriter = {owner: string} | {version: number};
+/**
+ * Who may replace a saved conversation: the thread's owner, or anyone who saw its latest version while nobody has it.
+ * `betweenTurns` is for a copy from elsewhere, which knows nothing of a turn that waits or was cut off here.
+ */
+export type ThreadWriter =
+  | {owner: string}
+  | {version: number; betweenTurns?: true};
 
 /** Somebody else runs the thread or saved it since: what this process has of it is out of date. */
 export class ThreadMovedError extends Error {

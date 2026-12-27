@@ -431,7 +431,33 @@ const unquote = (s: string) => s.replace(/^(['"])(.*)\1$/, '$2');
 export function placesWorked(calls: readonly NoteCall[]): string[] {
   const out: string[] = [];
 
-  for (const {tool, input} of calls) {
+  const addCommandPlaces = (command: string) => {
+    for (const part of chainParts(command.slice(0, 2000))) {
+      const dir = CD.exec(part)?.[1] ?? GIT_C.exec(part)?.[1];
+      // Relative ones are inside wherever the command already is.
+      if (dir && /^(['"]?)(\/|~\/|~$)/.test(dir)) out.push(unquote(dir));
+    }
+  };
+
+  for (const {tool, input, meta} of calls) {
+    if (tool === 'run_script') {
+      for (const step of meta?.scriptSteps ?? []) {
+        if (!step.subject) continue;
+
+        if (
+          step.tool === WRITE_FILE ||
+          step.tool === EDIT_FILE ||
+          step.tool === MULTI_EDIT
+        ) {
+          out.push(step.subject);
+        } else if (step.tool === RUN_COMMAND) {
+          addCommandPlaces(step.subject);
+        }
+      }
+
+      continue;
+    }
+
     const i = (input && typeof input === 'object' ? input : {}) as Record<
       string,
       unknown
@@ -447,11 +473,7 @@ export function placesWorked(calls: readonly NoteCall[]): string[] {
     if (typeof i.cwd === 'string' && i.cwd) out.push(i.cwd);
     if (typeof i.command !== 'string') continue;
 
-    for (const part of chainParts(i.command.slice(0, 2000))) {
-      const dir = CD.exec(part)?.[1] ?? GIT_C.exec(part)?.[1];
-      // Relative ones are inside wherever the command already is.
-      if (dir && /^(['"]?)(\/|~\/|~$)/.test(dir)) out.push(unquote(dir));
-    }
+    addCommandPlaces(i.command);
   }
 
   return out;

@@ -17,16 +17,9 @@ const OPENROUTER_MAX_IMAGES = 20;
 const OPENROUTER_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /**
- * Gemini tends to inspect files in tiny 30–80 line slices across many sequential turns. Appended to the static system
- * prompt (so it stays cached) to encourage reading whole files or larger chunks in one step.
- */
-const GEMINI_READ_GUIDANCE =
-  '\n\nWhen reading files with `read_file`, read the whole file or larger chunks (at least 300–500 lines) rather than stepping through a file in small 30–100 line slices. When you need to inspect or edit multiple independent files, emit all of those tool calls together in a single reply rather than one per turn.';
-
-/**
- * In script mode `read_file` is absent; guide Gemini to batch independent ops into one `run_script` with
- * `Promise.all`, inspect unfamiliar MCP/CLI return shapes before indexing, and keep individual `run_script` payloads
- * small enough not to trip upstream stream idle timeouts while tool arguments buffer.
+ * Guide Gemini to batch independent ops into one `run_script` with `Promise.all`, inspect unfamiliar MCP/CLI return
+ * shapes before indexing, and keep individual `run_script` payloads small enough not to trip upstream stream idle
+ * timeouts while tool arguments buffer.
  */
 const GEMINI_SCRIPT_GUIDANCE =
   '\n\nIn script mode, batch independent file reads, searches, small targeted edits, shell checks, and MCP calls into a single `run_script` using `Promise.all` rather than calling `run_script` once per file or step (guard speculative or unverified paths with `.catch(() => null)` so one missing file does not abort the batch, and use `fs.batchEdit` for multi-file edits so one mismatch returns per-file errors without aborting the rest). Keep scripts concise, inspect unfamiliar MCP/CLI return shapes before chaining `.map`/`.slice`, and split large file writes (e.g. big new components, HTML pages, or prototypes) across separate `run_script` calls (one large file per call) rather than packing hundreds of lines of generated code into a single tool call.';
@@ -292,10 +285,7 @@ export const openrouterWorkspace: ModelHarnessLayer = {
 export const gemini: ModelHarnessLayer = {
   name: 'gemini',
   match: {model: /gemini/i},
-  system: prompt =>
-    prompt.includes('# Script mode')
-      ? `${prompt}${GEMINI_SCRIPT_GUIDANCE}`
-      : `${prompt}${GEMINI_READ_GUIDANCE}`,
+  system: prompt => `${prompt}${GEMINI_SCRIPT_GUIDANCE}`,
 };
 
 export const openrouterGemini: ModelHarnessLayer = {

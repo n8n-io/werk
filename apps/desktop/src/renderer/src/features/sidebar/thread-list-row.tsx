@@ -5,6 +5,7 @@ import {
   FolderInputIcon,
   Link2OffIcon,
   LinkIcon,
+  Loader2Icon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -12,6 +13,7 @@ import {
 import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon} from '@/components/icons';
+import {SourceIcon} from '@/components/source-icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,10 +25,18 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuMetaClass} from '@/components/ui/menu-styles';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
-import {IssueChip} from '@/features/issues/linear';
+import {IssueChip, TaskChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
-import {ModMenuItems, ModThreadBadges, useModUiContext} from '@/features/mods';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  ModThreadBadges,
+  useModUiContext,
+} from '@/features/mods';
+import {useIsThreadSyncing} from '@/lib/account';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -145,8 +155,12 @@ export const ThreadListRow = memo(function ThreadListRow({
   // issue than its worktree's. Only in a project's tree, which knows the issues.
   const issues = useContext(ProjectIssuesContext);
   const {snapshot: modUi} = useModUiContext();
-  const modMenus = modUi.threadMenus;
+  const modMenus = modUi.threadMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, thread.projectId),
+  );
+
   const groupBy = useThreadGroupBy(thread.projectId);
+  const isSyncing = useIsThreadSyncing(thread.id);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
@@ -155,9 +169,33 @@ export const ThreadListRow = memo(function ThreadListRow({
       ? issueId
       : null;
 
+  const worktreeTaskKeys = new Set(
+    (thread.worktreeId
+      ? issues?.worktreeTasks[thread.worktreeId]
+      : undefined
+    )?.map(l => linkedTaskKey(l.source, l.id)) ?? [],
+  );
+
+  const ownTaskLinks = issues
+    ? activeThreadLinks(thread).filter(
+        l => !worktreeTaskKeys.has(linkedTaskKey(l.source, l.id)),
+      )
+    : [];
+
+  const visibleOwnTaskLinks = ownTaskLinks.slice(0, 2);
+  const extraOwnTaskCount = ownTaskLinks.length - visibleOwnTaskLinks.length;
+
+  const allTaskLinks = activeThreadLinks(thread);
+  const totalLinks = (issueId ? 1 : 0) + allTaskLinks.length;
+
   const unlinkIssue = () =>
     void host
       .setThreadIssue(thread.id, null)
+      .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
+
+  const unlinkTask = (link: (typeof allTaskLinks)[number]) =>
+    void host
+      .unlinkThreadTask(thread.id, link.source, link.id)
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
 
   const rename = (next: string | null) => {
@@ -218,24 +256,74 @@ export const ThreadListRow = memo(function ThreadListRow({
           <CopyIcon size={13} />
           Copy thread ID
         </Item>
-        {issueId ? (
-          <Item onClick={unlinkIssue}>
+        {totalLinks === 1 && issueId && (
+          <Item variant="destructive" onClick={unlinkIssue}>
             <Link2OffIcon size={13} />
-            Unlink issue
+            Unlink {issueId}
           </Item>
-        ) : issues?.[thread.placement]?.connected ? (
-          <Item onClick={() => setLinking(true)}>
-            <LinkIcon size={13} />
-            Link issue…
+        )}
+        {totalLinks === 1 && !issueId && allTaskLinks[0] && (
+          <Item
+            variant="destructive"
+            onClick={() => unlinkTask(allTaskLinks[0]!)}
+          >
+            <Link2OffIcon size={13} />
+            <span className="max-w-44 truncate">
+              Unlink {allTaskLinks[0].key ?? allTaskLinks[0].id}
+            </span>
           </Item>
-        ) : null}
+        )}
+        {totalLinks > 1 && (
+          <Sub>
+            <SubTrigger>
+              <Link2OffIcon size={13} />
+              Unlink task
+            </SubTrigger>
+            <SubContent className="min-w-44">
+              {issueId && (
+                <Item variant="destructive" onClick={unlinkIssue}>
+                  <SourceIcon source="linear" size={12} className="shrink-0" />
+                  <span className="font-mono text-[11px]">{issueId}</span>
+                </Item>
+              )}
+              {allTaskLinks.map(link => {
+                const key = link.key ?? link.id;
+
+                return (
+                  <Item
+                    key={linkedTaskKey(link.source, link.id)}
+                    variant="destructive"
+                    onClick={() => unlinkTask(link)}
+                  >
+                    <SourceIcon
+                      source={link.source}
+                      size={12}
+                      className="shrink-0"
+                    />
+                    <span className="max-w-40 truncate font-mono text-[11px]">
+                      {key}
+                    </span>
+                  </Item>
+                );
+              })}
+            </SubContent>
+          </Sub>
+        )}
+        <Item onClick={() => setLinking(true)}>
+          <LinkIcon size={13} />
+          Link task…
+        </Item>
         {modMenus.length > 0 && (
           <>
             <Separator />
             <ModMenuItems
               items={modMenus}
               kind="thread-menu"
-              context={{threadId: thread.id, projectId: thread.projectId}}
+              context={{
+                threadId: thread.id,
+                workspaceId: thread.projectId,
+                projectId: thread.projectId,
+              }}
               Item={Item}
             />
           </>
@@ -295,6 +383,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
           <SidebarLabel
+            dir="auto"
             className={cn(
               'text-[12.5px] in-[[data-project-group]]:type-caption',
               needsYou && 'font-medium text-ink',
@@ -317,11 +406,48 @@ export const ThreadListRow = memo(function ThreadListRow({
           className="h-5 px-0.5"
         />
       )}
+      {visibleOwnTaskLinks.map((link, idx) => (
+        <TaskChip
+          key={linkedTaskKey(link.source, link.id)}
+          link={link}
+          task={
+            issues?.[thread.placement]?.linkedTasks?.[
+              linkedTaskKey(link.source, link.id)
+            ]
+          }
+          iconOnly={Boolean(ownIssue) || idx > 0}
+          className="h-5 px-0.5"
+        />
+      ))}
+      {extraOwnTaskCount > 0 && (
+        <span className="shrink-0 font-mono text-[10px] text-muted-soft">
+          +{extraOwnTaskCount}
+        </span>
+      )}
       <ModThreadBadges
         threadId={thread.id}
+        workspaceId={thread.projectId}
         max={1}
         className="max-w-[45%] shrink"
       />
+      {isSyncing && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                className="flex shrink-0 items-center text-muted-soft"
+                aria-label="Syncing thread"
+                data-thread-syncing=""
+              />
+            }
+          >
+            <Loader2Icon size={11} className="animate-spin" />
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={6}>
+            Syncing to Cloud…
+          </TooltipContent>
+        </Tooltip>
+      )}
       {trailing}
       {/* The pin unpins. In a project's tree it shows on every row under the pointer, to pin one (project-tree.css). */}
       <button
@@ -471,6 +597,7 @@ function RenameInput({
 
   return (
     <input
+      dir="auto"
       // It appears because the user asked to rename the thread.
       autoFocus
       aria-label="Thread name"

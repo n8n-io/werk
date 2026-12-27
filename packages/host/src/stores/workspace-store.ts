@@ -24,7 +24,7 @@ import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
 import {isLive} from '../data/runs/run-rules';
 import type {ThreadRuns, ThreadWriter} from '../data/runs/thread-runs';
-import {ProjectNotFoundError} from '../dispatcher';
+import {ProjectNotFoundError, WorktreeNotFoundError} from '../dispatcher';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
 import {closeTurn, type JournalEntry} from '../threads/thread-recovery';
@@ -276,7 +276,7 @@ export class WorkspaceStore {
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }
@@ -778,6 +778,13 @@ export class WorkspaceStore {
     return this.files.loadEventsBefore(id, beforeSeq, limit);
   }
 
+  async loadThreadEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    return this.files.loadEventsBySeqs(id, seqs);
+  }
+
   async peekEvents(id: string): Promise<CoreEvent[]> {
     return this.files.peekEvents(id);
   }
@@ -835,6 +842,15 @@ export class WorkspaceStore {
   /** This host's unique identifier, used for thread ownership and write leases. */
   get hostId(): string {
     return this.file.hostId;
+  }
+
+  /** Whether this host currently owns the thread (or no owner has been recorded yet) and may write/recover it. */
+  ownsThread(id: string): boolean {
+    const thread = this.thread(id);
+
+    return Boolean(
+      thread && (!thread.owner || thread.owner.hostId === this.file.hostId),
+    );
   }
 
   /**

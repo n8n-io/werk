@@ -12,12 +12,7 @@ import {
   useCommandTabs,
   useFileTabs,
 } from '@/features/artifacts';
-import {
-  agentAsk,
-  browsingTurnId,
-  isPeekMinimized,
-  togglePeekMinimizedTurn,
-} from '@/features/browser/agent-ask';
+import {agentAsk, browsingTurnId} from '@/features/browser/agent-ask';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
 import {
   isModArtifactTabId,
@@ -69,6 +64,8 @@ interface Options {
   running: boolean;
   /** Brings a tab to the front, or the thread's page with null. */
   setActiveTabId(id: string | null): void;
+  /** Called when the agent opens or navigates a browser tab in the current thread. */
+  onAgentBrowserOpen?: (id: string) => void;
 }
 
 /**
@@ -88,6 +85,7 @@ export function useThreadTabs({
   items,
   running,
   setActiveTabId,
+  onAgentBrowserOpen,
 }: Options) {
   const artifactTabs = useArtifactTabs(threadId, artifacts);
   const modArtifactTabs = useModArtifactTabs(explorerKey, modArtifacts);
@@ -131,12 +129,17 @@ export function useThreadTabs({
           ...(streamed !== undefined && {streamed}),
           status,
           ...(job?.state === 'running' && {jobId: job.id}),
+          // Background jobs carry their live/final output and exit code via commandState(item);
+          // only lazily hydrate tool.finished output for foreground commands without a job.
+          ...(!job && threadId && {threadId}),
+          ...(!job && item.detailsOmitted && {detailsOmitted: true}),
+          ...(!job && item.detailSeqs?.length && {detailSeqs: item.detailSeqs}),
         });
       }
     }
 
     return calls;
-  }, [commandTabs.tabs, items]);
+  }, [commandTabs.tabs, items, threadId]);
 
   // A file or folder the file tree was asked to show, for the tree it was asked in; a folder shown open, with `open`.
   const [reveal, setReveal] = useState<{
@@ -168,61 +171,54 @@ export function useThreadTabs({
     [revealPath, openFileTab],
   );
 
-  // Built-in browser tabs, opened by the user or when the agent opens a page. The agent's pages don't take the
-  // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
-  // The browser tab the agent last acted in, which the chat's peek opens.
-  const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
+  // Built-in browser tabs, opened by the user or when the agent opens a page. Agent-opened browser tabs are
+  // placed in the right split pane without stealing focus from the chat composer.
+  const [agentBrowserByThread, setAgentBrowserByThread] = useState<
+    Record<string, string>
+  >({});
+
+  const agentBrowserId = threadId
+    ? (agentBrowserByThread[threadId] ?? null)
+    : null;
+
+  const onAgentBrowserReveal = useCallback(
+    (id: string, tabThreadId?: string) => {
+      const owner = tabThreadId ?? threadId;
+
+      if (owner) {
+        setAgentBrowserByThread(prev =>
+          prev[owner] === id ? prev : {...prev, [owner]: id},
+        );
+      }
+
+      if (!tabThreadId || tabThreadId === threadId) {
+        onAgentBrowserOpen?.(id);
+      }
+    },
+    [threadId, onAgentBrowserOpen],
+  );
+
   // A page is a view of its own over the window, so a press in it never reaches the tab it's drawn in: it comes to
   // the front here instead, and its pane takes the focus as the keyboard goes to the page.
   const browserTabs = useBrowserTabs(
     threadId,
-    setAgentBrowserId,
+    onAgentBrowserReveal,
     setActiveTabId,
   );
 
   // What the agent needs from the user, shown beside a browser page so they can act without leaving it.
   const browserAsk = useMemo(() => agentAsk(items, running), [items, running]);
 
-  // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
   const browsingTurn = useMemo(
     () => browsingTurnId(items, running),
     [items, running],
   );
 
-  const browsing = browsingTurn !== null;
-  const peekTab = browsing
-    ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
-      browserTabs.tabs.at(-1))
-    : undefined;
-
-  // The page whose peek the user closed: it stays a tab, just not over the chat, until the agent stops browsing or
-  // moves to another page.
-  const [peekClosedId, setPeekClosedId] = useState<string | null>(null);
-  if (!browsing && peekClosedId !== null) setPeekClosedId(null);
-  const peekBrowser =
-    peekTab && peekTab.id !== peekClosedId ? peekTab : undefined;
-
-  const closePeek = useCallback(() => {
-    if (peekTab) setPeekClosedId(peekTab.id);
-  }, [peekTab]);
-
-  // Whether the user minimized the peek to its title bar, kept per thread and browsing turn so stepping aside for an
-  // approval or switching threads leaves each thread's peek as it was left, while a new browsing turn starts expanded.
-  const [minimizedByThread, setMinimizedByThread] = useState<
-    ReadonlyMap<string, string>
-  >(() => new Map());
-
-  const peekMinimized = isPeekMinimized(
-    minimizedByThread,
-    threadId,
-    browsingTurn,
-  );
-
-  const togglePeekMinimized = useCallback(() => {
-    setMinimizedByThread(prev =>
-      togglePeekMinimizedTurn(prev, threadId, browsingTurn),
-    );
-  }, [threadId, browsingTurn]);
+  const agentBrowser =
+    browsingTurn !== null
+      ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
+        browserTabs.tabs.at(-1))
+      : undefined;
 
   // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
   const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
@@ -407,10 +403,7 @@ export function useThreadTabs({
     toolTabs,
     commandCalls,
     browserAsk,
-    peekBrowser,
-    closePeek,
-    peekMinimized,
-    togglePeekMinimized,
+    agentBrowser,
     reveal,
     revealPath,
     openProjectFile,

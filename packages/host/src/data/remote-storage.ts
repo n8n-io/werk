@@ -55,6 +55,7 @@ import type {Storage} from './storage';
 export const JSON_ONLY_STORAGE_RPC_OPS = new Set<string>([
   'threadLog.readEventTail',
   'threadLog.readEventsBefore',
+  'threadLog.readEventsBySeqs',
   'threadLog.readEvents',
   'threadLog.readEventsWithMeta',
   'threadLog.readHistory',
@@ -304,12 +305,15 @@ export async function dispatchStorageRpc(
     }
 
     case 'threadLog.writeBatch': {
-      const entries = args[0] as readonly {id: string; data: ThreadData}[];
+      const entries = args[0] as Parameters<
+        NonNullable<ThreadLog['writeBatch']>
+      >[0];
 
       if (storage.threadLog.writeBatch) {
         await storage.threadLog.writeBatch(entries);
       } else {
-        for (const e of entries) await storage.threadLog.write(e.id, e.data);
+        for (const e of entries)
+          await storage.threadLog.write(e.id, e.data, e.writer);
       }
 
       return null;
@@ -368,6 +372,19 @@ export async function dispatchStorageRpc(
       return null;
     }
 
+    case 'threadLog.readEventsBySeqs': {
+      const id = String(args[0]);
+      const seqs = Array.isArray(args[1]) ? args[1].map(Number) : [];
+      if (storage.threadLog.readEventsBySeqs)
+        return storage.threadLog.readEventsBySeqs(id, seqs);
+      const want = new Set(seqs);
+      const all = storage.threadLog.readEvents
+        ? await storage.threadLog.readEvents(id)
+        : (await storage.threadLog.read(id)).events;
+
+      return all.filter(e => want.has(e.seq));
+    }
+
     case 'threadLog.readEventsWithMeta': {
       const id = String(args[0]);
       if (storage.threadLog.readEventsWithMeta)
@@ -414,7 +431,7 @@ export async function dispatchStorageRpc(
     case 'threadLog.backfillSearchText':
       return storage.threadLog.backfillSearchText
         ? storage.threadLog.backfillSearchText(
-            args[0] !== undefined ? Number(args[0]) : undefined,
+            args[0] != null ? Number(args[0]) : undefined,
           )
         : 0;
 
@@ -1001,7 +1018,7 @@ export function createRemoteStorage(
         invalidateByPrefix(['threadLog.']);
         writtenState.clear();
 
-        let batch: {id: string; data: ThreadData}[] = [];
+        let batch: (typeof entries)[number][] = [];
         let batchBytes = 0;
 
         const flushBatch = async () => {
@@ -1018,7 +1035,7 @@ export function createRemoteStorage(
           if (estBytes >= WRITE_BATCH_CHUNK_BYTES) {
             await flushBatch();
             // Send oversized single threads through `writeThread` (packed + incremental + gzipped).
-            await writeThread(entry.id, entry.data);
+            await writeThread(entry.id, entry.data, entry.writer);
             continue;
           }
 
@@ -1136,6 +1153,26 @@ export function createRemoteStorage(
           hasMore: boolean;
           omittedFinishedTurns?: number;
         }>('threadLog.readEventsBefore', false, id, beforeSeq, limit),
+      readEventsBySeqs: async (id, seqs) => {
+        try {
+          return await readCall<CoreEvent[]>(
+            'threadLog.readEventsBySeqs',
+            false,
+            id,
+            [...seqs],
+          );
+        } catch (err) {
+          if (!isUnknownRpcOp(err, 'threadLog.readEventsBySeqs')) throw err;
+          const want = new Set(seqs);
+          const all = await readCall<CoreEvent[]>(
+            'threadLog.readEvents',
+            true,
+            id,
+          );
+
+          return all.filter(e => want.has(e.seq));
+        }
+      },
       readEventsWithMeta: id =>
         readCall<{
           events: CoreEvent[];

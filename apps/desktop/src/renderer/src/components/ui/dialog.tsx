@@ -181,6 +181,7 @@ function DialogField({
     <div className="flex items-center gap-2.5 border-y border-hairline-soft px-5 text-muted-soft [&_svg]:size-3.75 [&_svg]:shrink-0">
       {icon}
       <input
+        dir="auto"
         spellCheck={false}
         autoComplete="off"
         className={cn(

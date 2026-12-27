@@ -57,6 +57,8 @@ export type ServerPush =
   | 'closePlace'
   | 'closeProject'
   | 'accountUnauthorized'
+  | 'accountSyncProgress'
+  | 'accountSyncState'
   | 'telemetryEnabled';
 
 /** Calls main makes to the server. */
@@ -66,6 +68,7 @@ export type ServerCall =
   | 'runningWork'
   | 'keepForRestart'
   | 'projectCount'
+  | 'setAccount'
   | 'dispose';
 
 /** Pushes from main to the server. */

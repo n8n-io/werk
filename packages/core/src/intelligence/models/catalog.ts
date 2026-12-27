@@ -1,9 +1,14 @@
 import {mkdir, readFile, stat, utimes, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import type {AdapterId, ModelPrice} from '@n8n-werk/protocol';
+import type {
+  AdapterId,
+  ModelCapabilities,
+  ModelPrice,
+} from '@n8n-werk/protocol';
 
 import snapshot from './catalog-snapshot.json' with {type: 'json'};
+import {isLocalBaseURL, LOCAL_PROVIDERS} from './local-providers.ts';
 
 export type {AdapterId};
 
@@ -29,6 +34,8 @@ const PINNED_PROVIDERS = [
   'google-vertex',
   'openrouter',
   'bifrost',
+  'ollama',
+  'lmstudio',
 ];
 
 const pinRank = (id: string) => {
@@ -78,6 +85,8 @@ export interface CatalogModel {
   input: string[];
   /** models.dev id of the lab that made the model (e.g. "anthropic"), when known; may differ from `providerId`. */
   lab?: string;
+  /** Detected or configured model capabilities (tool calling, vision, structured output, streaming). */
+  capabilities?: ModelCapabilities;
 }
 
 interface CatalogProvider {
@@ -312,11 +321,9 @@ interface RawProvider {
   models?: Record<string, RawModel>;
 }
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
-
 /**
  * Why a base URL can't carry an API key, or null if it can. Keys only travel over HTTPS,
- * except to this machine, where local model servers usually speak plain HTTP.
+ * except to local/private network hosts, where local model servers usually speak plain HTTP.
  */
 export function baseURLProblem(url: string): string | null {
   let parsed: URL;
@@ -330,9 +337,9 @@ export function baseURLProblem(url: string): string | null {
   if (parsed.username || parsed.password)
     return 'Put the key in the API key field, not in the URL.';
   if (parsed.protocol === 'https:') return null;
-  if (parsed.protocol === 'http:' && LOOPBACK.has(parsed.hostname)) return null;
+  if (parsed.protocol === 'http:' && isLocalBaseURL(url)) return null;
 
-  return 'The base URL must use https:// (plain http:// is only allowed for localhost).';
+  return 'The base URL must use https:// (plain http:// is only allowed for localhost or local network hosts).';
 }
 
 const str = (v: unknown): string | undefined =>
@@ -609,6 +616,19 @@ export function listProviders(catalog: Catalog): ProviderInfo[] {
       adapter: 'openai-compatible',
       env: ['BIFROST_API_KEY'],
     });
+  }
+
+  // Built-in local inference providers (Ollama, LM Studio).
+  for (const local of LOCAL_PROVIDERS) {
+    if (!catalog[local.id]) {
+      providers.push({
+        id: local.id,
+        name: local.name,
+        adapter: local.adapter,
+        env: [],
+        baseURL: local.defaultBaseURL,
+      });
+    }
   }
 
   return providers.sort(

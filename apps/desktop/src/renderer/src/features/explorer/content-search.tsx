@@ -163,6 +163,7 @@ export function ContentSearch({
           <SearchIcon size={13} className="shrink-0 text-muted-ink" />
           <div className={cn(FIELD, 'flex flex-1 items-center gap-0.5 pr-1')}>
             <input
+              dir="auto"
               ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}

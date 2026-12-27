@@ -1,7 +1,7 @@
-// Serves a preview folder through a privileged custom scheme with the same headers as Rokura's handlePreviews, in a
+// Serves a preview folder through a privileged custom scheme with the same headers as n8n Werk's handlePreviews, in a
 // sandboxed iframe, and prints what the frame reported: stylesheets, whether Tailwind's layout utilities apply, the body
 // font and load errors. From apps/desktop:
-//   pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/preview/check.cjs <out-dir>
+//   pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/prototype/check.cjs <out-dir>
 // Checks index.html; pass a page as a second argument to check another one.
 const {app, BrowserWindow, protocol} = require('electron');
 const {readFile} = require('node:fs/promises');
@@ -11,7 +11,7 @@ const [root, page = 'index.html'] = process.argv.slice(
   process.argv.findIndex(a => a.endsWith('check.cjs')) + 1,
 );
 
-const SCHEME = 'rokura-preview';
+const SCHEME = 'werk-preview';
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

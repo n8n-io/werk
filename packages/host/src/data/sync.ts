@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 
 import type {SecretCipher} from '../env';
 import {unwrapPlain} from '../key-cipher';
@@ -19,6 +20,7 @@ import {
   mergeProjectRecord,
   preserveProjectPaths,
 } from './host-bindings';
+import {ThreadMovedError, type ThreadWriter} from './runs/thread-runs';
 import type {Storage} from './storage';
 
 /** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
@@ -69,6 +71,10 @@ export interface SyncMeta {
 export interface SyncThreadBatch {
   version: 1;
   mode: 'merge' | 'replace';
+  /** When true in `merge` mode, equal-length edits (e.g. in-place event patches) overwrite, and shorter revised histories overwrite when `baseEventCounts[id]` matches the destination's current length. */
+  preferIncoming?: boolean;
+  /** Event count each thread edit started from (threadId -> count), allowing intentional history rewrites without erasing concurrent newer events. */
+  baseEventCounts?: Record<string, number>;
   threads: Record<string, ThreadData>;
 }
 
@@ -95,8 +101,13 @@ export interface SyncMetaResult {
 export interface SyncThreadBatchResult {
   written: number;
   skipped: number;
+  writtenIds?: string[];
+  skippedIds?: string[];
+  unchangedIds?: string[];
+  conflictedIds?: string[];
+  /** Left alone because a turn is open there. In `conflictedIds` too. */
+  busyIds?: string[];
 }
-
 export const isSafeSyncBlobKey = isSafeBlobKey;
 
 const sha256Hex = (bytes: Uint8Array): string =>
@@ -105,7 +116,12 @@ const sha256Hex = (bytes: Uint8Array): string =>
 const md5Hex = (bytes: Uint8Array): string =>
   createHash('md5').update(bytes).digest('hex');
 
-function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
+export type BlobStatCache = Map<
+  string,
+  {mtimeMs: number; size: number; sha256: string}
+>;
+
+export function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
   if (a.size !== b.size) return false;
   if (a.sha256 && b.sha256) return a.sha256 === b.sha256;
   if (a.md5 && b.md5) return a.md5 === b.md5;
@@ -129,11 +145,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 function parseChatGptOAuthBlob(
   raw: string,
+  decrypt?: (value: string) => string | undefined,
 ): {accountId: string; expires: number} | undefined {
-  if (!raw.startsWith('{')) return undefined;
+  const decoded = unwrapPlain(decrypt?.(raw) ?? raw);
+  if (!decoded.startsWith('{')) return undefined;
 
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
 
     if (
       parsed.type === 'chatgpt_oauth' &&
@@ -155,9 +173,10 @@ function parseChatGptOAuthBlob(
 function isNewerChatGptOAuth(
   existingRaw: string,
   incomingRaw: string,
+  decrypt?: (value: string) => string | undefined,
 ): boolean {
-  const existing = parseChatGptOAuthBlob(existingRaw);
-  const incoming = parseChatGptOAuthBlob(incomingRaw);
+  const existing = parseChatGptOAuthBlob(existingRaw, decrypt);
+  const incoming = parseChatGptOAuthBlob(incomingRaw, decrypt);
 
   return Boolean(
     existing &&
@@ -170,6 +189,8 @@ function isNewerChatGptOAuth(
 export function mergeAuthJson(
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
+  decrypt?: (value: string) => string | undefined,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -206,10 +227,17 @@ export function mergeAuthJson(
       if (typeof v !== 'string' || v.length === 0) continue;
       const prev = existingMap[k];
 
+      const prevIsNewerChatGpt =
+        field === 'credentials' &&
+        typeof prev === 'string' &&
+        isNewerChatGptOAuth(v, prev, decrypt);
+
       if (
-        typeof prev !== 'string' ||
-        prev.length === 0 ||
-        (field === 'credentials' && isNewerChatGptOAuth(prev, v))
+        !prevIsNewerChatGpt &&
+        (typeof prev !== 'string' ||
+          prev.length === 0 ||
+          (preferIncoming && prev !== v) ||
+          (field === 'credentials' && isNewerChatGptOAuth(prev, v, decrypt)))
       ) {
         existingMap[k] = v;
         fieldChanged = true;
@@ -238,7 +266,11 @@ export function mergeAuthJson(
       if (typeof incomingVal !== 'string' || incomingVal.length === 0) continue;
       const prev = existingDaytona[field];
 
-      if (typeof prev !== 'string' || prev.length === 0) {
+      if (
+        typeof prev !== 'string' ||
+        prev.length === 0 ||
+        (preferIncoming && prev !== incomingVal)
+      ) {
         existingDaytona[field] = incomingVal;
         daytonaChanged = true;
       }
@@ -260,7 +292,10 @@ export function mergeAuthJson(
       continue;
     }
 
-    if (merged[k] === undefined && v !== undefined) {
+    if (
+      (merged[k] === undefined || (preferIncoming && merged[k] !== v)) &&
+      v !== undefined
+    ) {
       merged[k] = v;
       changed = true;
     }
@@ -272,11 +307,13 @@ export function mergeAuthJson(
 /**
  * Merges an incoming `settings.json` into an existing target `settings.json`,
  * adding missing credentials/models by id and filling unset model defaults without overwriting target settings.
+ * When `preferIncoming` is true (incremental live sync), changed scalar/object fields update existing values.
  * Returns `null` when nothing changed.
  */
 function mergeSettingsJson(
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -319,7 +356,25 @@ function mergeSettingsJson(
 
     for (const item of incomingList) {
       if (!isPlainObject(item) || typeof item.id !== 'string') continue;
-      if (seenIds.has(item.id)) continue;
+
+      if (seenIds.has(item.id)) {
+        if (preferIncoming) {
+          const idx = existingList.findIndex(
+            e => isPlainObject(e) && e.id === item.id,
+          );
+
+          if (
+            idx >= 0 &&
+            JSON.stringify(existingList[idx]) !== JSON.stringify(item)
+          ) {
+            existingList[idx] = item;
+            listChanged = true;
+          }
+        }
+
+        continue;
+      }
+
       existingList.push(item);
       seenIds.add(item.id);
       listChanged = true;
@@ -347,7 +402,10 @@ function mergeSettingsJson(
     const next = incoming[field];
 
     if (
-      (prev === undefined || prev === null || prev === '') &&
+      (prev === undefined ||
+        prev === null ||
+        prev === '' ||
+        (preferIncoming && prev !== next)) &&
       typeof next === 'string' &&
       next.length > 0
     ) {
@@ -368,6 +426,7 @@ function mergeSettingsJson(
 
       if (
         existingFlags[flag] === undefined ||
+        (preferIncoming && existingFlags[flag] !== val) ||
         (flag === 'cloud' && val && !existingFlags[flag])
       ) {
         existingFlags[flag] = val;
@@ -397,7 +456,146 @@ function mergeSettingsJson(
       continue;
     }
 
-    if (merged[k] === undefined && v !== undefined) {
+    if (
+      v !== undefined &&
+      (merged[k] === undefined ||
+        (preferIncoming && JSON.stringify(merged[k]) !== JSON.stringify(v)))
+    ) {
+      merged[k] = v;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+const MERGEABLE_COLLECTION_DOCS = new Set([
+  'bots.json',
+  'todos.json',
+  'mcp/servers.json',
+  'mods.json',
+  'thread-routines.json',
+  'memory/memory.json',
+]);
+
+/**
+ * Merges item-based JSON documents (`bots.json`, `todos.json`, `mcp/servers.json`, `mods.json`,
+ * `thread-routines.json`, `memory/memory.json`) by item `id` (keeping newer `updatedAt`) or map key
+ * instead of silently dropping incoming items when the target document already exists.
+ */
+function mergeCollectionDocJson(
+  name: string,
+  existingText: string,
+  incomingText: string,
+): string | null {
+  if (!MERGEABLE_COLLECTION_DOCS.has(name)) return null;
+
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  const mergeIdArray = (
+    base: readonly unknown[],
+    inc: readonly unknown[],
+  ): {list: unknown[]; changed: boolean} => {
+    const out = [...base];
+    const indexById = new Map<string, number>();
+
+    for (let i = 0; i < out.length; i++) {
+      const item = out[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        indexById.set(item.id, i);
+      }
+    }
+
+    let changed = false;
+
+    for (const item of inc) {
+      if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+      const idx = indexById.get(item.id);
+
+      if (idx === undefined) {
+        indexById.set(item.id, out.length);
+        out.push(item);
+        changed = true;
+      } else {
+        const prev = out[idx];
+
+        if (
+          isPlainObject(prev) &&
+          typeof item.updatedAt === 'number' &&
+          (typeof prev.updatedAt !== 'number' ||
+            item.updatedAt > prev.updatedAt)
+        ) {
+          out[idx] = item;
+          changed = true;
+        }
+      }
+    }
+
+    return {list: out, changed};
+  };
+
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    const {list, changed} = mergeIdArray(existing, incoming);
+
+    return changed ? JSON.stringify(list, null, 2) : null;
+  }
+
+  if (!isPlainObject(existing) || !isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  for (const [k, v] of Object.entries(incoming)) {
+    const prev = merged[k];
+
+    if (Array.isArray(prev) && Array.isArray(v)) {
+      const {list, changed: arrChanged} = mergeIdArray(prev, v);
+
+      if (arrChanged) {
+        merged[k] = list;
+        changed = true;
+      }
+    } else if (isPlainObject(prev) && isPlainObject(v)) {
+      const nextMap: Record<string, unknown> = {...prev};
+      let mapChanged = false;
+
+      for (const [mk, mv] of Object.entries(v)) {
+        if (nextMap[mk] === undefined && mv !== undefined) {
+          nextMap[mk] = mv;
+          mapChanged = true;
+        } else if (
+          isPlainObject(nextMap[mk]) &&
+          isPlainObject(mv) &&
+          typeof mv.updatedAt === 'number' &&
+          (typeof (nextMap[mk] as Record<string, unknown>).updatedAt !==
+            'number' ||
+            mv.updatedAt >
+              ((nextMap[mk] as Record<string, unknown>).updatedAt as number))
+        ) {
+          nextMap[mk] = mv;
+          mapChanged = true;
+        }
+      }
+
+      if (mapChanged) {
+        merged[k] = nextMap;
+        changed = true;
+      }
+    } else if (prev === undefined && v !== undefined) {
       merged[k] = v;
       changed = true;
     }
@@ -465,33 +663,149 @@ function isNewerRecord(
 export async function listDataDirBlobManifest(
   dataDir: string,
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
+  statCache?: BlobStatCache,
 ): Promise<Record<string, SyncBlobMeta>> {
   const out: Record<string, SyncBlobMeta> = {};
   const files = await walkBlobFiles(dataDir, prefixes);
 
   for (const {key, full} of files) {
-    const st = await stat(full);
-    if (st.size > SYNC_MAX_BLOB_BYTES) continue;
-    const bytes = await readFile(full);
+    let stBefore;
+
+    try {
+      stBefore = await stat(full);
+    } catch {
+      continue;
+    }
+
+    if (stBefore.size > SYNC_MAX_BLOB_BYTES) continue;
+
+    let bytes;
+
+    try {
+      bytes = await readFile(full);
+    } catch {
+      continue;
+    }
+
+    if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+    const sha256 = sha256Hex(bytes);
+
     out[key] = {
       size: bytes.byteLength,
-      sha256: sha256Hex(bytes),
+      sha256,
       md5: md5Hex(bytes),
     };
+
+    if (statCache) {
+      try {
+        const stAfter = await stat(full);
+
+        if (
+          stAfter.mtimeMs === stBefore.mtimeMs &&
+          stAfter.size === stBefore.size
+        ) {
+          statCache.set(key, {
+            mtimeMs: stBefore.mtimeMs,
+            size: stBefore.size,
+            sha256,
+          });
+        }
+      } catch {
+        // Ignore files removed concurrently.
+      }
+    }
   }
 
   return out;
+}
+
+/**
+ * Finds local blobs that are new or whose `(mtimeMs, size)` changed since last sync,
+ * skipping files above `SYNC_MAX_BLOB_BYTES` and reading/hashing only changed files.
+ */
+export async function findDirtyLocalBlobs(
+  dataDir: string,
+  syncedBlobHashes: ReadonlyMap<string, string>,
+  statCache: BlobStatCache,
+): Promise<Record<string, SyncBlobMeta>> {
+  const files = await walkBlobFiles(dataDir);
+  const dirty: Record<string, SyncBlobMeta> = {};
+
+  for (const {key, full} of files) {
+    let stBefore;
+
+    try {
+      stBefore = await stat(full);
+    } catch {
+      continue;
+    }
+
+    if (stBefore.size > SYNC_MAX_BLOB_BYTES) continue;
+
+    const cached = statCache.get(key);
+
+    if (
+      cached &&
+      cached.mtimeMs === stBefore.mtimeMs &&
+      cached.size === stBefore.size &&
+      syncedBlobHashes.get(key) === cached.sha256
+    ) {
+      continue;
+    }
+
+    let bytes;
+
+    try {
+      bytes = await readFile(full);
+    } catch {
+      continue;
+    }
+
+    if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+    const sha256 = sha256Hex(bytes);
+
+    try {
+      const stAfter = await stat(full);
+
+      if (
+        stAfter.mtimeMs === stBefore.mtimeMs &&
+        stAfter.size === stBefore.size
+      ) {
+        statCache.set(key, {
+          mtimeMs: stBefore.mtimeMs,
+          size: stBefore.size,
+          sha256,
+        });
+      }
+    } catch {
+      // Ignore files removed concurrently.
+    }
+
+    if (syncedBlobHashes.get(key) !== sha256) {
+      dirty[key] = {size: bytes.byteLength, sha256};
+    }
+  }
+
+  return dirty;
 }
 
 /** Lists blobs from either a `BlobStore` or `dataDir` (merging both when both exist). */
 export async function listBlobManifest(options: {
   dataDir?: string;
   blobs?: BlobStore;
+  blobStatCache?: BlobStatCache;
 }): Promise<Record<string, SyncBlobMeta>> {
   const out: Record<string, SyncBlobMeta> = {};
 
   if (options.dataDir) {
-    Object.assign(out, await listDataDirBlobManifest(options.dataDir));
+    Object.assign(
+      out,
+      await listDataDirBlobManifest(
+        options.dataDir,
+        DEFAULT_BLOB_PREFIXES,
+        options.blobStatCache,
+      ),
+    );
   }
 
   if (options.blobs) {
@@ -550,6 +864,22 @@ export async function listBlobManifest(options: {
   }
 
   return out;
+}
+
+/** Returns true if a safe blob key already exists on disk under `dataDir` (including files larger than `SYNC_MAX_BLOB_BYTES`). */
+export async function blobExistsOnDisk(
+  key: string,
+  dataDir: string,
+): Promise<boolean> {
+  if (!isSafeSyncBlobKey(key)) return false;
+
+  try {
+    await stat(join(dataDir, ...key.split('/')));
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Reads one blob by safe key from `dataDir` (or falls back to `blobs` store). */
@@ -644,7 +974,11 @@ async function buildThreadManifestEntries(
 /** Builds a lightweight manifest of thread versions and blob hashes for diffing before a chunked sync. */
 export async function buildSyncManifest(
   source: Storage,
-  options: {dataDir?: string; blobs?: BlobStore} = {},
+  options: {
+    dataDir?: string;
+    blobs?: BlobStore;
+    blobStatCache?: BlobStatCache;
+  } = {},
 ): Promise<SyncManifest> {
   const listing = source as unknown as Listing;
   const recordCounts: Record<string, number> = {};
@@ -756,7 +1090,11 @@ export async function exportSyncMeta(
   const documents: Record<string, string> = {};
 
   for (const name of docNames) {
-    if (name === 'storage-gc.json' || name.startsWith('linear-cache/'))
+    if (
+      name === 'storage-gc.json' ||
+      name === 'sync-pending-conflicts.json' ||
+      name.startsWith('linear-cache/')
+    )
       continue;
     const text = await source.documents.read(name);
     if (text === undefined) continue;
@@ -792,7 +1130,9 @@ export async function importSyncMeta(
   target: Storage,
   meta: SyncMeta,
   mode: 'merge' | 'replace',
-  encrypt?: Pick<SecretCipher, 'encrypt'>,
+  encrypt?: Pick<SecretCipher, 'encrypt'> &
+    Partial<Pick<SecretCipher, 'decrypt'>>,
+  options?: {preferIncoming?: boolean},
 ): Promise<SyncMetaResult> {
   const result: SyncMetaResult = {records: 0, documents: 0, logEntries: 0};
 
@@ -884,7 +1224,11 @@ export async function importSyncMeta(
   }
 
   for (const [name, rawText] of Object.entries(meta.documents)) {
-    if (name.startsWith('linear-cache/')) continue;
+    if (
+      name === 'sync-pending-conflicts.json' ||
+      name.startsWith('linear-cache/')
+    )
+      continue;
     const text =
       name === 'auth.json' && encrypt
         ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
@@ -898,12 +1242,17 @@ export async function importSyncMeta(
       const existing = await target.documents.read(name);
 
       if (existing !== undefined) {
+        const preferIncoming = Boolean(options?.preferIncoming);
+        const decryptFn = encrypt?.decrypt
+          ? (v: string) => encrypt.decrypt?.(v) ?? v
+          : undefined;
+
         const merged =
           name === 'auth.json'
-            ? mergeAuthJson(existing, text)
+            ? mergeAuthJson(existing, text, preferIncoming, decryptFn)
             : name === 'settings.json'
-              ? mergeSettingsJson(existing, text)
-              : null;
+              ? mergeSettingsJson(existing, text, preferIncoming)
+              : mergeCollectionDocJson(name, existing, text);
 
         if (merged === null) continue;
         await target.documents.write(name, merged);
@@ -935,36 +1284,90 @@ export async function importSyncMeta(
 export async function importSyncThreadBatch(
   target: Storage,
   batch: SyncThreadBatch,
-): Promise<SyncThreadBatchResult> {
-  const toWrite: {id: string; data: ThreadData}[] = [];
-  let skipped = 0;
+): Promise<Required<SyncThreadBatchResult>> {
+  const toWrite: {id: string; data: ThreadData; writer: ThreadWriter}[] = [];
+  const unchangedIds: string[] = [];
+  const conflictedIds: string[] = [];
 
   for (const [id, data] of Object.entries(batch.threads)) {
-    if (batch.mode === 'merge' && (await target.threadLog.version(id)) !== 0) {
+    const version = await target.threadLog.version(id);
+
+    if (batch.mode === 'merge' && version !== 0) {
       const existing = await target.threadLog.read(id);
       const existingLen = existing.events?.length ?? 0;
       const incomingLen = data.events?.length ?? 0;
 
-      if (incomingLen <= existingLen) {
-        skipped++;
+      const base = batch.preferIncoming
+        ? batch.baseEventCounts?.[id]
+        : undefined;
+
+      const matchesBase = base === existingLen;
+      // The target has events since then that the incoming copy lacks, even if that one is longer.
+      const diverged =
+        base !== undefined &&
+        base < existingLen &&
+        !isDeepStrictEqual(
+          existing.events.slice(base),
+          data.events?.slice(base, existingLen),
+        );
+
+      if ((incomingLen < existingLen && !matchesBase) || diverged) {
+        conflictedIds.push(id);
+        continue;
+      }
+
+      if (!batch.preferIncoming && incomingLen === existingLen) {
+        unchangedIds.push(id);
         continue;
       }
     }
 
-    toWrite.push({id, data});
+    toWrite.push({id, data, writer: {version, betweenTurns: true}});
   }
 
-  if (toWrite.length > 0) {
-    if (target.threadLog.writeBatch) {
+  const writtenIds: string[] = [];
+  const busyIds: string[] = [];
+
+  const writeAll = async (): Promise<boolean> => {
+    if (!target.threadLog.writeBatch) return false;
+
+    try {
       await target.threadLog.writeBatch(toWrite);
-    } else {
-      for (const {id, data} of toWrite) {
-        await target.threadLog.write(id, data);
+
+      return true;
+    } catch (err) {
+      if (err instanceof ThreadMovedError) return false;
+      throw err;
+    }
+  };
+
+  if (toWrite.length > 0 && (await writeAll())) {
+    writtenIds.push(...toWrite.map(t => t.id));
+  } else {
+    for (const {id, data, writer} of toWrite) {
+      try {
+        await target.threadLog.write(id, data, writer);
+        writtenIds.push(id);
+      } catch (err) {
+        if (!(err instanceof ThreadMovedError)) throw err;
+        busyIds.push(id);
       }
     }
   }
 
-  return {written: toWrite.length, skipped};
+  // An app that doesn't know of `busyIds` keeps both copies, as in any conflict.
+  conflictedIds.push(...busyIds);
+  const skippedIds = [...unchangedIds, ...conflictedIds];
+
+  return {
+    written: writtenIds.length,
+    skipped: skippedIds.length,
+    writtenIds,
+    skippedIds,
+    unchangedIds,
+    conflictedIds,
+    busyIds,
+  };
 }
 
 /** Computes which threads and blobs need to be transferred from `source` to `target`. */

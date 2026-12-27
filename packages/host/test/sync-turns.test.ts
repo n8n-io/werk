@@ -1,0 +1,349 @@
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {createServer, type ServerResponse} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, test} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
+import {gunzipSync} from 'node:zlib';
+
+import type {CoreEvent} from '@n8n-werk/protocol';
+
+import {
+  CloudSyncEngine,
+  observeStorage,
+} from '../src/data/cloud-sync-engine.ts';
+import {fileStorage} from '../src/data/file-storage.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
+import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
+import {migrate} from '../src/data/pg/migrations.ts';
+import {pgStorage} from '../src/data/pg/pg-storage.ts';
+import type {Storage} from '../src/data/storage.ts';
+import {
+  buildSyncManifest,
+  exportSyncMeta,
+  importSyncMeta,
+  importSyncThreadBatch,
+} from '../src/data/sync.ts';
+import {WorkspaceRecords} from '../src/stores/workspace/workspace-records.ts';
+
+/** A computer and the cloud each keep a thread and run turns on it; what syncs between them must not cost either one a turn. */
+
+const closers: (() => unknown)[] = [];
+
+after(async () => {
+  for (const close of closers.toReversed()) await close();
+});
+
+async function until(check: () => unknown, what: string) {
+  const deadline = Date.now() + 15_000;
+
+  while (!(await check())) {
+    assert.ok(Date.now() < deadline, `Timed out: ${what}`);
+    await wait(20);
+  }
+}
+
+let ids = 0;
+
+/** A turn on `storage`, step by step. */
+async function startTurn(storage: Storage, id: string, text: string) {
+  const {runs} = storage.threadLog;
+  const {events: before} = await storage.threadLog.read(id);
+  const owner = `h/p/${++ids}`;
+  const messageId = `m${ids}`;
+  assert.ok(await runs.put(id, {messageId, body: null}, 'here'));
+  const taken = await runs.take(id, owner, 'here');
+  assert.ok(taken);
+  const seq = (before.at(-1)?.seq ?? 0) + 1;
+  const started: CoreEvent = {type: 'turn.started', seq, sessionId: id, text};
+  assert.equal(
+    await runs.append(id, owner, taken.seq, {
+      entries: [{kind: 'message', messageId, events: [started]}],
+    }),
+    'saved',
+  );
+
+  const end = (release: 'finish' | 'wait') =>
+    runs.append(id, owner, taken.seq + 1, {
+      entries: [
+        release === 'wait'
+          ? {kind: 'question'}
+          : {
+              kind: 'end',
+              events: [
+                {
+                  type: 'turn.finished',
+                  seq: seq + 1,
+                  sessionId: id,
+                  status: 'completed',
+                } as CoreEvent,
+              ],
+            },
+      ],
+      release,
+    });
+
+  return {
+    finish: async () => assert.equal(await end('finish'), 'saved'),
+    ask: async () => assert.equal(await end('wait'), 'saved'),
+    cutOff: () => runs.quit(id, owner, true),
+  };
+}
+
+const turn = async (storage: Storage, id: string, text: string) =>
+  (await startTurn(storage, id, text)).finish();
+
+const said = async (storage: Storage, id: string) =>
+  (await storage.threadLog.read(id)).events.flatMap(e =>
+    e.type === 'turn.started' ? [e.text] : [],
+  );
+
+/** Everything said in the thread and in the copies kept of it. */
+const saidAnywhere = async (storage: Storage, id: string) => {
+  const all = (await storage.threadLog.ids!()).filter(i => i.startsWith(id));
+
+  return new Set((await Promise.all(all.map(i => said(storage, i)))).flat());
+};
+
+/** The cloud's side of sync, over HTTP as the server does it. */
+async function cloudServer(remote: Storage) {
+  const feeds = new Set<ServerResponse>();
+  let uploads = 0;
+
+  const tell = (threadId: string) => {
+    for (const res of feeds)
+      res.write(`data: ${JSON.stringify({scope: 'thread', threadId})}\n\n`);
+  };
+
+  const http = createServer((req, res) => {
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const raw = Buffer.concat(chunks);
+      const text = (
+        req.headers['content-encoding'] === 'gzip' ? gunzipSync(raw) : raw
+      ).toString('utf8');
+
+      const body = text ? JSON.parse(text) : undefined;
+
+      const send = (value: unknown) => {
+        res.writeHead(200, {'content-type': 'application/json'});
+        res.end(JSON.stringify(value));
+      };
+
+      switch (`${req.method} ${req.url}`) {
+        case 'GET /api/sync/manifest':
+          return send(await buildSyncManifest(remote, {}));
+        case 'GET /api/sync/meta':
+          return send(await exportSyncMeta(remote));
+        case 'POST /api/sync/meta':
+          return send(await importSyncMeta(remote, body, 'merge'));
+        case 'POST /api/sync/threads':
+          uploads++;
+
+          return send(await importSyncThreadBatch(remote, body));
+
+        case 'POST /api/sync/threads/fetch': {
+          const threads: Record<string, unknown> = {};
+          for (const id of body.ids)
+            if (await remote.threadLog.version(id))
+              threads[id] = await remote.threadLog.read(id);
+
+          return send({version: 1, threads});
+        }
+
+        case 'GET /api/sync/events':
+          res.writeHead(200, {'content-type': 'text/event-stream'});
+          res.write(':\n\n');
+          feeds.add(res);
+          res.on('close', () => feeds.delete(res));
+
+          return;
+        default:
+          res.writeHead(404).end();
+      }
+    })().catch(err => res.writeHead(500).end(String(err)));
+  });
+
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  closers.push(() => {
+    http.closeAllConnections();
+    http.close();
+  });
+
+  return {
+    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
+    tell,
+    uploads: () => uploads,
+    connected: () => feeds.size > 0,
+  };
+}
+
+async function pair(open: () => Promise<Storage>, seed?: string[]) {
+  const [raw, remote] = await Promise.all([open(), open()]);
+  const id = `t${++ids}`;
+  for (const text of seed ?? []) await turn(raw, id, text);
+  if (seed) await remote.threadLog.write(id, await raw.threadLog.read(id));
+  const server = await cloudServer(remote);
+  let engine: CloudSyncEngine | undefined;
+  const local = observeStorage(raw, () => c => engine?.notifyLocalWrite(c));
+  const applied: string[] = [];
+
+  const start = async () => {
+    let state = '';
+    engine = new CloudSyncEngine({
+      storage: raw,
+      dataDir: '',
+      hostId: 'laptop',
+      account: {serverUrl: server.url, token: 't'},
+      onProgress: () => {},
+      onState: s => {
+        state = s;
+      },
+      onRemoteApplied: async scope => {
+        if (typeof scope === 'object') applied.push(scope.threadId);
+      },
+    });
+
+    engine.start();
+    await until(() => state === 'idle' && server.connected(), 'it synced');
+  };
+
+  const stop = () => {
+    engine?.stop();
+    engine = undefined;
+  };
+
+  closers.push(stop);
+  await start();
+
+  return {local, remote, server, id, start, stop, applied};
+}
+
+const stores: Record<string, () => Promise<Storage>> = {
+  memory: async () => memoryStorage(),
+  postgres: async () => {
+    const sql = await openLocalPostgres();
+    closers.push(() => sql.close());
+    await migrate(sql);
+
+    return pgStorage(sql);
+  },
+};
+
+for (const [name, open] of Object.entries(stores)) {
+  test(`${name}: a turn that ends on the computer reaches the cloud`, async () => {
+    const {local, remote, id} = await pair(open);
+    await turn(local, id, 'hello');
+    await until(
+      async () => (await said(remote, id)).length === 1,
+      'it arrived',
+    );
+
+    await turn(local, id, 'again');
+    await until(
+      async () => (await said(remote, id)).length === 2,
+      'it arrived',
+    );
+  });
+
+  test(`${name}: a turn that ends in the cloud reaches the computer`, async () => {
+    const {local, remote, server, id, applied} = await pair(open, ['one']);
+    await turn(remote, id, 'two');
+    server.tell(id);
+    await until(async () => (await said(local, id)).length === 2, 'it arrived');
+    await until(() => applied.includes(id), 'the app was told');
+  });
+
+  for (const how of ['running', 'waiting', 'cut off'] as const)
+    test(`${name}: a copy from the cloud never replaces a turn ${how} on the computer`, async () => {
+      const {local, remote, server, id, applied} = await pair(open, ['one']);
+      const mine = await startTurn(local, id, 'mine');
+      if (how === 'waiting') await mine.ask();
+      if (how === 'cut off') await mine.cutOff();
+      const steps = await local.threadLog.runs.entries(id);
+      await turn(remote, id, 'theirs');
+      server.tell(id);
+      await wait(700);
+      assert.deepEqual(await local.threadLog.runs.entries(id), steps);
+      assert.deepEqual(await said(local, id), ['one']);
+      assert.ok(!applied.includes(id));
+      if (how !== 'running') return;
+      await mine.finish();
+      for (const side of [local, remote])
+        await until(
+          async () => (await saidAnywhere(side, id)).size === 3,
+          'both turns are kept on both sides',
+        );
+    });
+
+  test(`${name}: an upload waits for the cloud's own turn, also across a restart, and both are kept`, async () => {
+    const {local, remote, server, id, start, stop} = await pair(open, ['one']);
+    const theirs = await startTurn(remote, id, 'theirs');
+    const steps = await remote.threadLog.runs.entries(id);
+    const before = server.uploads();
+    await turn(local, id, 'mine');
+    await until(() => server.uploads() > before, 'it tried');
+    await wait(3_000);
+    assert.equal(server.uploads(), before + 1, 'it does not keep trying');
+    assert.deepEqual(await remote.threadLog.runs.entries(id), steps);
+    stop();
+    await start();
+    assert.deepEqual(await said(local, id), ['one', 'mine']);
+    await theirs.finish();
+    server.tell(id);
+    for (const side of [local, remote])
+      await until(
+        async () => (await saidAnywhere(side, id)).size === 3,
+        'both turns are kept on both sides',
+      );
+  });
+}
+
+test('a longer copy does not replace a turn it never saw', async () => {
+  const target = memoryStorage();
+  const source = memoryStorage();
+  await turn(source, 't', 'one');
+  await target.threadLog.write('t', await source.threadLog.read('t'));
+  await turn(target, 't', 'theirs');
+  await turn(source, 't', 'mine');
+  await turn(source, 't', 'mine too');
+  const upload = async () =>
+    importSyncThreadBatch(target, {
+      version: 1,
+      mode: 'merge',
+      preferIncoming: true,
+      baseEventCounts: {t: 2},
+      threads: {t: await source.threadLog.read('t')},
+    });
+
+  assert.deepEqual((await upload()).conflictedIds, ['t']);
+  assert.deepEqual(await said(target, 't'), ['one', 'theirs']);
+  // The same upload again, because its answer got lost, is no conflict.
+  await target.threadLog.write('t', await source.threadLog.read('t'));
+  assert.deepEqual((await upload()).writtenIds, ['t']);
+});
+
+test('what sync saves shows in the app without a restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'werk-sync-'));
+  closers.push(() => rmSync(dir, {recursive: true, force: true}));
+  const raw = fileStorage(dir);
+  const app = await WorkspaceRecords.open(
+    observeStorage(raw, () => undefined).workspace,
+    'laptop',
+  );
+
+  await raw.workspace.write({
+    threads: {put: [{id: 'from-cloud', title: 't'}], delete: []},
+  });
+
+  await app.refreshAsync();
+  assert.deepEqual(
+    app.data.threads.map(t => t.id),
+    ['from-cloud'],
+  );
+});

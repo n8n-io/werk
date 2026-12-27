@@ -30,7 +30,7 @@ export type Cover =
   | {kind: 'project'; editor: ProjectEditor}
   | {
       kind: 'rail';
-      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots' | 'threads';
     }
   | {kind: 'mod'; modId: string; pageId: string};
 
@@ -51,10 +51,10 @@ export interface View {
   under?: ThreadPage;
 }
 
-/** Covers stack in this order: settings opens over a project page, a project page over Bots. */
+/** Covers stack from the thread upwards, with Usage over the page it was opened from. */
 const RANK: Record<Cover['kind'], number> = {
   hub: 0,
-  usage: 1,
+  usage: 4,
   project: 2,
   rail: 3,
   mod: 3,
@@ -147,7 +147,7 @@ function restoreView(view: View, back: View): View {
   };
 }
 
-function viewReducer(view: View, action: ViewAction): View {
+export function viewReducer(view: View, action: ViewAction): View {
   switch (action.type) {
     case 'cover': {
       const rank = RANK[action.cover.kind];
@@ -276,7 +276,8 @@ function isCover(v: unknown): v is Cover {
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
         v.page === 'todos' ||
-        v.page === 'bots'
+        v.page === 'bots' ||
+        v.page === 'threads'
       );
     case 'mod':
       return typeof v.modId === 'string' && typeof v.pageId === 'string';

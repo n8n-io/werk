@@ -7,6 +7,7 @@ import type {
 import {applyCheckpoint, lastCalls} from '@n8n-werk/core/history';
 import type {CoreEvent, Usage} from '@n8n-werk/protocol';
 
+import {normalizeCallId} from '../../stores/workspace/event-compaction';
 import type {ThreadData} from '../../stores/workspace/types';
 import {isStaleJournal, type JournalEntry} from '../../threads/thread-recovery';
 
@@ -106,7 +107,14 @@ function openTurn(
   const turn = events.slice(at);
   if (turn.some(e => e.type === 'turn.finished')) return undefined;
   const {calls, answered} = lastCalls(history);
-  const current = new Set(calls.map(c => c.toolCallId));
+  // Events show a very long call id shortened; the conversation has it whole.
+  const current = new Map(
+    calls.flatMap(({toolCallId: id}) => [
+      [id, id],
+      [normalizeCallId(id), id],
+    ]),
+  );
+
   const usage: Usage = {inputTokens: 0, outputTokens: 0};
   const started: string[] = [];
   const asked: AskedQuestion[] = [];
@@ -125,16 +133,15 @@ function openTurn(
       usage.outputTokens += step.outputTokens;
     }
 
-    if (e.type === 'tool.started' && current.has(e.callId))
-      started.push(e.callId);
+    if (e.type === 'tool.started') {
+      const callId = current.get(e.callId);
+      if (callId) started.push(callId);
+    }
 
     if (e.type === 'approval.request') {
-      if (e.callId && current.has(e.callId) && questions.has(e.requestId))
-        asked.push({
-          requestId: e.requestId,
-          callId: e.callId,
-          action: e.action,
-        });
+      const callId = e.callId && current.get(e.callId);
+      if (callId && questions.has(e.requestId))
+        asked.push({requestId: e.requestId, callId, action: e.action});
       else lost.add(e.requestId);
     }
 

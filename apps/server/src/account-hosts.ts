@@ -561,12 +561,14 @@ export class AccountHosts {
     return exportSyncMeta(account.storage, cipher);
   }
 
-  /** Imports workspace records, documents, and logs, then reloads the warm host so connected clients see them. */
+  /** Imports workspace records, documents, and logs, refreshing any warm host in place so active sessions stay alive. */
   async importSyncMeta(
     accountId: string,
     meta: SyncMeta,
     mode: 'merge' | 'replace' = 'merge',
     clientHostId?: string,
+    origin?: string,
+    preferIncoming = false,
   ): Promise<SyncMetaResult> {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
@@ -587,11 +589,21 @@ export class AccountHosts {
       };
     }
 
-    const result = await importSyncMeta(targetStorage, meta, mode, cipher);
+    const result = await importSyncMeta(targetStorage, meta, mode, cipher, {
+      preferIncoming,
+    });
 
-    if (this.hosts.get(accountId)?.account === account) {
-      this.hosts.delete(accountId);
-      await this.disposeEntry(account);
+    const warm = this.hosts.get(accountId);
+
+    if (warm?.account === account) {
+      const ctx = warm.account.host.context;
+      await ctx.syncFromDisk().catch(() => {});
+      ctx.broadcastSettings();
+      ctx.broadcastWorkspace();
+    }
+
+    if (result.records > 0 || result.documents > 0 || result.logEntries > 0) {
+      this.publishChange(accountId, {scope: 'all', origin});
     }
 
     return result;
@@ -613,14 +625,40 @@ export class AccountHosts {
     return threads;
   }
 
-  /** Imports one chunk of thread histories into the account's storage. */
+  /** Imports one chunk of thread histories into the account's storage and refreshes any warm host in place. */
   async importSyncThreads(
     accountId: string,
     batch: SyncThreadBatch,
+    origin?: string,
   ): Promise<SyncThreadBatchResult> {
     const account = await this.get(accountId);
+    const result = await importSyncThreadBatch(account.storage, batch);
 
-    return importSyncThreadBatch(account.storage, batch);
+    if (result.written > 0) {
+      const ids = result.writtenIds;
+      const warm = this.hosts.get(accountId);
+
+      if (warm?.account === account) {
+        const ctx = warm.account.host.context;
+
+        for (const id of ids) {
+          ctx.threads.savedElsewhere(id);
+          if (!ctx.threads.running(id) && ctx.store.activeThreadId === id)
+            void ctx.broadcastSession();
+        }
+
+        ctx.broadcastWorkspace();
+      }
+
+      this.publishChange(
+        accountId,
+        ids.length === 1
+          ? {scope: 'thread', threadId: ids[0]!, origin}
+          : {scope: 'all', origin},
+      );
+    }
+
+    return result;
   }
 
   /** Reads one blob by key for chunked sign-out copy-down. */

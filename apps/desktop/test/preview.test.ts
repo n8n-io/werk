@@ -60,9 +60,7 @@ async function setup({
   before,
 }: {inspect?: Inspect; before?: (project: string) => void} = {}) {
   const {pageTools, threadPagesRoot} = await load();
-  const base = realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'rokura-preview-')),
-  );
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'werk-preview-')));
 
   const project = path.join(base, 'project');
   const data = path.join(base, 'data');
@@ -106,7 +104,7 @@ test('preview keys are stable lowercase hex, so they survive as hosts', () => {
   assert.match(previewKey('call_XyZ'), /^[0-9a-f]{16}$/);
   assert.equal(
     previewUrl(THREAD.toUpperCase(), 'c1', './sub dir/a.html'),
-    `rokura-preview://${THREAD}.${previewKey('c1')}/sub%20dir/a.html`,
+    `werk-preview://${THREAD}.${previewKey('c1')}/sub%20dir/a.html`,
   );
 });
 
@@ -422,11 +420,11 @@ test("a preview is copied to the thread's data and served from its own host", as
   assert.match(html, /^<!doctype html><html><head><script>\(\(\) => \{/);
   assert.match(
     page.headers.get('content-security-policy') ?? '',
-    /^default-src rokura-preview: data: blob:/,
+    /^default-src werk-preview: data: blob:/,
   );
 
   // Root-relative paths resolve inside the preview.
-  const host = `rokura-preview://${THREAD}.${previewKey('toolu_01AbC')}`;
+  const host = `werk-preview://${THREAD}.${previewKey('toolu_01AbC')}`;
   const js = await get(`${host}/assets/app.js`);
   assert.equal(
     js.headers.get('content-type'),
@@ -437,7 +435,7 @@ test("a preview is copied to the thread's data and served from its own host", as
 
   assert.equal((await get(`${host}/%2e%2e/%2e%2e/${THREAD}.json`)).status, 404);
   assert.equal(
-    (await get(`rokura-preview://not-a-thread.${previewKey('x')}/now.html`))
+    (await get(`werk-preview://not-a-thread.${previewKey('x')}/now.html`))
       .status,
     404,
   );
@@ -706,7 +704,7 @@ test('pageTools stores local-sandbox previews locally only, and uploads cloud-sa
   const {pageTools} = await load();
   const {CloudSandbox} = await import('@n8n-werk/sandbox');
   const base = realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'rokura-preview-blobs-')),
+    mkdtempSync(path.join(tmpdir(), 'werk-preview-blobs-')),
   );
 
   const data = path.join(base, 'data');
@@ -791,4 +789,41 @@ test('pageTools stores local-sandbox previews locally only, and uploads cloud-sa
     uploaded.has(`preview-assets/${hash}.gz`),
     'expected CAS asset in blobs',
   );
+});
+
+test('previewSrc normalizes legacy rokura-preview:// URLs for desktop and rewrites both schemes for web', async () => {
+  const {previewSrc} = await import('../src/renderer/src/lib/host.ts');
+  const origWindow = (globalThis as {window?: unknown}).window;
+
+  try {
+    (globalThis as {window: unknown}).window = {
+      n8nWerk: {capabilities: {local: true}},
+    };
+
+    assert.equal(
+      previewSrc('rokura-preview://stage/123/file.png'),
+      'werk-preview://stage/123/file.png',
+    );
+
+    assert.equal(
+      previewSrc('werk-preview://mod/foo/index.html'),
+      'werk-preview://mod/foo/index.html',
+    );
+
+    (globalThis as {window: unknown}).window = {
+      n8nWerk: {capabilities: {local: false}},
+    };
+
+    assert.equal(
+      previewSrc('rokura-preview://stage/123/file.png'),
+      '/_preview/stage/123/file.png',
+    );
+
+    assert.equal(
+      previewSrc('werk-preview://mod/foo/index.html'),
+      '/_preview/mod/foo/index.html',
+    );
+  } finally {
+    (globalThis as {window?: unknown}).window = origWindow;
+  }
 });

@@ -667,6 +667,69 @@ test('fail-pass ignores pipelines and unrelated programs', () => {
   assert.equal(run('d', 'pnpm build | tee log', true), undefined);
 });
 
+test('fail-pass detects command fail/pass inside run_script scriptSteps', () => {
+  const s = failPass.init();
+
+  const runScript = (
+    id: string,
+    scriptSteps: Array<{
+      tool: string;
+      subject: string;
+      status: 'ok' | 'error' | 'running' | 'denied';
+    }>,
+  ) => {
+    failPass.onEvent(
+      ev({
+        type: 'tool.started',
+        callId: id,
+        tool: 'run_script',
+        input: {title: 'Run tests', code: ''},
+      }),
+      s,
+    );
+
+    return failPass.onEvent(
+      ev({
+        type: 'tool.finished',
+        callId: id,
+        ok: true,
+        summary: '',
+        scriptSteps,
+      }),
+      s,
+    );
+  };
+
+  // Denied steps are ignored; error then ok of same program in one script emits a candidate.
+  const sameScript = runScript('s1', [
+    {tool: 'run_command', subject: 'pnpm test --watch', status: 'denied'},
+    {tool: 'run_command', subject: 'pnpm test', status: 'error'},
+    {tool: 'run_command', subject: 'pnpm test --run', status: 'ok'},
+  ]);
+
+  assert.equal(sameScript?.kind, 'candidates');
+  assert.equal(sameScript.candidates.length, 1);
+  assert.match(sameScript.candidates[0]!.text, /pnpm test --run.*pnpm test/);
+
+  // Failure in one script followed by success in a later script also emits a candidate.
+  assert.equal(
+    runScript('s2', [
+      {tool: 'run_command', subject: 'cargo test', status: 'error'},
+    ]),
+    undefined,
+  );
+
+  const crossScript = runScript('s3', [
+    {tool: 'run_command', subject: 'cargo test --workspace', status: 'ok'},
+  ]);
+
+  assert.equal(crossScript?.kind, 'candidates');
+  assert.match(
+    crossScript.candidates[0]!.text,
+    /cargo test --workspace.*cargo test/,
+  );
+});
+
 test('redirection: steering, declined actions, and a stop followed by a new message', () => {
   const s = redirection.init();
   assert.equal(

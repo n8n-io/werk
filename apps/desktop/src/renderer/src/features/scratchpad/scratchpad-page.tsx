@@ -665,6 +665,7 @@ function EntryEditorDialog({
             </Label>
             <Textarea
               id="scratchpad-entry-json"
+              dir="ltr"
               value={jsonText}
               onChange={e => setJsonText(e.target.value)}
               rows={4}

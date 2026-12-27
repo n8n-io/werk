@@ -19,11 +19,17 @@ import {
   configFromCustom,
   DEFAULT_MODELS,
   DEFAULT_SMALL_MODELS,
+  endpointPrice,
   findApiKey,
   HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
   listProviders,
+  localProviderDef,
   type ModelConfig,
+  normalizeLocalBaseURL,
   type ModelKeys,
   type ModelSubscription,
   modelFastMode,
@@ -68,7 +74,7 @@ import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
-import type {HostEnv} from '../env';
+import {type HostEnv, onOwnMachine} from '../env';
 import {hostId} from '../host-id';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
@@ -154,6 +160,8 @@ interface StoredCredential {
   gatewayModelIds?: string[];
   /** Live models discovered via GET /models for an OpenAI-compatible credential. */
   discoveredModelIds?: string[];
+  /** Full discovered model metadata persisted so local/custom capabilities survive restarts. */
+  discoveredModels?: CatalogModel[];
   /** Models offered by a Claude subscription from the last successful CLI discovery. */
   subscriptionModelIds?: string[];
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
@@ -283,8 +291,13 @@ export class SettingsStore {
   private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
-  private readonly cloudManaged: boolean;
+  private readonly cloudEnv: Pick<HostEnv, 'cloudProvider' | 'cloudOnly'>;
   private readonly cloudOnly: boolean;
+  private readonly ownMachine: boolean;
+
+  private get cloudManaged(): boolean {
+    return Boolean(this.cloudEnv.cloudProvider || this.cloudEnv.cloudOnly);
+  }
   private readonly dataDir: string;
   private readonly installHostId: string;
 
@@ -303,15 +316,21 @@ export class SettingsStore {
   private constructor(
     env: Pick<
       HostEnv,
-      'dataDir' | 'cipher' | 'featureFlags' | 'cloudProvider' | 'cloudOnly'
+      | 'dataDir'
+      | 'cipher'
+      | 'featureFlags'
+      | 'cloudProvider'
+      | 'cloudOnly'
+      | 'ownMachine'
     >,
     docs?: DocumentStore,
   ) {
     this.docs = docs ?? new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
-    this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
+    this.cloudEnv = env;
     this.cloudOnly = Boolean(env.cloudOnly);
+    this.ownMachine = onOwnMachine(env);
     this.dataDir = env.dataDir;
     this.installHostId = hostId(env.dataDir);
     this.data = {...DEFAULTS, credentials: [], models: []};
@@ -320,7 +339,12 @@ export class SettingsStore {
   static async open(
     env: Pick<
       HostEnv,
-      'dataDir' | 'cipher' | 'featureFlags' | 'cloudProvider' | 'cloudOnly'
+      | 'dataDir'
+      | 'cipher'
+      | 'featureFlags'
+      | 'cloudProvider'
+      | 'cloudOnly'
+      | 'ownMachine'
     >,
     docs?: DocumentStore,
   ): Promise<SettingsStore> {
@@ -348,6 +372,8 @@ export class SettingsStore {
     if (settingsData.version !== 0) {
       await store.applySettings(settingsData.version, settingsData.text);
     }
+
+    store.adoptTelemetryOptOutMarker();
 
     await store.flush();
 
@@ -463,6 +489,8 @@ export class SettingsStore {
 
     if (this.data.version < VERSION) this.migrate();
     this.migrateLegacySubscriptionModels();
+    this.hydrateDiscoveredModels();
+    this.adoptTelemetryOptOutMarker();
     this.syncTelemetryOptOutMarker();
 
     return true;
@@ -532,6 +560,18 @@ export class SettingsStore {
     }
 
     this.save();
+  }
+
+  private adoptTelemetryOptOutMarker(): void {
+    if (this.cloudOnly || this.data.telemetryEnabled !== undefined) return;
+
+    try {
+      if (existsSync(join(this.dataDir, 'telemetry-disabled'))) {
+        this.data.telemetryEnabled = false;
+      }
+    } catch {
+      // Best-effort; never fail settings load.
+    }
   }
 
   private syncTelemetryOptOutMarker(): void {
@@ -827,6 +867,19 @@ export class SettingsStore {
   private available?: Map<string, ModelConfig>;
   private discoveredByCredential = new Map<string, Map<string, CatalogModel>>();
 
+  private hydrateDiscoveredModels(): void {
+    this.discoveredByCredential.clear();
+
+    for (const c of this.data.credentials) {
+      if (c.discoveredModels && c.discoveredModels.length > 0) {
+        this.discoveredByCredential.set(
+          c.id,
+          new Map(c.discoveredModels.map(m => [m.id, m])),
+        );
+      }
+    }
+  }
+
   setCatalog(catalog: Catalog): void {
     this.catalog = catalog;
     this.available = undefined;
@@ -885,6 +938,8 @@ export class SettingsStore {
     if (this.isSubscriptionCredential(c)) return `${c.authKind}/${modelId}`;
     if (c.providerId === 'custom')
       return `custom/${c.id}/${c.providerId}/${modelId}`;
+    if (isLocalProvider(c.providerId))
+      return `${c.providerId}/${c.id}/${modelId}`;
 
     return `${c.providerId}/${modelId}`;
   }
@@ -893,6 +948,23 @@ export class SettingsStore {
     return new Set(
       this.catalogIds(c).map(id => this.catalogModelIdForCredential(c, id)),
     );
+  }
+
+  /**
+   * A model with the rates it should be priced at: for one an OpenAI-compatible endpoint lists (a LiteLLM proxy's own
+   * prices), only what its connection's discovery lists now, so a price saved from an earlier endpoint or an older
+   * listing never outlives it; any other model keeps its own.
+   */
+  private withDiscoveredPrice(m: ModelConfig): ModelConfig {
+    if (m.source !== 'catalog' || m.adapter !== 'openai-compatible') return m;
+    if (!m.credentialId) return m;
+    const cost = this.discoveredByCredential
+      .get(m.credentialId)
+      ?.get(m.modelId)?.cost;
+
+    const {price: _saved, ...rest} = m;
+
+    return cost ? {...rest, price: endpointPrice(cost)} : rest;
   }
 
   private isExcludedCatalogModel(
@@ -938,7 +1010,8 @@ export class SettingsStore {
       const c = this.data.credentials.find(c => c.id === m.credentialId);
       if (this.isExcludedCatalogModel(m, c)) continue;
       const fastMode = modelFastMode(this.catalog, m);
-      models.set(m.id, fastMode ? {...m, fastMode} : m);
+      const priced = this.withDiscoveredPrice(m);
+      models.set(m.id, fastMode ? {...priced, fastMode} : priced);
     }
 
     for (const c of this.data.credentials) {
@@ -982,7 +1055,7 @@ export class SettingsStore {
     return id ? this.modelIndex().get(id) : undefined;
   }
 
-  /** True when `model` can actually be called from this host (filters out other-host / cloudOnly local subscriptions). */
+  /** True when `model` can actually be called from this host (filters out Claude subscriptions from another host, or on a host whose machine isn't its user's own). */
   isModelUsable(model: ModelConfig | undefined): boolean {
     if (!model) return false;
     const credential = this.data.credentials.find(
@@ -1070,8 +1143,7 @@ export class SettingsStore {
           ? {project: credential.project, location: credential.location}
           : {}),
         ...(!apiKey &&
-        credential.providerId === 'custom' &&
-        credential.adapter === 'openai-compatible' &&
+        isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
         Boolean(credential.baseURL)
           ? {keyless: true}
           : {}),
@@ -1256,7 +1328,7 @@ export class SettingsStore {
       }
     } else if (
       !apiKey &&
-      !(input.providerId === 'custom' && adapter === 'openai-compatible')
+      !isKeylessOpenAICompatible(input.providerId, adapter)
     ) {
       throw new Error('Enter an API key.');
     }
@@ -1271,7 +1343,9 @@ export class SettingsStore {
     const baseURL =
       rawBaseURL && input.providerId === BIFROST_PROVIDER_ID
         ? normalizeBifrostGatewayURL(rawBaseURL)
-        : rawBaseURL;
+        : rawBaseURL && isLocalProvider(input.providerId)
+          ? normalizeLocalBaseURL(input.providerId, rawBaseURL)
+          : rawBaseURL;
 
     if (adapter === 'openai-compatible' && !baseURL)
       throw new Error(
@@ -1552,7 +1626,7 @@ export class SettingsStore {
 
   private isLocalSubscriptionUsable(credential: StoredCredential): boolean {
     if (credential.authKind !== 'claude-subscription') return true;
-    if (this.cloudOnly) return false;
+    if (!this.ownMachine) return false;
 
     if (credential.hostId && credential.hostId !== this.installHostId) {
       return false;
@@ -1668,9 +1742,7 @@ export class SettingsStore {
 
     return Boolean(
       (c?.adapter === 'google-vertex' && c.project && c.location) ||
-      (c?.providerId === 'custom' &&
-        c.adapter === 'openai-compatible' &&
-        c.baseURL),
+      (c && isKeylessOpenAICompatible(c.providerId, c.adapter) && c.baseURL),
     );
   }
 
@@ -1710,7 +1782,9 @@ export class SettingsStore {
       const normalized =
         credential.providerId === BIFROST_PROVIDER_ID && u.baseURL.trim()
           ? normalizeBifrostGatewayURL(u.baseURL)
-          : u.baseURL.trim();
+          : isLocalProvider(credential.providerId) && u.baseURL.trim()
+            ? normalizeLocalBaseURL(credential.providerId, u.baseURL)
+            : u.baseURL.trim();
 
       if ((normalized || undefined) !== credential.baseURL) {
         if (!normalized && credential.adapter === 'openai-compatible')
@@ -1749,6 +1823,7 @@ export class SettingsStore {
       credential.baseURL = nextBaseURL;
       delete credential.check;
       delete credential.discoveredModelIds;
+      delete credential.discoveredModels;
       this.discoveredByCredential.delete(id);
       this.available = undefined;
     }
@@ -1778,19 +1853,20 @@ export class SettingsStore {
         this.setCredentialKey(id, this.encrypt(trimmedApiKey));
         delete credential.check;
         delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
         this.discoveredByCredential.delete(id);
         this.available = undefined;
       } else if (
         (credential.adapter === 'google-vertex' &&
           credential.project &&
           credential.location) ||
-        (credential.providerId === 'custom' &&
-          credential.adapter === 'openai-compatible' &&
+        (isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
           Boolean(credential.baseURL))
       ) {
         this.setCredentialKey(id, undefined);
         delete credential.check;
         delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
         this.discoveredByCredential.delete(id);
         this.available = undefined;
       }
@@ -1996,6 +2072,7 @@ export class SettingsStore {
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
           price: input.price,
+          capabilities: input.capabilities,
         });
 
         config.credentialId = credential.id;
@@ -2006,8 +2083,12 @@ export class SettingsStore {
           c => c.id === config.credentialId,
         );
 
-        // A custom endpoint can supply the same model as a direct connection.
-        if (endpoint?.providerId === 'custom') {
+        // A custom or local endpoint can have multiple instances supplying the same model ID.
+        if (
+          endpoint &&
+          (endpoint.providerId === 'custom' ||
+            isLocalProvider(endpoint.providerId))
+        ) {
           if (
             this.data.models.some(
               m =>
@@ -2018,7 +2099,10 @@ export class SettingsStore {
             )
           )
             continue;
-          config.id = `custom/${endpoint.id}/${config.id}`;
+          config.id =
+            endpoint.providerId === 'custom'
+              ? `custom/${endpoint.id}/${config.id}`
+              : `${endpoint.providerId}/${endpoint.id}/${input.modelId}`;
         } else if (this.isSubscriptionCredential(endpoint)) {
           // Subscription models stay separate from API-key catalog models for the same provider.
           config.id = `${endpoint.authKind}/${input.modelId}`;
@@ -2110,6 +2194,11 @@ export class SettingsStore {
       else if (u.contextLimit < 1000)
         throw new Error('Context window must be at least 1000 tokens.');
       else model.contextLimit = Math.floor(u.contextLimit);
+    }
+
+    if (u.capabilities !== undefined) {
+      if (u.capabilities === null) delete model.capabilities;
+      else model.capabilities = {...model.capabilities, ...u.capabilities};
     }
 
     if (u.credentialId !== undefined) {
@@ -2213,6 +2302,7 @@ export class SettingsStore {
       providerId: c.providerId,
       providerName:
         catalog[c.providerId]?.name ??
+        localProviderDef(c.providerId)?.name ??
         (c.providerId === 'custom'
           ? 'Custom endpoint'
           : c.providerId === BIFROST_PROVIDER_ID
@@ -2238,6 +2328,13 @@ export class SettingsStore {
             ? 'connected'
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
+      ...(isLocalBaseURL(
+        c.baseURL ??
+          localProviderDef(c.providerId)?.defaultBaseURL ??
+          catalog[c.providerId]?.baseURL,
+      )
+        ? {isLocal: true}
+        : {}),
       modelCount: new Set([
         ...(supplied.get(c.id) ?? []),
         ...available.filter(m => m.credentialId === c.id).map(m => m.id),
@@ -2251,8 +2348,10 @@ export class SettingsStore {
           (credential.adapter === 'google-vertex' &&
             credential.project &&
             credential.location) ||
-          (credential.providerId === 'custom' &&
-            credential.adapter === 'openai-compatible' &&
+          (isKeylessOpenAICompatible(
+            credential.providerId,
+            credential.adapter,
+          ) &&
             Boolean(credential.baseURL))
         : findApiKey(config);
 
@@ -2261,7 +2360,10 @@ export class SettingsStore {
         name: config.name,
         providerId: config.providerId,
         providerName:
-          config.source === 'catalog' && credential?.providerId === 'custom'
+          config.source === 'catalog' &&
+          credential &&
+          (credential.providerId === 'custom' ||
+            isLocalProvider(credential.providerId))
             ? credential.name
             : config.providerName,
         modelId: config.modelId,
@@ -2280,6 +2382,18 @@ export class SettingsStore {
           : {}),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
+        ...(config.capabilities ? {capabilities: config.capabilities} : {}),
+        ...(credential
+          ? credential.isLocal
+            ? {isLocal: true}
+            : {}
+          : isLocalBaseURL(
+                config.baseURL ??
+                  localProviderDef(config.providerId)?.defaultBaseURL ??
+                  catalog[config.providerId]?.baseURL,
+              )
+            ? {isLocal: true}
+            : {}),
         keySource: !found ? 'missing' : credential ? 'credential' : 'env',
       };
     });
@@ -2378,8 +2492,7 @@ export class SettingsStore {
       Boolean(credential.project && credential.location);
 
     const isKeylessCustom =
-      credential.providerId === 'custom' &&
-      credential.adapter === 'openai-compatible' &&
+      isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
       Boolean(credential.baseURL);
 
     if (!subscription && !apiKey && !hasAdc && !isKeylessCustom)
@@ -2530,6 +2643,7 @@ export class SettingsStore {
 
     this.discoveredByCredential.set(id, new Map(models.map(m => [m.id, m])));
     credential.discoveredModelIds = models.map(m => m.id);
+    credential.discoveredModels = models;
     this.available = undefined;
     this.save();
   }
@@ -2580,6 +2694,7 @@ export class SettingsStore {
       );
 
       credential.discoveredModelIds = result.models.map(m => m.id);
+      credential.discoveredModels = result.models;
       this.available = undefined;
     }
 

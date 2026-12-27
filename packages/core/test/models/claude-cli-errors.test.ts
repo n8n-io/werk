@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -12,8 +13,11 @@ import {test} from 'node:test';
 
 import {
   ClaudeCliError,
+  claudeInstallHint,
+  claudeInvocation,
   claudeSignIn,
   inspectClaudeCliSession,
+  resolveClaudeCli,
 } from '../../src/index.ts';
 
 /** A fake `claude` whose answers are given per run. */
@@ -537,5 +541,148 @@ if (args[0] === '-p') {
     assert.equal(auth.email, 'eof@example.com');
   } finally {
     fake.done();
+  }
+});
+
+test('claudeInstallHint returns OS-appropriate installer command', () => {
+  assert.ok(
+    claudeInstallHint('win32').includes(
+      'irm https://claude.ai/install.ps1 | iex',
+    ),
+  );
+
+  assert.ok(
+    claudeInstallHint('darwin').includes(
+      'curl -fsSL https://claude.ai/install.sh | bash',
+    ),
+  );
+
+  assert.ok(
+    claudeInstallHint('linux').includes(
+      'curl -fsSL https://claude.ai/install.sh | bash',
+    ),
+  );
+});
+
+test('resolveClaudeCli discovers pnpm/bin, WinGet, and Scoop shims on Windows and pnpm/bin on POSIX', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-discover-'));
+
+  try {
+    // 1. Windows pnpm/bin/claude.cmd
+    const winHome = join(dir, 'win-pnpm');
+    const winPnpmBin = join(winHome, 'AppData', 'Local', 'pnpm', 'bin');
+    mkdirSync(winPnpmBin, {recursive: true});
+    const winPnpmShim = join(winPnpmBin, 'claude.cmd');
+    writeFileSync(winPnpmShim, '@echo off\r\n', 'utf8');
+
+    assert.equal(
+      resolveClaudeCli(
+        {
+          PATH: '',
+          USERPROFILE: winHome,
+          APPDATA: join(winHome, 'AppData', 'Roaming'),
+          LOCALAPPDATA: join(winHome, 'AppData', 'Local'),
+        },
+        'win32',
+      ),
+      winPnpmShim,
+    );
+
+    // 2. Windows WinGet Links
+    const wingetHome = join(dir, 'win-winget');
+    const wingetLinks = join(
+      wingetHome,
+      'AppData',
+      'Local',
+      'Microsoft',
+      'WinGet',
+      'Links',
+    );
+
+    mkdirSync(wingetLinks, {recursive: true});
+    const wingetExe = join(wingetLinks, 'claude.exe');
+    writeFileSync(wingetExe, '', 'utf8');
+
+    assert.equal(
+      resolveClaudeCli(
+        {
+          PATH: '',
+          USERPROFILE: wingetHome,
+          LOCALAPPDATA: join(wingetHome, 'AppData', 'Local'),
+        },
+        'win32',
+      ),
+      wingetExe,
+    );
+
+    // 3. Windows Scoop shims
+    const scoopHome = join(dir, 'win-scoop');
+    const scoopShims = join(scoopHome, 'scoop', 'shims');
+    mkdirSync(scoopShims, {recursive: true});
+    const scoopExe = join(scoopShims, 'claude.exe');
+    writeFileSync(scoopExe, '', 'utf8');
+
+    assert.equal(
+      resolveClaudeCli({PATH: '', USERPROFILE: scoopHome}, 'win32'),
+      scoopExe,
+    );
+
+    // 4. POSIX pnpm/bin/claude
+    const posixHome = join(dir, 'posix-pnpm');
+    const posixPnpmBin = join(posixHome, '.local', 'share', 'pnpm', 'bin');
+    mkdirSync(posixPnpmBin, {recursive: true});
+    const posixBin = join(posixPnpmBin, 'claude');
+    writeFileSync(posixBin, '#!/bin/sh\necho 2.1.358\n', 'utf8');
+    chmodSync(posixBin, 0o755);
+
+    assert.equal(
+      resolveClaudeCli({PATH: '', HOME: posixHome}, 'linux'),
+      posixBin,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('claudeInvocation quotes Windows .cmd fallback paths with spaces and complex arguments verbatim', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop claude space '));
+
+  try {
+    // 1. pnpm/npm %~dp0 shim unwraps directly without cmd.exe
+    const pnpmShim = join(dir, 'pnpm-claude.cmd');
+    writeFileSync(
+      pnpmShim,
+      '@SETLOCAL\r\n@"%~dp0\\..\\global\\claude.exe"  %*\r\n',
+      'utf8',
+    );
+
+    const unwrapped = claudeInvocation(pnpmShim, 'win32', ['--version']);
+    assert.equal(unwrapped.verbatim, undefined);
+    assert.match(unwrapped.file, /global[\\/]claude\.exe$/);
+    assert.deepEqual(unwrapped.args, ['--version']);
+
+    // 2. Fallback .cmd shim (no %~dp0) in a path with spaces uses cmd.exe /d /s /c with outer quotes + verbatim
+    const fallbackShim = join(dir, 'claude.cmd');
+    writeFileSync(fallbackShim, '@echo off\r\n"C:\\claude.exe" %*\r\n', 'utf8');
+
+    const inv = claudeInvocation(fallbackShim, 'win32', [
+      '-p',
+      '--tools',
+      '',
+      '--mcp-config',
+      '{"mcpServers":{}}',
+      'Reply with OK.',
+    ]);
+
+    assert.equal(inv.verbatim, true);
+    assert.equal(inv.args[0], '/d');
+    assert.equal(inv.args[1], '/s');
+    assert.equal(inv.args[2], '/c');
+    assert.equal(
+      inv.args[3],
+      `""${fallbackShim}" -p --tools "" --mcp-config "{\\"mcpServers\\":{}}" "Reply with OK.""`,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
   }
 });

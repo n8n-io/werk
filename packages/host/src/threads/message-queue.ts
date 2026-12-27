@@ -467,6 +467,7 @@ export class MessageQueue {
     q.messages.unshift(
       ...messages.filter(m => !known.has(m.id)).map(m => ({...m})),
     );
+
     this.refreshBotPauseState(threadId);
     this.changed(threadId);
 

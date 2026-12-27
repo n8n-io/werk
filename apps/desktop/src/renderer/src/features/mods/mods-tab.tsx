@@ -3,6 +3,7 @@ import {
   MOD_BUNDLE_MAX_BYTES,
   type ModImportPreview,
   type ModView,
+  type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
 import {
   AlertCircleIcon,
@@ -99,11 +100,33 @@ const STARTER_IDEAS = [
 ];
 
 /** The row's one line under the name: what the mod does, or what it needs from the user. */
-function rowDetail(mod: ModView): string {
+function rowDetail(
+  mod: ModView,
+  workspaces: readonly ModWorkspaceOption[],
+): string {
   if (mod.status === 'error') return 'Not working';
 
   if (mod.status === 'needs-review')
     return `Shared in ${mod.workspaceName ?? 'this workspace'}. Review it to turn it on.`;
+
+  if (mod.enabled && mod.enabledWorkspaces !== undefined) {
+    const liveIds = new Set(workspaces.map(w => w.id));
+    const activeIds =
+      workspaces.length > 0
+        ? mod.enabledWorkspaces.filter(id => liveIds.has(id))
+        : mod.enabledWorkspaces;
+
+    if (activeIds.length === 0) return `No workspaces · ${mod.description}`;
+
+    if (activeIds.length === 1) {
+      const wsName =
+        workspaces.find(w => w.id === activeIds[0])?.name ?? '1 workspace';
+
+      return `Only in ${wsName} · ${mod.description}`;
+    }
+
+    return `${activeIds.length} workspaces · ${mod.description}`;
+  }
 
   return mod.description;
 }
@@ -142,6 +165,7 @@ function ModSlotsCatalogList({
               <button
                 key={cat.id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => onSelectCategory(cat.id)}
                 className={cn(
                   'inline-flex cursor-pointer items-center rounded-full border px-2.5 py-0.5 type-caption transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
@@ -738,7 +762,7 @@ export function ModsTab({
               <ItemDetail
                 className={cn(mod.status === 'error' && 'text-error-ink')}
               >
-                {rowDetail(mod)}
+                {rowDetail(mod, view?.workspaces ?? [])}
               </ItemDetail>
             </ItemText>
           </button>

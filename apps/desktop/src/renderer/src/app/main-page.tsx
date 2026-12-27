@@ -6,10 +6,12 @@ import type {
   BotRoutine,
   BotsView,
 } from '@n8n-werk/protocol/host-api/bots';
+import type {UpdateInstallSource} from '@n8n-werk/protocol/host-api/ipc';
 import type {
   ModArtifactContribution,
   ModPanelContribution,
 } from '@n8n-werk/protocol/host-api/mods';
+import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
   AppSettings,
   Project,
@@ -50,6 +52,7 @@ import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {modIcon, ModSlotRenderer, type ModsState} from '@/features/mods';
 import {
+  AllThreadsOverview,
   OverviewPage,
   ProjectPage,
   type ProjectTabId,
@@ -71,7 +74,7 @@ import {UsagePage, type useUsage} from '@/features/usage';
 import {GroupPage} from '@/features/workspace-groups/page';
 import {useGroupPage} from '@/features/workspace-groups/state';
 import {deferred} from '@/lib/deferred';
-import {host, local as localApi} from '@/lib/host';
+import {host} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -101,6 +104,7 @@ export type MainPageKind =
   | 'context'
   | 'project'
   | 'overview'
+  | 'threads'
   | 'board'
   | 'welcome'
   | 'start-error'
@@ -110,7 +114,7 @@ export type MainPageKind =
 
 /** What the model is told when the user continues a turn that filled the context window. */
 const CONDENSE_MESSAGE =
-  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).';
+  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs).';
 
 /** What the model is told when the user continues a turn they stopped; the transcript shows a divider instead. */
 const CONTINUE_MESSAGE =
@@ -133,6 +137,8 @@ interface Props {
   /** The element the page scrolls in, shared by every kind. */
   scroller: HTMLElement | null;
   workspace: Workspace;
+  /** The workspace as its lists show it: bots' places and conversations, which live under Bots, left out. */
+  listedWorkspace: Workspace;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
   session: SessionInfo;
@@ -143,9 +149,13 @@ interface Props {
   projectTab: ProjectTabId;
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
+  settingsSection: string | null;
+  updatesSource?: UpdateInstallSource;
+  onSettingsSectionScrolled(): void;
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Project[];
+  onStartTaskDraftThread(task: TodoItem, projectId: string): Promise<void>;
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
   modPage?: {modId: string; pageId: string; title: string} | null;
@@ -294,10 +304,8 @@ export function MainPage(props: Props): ReactNode {
             defaultProjectId={
               props.project?.id ?? props.todoProjects[0]?.id ?? null
             }
-            onOpenThread={id => {
-              nav.uncover('rail');
-              void host.openThread(id);
-            }}
+            onStartDraftThread={props.onStartTaskDraftThread}
+            onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
         </McpIconsContext.Provider>
@@ -327,10 +335,7 @@ export function MainPage(props: Props): ReactNode {
           threads={workspace.threads}
           settings={settings}
           onSave={save}
-          onOpenThread={id => {
-            nav.uncover('rail');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 
@@ -360,6 +365,9 @@ export function MainPage(props: Props): ReactNode {
           settings={settings}
           tab={props.settingsTab}
           provider={props.settingsProvider}
+          section={props.settingsSection}
+          updatesSource={props.updatesSource}
+          onSectionScrolled={props.onSettingsSectionScrolled}
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
@@ -374,19 +382,14 @@ export function MainPage(props: Props): ReactNode {
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
             signInSubscription: async (provider, credentialId) => {
-              const api = localApi();
-
-              if (!api) {
-                throw new Error(
-                  'Subscription sign-in is only available in the desktop app.',
-                );
-              }
-
-              setSettings(await api.signInSubscription(provider, credentialId));
+              setSettings(
+                await host.signInSubscription(provider, credentialId),
+              );
             },
             cancelSignIn: async provider => {
-              await localApi()?.cancelSubscriptionSignIn(provider);
+              await host.cancelSubscriptionSignIn(provider);
             },
+            applySettings: next => setSettings(next),
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),
@@ -408,10 +411,7 @@ export function MainPage(props: Props): ReactNode {
           bots={props.bots?.bots ?? []}
           settings={settings}
           onClose={() => nav.uncover('usage')}
-          onOpenThread={id => {
-            nav.uncover('usage');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 
@@ -531,6 +531,7 @@ export function MainPage(props: Props): ReactNode {
             key={project.id}
             project={project}
             onEditProject={() => nav.openProject(project)}
+            onOpenThread={nav.openThread}
             // Runs of the old automations are listed with the bot that took each over.
             threads={workspace.threads.filter(
               t =>
@@ -541,6 +542,22 @@ export function MainPage(props: Props): ReactNode {
             )}
           />
         )
+      );
+
+    case 'threads':
+      return (
+        <AllThreadsOverview
+          onOpenThread={nav.openThread}
+          truncated={Boolean(props.listedWorkspace.threadsTruncated)}
+          projects={props.listedWorkspace.projects}
+          newThreadIn={props.listedWorkspace.projects.find(
+            p => p.id === project?.id,
+          )}
+          // As Recent lists them: a review, a bot's own thread and an old automation's run each open from elsewhere.
+          threads={props.listedWorkspace.threads.filter(
+            t => !t.automationId && !t.reviewOf && !t.privateTo,
+          )}
+        />
       );
 
     case 'board':

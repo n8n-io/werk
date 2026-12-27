@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 
+import {tools} from '@n8n-werk/core';
 import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
 import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import {LocalSandbox} from '@n8n-werk/sandbox';
@@ -16,6 +17,7 @@ import type {Storage} from '../src/data/storage.ts';
 import {BindingBackend, createHost, type Host, hostId} from '../src/index.ts';
 import {applySettings} from '../src/settings-apply.ts';
 import {runningWork} from '../src/threads/running-work.ts';
+import type {ThreadRegistry} from '../src/threads/thread-registry.ts';
 import {testEnv} from './host-env.ts';
 
 const usage = {
@@ -114,17 +116,34 @@ function model(gate: () => Promise<unknown> = async () => {}) {
   });
 }
 
+/** Stands for the tools that aren't called from a script, such as a connected service's: a turn can stop at those. */
+function withDirectCommands(threads: ThreadRegistry): void {
+  const {deps} = threads as unknown as {
+    deps: ConstructorParameters<typeof ThreadRegistry>[0];
+  };
+
+  const {extraTools} = deps;
+
+  deps.extraTools = async (...args) => {
+    const provider = await extraTools(...args);
+
+    return {
+      ...provider,
+      tools: {...provider.tools, run_command: tools.run_command},
+    };
+  };
+}
+
 async function device(
   shared: Storage,
   gate?: () => Promise<unknown>,
-  {dir = folder(), own = false, scriptMode = false} = {},
+  {dir = folder(), own = false} = {},
 ) {
   const host = await createHost({
     env: {
       ...testEnv(dir),
       mcp: 'disabled',
       globalSkills: false,
-      featureFlags: {scriptMode},
       // On files every renewal waits for the disk: too many, and the tests next to this one stand still.
       runTiming: {renewMs: own ? 250 : 20, patienceMs: 300},
     },
@@ -146,6 +165,7 @@ async function device(
       label: 'fake',
     }) as never;
 
+  withDirectCommands(host.context.threads);
   hosts.push(host);
 
   return {host, dir, context: host.context, store: host.context.store};
@@ -471,11 +491,9 @@ const answer = (d: Device, id: string, requestId: string, yes = true) =>
 async function computer(
   policy: ApprovalPolicy = 'ask',
   gate?: () => Promise<unknown>,
-  scriptMode = false,
 ) {
   const dir = folder();
-  const start = () =>
-    device(fileStorage(dir), gate, {dir, own: true, scriptMode});
+  const start = () => device(fileStorage(dir), gate, {dir, own: true});
 
   const first = await start();
   const project = first.store.createProject({
@@ -678,7 +696,7 @@ test('two commands that each need a yes: each answer counts for its own, before 
 });
 
 test('a question from inside a script: its process ends with it, so it closes and the model hears of it', async () => {
-  const {first, start, id, dir} = await computer('ask', undefined, true);
+  const {first, start, id, dir} = await computer('ask');
   await say(first, id, 'script touch here!');
   await until(
     async () => (await asked(first, id)).length === 1,

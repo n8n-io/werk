@@ -95,13 +95,90 @@ function sourceSubtitle(src: TodoSourceStatus): string {
       return 'Syncs lists from Apple Reminders on this Mac.';
     case 'linear':
       return 'Brings your assigned issues into Tasks with workflow status.';
+    case 'plain':
+      return 'Brings assigned support threads into Tasks and links them beside Linear.';
     case 'github':
       return 'Pulls open issues and PR reviews into your list.';
     case 'notion':
-      return 'Shows pages from your Notion workspace and updates status.';
+      return 'Shows database tasks assigned to you, with their status.';
     case 'gmail':
       return 'Triage starred threads and save reply drafts from n8n Werk.';
   }
+}
+
+function NotionScopeSettings({
+  scope,
+  onSave,
+}: {
+  scope: string | undefined;
+  onSave: (scope: string) => void;
+}) {
+  const isCustomSaved = Boolean(scope && scope !== 'assigned-to-me');
+  const [mode, setMode] = useState<'assigned-to-me' | 'custom'>(
+    isCustomSaved ? 'custom' : 'assigned-to-me',
+  );
+
+  const [draft, setDraft] = useState(isCustomSaved ? (scope ?? '') : '');
+
+  const commitDraft = () => {
+    const trimmed = draft.trim();
+
+    if (!trimmed) {
+      setMode('assigned-to-me');
+      if (isCustomSaved) onSave('assigned-to-me');
+
+      return;
+    }
+
+    if (trimmed !== scope) onSave(trimmed);
+  };
+
+  return (
+    <>
+      <SettingRow
+        label="Tasks to include"
+        hint="Pull assigned database rows or target a specific database"
+      >
+        <Segmented
+          value={mode}
+          options={[
+            {value: 'assigned-to-me', label: 'Assigned to me'},
+            {value: 'custom', label: 'URL or search'},
+          ]}
+          onChange={next => {
+            if (next === 'assigned-to-me') {
+              setMode('assigned-to-me');
+              setDraft('');
+              if (isCustomSaved) onSave('assigned-to-me');
+            } else {
+              setMode('custom');
+            }
+          }}
+        />
+      </SettingRow>
+      {mode === 'custom' && (
+        <SettingRow
+          label="Database URL or keywords"
+          hint="Paste a Notion database or view URL, or search pages"
+        >
+          <input
+            dir="auto"
+            type="text"
+            value={draft}
+            placeholder="https://notion.so/… or keywords"
+            onChange={e => setDraft(e.target.value)}
+            onBlur={commitDraft}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            className="w-52 rounded-md border border-hairline bg-surface px-2 py-1 text-[11px] text-ink outline-none focus:border-cta"
+          />
+        </SettingRow>
+      )}
+    </>
+  );
 }
 
 function statusPill(src: TodoSourceStatus): {
@@ -182,7 +259,7 @@ export function SourcesDialog({
                         </span>
                       </div>
                       <div className="truncate text-[11px] text-muted-ink">
-                        {src.error ? src.error : sourceSubtitle(src)}
+                        {sourceSubtitle(src)}
                       </div>
                     </div>
                   </div>
@@ -232,6 +309,19 @@ export function SourcesDialog({
                     )}
                   </div>
                 </div>
+
+                {src.error && (
+                  <div
+                    role="status"
+                    className={`mt-2 rounded-md px-2.5 py-1.5 text-[11px] leading-relaxed ${
+                      src.connectionState === 'connected'
+                        ? 'bg-warning-soft text-warning-ink'
+                        : 'bg-error-soft text-error-ink'
+                    }`}
+                  >
+                    {src.error}
+                  </div>
+                )}
 
                 {isOpen && !isLocal && (
                   <div className="mt-3 space-y-1 border-t border-hairline/70 pt-2.5">
@@ -326,22 +416,13 @@ export function SourcesDialog({
                     )}
 
                     {src.id === 'notion' && (
-                      <SettingRow
-                        label="Search filter"
-                        hint="Pages matching this query appear in Tasks"
-                      >
-                        <input
-                          type="text"
-                          defaultValue={src.config.scope ?? 'assigned-to-me'}
-                          onBlur={e =>
-                            void onUpdateSource({
-                              id: 'notion',
-                              scope: e.target.value.trim() || 'assigned-to-me',
-                            })
-                          }
-                          className="w-44 rounded-md border border-hairline bg-surface px-2 py-1 text-[11px] text-ink outline-none focus:border-cta"
-                        />
-                      </SettingRow>
+                      <NotionScopeSettings
+                        key={src.config.scope ?? 'assigned-to-me'}
+                        scope={src.config.scope}
+                        onSave={scope =>
+                          void onUpdateSource({id: 'notion', scope})
+                        }
+                      />
                     )}
 
                     {src.id === 'gmail' && (
@@ -368,6 +449,7 @@ export function SourcesDialog({
                         hint="Leave blank to include all lists"
                       >
                         <input
+                          dir="auto"
                           type="text"
                           defaultValue={src.config.defaultList ?? ''}
                           placeholder="All lists"

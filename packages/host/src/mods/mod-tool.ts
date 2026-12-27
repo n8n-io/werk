@@ -65,8 +65,16 @@ const ModToolInput = z.object({
     .describe(
       'check/open: specific panel or rail page id (defaults to the first registered slot).',
     ),
+  workspaceIds: z
+    .array(z.string().min(1).max(120))
+    .max(200)
+    .nullable()
+    .optional()
+    .describe(
+      'enable: optional workspace IDs to scope this mod to (pass null for all workspaces).',
+    ),
   context: ModRenderContext.optional().describe(
-    'check: optional render context ({threadId, projectId, workspacePath, branch}).',
+    'check: optional render context ({threadId, workspaceId, workspacePath, branch}).',
   ),
   capture: z
     .boolean()
@@ -120,6 +128,8 @@ type Input = z.infer<typeof ModToolInput>;
 export interface ModAppToolOptions {
   /** Bot conversations may only list mods and invoke registered RPC methods, not reload or toggle mods. */
   bot?: boolean;
+  /** Workspace ID of the calling thread, used to enforce per-workspace mod scoping on RPC calls. */
+  workspaceId?: string;
   /** Draws a staged HTML slot out of sight to check for JS errors, broken assets, and capture a screenshot. */
   inspect?: PageInspector;
 }
@@ -149,8 +159,15 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
     .filter(b => b.modId === mod.id)
     .map(b => b.text);
 
+  const workspaceScope =
+    mod.enabledWorkspaces !== undefined
+      ? mod.enabledWorkspaces.length === 0
+        ? 'no workspaces'
+        : `workspaces: ${mod.enabledWorkspaces.join(', ')}`
+      : null;
+
   const parts = [
-    `- ${mod.id} (${mod.name}) [${mod.scope}, ${mod.status}]`,
+    `- ${mod.id} (${mod.name}) [${mod.scope}, ${mod.status}${workspaceScope ? `, ${workspaceScope}` : ''}]`,
     `  folder: ${mod.folderPath}`,
   ];
 
@@ -158,6 +175,10 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   if (mod.rpcMethods.length) parts.push(`  rpc: ${mod.rpcMethods.join(', ')}`);
   if (mod.tools.length)
     parts.push(`  tools (namespace mod:${mod.id}): ${mod.tools.join(', ')}`);
+  if (mod.triggerEvents.length)
+    parts.push(
+      `  bot triggers: ${mod.triggerEvents.map(e => `${e.id} ("${e.label}")`).join(', ')}`,
+    );
   const uiParts: string[] = [];
   if (panels.length) uiParts.push(`panels=${panels.join(', ')}`);
   if (railPages.length) uiParts.push(`rail=${railPages.join(', ')}`);
@@ -185,6 +206,11 @@ function formatList(
 ): string {
   const header = [
     `User mods folder: ${view.userDir}`,
+    ...(view.workspaces.length > 0
+      ? [
+          `Workspaces: ${view.workspaces.map(w => `${w.name}${w.isBot ? ' [bot]' : ''} (${w.id})`).join(', ')}`,
+        ]
+      : []),
     ...(view.paused
       ? ['Note: All mods are currently paused in Settings → Mods.']
       : []),
@@ -397,10 +423,46 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             );
           }
 
-          const view = await mods.setEnabled(
-            input.id,
-            input.action === 'enable',
-          );
+          let view: ModsView;
+
+          if (input.action === 'enable' && input.workspaceIds !== undefined) {
+            if (input.workspaceIds !== null) {
+              if (input.workspaceIds.some(id => id.trim().length === 0)) {
+                return fail(
+                  'workspaceIds must contain non-empty workspace IDs (or pass [] / null).',
+                );
+              }
+
+              const currentView = mods.view();
+              const knownIds = new Set(currentView.workspaces.map(w => w.id));
+              const unknown = input.workspaceIds
+                .map(id => id.trim())
+                .filter(id => !knownIds.has(id));
+
+              if (unknown.length > 0) {
+                const available =
+                  currentView.workspaces.length > 0
+                    ? currentView.workspaces
+                        .map(
+                          w => `${w.name}${w.isBot ? ' [bot]' : ''} (${w.id})`,
+                        )
+                        .join(', ')
+                    : 'none';
+
+                return fail(
+                  `Unknown workspace id(s): ${unknown.join(', ')}. Available workspaces: ${available}.`,
+                );
+              }
+            }
+
+            if (before.status !== 'active') {
+              await mods.setEnabled(input.id, true);
+            }
+
+            view = mods.setWorkspaces(input.id, input.workspaceIds);
+          } else {
+            view = await mods.setEnabled(input.id, input.action === 'enable');
+          }
 
           const after = view.mods.find(m => m.id === input.id);
           const ui = mods.uiSnapshot();
@@ -674,10 +736,18 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             );
           }
 
+          if (
+            opts?.workspaceId !== undefined &&
+            !mods.isEnabledForWorkspace(input.id, opts.workspaceId)
+          ) {
+            return fail(`Mod "${input.id}" is not enabled in this workspace.`);
+          }
+
           const value = await mods.callRpc(
             input.id,
             input.method,
             input.payload,
+            opts?.workspaceId,
           );
 
           const serialized =

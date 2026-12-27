@@ -31,6 +31,7 @@ export function mentionChipNode(
 
   const chip = document.createElement('span');
   chip.contentEditable = 'false';
+  chip.dir = 'ltr';
   chip.dataset.mention = JSON.stringify(m);
   chip.title = chipTitle(m);
   chip.className = chipClass;

@@ -9,10 +9,13 @@ import {
 } from '../../stores/thread-packing';
 import {
   compactEvents,
+  normalizeCallId,
+  projectEventsForView,
   type ThreadLog,
   type ThreadLogPatch,
   type ThreadLogPatchResult,
   type ThreadLogRecoverResult,
+  trimTailToByteBudget,
 } from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
@@ -353,15 +356,9 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async readEventTailRaw(id: string, limit: number): Promise<string> {
-    if (!this.sharedWriter) {
-      const parsed = await this.readEventTail(id, limit);
+    const parsed = await this.readEventTail(id, limit);
 
-      return JSON.stringify(parsed);
-    }
-
-    const r = await this.queryEventTailRaw(id, limit);
-
-    return `{"events":${r.bodyJson},"total":${r.total},"omittedFinishedTurns":${r.omittedFinishedTurns},"hasJournal":${r.hasJournal},"version":${r.version},"size":${r.size}}`;
+    return JSON.stringify(parsed);
   }
 
   async readEventTail(
@@ -377,11 +374,19 @@ export class PgThreadLog implements ThreadLog {
   }> {
     if (this.sharedWriter) {
       const r = await this.queryEventTailRaw(id, limit);
+      const rawEvents = JSON.parse(r.bodyJson) as CoreEvent[];
+      const projected = projectEventsForView(rawEvents);
+      const trimmed = trimTailToByteBudget(projected);
+      const hasEarlier =
+        r.total > rawEvents.length || trimmed.events.length < projected.length;
 
       return {
-        events: JSON.parse(r.bodyJson) as CoreEvent[],
-        total: r.total,
-        omittedFinishedTurns: r.omittedFinishedTurns,
+        events: trimmed.events,
+        total: hasEarlier
+          ? Math.max(r.total, trimmed.events.length + 1)
+          : trimmed.events.length,
+        omittedFinishedTurns:
+          r.omittedFinishedTurns + trimmed.omittedFinishedTurns,
         hasJournal: r.hasJournal,
         version: r.version,
         size: r.size,
@@ -435,10 +440,20 @@ export class PgThreadLog implements ThreadLog {
 
       const hasJournal = await this.hasUnsavedSteps(id);
 
+      const projected = projectEventsForView(
+        start > 0 ? all.slice(start) : all,
+      );
+
+      const trimmed = trimTailToByteBudget(projected);
+      const hasEarlier = start > 0 || trimmed.events.length < projected.length;
+
       return {
-        events: start > 0 ? all.slice(start) : all,
-        total: all.length,
-        omittedFinishedTurns,
+        events: trimmed.events,
+        total: hasEarlier
+          ? Math.max(all.length, trimmed.events.length + 1)
+          : trimmed.events.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
         hasJournal,
         version,
         size,
@@ -446,11 +461,19 @@ export class PgThreadLog implements ThreadLog {
     }
 
     const r = await this.queryEventTailRaw(id, limit);
+    const rawEvents = JSON.parse(r.bodyJson) as CoreEvent[];
+    const projected = projectEventsForView(rawEvents);
+    const trimmed = trimTailToByteBudget(projected);
+    const hasEarlier =
+      r.total > rawEvents.length || trimmed.events.length < projected.length;
 
     return {
-      events: JSON.parse(r.bodyJson) as CoreEvent[],
-      total: r.total,
-      omittedFinishedTurns: r.omittedFinishedTurns,
+      events: trimmed.events,
+      total: hasEarlier
+        ? Math.max(r.total, trimmed.events.length + 1)
+        : trimmed.events.length,
+      omittedFinishedTurns:
+        r.omittedFinishedTurns + trimmed.omittedFinishedTurns,
       hasJournal: r.hasJournal,
       version,
       size,
@@ -585,7 +608,7 @@ export class PgThreadLog implements ThreadLog {
       }
 
       return {
-        events,
+        events: projectEventsForView(events),
         total: totalRows[0]?.total ?? 0,
         hasMore,
         omittedFinishedTurns,
@@ -595,6 +618,43 @@ export class PgThreadLog implements ThreadLog {
     return this.sharedWriter
       ? this.sql.transaction(tx => runBefore(tx))
       : runBefore(this.sql);
+  }
+
+  async readEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    if (seqs.length === 0) return [];
+
+    if (!this.sharedWriter) {
+      const version = (await this.meta(id)).version;
+      if (version === 0) return [];
+      const cached = this.cachedText(id, version);
+
+      if (cached?.events !== undefined) {
+        const want = new Set(seqs);
+        const all = JSON.parse(cached.events) as CoreEvent[];
+
+        return all.filter(e => want.has(e.seq));
+      }
+    }
+
+    const valid = seqs.filter(s => Number.isInteger(s) && s >= 0);
+    if (valid.length === 0) return [];
+    const placeholders = valid.map((_, i) => `$${i + 3}`).join(', ');
+    const rows = await this.sql.query<{body: CoreEvent}>(
+      `select body
+       from thread_events
+       where account_id = $1 and thread_id = $2
+         and (
+           (seq is not null and seq in (${placeholders}))
+           or (seq is null and (body->>'seq')::bigint in (${placeholders}))
+         )
+       order by idx`,
+      [this.accountId, id, ...valid],
+    );
+
+    return rows.map(r => r.body);
   }
 
   async readHistory(id: string): Promise<History> {
@@ -813,27 +873,29 @@ export class PgThreadLog implements ThreadLog {
 
       const tailStart = prev.eventRefs.length;
 
-      if (
-        prev.openToolOutputCallIds.size > 0 ||
-        prev.finishedToolCallIds.size > 0
-      ) {
-        for (let i = tailStart; i < data.events.length; i++) {
-          const e = data.events[i]!;
+      for (let i = tailStart; i < data.events.length; i++) {
+        const e = data.events[i]!;
 
-          if (
-            e.type === 'tool.finished' &&
-            e.output !== undefined &&
-            prev.openToolOutputCallIds.has(e.callId)
-          ) {
-            return false;
-          }
+        if (e.type === 'tool.started' && e.input !== undefined) {
+          // A real tool.started may supersede a streaming placeholder saved in the prefix.
+          return false;
+        }
 
-          if (
-            e.type === 'tool.output' &&
-            prev.finishedToolCallIds.has(e.callId)
-          ) {
-            return false;
-          }
+        if (
+          (e.type === 'tool.finished' ||
+            (e.type === 'job.updated' && e.state !== 'running')) &&
+          e.output !== undefined &&
+          prev.openToolOutputCallIds.has(normalizeCallId(e.callId))
+        ) {
+          return false;
+        }
+
+        if (
+          e.type === 'tool.output' &&
+          (prev.finishedToolCallIds.has(normalizeCallId(e.callId)) ||
+            prev.openToolOutputCallIds.has(normalizeCallId(e.callId)))
+        ) {
+          return false;
         }
       }
 
@@ -1281,7 +1343,7 @@ export class PgThreadLog implements ThreadLog {
    * reducing dozens of round-trips per batch to a handful of statements.
    */
   async writeBatch(
-    entries: readonly {id: string; data: ThreadData}[],
+    entries: readonly {id: string; data: ThreadData; writer?: ThreadWriter}[],
   ): Promise<void> {
     if (entries.length === 0) return;
 
@@ -1316,8 +1378,9 @@ export class PgThreadLog implements ThreadLog {
     try {
       await this.sql.transaction(async tx => {
         const ids = prepared.map(e => e.id);
+        const writers = new Map(entries.map(e => [e.id, e.writer]));
         for (const id of [...ids].sort())
-          await this.runs.check(tx, id, undefined);
+          await this.runs.check(tx, id, writers.get(id));
         const idsArray = pgTextArray(ids);
 
         await tx.query(
@@ -2095,7 +2158,7 @@ export class PgThreadLog implements ThreadLog {
    * Full-text search over `thread_messages` using strict `websearch_to_tsquery` first, falling back to ranked OR
    * matching (requiring >= 2 matching terms for multi-term queries so single stop/generic words don't return junk).
    * Deduplicates to the highest-ranked hit per thread inside Postgres and returns `turn_num` so callers can jump
-   * straight to `read_history(thread_id, turn)`. Scoped by `account_id` (and RLS).
+   * straight to `mem.read_history({ thread_id, turn })`. Scoped by `account_id` (and RLS).
    */
   async search(options: ThreadSearchOptions): Promise<ThreadSearchHit[]> {
     const limit = Math.max(1, Math.min(options.limit ?? 20, 50));

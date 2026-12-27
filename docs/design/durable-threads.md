@@ -190,11 +190,21 @@ In the cloud, one small sweeper runs this across all accounts (seeing only threa
 
 **A question from inside a script or a subagent** is the exception: the half-run script lives in memory and can't be saved. If the process dies there, the script counts as cut off, its question is closed, and the agent asks again.
 
+Scripts are how the agent runs commands and edits files, so that is the usual case for approving those. Tools the model calls itself, such as asking the user or a connected service, wait across a restart.
+
+## The computer and the cloud
+
+A signed-in computer keeps its own threads and works offline; background sync copies whole conversations between it and the account's cloud storage. So there are two stores, and **one owner at a time holds within each**: among the processes on a computer, and among the cloud's servers, the web and the phone.
+
+- **What syncs is a finished turn.** Steps, questions and the inbox stay in the store where the turn runs. An answer, a message or a stop reaches a running turn from anywhere that uses the same store, so not from the phone to a turn on the computer.
+- **A copy only lands between turns.** Storage refuses it, in the same transaction that saves it, while a turn is running, waiting or cut off there. The copy isn't lost: a download is fetched again after the turn, and an upload is kept, also across a restart, until the cloud says its turn ended.
+- **Both sides worked on the thread:** when the other side has events the copy never saw, both are kept, and the cloud's becomes a thread of its own marked as a conflict.
+
 ## Losing the thread vs losing the connection
 
 Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error codes (matching `REV_CONFLICT`), cleanly separated from transient 5xx/network failures:
 
-- **Lost the thread (`NOT_OWNER`):** A laptop sleeps and another device takes over (even if it already finished and released). When the laptop wakes — or the moment an SSE change event arrives for a thread it is running — its `renew` or `append` gets `NOT_OWNER`. It cancels immediately, suppresses all local events/saves/memory callbacks, drops its in-memory copy, and reloads from `thread_log_entries`. If nobody took over while it slept, `renew` succeeds and it carries on seamlessly.
+- **Lost the thread (`NOT_OWNER`):** A process is paused, such as by sleep, and another one on the same store takes over (even if it already finished and released). When the first one wakes — or the moment an SSE change event arrives for a thread it is running — its `renew` or `append` gets `NOT_OWNER`. It cancels immediately, suppresses all local events/saves/memory callbacks, drops its in-memory copy, and reloads from `thread_log_entries`. If nobody took over while it slept, `renew` succeeds and it carries on seamlessly.
 - **Lost the connection (5xx / timeout):** `append(owner, seq, entries)` is idempotent on `(owner, seq)`, so it retries with backoff for up to 30 seconds without aborting the turn. If the network stays dead past 30 seconds, the run stops locally before its next step and waits to be picked up once reachable.
 
 ## Waiting for a model
@@ -211,7 +221,7 @@ Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error co
 Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolling deploys keep working without downtime or destructive migrations:
 
 - **Purely additive Migration 20:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) stay untouched, so upgrades and Cloud Run rollbacks never break existing schemas or data.
-- **Desktop local storage:** Desktop already runs embedded Postgres by default (`serverFlag` defaults to `true`); any legacy `files` install auto-copies into embedded Postgres on boot via existing `openStorage`.
+- **Desktop local storage:** the desktop app keeps its data in files, where one process holds the data folder; embedded Postgres is an option. The same rules (`run-rules.ts`) decide for both.
 - **Lazy per-thread cutover (no startup migration stall):** Existing threads are **not** bulk-rewritten at boot. They stay readable as-is; the first `put` or `take` on a legacy thread folds any leftover `thread_journal` once and seeds its `thread_runs` row with a `seed` entry (`next_seq = last_seq + 1`).
 - **Keep existing read/search features working during transition:** On `append(..., finish)` (and `summary`/`rewind`), project the newly appended messages/events into `thread_messages`, `thread_events`, and `thread_logs` inside the same transaction. That keeps `memory_api` Postgres FTS (`search_tsv`, `turn_num`, `occurred_at`), `readTurnWindow`, `listTurnSummaries`, `manifestSummary()` cloud sync, and thread bundle export/import working with **zero** breakage until legacy tables are retired in a later cleanup.
 - **Rolling deploy version skew (`RemoteStorage` HTTP RPC):**
@@ -232,32 +242,32 @@ Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolli
 - **That a tool ran exactly once.** A command cut off mid-flight may have taken effect. Werk never repeats an interrupted tool blindly; it tells the model to check state first.
 - **That a run stops the instant it loses the thread.** A tool already running may finish locally; its result is refused by storage.
 - **The reply being streamed at the moment of a crash.** It is asked for again.
-- **Offline multi-master merge for signed-in cloud accounts.** Local-only desktop runs use embedded Postgres and work 100% offline. Signed-in multi-device accounts use Cloud Postgres as the single source of truth (surviving transient 30s drops, not arbitrary offline divergence).
+- **Merging what the computer and the cloud each did to one thread at the same time.** Both are kept, as two threads.
 
 ## Why this shape
 
-| Choice                                      | Why                                                                                                                                                                 |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The database refuses old owners             | A paused process can't know it was paused, so checking first isn't enough ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)) |
-| Fresh `owner` per `take`                    | Makes delayed writes or releases from an earlier run mathematically unable to touch a later run                                                                     |
-| One append-only log                         | Saving a step is one small insert. Nothing to fold after a crash, nothing to overwrite, and `seq > cursor` gives free sync                                          |
-| Atomic `append(..., finish \| wait)`        | Eliminates the crash window between ending/pausing a run and releasing the thread, and prevents unseen inbox races                                                  |
-| Saved results, never re-run steps           | A model gives a different answer each time, so replaying code can't rebuild a run                                                                                   |
-| One inbox for everything                    | Steering, approvals, answers, stop and new messages need the same promise: kept, ordered, and used once from any device                                             |
-| Local OS socket alongside DB lease          | Gives `<50ms` recovery after a local crash without giving up multi-device / Cloud Run safety                                                                        |
-| Postgres everywhere, embedded on a computer | One SQL implementation to get right, and additive tables keep existing installs and FTS views working untouched                                                     |
+| Choice                                  | Why                                                                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The database refuses old owners         | A paused process can't know it was paused, so checking first isn't enough ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)) |
+| Fresh `owner` per `take`                | Makes delayed writes or releases from an earlier run mathematically unable to touch a later run                                                                     |
+| One append-only log                     | Saving a step is one small insert. Nothing to fold after a crash, nothing to overwrite, and `seq > cursor` gives free sync                                          |
+| Atomic `append(..., finish \| wait)`    | Eliminates the crash window between ending/pausing a run and releasing the thread, and prevents unseen inbox races                                                  |
+| Saved results, never re-run steps       | A model gives a different answer each time, so replaying code can't rebuild a run                                                                                   |
+| One inbox for everything                | Steering, approvals, answers, stop and new messages need the same promise: kept, ordered, and used once from any device                                             |
+| Local OS socket alongside DB lease      | Gives `<50ms` recovery after a local crash without giving up multi-device / Cloud Run safety                                                                        |
+| One set of rules for every storage type | Files and Postgres apply the same pure functions, so there is one copy to get right, and additive tables keep existing installs and FTS views working untouched     |
 
 ## Compared with the others
 
 From reading their source on 2026-12-24.
 
-|                 | One writer                                | Continues by itself                        | Across devices           |
-| --------------- | ----------------------------------------- | ------------------------------------------ | ------------------------ |
-| Codex           | File lock                                 | Yes, in its background server              | One computer             |
-| OpenCode        | Claim saved at start                      | Yes, up to 10 tries                        | One server               |
-| T3 Code         | Named owner on queued work                | Yes, by a setting                          | One server               |
-| Pi (Durable)    | One process per session                   | Yes, stops after 5 without progress        | One process              |
-| **This design** | **Per-run token checked on every append** | **Yes, stops after 5 cut-offs in one run** | **Any device or server** |
+|                 | One writer                                | Continues by itself                        | Across devices             |
+| --------------- | ----------------------------------------- | ------------------------------------------ | -------------------------- |
+| Codex           | File lock                                 | Yes, in its background server              | One computer               |
+| OpenCode        | Claim saved at start                      | Yes, up to 10 tries                        | One server                 |
+| T3 Code         | Named owner on queued work                | Yes, by a setting                          | One server                 |
+| Pi (Durable)    | One process per session                   | Yes, stops after 5 without progress        | One process                |
+| **This design** | **Per-run token checked on every append** | **Yes, stops after 5 cut-offs in one run** | **Any process on a store** |
 
 ## How we know it works
 
@@ -290,6 +300,7 @@ All of these run in CI on every change. Take any one rule out, such as checking 
 | The design: every order of crashes, sleeps and repeats        | [`DurableThreads.tla`](durable-threads/DurableThreads.tla)                    | `node scripts/check-durable-threads.mjs`            |
 | The rules that ship, in every order                           | `packages/host/test/run-rules-exhaustive.test.ts`                             | `pnpm --filter @n8n-werk/host test`                 |
 | Every storage type giving the same answers                    | `packages/host/test/thread-runs.test.ts`                                      | the same, with `LOOP_TEST_PG_URL` for real Postgres |
+| The computer and the cloud each running turns on one thread   | `packages/host/test/sync-turns.test.ts`, `apps/server/test/devices.test.ts`   | the same                                            |
 | No step lost or run twice, killed at every save               | `packages/host/test/crash.test.ts`                                            | the same                                            |
 | Questions, steering, stops and takeovers between devices      | `packages/host/test/durable-runs.test.ts`, `apps/server/test/devices.test.ts` | the same, and `pnpm --filter @n8n-werk/server test` |
 | Existing installs: release 0.1.104 and this app, taking turns | `apps/server/compat/older-app.test.ts`                                        | `pnpm --filter @n8n-werk/server test:older-app`     |

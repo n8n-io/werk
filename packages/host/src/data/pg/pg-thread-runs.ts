@@ -502,6 +502,8 @@ export class PgThreadRuns implements ThreadRuns {
 
     if (writer && (await this.savedVersion(tx, id)) !== writer.version)
       throw new ThreadMovedError(id);
+    if (writer?.betweenTurns && locked && locked.run.state !== 'idle')
+      throw new ThreadMovedError(id);
     if (locked && locked.run.state !== 'idle')
       await this.save(tx, id, onReplaced(locked.run));
   }

@@ -292,3 +292,31 @@ test('projectAppTool forwards scripts and hooks in update action', async () => {
     hooks: [{trigger: 'worktree:create', command: 'pnpm install'}],
   });
 });
+
+test('placesWorked inspects run_script scriptSteps for file edits and shell commands', () => {
+  const worked = placesWorked([
+    {
+      tool: 'run_script',
+      input: {title: 'work in other repo', code: 'return true;'},
+      meta: {
+        scriptSteps: [
+          {tool: 'read_file', subject: '/ignored/read.ts', status: 'ok'},
+          {tool: 'edit_file', subject: '/other/project/a.ts', status: 'ok'},
+          {tool: 'write_file', subject: '/other/project/b.ts', status: 'ok'},
+          {
+            tool: 'run_command',
+            subject: 'cd /third/repo && git -C ~/fourth status',
+            status: 'ok',
+          },
+        ],
+      },
+    },
+  ]);
+
+  assert.deepEqual(worked, [
+    '/other/project/a.ts',
+    '/other/project/b.ts',
+    '/third/repo',
+    '~/fourth',
+  ]);
+});

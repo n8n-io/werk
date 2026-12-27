@@ -27,6 +27,11 @@ import {
   parseMcpFile,
 } from '@n8n-werk/mcp';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {
+  PaneCommand,
+  PaneCommandAck,
+  ThreadUiLayout,
+} from '@n8n-werk/protocol/host-api/panes';
 import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 import type {
   ModelPricing,
@@ -70,6 +75,7 @@ import type {InboxItem} from './data/runs/thread-runs';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import {watchThreadAt} from './dir-watch';
+import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
@@ -129,6 +135,7 @@ import {
   attributeCommitThread,
 } from './triggers/git-commit-watch';
 import {LoopTriggerSource} from './triggers/loop-source';
+import {ModTriggerSource} from './triggers/mod-source';
 import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
 import {
@@ -252,6 +259,8 @@ export class AppContext {
 
   /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
+  /** Events emitted by active host mods for bots' triggers. */
+  readonly modEvents: ModTriggerSource = new ModTriggerSource();
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
   /** The canvas style the user named for each project. */
@@ -380,6 +389,7 @@ export class AppContext {
     readonly storage: Storage,
     mcpStore: McpConfigStore | undefined,
     private readonly processSocket?: ProcessSocket,
+    private readonly refreshMcpConfig?: () => Promise<boolean>,
   ) {
     settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
@@ -477,6 +487,7 @@ export class AppContext {
     );
 
     this.triggers.add(this.loopEvents);
+    this.triggers.add(this.modEvents);
 
     // A deleted thread's schedules go with it, however it was deleted.
     store.onDeleted = id => {
@@ -1212,7 +1223,7 @@ export class AppContext {
     processSocket?: ProcessSocket,
   ): Promise<AppContext> {
     // Empty storage normally triggers legacy file migration. Hosts that override MCP never open or migrate it.
-    const mcpStore = env.mcp
+    const mcpOpened = env.mcp
       ? undefined
       : await openMcpConfig(storage, Boolean(env.cloudOnly));
 
@@ -1222,8 +1233,9 @@ export class AppContext {
       env,
       events,
       storage,
-      mcpStore,
+      mcpOpened?.store,
       processSocket,
+      mcpOpened?.refresh,
     );
 
     // Warm the active thread's tail in parallel with subsystem opens so the first sessionView() is instant.
@@ -1271,6 +1283,7 @@ export class AppContext {
     (ctx as {bots: Bots}).bots = bots;
     (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
+    todos.onChanged(() => mods.notifyTasksChanged());
     moveOldAutomations(ctx);
     ctx.bots.start();
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;
@@ -1577,6 +1590,7 @@ export class AppContext {
     threadId: string | null,
     skillDirs: readonly string[] = [],
     toolOutputFiles?: Set<string>,
+    placementOverride?: 'local' | 'cloud',
   ) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
@@ -1623,6 +1637,7 @@ export class AppContext {
       botRules,
       botDir,
       readOnly,
+      placementOverride,
     );
 
     return {
@@ -1681,6 +1696,11 @@ export class AppContext {
     await this.store.refreshAsync();
     this.threads.runs.checkAll();
     if (await this.settings.refresh()) this.threads.invalidateAll();
+
+    if (await this.refreshMcpConfig?.()) {
+      void this.mcpService?.start().catch(() => {});
+    }
+
     this.follows?.sync();
     this.botEvents?.sync();
   }
@@ -1811,6 +1831,31 @@ export class AppContext {
   }
 
   /**
+   * Default placement for a new thread in `projectId`: `'cloud'` on a cloud-only host, or on a server with a folder
+   * root when the workspace has only repositories (so there is no local folder here to work in) and cloud placement is
+   * available.
+   */
+  defaultPlacementFor(projectId: string | null): 'local' | 'cloud' {
+    if (this.env.cloudOnly) return 'cloud';
+
+    if (
+      this.env.foldersRoot &&
+      projectId &&
+      this.placements().includes('cloud')
+    ) {
+      const p = this.store.project(projectId);
+      if (
+        p &&
+        p.sources.length > 0 &&
+        !p.sources.some(s => s.kind === 'folder')
+      )
+        return 'cloud';
+    }
+
+    return 'local';
+  }
+
+  /**
    * Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local), as a
    * sub-thread of `parentId` when given.
    */
@@ -1822,6 +1867,10 @@ export class AppContext {
     parentId: string | null = null,
     groupId?: string,
   ): void {
+    if (placement === 'local' && !worktreeId && projectId) {
+      placement = this.defaultPlacementFor(projectId);
+    }
+
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
     const sessionReady = new Promise<void>(resolve => {
@@ -1959,6 +2008,94 @@ export class AppContext {
       this.broadcastWorkspace();
   }
 
+  /** Latest pane & sidebar UI layout reported by the renderer, keyed by thread ID. */
+  private readonly threadLayouts = new Map<string, ThreadUiLayout>();
+
+  /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
+  private readonly agentLayoutActionAt = new Map<string, number>();
+
+  /** Pending renderer acknowledgments for host-issued PaneCommands. */
+  private readonly pendingPaneAcks = new Map<
+    string,
+    {
+      resolve: (ack: {ok: boolean; error?: string}) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  private paneReqSeq = 0;
+
+  /** Dispatches a PaneCommand to the renderer and waits for its acknowledgment. */
+  dispatchPaneCommand(
+    command: PaneCommand,
+  ): Promise<{ok: boolean; error?: string}> {
+    this.paneReqSeq += 1;
+    const requestId = `pane-${Date.now()}-${this.paneReqSeq}`;
+
+    // Browser opens wait for navigation (up to 30s); other pane commands complete quickly.
+    const timeoutMs =
+      command.action === 'open' && command.target.kind === 'browser'
+        ? 35_000
+        : 5_000;
+
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.pendingPaneAcks.delete(requestId);
+        resolve({
+          ok: false,
+          error:
+            'Renderer did not acknowledge the pane command (the thread may not be active in the UI).',
+        });
+      }, timeoutMs);
+
+      this.pendingPaneAcks.set(requestId, {resolve, timer});
+      this.events.push('paneCommand', {...command, requestId});
+    });
+  }
+
+  ackPaneCommand(ack: PaneCommandAck): void {
+    const pending = this.pendingPaneAcks.get(ack.requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingPaneAcks.delete(ack.requestId);
+    pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
+  }
+
+  setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
+    // Refresh insertion order for true LRU eviction.
+    this.threadLayouts.delete(threadId);
+    this.threadLayouts.set(threadId, layout);
+
+    if (this.threadLayouts.size > 200) {
+      const oldest = this.threadLayouts.keys().next().value;
+      if (oldest && oldest !== threadId) this.threadLayouts.delete(oldest);
+    }
+  }
+
+  threadLayout(threadId: string): ThreadUiLayout | undefined {
+    return this.threadLayouts.get(threadId);
+  }
+
+  clearThreadLayout(threadId: string): void {
+    this.threadLayouts.delete(threadId);
+    this.agentLayoutActionAt.delete(threadId);
+  }
+
+  markAgentLayoutAction(threadId: string): void {
+    this.agentLayoutActionAt.delete(threadId);
+    this.agentLayoutActionAt.set(threadId, Date.now());
+
+    if (this.agentLayoutActionAt.size > 200) {
+      const oldest = this.agentLayoutActionAt.keys().next().value;
+      if (oldest && oldest !== threadId)
+        this.agentLayoutActionAt.delete(oldest);
+    }
+  }
+
+  agentLayoutActionTime(threadId: string): number {
+    return this.agentLayoutActionAt.get(threadId) ?? 0;
+  }
+
   /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */
   threadCovered = false;
 
@@ -1999,7 +2136,7 @@ export class AppContext {
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }
@@ -2013,7 +2150,7 @@ export class AppContext {
 async function openMcpConfig(
   storage: Storage,
   cloudOnly: boolean,
-): Promise<McpConfigStore> {
+): Promise<{store: McpConfigStore; refresh: () => Promise<boolean>}> {
   const name = 'mcp/servers.json';
   let cached = await storage.documents.read(name);
 
@@ -2050,7 +2187,16 @@ async function openMcpConfig(
     },
   };
 
-  return new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly});
+  return {
+    store: new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly}),
+    refresh: async () => {
+      const next = await storage.documents.read(name);
+      if (next === cached) return false;
+      cached = next;
+
+      return true;
+    },
+  };
 }
 
 /** A message without what only the queue keeps of it. */

@@ -37,7 +37,10 @@ export function CommentsMessageCard({
         <span className="type-caption font-normal text-muted-ink">· {n}</span>
       </div>
       {message.note && (
-        <p className="px-4 pb-2.5 type-body whitespace-pre-wrap wrap-break-word text-ink">
+        <p
+          dir="auto"
+          className="px-4 pb-2.5 type-body whitespace-pre-wrap wrap-break-word text-ink [unicode-bidi:plaintext]"
+        >
           {message.note}
         </p>
       )}
@@ -96,7 +99,10 @@ function QuoteRow({
       </div>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
         {item.comment && (
-          <p className="type-small leading-snug whitespace-pre-wrap wrap-break-word text-ink">
+          <p
+            dir="auto"
+            className="w-full type-small leading-snug whitespace-pre-wrap wrap-break-word text-ink [unicode-bidi:plaintext]"
+          >
             {item.comment}
           </p>
         )}

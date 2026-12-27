@@ -94,6 +94,7 @@ export function MentionChip({m}: {m: Mention}): ReactElement {
 
   return (
     <span
+      dir="ltr"
       className={chipClass}
       style={chipStyle(m, dir)}
       title={chipTitle(m)}

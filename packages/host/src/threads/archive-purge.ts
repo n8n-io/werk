@@ -134,6 +134,7 @@ export async function destroyThread(
   ctx.agentReviews.removeReviewers(id);
   ctx.threads.discard(id);
   ctx.queue.clear(id);
+  ctx.clearThreadLayout(id);
   await ctx.store.deleteThread(id);
 
   if (ctx.storage.blobs) {

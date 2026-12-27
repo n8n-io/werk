@@ -53,6 +53,23 @@ test('a custom model is priced at what the user entered, a catalog one from mode
   assert.equal(modelPrice(catalog, {...custom(), modelId: first!.id}), null);
 });
 
+test('a model an endpoint discovered is priced at the rates it listed, a catalog price winning', () => {
+  const rates = {input: 2.5, output: 10};
+  const discovered: ModelConfig = {
+    ...custom(),
+    source: 'catalog',
+    providerId: 'custom',
+    modelId: 'qwen3.8-flash-next',
+    price: rates,
+  };
+
+  assert.deepEqual(modelPrice(catalog, discovered), rates);
+  assert.equal(modelPrice(catalog, {...discovered, price: undefined}), null);
+
+  // A model the catalog lists keeps its catalog price.
+  assert.deepEqual(modelPrice(catalog, {...sonnet, price: rates}), first!.cost);
+});
+
 test("a hand-edited price that doesn't parse counts as none", () => {
   for (const bad of [
     {input: 'three', output: 15},

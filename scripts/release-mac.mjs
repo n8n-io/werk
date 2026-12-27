@@ -108,7 +108,11 @@ if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
 
 // The CLI, at the same version (apps/cli/scripts/package.mjs reads it from this package.json): one tarball for every
 // platform, as npm installs its native dependencies where it lands.
-run('pnpm', ['--filter', '@n8n-werk/cli', 'package']);
+run('pnpm', ['--filter', '@n8n-werk/cli', 'package'], {
+  N8N_WERK_RELEASE_BUILD: '1',
+  N8N_LOOP_RELEASE_BUILD: '1',
+});
+
 const cli = join(repoRoot, 'apps/cli/out', `werk-cli-${version}.tgz`);
 
 const dist = join(root, 'dist');

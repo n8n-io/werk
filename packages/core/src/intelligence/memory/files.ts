@@ -9,9 +9,18 @@ import type {ToolSpec} from '../tool-view.ts';
 /** Most files an observation tracks, the most recently used. */
 const MAX_FILES = 40;
 
+const SCRIPT_FILE_TOOLS = new Set([
+  'read_file',
+  'write_file',
+  'edit_file',
+  'multi_edit',
+  'batch_edit',
+]);
+
 /**
  * The workspace files the agent read or changed in `messages`, most recently used last: whatever each call's tool says
- * it touches (`Tool.files`). `toolFor` finds a tool by the name the model called it by.
+ * it touches (`Tool.files`), plus files recorded in `run_script` `scriptSteps`. `toolFor` finds a tool by the name
+ * the model called it by.
  */
 export function touchedFiles(
   messages: readonly ModelMessage[],
@@ -19,20 +28,48 @@ export function touchedFiles(
 ): string[] {
   const seen = new Set<string>();
 
+  const record = (path: string) => {
+    // Re-adding moves it to the end, so the most recently used are kept.
+    seen.delete(path);
+    seen.add(path);
+  };
+
   for (const m of messages) {
-    if (m.role !== ROLE.assistant || typeof m.content === 'string') continue;
+    if (typeof m.content === 'string') continue;
 
-    for (const part of m.content) {
-      if (part.type !== PART.toolCall) continue;
-      const tool = toolFor(part.toolName);
-      if (!tool?.files) continue;
-      const parsed = tool.parse(part.input);
-      if (!parsed.ok) continue;
+    if (m.role === ROLE.assistant) {
+      for (const part of m.content) {
+        if (part.type !== PART.toolCall) continue;
+        const tool = toolFor(part.toolName);
+        if (!tool?.files) continue;
+        const parsed = tool.parse(part.input);
+        if (!parsed.ok) continue;
+        for (const path of tool.files(parsed.input)) record(path);
+      }
+    } else if (m.role === ROLE.tool) {
+      for (const part of m.content) {
+        if (part.type !== PART.toolResult) continue;
+        const rokura = (
+          part.providerOptions as
+            | {rokura?: {scriptSteps?: unknown[]}}
+            | undefined
+        )?.rokura;
 
-      for (const path of tool.files(parsed.input)) {
-        // Re-adding moves it to the end, so the most recently used are kept.
-        seen.delete(path);
-        seen.add(path);
+        if (!Array.isArray(rokura?.scriptSteps)) continue;
+
+        for (const raw of rokura.scriptSteps) {
+          if (!raw || typeof raw !== 'object') continue;
+          const step = raw as Record<string, unknown>;
+
+          if (
+            typeof step.tool === 'string' &&
+            SCRIPT_FILE_TOOLS.has(step.tool) &&
+            typeof step.subject === 'string' &&
+            step.subject &&
+            step.status === 'ok'
+          )
+            record(step.subject);
+        }
       }
     }
   }

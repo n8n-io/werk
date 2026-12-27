@@ -30,6 +30,15 @@ export interface ServerBridge {
   closePlace(place: unknown): void;
   closeProject(projectId: string): void;
   onAccountUnauthorized?: () => void;
+  onAccountSyncProgress?: (
+    progress:
+      | import('@n8n-werk/protocol/host-api/types').AccountSyncProgress
+      | undefined,
+  ) => void;
+  onAccountSyncState?: (
+    state: import('@n8n-werk/host/desktop').CloudSyncState,
+    error?: string,
+  ) => void;
 }
 
 /** Restarts after a crash wait this long, doubling each time it crashes again soon after starting. */
@@ -116,6 +125,15 @@ export class ServerProcess {
     if (!this.peer) throw new Error('The server is not running.');
 
     return this.peer.call(name, args) as Promise<T>;
+  }
+
+  /** Updates the saved remote storage config so any future crash-restart uses the latest account state. */
+  setRemoteStorage(remoteStorage: ServerStart['remoteStorage']): void {
+    if (!this.config) return;
+
+    this.config = remoteStorage
+      ? {...this.config, remoteStorage}
+      : {...this.config, remoteStorage: undefined};
   }
 
   /** Tells the running server, if there is one. */
@@ -224,10 +242,10 @@ export class ServerProcess {
       `exited with code ${code} after ${ran} ms; restarting in ${wait} ms`,
     );
 
-    const config = this.config;
     this.restartTimer = setTimeout(() => {
       this.restartTimer = undefined;
-      this.start(config).then(this.onRestart, () => {});
+      if (this.stopping || !this.config) return;
+      this.start(this.config).then(this.onRestart, () => {});
     }, wait);
   }
 
@@ -272,6 +290,30 @@ export class ServerProcess {
         this.bridge.onAccountUnauthorized?.();
 
         return;
+      case 'accountSyncProgress':
+        this.bridge.onAccountSyncProgress?.(
+          payload as
+            | import('@n8n-werk/protocol/host-api/types').AccountSyncProgress
+            | undefined,
+        );
+
+        return;
+
+      case 'accountSyncState': {
+        const info = payload as
+          | {
+              state: import('@n8n-werk/host/desktop').CloudSyncState;
+              error?: string;
+            }
+          | undefined;
+
+        if (info) {
+          this.bridge.onAccountSyncState?.(info.state, info.error);
+        }
+
+        return;
+      }
+
       case 'telemetryEnabled':
         setMainTelemetryEnabled(Boolean(payload));
     }

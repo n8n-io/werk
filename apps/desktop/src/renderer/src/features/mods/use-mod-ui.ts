@@ -52,6 +52,8 @@ export interface ModUiContextValue {
     threadId: string | undefined,
     url: unknown,
   ) => Promise<void>;
+  /** Currently active workspace ID in the desktop shell, used to filter workspace-scoped mods. */
+  activeWorkspaceId?: string | null;
   snapshot: ModUiSnapshot;
   /** True once the initial modsUiList() call has resolved. */
   loaded: boolean;
@@ -80,6 +82,19 @@ export const ModUiContext = createContext<ModUiContextValue>({
 
 export function useModUiContext(): ModUiContextValue {
   return useContext(ModUiContext);
+}
+
+/** Whether a mod in the current UI snapshot is enabled for the given workspace. */
+export function isModEnabledForWorkspace(
+  snapshot: Pick<ModUiSnapshot, 'enabledWorkspaces'>,
+  modId: string,
+  workspaceId?: string | null,
+): boolean {
+  const scoped = snapshot.enabledWorkspaces?.[modId];
+  if (scoped === undefined) return true;
+  if (!workspaceId) return false;
+
+  return scoped.includes(workspaceId);
 }
 
 const SAFE_MONO_SVG_URI =
@@ -221,6 +236,9 @@ export function useModUi(enabled = true): ModUiContextValue {
       ...(snap.artifacts ?? []).map(
         a => `a:${a.modId}:${a.id}:${a.title}:${a.version}`,
       ),
+      ...Object.entries(snap.enabledWorkspaces ?? {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([modId, ids]) => `w:${modId}:${ids.join(',')}`),
     ].join('|');
 
   const syncSnapshot = useCallback(

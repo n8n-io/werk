@@ -93,11 +93,14 @@ export const ModPermission = z.enum([
   'bots.read',
   'bots.events',
   'bots.prompt',
+  'bots.triggers',
   'ui.slots',
   'browser.open',
   'workspace.read',
   'mcp.read',
   'mcp.write',
+  'tasks.read',
+  'tasks.write',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
@@ -151,6 +154,12 @@ export interface ModGroup {
   name: string;
 }
 
+export interface ModWorkspaceOption {
+  id: string;
+  name: string;
+  isBot?: boolean;
+}
+
 export interface ModFile {
   name: string;
   content: string;
@@ -177,6 +186,43 @@ export interface ModMcpSlotBindingView {
   boundServers: string[];
 }
 
+/** Identifier for a bot trigger event registered by a host mod. */
+export const ModTriggerEventId = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+export type ModTriggerEventId = z.infer<typeof ModTriggerEventId>;
+
+/** One selectable option for a mod trigger event field. */
+export const ModTriggerFieldOption = z.object({
+  value: z.string().min(1).max(200),
+  label: z.string().min(1).max(80),
+  description: z.string().max(240).optional(),
+});
+export type ModTriggerFieldOption = z.infer<typeof ModTriggerFieldOption>;
+
+/** One filterable field on a mod trigger event, shown as a picker in Bot Settings and to bots. */
+export const ModTriggerFieldSpec = z.object({
+  key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/),
+  label: z.string().min(1).max(80),
+  /** How the picker reads with nothing picked, e.g. "Any environment". */
+  any: z.string().min(1).max(80).optional(),
+  /** Known values shown in a dropdown picker; when omitted, users and bots can still match by exact value. */
+  options: z.array(ModTriggerFieldOption).max(50).optional(),
+  /** True when values are workspace/project IDs. */
+  projects: z.boolean().optional(),
+});
+export type ModTriggerFieldSpec = z.infer<typeof ModTriggerFieldSpec>;
+
+/** One trigger event type a host mod registers for bots to listen to. */
+export const ModTriggerEventSpec = z.object({
+  id: ModTriggerEventId,
+  label: z.string().min(1).max(80),
+  description: z.string().max(240).optional(),
+  fields: z.array(ModTriggerFieldSpec).max(10).optional(),
+  example: z.string().max(240).optional(),
+});
+export type ModTriggerEventSpec = z.infer<typeof ModTriggerEventSpec>;
+
 export interface ModView {
   id: string;
   name: string;
@@ -188,6 +234,8 @@ export interface ModView {
   folderPath: string;
   groupId: string;
   enabled: boolean;
+  /** Workspace IDs where this mod is enabled; absent means enabled for all workspaces. */
+  enabledWorkspaces?: string[];
   approved: boolean;
   status: ModStatus;
   error?: string;
@@ -196,16 +244,21 @@ export interface ModView {
   mcp?: Record<string, string[]>;
   mcpSlots?: ModMcpSlotBindingView[];
   settings: ModSettingView[];
+  /** Stored per-workspace setting overrides, keyed by workspace ID then setting key. */
+  workspaceSettings?: Record<string, Record<string, ModSettingValue>>;
   secrets: ModSecretView[];
   hasHost: boolean;
   rpcMethods: string[];
   tools: string[];
+  triggerEvents: ModTriggerEventSpec[];
   files: ModFile[];
 }
 
 export interface ModsView {
   mods: ModView[];
   groups: ModGroup[];
+  /** Available workspaces that a mod can be scoped to. */
+  workspaces: ModWorkspaceOption[];
   paused: boolean;
   userDir: string;
 }
@@ -215,6 +268,13 @@ export const ModSetEnabledInput = z.object({
   enabled: z.boolean(),
 });
 export type ModSetEnabledInput = z.infer<typeof ModSetEnabledInput>;
+
+export const ModSetWorkspacesInput = z.object({
+  id: ModId,
+  /** Workspace IDs where this mod is enabled, or `null` for all workspaces. */
+  workspaceIds: z.array(z.string().min(1).max(120)).max(200).nullable(),
+});
+export type ModSetWorkspacesInput = z.infer<typeof ModSetWorkspacesInput>;
 
 export const ModSetGroupInput = z.object({
   id: ModId,
@@ -231,7 +291,9 @@ export type ModSetSecretsInput = z.infer<typeof ModSetSecretsInput>;
 
 export const ModSetSettingsInput = z.object({
   id: ModId,
-  /** Map of setting key -> new value (`null` resets the key to its manifest default). */
+  /** When set, saves or resets setting overrides for this workspace only. */
+  workspaceId: z.string().min(1).max(120).optional(),
+  /** Map of setting key -> new value (`null` resets the key to its global value or manifest default). */
   settings: z.record(z.string(), z.union([ModSettingValue, z.null()])),
 });
 export type ModSetSettingsInput = z.infer<typeof ModSetSettingsInput>;
@@ -257,6 +319,7 @@ export const ModRpcInput = z.object({
   id: ModId,
   method: z.string().min(1).max(80),
   payload: z.unknown().optional(),
+  workspaceId: z.string().min(1).max(120).optional(),
 });
 export type ModRpcInput = z.infer<typeof ModRpcInput>;
 
@@ -430,6 +493,8 @@ export interface ModStatusPillContribution {
   detail?: string;
   icon?: string;
   tone?: ModUiTone;
+  /** Only shown when this workspace is active; in every enabled workspace when absent. */
+  workspaceId?: string;
   rpcMethod?: string;
   rpcPayload?: unknown;
 }
@@ -445,6 +510,8 @@ export interface ModComposerBannerContribution {
   tone: ModUiTone;
   /** Only shown in this thread; in every thread when absent. */
   threadId?: string;
+  /** Only shown in this workspace; in every enabled workspace when absent. */
+  workspaceId?: string;
   action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
 }
 
@@ -452,6 +519,8 @@ export interface ModComposerBannerContribution {
 export interface ModUiSnapshot {
   /** Active mods allowed to open local tools in the signed-in browser. */
   browserOpenModIds?: string[];
+  /** Per-mod workspace allowlist for active mods restricted to specific workspaces (absent = all workspaces). */
+  enabledWorkspaces?: Record<string, string[]>;
   panels: ModPanelContribution[];
   railPages: ModRailContribution[];
   artifacts?: ModArtifactContribution[];
@@ -467,6 +536,7 @@ export interface ModUiSnapshot {
 /** Active UI context passed from the renderer when rendering a mod slot or running a mod UI action. */
 export const ModRenderContext = z.object({
   threadId: z.string().optional(),
+  workspaceId: z.string().optional(),
   projectId: z.string().optional(),
   workspacePath: z.string().optional(),
   branch: z.string().optional(),

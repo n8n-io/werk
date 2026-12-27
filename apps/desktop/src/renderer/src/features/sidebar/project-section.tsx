@@ -13,13 +13,28 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {ModMenuItems, useModUiContext} from '@/features/mods';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  useModUiContext,
+} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
+import {type ShortcutId, shortcutHint} from '@/lib/shortcuts';
 
 import {SidebarAction} from './sidebar-parts';
+
+/** A menu item's shortcut, as this platform shows it; nothing where it has none here. */
+export function MenuShortcut({id}: {id: ShortcutId}): ReactNode {
+  const hint = shortcutHint(id);
+
+  return hint ? (
+    <DropdownMenuShortcut className="pl-4">{hint}</DropdownMenuShortcut>
+  ) : null;
+}
 
 /** The project row's menu: everything you can do with it, including opening the edit page. */
 export function ProjectMenu({
@@ -38,7 +53,11 @@ export function ProjectMenu({
   /** Items after New thread: a project without git has the ones its folder row had. */
   extra?: ReactNode;
 }) {
-  const modMenus = useModUiContext().snapshot.workspaceMenus;
+  const {snapshot: modUi} = useModUiContext();
+  const modMenus = modUi.workspaceMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, project.id),
+  );
+
   const [source] = project.sources;
 
   return (
@@ -58,12 +77,14 @@ export function ProjectMenu({
           <DropdownMenuItem onClick={onNewThread}>
             <ComposeIcon size={13} />
             New thread
+            <MenuShortcut id="new-thread" />
           </DropdownMenuItem>
         )}
         {extra}
         <DropdownMenuItem onClick={onEdit}>
           <SettingsIcon size={13} />
           Workspace settings
+          <MenuShortcut id="workspace-settings" />
         </DropdownMenuItem>
         {threadIds && (
           <DropdownMenuItem
@@ -92,6 +113,7 @@ export function ProjectMenu({
               items={modMenus}
               kind="workspace-menu"
               context={{
+                workspaceId: project.id,
                 projectId: project.id,
                 workspacePath:
                   source?.kind === 'folder' ? source.path : undefined,

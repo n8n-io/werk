@@ -1,4 +1,8 @@
 import type {CoreEvent} from '@n8n-werk/protocol';
+import {
+  LEGACY_PREVIEW_SCHEME,
+  PREVIEW_SCHEME,
+} from '@n8n-werk/protocol/constants';
 import type {
   LocalApi,
   PortableApi,
@@ -231,11 +235,42 @@ export const local = (): LocalApi | undefined => {
 };
 
 /**
- * Turns a `rokura-preview://` URL into one this browser can load. The Electron app registers `rokura-preview:`
- * directly; the web client loads the same files through the cloud server's `/_preview/` route.
+ * How a provider's subscription signs in from here: `'host'` on the host's machine (the desktop app opens a browser;
+ * Claude Code takes the session it has), `'callback-url'` by pasting the URL a browser lands on, or `null` when it
+ * can't here. A Claude subscription is one person's, so it signs in only where the host's machine is the user's own: this
+ * computer, or one person's server.
  */
-export const previewSrc = (url: string): string =>
-  local() ? url : previewHttpUrl(url);
+export const subscriptionSignIn = (
+  provider: string,
+): 'host' | 'callback-url' | null => {
+  const caps = bridgeApi().capabilities;
+  if (caps?.local)
+    return provider === 'anthropic' || provider === 'openai' ? 'host' : null;
+  if (provider === 'openai') return 'callback-url';
+  if (provider === 'anthropic' && caps?.ownMachine) return 'host';
+
+  return null;
+};
+
+/** The server's folder for workspaces, when workspaces there can be folders inside it (typed as paths); undefined elsewhere. */
+export const serverFolders = (): string | undefined =>
+  bridgeApi().capabilities?.serverFolders || undefined;
+
+const LEGACY_PREVIEW_PREFIX = `${LEGACY_PREVIEW_SCHEME}://`;
+const PREVIEW_PREFIX = `${PREVIEW_SCHEME}://`;
+
+/**
+ * Turns a `werk-preview://` (or legacy `rokura-preview://` from an older remote host) URL into one this browser
+ * can load. The Electron app registers `werk-preview:` directly; the web client loads the same files through the
+ * cloud server's `/_preview/` route.
+ */
+export const previewSrc = (url: string): string => {
+  if (!local()) return previewHttpUrl(url);
+
+  return url.startsWith(LEGACY_PREVIEW_PREFIX)
+    ? `${PREVIEW_PREFIX}${url.slice(LEGACY_PREVIEW_PREFIX.length)}`
+    : url;
+};
 
 /** The calls for terminal tabs and their shells. */
 export type TerminalApi = Pick<

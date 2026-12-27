@@ -1,6 +1,7 @@
 import type {ToolProvider} from '../control/capabilities/providers.ts';
 import {runScriptTool} from '../control/capabilities/tools/run-script.ts';
 import type {ToolNamespace} from '../control/capabilities/tools/tool-catalog.ts';
+import type {PromptSection} from '../intelligence/context/system-prompt.ts';
 
 const SCRIPT_MODE_BODY = [
   'Use `run_script` (always with a short `title`) for file operations, image viewing (`fs.readImage`), shell commands, and multi-step MCP tasks. Use `Promise.all` for independent reads.',
@@ -9,9 +10,16 @@ const SCRIPT_MODE_BODY = [
   'For compacted or past thread history, use `history` inside `run_script` (chain search + read in one script, and return the relevant excerpts rather than guessing regexes over unseen prose; use JS filtering when the format is known, e.g. JSON/JSONL): `history.search(pattern, {threadId?, role?, tool?, newestFirst?, limit?})` -> `Array<{turn, step, role, tool?, toolCallId?, line}>` (newest-first), `history.list({turn?, threadId?, offset?, limit?, tail?})` -> `{totalTurns, turns}` or `{turn, totalSteps, steps}`, `history.read({toolCallId, threadId?})` -> `{turn, step, toolCallId, tool, input, output}` (`input` is the args object, `output` is the raw unclipped string), `history.read({turn, steps?, threadId?, includeToolResults?})` -> string.',
 ].join('\n');
 
+/** System prompt guidance for script mode (`run_script`). */
+export const SCRIPT_MODE_SECTION: PromptSection = {
+  slot: 'mcp',
+  title: 'Script mode',
+  body: SCRIPT_MODE_BODY,
+};
+
 /**
- * Script mode: `run_script` in place of the built-in file and command tools, with its guidance. `namespaces` are the
- * services its scripts can call, `liveNamespaces` the ones connected since the session started.
+ * Script mode: `run_script` with its guidance. `namespaces` are the services its scripts can call, `liveNamespaces` the
+ * ones connected since the session started.
  */
 export function scriptModeProvider(
   opts: {
@@ -20,13 +28,12 @@ export function scriptModeProvider(
   } = {},
 ): ToolProvider {
   return {
-    omitBuiltins: true,
     tools: {
       run_script: runScriptTool({
         namespaces: [...(opts.namespaces ?? [])],
         ...(opts.liveNamespaces && {liveNamespaces: opts.liveNamespaces}),
       }),
     },
-    sections: [{slot: 'mcp', title: 'Script mode', body: SCRIPT_MODE_BODY}],
+    sections: [SCRIPT_MODE_SECTION],
   };
 }

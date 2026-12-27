@@ -647,6 +647,33 @@ test('status calls made together share one read, but never one from before a git
   assert.notEqual(fresh, together[0], 'settled read is not reused');
   await fresh;
 
+  // A read still under way when workspace sources change isn't shared with the reads after it.
+  const beforeSourceChange = h.getWorktreeStatus(projectId);
+  const currentProject = ctx.store.project(projectId)!;
+  const originalSources = currentProject.sources.map(s =>
+    s.kind === 'folder'
+      ? {id: s.id, kind: 'folder' as const, path: s.path ?? ''}
+      : {id: s.id, kind: 'repo' as const, url: s.url, branch: s.branch},
+  );
+
+  ctx.store.updateProject(projectId, {
+    name: currentProject.name,
+    sources: [...originalSources, {kind: 'folder', path: join(work, '.git')}],
+  });
+
+  const afterSourceChange = h.getWorktreeStatus(projectId);
+  assert.notEqual(
+    afterSourceChange,
+    beforeSourceChange,
+    'source change invalidates in-flight status read',
+  );
+
+  await Promise.all([beforeSourceChange, afterSourceChange]);
+  ctx.store.updateProject(projectId, {
+    name: currentProject.name,
+    sources: originalSources,
+  });
+
   // A read still under way when the user's own switch lands isn't shared with the reads after it.
   const before = h.getWorktreeStatus(projectId);
   await h.checkoutLocal(projectId, 'side', 'local', undefined, true);

@@ -1,8 +1,8 @@
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
+  isPreviewMessageSource,
   pageFrameUrl,
-  PREVIEW_SCHEME,
   type PreviewMessage,
   type PreviewPage,
   previewThumbUrl,
@@ -552,7 +552,7 @@ function FitFrame({
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source === PREVIEW_SCHEME && msg.type === 'error')
+      if (isPreviewMessageSource(msg?.source) && msg.type === 'error')
         setError(msg.message);
     };
 
@@ -1329,7 +1329,7 @@ function PageArtifactView({
 
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== PREVIEW_SCHEME) return;
+      if (!isPreviewMessageSource(msg?.source)) return;
       const frames = root.current?.querySelectorAll('iframe') ?? [];
       const from = [...frames].find(f => f.contentWindow === e.source);
       if (!from) return;

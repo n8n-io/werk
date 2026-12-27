@@ -35,7 +35,15 @@ import {
 } from '../durable-file';
 import {fileVersion} from '../file-version';
 import {packHistory, unpackHistory} from '../thread-packing';
+import {compactEvents} from './event-compaction';
 import type {History, ThreadData} from './types';
+
+export {
+  compactEvents,
+  normalizeCallId,
+  projectEventsForView,
+  trimTailToByteBudget,
+} from './event-compaction';
 
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
@@ -110,6 +118,8 @@ export interface ThreadLog {
     hasMore: boolean;
     omittedFinishedTurns?: number;
   }>;
+  /** Reads specific saved events by their `seq` numbers (ascending by idx), used for lazy tool-detail hydration. */
+  readEventsBySeqs?(id: string, seqs: readonly number[]): Promise<CoreEvent[]>;
   /** Only the saved history, without reading events. */
   readHistory?(id: string): Promise<History>;
   /**
@@ -126,9 +136,9 @@ export interface ThreadLog {
     patch: ThreadLogPatch,
     writer?: ThreadWriter,
   ): Promise<ThreadLogPatchResult>;
-  /** Saves multiple threads in a single bulk transaction when supported by the backend. */
+  /** Saves multiple threads in a single bulk transaction when supported by the backend: all of them, or none. */
   writeBatch?(
-    entries: readonly {id: string; data: ThreadData}[],
+    entries: readonly {id: string; data: ThreadData; writer?: ThreadWriter}[],
   ): Promise<void>;
   /**
    * Replays any leftover running-turn journal into the saved thread on the backend itself, avoiding a full
@@ -144,7 +154,11 @@ export interface ThreadLog {
   appendJournal(id: string, entry: JournalEntry): Promise<void>;
   clearJournal(id: string): Promise<void>;
   /** Whether another running copy of the app is writing this turn's journal right now. */
-  writtenElsewhere(id: string, journal: JournalEntry[]): Promise<boolean>;
+  writtenElsewhere(
+    id: string,
+    journal: JournalEntry[],
+    excludeOwner?: string,
+  ): Promise<boolean>;
   /** Changes whenever the saved thread does, to tell whether another copy of the app saved it. */
   version(id: string): Promise<number>;
   /** Changes whenever the saved thread or its journal does. */
@@ -574,32 +588,6 @@ class FileRunStore implements LocalRunStore {
   private file(id: string): string {
     return join(this.dir, `${id}.json`);
   }
-}
-
-/** Drops streamed tool output that a later `tool.finished` repeats, and merges consecutive text deltas. */
-export function compactEvents(events: CoreEvent[]): CoreEvent[] {
-  const finished = new Set(
-    events.flatMap(e =>
-      e.type === 'tool.finished' && e.output !== undefined ? [e.callId] : [],
-    ),
-  );
-
-  const out: CoreEvent[] = [];
-
-  for (const e of events) {
-    if (e.type === 'tool.output' && finished.has(e.callId)) continue;
-    const last = out.at(-1);
-
-    if (e.type === 'assistant.delta' && last?.type === 'assistant.delta') {
-      // The merged delta takes the last seq it covers: a client that saw it has seen all of it.
-      out[out.length - 1] = {...last, text: last.text + e.text, seq: e.seq};
-      continue;
-    }
-
-    out.push(e);
-  }
-
-  return out;
 }
 
 /** Whether a process is running, e.g. another copy of the app. */

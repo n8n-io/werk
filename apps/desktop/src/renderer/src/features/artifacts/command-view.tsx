@@ -3,6 +3,7 @@ import {useEffect, useRef} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {CommandTerminal} from '@/features/terminal';
+import {useCommandDetail} from '@/features/transcript/tool-detail';
 import {host} from '@/lib/host';
 
 import {ArtifactIcon, IconButton, KindTag} from './parts';
@@ -18,6 +19,10 @@ export interface CommandCall {
   status: 'running' | 'ok' | 'error';
   /** Set while it runs in the background, so it can be stopped from here. */
   jobId?: string;
+  /** Thread owning the call, used to lazily hydrate omitted output on tab open. */
+  threadId?: string;
+  detailsOmitted?: boolean;
+  detailSeqs?: number[];
 }
 
 /**
@@ -46,6 +51,15 @@ export function CommandView({
   useEffect(() => {
     if (focused) root.current?.focus();
   }, [focused]);
+
+  const hydrated = useCommandDetail(
+    call?.threadId,
+    tab.callId,
+    call?.detailSeqs,
+    Boolean(active && call?.detailsOmitted),
+  );
+
+  const resolvedOutput = hydrated?.output ?? call?.output ?? '';
 
   return (
     <div
@@ -103,7 +117,7 @@ export function CommandView({
             <CommandTerminal
               command={call.command}
               cwd={call.cwd}
-              output={call.output}
+              output={resolvedOutput}
               streamed={call.streamed}
               running={call.status === 'running'}
               failed={call.status === 'error'}

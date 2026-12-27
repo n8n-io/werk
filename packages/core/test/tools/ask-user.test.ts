@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {existsSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
@@ -13,7 +13,7 @@ import {
 } from '@n8n-werk/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {askUserTools, Session} from '../../src/index.ts';
+import {askUserTools, Session, tools} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 type Respond = (
@@ -228,7 +228,15 @@ function steerable(
     model,
     policy,
     sandbox,
-    loadTools: async () => askUserTools(),
+    loadTools: async () => {
+      const asking = askUserTools();
+
+      // A tool the model calls itself rather than from a script, as a connected service's is.
+      return {
+        ...asking,
+        tools: {...asking.tools, write_file: tools.write_file},
+      };
+    },
     onEvent: e => {
       events.push(e);
       onEvent(e, session);
@@ -315,6 +323,45 @@ test('steering while an action waits for approval closes it, and the action neve
     JSON.stringify(model.doStreamCalls[1]?.prompt),
     /leave that file alone/,
   );
+});
+
+test('steering leaves a question from inside a script waiting for the user', async () => {
+  let approvalId = '';
+  const {events, session, root} = steerable(
+    [
+      callsStep([
+        'run_script',
+        {title: 'write a.txt', code: "await fs.write('a.txt', 'hi');"},
+        'w1',
+      ]),
+      textStep('Written.'),
+    ],
+    (e, s) => {
+      if (e.type !== 'approval.request') return;
+      approvalId = e.requestId;
+      s.steer('also add a newline');
+      // Still waiting after the steer: the user answers it a moment later.
+      setTimeout(() => {
+        assert.ok(!events.some(x => x.type === 'approval.resolved'));
+        void s.handle({
+          type: 'approval.respond',
+          requestId: approvalId,
+          decision: 'approve',
+        });
+      }, 20);
+    },
+    'ask',
+  );
+
+  await session.handle({type: 'session.message', text: 'write it'});
+
+  const resolved = events.find(e => e.type === 'approval.resolved');
+  assert.equal(
+    resolved?.type === 'approval.resolved' && resolved.approved,
+    true,
+  );
+
+  assert.equal(readFileSync(path.join(root, 'a.txt'), 'utf8'), 'hi');
 });
 
 test('the questions themselves are checked before the user sees them', async () => {

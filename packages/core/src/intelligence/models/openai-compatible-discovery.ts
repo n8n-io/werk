@@ -1,3 +1,5 @@
+import type {ModelCapabilities, ModelPrice} from '@n8n-werk/protocol';
+
 import {bifrostModelLookup, isBifrostChatModel} from './bifrost.ts';
 import {
   baseURLProblem,
@@ -5,6 +7,16 @@ import {
   type CatalogModel,
   defaultEffort,
 } from './catalog.ts';
+import {
+  discoverLMStudioModels,
+  discoverOllamaModels,
+  isLocalBaseURL,
+  isLocalProvider,
+  LMSTUDIO_PROVIDER_ID,
+  normalizeLocalBaseURL,
+  OLLAMA_PROVIDER_ID,
+  REASONING_NAME_RE,
+} from './local-providers.ts';
 import type {ModelConfig} from './model-config.ts';
 
 const DEFAULT_OPENAI_COMPATIBLE_CONTEXT = 128_000;
@@ -16,6 +28,105 @@ function friendlyModelName(modelId: string): string {
     : modelId;
 
   return leaf || modelId;
+}
+
+/** What a LiteLLM proxy says about one of its models, from `/model/info`; prices in USD per million tokens. */
+interface LiteLLMModelInfo {
+  cost?: ModelPrice;
+  contextWindow?: number;
+  maxOutput?: number;
+  reasoning?: boolean;
+  vision?: boolean;
+  tools?: boolean;
+}
+
+/** USD per token, as LiteLLM lists it, in USD per million tokens; undefined when it isn't a price. */
+function perMillion(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return undefined;
+
+  // Rounded so 0.0000025 * 1e6 reads 2.5, not 2.4999999999999996.
+  return Math.round(v * 1e12) / 1e6;
+}
+
+/**
+ * The models a LiteLLM proxy describes at `GET /model/info`, by the name `/models` lists them under: its own prices,
+ * which models.dev can't know for aliases and custom pricing, and its limits. Empty for any other server, or when the
+ * key may not read it: this only adds to what `/models` found.
+ */
+async function liteLLMModelInfo(
+  root: string,
+  headers: Record<string, string>,
+  doFetch: typeof fetch,
+  timeoutMs: number,
+): Promise<Map<string, LiteLLMModelInfo>> {
+  const found = new Map<string, LiteLLMModelInfo>();
+  let payload: unknown;
+
+  try {
+    const res = await doFetch(`${root}/model/info`, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (!res.ok) return found;
+    payload = await res.json();
+  } catch {
+    return found;
+  }
+
+  const data =
+    payload && typeof payload === 'object'
+      ? (payload as {data?: unknown}).data
+      : undefined;
+
+  if (!Array.isArray(data)) return found;
+
+  const positiveInt = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 1024
+      ? Math.floor(v)
+      : undefined;
+
+  const flag = (v: unknown): boolean | undefined =>
+    typeof v === 'boolean' ? v : undefined;
+
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const {model_name: name, model_info: info} = item as {
+      model_name?: unknown;
+      model_info?: unknown;
+    };
+
+    // A model name served by several deployments is listed once each; the first describes it.
+    if (typeof name !== 'string' || !name.trim() || found.has(name.trim()))
+      continue;
+    if (!info || typeof info !== 'object') continue;
+    const m = info as Record<string, unknown>;
+    const input = perMillion(m.input_cost_per_token);
+    const output = perMillion(m.output_cost_per_token);
+    const cacheRead = perMillion(m.cache_read_input_token_cost);
+    const cacheWrite = perMillion(m.cache_creation_input_token_cost);
+
+    found.set(name.trim(), {
+      // Both rates or none: half a price would count spend wrong.
+      ...(input !== undefined &&
+        output !== undefined && {
+          cost: {
+            input,
+            output,
+            ...(cacheRead !== undefined && {cacheRead}),
+            ...(cacheWrite !== undefined && {cacheWrite}),
+          },
+        }),
+      contextWindow: positiveInt(m.max_input_tokens),
+      maxOutput: positiveInt(m.max_output_tokens),
+      reasoning: flag(m.supports_reasoning),
+      vision: flag(m.supports_vision),
+      tools: flag(m.supports_function_calling),
+    });
+  }
+
+  return found;
 }
 
 function lookupProviderModel(
@@ -54,7 +165,8 @@ function lookupProviderModel(
 
 /**
  * Queries an OpenAI-compatible provider's `GET /models` endpoint and enriches each live model
- * with metadata (context window, pricing, reasoning) from the models.dev catalog.
+ * with metadata (context window, pricing, reasoning) from the models.dev catalog, or from the server itself when it's a
+ * LiteLLM proxy, which lists its own prices and limits at `/model/info`.
  *
  * - Throws on HTTP 401 so invalid API keys fail fast and clearly.
  * - Returns `null` when `/models` is unavailable or lacks list-models permission (403/404/405/501,
@@ -67,9 +179,19 @@ export async function discoverOpenAICompatibleModels(
   catalog: Catalog,
   opts: {fetch?: typeof fetch; timeoutMs?: number; providerName?: string} = {},
 ): Promise<CatalogModel[] | null> {
-  const root = baseURL.trim().replace(/\/+$/, '');
+  const root = normalizeLocalBaseURL(providerId, baseURL);
   const problem = baseURLProblem(root);
   if (problem) throw new Error(problem);
+
+  // Use native metadata APIs for Ollama and LM Studio when available to get accurate
+  // context windows, tool-calling, vision, and thinking capabilities; fall back to /models.
+  if (providerId === OLLAMA_PROVIDER_ID) {
+    const native = await discoverOllamaModels(root, apiKey, catalog, opts);
+    if (native !== null) return native;
+  } else if (providerId === LMSTUDIO_PROVIDER_ID) {
+    const native = await discoverLMStudioModels(root, apiKey, catalog, opts);
+    if (native !== null) return native;
+  }
 
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 8_000;
@@ -81,6 +203,8 @@ export async function discoverOpenAICompatibleModels(
   }
 
   let res: Response;
+  // Asked alongside `/models`, so a server that isn't LiteLLM costs no extra wait.
+  const liteLLM = liteLLMModelInfo(root, headers, doFetch, timeoutMs);
 
   try {
     res = await doFetch(url, {
@@ -117,6 +241,7 @@ export async function discoverOpenAICompatibleModels(
 
   const seen = new Set<string>();
   const models: CatalogModel[] = [];
+  const proxyInfo = await liteLLM;
 
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
@@ -129,26 +254,66 @@ export async function discoverOpenAICompatibleModels(
     seen.add(id);
 
     const {model: match, lab} = lookupProviderModel(catalog, providerId, id);
-    const contextFromApi =
-      typeof (item as {context_length?: unknown}).context_length === 'number' &&
-      (item as {context_length: number}).context_length > 0
-        ? (item as {context_length: number}).context_length
+    const proxy = proxyInfo.get(id);
+    const rec = item as Record<string, unknown>;
+    const positiveInt = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 1024 ? v : undefined;
+
+    const meta =
+      rec.meta && typeof rec.meta === 'object'
+        ? (rec.meta as Record<string, unknown>)
         : undefined;
+
+    const contextFromApi =
+      positiveInt(rec.loaded_context_length) ??
+      positiveInt(rec.max_model_len) ??
+      positiveInt(rec.context_length) ??
+      positiveInt(rec.max_context_length) ??
+      positiveInt(meta?.n_ctx_train) ??
+      proxy?.contextWindow;
+
+    const localEndpoint = isLocalProvider(providerId) || isLocalBaseURL(root);
+    const hasVision =
+      proxy?.vision ?? (match ? match.input.includes('image') : !localEndpoint);
+
+    const hasThinking =
+      proxy?.reasoning ??
+      (Boolean(match?.reasoning) || REASONING_NAME_RE.test(id));
+
+    // The openai-compatible harness only sends reasoningEffort when via === 'effort'.
+    const reasoningControl =
+      match?.reasoning?.via === 'effort'
+        ? {via: match.reasoning.via, levels: [...match.reasoning.levels]}
+        : null;
+
+    const capabilities: ModelCapabilities = {
+      ...(proxy?.tools !== undefined
+        ? {tools: proxy.tools}
+        : match
+          ? {tools: true}
+          : {}),
+      vision: hasVision,
+      pdf: Boolean(match?.input.includes('pdf')),
+      reasoning: hasThinking,
+      streaming: true,
+    };
 
     models.push({
       id,
       name: match?.name ?? friendlyModelName(id),
       providerId,
       contextWindow:
-        match?.contextWindow ??
         contextFromApi ??
+        match?.contextWindow ??
         DEFAULT_OPENAI_COMPATIBLE_CONTEXT,
-      maxOutput: match?.maxOutput ?? 0,
-      reasoning: match?.reasoning ?? null,
-      cost: match?.cost,
+      maxOutput: proxy?.maxOutput ?? match?.maxOutput ?? 0,
+      reasoning: reasoningControl,
+      // The proxy's own rates over models.dev's: it bills by them, custom pricing included.
+      cost: proxy?.cost ?? match?.cost,
       ...(match?.fastMode ? {fastMode: match.fastMode} : {}),
       releaseDate: match?.releaseDate ?? '',
-      input: match?.input ?? ['image'],
+      input: match?.input ?? (hasVision ? ['image'] : []),
+      capabilities,
       ...(lab ? {lab} : {}),
     });
   }
@@ -207,5 +372,20 @@ export function configFromOpenAICompatibleModel(
     reasoning,
     effort: defaultEffort(reasoning),
     ...(meta?.fastMode ? {fastMode: meta.fastMode} : {}),
+    ...(meta?.capabilities ? {capabilities: meta.capabilities} : {}),
+    // Its rates travel with it: the models.dev catalog has no entry to price it by under this provider.
+    ...(meta?.cost && {price: endpointPrice(meta.cost)}),
+  };
+}
+
+/** A discovered model's rates as a config keeps them: the base ones, without tiers or a separate thinking rate. */
+export function endpointPrice(
+  cost: ModelPrice,
+): NonNullable<ModelConfig['price']> {
+  return {
+    input: cost.input,
+    output: cost.output,
+    ...(cost.cacheRead !== undefined && {cacheRead: cost.cacheRead}),
+    ...(cost.cacheWrite !== undefined && {cacheWrite: cost.cacheWrite}),
   };
 }

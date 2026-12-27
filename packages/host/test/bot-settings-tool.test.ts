@@ -38,6 +38,7 @@ function world(
   intent?: object,
   now?: () => number,
   appEvents?: BotSettingsDeps['appEvents'],
+  projects: {id: string; name: string}[] = [{id: 'p1', name: 'rokura'}],
 ) {
   const saved: {id: string | null; input: BotInput}[] = [];
   const rebuilt: string[] = [];
@@ -68,7 +69,7 @@ function world(
     appEvents,
     knownModel: id => id === 'fast',
     rebuild: id => rebuilt.push(id),
-    projects: () => [{id: 'p1', name: 'rokura'}],
+    projects: () => projects,
     ...(now && {now}),
   };
 
@@ -865,4 +866,65 @@ test('delayed approval recomputes inMinutes from approval time and fails expired
   assert.equal(absResult.ok, false);
   assert.match(absResult.output ?? '', /in the past/);
   assert.equal(w.saved.length, 1);
+});
+
+test('workspaces are set by name or id, cleared with [], and unknown ones are refused', async () => {
+  const update = async (
+    w: ReturnType<typeof world>,
+    bot: string,
+    workspaces: string[],
+  ) => {
+    const input = {action: 'update', bot, workspaces};
+    const a = await w.approval(input);
+    assert.ok(
+      a && a.action.kind === 'app' && a.action.proposal.domain === 'bot',
+    );
+
+    return w.run(input, a.action.proposal);
+  };
+
+  const w = world();
+  const named = await update(w, 'Scout', ['Rokura', 'p1']);
+  assert.ok(named.ok, named.error);
+  assert.deepEqual(w.saved.at(-1)?.input.workspaces, ['p1']);
+
+  await assert.rejects(
+    update(w, 'Scout', ['nowhere']),
+    /no workspace called nowhere.*rokura/,
+  );
+
+  assert.equal(w.saved.length, 1);
+
+  const own = world(bot('s', 'Lead', {workspaces: ['p1']}));
+  const cleared = await update(own, 'Lead', []);
+  assert.ok(cleared.ok, cleared.error);
+  assert.deepEqual(own.saved.at(-1)?.input.workspaces ?? [], []);
+});
+
+test('workspaces that share a name are told apart by id', async () => {
+  const twins = [
+    {id: 'p1', name: 'Client'},
+    {id: 'p2', name: 'Client'},
+  ];
+
+  const w = world(
+    bot('s', 'Lead', {workspaces: ['p1']}),
+    undefined,
+    undefined,
+    undefined,
+    twins,
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', bot: 'Lead', workspaces: ['Client']}),
+    /More than one workspace is called Client.*p1, p2/,
+  );
+
+  const input = {action: 'update', bot: 'Lead', workspaces: ['p2']};
+  const a = await w.approval(input);
+  assert.ok(a && a.action.kind === 'app' && a.action.proposal.domain === 'bot');
+
+  const moved = await w.run(input, a.action.proposal);
+  assert.ok(moved.ok, moved.error);
+  assert.deepEqual(w.saved.at(-1)?.input.workspaces, ['p2']);
 });

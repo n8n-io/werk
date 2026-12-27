@@ -22,6 +22,7 @@ import {
   Session,
   type SessionOptions,
 } from '../../src/index.ts';
+import {tools} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 type Step = ReturnType<typeof textStep>;
@@ -285,7 +286,7 @@ for (const decision of ['approve', 'reject'] as const)
     const outside = realpathSync(mkdtempSync(join(tmpdir(), 'werk-outside-')));
     for (const name of ['a.txt', 'b.txt'])
       writeFileSync(join(outside, name), `text of ${name}`);
-    const loadTools = async () => ({tools: {}});
+    const loadTools = async () => ({tools: {read_file: tools.read_file}});
     const read = (name: string, id: string): [string, object, string] => [
       'read_file',
       {path: join(outside, name)},

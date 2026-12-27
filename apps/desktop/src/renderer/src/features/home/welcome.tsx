@@ -26,7 +26,7 @@ import {ImportPanel} from '@/features/onboarding/import-panel';
 import type {FinishedImport} from '@/features/onboarding/import-step';
 import {useWslDistros, type WslDistroOption} from '@/features/projects/sources';
 import {sortWslDistros} from '@/features/projects/wsl-picker-pure';
-import {host, local} from '@/lib/host';
+import {host, local, serverFolders} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
@@ -150,7 +150,9 @@ function WorkspacePanel({
       <p className="mt-1 max-w-[330px] text-[13px] text-muted-soft">
         {isLocal
           ? 'n8n Werk reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
-          : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
+          : serverFolders()
+            ? 'Add folders on the server, or git repositories. n8n Werk reads and changes files only inside them.'
+            : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
       </p>
       {isLocal && sortedWsl.length > 0 ? (
         <div className="mt-5 inline-flex items-stretch overflow-hidden rounded-lg bg-ink text-canvas">

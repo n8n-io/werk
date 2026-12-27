@@ -294,6 +294,7 @@ export function ApprovalCard({
         <div className="flex flex-wrap items-center justify-end gap-1.5 py-2 pr-2.5 pl-4">
           {/* A quiet line rather than a field: most answers are a click, a note is the exception. */}
           <input
+            dir="auto"
             className="h-7 min-w-32 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-soft"
             placeholder="Or tell the agent what to do instead…"
             aria-label="Note for the agent"

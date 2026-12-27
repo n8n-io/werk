@@ -40,6 +40,7 @@ export function CatalogPicker({
       <label className="flex h-9 items-center gap-2 rounded-(--radius-control) bg-surface-card px-3 text-muted-ink focus-within:text-ink">
         <SearchIcon size={14} className="shrink-0" />
         <input
+          dir="auto"
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Search GitHub, Linear, Notion…"

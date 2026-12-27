@@ -83,6 +83,15 @@ const MAX_FORCED_FAILURES = 2;
 const OBSERVER_BATCH_SHARE = 0.5;
 
 /**
+ * Fewest tokens one Observer call is sent on a retry, however often it has failed: a smaller batch takes so little
+ * time that what's left is the model's speed, not the batch.
+ */
+const MIN_RETRY_BATCH_TOKENS = 8_000;
+
+/** Most one observation may take, all its Observer and Reflector calls together; past it, it fails. */
+const OBSERVATION_TIMEOUT_MS = 5 * 60_000;
+
+/**
  * Share of the context window kept verbatim at the tail of a running turn when mid-turn compaction observes it, so the
  * model doesn't lose the files it just read and immediately re-read them in a loop.
  */
@@ -837,12 +846,30 @@ export class MemoryScheduler {
       hashFiles(opts.sandbox, preTouched),
     ]);
 
+    // A retry after a failure, which on a slow memory model is most often this observation running out of time: each
+    // try reads half what the one before did, and leaves the rewrite for later, so it's short and its work is kept.
+    const retrying = this.observeFailures > 0;
+    // Only in the background: blocking compaction must reach the running turn to free its space, which a smaller
+    // batch may stop short of.
+    const shrinkBy = skipDurable
+      ? 0
+      : Math.min(this.observeFailures, MAX_OBSERVER_RETRIES);
+
     // During blocking in-turn / overflow compaction (`skipDurable: true`), defer reflection
     // unless the log has crossed the emergency ceiling so a 120–210s Reflector call never
     // stalls a running coding turn. Post-turn background observations still reflect normally.
-    const reflectDeferred = skipDurable || Date.now() < this.reflectPausedUntil;
+    const reflectDeferred =
+      skipDurable || retrying || Date.now() < this.reflectPausedUntil;
+
     const reflectPaused = Date.now() < this.ceilingPausedUntil;
-    const timeout = AbortSignal.timeout(300_000);
+    const batchTokens =
+      window &&
+      Math.max(
+        Math.min(MIN_RETRY_BATCH_TOKENS, window * OBSERVER_BATCH_SHARE),
+        Math.floor((window * OBSERVER_BATCH_SHARE) / 2 ** shrinkBy),
+      );
+
+    const timeout = AbortSignal.timeout(OBSERVATION_TIMEOUT_MS);
     const result = await observe({
       ...(longTerm && {longTerm}),
       ...(skipDurable && {skipDurable}),
@@ -864,8 +891,16 @@ export class MemoryScheduler {
       ...(maxBatches !== undefined && {maxBatches}),
       // Batches the size of the smaller window, not the memory model's alone: one call over a huge backlog is slow and
       // the first to time out.
-      ...(window && {batchTokens: Math.floor(window * OBSERVER_BATCH_SHARE)}),
+      ...(batchTokens && {batchTokens: Math.floor(batchTokens)}),
       signal: turn ? AbortSignal.any([turn, timeout]) : timeout,
+    }).catch((err: unknown) => {
+      // The signal's own "The operation was aborted due to timeout" doesn't say what timed out.
+      if (timeout.aborted && !turn?.aborted)
+        throw new Error(
+          `The memory model didn't finish within ${OBSERVATION_TIMEOUT_MS / 60_000} minutes`,
+          {cause: err},
+        );
+      throw err;
     });
 
     if (turn?.aborted) return false;

@@ -17,6 +17,10 @@ import {
   STORAGE_RPC_PATH,
 } from '../src/data/remote-storage.ts';
 import {
+  extractToolCallDetail,
+  projectEventsForView,
+} from '../src/stores/workspace/event-compaction.ts';
+import {
   EARLIER_EVENT_PAGE,
   INITIAL_EVENT_TAIL,
 } from '../src/views/workspace.ts';
@@ -487,7 +491,38 @@ describe('Thread tail loading & pagination across all event types (Postgres + HT
     );
 
     const expectedStart = groundTruth.length - tail.events.length;
-    assert.deepEqual(tail.events, groundTruth.slice(expectedStart));
+    assert.deepEqual(
+      tail.events,
+      projectEventsForView(groundTruth.slice(expectedStart)),
+    );
+
+    // Every oversized tool call omitted from the tail must hydrate losslessly via readEventsBySeqs.
+    const omittedInTail = tail.events.filter(
+      e =>
+        (e.type === 'tool.started' || e.type === 'tool.finished') &&
+        e.detailsOmitted &&
+        e.detailSeqs?.length,
+    );
+
+    assert.ok(
+      omittedInTail.length >= 1,
+      'rich turns with 24 KiB tool outputs should project with detailsOmitted',
+    );
+
+    for (const ev of omittedInTail) {
+      if (ev.type !== 'tool.finished') continue;
+      const hydrated = await remote.threadLog.readEventsBySeqs!(
+        'rich-thread',
+        ev.detailSeqs!,
+      );
+
+      const detail = extractToolCallDetail(hydrated);
+      const orig = groundTruth.find(g => g.seq === ev.seq);
+      assert.equal(
+        detail?.output,
+        orig?.type === 'tool.finished' ? orig.output : undefined,
+      );
+    }
 
     const expectedOmitted = groundTruth
       .slice(0, expectedStart)
@@ -535,7 +570,10 @@ describe('Thread tail loading & pagination across all event types (Postgres + HT
     assert.ok(pageCount >= 2, 'should take multiple pages to cover 80 turns');
     const reconstructed = pages.flat();
     assert.equal(reconstructed.length, groundTruth.length);
-    assert.deepEqual(reconstructed, groundTruth);
+    assert.deepEqual(reconstructed, projectEventsForView(groundTruth));
+    // Full raw log in Postgres remains completely lossless.
+    const rawAll = await coldBacking.threadLog.readEvents('rich-thread');
+    assert.deepEqual(rawAll, groundTruth);
 
     await remote.close();
   });
@@ -693,7 +731,7 @@ describe('Thread tail loading & pagination across all event types (Postgres + HT
     assert.equal(tail.total, events.length);
     assert.equal(tail.events.length, events.length);
     assert.equal(tail.omittedFinishedTurns, 0);
-    assert.deepEqual(tail.events, events);
+    assert.deepEqual(tail.events, projectEventsForView(events));
 
     await remote.close();
   });

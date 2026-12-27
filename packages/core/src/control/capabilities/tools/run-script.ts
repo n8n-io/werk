@@ -38,23 +38,122 @@ const MAX_CALLS_PER_SCRIPT = 300;
 const MAX_OUTPUT_CHARS = 24_000;
 
 const MAX_SCRIPT_STEPS = 64;
+
+/** `run_script` step tool names that only read state without mutating workspace or external systems. */
+const READ_ONLY_SCRIPT_STEPS: ReadonlySet<string> = new Set([
+  'read_file',
+  'list_files',
+  'search',
+  'read_history',
+]);
+
 const MAX_STEP_SUBJECT_CHARS = 256;
 const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
 
+interface PausableTimeout {
+  pause(): void;
+  resume(): void;
+  timeRemainingMs(): number;
+  stop(): void;
+}
+
+/**
+ * Wall-clock timeout that pauses while one or more approval waits are active.
+ * Overlapping pause/resume calls are reference-counted so parallel approvals
+ * neither double-count nor leak timers.
+ */
+function createPausableTimeout(
+  durationMs: number,
+  onTimeout: () => void,
+): PausableTimeout {
+  let remainingMs = Math.max(0, durationMs);
+  let activeSince: number | null = Date.now();
+  let pauseCount = 0;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const fire = () => {
+    if (stopped || pauseCount > 0) return;
+    stopped = true;
+    timer = undefined;
+    activeSince = null;
+    remainingMs = 0;
+    onTimeout();
+  };
+
+  const schedule = () => {
+    if (stopped || pauseCount > 0) return;
+    if (timer) clearTimeout(timer);
+
+    if (remainingMs <= 0) {
+      fire();
+
+      return;
+    }
+
+    activeSince = Date.now();
+    timer = setTimeout(fire, remainingMs);
+    timer.unref();
+  };
+
+  schedule();
+
+  return {
+    pause() {
+      pauseCount++;
+
+      if (pauseCount === 1 && !stopped) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+
+        if (activeSince !== null) {
+          remainingMs = Math.max(
+            0,
+            remainingMs - Math.max(0, Date.now() - activeSince),
+          );
+
+          activeSince = null;
+        }
+      }
+    },
+    resume() {
+      if (pauseCount === 0) return;
+      pauseCount--;
+
+      if (pauseCount === 0 && !stopped) {
+        schedule();
+      }
+    },
+    timeRemainingMs() {
+      if (stopped) return 0;
+      if (activeSince === null) return remainingMs;
+
+      return Math.max(0, remainingMs - Math.max(0, Date.now() - activeSince));
+    },
+    stop() {
+      stopped = true;
+
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+
+      activeSince = null;
+    },
+  };
+}
+
 function clip(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
 }
 
-/** `sh()`: no `background` parameter, but a command still running at its timeout keeps running as a job. */
-const runCommandInScript = runCommandTool({
-  background: false,
-  scriptMode: true,
-  waitHint: id =>
-    ` The user watches its output live. Wait for it with bg.wait("${id}", ms) in this or a later run_script; stop it with bg.stop("${id}") when you're done with it.`,
-});
+/** `sh()`: a command still running at its timeout keeps running as a background job. */
+const runCommandInScript = runCommandTool();
 
 export interface RunScriptOptions {
   /** Deferred/catalog namespaces accessible via `call(ns, tool, args)` and `ns.tool(args)`. */
@@ -253,7 +352,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
       'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
       '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
-      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
+      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
       '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
       '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)` -> Promise<{ok, path, output?, error?}> (never throws on mismatch; any failed edits are also returned in `failedEdits`), ' +
@@ -303,6 +402,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       ctx,
     ) {
       const scriptSteps: ScriptStep[] = [];
+      const scriptSearches: string[] = [];
       let callCount = 0;
       let singleRead:
         | {path: string; startLine: number; text: string}
@@ -408,8 +508,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         inFlight?: Set<string>,
         onOutput?: (chunk: string) => void,
         failedEdits: Array<{path: string; error: string}> = [],
-        /** When the script's timeout ends it; background scripts have none. */
-        deadline?: number,
+        /** Pausable timeout controller for foreground scripts; background scripts have none. */
+        timeoutControl?: PausableTimeout,
         /** Jobs detached by `sh()` during this script, so timeouts/returns/errors never hide them. */
         detachedJobs: Job[] = [],
       ): Promise<unknown> => {
@@ -427,12 +527,80 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
         };
 
+        const checkAborted = () => {
+          if (scriptSignal.aborted) {
+            throw new Error('run_script aborted');
+          }
+        };
+
+        /**
+         * Races an approval wait against scriptSignal so turn abort or bg.stop()
+         * cancels immediately even while the script timeout is paused on approval.
+         */
+        const awaitWithAbort = <T>(promise: Promise<T>): Promise<T> => {
+          checkAborted();
+
+          return new Promise<T>((resolve, reject) => {
+            const onAbort = () => reject(new Error('run_script aborted'));
+            scriptSignal.addEventListener('abort', onAbort, {once: true});
+            promise.then(
+              val => {
+                scriptSignal.removeEventListener('abort', onAbort);
+
+                if (scriptSignal.aborted) {
+                  reject(new Error('run_script aborted'));
+
+                  return;
+                }
+
+                resolve(val);
+              },
+              err => {
+                scriptSignal.removeEventListener('abort', onAbort);
+                reject(err);
+              },
+            );
+          });
+        };
+
+        const withApprovalPause = <T>(fn: () => Promise<T>): Promise<T> => {
+          checkAborted();
+          timeoutControl?.pause();
+
+          return awaitWithAbort(fn()).finally(() => {
+            timeoutControl?.resume();
+          });
+        };
+
+        const wrappedAuthorizeTool: RunContext['authorizeTool'] =
+          ctx.authorizeTool
+            ? (nestedDef, nestedInput, nestedToolName, opts) =>
+                awaitWithAbort(
+                  ctx.authorizeTool!(nestedDef, nestedInput, nestedToolName, {
+                    signal: opts?.signal ?? scriptSignal,
+                    onWait: opts?.onWait ?? withApprovalPause,
+                  }),
+                )
+            : undefined;
+
+        const wrappedAskApproval: RunContext['askApproval'] = ctx.askApproval
+          ? (gate, opts) =>
+              awaitWithAbort(
+                ctx.askApproval!(gate, {
+                  signal: opts?.signal ?? scriptSignal,
+                  onWait: opts?.onWait ?? withApprovalPause,
+                }),
+              )
+          : undefined;
+
         // Only sh() gets the thread's jobs (see shCtx); nested catalog tools run without them.
         const scriptCtx: RunContext = {
           ...ctx,
           signal: scriptSignal,
           jobs: undefined,
           onOutput: onOutput ?? (() => {}),
+          ...(wrappedAuthorizeTool && {authorizeTool: wrappedAuthorizeTool}),
+          ...(wrappedAskApproval && {askApproval: wrappedAskApproval}),
         };
 
         // sh() runs as a job, so a command still running at its timeout keeps running in the background rather than
@@ -445,7 +613,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           steered: undefined,
         };
 
-        const isBackground = deadline === undefined;
+        const isBackground = timeoutControl === undefined;
         // Scale the deadline reserve for short scripts (timeout_ms down to 1s) so they can still start a command,
         // while normal scripts keep the full DEADLINE_MARGIN_MS buffer.
         const deadlineMargin = Math.min(
@@ -457,9 +625,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         /** Raw time left before the script's timeout, less a margin; Infinity for background scripts. */
         const rawTimeLeft = () =>
-          deadline === undefined
+          timeoutControl === undefined
             ? Infinity
-            : deadline - Date.now() - deadlineMargin;
+            : timeoutControl.timeRemainingMs() - deadlineMargin;
 
         /** Time left before the script's timeout, less a margin, clamped to 1s for waits; Infinity for background scripts. */
         const timeLeft = () => Math.max(1000, rawTimeLeft());
@@ -469,12 +637,6 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         let steerNotified = false;
         const yieldMacrotask = () =>
           new Promise<void>(resolve => setTimeout(resolve, 0));
-
-        const checkAborted = () => {
-          if (scriptSignal.aborted) {
-            throw new Error('run_script aborted');
-          }
-        };
 
         const bumpCalls = () => {
           checkAborted();
@@ -487,6 +649,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           rawInput: Record<string, unknown>,
           requireWriteAuth = false,
           baseCtx: RunContext = scriptCtx,
+          transformInputAfterAuth?: (
+            input: Record<string, unknown>,
+          ) => Record<string, unknown>,
         ) => {
           const parsed = tool.spec.parse(rawInput);
 
@@ -518,7 +683,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             );
           }
 
-          return tool.run(parsed.input, nestedCtx);
+          checkAborted();
+
+          const finalInput = transformInputAfterAuth
+            ? transformInputAfterAuth(parsed.input as Record<string, unknown>)
+            : parsed.input;
+
+          return tool.run(finalInput, nestedCtx);
         };
 
         const runNamespaceTool = async (
@@ -647,9 +818,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   ? Math.max(1, Math.floor(opts.offset))
                   : undefined;
 
+              const rawLimit =
+                opts?.limit ?? scriptCtx.reviewProfile?.readLines;
+
               const normalizedLimit =
-                opts?.limit !== undefined
-                  ? Math.max(1, Math.floor(opts.limit))
+                rawLimit !== undefined
+                  ? Math.max(1, Math.floor(rawLimit))
                   : undefined;
 
               const parsed = readFile.spec.parse({
@@ -664,7 +838,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (!parsed.ok) {
                 throw new Error(
-                  `Invalid arguments for read_file: ${parsed.error}`,
+                  `Invalid arguments for fs.read: ${parsed.error}`,
                 );
               }
 
@@ -703,7 +877,31 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(`${filePath} is a binary file, not text.`);
               }
 
-              const result = selectLines(text, opts);
+              const result = selectLines(text, {
+                ...opts,
+                ...(normalizedOffset !== undefined
+                  ? {offset: normalizedOffset}
+                  : {}),
+                ...(normalizedLimit !== undefined
+                  ? {limit: normalizedLimit}
+                  : {}),
+              });
+
+              if (
+                opts?.limit === undefined &&
+                scriptCtx.reviewProfile?.readLines !== undefined &&
+                normalizedLimit !== undefined
+              ) {
+                const totalLines = text.split('\n').length;
+                const startLine = normalizedOffset ?? 1;
+                const endLine = startLine + normalizedLimit - 1;
+
+                if (totalLines > endLine && logs.length < 200) {
+                  logs.push(
+                    `[reviewProfile] fs.read(${JSON.stringify(filePath)}): returned lines ${startLine}-${endLine} of ${totalLines}; pass {offset: ${endLine + 1}, limit} to read more.`,
+                  );
+                }
+              }
 
               if (!background && callCount === 1) {
                 singleRead = {
@@ -760,21 +958,41 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               },
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
+              const effectiveMaxResults =
+                opts?.maxResults ?? scriptCtx.reviewProfile?.searchMatches;
+
+              const reviewCappedSearch =
+                opts?.maxResults === undefined &&
+                scriptCtx.reviewProfile?.searchMatches !== undefined;
+
+              if (!background && scriptSearches.length < MAX_SCRIPT_STEPS) {
+                scriptSearches.push(
+                  JSON.stringify([
+                    pattern,
+                    dir,
+                    opts?.glob ?? '',
+                    Boolean(opts?.ignoreCase),
+                    Boolean(opts?.literal),
+                    Boolean(opts?.filesOnly),
+                  ]),
+                );
+              }
+
               const parsed = searchTool.spec.parse({
                 pattern,
                 path: dir,
                 ...(opts?.glob ? {glob: opts.glob} : {}),
                 ...(opts?.ignoreCase ? {ignore_case: true} : {}),
                 ...(opts?.literal ? {literal: true} : {}),
-                ...(opts?.maxResults !== undefined
-                  ? {max_results: opts.maxResults}
+                ...(effectiveMaxResults !== undefined
+                  ? {max_results: effectiveMaxResults}
                   : {}),
                 ...(opts?.filesOnly ? {files_only: true} : {}),
               });
 
               if (!parsed.ok) {
                 throw new Error(
-                  `Invalid arguments for search: ${parsed.error}`,
+                  `Invalid arguments for fs.search: ${parsed.error}`,
                 );
               }
 
@@ -851,10 +1069,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     files.push(multi && name ? `${name}/${trimmed}` : trimmed);
 
                     if (
-                      opts.maxResults !== undefined &&
-                      files.length >= opts.maxResults
+                      effectiveMaxResults !== undefined &&
+                      files.length > effectiveMaxResults
                     ) {
-                      return files;
+                      if (reviewCappedSearch && logs.length < 200) {
+                        logs.push(
+                          `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${effectiveMaxResults} files; pass {maxResults} or narrow the directory/glob for more.`,
+                        );
+                      }
+
+                      return files.slice(0, effectiveMaxResults);
                     }
                   }
                 }
@@ -891,10 +1115,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   });
 
                   if (
-                    opts?.maxResults !== undefined &&
-                    matches.length >= opts.maxResults
+                    effectiveMaxResults !== undefined &&
+                    matches.length > effectiveMaxResults
                   ) {
-                    return matches;
+                    if (reviewCappedSearch && logs.length < 200) {
+                      logs.push(
+                        `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${effectiveMaxResults} matches; pass {maxResults} or narrow the directory/glob for more.`,
+                      );
+                    }
+
+                    return matches.slice(0, effectiveMaxResults);
                   }
                 }
               }
@@ -1136,12 +1366,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           bumpCalls();
           const cmd = normalizeShellCommand(command);
           const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
+
+          // Capture the caller's requested timeout once so mutating opts while approval is pending
+          // cannot bypass schema validation.
+          const requestedTimeoutMs = opts?.timeoutMs;
+
           // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
           // would immediately detach as an accidental background job), and honor the script's remaining budget when
           // the caller didn't pass a shorter per-command timeoutMs.
-          let timeoutMs = opts?.timeoutMs;
-
-          if (ctx.jobs) {
+          const computeShTimeout = (): number | undefined => {
+            if (!ctx.jobs) return requestedTimeoutMs;
             const remaining = rawTimeLeft();
 
             if (remaining < minShRemaining) {
@@ -1151,11 +1385,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
 
             const requested =
-              opts?.timeoutMs ??
+              requestedTimeoutMs ??
               (Number.isFinite(remaining) ? remaining : DEFAULT_TIMEOUT_MS);
 
-            timeoutMs = Math.max(1000, Math.min(requested, remaining));
-          }
+            return Math.floor(Math.max(1000, Math.min(requested, remaining)));
+          };
+
+          // Validate budget before prompting so we never show an approval card for a command that can't start,
+          // then recompute timeout_ms after approval resolves using the fresh post-approval remaining budget.
+          const preAuthTimeoutMs = computeShTimeout();
 
           const res = await track(label, () =>
             authorizeAndRun(
@@ -1164,10 +1402,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               {
                 command: cmd,
                 ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
-                ...(timeoutMs !== undefined ? {timeout_ms: timeoutMs} : {}),
+                ...(preAuthTimeoutMs !== undefined
+                  ? {timeout_ms: preAuthTimeoutMs}
+                  : {}),
               },
               true,
               shCtx,
+              input => {
+                const postAuthTimeoutMs = computeShTimeout();
+
+                return postAuthTimeoutMs !== undefined
+                  ? {...input, timeout_ms: postAuthTimeoutMs}
+                  : input;
+              },
             ),
           );
 
@@ -1761,8 +2008,22 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const meta: ToolResultMeta = {};
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
-        if (scriptSteps.length)
+
+        if (scriptSearches.length) {
+          meta.scriptSearches = [...scriptSearches];
+        }
+
+        if (scriptSteps.length) {
           meta.scriptSteps = scriptSteps.map(step => ({...step}));
+
+          if (
+            !fileEdits.length &&
+            callCount <= MAX_SCRIPT_STEPS &&
+            scriptSteps.every(step => READ_ONLY_SCRIPT_STEPS.has(step.tool))
+          ) {
+            meta.readOnly = true;
+          }
+        }
 
         // Only compare reads when the script returns the file text unchanged.
         if (
@@ -1798,9 +2059,28 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const onParentAbort = () => runAbort.abort();
       ctx.signal.addEventListener('abort', onParentAbort, {once: true});
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
       let settled = false;
+      let resolveTimeout: (() => void) | undefined;
+      let rejectAbort: ((err: Error) => void) | undefined;
+      const timeoutRace = new Promise<undefined>((resolve, reject) => {
+        resolveTimeout = () => resolve(undefined);
+        rejectAbort = reject;
+      });
+
+      const timeoutControl = createPausableTimeout(timeout_ms, () => {
+        timedOut = true;
+        runAbort.abort();
+        resolveTimeout?.();
+      });
+
+      const onRaceAbort = () => {
+        timeoutControl.stop();
+        rejectAbort?.(new Error('run_script aborted'));
+      };
+
+      ctx.signal.addEventListener('abort', onRaceAbort, {once: true});
+
       const forwardOutput = ctx.onOutput
         ? (chunk: string) => {
             if (!settled && !runAbort.signal.aborted) {
@@ -1829,27 +2109,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           inFlight,
           forwardOutput,
           failedEdits,
-          startedAt + timeout_ms,
+          timeoutControl,
           detachedJobs,
         );
 
-        const value = await Promise.race([
-          promise,
-          new Promise<undefined>((resolve, reject) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              runAbort.abort();
-              resolve(undefined);
-            }, timeout_ms);
-
-            timer.unref();
-            ctx.signal.addEventListener(
-              'abort',
-              () => reject(new Error('run_script aborted')),
-              {once: true},
-            );
-          }),
-        ]);
+        const value = await Promise.race([promise, timeoutRace]);
 
         settled = true;
         runAbort.abort();
@@ -1923,8 +2187,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       } finally {
         settled = true;
         runAbort.abort();
-        if (timer) clearTimeout(timer);
+        timeoutControl.stop();
         ctx.signal.removeEventListener('abort', onParentAbort);
+        ctx.signal.removeEventListener('abort', onRaceAbort);
       }
     },
   });

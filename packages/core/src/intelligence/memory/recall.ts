@@ -372,6 +372,233 @@ const RELEASE_EXEC =
 
 const RELEASE_PREP = /^(?:git tag|npm version|pnpm version)\b/m;
 
+/** Built-in globals and common JS identifiers inside `run_script` that are never MCP namespaces. */
+const SCRIPT_NON_NAMESPACES = new Set([
+  'fs',
+  'bg',
+  'history',
+  'state',
+  'console',
+  'math',
+  'json',
+  'object',
+  'array',
+  'string',
+  'number',
+  'boolean',
+  'date',
+  'regexp',
+  'promise',
+  'map',
+  'set',
+  'error',
+  'buffer',
+  'url',
+  'intl',
+  'reflect',
+  'proxy',
+  'symbol',
+  'bigint',
+  'globalthis',
+  'process',
+  'path',
+  'sh',
+  'call',
+  'log',
+]);
+
+/** Common JS standard prototype/static methods that are never MCP tool names in `ns.tool(...)` heuristics. */
+const JS_METHODS = new Set([
+  'map',
+  'filter',
+  'reduce',
+  'forEach',
+  'find',
+  'some',
+  'every',
+  'includes',
+  'indexOf',
+  'slice',
+  'splice',
+  'split',
+  'join',
+  'trim',
+  'replace',
+  'replaceAll',
+  'match',
+  'matchAll',
+  'test',
+  'exec',
+  'startsWith',
+  'endsWith',
+  'toLowerCase',
+  'toUpperCase',
+  'push',
+  'pop',
+  'shift',
+  'unshift',
+  'sort',
+  'concat',
+  'flat',
+  'flatMap',
+  'keys',
+  'values',
+  'entries',
+  'has',
+  'get',
+  'set',
+  'add',
+  'delete',
+  'clear',
+  'then',
+  'catch',
+  'finally',
+  'toString',
+  'valueOf',
+  'toFixed',
+  'padStart',
+  'padEnd',
+  'repeat',
+  'substring',
+  'at',
+  'reverse',
+  'parse',
+  'stringify',
+  'assign',
+  'all',
+  'race',
+  'allSettled',
+  'resolve',
+  'reject',
+  'now',
+]);
+
+/** Extracts file paths targeted by `fs.edit` / `fs.write` / `fs.multiEdit` / `fs.batchEdit` in a `run_script` body. */
+function extractScriptWritePaths(code: string): string[] {
+  const paths: string[] = [];
+
+  for (const m of code.matchAll(
+    /\bfs\.(?:edit|write|multiEdit)\s*\(\s*(['"`])([^'"`\n]+)\1/g,
+  )) {
+    if (m[2]) paths.push(m[2]);
+  }
+
+  if (/\bfs\.batchEdit\s*\(/.test(code)) {
+    for (const m of code.matchAll(/\bpath\s*:\s*(['"`])([^'"`\n]+)\1/g)) {
+      if (m[2]) paths.push(m[2]);
+    }
+  }
+
+  return paths;
+}
+
+/** Extracts shell commands passed to `sh('...')` or `sh(['git', 'commit', ...])` in a `run_script` body. */
+function extractScriptCommands(code: string): string[] {
+  const cmds: string[] = [];
+
+  for (const m of code.matchAll(
+    /\bsh\s*\(\s*(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`)/g,
+  )) {
+    const cmd = m[1] ?? m[2] ?? m[3];
+    if (cmd) cmds.push(cmd);
+  }
+
+  for (const m of code.matchAll(/\bsh\s*\(\s*\[([^\]]*)\]/g)) {
+    const parts: string[] = [];
+
+    for (const tok of m[1]!.matchAll(
+      /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`/g,
+    )) {
+      const part = tok[1] ?? tok[2] ?? tok[3];
+      if (part) parts.push(part);
+    }
+
+    if (parts.length) cmds.push(parts.join(' '));
+  }
+
+  return cmds;
+}
+
+/** Extracts `call('ns', 'tool', ...)` and `ns.tool(...)` catalog/MCP calls from a `run_script` body. */
+function extractScriptCalls(
+  code: string,
+): Array<{namespace: string; tool: string}> {
+  const calls: Array<{namespace: string; tool: string}> = [];
+
+  for (const m of code.matchAll(
+    /\bcall\s*\(\s*(['"`])([a-zA-Z0-9_-]+)\1\s*,\s*(['"`])([a-zA-Z0-9_.-]+)\3/g,
+  )) {
+    calls.push({namespace: m[2]!, tool: m[4]!});
+  }
+
+  const locals = new Set<string>();
+
+  for (const m of code.matchAll(
+    /\b(?:const|let|var|function)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)/g,
+  )) {
+    locals.add(m[1]!);
+  }
+
+  for (const m of code.matchAll(
+    /(?:^|[^.\w$])([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g,
+  )) {
+    const ns = m[1]!;
+    const fn = m[2]!;
+
+    if (
+      locals.has(ns) ||
+      SCRIPT_NON_NAMESPACES.has(ns.toLowerCase()) ||
+      JS_METHODS.has(fn)
+    ) {
+      continue;
+    }
+
+    calls.push({namespace: ns, tool: fn});
+  }
+
+  return calls;
+}
+
+function addCommandMoments(
+  cmd: string,
+  out: Set<MemoryMoment>,
+  execOnly = false,
+): void {
+  const clipped = cmd.slice(0, 600);
+  const actions = commandActions(clipped);
+
+  if (execOnly) {
+    if (COMMIT_EXEC.test(actions)) out.add('commit');
+    if (PR_EXEC.test(actions)) out.add('pr');
+    if (RELEASE_EXEC.test(actions)) out.add('release');
+
+    return;
+  }
+
+  if (
+    COMMIT_EXEC.test(actions) ||
+    COMMIT_PREP.test(actions) ||
+    COMMIT_DIFF_STAGED.test(clipped)
+  )
+    out.add('commit');
+  if (PR_PREP.test(actions)) out.add('pr');
+  if (RELEASE_EXEC.test(actions) || RELEASE_PREP.test(actions))
+    out.add('release');
+}
+
+function splitCallStepSubject(subject: string): {
+  namespace?: string;
+  tool: string;
+} {
+  const dot = subject.indexOf('.');
+  if (dot <= 0) return {tool: subject};
+
+  return {
+    namespace: subject.slice(0, dot),
+    tool: subject.slice(dot + 1),
+  };
+}
+
 /**
  * The moments of the work a step's calls are, whatever words they use: a UI file edited, a commit, a release, a pull
  * request. Includes preparatory cues (e.g. `git add`, `git diff --staged`, `gh pr` inspection, `git tag`) so rules
@@ -383,27 +610,47 @@ export function momentsOf(
 ): MemoryMoment[] {
   const out = new Set<MemoryMoment>();
 
-  for (const {tool, input} of calls) {
+  for (const {tool, input, meta} of calls) {
     const i = (input && typeof input === 'object' ? input : {}) as Record<
       string,
       unknown
     >;
 
+    if (tool === 'run_script') {
+      if (meta?.scriptSteps?.length) {
+        for (const step of meta.scriptSteps) {
+          if (!step.subject) continue;
+          if (FILE_WRITES.has(step.tool) && UI_FILE.test(step.subject))
+            out.add('ui-edit');
+          if (step.tool === RUN_COMMAND) addCommandMoments(step.subject, out);
+
+          if (step.tool === CALL_TOOL) {
+            const {tool: fnName} = splitCallStepSubject(step.subject);
+            if (PR_TOOL.test(fnName)) out.add('pr');
+          }
+        }
+      } else if (typeof i.code === 'string') {
+        for (const p of extractScriptWritePaths(i.code)) {
+          if (UI_FILE.test(p)) out.add('ui-edit');
+        }
+
+        for (const cmd of extractScriptCommands(i.code)) {
+          addCommandMoments(cmd, out);
+        }
+
+        for (const c of extractScriptCalls(i.code)) {
+          if (PR_TOOL.test(c.tool)) out.add('pr');
+        }
+      }
+
+      continue;
+    }
+
     const path = typeof i.path === 'string' ? i.path : '';
     if (FILE_WRITES.has(tool) && UI_FILE.test(path)) out.add('ui-edit');
 
     if (tool === RUN_COMMAND && typeof i.command === 'string') {
-      const cmd = i.command.slice(0, 600);
-      const actions = commandActions(cmd);
-      if (
-        COMMIT_EXEC.test(actions) ||
-        COMMIT_PREP.test(actions) ||
-        COMMIT_DIFF_STAGED.test(cmd)
-      )
-        out.add('commit');
-      if (PR_PREP.test(actions)) out.add('pr');
-      if (RELEASE_EXEC.test(actions) || RELEASE_PREP.test(actions))
-        out.add('release');
+      addCommandMoments(i.command, out);
     }
 
     if (
@@ -594,11 +841,45 @@ export function callsSubject(calls: readonly NoteCall[]): {
   const commands: string[] = [];
   const places = new Set<string>();
 
-  for (const {tool, input} of calls) {
+  for (const {tool, input, meta} of calls) {
     const i = (input && typeof input === 'object' ? input : {}) as Record<
       string,
       unknown
     >;
+
+    if (tool === 'run_script') {
+      if (meta?.scriptSteps?.length) {
+        for (const step of meta.scriptSteps) {
+          if (!step.subject) continue;
+
+          if (step.tool === CALL_TOOL) {
+            const {namespace} = splitCallStepSubject(step.subject);
+            const name = systemName(namespace);
+            if (name) systems.add(name);
+          }
+
+          if (step.tool === RUN_COMMAND) {
+            commands.push(commandActions(step.subject.slice(0, 600)));
+          }
+
+          for (const p of placesIn(` ${step.subject.slice(0, 600)}`))
+            places.add(p);
+        }
+      } else if (typeof i.code === 'string') {
+        for (const c of extractScriptCalls(i.code)) {
+          const name = systemName(c.namespace);
+          if (name) systems.add(name);
+        }
+
+        for (const cmd of extractScriptCommands(i.code)) {
+          commands.push(commandActions(cmd.slice(0, 600)));
+        }
+
+        for (const p of placesIn(` ${i.code.slice(0, 2000)}`)) places.add(p);
+      }
+
+      continue;
+    }
 
     const mcp = /^(?:mcp__)?([^_]+)__.+$/.exec(tool);
     const name = systemName(
@@ -642,11 +923,50 @@ export function preActionSubject(calls: readonly NoteCall[]): {
   const places = new Set<string>();
   const moments = new Set<MemoryMoment>();
 
-  for (const {tool, input} of calls) {
+  for (const {tool, input, meta} of calls) {
     const i = (input && typeof input === 'object' ? input : {}) as Record<
       string,
       unknown
     >;
+
+    if (tool === 'run_script') {
+      if (meta?.scriptSteps?.length) {
+        for (const step of meta.scriptSteps) {
+          if (!step.subject) continue;
+
+          if (step.tool === CALL_TOOL) {
+            const {namespace, tool: fnName} = splitCallStepSubject(
+              step.subject,
+            );
+
+            const name = systemName(namespace);
+            if (name) systems.add(name);
+            if (PR_TOOL.test(fnName)) moments.add('pr');
+          }
+
+          if (step.tool === RUN_COMMAND) {
+            addCommandMoments(step.subject, moments, true);
+          }
+
+          for (const p of placesIn(` ${step.subject.slice(0, 600)}`))
+            places.add(p);
+        }
+      } else if (typeof i.code === 'string') {
+        for (const c of extractScriptCalls(i.code)) {
+          const name = systemName(c.namespace);
+          if (name) systems.add(name);
+          if (PR_TOOL.test(c.tool)) moments.add('pr');
+        }
+
+        for (const cmd of extractScriptCommands(i.code)) {
+          addCommandMoments(cmd, moments, true);
+        }
+
+        for (const p of placesIn(` ${i.code.slice(0, 2000)}`)) places.add(p);
+      }
+
+      continue;
+    }
 
     const mcp = /^(?:mcp__)?([^_]+)__.+$/.exec(tool);
     const name = systemName(
@@ -658,10 +978,7 @@ export function preActionSubject(calls: readonly NoteCall[]): {
     if (name) systems.add(name);
 
     if (tool === RUN_COMMAND && typeof i.command === 'string') {
-      const actions = commandActions(i.command.slice(0, 600));
-      if (COMMIT_EXEC.test(actions)) moments.add('commit');
-      if (PR_EXEC.test(actions)) moments.add('pr');
-      if (RELEASE_EXEC.test(actions)) moments.add('release');
+      addCommandMoments(i.command, moments, true);
     }
 
     if (

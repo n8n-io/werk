@@ -14,6 +14,7 @@ import {
   isToolOutput,
 } from '../../execution/tool-output.ts';
 import {errorMessage} from '../../shared/errors.ts';
+import {untilAborted} from '../../shared/signal.ts';
 import type {
   Gate,
   PolicyContext,
@@ -122,6 +123,8 @@ export interface ApprovalHost {
    * it takes. Read when the card is shown.
    */
   expireAfterMs?(): number | undefined;
+  /** Resolves once what was reported so far is saved, and rejects when it can't be. */
+  saved?(): Promise<void> | undefined;
 }
 
 /** Why a call may not run: a one-line summary for UIs and the reason the model is given. */
@@ -175,6 +178,16 @@ function rejection(
     summary: 'Rejected by user',
     reason: `The user rejected this action.${note} Don't ask for it again, or for the same change another way, unless the user asks you to; if you can't go on without it, stop and say what's left undone.`,
   };
+}
+
+function combineSignals(
+  a: AbortSignal | undefined,
+  b: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b || a === b) return a;
+
+  return AbortSignal.any([a, b]);
 }
 
 /**
@@ -249,6 +262,7 @@ export class ApprovalFlow {
     info: ToolCallInfo,
     /** The call comes from inside a running one, such as a script, which can't be left and come back to. */
     nested = false,
+    onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
@@ -266,7 +280,16 @@ export class ApprovalFlow {
       ...(shown && {shown: shown.action}),
     };
 
-    const refused = await this.allowOutside(def, input, info.callId, !nested);
+    const requestSignal = combineSignals(this.host.signal(), info.signal);
+    const refused = await this.allowOutside(
+      def,
+      input,
+      info.callId,
+      !nested,
+      requestSignal,
+      onWait,
+    );
+
     if (refused) return {refused};
 
     const middleware = opts.middleware ?? [];
@@ -362,8 +385,9 @@ export class ApprovalFlow {
       const decision = await this.request(
         gate,
         info.callId,
-        undefined,
+        requestSignal,
         !nested,
+        onWait,
       );
 
       return decision.approved
@@ -422,10 +446,16 @@ export class ApprovalFlow {
     input: unknown,
     callId: string,
     own: boolean,
+    signal?: AbortSignal,
+    onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<Refusal | null> {
     const {opts} = this.host;
 
     for (const {path, directory} of this.rawOutsidePaths(def, input)) {
+      if (signal?.aborted) {
+        return {summary: 'Cancelled', reason: 'The call was cancelled.'};
+      }
+
       const files = opts.sandbox.toolOutputFiles;
       if (!def.policy.writes && (await isToolOutput(path, files))) continue;
 
@@ -456,8 +486,9 @@ export class ApprovalFlow {
         const decision = await this.request(
           {decision: 'ask', action},
           callId,
-          undefined,
+          signal,
           own,
+          onWait,
         );
 
         if (!decision.approved) {
@@ -469,6 +500,10 @@ export class ApprovalFlow {
             reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
           };
         }
+      }
+
+      if (signal?.aborted) {
+        return {summary: 'Cancelled', reason: 'The call was cancelled.'};
       }
 
       opts.sandbox.allowFolder?.(directory);
@@ -487,18 +522,24 @@ export class ApprovalFlow {
     callId: string,
     signal: AbortSignal | undefined = this.host.signal(),
     own = false,
+    onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
-    if (opts.askApproval) return opts.askApproval(gate, callId, signal);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
     const before = own ? this.askedBefore(gate, callId) : undefined;
     if (before === 'waiting') return Promise.reject(new PausedError());
     if (before) return Promise.resolve(before);
 
-    return gate.action.kind === 'external' && !(own && this.host.opts.pauses)
-      ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
-      : this.showCard(gate, callId, signal, own);
+    const wait = () => {
+      if (opts.askApproval) return opts.askApproval(gate, callId, signal);
+
+      return gate.action.kind === 'external' && !(own && opts.pauses)
+        ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
+        : this.showCard(gate, callId, signal, own);
+    };
+
+    return onWait ? onWait(wait) : wait();
   }
 
   /**
@@ -586,7 +627,7 @@ export class ApprovalFlow {
 
     const expireAfter = this.host.expireAfterMs?.();
 
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
 
       // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
@@ -636,7 +677,11 @@ export class ApprovalFlow {
       this.waiting.set(requestId, decision => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
-        resolve(this.decided(gate, requestId, decision));
+        this.questions.delete(requestId);
+        const outcome = this.decided(gate, requestId, decision);
+        if (outcome.approved)
+          this.onceSaved(outcome, signal).then(resolve, reject);
+        else resolve(outcome);
       });
 
       emit({
@@ -703,6 +748,16 @@ export class ApprovalFlow {
     this.host.emit({type: 'approval.resolved', requestId, approved: false});
 
     return undefined;
+  }
+
+  /** An approved call starts once its approval is saved, so a crash can't make it look as if it never ran. */
+  private async onceSaved(
+    outcome: ApprovalOutcome,
+    signal: AbortSignal | undefined,
+  ): Promise<ApprovalOutcome> {
+    await untilAborted(this.host.saved?.(), signal);
+
+    return signal?.aborted ? {approved: false, note: 'Cancelled'} : outcome;
   }
 
   private decided(

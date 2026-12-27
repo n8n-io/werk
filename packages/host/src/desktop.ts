@@ -1,6 +1,12 @@
 export type {AppHandlers, Host} from './create-host.ts';
 export type {Place} from './app-context.ts';
-export {bootHost, HOST_FLAG_DEFAULTS, hostTelemetry} from './boot.ts';
+export {
+  bootHost,
+  HOST_FLAG_DEFAULTS,
+  type HostAccount,
+  hostTelemetry,
+} from './boot.ts';
+export type {CloudSyncState} from './data/cloud-sync-engine.ts';
 export {
   evaluateExpression,
   findScript,

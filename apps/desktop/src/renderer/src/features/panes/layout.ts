@@ -302,25 +302,35 @@ function attach(layout: PaneLayout, tab: string, to: string): PaneLayout {
   return {...layout, panes: {...layout.panes, [to]: {tabs, front: tab}}};
 }
 
-/** A link can arrive before or after its browser tab appears in the open tabs list. */
+/**
+ * Places a tab in a pane to the right of the conversation: reuses an existing right pane (preferring one matching
+ * `prefer`, else the most recently focused right pane, else the first right pane), or splits right of chat using
+ * `share`. A tab can arrive before or after it appears in the open tabs list.
+ */
 export function besideChat(
   {layout, panes, chatPane}: Resolved,
   tab: string,
-  isBrowser: (id: string) => boolean,
+  prefer: (id: string) => boolean,
   share: number,
 ): PaneLayout {
   const chat = panes.find(p => p.id === chatPane)!;
-  const right = panes.find(
+  const rights = panes.filter(
     p =>
       p.rect.x > chat.rect.x &&
       p.rect.y < chat.rect.y + chat.rect.h &&
-      chat.rect.y < p.rect.y + p.rect.h &&
-      p.tabs.some(id => id !== tab && isBrowser(id)),
+      chat.rect.y < p.rect.y + p.rect.h,
   );
+
+  const rightById = new Map(rights.map(p => [p.id, p]));
+  const recentRightId = layout.recent.find(id => rightById.has(id));
+  const right =
+    rights.find(p => p.tabs.some(id => id !== tab && prefer(id))) ??
+    (recentRightId ? rightById.get(recentRightId) : undefined) ??
+    rights[0];
 
   const open = (id: string) => panes.some(p => p.tabs.includes(id));
   const base = detach(layout, tab, open);
-  if (right) return attach(base, tab, right.id);
+  if (right && base.panes[right.id]) return attach(base, tab, right.id);
 
   const id = freshId(base, 'p');
   const root = withPaneBeside(
@@ -344,6 +354,67 @@ export function besideChat(
     root,
     panes: {...base.panes, [id]: {tabs: [tab], front: tab}},
   };
+}
+
+/**
+ * Unified placement for agent-driven tab opens & moves:
+ * - With `split`: opens/moves `tab` into a new pane on `split` edge of `pane` (defaults to chatPane).
+ * - With `pane` (no `split`): places `tab` in that pane (bringing it to front there).
+ * - With neither: uses `besideChat` (reusing an existing right pane or splitting right of chat).
+ */
+export function placeTab(
+  resolved: Resolved,
+  tab: string,
+  opts: {
+    pane?: string;
+    split?: Edge;
+    prefer?: (id: string) => boolean;
+  },
+  share: number,
+  listed?: Listed,
+): PaneLayout {
+  const {layout, panes, chatPane} = resolved;
+  const open = (id: string) => panes.some(p => p.tabs.includes(id));
+
+  if (opts.split) {
+    const beside = opts.pane && layout.panes[opts.pane] ? opts.pane : chatPane;
+    const next = openInSplit(layout, tab, beside, opts.split, open, listed);
+
+    const root =
+      layout.root.kind === 'pane' &&
+      next.root.kind === 'split' &&
+      opts.split === 'right' &&
+      share > 0 &&
+      share < 1
+        ? {...next.root, sizes: [share, 1 - share]}
+        : next.root;
+
+    return {
+      ...next,
+      root,
+      // Preserve focus history unless the caller explicitly focuses the new tab.
+      recent: layout.recent,
+    };
+  }
+
+  if (opts.pane && layout.panes[opts.pane]) {
+    const existing = paneOf(layout, tab);
+
+    if (existing === opts.pane) {
+      const p = layout.panes[opts.pane]!;
+
+      return {
+        ...layout,
+        panes: {...layout.panes, [opts.pane]: {...p, front: tab}},
+      };
+    }
+
+    const base = detach(layout, tab, open, listed);
+
+    return base.panes[opts.pane] ? attach(base, tab, opts.pane) : layout;
+  }
+
+  return besideChat(resolved, tab, opts.prefer ?? (() => false), share);
 }
 
 /** Moves a tab to another pane, where it comes to the front. */

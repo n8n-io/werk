@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import {MAX_PROJECT_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
@@ -76,7 +77,7 @@ test("a path in another project names it; the thread's own and unknown ones don'
   assert.deepEqual(host.placeOf(path.join(rokuraDir, 'src/new-file.ts')), {
     kind: 'project',
     path: path.join(rokuraDir, 'src/new-file.ts'),
-    name: 'rokura',
+    name: 'Rokura',
     here: 'the Data Exploration workspace',
   });
 
@@ -111,7 +112,7 @@ test('plan names both projects and refuses the one the thread is in', async () =
       action: 'move',
       projectId: '…',
       from: 'Data Exploration',
-      to: 'rokura',
+      to: 'Rokura',
       folders: [rokuraDir],
     },
   );
@@ -145,7 +146,7 @@ test('moving points the thread, its sandbox and the open view at the new project
     `activate ${rokura.id} ${thread.id}`,
   ]);
 
-  assert.match(text, /now in the rokura workspace/);
+  assert.match(text, /now in the Rokura workspace/);
   // Once moved, rokura is home and Data Exploration is elsewhere.
   assert.equal(host.placeOf(path.join(rokuraDir, 'a.ts')), undefined);
 });
@@ -193,7 +194,7 @@ test('create plans a new local project, validates paths, and defaults the name',
   assert.deepEqual(await host.plan({action: 'create', dirs: [newDir]}), {
     action: 'create',
     from: 'Data Exploration',
-    to: path.basename(newDir),
+    to: workspaceName(path.basename(newDir)),
     folders: [newDir],
     move: false,
     canMove: true,
@@ -234,7 +235,7 @@ test('create plans a new local project, validates paths, and defaults the name',
 
   await assert.rejects(
     async () => host.plan({action: 'create', dirs: [rokuraDir]}),
-    /already exists: "rokura"/,
+    /already exists: "Rokura"/,
   );
 });
 
@@ -298,7 +299,7 @@ test('create respects cloud-only mode and supports git repos', async () => {
   assert.deepEqual(plan, {
     action: 'create',
     from: 'Data Exploration',
-    to: 'n8n',
+    to: 'N8n',
     folders: [],
     repos: [{url: 'https://github.com/n8n-io/n8n.git', branch: 'main'}],
     move: false,
@@ -306,10 +307,10 @@ test('create respects cloud-only mode and supports git repos', async () => {
   });
 
   const text = await host.apply({domain: 'project', ...plan});
-  const created = store.projects.find(p => p.name === 'n8n');
+  const created = store.projects.find(p => p.name === 'N8n');
   assert.ok(created);
   assert.equal(created.sources[0]?.kind, 'repo');
-  assert.match(text, /Added the n8n workspace/);
+  assert.match(text, /Added the N8n workspace/);
 });
 
 test('show includes current workspace settings and update applies changes', async () => {
@@ -364,6 +365,12 @@ test('show includes current workspace settings and update applies changes', asyn
   // Re-applying identical values fails as a no-op.
   await assert.rejects(
     async () => host.plan({action: 'update', name: 'Analytics', memory: false}),
+    /Nothing would change/,
+  );
+
+  // A name the store would capitalize back to the current one is no change either.
+  await assert.rejects(
+    async () => host.plan({action: 'update', name: 'analytics'}),
     /Nothing would change/,
   );
 

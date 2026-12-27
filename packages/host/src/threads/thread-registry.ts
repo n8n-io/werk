@@ -31,6 +31,7 @@ import {
 import type {
   ThreadContext,
   ThreadStatus,
+  ToolCallDetail,
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {EntryKind, LogEntry} from '../data/runs/log-entry';
@@ -52,6 +53,14 @@ import type {
   ThreadMeta,
   WorkspaceStore,
 } from '../stores/workspace-store';
+import {
+  ARTIFACT_CALL_TOOLS,
+  extractToolCallDetail,
+  hasOmittedDetails,
+  normalizeEventCallIds,
+  projectEventsForView,
+  trimTailToByteBudget,
+} from '../stores/workspace/event-compaction';
 import {INITIAL_EVENT_TAIL} from '../views/workspace';
 import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
@@ -124,6 +133,8 @@ interface LiveThread {
   status: ThreadStatus;
   /** Cards (questions, approvals) the running turn is waiting on the user to answer, by request id. */
   asking: Set<string>;
+  /** Raw callIds for artifact tools (show_page, show_code_guide) whose previewKey depends on the original ID. */
+  artifactCallIds?: Set<string>;
   /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
@@ -867,8 +878,14 @@ export class ThreadRegistry {
         }
 
         if (!this.loading.has(id)) {
-          // Small thread: we got every event, so populate `live` directly for instant warm hits & sends.
-          if (tail.total <= limit && tail.version !== undefined) {
+          // Complete thread with no trimmed turns and no omitted details: populate `live` directly for instant warm hits & sends.
+          // Byte-trimmed or projected tails must stay in `tailCache` so `live` never overwrites full history on save.
+          if (
+            tail.total === tail.events.length &&
+            tail.omittedFinishedTurns === 0 &&
+            tail.version !== undefined &&
+            !hasOmittedDetails(tail.events)
+          ) {
             const t: LiveThread = {
               session: null,
               history: null,
@@ -932,27 +949,52 @@ export class ThreadRegistry {
     all: CoreEvent[],
     limit: number,
   ): {events: CoreEvent[]; total: number; omittedFinishedTurns: number} {
-    if (all.length <= limit) {
-      return {events: all, total: all.length, omittedFinishedTurns: 0};
-    }
-
-    let start = all.length - limit;
-
-    while (start > 0 && all[start]!.type !== 'turn.started') {
-      start--;
-    }
-
+    let start = 0;
     let omittedFinishedTurns = 0;
 
-    for (let i = 0; i < start; i++) {
-      if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+    if (all.length > limit) {
+      start = all.length - limit;
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
     }
 
+    const projected = projectEventsForView(start > 0 ? all.slice(start) : all);
+    const trimmed = trimTailToByteBudget(projected);
+    const hasEarlier = start > 0 || trimmed.events.length < projected.length;
+
     return {
-      events: start > 0 ? all.slice(start) : all,
-      total: all.length,
-      omittedFinishedTurns,
+      events: trimmed.events,
+      total: hasEarlier
+        ? Math.max(all.length, trimmed.events.length + 1)
+        : trimmed.events.length,
+      omittedFinishedTurns: omittedFinishedTurns + trimmed.omittedFinishedTurns,
     };
+  }
+
+  /** Loads full `input` / `output` / `scriptSteps` for a collapsed tool call whose details were omitted from the tail view. */
+  async getToolCallDetail(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<ToolCallDetail | null> {
+    if (seqs.length === 0) return null;
+    const want = new Set(seqs);
+    const existing = this.live.get(id);
+
+    if (existing) {
+      const matched = existing.events.filter(e => want.has(e.seq));
+
+      return extractToolCallDetail(matched);
+    }
+
+    const rows = await this.deps.store.loadThreadEventsBySeqs(id, seqs);
+
+    return extractToolCallDetail(rows);
   }
 
   /**
@@ -1023,7 +1065,7 @@ export class ThreadRegistry {
   }
 
   /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
-  /** Shared ACL-checked history reader for both direct read_history and script-mode mem.read_history. */
+  /** Shared ACL-checked history reader for `history.*` and `mem.read_history`. */
   threadHistoryReader(): ThreadHistoryReader {
     return {
       readTurn: async (otherId, turn) => {
@@ -1356,8 +1398,10 @@ export class ThreadRegistry {
         inputs,
         contextWindow,
       },
-      // A bot's conversation keeps the policy it was given; other threads follow the app's.
-      policy: meta.policy ?? this.deps.settings.policy,
+      // Agent reviews always stay read-only; bots keep the policy they were given; other threads follow the app's.
+      policy: meta.reviewOf
+        ? 'read-only'
+        : (meta.policy ?? this.deps.settings.policy),
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       limits: {
         maxSteps: this.deps.settings.maxSteps,
@@ -1367,10 +1411,6 @@ export class ThreadRegistry {
       learnedLimits: this.learnedLimits,
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
-
-    const readOnlyEphemeral =
-      Boolean(this.deps.ephemeral) &&
-      (meta.policy ?? this.deps.settings.policy) === 'read-only';
 
     const history = [...(await this.ensureHistory(threadId, t))];
     const initialContextTokens = lastMeasuredContextTokens(
@@ -1382,9 +1422,6 @@ export class ThreadRegistry {
     t.session = new Session({
       ...harness,
       ...(this.deps.ephemeral && {ephemeral: true}),
-      ...((readOnlyEphemeral || this.deps.reviewProfile) && {
-        tools: reviewerSession.tools,
-      }),
       ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
       ...(!this.deps.ephemeral && {workspaceKey: meta.projectId}),
@@ -1443,7 +1480,9 @@ export class ThreadRegistry {
             {modelId, contextWindow, placement, effort},
             // Read fresh: the thread's own policy can change while its session lives (see applyPolicy).
             {
-              policy: this.deps.store.thread(threadId)?.policy,
+              policy: meta.reviewOf
+                ? 'read-only'
+                : this.deps.store.thread(threadId)?.policy,
               network: meta.network,
             },
           ),
@@ -1560,7 +1599,11 @@ export class ThreadRegistry {
     for (const [id, t] of this.live) {
       if (!t.session || (threadId && id !== threadId)) continue;
       const meta = this.deps.store.thread(id);
-      t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
+      t.session.setPolicy(
+        meta?.reviewOf
+          ? 'read-only'
+          : (meta?.policy ?? this.deps.settings.policy),
+      );
     }
   }
 
@@ -1606,6 +1649,7 @@ export class ThreadRegistry {
     this.outputFiles.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
+    this.tailCache.delete(id);
     this.runs.drop(id);
     this.parked.delete(id);
     this.edits.delete(id);
@@ -1883,9 +1927,9 @@ export class ThreadRegistry {
 
     if (existing) {
       if (
-        existing.fresh ||
         existing.session?.running ||
         existing.writing ||
+        existing.fresh ||
         existing.version === (await this.deps.store.threadVersion(id))
       ) {
         // Map order is recency order: move it to the end.
@@ -1897,6 +1941,7 @@ export class ThreadRegistry {
     }
 
     const inflight = this.loading.get(id);
+
     if (inflight) return inflight;
 
     const load = (async (): Promise<LiveThread> => {
@@ -1988,9 +2033,19 @@ export class ThreadRegistry {
   private onSessionEvent(
     threadId: string,
     t: LiveThread,
-    event: CoreEvent,
+    rawEvent: CoreEvent,
   ): void {
     if (this.quitting || this.live.get(threadId) !== t) return;
+
+    if (
+      rawEvent.type === 'tool.started' &&
+      ARTIFACT_CALL_TOOLS.has(rawEvent.tool) &&
+      typeof rawEvent.callId === 'string'
+    ) {
+      (t.artifactCallIds ??= new Set()).add(rawEvent.callId);
+    }
+
+    const event = normalizeEventCallIds(rawEvent, t.artifactCallIds);
     t.events.push(event);
     this.deps.onEvent(event);
     this.deps.onThreadEvent?.(threadId, event);

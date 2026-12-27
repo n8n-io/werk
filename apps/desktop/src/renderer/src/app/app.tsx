@@ -15,6 +15,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {
+  BotIcon,
   CircleAlertIcon,
   FileDiffIcon,
   GaugeIcon,
@@ -53,6 +54,7 @@ import {
   botPeers,
   BotRequestsScope,
   BotsOverviewNav,
+  BotsOverviewPages,
   confirmDeleteBot,
   FoldersPanel,
   lastBot,
@@ -63,10 +65,9 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
-import {computeBotWaitingMap} from '@/features/bots/bot-tree';
-import {showBrowserPeek} from '@/features/browser/agent-ask';
-import {BrowserPeek} from '@/features/browser/browser-peek';
-import {isBrowserTabId} from '@/features/browser/browser-tabs';
+import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {countRelayedAsks} from '@/features/browser/agent-ask';
+import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
   ChangesBar,
@@ -134,7 +135,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {useFeatureFlag} from '@/features/feature-flags';
+import {FEATURE_FLAGS, useFeatureFlag} from '@/features/feature-flags';
 import {
   FeedbackDialog,
   openFeedback,
@@ -158,7 +159,9 @@ import {
   useMentionApps,
 } from '@/features/mentions';
 import {
+  isModEnabledForWorkspace,
   ModComposerBanner,
+  modIcon,
   ModRightSidebar,
   ModUiContext,
   openModTab,
@@ -214,6 +217,8 @@ import {
 import {useSkills} from '@/features/skills';
 import {
   ArchivedThreadBar,
+  type NewTabMenuProps,
+  type OpenTabChoice,
   type PaneAction,
   pinnedFirst,
   type StripPage,
@@ -231,9 +236,14 @@ import {
   openImport,
 } from '@/features/thread-bundle';
 import {
+  clearPinnedTask,
+  formatPinnedTaskMessage,
+  setPinnedTask,
+  TaskDraftPin,
   TodoRightSidebar,
   TodosNav,
   type TodosView,
+  usePinnedTask,
   useTodos,
 } from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
@@ -264,7 +274,11 @@ import {
   useGroupPage,
   useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
-import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
+import {
+  archiveThreads,
+  markDraftSent,
+  useArchiveWorkspace,
+} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {
@@ -278,6 +292,7 @@ import {
 import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
+  subscriptionSignIn,
   local as localApi,
   NEW_THREAD_EVENT,
   OPEN_BOARD_EVENT,
@@ -296,7 +311,6 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
-import {useRailBots} from '@/lib/rail-bots';
 import {useRailNames} from '@/lib/rail-names';
 import {telemetry} from '@/lib/telemetry';
 import {setThemePreference} from '@/lib/theme';
@@ -339,6 +353,7 @@ import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
 import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
+import {useAgentPanes} from './use-agent-panes';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
 import {useCheckoutGit} from './use-checkout-git';
@@ -412,18 +427,22 @@ export function App() {
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
   const [view, dispatch] = useView();
-  const rail = coverOf(view, 'rail');
+  const front = frontCover(view);
+  // Usage keeps the page underneath in the stack so closing it returns there, but only Usage is visible meanwhile.
+  const usageInFront = front?.kind === 'usage';
+  const railCover = coverOf(view, 'rail');
+  const rail = usageInFront ? undefined : railCover;
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
-  const showBotsInRail = useRailBots();
-  const showingBots = showBotsInRail && rail?.page === 'bots';
+  const showingBots = rail?.page === 'bots';
+  const showingThreads = rail?.page === 'threads';
   const showingMemory = rail?.page === 'memory';
   const showingScratchpad = rail?.page === 'scratchpad';
   const scratchpad = useScratchpad(showingScratchpad);
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
-  const editor = coverOf(view, 'project')?.editor;
+  const editor = usageInFront ? undefined : coverOf(view, 'project')?.editor;
   // The thread's open pages: the one in front, and code review kept open under another.
   const pageOf = <K extends ThreadPage['kind']>(kind: K) =>
     [view.page, view.under].find(
@@ -464,10 +483,11 @@ export function App() {
   const voiceControlOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
+  const availableSettingsTabs = useSettingsTabs();
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
-    useSettingsTabs(),
+    availableSettingsTabs,
     'flags',
   );
 
@@ -484,6 +504,11 @@ export function App() {
     isNullableString,
   );
 
+  const [settingsSection, setSettingsSection] = useState<string | null>(null);
+  const [updatesSource, setUpdatesSource] = useState<
+    'navbar' | 'notice' | 'settings'
+  >('settings');
+
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
     'rokura.memoryView',
     'scope:user',
@@ -492,8 +517,15 @@ export function App() {
   );
 
   const [contextOpen, setContextOpen] = useState(false);
-  // A finished browser task's panel the user closed; a new task shows again.
-  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
+  // Finished browser tasks' panels the user closed; new tasks show again.
+  const [hiddenAskIds, setHiddenAskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const dismissAsk = useCallback((id: string) => {
+    setHiddenAskIds(prev => (prev.has(id) ? prev : new Set([...prev, id])));
+  }, []);
+
   // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
   const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
@@ -828,13 +860,6 @@ export function App() {
     ),
   );
 
-  // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
-  useEffect(() => {
-    if (showBotsInRail) return;
-    if (column.bots) column.leaveBots();
-    if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
-  }, [showBotsInRail, column, rail?.page, dispatch]);
-
   const isBotHubOpen = coverOf(view, 'hub')?.hub.page === 'bot';
   // Leaving Bots (e.g. via Back, even through Settings → Bots → Back → Back) over a non-bot conversation gives the
   // column back to the workspace, while keeping it for the Bots overview, bot hub pages, and bot conversations.
@@ -843,15 +868,15 @@ export function App() {
       workspace !== null &&
       botsView !== null &&
       column.bots &&
-      !rail &&
+      !railCover &&
       !isBotHubOpen &&
       !activeThreadIsBot
     ) {
       column.leaveBots();
     }
-  }, [workspace, botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
+  }, [workspace, botsView, column, railCover, isBotHubOpen, activeThreadIsBot]);
 
-  const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
+  const sidebarView = column.bots
     ? 'bots'
     : column.section.kind === 'home'
       ? 'recent'
@@ -874,8 +899,11 @@ export function App() {
 
   const send: typeof sendMessage = useCallback(
     (...args) => {
-      if (blankKey && !session?.threadId)
+      if (blankKey && !session?.threadId) {
         startedFrom.current = {key: blankKey, at: Date.now()};
+        // Its row in the sidebar holds still until the thread it becomes takes its place.
+        markDraftSent(blankKey);
+      }
 
       return sendMessage(...args);
     },
@@ -897,6 +925,11 @@ export function App() {
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
   const hasComposerDraft = useHasDraft(draftKey);
+  const pinnedTask = usePinnedTask(draftKey);
+  const pendingTaskLinkRef = useRef<{
+    key: string;
+    task: NonNullable<typeof pinnedTask>;
+  } | null>(null);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -1093,15 +1126,69 @@ export function App() {
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
-  // The open thread again, for the Issue tab, while it's linked to an issue.
-  const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
+  // The open thread again, for the Issue/Task tab, while it's linked to any issue or task.
+  const issueThread =
+    scheduleThread &&
+    (scheduleThread.issue?.id ||
+      (scheduleThread.links?.some(l => !l.unlinked) ?? false))
+      ? scheduleThread
+      : null;
 
   const currentFrontCover = frontCover(view);
+  const activeWorkspaceId = currentProject?.id ?? null;
+
+  // A bot can be listed in only some workspaces' sidebars; Bots in the rail always lists every one. The column's
+  // workspace decides, not the open thread's, so a bot's own conversation (in its own place) keeps the same list.
+  const sidebarWorkspaceId =
+    column.section.kind === 'project' ? column.section.projectId : null;
+
+  const sidebarBots = useMemo(
+    () =>
+      botsInWorkspace(
+        botsView?.bots ?? [],
+        sidebarWorkspaceId,
+        new Set((listed ?? workspace)?.projects.map(p => p.id)),
+      ),
+    [botsView?.bots, sidebarWorkspaceId, listed, workspace],
+  );
+
+  const workspaceModPanels = useMemo(
+    () =>
+      modUi.snapshot.panels.filter(p =>
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModRailPages = useMemo(
+    () =>
+      modUi.snapshot.railPages.filter(p =>
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModArtifacts = useMemo(
+    () =>
+      (modUi.snapshot.artifacts ?? []).filter(a =>
+        isModEnabledForWorkspace(modUi.snapshot, a.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModCommands = useMemo(
+    () =>
+      modUi.snapshot.commands.filter(c =>
+        isModEnabledForWorkspace(modUi.snapshot, c.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
   const railCoverForPanels =
     currentFrontCover?.kind === 'mod' ? currentFrontCover : null;
 
   const activeModRailForPanels = railCoverForPanels
-    ? (modUi.snapshot.railPages.find(
+    ? (workspaceModRailPages.find(
         p =>
           p.modId === railCoverForPanels.modId &&
           p.id === railCoverForPanels.pageId,
@@ -1112,7 +1199,7 @@ export function App() {
     workspaceHasGit,
     scheduleThread !== undefined,
     issueThread !== null,
-    modUi.snapshot.panels,
+    workspaceModPanels,
     Boolean(
       projectsOn &&
       currentProject &&
@@ -1128,7 +1215,7 @@ export function App() {
 
   const shownBotPanelTabs = visibleBotPanelTabs(
     workspaceHasGit,
-    modUi.snapshot.panels,
+    workspaceModPanels,
   );
 
   const activeBotPanelTab = resolveBotPanelTab(botPanelTab, shownBotPanelTabs);
@@ -1139,7 +1226,7 @@ export function App() {
     ? shownBotPanelTabs
     : shownPanelTabs;
 
-  const openableModPanels = modUi.snapshot.panels.filter(p =>
+  const openableModPanels = workspaceModPanels.filter(p =>
     frontPanelTabs.includes(modPanelTabId(p.modId, p.id)),
   );
 
@@ -1151,6 +1238,17 @@ export function App() {
 
   const isBotChat = (id: string | null) =>
     Boolean(botsView?.bots.some(b => b.threadId === id));
+
+  const targetWorkspaceForOpening = () => {
+    const opening = modOpeningThread.current;
+    if (!opening) return activeWorkspaceId;
+
+    return (
+      workspace?.threads.find(t => t.id === opening)?.projectId ??
+      botsView?.bots.find(b => b.threadId === opening)?.projectId ??
+      activeWorkspaceId
+    );
+  };
 
   /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
   const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
@@ -1169,9 +1267,15 @@ export function App() {
 
   /** Brings a mod's panel to the front of the conversation it shows in. */
   const showModPanel = (modId: string, panelId: string) => {
+    const targetWorkspaceId = targetWorkspaceForOpening();
     const panel = modUi.snapshot.panels.find(
-      p => p.modId === modId && p.id === panelId,
+      p =>
+        p.modId === modId &&
+        p.id === panelId &&
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, targetWorkspaceId),
     );
+
+    if (!panel) return;
 
     const tab = modPanelTabId(modId, panelId);
     const open = isBotChat(modOpeningThread.current ?? threadId)
@@ -1204,6 +1308,11 @@ export function App() {
     else openReviews.current.delete(threadId);
   }, [threadId, showChanges, reviewBehind, reviewMode]);
 
+  const onAgentBrowserOpenRef = useRef<((id: string) => void) | null>(null);
+  const handleAgentBrowserOpen = useCallback((id: string) => {
+    onAgentBrowserOpenRef.current?.(id);
+  }, []);
+
   const tabs = useThreadTabs({
     threadId,
     explorerKey,
@@ -1212,10 +1321,11 @@ export function App() {
     projectId,
     worktreeId: placeWorktreeId,
     artifacts,
-    modArtifacts: modUi.snapshot.artifacts ?? [],
+    modArtifacts: workspaceModArtifacts,
     items: transcript.items,
     running: transcript.running,
     setActiveTabId,
+    onAgentBrowserOpen: handleAgentBrowserOpen,
   });
 
   const {
@@ -1405,6 +1515,19 @@ export function App() {
       adoptTabs(started.key, threadId);
       adoptPanes(started.key, threadId);
       adoptMarks(started.key, threadId);
+
+      const pendingTask = pendingTaskLinkRef.current;
+
+      if (pendingTask && pendingTask.key === started.key) {
+        pendingTaskLinkRef.current = null;
+        void host
+          .linkThreadTask(threadId, {
+            source: pendingTask.task.source,
+            ref: pendingTask.task.id,
+            ...(pendingTask.task.key ? {key: pendingTask.task.key} : {}),
+          })
+          .catch(() => {});
+      }
     }
     // Once per thread shown; the tabs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1489,11 +1612,14 @@ export function App() {
   );
 
   const modUiValue = useMemo(
-    () => ({...modUi, openBrowserTab: openModBrowserTab}),
-    [modUi, openModBrowserTab],
+    () => ({
+      ...modUi,
+      activeWorkspaceId,
+      openBrowserTab: openModBrowserTab,
+    }),
+    [modUi, activeWorkspaceId, openModBrowserTab],
   );
 
-  const front = frontCover(view);
   // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
   const overviewOpen =
     Boolean(currentProject && workspace?.overview) && !session?.threadId;
@@ -1736,10 +1862,17 @@ export function App() {
       readOnlyLocal
         ? null
         : (threadId ??
-          (draftProjectId && !cloudHere
+          (draftProjectId && !cloudHere && where.validWorktree
             ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
-    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
+    [
+      readOnlyLocal,
+      threadId,
+      draftProjectId,
+      cloudHere,
+      where.validWorktree,
+      placeWorktreeId,
+    ],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -1905,9 +2038,6 @@ export function App() {
     (l: NavLocation) => {
       const tab = l.view.tab;
       const projectEditor = coverOf(l.view, 'project')?.editor;
-      const railPage = coverOf(l.view, 'rail')?.page;
-
-      if (railPage === 'bots' && !showBotsInRail) return false;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
       // Bots pages don't need theirs: they come back over whatever thread is open. Overview and Board reopen while
@@ -1943,11 +2073,12 @@ export function App() {
         restoreGroupPage(l.overview, projectsOn ? l.groupId : null);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
+      setUpdatesSource('settings');
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
-      if (coverOf(l.view, 'rail')?.page === 'bots' && showBotsInRail)
-        column.openBots();
+      if (coverOf(l.view, 'rail')?.page === 'bots') column.openBots();
+      if (coverOf(l.view, 'rail')?.page === 'threads') column.openHome();
       dispatch({type: 'restore', view: {...l.view, tab}});
 
       if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
@@ -1967,6 +2098,7 @@ export function App() {
     newSubThread(): void;
     archiveThread(): void;
     newTab(): void;
+    newBrowser(): void;
     split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
@@ -1974,6 +2106,8 @@ export function App() {
     nextNeedy(): void;
     panel(action: PanelShortcut): boolean;
     newWorktree(): void;
+    manageWorktrees(): void;
+    workspaceSettings(): void;
     modContext(): ModRenderContext;
   }>({
     toggleTerminal: () => {},
@@ -1982,6 +2116,7 @@ export function App() {
     newSubThread: () => {},
     archiveThread: () => {},
     newTab: () => {},
+    newBrowser: () => {},
     split: () => {},
     settings: () => {},
     cycleTab: () => {},
@@ -1989,6 +2124,8 @@ export function App() {
     nextNeedy: () => {},
     panel: () => false,
     newWorktree: () => {},
+    manageWorktrees: () => {},
+    workspaceSettings: () => {},
     modContext: () => ({}),
   });
 
@@ -2005,9 +2142,16 @@ export function App() {
     onNewKey: () => keys.current.newThread(),
     onNewSubThreadKey: () => keys.current.newSubThread(),
     onArchiveThreadKey: () => keys.current.archiveThread(),
+    onNewWorktreeKey: () => keys.current.newWorktree(),
+    onManageWorktreesKey: () => keys.current.manageWorktrees(),
+    onWorkspaceSettingsKey: () => keys.current.workspaceSettings(),
     onNewTabKey: () => {
       flushSync(followFrame);
       keys.current.newTab();
+    },
+    onNewBrowserKey: () => {
+      flushSync(followFrame);
+      keys.current.newBrowser();
     },
     onSplitKey: edge => {
       flushSync(followFrame);
@@ -2052,9 +2196,8 @@ export function App() {
     },
     {
       title: (modId, commandId) =>
-        modUi.snapshot.commands.find(
-          c => c.modId === modId && c.id === commandId,
-        )?.title,
+        workspaceModCommands.find(c => c.modId === modId && c.id === commandId)
+          ?.title,
       run: (modId, commandId) =>
         runModCommand(
           modUi.snapshot,
@@ -2085,12 +2228,31 @@ export function App() {
   );
 
   // Settings overlays the current view, so closing it returns to where the user was.
-  const openSettings = (tab?: SettingsTabId) => {
+  const selectSettingsTab = (tab: SettingsTabId) => {
+    setSettingsProvider(null);
+    setUpdatesSource('settings');
+    setSettingsTab(tab);
+  };
+
+  const openSettings = (
+    tab?: SettingsTabId,
+    opts?: {
+      provider?: string | null;
+      section?: string | null;
+      updatesSource?: 'navbar' | 'notice' | 'settings';
+    },
+  ) => {
     if (tab) setSettingsTab(tab);
+    setSettingsProvider(opts?.provider ?? null);
+    setSettingsSection(opts?.section ?? null);
+    setUpdatesSource(opts?.updatesSource ?? 'settings');
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
-  const updateLabel = useUpdateNotice(local, () => openSettings('updates'));
+  const updateBadge = useUpdateNotice(local, () =>
+    openSettings('updates', {updatesSource: 'notice'}),
+  );
+
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
@@ -2110,11 +2272,21 @@ export function App() {
         if (line !== undefined) revealFileLine(id, line);
       },
       openModPanel: (modId, panelId) => {
+        const targetWorkspaceId = targetWorkspaceForOpening();
         const panel = modUi.snapshot.panels.find(
-          p => p.modId === modId && p.id === panelId,
+          p =>
+            p.modId === modId &&
+            p.id === panelId &&
+            isModEnabledForWorkspace(
+              modUi.snapshot,
+              p.modId,
+              targetWorkspaceId,
+            ),
         );
 
-        if (panel?.railPage) {
+        if (!panel) return;
+
+        if (panel.railPage) {
           dispatch({
             type: 'cover',
             cover: {kind: 'mod', modId, pageId: panel.railPage},
@@ -2127,10 +2299,12 @@ export function App() {
       },
       closePanel: () => setFrontPanelOpen(false),
       openModRail: (modId, pageId) => {
-        const seq = ++modRailOpenSeqRef.current;
-        const page = modUi.snapshot.railPages.find(
+        const page = workspaceModRailPages.find(
           p => p.modId === modId && p.id === pageId,
         );
+
+        if (!page) return;
+        const seq = ++modRailOpenSeqRef.current;
 
         setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
@@ -2160,6 +2334,12 @@ export function App() {
         }
       },
       openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+        if (
+          !workspaceModRailPages.some(p => p.modId === modId && p.id === pageId)
+        ) {
+          return;
+        }
+
         const seq = ++modRailOpenSeqRef.current;
 
         if (targetThreadId === null) {
@@ -2177,13 +2357,30 @@ export function App() {
         }
       },
       openModArtifact: input => {
+        const targetWorkspaceId = targetWorkspaceForOpening();
+
+        if (
+          !(modUi.snapshot.artifacts ?? []).some(
+            a =>
+              a.modId === input.modId &&
+              a.id === input.artifactId &&
+              isModEnabledForWorkspace(
+                modUi.snapshot,
+                a.modId,
+                targetWorkspaceId,
+              ),
+          )
+        ) {
+          return;
+        }
+
         dispatch({type: 'leave'});
         const id = tabs.modArtifactTabs.open(input);
 
-        if (input.split && !split) {
-          panes.splitOff(id, panes.chatPane, 'right');
-        } else {
+        if (input.split === false) {
           setActiveTabId(id);
+        } else {
+          panes.placeTab(id, {focus: true});
         }
       },
     });
@@ -2250,6 +2447,68 @@ export function App() {
   useEffect(() => {
     void host.coverThread(threadCovered);
   }, [threadCovered]);
+
+  const closeTabNowRef = useRef<(id: string) => void>(() => {});
+  const marksOf = marks.of;
+  const isPinnedTab = useCallback(
+    (id: string) => Boolean(marksOf(id)?.pinned),
+    [marksOf],
+  );
+
+  const openAgentBrowserUrl = useCallback(
+    async (url: string): Promise<string | null> => {
+      if (!local) return null;
+      const id = await browserTabs.open('mod');
+      if (!id) return null;
+      await local.browserNavigate(id, url);
+
+      return id;
+    },
+    [local, browserTabs],
+  );
+
+  const closeTabFromAgent = useCallback((id: string) => {
+    closeTabNowRef.current(id);
+  }, []);
+
+  const agentPanes = useAgentPanes({
+    threadId,
+    running: transcript.running,
+    cloudThread,
+    targetWorkspaceId: targetWorkspaceForOpening(),
+    canSplit: !isMobile,
+    leftSidebarOpen: isSidebarOpen('main'),
+    rightSidebarOpen: Boolean(
+      panelOpen || requestsOpen || todos.inspectorOpen || mods.inspectorOpen,
+    ),
+    panes: panes.panes,
+    chatPane: panes.chatPane,
+    focusedPane: panes.focus,
+    activeTabId,
+    artifacts,
+    artifactTabs: artifactTabs.tabs,
+    modArtifactTabs: tabs.modArtifactTabs.tabs,
+    fileTabs: fileTabs.tabs,
+    commandTabs: commandTabs.tabs,
+    browserTabs: browserTabs.tabs,
+    toolTabs: tabs.toolTabs,
+    modSnapshot: modUi.snapshot,
+    isPinned: isPinnedTab,
+    paneOf: panes.paneOf,
+    placeTab: panes.placeTab,
+    openArtifactTab,
+    openFileTab,
+    openProjectFile,
+    revealFileLine,
+    openModArtifactTab: tabs.modArtifactTabs.open,
+    openBrowserUrl: openAgentBrowserUrl,
+    closeTabNow: closeTabFromAgent,
+    leaveOverlay: leavePage,
+  });
+
+  useEffect(() => {
+    onAgentBrowserOpenRef.current = agentPanes.onAgentBrowserOpen;
+  }, [agentPanes.onAgentBrowserOpen]);
 
   const botConversations = useMemo(
     () => new Map(botsView?.bots.map(b => [b.id, b.threadId])),
@@ -2512,7 +2771,7 @@ export function App() {
 
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
-    ? (modUi.snapshot.railPages.find(
+    ? (workspaceModRailPages.find(
         p => p.modId === activeModCover.modId && p.id === activeModCover.pageId,
       ) ?? null)
     : null;
@@ -2536,7 +2795,7 @@ export function App() {
   const localTerminalRunner =
     local && !cloudHere ? onRunCommandInTerminal : undefined;
 
-  const localPlace = cloudHere ? null : place;
+  const localPlace = cloudHere || !where.validWorktree ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
   // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
   // this render defines further down.
@@ -2596,9 +2855,10 @@ export function App() {
       workspace?.activeThreadId === scheduleThread.id,
     ),
     issueThread,
-    modPanels: modUi.snapshot.panels,
+    modPanels: workspaceModPanels,
     modContext: {
       threadId: threadId ?? undefined,
+      workspaceId: currentProject?.id,
       projectId: currentProject?.id,
       workspacePath:
         currentProject?.sources[0]?.kind === 'folder'
@@ -2615,6 +2875,19 @@ export function App() {
     inputMode: settings?.voiceInputMode,
     credentials: settings?.credentials,
     availableProviders: settings?.voiceAvailableProviders,
+    onPrefsChange: patch => {
+      void host
+        .updateSettings({
+          ...(patch.inputMode !== undefined
+            ? {voiceInputMode: patch.inputMode}
+            : {}),
+          ...(patch.spokenReplies !== undefined
+            ? {voiceSpokenReplies: patch.spokenReplies}
+            : {}),
+        })
+        .then(setSettings)
+        .catch(() => {});
+    },
   });
 
   const voicePendingApprovalsRef = useRef(
@@ -2652,7 +2925,7 @@ export function App() {
   const project = currentProject;
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
-  const showingUsage = front?.kind === 'usage';
+  const showingUsage = usageInFront;
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
 
@@ -2662,7 +2935,11 @@ export function App() {
   );
 
   const sidebarWorkspace =
-    (hubPage || showingUsage || editingProject === null || activeIsBot
+    (hubPage ||
+    showingUsage ||
+    showingThreads ||
+    editingProject === null ||
+    activeIsBot
       ? listedCovered
       : listed) ?? workspace;
 
@@ -2743,6 +3020,7 @@ export function App() {
     if (showingBots) return 'bots';
     if (showingMemory) return 'memory';
     if (showingScratchpad) return 'scratchpad';
+    if (showingThreads) return 'threads';
     if (showingModPage) return 'mod';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
@@ -2824,7 +3102,7 @@ export function App() {
       tab={activeBotPanelTab}
       onTab={setBotPanelTab}
       tabs={shownBotPanelTabs}
-      modPanels={modUi.snapshot.panels}
+      modPanels={workspaceModPanels}
     />
   );
 
@@ -2905,6 +3183,7 @@ export function App() {
       : undefined;
 
   const columnShown = isSidebarOpen('main');
+
   const toggleSidebar = () => toggleSidebarIn('main');
 
   // The bot currently open in the main pane (its conversation or settings), highlighted in the Bots section.
@@ -2925,10 +3204,12 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
-    const seq = ++modRailOpenSeqRef.current;
-    const page = modUi.snapshot.railPages.find(
+    const page = workspaceModRailPages.find(
       p => p.modId === modId && p.id === pageId,
     );
+
+    if (!page) return;
+    const seq = ++modRailOpenSeqRef.current;
 
     setPinnedModRail(null);
     dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
@@ -2972,15 +3253,17 @@ export function App() {
       }
     : rail
       ? {
+          // The Overview of every thread belongs to Recent, under the Threads button.
           kind:
-            (rail.page === 'todos' && !todosOn) ||
-            (rail.page === 'bots' && !showBotsInRail)
-              ? 'settings'
-              : rail.page,
+            rail.page === 'threads'
+              ? 'home'
+              : rail.page === 'todos' && !todosOn
+                ? 'settings'
+                : rail.page,
         }
       : showingUsage || editingProject !== undefined
         ? {kind: 'none'}
-        : showBotsInRail && column.bots
+        : column.bots
           ? {kind: 'bots'}
           : column.section.kind === 'home'
             ? {kind: 'home'}
@@ -2990,13 +3273,12 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
-  // A thread opened from a page over the thread view, e.g. Bots.
+  // A thread opened from a page over the thread view, e.g. Bots or Usage.
   const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the thread, so Back would land there instead of on the page.
     if (id === session?.threadId) {
-      dispatch({type: 'uncover', kind: 'hub'});
-      dispatch({type: 'uncover', kind: 'mod'});
+      dispatch({type: 'leave'});
     }
 
     void host.openThread(id);
@@ -3014,23 +3296,17 @@ export function App() {
   };
 
   const openBotsOverview = () => {
-    if (!showBotsInRail) return;
     column.openBots();
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
   };
 
-  // Bots opens on the overview when Bots is in the rail; otherwise on a conversation or a new bot.
-  const openBots = () => {
-    if (showBotsInRail) {
-      openBotsOverview();
+  // Bots opens on its overview.
+  const openBots = openBotsOverview;
 
-      return;
-    }
-
-    if (!botsView) return;
-    const bot = openBotOf ?? lastBot(botsView);
-    if (bot) openBot(bot);
-    else openHub({page: 'bot', id: null});
+  // Recent's Overview: every thread, across workspaces.
+  const openThreadsOverview = () => {
+    column.openHome();
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'threads'}});
   };
 
   const openBotFromRail = (bot: Bot) => {
@@ -3071,7 +3347,7 @@ export function App() {
       openBotOf && openBotOf.id !== gone ? openBotOf : lastBot(botsView, gone);
 
     if (bot) openBot(bot);
-    else if (showBotsInRail && column.bots) openBotsOverview();
+    else if (column.bots) openBotsOverview();
     else dispatch({type: 'uncover', kind: 'hub'});
   };
 
@@ -3098,9 +3374,13 @@ export function App() {
                     s => `source:${s.id}` === todos.view,
                   )?.label ?? 'Tasks');
 
-  const openMemory = () => {
-    if (!showingMemory)
+  const openMemory = (scope?: MemoryView) => {
+    if (scope !== undefined) {
+      setMemoryView(scope);
+    } else if (!showingMemory) {
       setMemoryView(memory.pending.length ? 'pending' : memoryView);
+    }
+
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
@@ -3114,76 +3394,76 @@ export function App() {
       : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
         'You');
 
-  const botsRailNeed = showBotsInRail
-    ? (() => {
-        const bots = botsView?.bots ?? [];
-        const byId = new Map(botThreads.map(th => [th.id, th]));
-        let waiting = 0;
-        let working = 0;
-        let failed = 0;
-        let interrupted = 0;
-        let unread = 0;
+  const botsRailNeed = (() => {
+    const bots = botsView?.bots ?? [];
+    const byId = new Map(botThreads.map(th => [th.id, th]));
+    let waiting = 0;
+    let working = 0;
+    let failed = 0;
+    let interrupted = 0;
+    let unread = 0;
 
-        for (const b of bots) {
-          const w = botWaitingMap.get(b.id);
-          const t = byId.get(b.threadId);
-          if (w?.directWaiting || t?.status === 'waiting') waiting++;
-          else if (t?.status === 'running') working++;
-          else if (t?.failed) failed++;
-          else if (t?.interrupted) interrupted++;
-          // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
-          else if (t?.unread && !b.muted) unread++;
-        }
+    for (const b of bots) {
+      const w = botWaitingMap.get(b.id);
+      const t = byId.get(b.threadId);
+      if (w?.directWaiting || t?.status === 'waiting') waiting++;
+      else if (t?.status === 'running') working++;
+      else if (t?.failed) failed++;
+      else if (t?.interrupted) interrupted++;
+      // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
+      else if (t?.unread && !b.muted) unread++;
+    }
 
-        if (waiting > 0)
-          return {
-            dot: NEED_DOT.waiting,
-            text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
-          };
-        if (working > 0)
-          return {
-            dot: NEED_DOT.running,
-            text: `${working} working`,
-          };
-        if (failed > 0)
-          return {
-            dot: NEED_DOT.failed,
-            text: `${failed} failed`,
-          };
-        if (interrupted > 0)
-          return {
-            dot: NEED_DOT.interrupted,
-            text: `${interrupted} interrupted`,
-          };
-        if (unread > 0)
-          return {
-            dot: NEED_DOT.unread,
-            text: `${unread} unread`,
-          };
+    if (waiting > 0)
+      return {
+        dot: NEED_DOT.waiting,
+        text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
+      };
+    if (working > 0)
+      return {
+        dot: NEED_DOT.running,
+        text: `${working} working`,
+      };
+    if (failed > 0)
+      return {
+        dot: NEED_DOT.failed,
+        text: `${failed} failed`,
+      };
+    if (interrupted > 0)
+      return {
+        dot: NEED_DOT.interrupted,
+        text: `${interrupted} interrupted`,
+      };
+    if (unread > 0)
+      return {
+        dot: NEED_DOT.unread,
+        text: `${unread} unread`,
+      };
 
-        return null;
-      })()
-    : null;
+    return null;
+  })();
 
   const inBotsSection =
-    showBotsInRail &&
-    (showingBots ||
-      (editingProject === undefined && !showingUsage && !rail && column.bots));
+    showingBots ||
+    (editingProject === undefined && !showingUsage && !rail && column.bots);
 
   const railNav = inBotsSection
     ? {
         title: 'Bots',
+        icon: <BotIcon size={15} strokeWidth={1.9} />,
+        pages: (
+          <BotsOverviewPages active={showingBots} onSelect={openBotsOverview} />
+        ),
         label: showingBots ? 'Overview' : (pickedBot?.name ?? 'Bots'),
         back: false,
+        showUsage: true,
         content: (
           <BotsOverviewNav
             botsView={botsView}
             threads={botThreads}
             maxDepth={settings.botTeamMaxDepth}
             waitingMap={botWaitingMap}
-            overviewActive={showingBots}
             selectedBotId={showingBots ? null : (pickedBot?.id ?? null)}
-            onSelectOverview={openBotsOverview}
             onSelectBot={openBotFromRail}
             onNewBot={openNewBotFromRail}
             onBotSettings={openEditBotFromRail}
@@ -3217,7 +3497,7 @@ export function App() {
               (pinnedModRail &&
               showingThreadArea &&
               threadId === pinnedModRail.threadId
-                ? (modUi.snapshot.railPages.find(
+                ? (workspaceModRailPages.find(
                     p =>
                       p.modId === pinnedModRail.modId &&
                       p.id === pinnedModRail.pageId,
@@ -3238,7 +3518,15 @@ export function App() {
                   page={sidebarPage}
                   context={{
                     threadId: threadId ?? undefined,
+                    workspaceId: projectId ?? undefined,
                     projectId: projectId ?? undefined,
+                    workspacePath:
+                      currentProject?.sources[0]?.kind === 'folder'
+                        ? currentProject.sources[0].path
+                        : undefined,
+                    branch: checkoutGit?.git
+                      ? (checkoutGit.branch ?? undefined)
+                      : undefined,
                   }}
                 />
               ),
@@ -3261,16 +3549,20 @@ export function App() {
       ? (subscriptionLabel(threadCredential) ?? undefined)
       : undefined;
 
-  const desktopApi = localApi();
+  /** Whether Reconnect signs in from here (a pasted callback URL signs in from Settings instead). */
+  const canReconnect =
+    threadSubProvider !== null &&
+    subscriptionSignIn(threadSubProvider) === 'host';
+
   const keyFix = threadModel
     ? {
         provider: threadModel.providerName,
         subscriptionLabel: threadSubLabel,
         reconnectSubscription:
-          threadSubProvider && threadCredential && desktopApi
+          threadSubProvider && threadCredential && canReconnect
             ? async () => {
                 setSettings(
-                  await desktopApi.signInSubscription(
+                  await host.signInSubscription(
                     threadSubProvider,
                     threadCredential.id,
                   ),
@@ -3284,8 +3576,8 @@ export function App() {
               }
             : undefined,
         cancelSubscriptionReconnect:
-          threadSubProvider && desktopApi
-            ? () => desktopApi.cancelSubscriptionSignIn(threadSubProvider)
+          threadSubProvider && canReconnect
+            ? () => host.cancelSubscriptionSignIn(threadSubProvider)
             : undefined,
         openSettings: () => {
           setSettingsTab('models');
@@ -3305,10 +3597,10 @@ export function App() {
   const sessionKeyFix = keyFix && {
     ...keyFix,
     reconnectSubscription:
-      threadSubProvider && threadCredential && desktopApi
+      threadSubProvider && threadCredential && canReconnect
         ? async () => {
             setSettings(
-              await desktopApi.signInSubscription(
+              await host.signInSubscription(
                 threadSubProvider,
                 threadCredential.id,
               ),
@@ -3557,6 +3849,7 @@ export function App() {
   /** Where the user is, as a mod's command, panel or page is told. */
   const modContext: ModRenderContext = {
     threadId: session.threadId ?? undefined,
+    workspaceId: project?.id,
     projectId: project?.id,
     workspacePath:
       project?.sources[0]?.kind === 'folder'
@@ -3571,6 +3864,14 @@ export function App() {
       if (!project || !canNewWorktree(project.id)) return;
       dispatch({type: 'to-thread'});
       requestNewWorktree(project.id);
+    },
+    manageWorktrees: () => {
+      if (!project || !canManageWorktrees(project.id)) return;
+      dispatch({type: 'to-thread'});
+      requestManageWorktrees(project.id);
+    },
+    workspaceSettings: () => {
+      if (project && !botProjectIds.has(project.id)) openProject(project);
     },
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {
@@ -3636,15 +3937,39 @@ export function App() {
         return;
       void archiveThreads([thread.id]);
     },
-    // Cmd+T opens the new-artefact tab, from the chat or any other tab.
+    // Cmd+T opens the New artefact tab in the focused pane.
     newTab: () => {
       if (!showingStrip) return;
-      const pane =
+      newArtifactIn(
+        showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+          ? newArtifactPane.id
+          : panes.focus,
+      );
+    },
+    // Cmd+Shift+B opens a new built-in browser tab in the focused pane.
+    newBrowser: () => {
+      if (!showingStrip || !local || !session.threadId) return;
+      const targetPane =
         showingNewArtifactInOtherPane && !showingTab && newArtifactPane
           ? newArtifactPane.id
           : panes.focus;
 
-      newArtifactIn(pane);
+      const target =
+        panes.openingIn?.pane === targetPane
+          ? panes.openingIn
+          : panes.key
+            ? {key: panes.key, pane: targetPane}
+            : null;
+
+      if (showingNewArtifact) closePage('new-artifact');
+      void tabs.browserTabs
+        .open()
+        .then(id => {
+          if (!id) return;
+          if (target) panes.putIn(id, target);
+          setActiveTabId(id);
+        })
+        .catch((err: unknown) => console.error(err));
     },
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
     split: edge => splitNewArtifact(edge),
@@ -3875,9 +4200,24 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files, typed) =>
-          void send(withComments(text), files, undefined, undefined, typed)
-        }
+        onSend={(text, files, typed) => {
+          const base = withComments(text);
+
+          if (pinnedTask && !session.threadId) {
+            const outgoing = formatPinnedTaskMessage(pinnedTask, base);
+
+            if (blankKey) {
+              pendingTaskLinkRef.current = {key: blankKey, task: pinnedTask};
+            }
+
+            clearPinnedTask(draftKey);
+            void send(outgoing, files, undefined, undefined, typed);
+
+            return;
+          }
+
+          void send(base, files, undefined, undefined, typed);
+        }}
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
@@ -3894,13 +4234,24 @@ export function App() {
         }
         onBtw={session.threadId ? askBtw : undefined}
         tray={
-          threadComments && (
-            <ThreadCommentsContext.Provider value={threadComments}>
-              <CommentsTray />
-            </ThreadCommentsContext.Provider>
+          (pinnedTask || threadComments) && (
+            <>
+              {pinnedTask && !session.threadId && (
+                <TaskDraftPin
+                  task={pinnedTask}
+                  onRemove={() => clearPinnedTask(draftKey)}
+                />
+              )}
+              {threadComments && (
+                <ThreadCommentsContext.Provider value={threadComments}>
+                  <CommentsTray />
+                </ThreadCommentsContext.Provider>
+              )}
+            </>
           )
         }
         comments={pendingComments}
+        pinned={Boolean(pinnedTask && !session.threadId)}
         onStop={stop}
         left={
           openBotOf ? undefined : (
@@ -4113,9 +4464,9 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
-      modCommands: modUi.snapshot.commands,
+      modCommands: workspaceModCommands,
       modPanels: openableModPanels,
-      modRailPages: modUi.snapshot.railPages,
+      modRailPages: workspaceModRailPages,
       modContext,
       openModPanel,
       openModRail,
@@ -4330,17 +4681,8 @@ export function App() {
     terminalCwds,
   });
 
-  // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it:
-  // from another pane it goes back to the chat's, behind it. A file with unsaved edits comes to the front and asks
-  // whether to save them first.
+  // A file with unsaved edits comes to the front and asks whether to save them first.
   const closeStripTab = (id: string) => {
-    if (id === tabs.peekBrowser?.id) {
-      if (panes.paneOf(id)?.id !== panes.chatPane)
-        panes.moveTo(id, panes.chatPane);
-
-      return toChat();
-    }
-
     const file = fileTabs.tabs.find(t => t.id === id);
 
     if (file && !file.pick && unsavedPaths.has(file.path)) {
@@ -4372,7 +4714,9 @@ export function App() {
       closeTab(id);
     });
 
-  const isPinned = (id: string) => Boolean(marks.of(id)?.pinned);
+  // Route agent close commands through closeStripTab so unsaved file edits prompt the user.
+  closeTabNowRef.current = closeStripTab;
+  const isPinned = isPinnedTab;
 
   /** A pane's tabs but the chat, as its strip lists them: the pinned ones first. */
   const tabsOf = (pane: ShownPane) =>
@@ -4383,7 +4727,7 @@ export function App() {
 
   /** Whether a tab's menu may close it along with others: not a pinned tab, nor the page the agent still works in. */
   const closesWithOthers = (id: string) =>
-    !isPinned(id) && id !== tabs.peekBrowser?.id;
+    !isPinned(id) && id !== tabs.agentBrowser?.id;
 
   /** What Close others closes: every closable tab in the pane except `keep`, the tab that was right-clicked. */
   const othersOf = (pane: ShownPane, keep: string) =>
@@ -4465,13 +4809,14 @@ export function App() {
     openPage({kind: 'new-artifact'});
   };
 
-  /** Splits the focused pane on `edge` and opens the new-artefact page inside the new pane. */
-  const splitNewArtifact = (edge: Edge) => {
+  /** Splits `paneId` (or the focused pane) on `edge` and opens the new-artefact page inside the new pane. */
+  const splitNewArtifact = (edge: Edge, paneId?: string) => {
     if (!showingStrip || isMobile) return;
     const beside =
-      showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+      paneId ??
+      (showingNewArtifactInOtherPane && !showingTab && newArtifactPane
         ? newArtifactPane.id
-        : panes.focus;
+        : panes.focus);
 
     const created = panes.openInSplit(NEW_ARTIFACT_TAB, edge, beside, {
       focus: false,
@@ -4575,26 +4920,40 @@ export function App() {
               ? 'conversation'
               : mainKind;
 
-    const activeViewDetail =
-      showingTodos && selectedTodo
-        ? `selected task: "${selectedTodo.title}"`
-        : showingConflicts
-          ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
-          : showingModPage && activeModRailPage
-            ? activeModRailPage.title
-            : editingProject
-              ? editingProject.name
-              : editingProject === null
-                ? 'new workspace'
-                : showingChanges
-                  ? `${changes.length + branchChanges.length} files`
-                  : openBotOf
-                    ? `bot: ${openBotOf.name}`
-                    : rightOpen &&
-                        panelTab === 'issue' &&
-                        issueThread?.issue?.id
-                      ? `issue: ${issueThread.issue.id}`
-                      : null;
+    const activeSettingsProviderName =
+      mainKind === 'settings' && settingsTab === 'models' && settingsProvider
+        ? (settings?.credentials.find(c => c.id === settingsProvider)?.name ??
+          settingsProvider)
+        : null;
+
+    const activeViewDetail = activeSettingsProviderName
+      ? `provider: ${activeSettingsProviderName}`
+      : mainKind === 'memory'
+        ? memoryView === 'pending'
+          ? 'pending proposals'
+          : memoryView.replace(/^scope:/, '')
+        : showingScratchpad
+          ? scratchpad.selectedPad.title
+          : showingTodos && selectedTodo
+            ? `selected task: "${selectedTodo.title}"`
+            : showingConflicts
+              ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
+              : showingModPage && activeModRailPage
+                ? activeModRailPage.title
+                : editingProject
+                  ? editingProject.name
+                  : editingProject === null
+                    ? 'new workspace'
+                    : showingChanges
+                      ? `${changes.length + branchChanges.length} files`
+                      : openBotOf
+                        ? `bot: ${openBotOf.name}`
+                        : rightOpen &&
+                            panelTab === 'issue' &&
+                            (issueThread?.issue?.id ||
+                              issueThread?.links?.find(l => !l.unlinked))
+                          ? `task: ${issueThread.issue?.id ?? issueThread.links?.find(l => !l.unlinked)?.key ?? issueThread.links?.find(l => !l.unlinked)?.id}`
+                          : null;
 
     const clip = (s: string, max = 220) => {
       const clean = s.replace(/\s+/g, ' ').trim();
@@ -4802,10 +5161,12 @@ export function App() {
             ).length,
           }
         : null,
+      availableSettingsTabs: availableSettingsTabs.map(t => t.id),
       capabilities: {
         canNewWorktree: Boolean(project && canNewWorktree(project.id)),
         canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
         canOpenChanges: Boolean(session.threadId && changesTotal > 0),
+        canOpenConflicts: Boolean(conflicts.active),
         canOpenTodos: Boolean(todosOn),
         canOpenMods: Boolean(modsOn),
         canOpenTerminal: Boolean(project && shells && explorerKey),
@@ -4815,6 +5176,7 @@ export function App() {
         ),
         hasActiveThread: Boolean(session.threadId),
         isArchived,
+        hasOverlay: view.covers.length > 0,
         canGoBack: Boolean(navHistoryRef.current?.canGoBack),
         canGoForward: Boolean(navHistoryRef.current?.canGoForward),
       },
@@ -5505,6 +5867,205 @@ export function App() {
         };
       }
 
+      if (snap.activeView === 'conflicts') {
+        return {
+          ok: true,
+          summary: `Merge conflicts (${conflicts.count} remaining)`,
+          data: {
+            view: 'conflicts',
+            count: conflicts.count,
+            modalTitle,
+          },
+        };
+      }
+
+      if (snap.activeView.startsWith('settings:')) {
+        const tabMeta = availableSettingsTabs.find(t => t.id === settingsTab);
+        const sections = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-settings-section]'),
+        )
+          .map(el => el.dataset.settingsSection)
+          .filter((s): s is string => Boolean(s));
+
+        const activeCred = settingsProvider
+          ? settings.credentials.find(c => c.id === settingsProvider)
+          : undefined;
+
+        const tabData: Record<string, unknown> = {};
+
+        if (settingsTab === 'models') {
+          tabData.activeModel = snap.modelName ?? snap.modelId;
+          tabData.voiceInputMode = settings.voiceInputMode ?? 'live';
+          tabData.voiceSpokenReplies = Boolean(settings.voiceSpokenReplies);
+          tabData.voiceModelId = settings.voiceModelId ?? null;
+          tabData.voiceName = settings.voiceName ?? null;
+          tabData.providers = settings.credentials.map(c => ({
+            name: c.name,
+            provider: c.providerName,
+            connected: c.status === 'connected',
+          }));
+        } else if (settingsTab === 'agent') {
+          tabData.policy = settings.policy;
+          tabData.network = settings.network;
+        } else if (settingsTab === 'flags') {
+          const flagEntries = Object.entries(FEATURE_FLAGS) as Array<
+            [
+              keyof typeof FEATURE_FLAGS,
+              (typeof FEATURE_FLAGS)[keyof typeof FEATURE_FLAGS],
+            ]
+          >;
+
+          tabData.flags = flagEntries.map(([id, meta]) => ({
+            id,
+            label: meta.label,
+            enabled: Boolean(settings.featureFlags?.[id]),
+          }));
+        }
+
+        return {
+          ok: true,
+          summary: activeCred
+            ? `Settings · ${tabMeta?.label ?? settingsTab} · ${activeCred.name}`
+            : `Settings · ${tabMeta?.label ?? settingsTab}`,
+          data: {
+            view: snap.activeView,
+            tab: settingsTab,
+            tabLabel: tabMeta?.label ?? settingsTab,
+            provider: activeCred?.name ?? null,
+            availableTabs: availableSettingsTabs.map(t => t.id),
+            sections,
+            ...tabData,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'bots') {
+        return {
+          ok: true,
+          summary: `Bots (${snap.bots.length})`,
+          data: {
+            view: 'bots',
+            bots: snap.bots.map(b => ({name: b.name, status: b.status})),
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'todos') {
+        return {
+          ok: true,
+          summary: selectedTodo ? `Tasks · ${selectedTodo.title}` : 'Tasks',
+          data: {
+            view: 'todos',
+            selectedTask: selectedTodo?.title ?? null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'memory') {
+        return {
+          ok: true,
+          summary: `Memory (${snap.activeViewDetail ?? memoryView})`,
+          data: {
+            view: 'memory',
+            scope: memoryView,
+            scopes: [
+              'pending',
+              ...memory.places.map(p => ({key: p.key, name: p.name})),
+            ],
+            pendingCount: memory.pending.length,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'scratchpad') {
+        return {
+          ok: true,
+          summary: `Scratchpad · ${scratchpad.selectedPad.title}`,
+          data: {
+            view: 'scratchpad',
+            selectedPad: {
+              id: scratchpad.selectedPad.id,
+              title: scratchpad.selectedPad.title,
+              kind: scratchpad.selectedPad.kind,
+            },
+            pads: [...scratchpad.wellKnownPads, ...scratchpad.customPads].map(
+              p => ({
+                id: p.id,
+                title: p.title,
+                kind: p.kind,
+              }),
+            ),
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'usage') {
+        return {
+          ok: true,
+          summary: 'Usage',
+          data: {
+            view: 'usage',
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'context') {
+        return {
+          ok: true,
+          summary: snap.activeThreadTitle
+            ? `Context · ${snap.activeThreadTitle}`
+            : 'Context',
+          data: {
+            view: 'context',
+            threadTitle: snap.activeThreadTitle,
+            model: snap.modelName ?? snap.modelId,
+            effort: snap.effort,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView.startsWith('project:')) {
+        return {
+          ok: true,
+          summary: editingProject
+            ? `Workspace settings · ${editingProject.name}`
+            : 'New workspace',
+          data: {
+            view: snap.activeView,
+            tab: projectTab,
+            project: editingProject
+              ? {id: editingProject.id, name: editingProject.name}
+              : null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (
+        snap.activeView === 'board' ||
+        snap.activeView === 'overview' ||
+        snap.activeView.startsWith('hub:')
+      ) {
+        return {
+          ok: true,
+          summary: project
+            ? `${snap.activeView} · ${project.name}`
+            : snap.activeView,
+          data: {
+            view: snap.activeView,
+            project: project ? {id: project.id, name: project.name} : null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
       if (snap.activeTab && voiceBridge.readActiveTab) {
         const tabRes = await voiceBridge.readActiveTab({});
 
@@ -5750,7 +6311,13 @@ export function App() {
         answers: normalized as never[],
       });
     },
-    navigateView: async ({view: targetView, settingsTab: sTab, projectId}) => {
+    navigateView: async ({
+      view: targetView,
+      settingsTab: sTab,
+      provider: providerQuery,
+      section: sectionQuery,
+      projectId,
+    }) => {
       switch (targetView) {
         case 'conversation':
           toThread();
@@ -5759,6 +6326,17 @@ export function App() {
         case 'changes':
           toThread();
           openChanges();
+          break;
+        case 'conflicts':
+          if (!conflicts.active || !place) {
+            return {
+              ok: false,
+              summary: 'No merge conflicts',
+              detail: 'There are no unresolved merge conflicts right now.',
+            };
+          }
+
+          openConflicts(place);
           break;
         case 'context':
           toThread();
@@ -5796,15 +6374,93 @@ export function App() {
             throw new Error('Tasks is not enabled in Feature flags.');
           openTodos();
           break;
-        case 'memory':
-          openMemory();
+
+        case 'memory': {
+          let requestedScope: MemoryView | undefined;
+
+          if (sectionQuery) {
+            const q = sectionQuery.trim().toLowerCase();
+
+            if (q === 'pending' || q === 'proposals' || q === 'review') {
+              requestedScope = 'pending';
+            } else {
+              const matchedPlace = findBestByName(
+                memory.places,
+                sectionQuery,
+                p => p.key,
+                p => `${p.name} ${p.key}`,
+              );
+
+              if (matchedPlace) {
+                requestedScope = `scope:${matchedPlace.key}`;
+              }
+            }
+          }
+
+          openMemory(requestedScope);
           break;
+        }
+
         case 'scratchpad':
           openScratchpad();
           break;
-        case 'settings':
-          openSettings(sTab as SettingsTabId | undefined);
+
+        case 'settings': {
+          const targetTab = sTab as SettingsTabId | undefined;
+          let matchedProviderId: string | null = null;
+
+          if (providerQuery) {
+            const matched = findBestByName(
+              settings.credentials,
+              providerQuery,
+              c => c.id,
+              c => `${c.name} ${c.providerName} ${c.providerId}`,
+            );
+
+            if (!matched) {
+              const available = settings.credentials.map(c => c.name);
+
+              return {
+                ok: false,
+                summary: `Provider not found: ${providerQuery}`,
+                detail: available.length
+                  ? `Configured providers: ${available.join(', ')}`
+                  : 'No model providers are configured yet.',
+                data: {available},
+              };
+            }
+
+            matchedProviderId = matched.id;
+          }
+
+          openSettings(
+            targetTab ?? (matchedProviderId ? 'models' : undefined),
+            {
+              provider: matchedProviderId,
+              section: sectionQuery ?? null,
+            },
+          );
+
           break;
+        }
+
+        case 'project': {
+          const targetProject = projectId
+            ? workspace.projects.find(p => p.id === projectId)
+            : project;
+
+          if (!targetProject) {
+            return {
+              ok: false,
+              summary: 'No workspace selected',
+              detail: 'Select a workspace first to open its settings.',
+            };
+          }
+
+          openProject(targetProject, 'general');
+          break;
+        }
+
         case 'usage':
           dispatch({type: 'cover', cover: {kind: 'usage'}});
           break;
@@ -6190,6 +6846,22 @@ export function App() {
         case 'open_command_palette':
           palette.current?.open();
           break;
+
+        case 'close_overlay': {
+          const topCover = view.covers.at(-1);
+
+          if (!topCover) {
+            return {
+              ok: false,
+              summary: 'No overlay is open',
+              detail: 'You are already on the main view.',
+            };
+          }
+
+          dispatch({type: 'uncover', kind: topCover.kind});
+
+          return {ok: true, summary: 'Closed overlay'};
+        }
       }
     },
     openBot: async (botId, message) => {
@@ -6255,9 +6927,54 @@ export function App() {
         setSettings(updated);
       }
     },
-    updateSettings: async ({policy, network, theme}) => {
+    updateSettings: async ({
+      policy,
+      network,
+      theme,
+      voiceInputMode,
+      voiceSpokenReplies,
+      featureFlag,
+    }) => {
+      // Validate all requested settings up front so a failed request never leaves partial writes behind.
       if (network && !openThreadId) {
         throw new Error('Open a thread to change its network access.');
+      }
+
+      type FlagId = keyof typeof FEATURE_FLAGS;
+      let matchedFlagId: FlagId | undefined;
+
+      if (featureFlag) {
+        const normalizeFlagKey = (s: string) =>
+          s
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_-]+/g, '');
+
+        const queryKey = normalizeFlagKey(featureFlag.id);
+        const flagList = (
+          Object.entries(FEATURE_FLAGS) as Array<
+            [FlagId, (typeof FEATURE_FLAGS)[FlagId]]
+          >
+        ).map(([id, meta]) => ({id, label: meta.label}));
+
+        const matched = flagList.find(
+          f =>
+            normalizeFlagKey(f.id) === queryKey ||
+            normalizeFlagKey(f.label) === queryKey,
+        );
+
+        if (!matched) {
+          const available = flagList.map(f => f.label);
+
+          return {
+            ok: false,
+            summary: `Unknown feature flag: ${featureFlag.id}`,
+            detail: `Available flags: ${available.join(', ')}`,
+            data: {available},
+          };
+        }
+
+        matchedFlagId = matched.id;
       }
 
       if (policy) {
@@ -6284,6 +7001,22 @@ export function App() {
 
       if (theme) {
         setThemePreference(theme);
+      }
+
+      if (
+        voiceInputMode !== undefined ||
+        voiceSpokenReplies !== undefined ||
+        matchedFlagId
+      ) {
+        const updated = await host.updateSettings({
+          ...(voiceInputMode !== undefined ? {voiceInputMode} : {}),
+          ...(voiceSpokenReplies !== undefined ? {voiceSpokenReplies} : {}),
+          ...(matchedFlagId && featureFlag
+            ? {featureFlags: {[matchedFlagId]: featureFlag.enabled}}
+            : {}),
+        });
+
+        setSettings(updated);
       }
     },
     runTerminalCommand: async ({
@@ -6493,6 +7226,152 @@ export function App() {
       };
     };
 
+  /** Options for a pane's + dropdown: new tabs, split pane, open tabs/artefacts, and mod views. */
+  const newTabMenuOf = (pane: ShownPane): NewTabMenuProps => {
+    const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
+    const target =
+      panes.openingIn?.pane === pane.id
+        ? panes.openingIn
+        : panes.key
+          ? {key: panes.key, pane: pane.id}
+          : null;
+
+    const showInPane = (id: string) => {
+      if (showingNewArtifact) closePage('new-artifact');
+      if (target) panes.putIn(id, target);
+      setActiveTabId(id);
+    };
+
+    const open = new Map<string, OpenTabChoice>();
+    for (const t of browserTabs.tabs)
+      open.set(t.id, {id: t.id, title: browserTitle(t), kind: 'browser'});
+    for (const t of fileTabs.tabs)
+      open.set(t.id, {
+        id: t.id,
+        title: t.pick
+          ? t.title
+          : (t.path.split('/').filter(Boolean).at(-1) ?? t.title),
+        kind: t.pick ? 'explorer' : 'file',
+      });
+    for (const t of commandTabs.tabs)
+      open.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+    for (const t of toolTabs)
+      open.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+    const openTabs = tabs.order.flatMap(id => {
+      const t = open.get(id);
+
+      return t ? [t] : [];
+    });
+
+    const hasShell = Boolean(local || where.placement === 'cloud');
+    const folders =
+      project?.sources
+        .filter(a => a.kind === 'folder' || where.placement === 'cloud')
+        .map(a => a.name) ?? [];
+
+    const availableModArtifacts = (modUi.snapshot.artifacts ?? []).filter(a => {
+      if (a.when === 'git') return workspaceHasGit;
+      if (a.when === 'thread') return scheduleThread !== undefined;
+
+      return true;
+    });
+
+    return {
+      onNewThread:
+        listedWorkspace.projects.length > 0
+          ? () => {
+              if (showingNewArtifact) closePage('new-artifact');
+              newThread();
+            }
+          : undefined,
+      folders,
+      onNewTerminal: hasShell
+        ? (i?: number) => {
+            if (showingNewArtifact) closePage('new-artifact');
+            void tabs.openTerminalTab(i).then(id => {
+              if (id && target) panes.putIn(id, target);
+            });
+          }
+        : undefined,
+      onNewBrowser:
+        local && session.threadId
+          ? () => {
+              if (showingNewArtifact) closePage('new-artifact');
+              void browserTabs
+                .open()
+                .then(id => id && showInPane(id))
+                .catch((err: unknown) => console.error(err));
+            }
+          : undefined,
+      onOpenExplorer: () => {
+        showInPane(fileTabs.openPicker());
+        showFiles();
+      },
+      onOpenNewArtifact: () => newArtifactIn(pane.id),
+      onSplit: isMobile ? undefined : edge => splitNewArtifact(edge, pane.id),
+      openTabs,
+      onOpenTab: showInPane,
+      artifacts: [...artifacts.byGroup.values()].map(a => {
+        const v = versionAt(a, null);
+
+        return {
+          group: a.group,
+          title: v.title,
+          kind: v.kind,
+          versions: a.versions.length,
+        };
+      }),
+      onOpenArtifact: group => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const existing = artifactTabs.tabs.find(t => t.group === group);
+        if (existing) setActiveTabId(existing.id);
+        else showInPane(artifactTabs.open({group, n: null, page: 0}));
+      },
+      modArtifacts: availableModArtifacts.map(a => {
+        const Icon = modIcon(a.icon);
+
+        return {
+          id: `${a.modId}:${a.id}`,
+          title: a.title,
+          modName: a.modName,
+          icon: <Icon size={14} />,
+        };
+      }),
+      onOpenModArtifact: id => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const artifact = availableModArtifacts.find(
+          a => `${a.modId}:${a.id}` === id,
+        );
+
+        if (artifact) {
+          showInPane(
+            tabs.modArtifactTabs.open({
+              modId: artifact.modId,
+              artifactId: artifact.id,
+              title: artifact.title,
+              icon: artifact.icon,
+            }),
+          );
+        }
+      },
+      modPanels: openableModPanels.map(p => {
+        const Icon = modIcon(p.icon);
+
+        return {
+          id: `${p.modId}:${p.id}`,
+          title: p.title,
+          modName: p.modName,
+          icon: <Icon size={14} />,
+        };
+      }),
+      onOpenModPanel: id => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const panel = openableModPanels.find(p => `${p.modId}:${p.id}` === id);
+        if (panel) openModPanel(panel.modId, panel.id);
+      },
+    };
+  };
+
   /** A pane's tab strip: its tabs, and the chat and the chat's pages in the pane that has them. */
   const paneStrip = (pane: ShownPane, drag: TabDrag | undefined) => {
     const hasChat = pane.tabs.includes(CHAT);
@@ -6517,6 +7396,7 @@ export function App() {
           }
           drag={isMobile ? undefined : drag}
           actionsOf={tabActionsOf(pane)}
+          newTabMenu={newTabMenuOf(pane)}
           onChat={toChat}
           onSelect={selectTab}
           onNewArtifact={() => newArtifactIn(pane.id)}
@@ -6566,10 +7446,6 @@ export function App() {
         panes.refocusing !== id,
     };
   };
-
-  // The agent's page is already in view in a pane of its own.
-  const peekInView =
-    tabs.peekBrowser !== undefined && slotOf(tabs.peekBrowser.id).shown;
 
   const mainNav = {
     openHub,
@@ -6689,6 +7565,7 @@ export function App() {
                   kind={mainKind}
                   scroller={pageEl}
                   workspace={workspace}
+                  listedWorkspace={listedWorkspace}
                   settings={settings}
                   setSettings={setSettings}
                   session={session}
@@ -6699,9 +7576,28 @@ export function App() {
                   projectTab={projectTab}
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
+                  settingsSection={settingsSection}
+                  updatesSource={updatesSource}
+                  onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}
+                  onStartTaskDraftThread={async (task, targetProjectId) => {
+                    const nextPlacement =
+                      workspace.local === false ? 'cloud' : placement;
+
+                    const targetDraftKey = newThreadKey(
+                      targetProjectId,
+                      null,
+                      nextPlacement,
+                      null,
+                      undefined,
+                    );
+
+                    setPinnedTask(targetDraftKey, task);
+                    dispatch({type: 'to-thread'});
+                    await host.newThread(targetProjectId, null, nextPlacement);
+                  }}
                   mods={mods}
                   onAskLoopMod={askLoopAboutMod}
                   modPage={
@@ -6815,7 +7711,7 @@ export function App() {
                   fork={fork}
                   rewind={rewind}
                   modPanels={openableModPanels}
-                  modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                  modArtifacts={workspaceModArtifacts.filter(a => {
                     if (a.when === 'git') return workspaceHasGit;
                     if (a.when === 'thread')
                       return scheduleThread !== undefined;
@@ -6826,39 +7722,6 @@ export function App() {
                 />
               </div>
             </BackdropHostContext.Provider>
-
-            {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
-              capture the page every second or so, and capturing a page that's on screen makes it blink. Not while
-              an approval or question card waits in the chat (including relayed asks in bot chats), whose buttons it
-              would cover. */}
-            {showBrowserPeek({
-              hasPeek: Boolean(tabs.peekBrowser),
-              chatCovered,
-              peekInView,
-              ask: tabs.browserAsk,
-              relayedAskWaiting: Boolean(
-                (openBotOf &&
-                  botWaitingMap.get(openBotOf.id)?.delegatedWaiting.length) ||
-                botRequests?.some(r => r.state === 'needs-you'),
-              ),
-              showingProjectPage,
-              hasProject: Boolean(project),
-              hasItems,
-            }) &&
-              tabs.peekBrowser && (
-                // Lined up with the composer's right edge, just above it.
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
-                  <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
-                    <BrowserPeek
-                      tab={tabs.peekBrowser}
-                      minimized={tabs.peekMinimized}
-                      onToggleMinimized={tabs.togglePeekMinimized}
-                      onOpen={() => selectTab(tabs.peekBrowser!.id)}
-                      onClose={tabs.closePeek}
-                    />
-                  </div>
-                </div>
-              )}
           </div>
 
           {!showingProjectPage && project && session.error && hasItems && (
@@ -6936,8 +7799,17 @@ export function App() {
           filePulse={filePulse}
           askingClose={askingClose}
           setAskingClose={setAskingClose}
-          hiddenAsk={hiddenAsk}
-          setHiddenAsk={setHiddenAsk}
+          chatCovered={chatCovered || showingProjectPage}
+          relayedAskCount={countRelayedAsks(
+            (botRequests ?? [])
+              .filter(r => r.state === 'needs-you')
+              .map(r => r.toId),
+            openBotOf
+              ? (botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? [])
+              : [],
+          )}
+          hiddenAskIds={hiddenAskIds}
+          onDismissAsk={dismissAsk}
           answer={answer}
           onOpenArtifactTab={openArtifactTab}
           onToChat={toChat}
@@ -6969,7 +7841,7 @@ export function App() {
               place={where}
               local={Boolean(local)}
               modPanels={openableModPanels}
-              modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+              modArtifacts={workspaceModArtifacts.filter(a => {
                 if (a.when === 'git') return workspaceHasGit;
                 if (a.when === 'thread') return scheduleThread !== undefined;
 
@@ -6983,13 +7855,16 @@ export function App() {
     </main>
   );
 
-  const hubTitle = hubPage
-    ? hubPage.page === 'bot'
-      ? hubPage.id
-        ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
-        : 'New bot'
-      : 'Bots'
-    : null;
+  // On a phone the threads Overview is a page of its own, as Bots is.
+  const hubTitle = showingThreads
+    ? 'Threads'
+    : hubPage
+      ? hubPage.page === 'bot'
+        ? hubPage.id
+          ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
+          : 'New bot'
+        : 'Bots'
+      : null;
 
   const totalSpend = (usage.entries ?? []).reduce(
     (sum, e) =>
@@ -7028,12 +7903,9 @@ export function App() {
                     openBotOf={openBotOf}
                     memoryPendingCount={memory.pending.length}
                     usageTotalLabel={usageTotalLabel}
-                    showSettings={showSettings && !railNav}
+                    showSettings={showSettings && !railNav && !showingThreads}
                     settingsTab={settingsTab}
-                    onSettingsTab={t => {
-                      setSettingsProvider(null);
-                      setSettingsTab(t);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     railNav={rail ? railNav : null}
                     showingUsage={showingUsage}
                     editingProject={editingProject}
@@ -7122,8 +7994,23 @@ export function App() {
                   Skip to main content
                 </button>
                 <WindowBar
-                  updateLabel={updateLabel}
-                  onUpdate={() => openSettings('updates')}
+                  updateLabel={updateBadge?.label}
+                  onUpdate={() => {
+                    if (updateBadge) {
+                      telemetry.track('update_button_clicked', {
+                        version: updateBadge.version,
+                        ...(updateBadge.releasesBehind !== undefined
+                          ? {
+                              releases_behind: updateBadge.releasesBehind,
+                              releases_behind_capped:
+                                updateBadge.releasesBehindCapped,
+                            }
+                          : {}),
+                      });
+                    }
+
+                    openSettings('updates', {updatesSource: 'navbar'});
+                  }}
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
@@ -7153,12 +8040,10 @@ export function App() {
                           )?.name
                         : undefined
                     }
-                    onSettingsTab={tab => {
-                      setSettingsProvider(null);
-                      setSettingsTab(tab);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     todos={showingTodos ? todosLabel : null}
                     bots={showingBots ? 'Overview' : null}
+                    threads={showingThreads}
                     memory={showingMemory ? memoryLabel : null}
                     scratchpad={
                       showingScratchpad ? scratchpad.selectedPad.title : null
@@ -7195,17 +8080,13 @@ export function App() {
                             onOpen: () => openBot(editing),
                           },
                           onSection: () =>
-                            showBotsInRail && column.bots
-                              ? openBotsOverview()
-                              : leaveBotPage(),
+                            column.bots ? openBotsOverview() : leaveBotPage(),
                         };
                       })()
                     }
                     // A bot's conversation names Bots rather than its hidden place.
                     bot={Boolean(openBotOf)}
-                    onBotsOverview={
-                      showBotsInRail ? openBotsOverview : undefined
-                    }
+                    onBotsOverview={openBotsOverview}
                     projectTab={editingProject ? projectTab : null}
                     creatingProject={editingProject === null}
                     overview={overviewOpen && !front}
@@ -7276,7 +8157,7 @@ export function App() {
                     projects={listedWorkspace.projects}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
-                    botsNeed={showBotsInRail ? botsRailNeed : null}
+                    botsNeed={botsRailNeed}
                     todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
@@ -7348,13 +8229,11 @@ export function App() {
                       settingsTab={
                         railView.kind === 'settings' ? settingsTab : null
                       }
-                      onSettingsTab={tab => {
-                        setSettingsProvider(null);
-                        setSettingsTab(tab);
-                      }}
+                      onSettingsTab={selectSettingsTab}
                       botsSection={
                         <BotsSection
-                          bots={botsView?.bots ?? []}
+                          bots={sidebarBots}
+                          allBots={botsView?.bots ?? []}
                           threads={botThreads}
                           maxDepth={settings.botTeamMaxDepth}
                           waitingMap={botWaitingMap}
@@ -7396,10 +8275,12 @@ export function App() {
                         />
                       }
                       onOpenThread={() => {
-                        dispatch({type: 'uncover', kind: 'usage'});
-                        dispatch({type: 'uncover', kind: 'project'});
-                        dispatch({type: 'uncover', kind: 'hub'});
-                        dispatch({type: 'uncover', kind: 'mod'});
+                        // This also clears a rail cover preserved underneath Usage.
+                        dispatch({type: 'leave'});
+                      }}
+                      threadsOverview={{
+                        active: showingThreads,
+                        onOpen: openThreadsOverview,
                       }}
                       onOpenConflicts={openConflicts}
                       onOpenPr={target => void openPr(target)}
@@ -7515,11 +8396,7 @@ export function App() {
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
-                            capabilities={
-                              todos.snapshot?.sources.find(
-                                s => s.id === selectedTodo.source,
-                              )?.capabilities
-                            }
+                            capabilities={selectedTodo.capabilities}
                             projects={listedWorkspace.projects}
                             onUpdate={async patch => {
                               await todos.update({
@@ -7532,11 +8409,23 @@ export function App() {
                               todos.selectTask(null, false);
                             }}
                             onRunInLoop={async projectId => {
-                              await todos.runInLoop(
-                                selectedTodo.id,
-                                projectId ??
-                                  project?.id ??
-                                  listedWorkspace.projects[0]?.id,
+                              const nextPlacement =
+                                workspace.local === false ? 'cloud' : placement;
+
+                              const targetDraftKey = newThreadKey(
+                                projectId,
+                                null,
+                                nextPlacement,
+                                null,
+                                undefined,
+                              );
+
+                              setPinnedTask(targetDraftKey, selectedTodo);
+                              dispatch({type: 'to-thread'});
+                              await host.newThread(
+                                projectId,
+                                null,
+                                nextPlacement,
                               );
                             }}
                             onMoveThread={async projectId => {
@@ -7545,11 +8434,7 @@ export function App() {
                                 projectId,
                               );
                             }}
-                            onOpenThread={id => {
-                              dispatch({type: 'uncover', kind: 'rail'});
-                              dispatch({type: 'uncover', kind: 'mod'});
-                              void host.openThread(id);
-                            }}
+                            onOpenThread={openFromPage}
                           />
                         </PanelAside>
                       )}
@@ -7565,9 +8450,13 @@ export function App() {
                         <ModRightSidebar
                           mod={selectedMod}
                           groups={mods.view?.groups ?? []}
+                          workspaces={mods.view?.workspaces ?? []}
                           paused={mods.view?.paused ?? false}
                           onToggle={enabled =>
                             mods.setEnabled(selectedMod.id, enabled)
+                          }
+                          onChangeWorkspaces={workspaceIds =>
+                            mods.setWorkspaces(selectedMod.id, workspaceIds)
                           }
                           onRetry={() => mods.retry(selectedMod.id)}
                           onApprove={() => mods.approve(selectedMod.id, true)}
@@ -7577,8 +8466,12 @@ export function App() {
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }
-                          onSaveSettings={nextSettings =>
-                            mods.setSettings(selectedMod.id, nextSettings)
+                          onSaveSettings={(nextSettings, workspaceId) =>
+                            mods.setSettings(
+                              selectedMod.id,
+                              nextSettings,
+                              workspaceId,
+                            )
                           }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
                           onExport={async () => {

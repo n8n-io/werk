@@ -3,6 +3,7 @@ import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {
   BotIcon,
   ChartColumnIcon,
+  MessagesSquareIcon,
   CloudIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -44,6 +45,7 @@ export function Titlebar({
   showingUsage = false,
   todos,
   bots,
+  threads = false,
   memory,
   scratchpad,
   modPage,
@@ -61,6 +63,8 @@ export function Titlebar({
   } | null;
   /** The Bots overview page is open; the breadcrumb names it. */
   bots?: string | null;
+  /** The Overview of every thread is open; the breadcrumb names it. */
+  threads?: boolean;
   /** The open thread is a bot's conversation: the breadcrumb names Bots instead of the project. */
   bot?: boolean;
   /** Clicking Bots in a bot's breadcrumb returns to the Bots overview. */
@@ -150,6 +154,15 @@ export function Titlebar({
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{bots}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : threads ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <MessagesSquareIcon size={14} />
+            <BreadcrumbText>Threads</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>Overview</BreadcrumbCurrent>
         </Breadcrumb>
       ) : memory ? (
         <Breadcrumb>
@@ -420,7 +433,11 @@ const BREADCRUMB_LINK =
 
 function BreadcrumbText({className, ...props}: ComponentProps<'span'>) {
   return (
-    <span className={cn('truncate text-body-strong', className)} {...props} />
+    <span
+      dir="auto"
+      className={cn('truncate text-body-strong', className)}
+      {...props}
+    />
   );
 }
 

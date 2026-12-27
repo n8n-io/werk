@@ -18,6 +18,7 @@ type ModHandlers = Pick<
   | 'modsRefresh'
   | 'modsRetry'
   | 'modsSetEnabled'
+  | 'modsSetWorkspaces'
   | 'modsApprove'
   | 'modsSetGroup'
   | 'modsSetSecrets'
@@ -102,6 +103,11 @@ export function modHandlers(
         return result;
       });
     },
+    modsSetWorkspaces: ({id, workspaceIds}) => {
+      requireMods(ctx);
+
+      return ctx.mods.setWorkspaces(id, workspaceIds);
+    },
     modsApprove: (id, enable) => {
       requireMods(ctx);
 
@@ -121,10 +127,10 @@ export function modHandlers(
 
       return ctx.mods.setSecrets(id, secrets);
     },
-    modsSetSettings: ({id, settings}) => {
+    modsSetSettings: ({id, workspaceId, settings}) => {
       requireMods(ctx);
 
-      return ctx.mods.setSettings(id, settings);
+      return ctx.mods.setSettings(id, settings, workspaceId);
     },
     modsPromptRespond: input => {
       requireMods(ctx);
@@ -298,16 +304,16 @@ export function modHandlers(
       requireMods(ctx);
       heldImports.delete(token);
     },
-    modsRpc: ({id, method, payload}) => {
+    modsRpc: ({id, method, payload, workspaceId}) => {
       requireMods(ctx);
 
-      return Promise.resolve(ctx.mods.callRpc(id, method, payload)).then(
-        result => {
-          ctx.telemetry?.track('mod_action', {action: 'rpc'});
+      return Promise.resolve(
+        ctx.mods.callRpc(id, method, payload, workspaceId),
+      ).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'rpc'});
 
-          return result;
-        },
-      );
+        return result;
+      });
     },
     modsUiList: () => {
       requireMods(ctx);

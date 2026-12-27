@@ -34,13 +34,16 @@ import {
   threadMemoryScopes,
 } from '../memory/long-term-memory';
 import {
-  MEMORY_SQL_GUIDANCE,
   memoryScriptNamespace,
-  memorySqlTool,
   SCRIPT_MEMORY_GUIDANCE,
 } from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
 import {modAppTool} from '../mods/mod-tool';
+import {
+  filterActiveModArtifacts,
+  workspaceLayoutProvider,
+} from '../panes/layout-context';
+import {paneAppTool} from '../panes/pane-tool';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import {NEW_THREAD_TITLE} from '../stores/workspace/thread-index';
@@ -186,7 +189,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
     const sandbox = sessionSandbox ?? runtime.sandbox;
-    const scriptMode = settings.featureFlag('scriptMode');
 
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
@@ -200,7 +202,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? memoryTools({
             store: ctx.memory,
             threadId,
-            scriptMode,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
@@ -314,13 +315,18 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       maxDepth: () => settings.botTeamMaxDepth,
       self: () => {
         const bot = ctx.bots.ofThread(threadId);
-        if (bot) ctx.botEvents?.describe([bot]);
+
+        if (bot) {
+          ctx.botEvents?.describe([bot]);
+          ctx.mods?.describeTriggers([bot]);
+        }
 
         return bot;
       },
       bots: () => {
         const bots = ctx.bots.all();
         ctx.botEvents?.describe(bots);
+        ctx.mods?.describeTriggers(bots);
 
         return bots;
       },
@@ -329,6 +335,22 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       apps: () => usableApps(ctx),
       appEvents: async () =>
         ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
+      modEvents: () => {
+        if (!settings.featureFlag('mods')) return [];
+        const selfBot = ctx.bots.ofThread(threadId);
+
+        if (selfBot) {
+          return ctx.mods.listTriggerEvents({bot: selfBot});
+        }
+
+        const workspaceId = store.thread(threadId)?.projectId;
+
+        return ctx.mods.listTriggerEvents(
+          workspaceId ? {workspaceId} : undefined,
+        );
+      },
+      modEventDisplay: (modId, event) =>
+        ctx.mods.resolveTriggerDisplay(modId, event),
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,
@@ -370,13 +392,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           }
         : undefined;
 
-    const memNamespace =
-      orgMemorySqlOpts && scriptMode
-        ? memoryScriptNamespace(
-            orgMemorySqlOpts,
-            ctx.threads.threadHistoryReader(),
-          )
-        : undefined;
+    const memNamespace = orgMemorySqlOpts
+      ? memoryScriptNamespace(
+          orgMemorySqlOpts,
+          ctx.threads.threadHistoryReader(),
+        )
+      : undefined;
 
     const appProvider: ToolProvider =
       headless || env.appTools === false || !ctx.mcpService
@@ -399,7 +420,27 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(settings.featureFlag('mods') && {
               mods: modAppTool(ctx.mods, {
                 bot: isBot,
+                workspaceId: project.id,
                 inspect: env.desktop?.inspectPage,
+              }),
+            }),
+            ...(!reviewer && {
+              panes: paneAppTool({
+                threadId,
+                getLayout: () => ctx.threadLayout(threadId),
+                modsEnabled: () => !headless && settings.featureFlag('mods'),
+                getActiveModArtifacts: () => {
+                  if (!settings.featureFlag('mods')) return [];
+                  const ui = ctx.mods.uiSnapshot();
+
+                  return filterActiveModArtifacts(
+                    ui.artifacts,
+                    ui.enabledWorkspaces,
+                    project.id,
+                  );
+                },
+                emitCommand: command => ctx.dispatchPaneCommand(command),
+                markAgentAction: () => ctx.markAgentLayoutAction(threadId),
               }),
             }),
             ...(!isBot && {
@@ -420,7 +461,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           });
 
     const modsEnabled = !headless && settings.featureFlag('mods');
-    const modToolCtx = {threadId, projectId: project.id, isBot};
+    const modToolCtx = {
+      threadId,
+      workspaceId: project.id,
+      projectId: project.id,
+      isBot,
+    };
+
     const modNamespaces = modsEnabled
       ? ctx.mods.toolNamespaces(modToolCtx)
       : [];
@@ -466,7 +513,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       ...(appProvider.deferred?.length
         ? {scriptNamespaces: appProvider.deferred}
         : {}),
-      scriptMode,
     });
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
@@ -485,6 +531,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? ctx.mods
             .threadPromptAdditions({
               threadId,
+              workspaceId: project.id,
               projectId: project.id,
               branch: store.worktreeOf(project.id, threadId)?.name,
               workspaceDirs: store.mounts(project.id, threadId),
@@ -514,9 +561,25 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         : {}),
     };
 
+    const layoutProvider = workspaceLayoutProvider({
+      getLayout: () => ctx.threadLayout(threadId),
+      getActiveModArtifacts: () => {
+        if (headless || !settings.featureFlag('mods')) return [];
+        const ui = ctx.mods.uiSnapshot();
+
+        return filterActiveModArtifacts(
+          ui.artifacts,
+          ui.enabledWorkspaces,
+          project.id,
+        );
+      },
+      getAgentActionTime: () => ctx.agentLayoutActionTime(threadId),
+    });
+
     const tools = mergeProviders(
       harness,
       modThreadProvider,
+      layoutProvider,
       ...(attribution
         ? [{tools: {}, notes: attributionNotes} as ToolProvider]
         : []),
@@ -553,6 +616,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           settings.featureFlag('mods')
             ? ctx.mods.botPromptAdditions(toModBotInfo(bot))
             : {sections: [], hasExternalChannel: false},
+        (modId, event) => ctx.mods.resolveTriggerDisplay(modId, event),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
@@ -587,7 +651,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           projectKey: project.id,
           choices: ctx.themeChoices,
           blobs: ctx.storage.blobs,
-          deferred: true,
           onShown: () =>
             ctx.telemetry.track('artifact_shown', {
               kind: 'code_guide',
@@ -595,7 +658,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
         }),
         view: viewTools({
-          deferred: !ctx.bots.ofThread(threadId),
           onShown: () =>
             ctx.telemetry.track('artifact_shown', {
               kind: 'view',
@@ -611,7 +673,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           choices: ctx.themeChoices,
           inspect: env.desktop?.inspectPage,
           blobs: ctx.storage.blobs,
-          deferred: true,
           onShown: kind =>
             ctx.telemetry.track('artifact_shown', {
               kind,
@@ -619,6 +680,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
         }),
         directView: Boolean(ctx.bots.ofThread(threadId)),
+        canAskUser: !store.thread(threadId)?.unattended,
       }),
       commentTools({threadDir: store.attachmentsDir(threadId)}),
       ...(env.desktop?.browser
@@ -626,8 +688,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             browserTools({
               browser: env.desktop.browser.forThread(threadId),
               threadDir: store.attachmentsDir(threadId),
-              onOpen: () =>
-                ctx.telemetry.track('browser_opened', {source: 'agent'}),
+              onOpen: () => {
+                ctx.markAgentLayoutAction(threadId);
+                ctx.telemetry.track('browser_opened', {source: 'agent'});
+              },
             }),
           ]
         : ctx.isCloudThread(threadId)
@@ -645,35 +709,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? [projectBriefTools(ctx, projectId, threadId)]
         : []),
       ...(memory ? [memory] : []),
-      ...(orgMemorySqlOpts
-        ? memNamespace
-          ? [
-              {
-                tools: {},
-                deferred: [memNamespace],
-                sections: [
-                  {
-                    slot: 'memory' as const,
-                    title: 'Querying org memory',
-                    body: SCRIPT_MEMORY_GUIDANCE,
-                  },
-                ],
-              },
-            ]
-          : [
-              {
-                tools: {
-                  query_memory: memorySqlTool(orgMemorySqlOpts),
+      ...(memNamespace
+        ? [
+            {
+              tools: {},
+              deferred: [memNamespace],
+              sections: [
+                {
+                  slot: 'memory' as const,
+                  title: 'Querying org memory',
+                  body: SCRIPT_MEMORY_GUIDANCE,
                 },
-                sections: [
-                  {
-                    slot: 'memory' as const,
-                    title: 'Querying org memory',
-                    body: MEMORY_SQL_GUIDANCE,
-                  },
-                ],
-              },
-            ]
+              ],
+            },
+          ]
         : []),
     );
 
@@ -694,16 +743,40 @@ export function displayTools({
   view,
   page,
   directView,
+  canAskUser = true,
 }: {
   guide: ToolProvider;
   view: ToolProvider;
   page: ToolProvider;
   directView: boolean;
+  canAskUser?: boolean;
 }): ToolProvider {
   const deferredTools = {
     ...guide.tools,
     ...(directView ? {} : view.tools),
     ...page.tools,
+  };
+
+  const viewWhere = directView
+    ? 'direct tool'
+    : "in the tool catalog's display namespace";
+
+  const displaySection = {
+    slot: 'app' as const,
+    title: 'Display',
+    body: [
+      'Several visual surfaces can render directly in the conversation instead of walls of text or ASCII art. Choose the one that fits what the user needs to see or do:',
+      `- \`show_view\` (${viewWhere}): a native inline card in the reply built from the app's own UI components (rows, stats, tables, charts, forms, choices, buttons). Non-blocking: buttons send a follow-up message or open a link (\`werk://thread/<id>\` or URL). Fits scannable lists, statuses, comparisons, numbers, or quick picks attached to data.`,
+      "- `show_page` with `html` (in the tool catalog's `display` namespace): renders inline directly inside your chat reply at chat width, auto-sized, following the app's light or dark theme via the canvas kit, with a pop-out button (do not open it in a separate pane unless needed). Load the `canvas` skill before calling it so you use the kit's helpers and theme variables instead of raw colours. Fits flows, diagrams (including Mermaid: raw markdown ```mermaid fences do not render in chat), charts, and visual explanations.",
+      "- `show_page` with `dir` (in the tool catalog's `display` namespace): renders as a UI thumbnail card in chat (does not auto-open in a pane; the card is enough unless opening it via `werk_panes` is helpful or asked for) from static files built into this thread's pages folder (sandboxed, no network). Load the `prototype` skill before calling it. Fits interactive prototypes, real component renders, before/after UI options, and rich standalone HTML pages.",
+      "- `show_code_guide` (in the tool catalog's `display` namespace): renders as a UI card in chat for a side-by-side interactive code walkthrough with snapshotted files, ordered line-range notes, a jump navigator, and optional per-step diagrams (does not auto-open in a pane; the card is enough unless asked). Fits explaining an implementation or walking through source files.",
+      ...(canAskUser
+        ? [
+            "- `ask_user`: a blocking mid-turn question card that waits for the user's answer before you continue. Fits decisions or missing details you need before acting.",
+          ]
+        : []),
+      'When you show a card, page, or guide, keep the surrounding text short and avoid repeating what the visual already shows.',
+    ].join('\n'),
   };
 
   return {
@@ -718,6 +791,7 @@ export function displayTools({
       },
     ],
     sections: [
+      displaySection,
       ...(guide.sections ?? []),
       ...(view.sections ?? []),
       ...(page.sections ?? []),

@@ -263,6 +263,7 @@ export function accountGate(
           128 * 1024 * 1024,
         )) as SyncMeta & {
           mode?: 'merge' | 'replace';
+          preferIncoming?: boolean;
         };
 
         if (
@@ -281,8 +282,20 @@ export function accountGate(
             ? (body as {hostId?: string}).hostId!.trim()
             : undefined;
 
+        const origin =
+          typeof req.headers['x-werk-origin'] === 'string'
+            ? req.headers['x-werk-origin']
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncMeta(found.accountId, body, mode, clientHostId),
+          hosts.importSyncMeta(
+            found.accountId,
+            body,
+            mode,
+            clientHostId,
+            origin,
+            Boolean(body.preferIncoming),
+          ),
         );
 
         send(res, 200, result, req);
@@ -325,14 +338,34 @@ export function accountGate(
           throw new HttpError(400, 'Invalid thread batch.');
         }
 
+        const baseEventCounts =
+          body.baseEventCounts &&
+          typeof body.baseEventCounts === 'object' &&
+          !Array.isArray(body.baseEventCounts)
+            ? Object.fromEntries(
+                Object.entries(body.baseEventCounts).filter(
+                  (entry): entry is [string, number] =>
+                    typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+                ),
+              )
+            : undefined;
+
         const batch: SyncThreadBatch = {
           version: 1,
           mode: body.mode === 'replace' ? 'replace' : 'merge',
+          ...(body.preferIncoming === true && {preferIncoming: true}),
+          ...(baseEventCounts &&
+            Object.keys(baseEventCounts).length > 0 && {baseEventCounts}),
           threads: body.threads,
         };
 
+        const origin =
+          typeof req.headers['x-werk-origin'] === 'string'
+            ? req.headers['x-werk-origin']
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncThreads(found.accountId, batch),
+          hosts.importSyncThreads(found.accountId, batch, origin),
         );
 
         send(res, 200, result, req);

@@ -57,6 +57,7 @@ export function BtwCard({
           /btw
         </span>
         <span
+          dir="auto"
           className="min-w-0 flex-1 truncate font-medium text-ink"
           title={btw.question}
         >

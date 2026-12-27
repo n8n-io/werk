@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {Switch} from '@/components/ui/switch';
 import {parsePrice, PRICE_FIELDS, priceText} from '@/lib/custom-price';
 import {capitalize} from '@/lib/model-format';
 
@@ -75,11 +76,28 @@ export function CustomTab({
     String(model?.contextWindow ?? 128000),
   );
 
-  const [reasoning, setReasoning] = useState(
-    model ? reasoningOption(model) : 'none',
-  );
+  const initialReasoning = model ? reasoningOption(model) : 'none';
+  const [reasoning, setReasoning] = useState(initialReasoning);
 
   const [prices, setPrices] = useState(() => priceText(model?.price));
+  const [supportsTools, setSupportsTools] = useState(
+    model?.capabilities?.tools ?? true,
+  );
+
+  const [supportsVision, setSupportsVision] = useState(
+    model?.capabilities?.vision ?? false,
+  );
+
+  const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(
+    model?.capabilities?.structuredOutput ?? true,
+  );
+
+  const [touchedCaps, setTouchedCaps] = useState<{
+    tools?: boolean;
+    vision?: boolean;
+    structuredOutput?: boolean;
+  }>({});
+
   const price = parsePrice(prices);
 
   const credential = credentials.find(c => c.id === credentialId);
@@ -105,6 +123,34 @@ export function CustomTab({
             contextWindow: Number(contextWindow),
             reasoning: CUSTOM_REASONING.find(r => r.id === reasoning)!.value,
             ...('price' in price && price.price && {price: price.price}),
+            ...(() => {
+              if (!model) {
+                return {
+                  capabilities: {
+                    tools: supportsTools,
+                    vision: supportsVision,
+                    structuredOutput: supportsStructuredOutput,
+                    reasoning: reasoning !== 'none',
+                    streaming: true,
+                  },
+                };
+              }
+
+              // Preserve unspecified capabilities when editing unless the user toggled them.
+              const next = {...model.capabilities};
+              if (touchedCaps.tools) next.tools = supportsTools;
+              if (touchedCaps.vision) next.vision = supportsVision;
+
+              if (touchedCaps.structuredOutput) {
+                next.structuredOutput = supportsStructuredOutput;
+              }
+
+              if (reasoning !== initialReasoning) {
+                next.reasoning = reasoning !== 'none';
+              }
+
+              return Object.keys(next).length > 0 ? {capabilities: next} : {};
+            })(),
           },
         ]);
       }}
@@ -194,6 +240,63 @@ export function CustomTab({
             Starts at {capitalize(reasoning === 'toggle' ? 'off' : 'low')}.
           </FieldDescription>
         )}
+      </Field>
+      <Field>
+        <FieldLabel>Capabilities</FieldLabel>
+        <div className="divide-y divide-hairline-soft rounded-control border border-hairline bg-surface-soft/40">
+          <label className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block type-small font-medium text-ink">
+                Tool calling
+              </span>
+              <span className="block type-caption text-muted-ink">
+                Required for reading files, running commands, and using tools.
+              </span>
+            </span>
+            <Switch
+              checked={supportsTools}
+              onCheckedChange={v => {
+                setSupportsTools(v);
+                setTouchedCaps(t => ({...t, tools: true}));
+              }}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block type-small font-medium text-ink">
+                Vision (images)
+              </span>
+              <span className="block type-caption text-muted-ink">
+                Send attached images and screenshots to this model.
+              </span>
+            </span>
+            <Switch
+              checked={supportsVision}
+              onCheckedChange={v => {
+                setSupportsVision(v);
+                setTouchedCaps(t => ({...t, vision: true}));
+              }}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block type-small font-medium text-ink">
+                Structured output (JSON schema)
+              </span>
+              <span className="block type-caption text-muted-ink">
+                Use native JSON schema mode for titles, memory, and structured
+                steps.
+              </span>
+            </span>
+            <Switch
+              checked={supportsStructuredOutput}
+              onCheckedChange={v => {
+                setSupportsStructuredOutput(v);
+                setTouchedCaps(t => ({...t, structuredOutput: true}));
+              }}
+            />
+          </label>
+        </div>
       </Field>
       <Field>
         <FieldLabel>Price per 1M tokens</FieldLabel>

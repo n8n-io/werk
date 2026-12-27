@@ -77,6 +77,7 @@ if (backend === 'postgres') {
     accountId,
     schema,
   );
+
   storage.threadLog = pgStorage(sql, {sharedWriter: true, accountId}).threadLog;
   const {threadLog} = storage;
 
@@ -123,8 +124,11 @@ const model = new MockLanguageModelV4({
             c.enqueue({
               type: 'tool-call',
               toolCallId: next,
-              toolName: 'run_command',
-              input: JSON.stringify({command: `echo ${next} >> ${effects}`}),
+              toolName: 'run_script',
+              input: JSON.stringify({
+                title: 'A command',
+                code: `await sh(${JSON.stringify(`echo ${next} >> ${effects}`)});`,
+              }),
             });
           else {
             c.enqueue({type: 'text-start', id: 't'});

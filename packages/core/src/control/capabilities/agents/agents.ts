@@ -22,17 +22,7 @@ import {withoutCompaction} from '../../../intelligence/memory/marks.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
 import {withUsage} from '../../../intelligence/models/usage/meter.ts';
-import {
-  COMMAND_OUTPUT,
-  COMMAND_STOP,
-  EDIT_FILE,
-  LIST_FILES,
-  MULTI_EDIT,
-  READ_FILE,
-  RUN_COMMAND,
-  SEARCH,
-  WRITE_FILE,
-} from '../../../shared/tool-names.ts';
+import {EDIT_FILE, MULTI_EDIT, WRITE_FILE} from '../../../shared/tool-names.ts';
 import {agentIdFor} from '../../loop/history.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
@@ -44,12 +34,6 @@ import {
   type SpawnContext,
   type ToolResult,
 } from '../tools/define-tool.ts';
-import {
-  commandTools,
-  type ToolName,
-  type Tools,
-  tools,
-} from '../tools/registry.ts';
 import {settleStopped} from '../tools/run-command.ts';
 import {runScriptTool} from '../tools/run-script.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
@@ -59,7 +43,6 @@ interface AgentType {
   /** What the subagent does, as the tool description states it. */
   description: string;
   role: AgentRole;
-  tools: Tools;
   /**
    * The connected services' tools it gets, in a tool catalog of its own: `read` only the ones that read, allowed without
    * asking; `all` every one, under its policy.
@@ -71,9 +54,6 @@ interface AgentType {
   backgroundJobs?: boolean;
   maxSteps: number;
 }
-
-const pick = (...names: ToolName[]): Tools =>
-  Object.fromEntries(names.map(n => [n, tools[n]]));
 
 const SUBAGENT_INTRO =
   "You are an n8n Werk subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
@@ -88,11 +68,10 @@ const READ_ONLY_AGENT: AgentType = {
   role: {
     intro: SUBAGENT_INTRO,
     howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show, read-only curl GET/HEAD and the like), and of a connected service's tools you have only the ones that read.
-- Search broadly first (list_files and search in the workspace; the tool catalog, when the context gives one, for a connected service), then read what matters. Call several tools in one reply when they don't depend on each other; they run at the same time.
+- Search broadly first (fs.list and fs.search via run_script in the workspace; the tool catalog, when the context gives one, for a connected service), then read what matters. Batch independent reads and searches in one run_script with Promise.all.
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
   },
-  tools: commandTools(pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND), false),
   services: 'read',
   maxSteps: DEFAULT_SUBAGENT_MAX_STEPS,
 };
@@ -110,17 +89,6 @@ const THREAD_AGENT: AgentType = {
 - Check your work where it landed: run the project's build, typecheck or tests when it has them, read back what you changed in a service.
 - Your final message is all the main agent gets, so make it the report: lead with what you found, did or couldn't do, cite files as path:line and records by their link or id, and say how you checked any changes. Keep it under about 400 words unless the task asks for more.`,
   },
-  tools: pick(
-    READ_FILE,
-    LIST_FILES,
-    SEARCH,
-    EDIT_FILE,
-    MULTI_EDIT,
-    WRITE_FILE,
-    RUN_COMMAND,
-    COMMAND_OUTPUT,
-    COMMAND_STOP,
-  ),
   services: 'all',
   // As much as the thread may do, and no more.
   policy: 'yolo',
@@ -235,8 +203,6 @@ export interface AgentToolsOptions {
   onSpawn?: (info: {customModel: boolean}) => void;
   /** Called after a subagent finishes running (not for cached reports), with the model and effort it actually ran on. */
   onFinish?: (info: {modelName: string; effort?: string | null}) => void;
-  /** When true and the subagent has connected service namespaces, attach `run_script` for batching calls. */
-  scriptMode?: boolean;
 }
 
 const MAX_REPORT_CHARS = 20_000;
@@ -824,12 +790,9 @@ async function runAgent(
     type.backgroundJobs && sandbox.longRunning ? new Jobs() : undefined;
 
   const childServices = servicesFor(type, opts);
-  const childTools = commandTools(type.tools, Boolean(childJobs));
-  const withScript = opts.scriptMode
-    ? {
-        run_script: runScriptTool({namespaces: childServices.deferred ?? []}),
-      }
-    : childTools;
+  const childTools = {
+    run_script: runScriptTool({namespaces: childServices.deferred ?? []}),
+  };
 
   const child = ctx.spawn({
     id,
@@ -841,7 +804,7 @@ async function runAgent(
     ...(childJobs ? {jobs: childJobs} : {}),
     policy: type.policy ?? 'read-only',
     maxSteps: opts.maxSteps ?? type.maxSteps,
-    tools: withScript,
+    tools: childTools,
     ...childServices,
     role: type.role,
     cacheKey: `${opts.parentId}:${GENERAL_AGENT}`,

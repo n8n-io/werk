@@ -198,6 +198,16 @@ export interface HostEnv {
    * offer threads.
    */
   cloudOnly?: boolean;
+  /**
+   * The machine the host runs on belongs to its one user, so sign-ins made there (such as Claude Code's) are theirs to
+   * use. Defaults to true unless `cloudOnly`; an accounts server's machine belongs to no one user.
+   */
+  ownMachine?: boolean;
+  /**
+   * A one-person server's folder for workspaces (`N8N_WERK_FOLDERS`): workspace folders must be inside it, since the
+   * browser can't pick folders on the server, and threads run in them as in the desktop app. Absent elsewhere.
+   */
+  foldersRoot?: string;
   /** Multi-tenant account id, used to tag server-managed cloud sandboxes so billing and cleanup can group them. */
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
@@ -214,6 +224,8 @@ export interface HostEnv {
   ephemeral?: boolean;
   /** Compact read-only review defaults (200-line reads, 30-match searches, concise review role). */
   reviewProfile?: boolean;
+  /** Skip the startup `memory_snapshot` telemetry event (e.g. short-lived CLI host boots). */
+  skipMemorySnapshot?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.
@@ -241,6 +253,11 @@ export interface HostEnv {
   /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */
   telemetry?: TelemetryClient;
 }
+
+/** Whether the host runs on a machine of its user's own (see `HostEnv.ownMachine`). */
+export const onOwnMachine = (
+  env: Pick<HostEnv, 'ownMachine' | 'cloudOnly'>,
+): boolean => env.ownMachine ?? !env.cloudOnly;
 
 /** Why a call that needs the app on the user's machine (a picker, Finder) was refused. */
 export const DESKTOP_ONLY =

@@ -11,6 +11,7 @@ import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
 import {providerHeadersFor} from './headers.ts';
+import {isLocalProvider} from './local-providers.ts';
 import {
   effectiveContextWindow,
   findApiKey,
@@ -122,6 +123,9 @@ export function resolveModel(
       baseURL,
       headers,
       extraBody,
+      supportsStructuredOutputs:
+        effectiveConfig.capabilities?.structuredOutput ??
+        isLocalProvider(effectiveConfig.providerId),
       providerName: effectiveConfig.providerName,
     }),
     middleware: meteringMiddleware(effectiveConfig, {
