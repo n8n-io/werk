@@ -368,6 +368,12 @@ test('show includes current workspace settings and update applies changes', asyn
     /Nothing would change/,
   );
 
+  // A name the store would capitalize back to the current one is no change either.
+  await assert.rejects(
+    async () => host.plan({action: 'update', name: 'analytics'}),
+    /Nothing would change/,
+  );
+
   // Invalid icon glyph/color and removing the last folder are refused.
   await assert.rejects(
     async () => host.plan({action: 'update', icon: {glyph: 'not-a-glyph'}}),

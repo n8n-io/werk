@@ -13,7 +13,7 @@ import {
   SettingsIcon,
   XIcon,
 } from 'lucide-react';
-import {useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {PlusIcon, TrashIcon} from '@/components/icons';
 import {Pager} from '@/components/pager';
@@ -94,12 +94,14 @@ function ThreadListRow({
   pr,
   project,
   showProject = false,
+  onOpen,
 }: {
   thread: ThreadSummary;
   pr?: BranchPr | null;
   project: Project;
   /** The list spans workspaces: the row names the thread's. */
   showProject?: boolean;
+  onOpen: (threadId: string) => void;
 }) {
   const localStatus = cachedWorktreeStatus(project.id, 'local');
   const localBranch = isPlainProject(localStatus, project)
@@ -120,7 +122,7 @@ function ThreadListRow({
       <div className="group/row relative flex items-center rounded-(--radius-sm) transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover">
         <button
           type="button"
-          onClick={() => void host.openThread(thread.id)}
+          onClick={() => onOpen(thread.id)}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 pr-2 pl-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -260,6 +262,7 @@ export function OverviewPage({
   newThreadIn = project,
   threads: everyThread,
   onEditProject,
+  onOpenThread,
 }: {
   /** The workspace the page is for; absent, the page spans every workspace. */
   project?: Project;
@@ -270,6 +273,8 @@ export function OverviewPage({
   /** The threads, most recently updated first. */
   threads: ThreadSummary[];
   onEditProject?: () => void;
+  /** Opens a thread, leaving the overview even when it's the thread already open. */
+  onOpenThread: (threadId: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>('active');
   const [query, setQuery] = useState('');
@@ -524,6 +529,7 @@ export function OverviewPage({
                       pr={t.worktreeId ? prs[t.worktreeId] : null}
                       project={owner}
                       showProject={!project}
+                      onOpen={onOpenThread}
                     />
                   )
                 );
@@ -597,4 +603,59 @@ export function OverviewPage({
       </div>
     </div>
   );
+}
+
+/**
+ * The overview of every workspace's threads. The workspace snapshot can leave out older threads (it keeps the open
+ * workspace's first), so when it's cut short every workspace's threads are paged in, with the snapshot's fresher
+ * copies kept over them.
+ */
+export function AllThreadsOverview({
+  threads,
+  truncated,
+  projects,
+  ...rest
+}: Parameters<typeof OverviewPage>[0] & {
+  projects: readonly Project[];
+  /** The snapshot left threads out. */
+  truncated: boolean;
+}) {
+  const projectIds = projects.map(p => p.id).join(',');
+  const [paged, setPaged] = useState<ThreadSummary[] | null>(null);
+
+  useEffect(() => {
+    if (!truncated || typeof host.listProjectThreads !== 'function') return;
+    let live = true;
+
+    void (async () => {
+      const all: ThreadSummary[] = [];
+
+      for (const id of projectIds.split(',').filter(Boolean)) {
+        for (let offset = 0; ;) {
+          const page = await host.listProjectThreads(id, {limit: 1000, offset});
+          all.push(...page.threads);
+          if (!page.hasMore || page.threads.length === 0) break;
+          offset += page.threads.length;
+        }
+      }
+
+      if (live) setPaged(all);
+    })().catch(() => {});
+
+    return () => {
+      live = false;
+    };
+  }, [truncated, projectIds]);
+
+  const merged = useMemo(() => {
+    if (!truncated || !paged) return threads;
+    const byId = new Map(paged.map(t => [t.id, t]));
+    for (const t of threads) byId.set(t.id, t);
+
+    return [...byId.values()]
+      .filter(t => !t.automationId && !t.reviewOf && !t.privateTo)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [truncated, paged, threads]);
+
+  return <OverviewPage {...rest} projects={projects} threads={merged} />;
 }

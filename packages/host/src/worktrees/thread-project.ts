@@ -572,10 +572,13 @@ export function threadProjectHost(
           const trimmed = input.name.trim();
           if (!trimmed) throw new Error('Workspace name cannot be empty.');
 
-          if (trimmed !== target.name) {
-            nextName = workspaceName(trimmed);
-            update.name = trimmed;
-            changes.push({label: 'Name', before: target.name, after: trimmed});
+          // Compared as it will be saved, so a change only of case the store undoes isn't offered.
+          const named = workspaceName(trimmed);
+
+          if (named !== target.name) {
+            nextName = named;
+            update.name = named;
+            changes.push({label: 'Name', before: target.name, after: named});
           }
         }
 

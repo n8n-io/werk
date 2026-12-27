@@ -7760,13 +7760,16 @@ export function App() {
     </main>
   );
 
-  const hubTitle = hubPage
-    ? hubPage.page === 'bot'
-      ? hubPage.id
-        ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
-        : 'New bot'
-      : 'Bots'
-    : null;
+  // On a phone the threads Overview is a page of its own, as Bots is.
+  const hubTitle = showingThreads
+    ? 'Threads'
+    : hubPage
+      ? hubPage.page === 'bot'
+        ? hubPage.id
+          ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
+          : 'New bot'
+        : 'Bots'
+      : null;
 
   const totalSpend = (usage.entries ?? []).reduce(
     (sum, e) =>

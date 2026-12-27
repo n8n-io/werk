@@ -72,6 +72,7 @@ import {
   addableKinds,
   useWslDistros,
   draftName,
+  sourceName,
   repoInput,
   sourceDetail,
   sourceInput,
@@ -256,7 +257,7 @@ function ProjectEditor({
     if (path) setWtLocation({kind: 'folder', path});
   };
 
-  const repoName = firstFolder ? draftName(firstFolder.input) : 'repo';
+  const repoName = firstFolder ? sourceName(firstFolder.input) : 'repo';
   const wtPlaces = worktreePlaces(wtLocation, repoName);
 
   useEffect(() => {

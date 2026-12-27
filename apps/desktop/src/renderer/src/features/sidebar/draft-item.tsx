@@ -249,8 +249,8 @@ export function DraftItem({
           )
         : undefined;
 
-    // Fold away before dropping the draft.
-    await closeRows([key]);
+    // Fold away before dropping the draft, unless its page stays open with nothing to go to: then it empties in place.
+    if (!active || below || nextThread) await closeRows([key]);
     resetNewThread(key);
 
     if (active && below) {

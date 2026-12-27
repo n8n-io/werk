@@ -127,7 +127,8 @@ export function draftName(a: SourceInput): string {
   return workspaceName(sourceName(a));
 }
 
-function sourceName(a: SourceInput): string {
+/** A source's own folder or repository name, as typed: worktree folders are named by it. */
+export function sourceName(a: SourceInput): string {
   switch (a.kind) {
     case 'folder':
       return a.path.split(/[\\/]/).filter(Boolean).at(-1) ?? a.path;
