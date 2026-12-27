@@ -333,7 +333,11 @@ export function threadHandlers(
 
       const where = worktree
         ? (worktree.placement ?? 'local')
-        : ctx.defaultPlacementFor(projectId);
+        : ctx.defaultPlacementFor
+          ? ctx.defaultPlacementFor(projectId)
+          : ctx.env.cloudOnly
+            ? 'cloud'
+            : 'local';
 
       if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
       const modelId = settings.modelFor(null)?.id;
@@ -959,7 +963,12 @@ export function threadHandlers(
       if (id && store.thread(id))
         throw new Error('That thread already exists.');
       const prepared = await prepareAttachments(attachments);
-      const placement = ctx.defaultPlacementFor(projectId);
+      const placement = ctx.defaultPlacementFor
+        ? ctx.defaultPlacementFor(projectId)
+        : ctx.env.cloudOnly
+          ? 'cloud'
+          : 'local';
+
       ctx.runtime(projectId, null, [], undefined, placement);
       // The app's model, effort and context window unless asked for others, checked as a thread the agent starts is.
       const choice =

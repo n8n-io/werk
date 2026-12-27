@@ -87,6 +87,7 @@ export function resolveRuntime(
       botDir,
       Boolean(cloud?.only),
       readOnly,
+      Boolean(placementOverride && !threadId),
     );
 
   const config = settings.modelFor(thread?.modelId);
@@ -165,6 +166,7 @@ function localSandbox(
   botDir?: string,
   cloudOnly = false,
   readOnly: readonly string[] = [],
+  ignoreDraft = false,
 ): Sandbox {
   let mounts: {name: string; path: string}[];
 
@@ -193,7 +195,9 @@ function localSandbox(
       );
     const worktreeId = threadId
       ? store.thread(threadId)?.worktreeId
-      : store.draftWorktreeId;
+      : ignoreDraft
+        ? undefined
+        : store.draftWorktreeId;
 
     if (worktreeId) {
       const worktree = project.worktrees?.find(w => w.id === worktreeId);
@@ -206,7 +210,9 @@ function localSandbox(
         );
     }
 
-    mounts = store.mounts(project.id, threadId);
+    mounts = ignoreDraft
+      ? store.checkoutMounts({projectId: project.id, worktreeId: null})
+      : store.mounts(project.id, threadId);
 
     if (mounts.length === 0) {
       const hasUnboundFolder = project.sources.some(

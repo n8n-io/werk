@@ -288,8 +288,17 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
     async createProject(input) {
       const checked = requireFolder(input, ctx.env);
-      // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
-      const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
+      // Every project on a cloud-only host — and any repository-only workspace on a folder server — runs in a cloud
+      // sandbox, so it needs cloud setup ready before creation.
+      const repoOnly =
+        checked.sources.length > 0 &&
+        !checked.sources.some(s => s.kind === 'folder');
+
+      const problem =
+        ctx.env.cloudOnly || (ctx.env.foldersRoot && repoOnly)
+          ? ctx.cloud.setupProblem()
+          : null;
+
       if (problem) throw new CloudSetupError(problem);
       // A private one-turn host has no saved projects to bind or sync across machines.
       const bound = ctx.env.ephemeral
@@ -487,7 +496,11 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       // A new project starts with one empty thread, pinned to its top, as the user's "New thread" there would make.
       if (mode === 'create' && !ctx.bots.ofProject(id)) {
-        const where = ctx.defaultPlacementFor(id);
+        const where = ctx.defaultPlacementFor
+          ? ctx.defaultPlacementFor(id)
+          : ctx.env.cloudOnly
+            ? 'cloud'
+            : 'local';
 
         if (ctx.placements().includes(where)) {
           const modelId = ctx.settings.modelFor(null)?.id;

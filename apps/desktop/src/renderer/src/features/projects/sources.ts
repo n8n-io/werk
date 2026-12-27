@@ -2,8 +2,7 @@ import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {Source, SourceKind} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
-import {local, serverFolders} from '@/lib/host';
-
+import {local, serverFolders} from '../../lib/host';
 import type {WslDistroOption} from './wsl-picker-pure';
 
 export type {WslDistroOption};

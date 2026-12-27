@@ -287,6 +287,7 @@ function ProjectEditor({
   const add = (inputs: SourceInput[]) => {
     if (!inputs.length) return;
     setError(null);
+    setPending(null);
     setDrafts(current => {
       const seen = new Set(current.map(d => keyOf(d.input)));
       const fresh = inputs.filter(i => !seen.has(keyOf(i)));
