@@ -622,6 +622,22 @@ export function AllThreadsOverview({
 }) {
   const projectIds = projects.map(p => p.id).join(',');
   const [paged, setPaged] = useState<ThreadSummary[] | null>(null);
+  // A thread leaving the snapshot (deleted, here or anywhere) may still sit in the paged copy: page again.
+  const [reloads, setReloads] = useState(0);
+  // Until it lands, the rows that left stay hidden.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [seen, setSeen] = useState(threads);
+
+  if (seen !== threads) {
+    setSeen(threads);
+    const now = new Set(threads.map(t => t.id));
+    const left = seen.filter(t => !now.has(t.id)).map(t => t.id);
+
+    if (truncated && left.length > 0) {
+      setGone(g => new Set([...g, ...left]));
+      setReloads(n => n + 1);
+    }
+  }
 
   useEffect(() => {
     if (!truncated || typeof host.listProjectThreads !== 'function') return;
@@ -639,23 +655,26 @@ export function AllThreadsOverview({
         }
       }
 
-      if (live) setPaged(all);
+      if (!live) return;
+      setPaged(all);
+      setGone(new Set());
     })().catch(() => {});
 
     return () => {
       live = false;
     };
-  }, [truncated, projectIds]);
+  }, [truncated, projectIds, reloads]);
 
   const merged = useMemo(() => {
     if (!truncated || !paged) return threads;
     const byId = new Map(paged.map(t => [t.id, t]));
     for (const t of threads) byId.set(t.id, t);
+    for (const id of gone) if (!threads.some(t => t.id === id)) byId.delete(id);
 
     return [...byId.values()]
       .filter(t => !t.automationId && !t.reviewOf && !t.privateTo)
       .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [truncated, paged, threads]);
+  }, [truncated, paged, threads, gone]);
 
   return <OverviewPage {...rest} projects={projects} threads={merged} />;
 }
