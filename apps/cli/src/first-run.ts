@@ -6,6 +6,11 @@ import {WERK_PRIVACY_URL, WERK_TERMS_URL} from '@n8n-werk/protocol/constants';
 
 const ACCEPTED_MARKER = 'cli-terms-accepted';
 
+/** True once the user has seen and accepted the interactive CLI first-run notice. */
+export function hasAcceptedCliTerms(dataDir: string): boolean {
+  return existsSync(join(dataDir, ACCEPTED_MARKER));
+}
+
 export interface FirstRunIo {
   stdin: NodeJS.ReadableStream & {isTTY?: boolean};
   stdout: NodeJS.WritableStream;

@@ -268,7 +268,19 @@ test('cliTelemetry stays off in dev/test runs and respects local opt-out in rele
   assert.equal(existsSync(join(devDir, 'host-id')), true);
   await devClient.shutdown();
 
+  // Before the user has seen the first-run notice, CLI telemetry stays off.
+  const freshReleaseDir = tempDir();
+  const freshReleaseClient = cliTelemetry(freshReleaseDir, {
+    isReleaseBuild: true,
+    appVersion: '0.1.0',
+    env: cleanEnv,
+  });
+
+  assert.equal(freshReleaseClient.isEnabled(), false);
+  await freshReleaseClient.shutdown();
+
   const releaseDir = tempDir();
+  writeFileSync(join(releaseDir, 'cli-terms-accepted'), '');
   const releaseClient = cliTelemetry(releaseDir, {
     isReleaseBuild: true,
     appVersion: '0.1.0',
@@ -279,6 +291,7 @@ test('cliTelemetry stays off in dev/test runs and respects local opt-out in rele
   await releaseClient.shutdown();
 
   const optedOutSettingsDir = tempDir();
+  writeFileSync(join(optedOutSettingsDir, 'cli-terms-accepted'), '');
   writeFileSync(
     join(optedOutSettingsDir, 'settings.json'),
     JSON.stringify({telemetryEnabled: false}),
@@ -294,6 +307,7 @@ test('cliTelemetry stays off in dev/test runs and respects local opt-out in rele
   await optedOutSettings.shutdown();
 
   const optedOutMarkerDir = tempDir();
+  writeFileSync(join(optedOutMarkerDir, 'cli-terms-accepted'), '');
   writeFileSync(join(optedOutMarkerDir, 'telemetry-disabled'), '');
 
   const optedOutMarker = cliTelemetry(optedOutMarkerDir, {

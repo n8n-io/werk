@@ -33,6 +33,7 @@ import {
 } from '@n8n-werk/host/node';
 
 import type {CliOptions} from '../args.ts';
+import {hasAcceptedCliTerms} from '../first-run.ts';
 import {resolveDataDir, signedInAccount} from './data-dir.ts';
 import type {Note} from './notify.ts';
 
@@ -114,12 +115,16 @@ export function cliTelemetry(
       ? __WERK_VERSION__
       : undefined);
 
+  const env = hasAcceptedCliTerms(dataDir)
+    ? options?.env
+    : {...(options?.env ?? process.env), TELEMETRY_DISABLED: '1'};
+
   const telemetry = hostTelemetry({
     runtime: 'cli',
     isProduction: isReleaseBuild,
     appVersion,
     dataDir,
-    env: options?.env,
+    env,
     requestTimeout: CLI_TELEMETRY_SHUTDOWN_MS,
     fetchRetryCount: 0,
     shutdownTimeoutMs: CLI_TELEMETRY_SHUTDOWN_MS,
@@ -372,7 +377,11 @@ async function boot(
   let telemetry: ReturnType<typeof cliTelemetry> | undefined;
 
   try {
-    telemetry = ephemeral ? undefined : cliTelemetry(dataDir, {env});
+    telemetry =
+      ephemeral || !hasAcceptedCliTerms(dataDir)
+        ? undefined
+        : cliTelemetry(dataDir, {env});
+
     const edge = cliEdge(dataDir, desktop, {local, env, loadCatalog});
 
     if (telemetry) {

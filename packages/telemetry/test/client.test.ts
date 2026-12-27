@@ -1011,4 +1011,60 @@ describe('Browser telemetry', () => {
       blackhole.close();
     }
   });
+
+  it('node adapter shutdown waits for an in-flight threshold flush before resolving', async () => {
+    let completed = false;
+    const received: string[] = [];
+
+    const delayedServer = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+
+      req.on('end', () => {
+        setTimeout(() => {
+          const raw = Buffer.concat(chunks);
+          const body =
+            req.headers['content-encoding'] === 'gzip'
+              ? gunzipSync(raw).toString('utf8')
+              : raw.toString('utf8');
+
+          const parsed = JSON.parse(body) as {batch?: Array<{event: string}>};
+          for (const item of parsed.batch ?? []) received.push(item.event);
+          completed = true;
+          res.writeHead(200, {'content-type': 'application/json'});
+          res.end(JSON.stringify({status: 1}));
+        }, 120);
+      });
+    });
+
+    try {
+      await new Promise<void>(resolve =>
+        delayedServer.listen(0, '127.0.0.1', resolve),
+      );
+
+      const addr = delayedServer.address() as {port: number};
+      const adapter = createPostHogNodeAdapter({
+        apiKey: 'phc_test_key',
+        host: `http://127.0.0.1:${addr.port}`,
+        flushAt: 1,
+        flushInterval: 0,
+        fetchRetryCount: 0,
+        requestTimeout: 2_000,
+        shutdownTimeoutMs: 2_000,
+      });
+
+      // Triggers background threshold flush and resets pendingCount to 0 immediately.
+      adapter.capture('threshold_event', {}, 'host_1');
+      assert.equal(completed, false);
+
+      // shutdown() must still wait for the in-flight upload to complete.
+      await adapter.shutdown();
+      assert.equal(completed, true);
+      assert.deepEqual(received, ['threshold_event']);
+    } finally {
+      delayedServer.close();
+    }
+  });
 });

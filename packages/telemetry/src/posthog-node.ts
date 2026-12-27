@@ -53,12 +53,23 @@ export function createPostHogNodeAdapter(
 
   client.on('error', () => {});
 
-  const flushQuietly = async (): Promise<void> => {
-    try {
-      await client.flush();
-    } catch {
-      // Never pollute host/CLI stderr on transient network or ingestion errors.
-    }
+  let activeFlush: Promise<void> | undefined;
+
+  const flushQuietly = (): Promise<void> => {
+    const run = (activeFlush ?? Promise.resolve()).then(async () => {
+      try {
+        await client.flush();
+      } catch {
+        // Never pollute host/CLI stderr on transient network or ingestion errors.
+      }
+    });
+
+    activeFlush = run;
+    void run.finally(() => {
+      if (activeFlush === run) activeFlush = undefined;
+    });
+
+    return run;
   };
 
   const noteQueued = (): void => {
@@ -152,13 +163,19 @@ export function createPostHogNodeAdapter(
     async shutdown(): Promise<void> {
       if (interval) clearInterval(interval);
 
+      let work: Promise<void> | undefined = activeFlush;
+
       if (enabled && pendingCount > 0) {
         pendingCount = 0;
+        work = flushQuietly();
+      }
+
+      if (work) {
         let timer: ReturnType<typeof setTimeout> | undefined;
 
         try {
           await Promise.race([
-            flushQuietly(),
+            work,
             new Promise<void>(resolve => {
               timer = setTimeout(resolve, shutdownTimeoutMs);
               timer.unref?.();
