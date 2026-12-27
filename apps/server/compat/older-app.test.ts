@@ -30,7 +30,7 @@ after(() => {
     rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
 });
 
-const node = (root: string, file: string, args: string[]) =>
+const node = (root: string, file: string, args: string[], said = 0) =>
   spawn(
     process.execPath,
     [
@@ -42,7 +42,11 @@ const node = (root: string, file: string, args: string[]) =>
       root,
       ...args,
     ],
-    {cwd: join(root, 'apps/server'), stdio: ['ignore', 'pipe', 'pipe']},
+    {
+      cwd: join(root, 'apps/server'),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {...process.env, SAID: String(said)},
+    },
   );
 
 interface Thread {
@@ -53,8 +57,15 @@ interface Thread {
 type Step = [does: 'create' | 'say' | 'die', text?: string];
 
 /** Starts the app once, for `steps`; the thread as it then is, unless the app was to die. */
-async function app(root: string, where: string, dir: string, steps: Step[]) {
-  const child = node(root, 'app.ts', [where, dir, JSON.stringify(steps)]);
+async function app(
+  root: string,
+  where: string,
+  dir: string,
+  steps: Step[],
+  /** Turns the thread should have before the first of `steps`. */
+  said = 0,
+) {
+  const child = node(root, 'app.ts', [where, dir, JSON.stringify(steps)], said);
   let out = '';
   child.stdout.on('data', d => (out += String(d)));
   child.stderr.on('data', d => (out += String(d)));
@@ -195,31 +206,42 @@ describe(
       return {dir, serve};
     }
 
-    for (const [name, root] of [
-      ['an older server', OLD],
-      ['this server', NEW],
-    ] as const)
-      test(`${name} and apps of both versions`, async () => {
-        const {dir, serve} = await account();
-        const {where} = await serve(root);
-        await app(OLD, where, dir, [['create'], ['say', 'one'], ['die', CUT]]);
-        holds(
-          await app(NEW, where, dir, [['say', 'two']]),
-          ['one', CUT, 'two'],
-          [CUT],
-        );
+    test('an older server and apps of both versions', async () => {
+      const {dir, serve} = await account();
+      const {where} = await serve(OLD);
+      await app(OLD, where, dir, [['create'], ['say', 'one']]);
+      holds(await app(NEW, where, dir, [['say', 'two']], 1), ['one', 'two']);
+      holds(await app(OLD, where, dir, [['say', 'three']]), [
+        'one',
+        'two',
+        'three',
+      ]);
+    });
 
-        holds(
-          await app(OLD, where, dir, [['say', 'three']]),
-          ['one', CUT, 'two', 'three'],
-          [CUT],
-        );
-      });
+    test('this server and apps of both versions', async () => {
+      const {dir, serve} = await account();
+      const {where} = await serve(NEW);
+      await app(OLD, where, dir, [['create'], ['say', 'one'], ['die', CUT]]);
+      // An older app holds its thread for a minute, in which it may still be running the turn.
+      await new Promise(r => setTimeout(r, 61_000));
+      holds(
+        await app(NEW, where, dir, [['say', 'two']], 2),
+        ['one', CUT, 'two'],
+        [CUT],
+      );
+
+      holds(
+        await app(OLD, where, dir, [['say', 'three']]),
+        ['one', CUT, 'two', 'three'],
+        [CUT],
+      );
+    });
 
     test('an older app right after this one crashed', async () => {
       const {dir, serve} = await account();
       const {where} = await serve(NEW);
-      await app(NEW, where, dir, [['create'], ['say', 'one'], ['die', CUT]]);
+      await app(NEW, where, dir, [['create'], ['say', 'one']]);
+      await app(NEW, where, dir, [['die', CUT]]);
       holds(await app(OLD, where, dir, [['say', 'two']]), ['one', 'two']);
     });
 
@@ -241,7 +263,7 @@ describe(
       );
 
       holds(
-        await app(NEW, where, dir, [['say', 'three']]),
+        await app(NEW, where, dir, [['say', 'three']], 3),
         ['one', CUT, 'two', 'three'],
         [CUT],
       );

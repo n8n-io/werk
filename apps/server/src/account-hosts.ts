@@ -14,6 +14,7 @@ import {
   ensureBlobHydrated,
   exportStorageSnapshot,
   exportSyncMeta,
+  foldOlderTurn,
   flushDataDirToBlobs,
   type Host,
   hostId,
@@ -546,6 +547,10 @@ export class AccountHosts {
   /** Lightweight inventory of thread versions and blob hashes for chunked/resumable sync. */
   async syncManifest(accountId: string): Promise<SyncManifest> {
     const account = await this.get(accountId);
+    const {threadLog} = account.storage;
+
+    for (const id of (await threadLog.journalIds?.()) ?? [])
+      await foldOlderTurn(threadLog, id);
 
     return buildSyncManifest(account.storage, {
       dataDir: account.dataDir,

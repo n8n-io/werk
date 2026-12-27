@@ -31,7 +31,13 @@ const model = {
   provider: 'fake',
   modelId: 'fake',
   supportedUrls: {},
-  doStream: async ({prompt}: {prompt: {role: string; content: unknown}[]}) => {
+  doStream: async ({
+    prompt,
+    tools,
+  }: {
+    prompt: {role: string; content: unknown}[];
+    tools: {name: string}[];
+  }) => {
     const last = prompt.at(-1)!;
     const command =
       last.role === 'user' &&
@@ -44,8 +50,19 @@ const model = {
             c.enqueue({
               type: 'tool-call',
               toolCallId: `c${process.pid}`,
-              toolName: 'run_command',
-              input: JSON.stringify({command}),
+              // Later apps run commands only from a script.
+              ...(tools.some(t => t.name === 'run_command')
+                ? {
+                    toolName: 'run_command',
+                    input: JSON.stringify({command}),
+                  }
+                : {
+                    toolName: 'run_script',
+                    input: JSON.stringify({
+                      title: 'A command',
+                      code: `await sh(${JSON.stringify(command)});`,
+                    }),
+                  }),
             });
           else {
             c.enqueue({type: 'text-start', id: 't'});
@@ -104,6 +121,11 @@ async function until(check: () => unknown, what: string) {
 const threadId = () =>
   ctx.store.threads.find((t: {title: string}) => t.title === 't')?.id;
 
+const said = async (id: string) =>
+  (await ctx.store.loadThread(id)).events.filter(
+    (e: {type: string}) => e.type === 'turn.started',
+  ).length;
+
 const does: Record<string, (text: string) => Promise<unknown>> = {
   async create() {
     const project = ctx.store.createProject({
@@ -118,7 +140,14 @@ const does: Record<string, (text: string) => Promise<unknown>> = {
     await ctx.store.flush();
   },
   async say(text) {
+    // An app that keeps its own copy gets the thread and what was said in it first.
+    await until(threadId, 'the thread is here');
     const id = threadId();
+    await until(
+      async () => (await said(id)) >= Number(process.env.SAID ?? 0),
+      'the thread is up to date',
+    );
+
     await ctx.startTurn(id, {text, attachments: []});
     await until(() => ctx.threads.status(id) === 'idle', `${text} is answered`);
     await ctx.threads.flush();
@@ -146,6 +175,8 @@ for (const [step, text] of JSON.parse(steps) as [string, string][])
   await does[step]!(text);
 
 const {history, events} = await ctx.store.loadThread(threadId());
+// Time for an app that keeps its own copy to send it.
+if (token) await new Promise(r => setTimeout(r, 6_000));
 writeSync(1, `\nTHREAD ${JSON.stringify({history, events})}\n`);
 await host.dispose(1000);
 process.exit(0);

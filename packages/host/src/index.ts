@@ -153,6 +153,7 @@ export {
   diffSyncManifests,
   exportSyncMeta,
   importSyncMeta,
+  foldOlderTurn,
   importSyncThreadBatch,
   isSafeSyncBlobKey,
   listBlobManifest,

@@ -347,3 +347,65 @@ test('what sync saves shows in the app without a restart', async () => {
     ['from-cloud'],
   );
 });
+
+test('a turn an older app left cut off in files is kept when its thread syncs', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'werk-fold-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const target = fileStorage(dir);
+  const {threadLog} = target;
+  await turn(target, 't', 'one');
+  const incoming = await threadLog.read('t');
+  await threadLog.appendJournal('t', {
+    events: [{type: 'turn.started', seq: 3, sessionId: 't', text: 'cut off'}],
+  });
+
+  const {conflictedIds} = await importSyncThreadBatch(target, {
+    version: 1,
+    mode: 'merge',
+    preferIncoming: true,
+    baseEventCounts: {t: 2},
+    threads: {
+      t: {
+        ...incoming,
+        events: [
+          ...incoming.events,
+          {type: 'turn.started', seq: 3, sessionId: 't', text: 'from here'},
+        ],
+      },
+    },
+  });
+
+  assert.deepEqual(conflictedIds, ['t']);
+  assert.deepEqual(await said(target, 't'), ['one', 'cut off']);
+});
+
+test('a turn an older app left cut off is kept, and waited for while that app may be running it', async () => {
+  const target = memoryStorage();
+  const log = target.threadLog;
+  await turn(target, 't', 'one');
+  const incoming = await log.read('t');
+  const started: CoreEvent = {
+    type: 'turn.started',
+    seq: 3,
+    sessionId: 't',
+    text: 'cut off',
+  };
+
+  await log.appendJournal('t', {events: [started]});
+  await log.acquireLease!('t', 'older', 45_000);
+  const upload = (text: string) =>
+    importSyncThreadBatch(target, {
+      version: 1,
+      mode: 'merge',
+      preferIncoming: true,
+      baseEventCounts: {t: 2},
+      threads: {
+        t: {...incoming, events: [...incoming.events, {...started, text}]},
+      },
+    });
+
+  assert.deepEqual((await upload('from here')).busyIds, ['t']);
+  await log.releaseLease!('t', 'older');
+  assert.deepEqual((await upload('from here')).conflictedIds, ['t']);
+  assert.deepEqual(await said(target, 't'), ['one', 'cut off']);
+});

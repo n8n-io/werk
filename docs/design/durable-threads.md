@@ -228,6 +228,7 @@ Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolli
   - New RPC names (`durable.put`, `durable.take`, `durable.renew`, `durable.append`, `durable.release`, `durable.read`, `durable.idleAppend`, `durable.work`): a new desktop hitting an older server detects `Unknown storage RPC operation` and falls back cleanly.
   - A new server refuses legacy `threadLog.write*` / `threadLog.appendJournal` / `threadLog.clearJournal` RPCs from old desktop clients whenever a `thread_runs` owner is live, preventing old clients from clobbering active durable runs.
 
+- **Update the server before the app.** It puts a turn an older app left cut off into the conversation before that syncs; an older server doesn't.
 - **An older app on the same data:** it reads everything that finished. A turn cut off in this app is unknown to it; if the user goes on with that thread there, what it saves becomes the conversation and the open turn's steps are set aside, not mixed in.
 
 ## Implementation order

@@ -83,7 +83,7 @@ const sent = async () =>
 
 /** A new thread with `message`, once the model's `turns` are loaded. */
 async function start(message: string, ...turns: object[]) {
-  await werkctl('click', 'button', '/^New thread/', '--nth', '0');
+  await werkctl('press', 'Meta+N');
   await werkctl('model', replies(...turns));
   await werkctl('send', message);
 }

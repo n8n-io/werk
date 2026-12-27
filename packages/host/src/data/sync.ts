@@ -7,6 +7,7 @@ import type {SecretCipher} from '../env';
 import {unwrapPlain} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import {recoverThread} from '../threads/thread-recovery';
 import type {BlobStore} from './blob-store';
 import {
   DEFAULT_BLOB_PREFIXES,
@@ -1280,6 +1281,36 @@ export async function importSyncMeta(
   return result;
 }
 
+/**
+ * Puts a turn that an app from before logs left cut off into the conversation, which is all that syncs; false while that
+ * app may still be running it.
+ */
+export async function foldOlderTurn(
+  log: Storage['threadLog'],
+  id: string,
+): Promise<boolean> {
+  const journal = await log.journal(id);
+  if (journal.length === 0) return true;
+  if (await log.writtenElsewhere(id, journal)) return false;
+  const version = await log.version(id);
+  const {recovered, ...data} = recoverThread(await log.read(id), journal);
+
+  if (!recovered) {
+    await log.clearJournal(id);
+
+    return true;
+  }
+
+  try {
+    await log.write(id, data, {version, betweenTurns: true});
+
+    return true;
+  } catch (err) {
+    if (err instanceof ThreadMovedError) return false;
+    throw err;
+  }
+}
+
 /** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
 export async function importSyncThreadBatch(
   target: Storage,
@@ -1289,7 +1320,14 @@ export async function importSyncThreadBatch(
   const unchangedIds: string[] = [];
   const conflictedIds: string[] = [];
 
+  const busyIds: string[] = [];
+
   for (const [id, data] of Object.entries(batch.threads)) {
+    if (!(await foldOlderTurn(target.threadLog, id))) {
+      busyIds.push(id);
+      continue;
+    }
+
     const version = await target.threadLog.version(id);
 
     if (batch.mode === 'merge' && version !== 0) {
@@ -1326,7 +1364,6 @@ export async function importSyncThreadBatch(
   }
 
   const writtenIds: string[] = [];
-  const busyIds: string[] = [];
 
   const writeAll = async (): Promise<boolean> => {
     if (!target.threadLog.writeBatch) return false;
