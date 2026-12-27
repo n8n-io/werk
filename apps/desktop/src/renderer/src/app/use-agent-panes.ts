@@ -325,13 +325,40 @@ export function useAgentPanes(opts: AgentPanesOptions): {
     return {tid, layout, serialized: JSON.stringify({tid, layout})};
   }, [getClientId]);
 
-  const pushLayoutNow = useCallback(() => {
-    const snap = buildSnapshot();
-    if (!snap || snap.serialized === lastSentRef.current) return;
-    lastSentRef.current = snap.serialized;
+  const pushLayoutNow = useCallback(
+    (force = false) => {
+      const snap = buildSnapshot();
 
-    void host.setThreadLayout(snap.tid, snap.layout).catch(() => {});
-  }, [buildSnapshot]);
+      if (!snap) {
+        const cur = optsRef.current;
+
+        const presence: ThreadUiLayout = {
+          threadWidth: Math.max(0, Math.round(cur.threadWidth ?? 0)),
+          canSplit: cur.canSplit,
+          clientId: getClientId(),
+          ...(cur.canOpenBrowser !== undefined
+            ? {canOpenBrowser: cur.canOpenBrowser}
+            : {}),
+          leftSidebarOpen: cur.leftSidebarOpen,
+          rightPanelOpen: cur.rightSidebarOpen,
+          panes: [],
+        };
+
+        const serialized = JSON.stringify({tid: null, layout: presence});
+        if (!force && serialized === lastSentRef.current) return;
+        lastSentRef.current = serialized;
+        void host.setThreadLayout(null, presence).catch(() => {});
+
+        return;
+      }
+
+      if (!force && snap.serialized === lastSentRef.current) return;
+      lastSentRef.current = snap.serialized;
+
+      void host.setThreadLayout(snap.tid, snap.layout).catch(() => {});
+    },
+    [buildSnapshot, getClientId],
+  );
 
   const scheduleLayoutPush = useCallback(
     (immediate = false) => {
@@ -451,6 +478,37 @@ export function useAgentPanes(opts: AgentPanesOptions): {
       scheduleLayoutPush(true);
     }
   }, [threadId, running, scheduleLayoutPush]);
+
+  // Keep client registration fresh while mounted and unregister immediately on unload or unmount.
+  useEffect(() => {
+    const heartbeat = setInterval(() => pushLayoutNow(true), 20_000);
+
+    const unregister = () => {
+      const cur = optsRef.current;
+
+      void host
+        .setThreadLayout(null, {
+          threadWidth: 0,
+          canSplit: cur.canSplit,
+          clientId: getClientId(),
+          disconnected: true,
+          leftSidebarOpen: cur.leftSidebarOpen,
+          rightPanelOpen: cur.rightSidebarOpen,
+          panes: [],
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener('beforeunload', unregister);
+    window.addEventListener('pagehide', unregister);
+
+    return () => {
+      clearInterval(heartbeat);
+      window.removeEventListener('beforeunload', unregister);
+      window.removeEventListener('pagehide', unregister);
+      unregister();
+    };
+  }, [getClientId, pushLayoutNow]);
 
   // Push ThreadUiLayout snapshots to the host whenever layout or sidebars change (debounced for divider drags).
   useEffect(() => {

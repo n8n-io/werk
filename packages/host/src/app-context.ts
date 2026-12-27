@@ -1925,10 +1925,10 @@ export class AppContext {
   /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
   private readonly agentLayoutActionAt = new Map<string, number>();
 
-  /** Latest active thread reported by each connected renderer client, used to assign pane commands to one client. */
+  /** Latest active thread (or null when none is selected) reported by each connected renderer client, used to assign pane commands to one client. */
   private readonly paneClients = new Map<
     string,
-    {threadId: string; canOpenBrowser: boolean; seenAt: number}
+    {threadId: string | null; canOpenBrowser: boolean; seenAt: number}
   >();
 
   /** Pending renderer acknowledgments for host-issued PaneCommands. */
@@ -1946,6 +1946,8 @@ export class AppContext {
   private selectPaneClient(
     threadId: string,
   ): {clientId: string; background: boolean} | null {
+    const staleBefore = Date.now() - 60_000;
+
     let active: {
       clientId: string;
       canOpenBrowser: boolean;
@@ -1956,6 +1958,11 @@ export class AppContext {
       null;
 
     for (const [clientId, info] of this.paneClients) {
+      if (info.seenAt < staleBefore) {
+        this.paneClients.delete(clientId);
+        continue;
+      }
+
       if (info.threadId === threadId) {
         if (
           !active ||
@@ -1997,6 +2004,7 @@ export class AppContext {
 
     return new Promise(resolve => {
       const timer = setTimeout(() => {
+        if (assigned) this.paneClients.delete(assigned.clientId);
         this.pendingPaneAcks.delete(requestId);
         resolve({
           ok: false,
@@ -2023,20 +2031,25 @@ export class AppContext {
     pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
   }
 
-  setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
+  setThreadLayout(threadId: string | null, layout: ThreadUiLayout): void {
     if (layout.clientId) {
       this.paneClients.delete(layout.clientId);
-      this.paneClients.set(layout.clientId, {
-        threadId,
-        canOpenBrowser: Boolean(layout.canOpenBrowser),
-        seenAt: Date.now(),
-      });
 
-      if (this.paneClients.size > 32) {
-        const oldest = this.paneClients.keys().next().value;
-        if (oldest) this.paneClients.delete(oldest);
+      if (!layout.disconnected) {
+        this.paneClients.set(layout.clientId, {
+          threadId,
+          canOpenBrowser: Boolean(layout.canOpenBrowser),
+          seenAt: Date.now(),
+        });
+
+        if (this.paneClients.size > 32) {
+          const oldest = this.paneClients.keys().next().value;
+          if (oldest) this.paneClients.delete(oldest);
+        }
       }
     }
+
+    if (!threadId || layout.disconnected) return;
 
     // Refresh insertion order for true LRU eviction.
     this.threadLayouts.delete(threadId);

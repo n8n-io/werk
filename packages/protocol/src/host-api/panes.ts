@@ -60,6 +60,8 @@ export const ThreadUiLayout = z.object({
   clientId: z.string().min(1).max(100).optional(),
   /** Whether the reporting client can open built-in desktop browser tabs. */
   canOpenBrowser: z.boolean().optional(),
+  /** When true, the client is disconnecting and should be removed from pane command routing. */
+  disconnected: z.boolean().optional(),
 });
 export type ThreadUiLayout = z.infer<typeof ThreadUiLayout>;
 
