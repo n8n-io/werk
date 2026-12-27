@@ -1217,6 +1217,10 @@ export class CloudSyncEngine {
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
         this.scheduleRetry();
+      } else if (err instanceof HttpStatusError && err.status === 426) {
+        this.pendingRemoteResync = true;
+        this.opts.onState('error', err.message);
+        this.scheduleRetry();
       }
     }
   }
