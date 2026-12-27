@@ -281,6 +281,8 @@ export class CloudSyncEngine {
   private readonly pendingConflictBases = new Map<string, number>();
   /** Monotonic per-thread upload generation so a stale remote fetch started before an upload completed is discarded. */
   private readonly threadUploadGen = new Map<string, number>();
+  /** In-flight remote-change promises so flushDirty waits for any active re-fetch before uploading. */
+  private readonly activeRemoteChanges = new Set<Promise<void>>();
   private pendingRemoteResync = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
@@ -737,8 +739,11 @@ export class CloudSyncEngine {
       this.opts.onProgress(undefined);
       this.opts.onState('idle');
 
-      // Drain any remote updates deferred while initial sync uploads were in flight before flushing new local writes.
-      if (this.pendingRemoteResync && !this.stopped) {
+      // Wait for any in-flight live fetches started during initial sync, then drain deferred remote updates
+      // before scheduling any follow-up local flush.
+      await this.waitForActiveRemoteChanges();
+
+      while (this.pendingRemoteResync && !this.stopped) {
         this.pendingRemoteResync = false;
         await this.handleRemoteChange('all');
       }
@@ -780,6 +785,10 @@ export class CloudSyncEngine {
   private async flushDirty(): Promise<void> {
     if (this.stopped || this.flushRunning) return;
     if (!this.dirtyMeta && this.dirtyThreads.size === 0) return;
+
+    // Wait for any in-flight remote re-fetch to finish before reading local state for upload.
+    await this.waitForActiveRemoteChanges();
+    if (this.stopped) return;
 
     this.flushRunning = true;
     const pushMeta = this.dirtyMeta;
@@ -844,9 +853,9 @@ export class CloudSyncEngine {
         this.resetRetry();
         this.opts.onState('idle');
 
-        if (this.pendingRemoteResync) {
+        while (this.pendingRemoteResync && !this.stopped) {
           this.pendingRemoteResync = false;
-          void this.handleRemoteChange('all');
+          await this.handleRemoteChange('all');
         }
       }
     } catch (err) {
@@ -890,7 +899,26 @@ export class CloudSyncEngine {
     }
   }
 
+  private async waitForActiveRemoteChanges(): Promise<void> {
+    while (this.activeRemoteChanges.size > 0 && !this.stopped) {
+      await Promise.allSettled(this.activeRemoteChanges);
+    }
+  }
+
   private async handleRemoteChange(scope: RemoteSyncScope): Promise<void> {
+    if (this.stopped) return;
+
+    const run = this.runRemoteChange(scope);
+    this.activeRemoteChanges.add(run);
+
+    try {
+      await run;
+    } finally {
+      this.activeRemoteChanges.delete(run);
+    }
+  }
+
+  private async runRemoteChange(scope: RemoteSyncScope): Promise<void> {
     if (this.stopped) return;
 
     try {
@@ -939,8 +967,8 @@ export class CloudSyncEngine {
         }
 
         if (uploadCompletedDuringFetch) {
-          // Thread is now clean; re-fetch immediately so any newer Cloud edit that landed after our upload is applied before a future local write.
-          void this.handleRemoteChange(scope);
+          // Thread is now clean; await re-fetch immediately so any newer Cloud edit that landed after our upload is applied before a future local write.
+          await this.runRemoteChange(scope);
 
           return;
         }
@@ -1083,7 +1111,7 @@ export class CloudSyncEngine {
             }
 
             for (const id of refetchCleanIds) {
-              void this.handleRemoteChange({threadId: id});
+              await this.runRemoteChange({threadId: id});
             }
 
             if (Object.keys(fetched).length === 0) continue;
