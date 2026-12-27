@@ -762,7 +762,7 @@ test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium ef
     assert.equal(bot.model, 'google/gemini-4-neon');
     assert.equal(threads.get(bot.threadId).effort, 'medium');
     assert.equal(bot.triggers[0].when.event, 'board.stage.finished');
-    assert.deepEqual(bot.triggers[0].when.match.project, ['p1']);
+    assert.deepEqual(bot.triggers[0].when.match.workspace, ['p1']);
   }
 
   // New board threads inherit Gemini 4 Neon at medium effort
@@ -842,7 +842,7 @@ test('enableBoard reuses existing preset bots across multiple projects instead o
   assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
 
   for (const bot of savedBots) {
-    assert.deepEqual(bot.triggers[0].when.match.project, ['p1', 'p2', 'p3']);
+    assert.deepEqual(bot.triggers[0].when.match.workspace, ['p1', 'p2', 'p3']);
     assert.deepEqual(bot.folders, [
       '/repos/relay',
       '/repos/beacon',
@@ -1742,7 +1742,8 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
   const p2Bots = savedBots.filter(b =>
     (b.triggers ?? []).some(
       (t: any) =>
-        t.when.match?.project?.length === 1 && t.when.match.project[0] === 'p2',
+        t.when.match?.workspace?.length === 1 &&
+        t.when.match.workspace[0] === 'p2',
     ),
   );
 

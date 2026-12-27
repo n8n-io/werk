@@ -928,14 +928,14 @@ export class ThreadRegistry {
           ...(ownRules()?.rules() ?? []),
           ...rulesForWorkspace(this.deps.settings.rules, meta.workspaceId),
         ],
-        // A folder outside the workspace is allowed for this project, not every project.
+        // A folder outside the workspace is allowed for this workspace, not every workspace.
         remember: rules => {
           const own = ownRules();
           if (own) return own.remember(rules);
           this.deps.settings.addRules(
             rules.map(r =>
               r.match.kind === 'external'
-                ? {...r, match: {...r.match, project: meta.workspaceId}}
+                ? {...r, match: {...r.match, workspace: meta.workspaceId}}
                 : r,
             ),
           );

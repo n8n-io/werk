@@ -222,6 +222,8 @@ export class RemoteSyncWatcher {
         });
 
         if (res.status === 401) {
+          void res.body?.cancel();
+          ac.abort();
           this.stopped = true;
           this.options.onUnauthorized?.();
 
@@ -232,6 +234,8 @@ export class RemoteSyncWatcher {
           res.status === 426 ||
           refuseHostVersion(res.headers?.get?.(API_VERSION_HEADER))
         ) {
+          void res.body?.cancel();
+          ac.abort();
           this.stopped = true;
 
           return;

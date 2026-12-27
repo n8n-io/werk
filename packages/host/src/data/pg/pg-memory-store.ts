@@ -493,10 +493,18 @@ export class PgMemoryStore implements MemoryStore {
       );
 
       // The scope changes() goes by; a removal only has a before snapshot.
+      // Match both canonical workspaceId scopes and pre-rename projectId scopes so deleted
+      // legacy history rows cannot be restored via undo().
+      const legacyScope = {
+        kind: 'group',
+        projectId: scope.workspaceId,
+        groupId: scope.groupId,
+      };
+
       await tx.query(
         `delete from log_entries where account_id = $1 and stream = $2
-           and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb = $3::jsonb`,
-        [this.accountId, HISTORY_LOG, bodyJson(scope)],
+           and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb in ($3::jsonb, $4::jsonb)`,
+        [this.accountId, HISTORY_LOG, bodyJson(scope), bodyJson(legacyScope)],
       );
 
       return entries.length;

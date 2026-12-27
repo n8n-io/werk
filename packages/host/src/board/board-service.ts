@@ -997,12 +997,15 @@ export function boardService(ctx: AppContext) {
           : undefined;
 
       for (const bot of ctx.bots.all()) {
-        const isWorkspaceBoardBot = (bot.triggers ?? []).some(
-          t =>
-            t.when.source === 'loop' &&
-            t.when.event.startsWith('board.') &&
-            Boolean(t.when.match?.project?.includes(input.workspaceId)),
-        );
+        const isWorkspaceBoardBot = (bot.triggers ?? []).some(t => {
+          if (t.when.source !== 'loop' || !t.when.event.startsWith('board.')) {
+            return false;
+          }
+
+          const matched = t.when.match?.workspace ?? t.when.match?.project;
+
+          return Boolean(matched?.includes(input.workspaceId));
+        });
 
         if (!isWorkspaceBoardBot) continue;
 
@@ -1121,12 +1124,17 @@ export function boardService(ctx: AppContext) {
 
         if (reusable) {
           const nextTriggers = (reusable.triggers ?? []).map(t => {
+            const matched =
+              t.when.source === 'loop'
+                ? (t.when.match?.workspace ?? t.when.match?.project)
+                : undefined;
+
             if (
               !t.enabled ||
               t.when.source !== 'loop' ||
               t.when.event !== 'board.stage.finished' ||
               !t.when.match?.stage?.includes(preset.stageId) ||
-              !t.when.match.project?.length
+              !matched?.length
             ) {
               return {
                 id: t.id,
@@ -1137,13 +1145,15 @@ export function boardService(ctx: AppContext) {
               };
             }
 
+            const {project: _legacyProject, ...restMatch} = t.when.match;
+
             return {
               id: t.id,
               when: {
                 ...t.when,
                 match: {
-                  ...t.when.match,
-                  project: [...new Set([...t.when.match.project, project.id])],
+                  ...restMatch,
+                  workspace: [...new Set([...matched, project.id])],
                 },
               },
               prompt: t.prompt,
@@ -1189,7 +1199,7 @@ export function boardService(ctx: AppContext) {
                 source: 'loop',
                 event: 'board.stage.finished',
                 match: {
-                  project: [project.id],
+                  workspace: [project.id],
                   stage: [preset.stageId],
                 },
               },
@@ -1244,35 +1254,49 @@ export function boardService(ctx: AppContext) {
         const isBoardOnlyForProject =
           bot.routines.length === 0 &&
           triggers.length > 0 &&
-          triggers.every(
-            t =>
-              t.when.source === 'loop' &&
-              t.when.event.startsWith('board.') &&
-              t.when.match?.project?.length === 1 &&
-              t.when.match.project[0] === project.id,
-          );
+          triggers.every(t => {
+            if (
+              t.when.source !== 'loop' ||
+              !t.when.event.startsWith('board.')
+            ) {
+              return false;
+            }
+
+            const matched = t.when.match?.workspace ?? t.when.match?.project;
+
+            return matched?.length === 1 && matched[0] === project.id;
+          });
 
         if (isBoardOnlyForProject) {
           deletedBotIds.push(bot.id);
           continue;
         }
 
-        const hasSharedProjectTrigger = triggers.some(
-          t =>
-            t.when.source === 'loop' &&
-            t.when.event.startsWith('board.') &&
-            (t.when.match?.project?.length ?? 0) > 1 &&
-            Boolean(t.when.match?.project?.includes(project.id)),
-        );
+        const hasSharedProjectTrigger = triggers.some(t => {
+          if (t.when.source !== 'loop' || !t.when.event.startsWith('board.')) {
+            return false;
+          }
+
+          const matched = t.when.match?.workspace ?? t.when.match?.project;
+
+          return (
+            (matched?.length ?? 0) > 1 && Boolean(matched?.includes(project.id))
+          );
+        });
 
         if (!hasSharedProjectTrigger) continue;
 
         const nextTriggers = triggers.map(t => {
+          const matched =
+            t.when.source === 'loop'
+              ? (t.when.match?.workspace ?? t.when.match?.project)
+              : undefined;
+
           if (
             t.when.source !== 'loop' ||
             !t.when.event.startsWith('board.') ||
-            (t.when.match?.project?.length ?? 0) <= 1 ||
-            !t.when.match?.project?.includes(project.id)
+            (matched?.length ?? 0) <= 1 ||
+            !matched?.includes(project.id)
           ) {
             return {
               id: t.id,
@@ -1283,13 +1307,15 @@ export function boardService(ctx: AppContext) {
             };
           }
 
+          const {project: _legacyProject, ...restMatch} = t.when.match ?? {};
+
           return {
             id: t.id,
             when: {
               ...t.when,
               match: {
-                ...t.when.match,
-                project: t.when.match.project.filter(id => id !== project.id),
+                ...restMatch,
+                workspace: matched!.filter(id => id !== project.id),
               },
             },
             prompt: t.prompt,
@@ -1303,7 +1329,9 @@ export function boardService(ctx: AppContext) {
         for (const t of nextTriggers) {
           if (t.when.source !== 'loop') continue;
 
-          for (const pid of t.when.match?.project ?? []) {
+          for (const pid of t.when.match?.workspace ??
+            t.when.match?.project ??
+            []) {
             const p = store.workspace(pid);
             if (!p) continue;
 

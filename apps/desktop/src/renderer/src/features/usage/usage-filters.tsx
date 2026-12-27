@@ -170,7 +170,7 @@ export function UsageFilterBar({
         small
         align="start"
         aria-label="Filter by workspace"
-        heading="AppState"
+        heading="Workspace"
         label={workspaceId ? workspaceName(workspaceId) : 'All workspaces'}
         value={workspaceId ?? 'all'}
         onValueChange={val => onProjectChange(val === 'all' ? null : val)}

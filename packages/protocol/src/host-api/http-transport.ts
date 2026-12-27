@@ -210,6 +210,7 @@ export class HttpHostTransport {
         }
 
         if (res.status === 426) {
+          void res.body?.cancel();
           this.opts.onOutdated?.(OUTDATED_CLIENT_MESSAGE);
 
           return;
@@ -220,6 +221,7 @@ export class HttpHostTransport {
         );
 
         if (hostOutdated) {
+          void res.body?.cancel();
           this.opts.onOutdated?.(hostOutdated);
 
           return;

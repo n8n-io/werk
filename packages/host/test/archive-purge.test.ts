@@ -326,16 +326,29 @@ describe('archived thread auto-purge', () => {
 
       host.handlers.deleteThread(thread.id);
 
-      // Wait briefly for fire-and-forget async cleanup.
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // Poll for fire-and-forget async cleanup under CI load.
+      const deadline = Date.now() + 2000;
+      let viewState: {drafts: Record<string, string>} = {drafts: {}};
+
+      while (Date.now() < deadline) {
+        viewState = JSON.parse(
+          (await host.context.storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
+        ) as {drafts: Record<string, string>};
+
+        const remaining = await blobs.list(`threads/${thread.id}`);
+
+        if (
+          remaining.length === 0 &&
+          viewState.drafts[thread.id] === undefined
+        ) {
+          break;
+        }
+
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
 
       assert.equal(host.context.store.thread(thread.id), undefined);
       assert.deepEqual(await blobs.list(`threads/${thread.id}`), []);
-
-      const viewState = JSON.parse(
-        (await host.context.storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
-      ) as {drafts: Record<string, string>};
-
       assert.equal(viewState.drafts[thread.id], undefined);
     } finally {
       await host.dispose();

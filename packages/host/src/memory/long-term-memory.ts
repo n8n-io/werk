@@ -141,14 +141,24 @@ async function readPendingGroupDeletes(
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
 
-    return parsed.filter(
-      (item): item is GroupScope =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        item.kind === 'group' &&
-        typeof item.workspaceId === 'string' &&
-        typeof item.groupId === 'string',
-    );
+    const scopes: GroupScope[] = [];
+
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (rec.kind !== 'group' || typeof rec.groupId !== 'string') continue;
+      const workspaceId =
+        typeof rec.workspaceId === 'string'
+          ? rec.workspaceId
+          : typeof rec.projectId === 'string'
+            ? rec.projectId
+            : null;
+
+      if (!workspaceId) continue;
+      scopes.push({kind: 'group', workspaceId, groupId: rec.groupId});
+    }
+
+    return scopes;
   } catch {
     return [];
   }
