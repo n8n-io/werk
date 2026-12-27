@@ -394,6 +394,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(settings.featureFlag('mods') && {
               mods: modAppTool(ctx.mods, {
                 bot: isBot,
+                workspaceId: project.id,
                 inspect: env.desktop?.inspectPage,
               }),
             }),
@@ -415,7 +416,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           });
 
     const modsEnabled = !headless && settings.featureFlag('mods');
-    const modToolCtx = {threadId, workspaceId: project.id, isBot};
+    const modToolCtx = {
+      threadId,
+      workspaceId: project.id,
+      projectId: project.id,
+      isBot,
+    };
+
     const modNamespaces = modsEnabled
       ? ctx.mods.toolNamespaces(modToolCtx)
       : [];
@@ -480,6 +487,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             .threadPromptAdditions({
               threadId,
               workspaceId: project.id,
+              projectId: project.id,
               branch: store.worktreeOf(project.id, threadId)?.name,
               workspaceDirs: store.mounts(project.id, threadId),
               isBot,
@@ -581,7 +589,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           projectKey: project.id,
           choices: ctx.themeChoices,
           blobs: ctx.storage.blobs,
-          deferred: true,
           onShown: () =>
             ctx.telemetry.track('artifact_shown', {
               kind: 'code_guide',
@@ -589,7 +596,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
         }),
         view: viewTools({
-          deferred: !ctx.bots.ofThread(threadId),
           onShown: () =>
             ctx.telemetry.track('artifact_shown', {
               kind: 'view',
@@ -605,7 +611,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           choices: ctx.themeChoices,
           inspect: env.desktop?.inspectPage,
           blobs: ctx.storage.blobs,
-          deferred: true,
           onShown: kind =>
             ctx.telemetry.track('artifact_shown', {
               kind,
@@ -613,6 +618,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
         }),
         directView: Boolean(ctx.bots.ofThread(threadId)),
+        canAskUser: !store.thread(threadId)?.unattended,
       }),
       commentTools({threadDir: store.attachmentsDir(threadId)}),
       ...(env.desktop?.browser
@@ -673,16 +679,40 @@ export function displayTools({
   view,
   page,
   directView,
+  canAskUser = true,
 }: {
   guide: ToolProvider;
   view: ToolProvider;
   page: ToolProvider;
   directView: boolean;
+  canAskUser?: boolean;
 }): ToolProvider {
   const deferredTools = {
     ...guide.tools,
     ...(directView ? {} : view.tools),
     ...page.tools,
+  };
+
+  const viewWhere = directView
+    ? 'direct tool'
+    : "in the tool catalog's display namespace";
+
+  const displaySection = {
+    slot: 'app' as const,
+    title: 'Display',
+    body: [
+      'Several visual surfaces can render directly in the conversation instead of walls of text or ASCII art. Choose the one that fits what the user needs to see or do:',
+      `- \`show_view\` (${viewWhere}): a native inline card in the reply built from the app's own UI components (rows, stats, tables, charts, forms, choices, buttons). Non-blocking: buttons send a follow-up message or open a link (\`werk://thread/<id>\` or URL). Fits scannable lists, statuses, comparisons, numbers, or quick picks attached to data.`,
+      "- `show_page` with `html` (in the tool catalog's `display` namespace): renders inline inside the reply at chat width, auto-sized, following the app's light or dark theme via the canvas kit, with a pop-out button. Load the `canvas` skill before calling it so you use the kit's helpers and theme variables instead of raw colours. Fits flows, diagrams (including Mermaid: raw markdown ```mermaid fences do not render in chat), charts, and visual explanations.",
+      "- `show_page` with `dir` (in the tool catalog's `display` namespace): renders as a thumbnail card (or side-by-side `pages[]` tabs) that opens full size in a tab or split pane from static files built into this thread's pages folder (sandboxed, no network). Load the `prototype` skill before calling it. Fits interactive prototypes, real component renders, before/after UI options, and rich standalone HTML pages.",
+      "- `show_code_guide` (in the tool catalog's `display` namespace): opens a side-by-side interactive code walkthrough with snapshotted files, ordered line-range notes, a jump navigator, and optional per-step diagrams. Fits explaining an implementation or walking through source files.",
+      ...(canAskUser
+        ? [
+            "- `ask_user`: a blocking mid-turn question card that waits for the user's answer before you continue. Fits decisions or missing details you need before acting.",
+          ]
+        : []),
+      'When you show a card, page, or guide, keep the surrounding text short and avoid repeating what the visual already shows.',
+    ].join('\n'),
   };
 
   return {
@@ -697,6 +727,7 @@ export function displayTools({
       },
     ],
     sections: [
+      displaySection,
       ...(guide.sections ?? []),
       ...(view.sections ?? []),
       ...(page.sections ?? []),

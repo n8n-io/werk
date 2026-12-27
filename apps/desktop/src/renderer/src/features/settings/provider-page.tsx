@@ -42,6 +42,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens, matchesModelSearch} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
+import {ChatGptManualReconnectPanel} from './chatgpt-manual-sign-in';
 import {
   credentialStatus,
   hasCredentialAuth,
@@ -75,6 +76,7 @@ export function ProviderPage({
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
   const [reconnecting, setReconnecting] = useState(false);
+  const [manualReconnecting, setManualReconnecting] = useState(false);
   const activeReconnectRef = useRef<'anthropic' | 'openai' | null>(null);
   const reconnectCanceledRef = useRef(false);
   const onCancelSignInRef = useRef(onCredentials.cancelSignIn);
@@ -309,72 +311,97 @@ export function ProviderPage({
       >
         <SettingsCard>
           {isSubscriptionCredential(c) && subscriptionProvider ? (
-            <SettingsRow
-              title={subscriptionLabel(c) ?? 'Subscription'}
-              description={
-                !c.hasKey
-                  ? local()
-                    ? 'Not connected on this device. Reconnect to use this subscription here.'
-                    : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
-                  : [
-                      c.accountEmail
-                        ? `Signed in as ${c.accountEmail}`
-                        : 'Signed in',
-                      c.accountPlan
-                        ? `${capitalize(c.accountPlan)} plan`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-              }
-            >
-              {local() ? (
-                reconnecting ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      reconnectCanceledRef.current = true;
-                      activeReconnectRef.current = null;
-                      void onCredentials.cancelSignIn(subscriptionProvider);
-                    }}
-                  >
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                    Cancel
-                  </Button>
-                ) : (
+            <>
+              <SettingsRow
+                title={subscriptionLabel(c) ?? 'Subscription'}
+                description={
+                  !c.hasKey
+                    ? local()
+                      ? 'Not connected on this device. Reconnect to use this subscription here.'
+                      : c.authKind === 'chatgpt-subscription'
+                        ? 'Not connected on this server. Reconnect to use this subscription here.'
+                        : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
+                    : [
+                        c.accountEmail
+                          ? `Signed in as ${c.accountEmail}`
+                          : 'Signed in',
+                        c.accountPlan
+                          ? `${capitalize(c.accountPlan)} plan`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                }
+              >
+                {local() ? (
+                  reconnecting ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        reconnectCanceledRef.current = true;
+                        activeReconnectRef.current = null;
+                        void onCredentials.cancelSignIn(subscriptionProvider);
+                      }}
+                    >
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        reconnectCanceledRef.current = false;
+                        activeReconnectRef.current = subscriptionProvider;
+                        setReconnecting(true);
+                        void run(async () => {
+                          try {
+                            await onCredentials.signInSubscription(
+                              subscriptionProvider,
+                              c.id,
+                            );
+                          } catch (err) {
+                            if (!reconnectCanceledRef.current) throw err;
+                          }
+                        }).finally(() => {
+                          if (
+                            activeReconnectRef.current === subscriptionProvider
+                          ) {
+                            activeReconnectRef.current = null;
+                          }
+
+                          setReconnecting(false);
+                        });
+                      }}
+                    >
+                      Reconnect
+                    </Button>
+                  )
+                ) : c.authKind === 'chatgpt-subscription' &&
+                  !manualReconnecting ? (
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      reconnectCanceledRef.current = false;
-                      activeReconnectRef.current = subscriptionProvider;
-                      setReconnecting(true);
-                      void run(async () => {
-                        try {
-                          await onCredentials.signInSubscription(
-                            subscriptionProvider,
-                            c.id,
-                          );
-                        } catch (err) {
-                          if (!reconnectCanceledRef.current) throw err;
-                        }
-                      }).finally(() => {
-                        if (
-                          activeReconnectRef.current === subscriptionProvider
-                        ) {
-                          activeReconnectRef.current = null;
-                        }
-
-                        setReconnecting(false);
-                      });
-                    }}
+                    onClick={() => setManualReconnecting(true)}
                   >
                     Reconnect
                   </Button>
-                )
-              ) : null}
-            </SettingsRow>
+                ) : null}
+              </SettingsRow>
+              {!local() &&
+                c.authKind === 'chatgpt-subscription' &&
+                manualReconnecting && (
+                  <ChatGptManualReconnectPanel
+                    credentialId={c.id}
+                    onConnected={next => {
+                      onCredentials.applySettings(next);
+                      setManualReconnecting(false);
+                    }}
+                    onCancel={() => setManualReconnecting(false)}
+                  />
+                )}
+            </>
           ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>
               <EditableRow

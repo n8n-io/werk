@@ -8,6 +8,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
+import type {ManualChatGptPending} from '@/features/settings/use-chatgpt-manual-sign-in';
 import {host, local} from '@/lib/host';
 import {ipcError} from '@/lib/ipc-error';
 import {capitalize} from '@/lib/model-format';
@@ -85,9 +86,12 @@ const defaultLocalURL = (id: ProviderId): string =>
       ? 'http://localhost:11434/v1'
       : '';
 
+const isSubscriptionCapable = (id: ProviderId) =>
+  id === 'openai' || (Boolean(local()) && id === 'anthropic');
+
 /** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
 const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
-  local() && (id === 'anthropic' || id === 'openai') && mode === 'subscription'
+  isSubscriptionCapable(id) && mode === 'subscription'
     ? `${id}:subscription`
     : id;
 
@@ -165,6 +169,12 @@ export function useModelConnect({
   const attemptRef = useRef(0);
   const activeSignInRef = useRef<SubscriptionProvider | null>(null);
   const signInCanceledRef = useRef(false);
+  const manualSessionIdRef = useRef<string | null>(null);
+  const manualAuthPendingRef = useRef(false);
+  const [manualChatGpt, setManualChatGpt] =
+    useState<ManualChatGptPending | null>(null);
+
+  const [manualCallbackUrl, setManualCallbackUrl] = useState('');
   /** Connections made on this screen that aren't the one showing. */
   const connectionsRef = useRef(new Map<string, Connection>());
 
@@ -180,6 +190,13 @@ export function useModelConnect({
         signInCanceledRef.current = true;
         activeSignInRef.current = null;
         void local()?.cancelSubscriptionSignIn(active);
+      }
+
+      const manualId = manualSessionIdRef.current;
+
+      if (manualId) {
+        manualSessionIdRef.current = null;
+        void host.cancelChatGptSignIn(manualId).catch(() => {});
       }
     };
   }, []);
@@ -340,6 +357,17 @@ export function useModelConnect({
    * Moves to another provider or sign-in method. A working connection is kept, and shown again on coming back;
    * one that never got as far as working is dropped. Without `restore` the target starts empty.
    */
+  const clearManualChatGpt = useCallback(() => {
+    const manualId = manualSessionIdRef.current;
+    manualSessionIdRef.current = null;
+    setManualChatGpt(null);
+    setManualCallbackUrl('');
+
+    if (manualId) {
+      void host.cancelChatGptSignIn(manualId).catch(() => {});
+    }
+  }, []);
+
   const switchConnection = useCallback(
     (id: ProviderId, mode: 'subscription' | 'api-key', restore = true) => {
       const works =
@@ -376,6 +404,7 @@ export function useModelConnect({
       setConnectedModel(next?.connectedModel ?? null);
       setDefaultModelId(next?.defaultModelId ?? null);
       setConnectedAccount(next?.connectedAccount ?? null);
+      clearManualChatGpt();
 
       if (next?.baseURL !== undefined) {
         if (id === BIFROST) setBifrostBaseURL(next.baseURL);
@@ -398,6 +427,7 @@ export function useModelConnect({
       bifrostBaseURL,
       localBaseURL,
       resetConnection,
+      clearManualChatGpt,
     ],
   );
 
@@ -454,11 +484,25 @@ export function useModelConnect({
 
   const cancelSignIn = useCallback(() => {
     const active = activeSignInRef.current;
-    if (!active) return;
-    signInCanceledRef.current = true;
-    activeSignInRef.current = null;
-    void local()?.cancelSubscriptionSignIn(active);
-  }, []);
+    const authPending =
+      active !== null ||
+      manualAuthPendingRef.current ||
+      manualSessionIdRef.current !== null;
+
+    if (authPending) {
+      attemptRef.current += 1;
+    }
+
+    if (active) {
+      signInCanceledRef.current = true;
+      activeSignInRef.current = null;
+      void local()?.cancelSubscriptionSignIn(active);
+    }
+
+    clearManualChatGpt();
+    setError(null);
+    setErrorInfo(undefined);
+  }, [clearManualChatGpt]);
 
   const handleBaseURLChange = useCallback(
     (v: string) => {
@@ -550,8 +594,7 @@ export function useModelConnect({
     [onSettings, provider],
   );
 
-  const isSubscriptionProvider =
-    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+  const isSubscriptionProvider = isSubscriptionCapable(provider);
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
 
@@ -568,25 +611,105 @@ export function useModelConnect({
         (provider === 'anthropic' || provider === 'openai')
       ) {
         const desktopApi = local();
-
-        if (!desktopApi) {
-          throw new Error(
-            'Subscription sign-in is only available in the desktop app.',
-          );
-        }
-
-        signInCanceledRef.current = false;
-        activeSignInRef.current = provider;
         let s: AppSettings;
 
-        try {
-          s = await desktopApi.signInSubscription(provider);
-        } catch (err) {
-          if (signInCanceledRef.current) return;
-          throw err;
-        } finally {
-          if (activeSignInRef.current === provider) {
-            activeSignInRef.current = null;
+        if (!desktopApi && provider === 'openai') {
+          const activeManualId = manualSessionIdRef.current;
+
+          if (!activeManualId) {
+            manualAuthPendingRef.current = true;
+            let started;
+
+            try {
+              started = await host.startChatGptSignIn();
+            } finally {
+              manualAuthPendingRef.current = false;
+            }
+
+            if (!mountedRef.current || attemptRef.current !== attempt) {
+              void host.cancelChatGptSignIn(started.sessionId).catch(() => {});
+
+              return;
+            }
+
+            manualSessionIdRef.current = started.sessionId;
+            setManualChatGpt({
+              sessionId: started.sessionId,
+              authorizeUrl: started.authorizeUrl,
+              retried: false,
+            });
+
+            setManualCallbackUrl('');
+            window.open(started.authorizeUrl, '_blank', 'noopener,noreferrer');
+
+            return;
+          }
+
+          const trimmed = manualCallbackUrl.trim();
+          if (!trimmed) return;
+
+          let result;
+
+          manualAuthPendingRef.current = true;
+
+          try {
+            result = await host.completeChatGptSignIn(activeManualId, trimmed);
+          } catch (err) {
+            const message = ipcError(err).message;
+            const recoverable =
+              message.includes('Paste the full callback URL') ||
+              message.includes('does not match the current sign-in session');
+
+            if (!recoverable) {
+              manualSessionIdRef.current = null;
+              setManualChatGpt(null);
+              setManualCallbackUrl('');
+            }
+
+            throw err;
+          } finally {
+            manualAuthPendingRef.current = false;
+          }
+
+          if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+          if (result.status === 'retry') {
+            manualSessionIdRef.current = result.sessionId;
+            setManualChatGpt({
+              sessionId: result.sessionId,
+              authorizeUrl: result.authorizeUrl,
+              retried: true,
+            });
+
+            setManualCallbackUrl('');
+            window.open(result.authorizeUrl, '_blank', 'noopener,noreferrer');
+
+            return;
+          }
+
+          manualSessionIdRef.current = null;
+          setManualChatGpt(null);
+          setManualCallbackUrl('');
+          s = result.settings;
+        } else {
+          if (!desktopApi) {
+            throw new Error(
+              'Subscription sign-in is only available in the desktop app.',
+            );
+          }
+
+          signInCanceledRef.current = false;
+          activeSignInRef.current = provider;
+
+          try {
+            s = await desktopApi.signInSubscription(provider);
+          } catch (err) {
+            if (signInCanceledRef.current) return;
+            throw err;
+          } finally {
+            if (activeSignInRef.current === provider) {
+              activeSignInRef.current = null;
+            }
           }
         }
 
@@ -822,6 +945,7 @@ export function useModelConnect({
     needsModel,
     enableModel,
     detectedClaudeSession,
+    manualCallbackUrl,
   ]);
 
   /** Enables the model picked on the model step and makes it the default. */
@@ -936,6 +1060,9 @@ export function useModelConnect({
       | 'api-key',
     handleAuthModeChange,
     cancelSignIn,
+    manualChatGpt,
+    manualCallbackUrl,
+    setManualCallbackUrl,
     apiKey,
     baseURL,
     shownTabs,

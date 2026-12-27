@@ -276,7 +276,7 @@ test('werk_mods logs, check, open, rpc truncation, and multi-file/force reload w
   const fakePng = new Uint8Array([137, 80, 78, 71]);
   const tool = modAppTool(h.manager, {
     inspect: async ({url, width, capture}) => {
-      assert.ok(url.startsWith('rokura-preview://'));
+      assert.ok(url.startsWith('werk-preview://'));
       assert.equal(width, 1200);
       assert.equal(capture, true);
 

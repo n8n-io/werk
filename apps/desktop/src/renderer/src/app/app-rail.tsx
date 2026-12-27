@@ -57,7 +57,12 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
-import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
+import {
+  isModEnabledForWorkspace,
+  ModBoundary,
+  modIcon,
+  useModUiContext,
+} from '@/features/mods';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
@@ -227,7 +232,11 @@ const Rail = memo(function Rail({
   onOpenModRail,
 }: AppRailProps) {
   const share = useBranding() === 'share';
-  const {snapshot: modUi} = useModUiContext();
+  const {snapshot: modUi, activeWorkspaceId} = useModUiContext();
+  const visibleModRailPages = modUi.railPages.filter(page =>
+    isModEnabledForWorkspace(modUi, page.modId, activeWorkspaceId),
+  );
+
   const showNames = useRailNames();
   const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
@@ -588,7 +597,7 @@ const Rail = memo(function Rail({
               <NotebookTextIcon size={iconSize} />
             </RailButton>
           )}
-          {modUi.railPages.map(page => {
+          {visibleModRailPages.map(page => {
             const Icon = modIcon(page.icon);
             const isActive =
               view.kind === 'mod' &&

@@ -500,6 +500,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.scripts.stopProject(id);
 
       const deletedIds = store.deleteWorkspace(id);
+      ctx.mods?.onWorkspaceDeleted(id);
       void ctx.mcp?.closeWorkspace?.(id);
 
       const groupScopes = (project?.groups ?? [])

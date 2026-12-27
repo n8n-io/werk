@@ -1,8 +1,13 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  ChatGptCallbackInputError,
+  type ChatGptManualSignInSession,
+  type ChatGptOAuth,
   chatGptOAuthSchema,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  startChatGptManualSignIn,
   claudeCliAuthSchema,
   ClaudeCliError,
   claudeCliRefresh,
@@ -50,6 +55,9 @@ type SettingsHandlers = Pick<
   | 'subscriptionCliStatus'
   | 'signInSubscription'
   | 'cancelSubscriptionSignIn'
+  | 'startChatGptSignIn'
+  | 'completeChatGptSignIn'
+  | 'cancelChatGptSignIn'
   | 'discoverCredentialModels'
   | 'testModelKey'
   | 'addModels'
@@ -75,7 +83,62 @@ export function settingsHandlers(
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const activeSignIns = new Map<SubscriptionProvider, AbortController>();
+  const pendingManualChatGpt = new Map<
+    string,
+    {
+      session: ChatGptManualSignInSession;
+      credentialId?: string;
+      controller: AbortController;
+    }
+  >();
+
+  const pruneManualChatGpt = () => {
+    const now = Date.now();
+
+    for (const [id, entry] of pendingManualChatGpt) {
+      if (now > entry.session.expiresAt) {
+        entry.controller.abort();
+        pendingManualChatGpt.delete(id);
+      }
+    }
+
+    while (pendingManualChatGpt.size > 16) {
+      const oldest = pendingManualChatGpt.keys().next().value;
+      if (!oldest) break;
+      pendingManualChatGpt.get(oldest)?.controller.abort();
+      pendingManualChatGpt.delete(oldest);
+    }
+  };
+
   const publicSettings = () => settings.toPublic(ctx.catalog);
+
+  const saveChatGptSubscription = (
+    auth: ChatGptOAuth,
+    credentialId?: string,
+  ) => {
+    const id = settings.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: auth.email,
+      secretJson: JSON.stringify(auth),
+      credentialId,
+    });
+
+    if (!credentialId) {
+      ctx.telemetry?.track('provider_connected', {
+        provider: 'openai',
+        billing: 'plan',
+        source: 'user',
+      });
+    }
+
+    ctx.threads.invalidateAll();
+    startCredentialCheck(ctx, id);
+    ctx.broadcastSession(false);
+    ctx.broadcastSettings();
+
+    return publicSettings();
+  };
 
   const catalogList = () => {
     const ids = new Set<string>(PRESET_PROVIDERS);
@@ -415,28 +478,7 @@ export function settingsHandlers(
           throw new Error('ChatGPT sign-in was canceled.');
         }
 
-        const id = settings.saveSubscriptionCredential({
-          providerId: 'openai',
-          authKind: 'chatgpt-subscription',
-          accountEmail: auth.email,
-          secretJson: JSON.stringify(auth),
-          credentialId,
-        });
-
-        if (!credentialId) {
-          ctx.telemetry?.track('provider_connected', {
-            provider: 'openai',
-            billing: 'plan',
-            source: 'user',
-          });
-        }
-
-        ctx.threads.invalidateAll();
-        startCredentialCheck(ctx, id);
-        ctx.broadcastSession(false);
-        ctx.broadcastSettings();
-
-        return publicSettings();
+        return saveChatGptSubscription(auth, credentialId);
       } finally {
         if (activeSignIns.get(provider) === controller) {
           activeSignIns.delete(provider);
@@ -446,6 +488,102 @@ export function settingsHandlers(
     cancelSubscriptionSignIn(provider) {
       activeSignIns.get(provider)?.abort();
       activeSignIns.delete(provider);
+    },
+    startChatGptSignIn(credentialId) {
+      pruneManualChatGpt();
+
+      if (credentialId) {
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          credentialId,
+          'openai',
+          'chatgpt-subscription',
+        );
+      }
+
+      const previous = credentialId
+        ? chatGptOAuthSchema.safeParse(
+            settings.subscriptionSecret(credentialId),
+          ).data
+        : undefined;
+
+      const session = startChatGptManualSignIn({
+        hostId: settings.hostId,
+        previous,
+      });
+
+      pendingManualChatGpt.set(session.sessionId, {
+        session,
+        credentialId,
+        controller: new AbortController(),
+      });
+
+      return {
+        sessionId: session.sessionId,
+        authorizeUrl: session.authorizeUrl,
+      };
+    },
+    async completeChatGptSignIn(sessionId, callbackUrl) {
+      pruneManualChatGpt();
+      const entry = pendingManualChatGpt.get(sessionId);
+
+      if (!entry) {
+        throw new Error(
+          'This sign-in request has expired. Start a new connection.',
+        );
+      }
+
+      if (entry.credentialId) {
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          entry.credentialId,
+          'openai',
+          'chatgpt-subscription',
+        );
+      }
+
+      let result;
+
+      try {
+        result = await completeChatGptManualSignIn({
+          session: entry.session,
+          callbackUrl,
+          signal: entry.controller.signal,
+        });
+      } catch (error) {
+        if (!(error instanceof ChatGptCallbackInputError)) {
+          pendingManualChatGpt.delete(sessionId);
+        }
+
+        throw error;
+      }
+
+      if (result.kind === 'retry') {
+        entry.session = result.session;
+
+        return {
+          status: 'retry',
+          sessionId: result.session.sessionId,
+          authorizeUrl: result.session.authorizeUrl,
+        };
+      }
+
+      pendingManualChatGpt.delete(sessionId);
+
+      if (entry.controller.signal.aborted) {
+        throw new Error('ChatGPT sign-in was canceled.');
+      }
+
+      return {
+        status: 'connected',
+        settings: saveChatGptSubscription(result.auth, entry.credentialId),
+      };
+    },
+    cancelChatGptSignIn(sessionId) {
+      const entry = pendingManualChatGpt.get(sessionId);
+      if (!entry) return;
+      pendingManualChatGpt.delete(sessionId);
+      entry.controller.abort();
     },
     async discoverCredentialModels(credentialId) {
       settings.refresh();

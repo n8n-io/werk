@@ -84,7 +84,7 @@ test('a mod link must be a web address, checked before a press is used up', asyn
     {url: 7},
     {url: 'file:///etc/hosts'},
     {url: 'javascript:alert(1)'},
-    {url: 'rokura-preview://x/'},
+    {url: 'werk-preview://x/'},
     {url: 'https://user:pw@example.com/'},
     {url: '/relative'},
   ];
@@ -170,8 +170,8 @@ test('a link goes where the user chose, or to the default browser when modified 
 
 function contents() {
   const app = {url: 'http://localhost:5173/', parent: null};
-  const mod = {url: 'rokura-preview://a/?nonce=one#part', parent: app};
-  const other = {url: 'rokura-preview://b/?nonce=two', parent: app};
+  const mod = {url: 'werk-preview://a/?nonce=one#part', parent: app};
+  const other = {url: 'werk-preview://b/?nonce=two', parent: app};
   const inner = {url: 'about:srcdoc', parent: mod};
   const events = Object.assign(new EventEmitter(), {
     focusedFrame: app as {url: string; parent: unknown},

@@ -37,6 +37,17 @@ export interface SubscriptionCliStatus {
   plan?: string;
 }
 
+/** Result of starting a two-step ChatGPT subscription sign-in for remote/web hosts. */
+export interface ChatGptSignInStart {
+  sessionId: string;
+  authorizeUrl: string;
+}
+
+/** Result of completing a two-step ChatGPT subscription sign-in with a pasted callback URL. */
+export type ChatGptSignInCompleteResult =
+  | {status: 'connected'; settings: AppSettings}
+  | {status: 'retry'; sessionId: string; authorizeUrl: string};
+
 /** A provider n8n Werk can connect to, for creating credentials. */
 export interface ProviderSummary {
   id: string;

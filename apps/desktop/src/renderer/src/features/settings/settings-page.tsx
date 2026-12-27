@@ -1,3 +1,4 @@
+import type {UpdateInstallSource} from '@n8n-werk/protocol/host-api/ipc';
 import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef} from 'react';
 
@@ -28,6 +29,7 @@ export function SettingsPage({
   tab,
   provider,
   section,
+  updatesSource,
   onSectionScrolled,
   onProvider,
   onClose,
@@ -43,6 +45,8 @@ export function SettingsPage({
   provider: string | null;
   /** Optional section title to scroll into view after the tab renders. */
   section?: string | null;
+  /** Where the user came from when opening the Updates tab. */
+  updatesSource?: UpdateInstallSource;
   onSectionScrolled?: () => void;
   onProvider: (id: string | null) => void;
   onClose: () => void;
@@ -136,7 +140,9 @@ export function SettingsPage({
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
-        {tab === 'updates' && <UpdatesTab blurb={current.blurb} />}
+        {tab === 'updates' && (
+          <UpdatesTab blurb={current.blurb} source={updatesSource} />
+        )}
         {tab === 'flags' && <FeatureFlagsTab blurb={current.blurb} />}
         {tab === 'advanced' && <AdvancedTab blurb={current.blurb} />}
       </PageBody>

@@ -17,6 +17,8 @@ const ALLOWED: Record<string, string> = {
   'stores/workspace/thread-log.ts': 'file backend',
   'data/pg/local-pg.ts':
     'database backend: manages the local embedded Postgres cluster directory and pid file',
+  'data/pg/sysv-shm.ts':
+    'database backend: reads Linux /proc/sysvipc/shm to verify orphaned embedded Postgres segments',
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
   'data/blob-store.ts': 'blobs: file-backed blob store',

@@ -16,8 +16,7 @@
 - **Verification gate:** Run `pnpm check` (`oxlint`, `oxfmt --check`, `knip`, `turbo boundaries`, and `turbo run typecheck test`) before finishing. Use `pnpm --filter <pkg> typecheck` / `test` for fast iteration, and `pnpm turbo run typecheck build` to verify production builds.
 - **Project skills (`.agents/skills/`):**
   - `verify-werk` (`pnpm werkctl`): drive a live dev Electron build on an isolated data folder with a scripted fake model for E2E verification and screenshots.
-  - `preview`: build static offline previews of real desktop renderer components into `.n8n-werk/pages/<thread>/<name>/` for `show_page`.
-  - `diagram`: draw architecture and data-flow diagrams as interactive HTML canvases.
+  - `prototype`: build interactive prototypes and static offline renders of real desktop renderer components into `.n8n-werk/pages/<thread>/<name>/` for `show_page` with `dir` (overrides the built-in `prototype` skill).
 
 ## Pull requests
 

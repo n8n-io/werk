@@ -34,6 +34,7 @@ export type ShortcutIconName =
   | 'archive'
   | 'settings'
   | 'terminal'
+  | 'browser'
   | 'tab-plus'
   | 'close'
   | 'split-right'
@@ -324,6 +325,13 @@ const SHORTCUT_DEFS = {
     description: 'Open the New Artefact tab in the focused pane.',
     icon: 'tab-plus',
     keys: windowKey('t', 'KeyT'),
+  },
+  'new-browser': {
+    category: 'tabs',
+    label: 'New browser tab',
+    description: 'Open a new built-in browser tab in the focused pane.',
+    icon: 'browser',
+    keys: ({local}) => (local ? cmd(letter('b'), ['shift']) : null),
   },
   'close-tab': {
     category: 'tabs',

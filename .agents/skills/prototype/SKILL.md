@@ -1,6 +1,6 @@
 ---
-name: preview
-description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.n8nWerk, for show_page. This is n8n Werk's own recipe for the built-in prototype skill.
+name: prototype
+description: Build interactive prototypes and static offline renders of real desktop renderer components (Tailwind theme, Monaco, mocked window.n8nWerk) or standalone HTML pages for show_page with dir. Overrides the built-in prototype skill for this repo.
 ---
 
 # Previewing desktop UI
@@ -29,7 +29,7 @@ Fidelity rules:
 4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.n8n-werk/pages/<thread>/<name>/vite.config.mts`.
 5. show_page loads the page out of sight and reports script errors, missing styles and the rendered text. For a
    closer look before showing it (which classes compute, the body font), from `apps/desktop`:
-   `pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/preview/check.cjs <abs out dir> [page.html]`.
+   `pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/prototype/check.cjs <abs out dir> [page.html]`.
    It loads the page the way n8n Werk does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
    whether `.flex` elements compute to `display: flex`, the body font, and errors. `flex count 0` or `display=block`
    means the Tailwind utilities are missing.
@@ -48,7 +48,7 @@ html with a `data-variant` attribute and list them in `build.rollupOptions.input
 Screenshots: `landing-screens/` holds a whole-app mock with one page per
 shot (chat, approval, settings, usage, context). Copy it into a preview's `src/`, list the pages in the config's
 `build.rollupOptions.input`, build, then from apps/desktop run
-`pnpm exec electron --no-sandbox --force-device-scale-factor=2 --user-data-dir=$TMPDIR/shoot ../../.agents/skills/preview/shoot.cjs <abs out dir> <abs png dir> chat approval settings usage context`.
+`pnpm exec electron --no-sandbox --force-device-scale-factor=2 --user-data-dir=$TMPDIR/shoot ../../.agents/skills/prototype/shoot.cjs <abs out dir> <abs png dir> chat approval settings usage context`.
 It saves 2880×1800 PNGs and prints each page's text, so you can check what rendered.
 
 If `pnpm exec` fails with "create the temporary package manager install directory" (the agent's sandbox), run the

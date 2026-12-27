@@ -8,25 +8,37 @@ export function bannerKey(banner: ModComposerBannerContribution): string {
     banner.modId,
     banner.id,
     banner.threadId ?? null,
+    banner.workspaceId ?? null,
     banner.tone,
     banner.text,
   ]);
 }
 
-/** The one banner to show in a thread: the most urgent, then one about this thread, then the oldest. */
+/** The one banner to show in a thread: the most urgent, then thread-specific, then workspace-specific, then global. */
 export function pickBanner(
   banners: readonly ModComposerBannerContribution[],
   threadId: string | null | undefined,
   dismissed: ReadonlySet<string>,
+  workspaceId?: string | null,
+  enabledWorkspaces?: Record<string, string[]>,
 ): ModComposerBannerContribution | null {
-  const shown = banners.filter(
-    b =>
+  const shown = banners.filter(b => {
+    const scoped = enabledWorkspaces?.[b.modId];
+    if (scoped !== undefined && (!workspaceId || !scoped.includes(workspaceId)))
+      return false;
+
+    if (b.workspaceId !== undefined && b.workspaceId !== workspaceId)
+      return false;
+
+    return (
       (b.threadId === undefined || b.threadId === threadId) &&
-      !dismissed.has(bannerKey(b)),
-  );
+      !dismissed.has(bannerKey(b))
+    );
+  });
 
   const rank = (b: ModComposerBannerContribution) =>
-    URGENCY[b.tone] * 2 + (b.threadId === undefined ? 1 : 0);
+    URGENCY[b.tone] * 3 +
+    (b.threadId !== undefined ? 0 : b.workspaceId !== undefined ? 1 : 2);
 
   return shown.sort((a, b) => rank(a) - rank(b))[0] ?? null;
 }
@@ -46,7 +58,7 @@ export function keepDismissed(
 /** What a banner's button sends: the mod's own payload, with the thread it was pressed in. */
 export function bannerPayload(
   payload: unknown,
-  context: {threadId?: string; workspaceId?: string},
+  context: {threadId?: string; workspaceId?: string; projectId?: string},
 ): unknown {
   const ctx =
     context.workspaceId !== undefined

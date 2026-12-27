@@ -17,8 +17,11 @@ import {generateText, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {
+  ChatGptCallbackInputError,
   chatgptRefresh,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  startChatGptManualSignIn,
   claudeChildEnv,
   claudeCliRefresh,
   claudePickerModels,
@@ -842,6 +845,167 @@ test('chatgptSignIn retries once with issued client_id on 400 invalid_grant and 
     assert.equal(cause.attempts, 2);
     assert.equal(cause.requestId, 'req_test_123');
     assert.equal(cause.reason, 'code_expired');
+  } finally {
+    resetChatGptJwksCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('startChatGptManualSignIn and completeChatGptManualSignIn validate callbacks, retry on first invalid_grant, and enforce expiry/reconnect', async () => {
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+
+  const jwk = publicKey.export({format: 'jwk'}) as Record<string, unknown>;
+  const originalFetch = globalThis.fetch;
+  resetChatGptJwksCache();
+
+  try {
+    const session = startChatGptManualSignIn({
+      hostId: 'host_11111111-2222-4333-8444-555555555555',
+      timeoutMs: 60_000,
+    });
+
+    const authUrl = new URL(session.authorizeUrl);
+    assert.equal(authUrl.origin, 'https://auth.openai.com');
+    assert.equal(authUrl.pathname, '/api/accounts/authorize');
+    assert.equal(
+      authUrl.searchParams.get('redirect_uri'),
+      'http://127.0.0.1:1455/auth/callback',
+    );
+
+    assert.equal(
+      authUrl.searchParams.get('ext_agent_host_id'),
+      'urn:uuid:11111111-2222-4333-8444-555555555555',
+    );
+
+    // Recoverable input errors: non-URL, wrong origin, wrong state
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session,
+          callbackUrl: 'not a url',
+        }),
+      err =>
+        err instanceof ChatGptCallbackInputError &&
+        /Paste the full callback URL/.test(err.message),
+    );
+
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session,
+          callbackUrl: 'https://chatgpt.com/?code=abc&state=xyz',
+        }),
+      err =>
+        err instanceof ChatGptCallbackInputError &&
+        /Paste the full callback URL/.test(err.message),
+    );
+
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session,
+          callbackUrl:
+            'http://127.0.0.1:1455/auth/callback?code=abc&state=wrong-state',
+        }),
+      err =>
+        err instanceof ChatGptCallbackInputError &&
+        /does not match/.test(err.message),
+    );
+
+    // Expired session rejects cleanly
+    const expiredSession = startChatGptManualSignIn({timeoutMs: -1});
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session: expiredSession,
+          callbackUrl: `http://127.0.0.1:1455/auth/callback?code=abc&state=${expiredSession.state}&client_id=oaiapp_1`,
+        }),
+      /ChatGPT sign-in timed out/,
+    );
+
+    // First attempt returns 400 invalid_grant -> retry session with retained client_id -> second attempt succeeds
+    let tokenAttempt = 0;
+    let activeNonce = session.nonce;
+
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url === 'https://auth.openai.com/.well-known/jwks.json') {
+        return new Response(
+          JSON.stringify({
+            keys: [{...jwk, kid: 'km1', use: 'sig', alg: 'RS256'}],
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+
+      if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+        tokenAttempt += 1;
+
+        if (tokenAttempt === 1) {
+          return new Response(JSON.stringify({error: 'invalid_grant'}), {
+            status: 400,
+            headers: {'content-type': 'application/json'},
+          });
+        }
+
+        const now = Math.floor(Date.now() / 1000);
+        const idToken = createSignedJwt(
+          privateKey,
+          {alg: 'RS256', kid: 'km1'},
+          {
+            iss: 'https://auth.openai.com',
+            aud: 'oaiapp_manual',
+            sub: 'user_manual_1',
+            email: 'vps@example.com',
+            nonce: activeNonce,
+            exp: now + 300,
+          },
+        );
+
+        return new Response(
+          JSON.stringify({
+            access_token: 'manual_access',
+            refresh_token: 'manual_refresh',
+            id_token: idToken,
+            expires_in: 3600,
+            scope: 'openid chatgpt.tokens.use.direct',
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const first = await completeChatGptManualSignIn({
+      session,
+      callbackUrl: `http://127.0.0.1:1455/auth/callback?code=code_1&state=${session.state}&client_id=oaiapp_manual`,
+    });
+
+    assert.equal(first.kind, 'retry');
+    assert.equal(first.session.attempt, 1);
+    assert.equal(first.session.retainedClientId, 'oaiapp_manual');
+    assert.notEqual(first.session.state, session.state);
+    activeNonce = first.session.nonce;
+
+    const retryUrl = new URL(first.session.authorizeUrl);
+    assert.equal(retryUrl.searchParams.get('client_id'), 'oaiapp_manual');
+    assert.equal(retryUrl.searchParams.get('agent_name_hint'), null);
+
+    const second = await completeChatGptManualSignIn({
+      session: first.session,
+      callbackUrl: `http://127.0.0.1:1455/auth/callback?code=code_2&state=${first.session.state}`,
+    });
+
+    assert.equal(second.kind, 'ok');
+    assert.equal(second.auth.access, 'manual_access');
+    assert.equal(second.auth.refresh, 'manual_refresh');
+    assert.equal(second.auth.accountId, 'user_manual_1');
+    assert.equal(second.auth.email, 'vps@example.com');
+    assert.equal(second.auth.clientId, 'oaiapp_manual');
   } finally {
     resetChatGptJwksCache();
     globalThis.fetch = originalFetch;

@@ -1,6 +1,7 @@
 import {ChevronRightIcon, TerminalIcon} from 'lucide-react';
 
 import {CopyButton} from '@/components/copy-button';
+import {PLATFORM, platformUi} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
 import type {ClaudeCliIssue, ClaudeCliProblem} from './claude-cli-problem';
@@ -21,19 +22,31 @@ function copy(problem: ClaudeCliProblem): {
   steps: Step[];
 } {
   switch (problem) {
-    case 'missing':
+    case 'missing': {
+      const os =
+        (typeof window !== 'undefined'
+          ? window.n8nWerk?.platform
+          : undefined) ?? PLATFORM;
+
+      const ui = platformUi(os);
+
       return {
         title: 'Claude Code isn’t installed',
         description:
           'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.',
         steps: [
           {
-            label: 'Install Claude Code',
-            command: 'curl -fsSL https://claude.ai/install.sh | bash',
+            label:
+              os === 'win32'
+                ? 'Install Claude Code in PowerShell'
+                : 'Install Claude Code',
+            command: ui.claudeInstallCommand,
           },
           SIGN_IN,
         ],
       };
+    }
+
     case 'outdated':
       return {
         title: 'Claude Code needs an update',

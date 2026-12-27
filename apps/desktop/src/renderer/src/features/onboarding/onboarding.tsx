@@ -137,6 +137,9 @@ export function Onboarding({
               locked={ob.locked}
               error={ob.error}
               errorInfo={ob.errorInfo}
+              manualChatGpt={ob.manualChatGpt}
+              manualCallbackUrl={ob.manualCallbackUrl}
+              onManualCallbackUrlChange={ob.setManualCallbackUrl}
               onConnect={() => void ob.connect()}
               onCancelSignIn={ob.cancelSignIn}
               onContinue={() => {

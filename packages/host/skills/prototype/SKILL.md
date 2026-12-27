@@ -11,7 +11,7 @@ A prototype is a page you build into a folder and show with `show_page`'s `dir` 
 
 ## Start from what the project already knows
 
-First look in the context's skill list for one that says how this project builds prototypes (often called `preview`). If there is one, load it and follow it. If not, work it out as below, and once a prototype builds and looks right, save how you did it as `.agents/skills/preview/SKILL.md` in the project (a name and description in its frontmatter, plus the build config, providers, fakes, fixtures and check script it uses) so later prototypes are quick. Tell the user you added it.
+A project can override this built-in skill with its own `.agents/skills/prototype/SKILL.md` recipe. Before working out a new build setup, also check whether the project already has an older `.agents/skills/preview/SKILL.md` recipe and follow it if present rather than creating a duplicate. If the project has neither yet, work out how it builds as below, and once a prototype builds and looks right, save how you did it as `.agents/skills/prototype/SKILL.md` in the project (with `name: prototype` and a description in its frontmatter, plus the build config, providers, fakes, fixtures and check script it uses) so later prototypes are quick. Tell the user you added it.
 
 ## Where to build
 

@@ -19,7 +19,7 @@
   // The page's way out of its frame: the app opens a project file beside the chat, or starts a question in the composer.
   const post = msg => {
     if (parent !== window)
-      parent.postMessage(Object.assign({source: 'rokura-preview'}, msg), '*');
+      parent.postMessage(Object.assign({source: 'werk-preview'}, msg), '*');
   };
 
   /** open("src/file.ts:12"): shows that project file in the app. Any element with data-open does the same on click. */

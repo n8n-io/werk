@@ -63,6 +63,58 @@ test('a dismissal is forgotten once the banner is gone', () => {
   assert.equal(keepDismissed(dismissed, []).size, 0);
 });
 
+test('filters banners by workspaceId and mod enabledWorkspaces, ranking thread > workspace > global', () => {
+  const globalBanner = banner('global');
+  const wsBanner = banner('ws', {workspaceId: 'ws-1'});
+  const threadBanner = banner('thread', {threadId: 't1'});
+
+  // In ws-1: thread-specific beats workspace-specific beats global.
+  assert.equal(
+    pickBanner([globalBanner, wsBanner], 't1', none, 'ws-1')?.id,
+    'ws',
+  );
+
+  assert.equal(
+    pickBanner([globalBanner, wsBanner, threadBanner], 't1', none, 'ws-1')?.id,
+    'thread',
+  );
+
+  // In ws-2: ws-1 banner never appears.
+  assert.equal(pickBanner([wsBanner], 't1', none, 'ws-2'), null);
+  assert.equal(
+    pickBanner([globalBanner, wsBanner], 't1', none, 'ws-2')?.id,
+    'global',
+  );
+
+  // When the mod itself is restricted to ws-1, even its global banner stays hidden in ws-2 or when no workspace is active.
+  const enabledWorkspaces = {deploys: ['ws-1']};
+  assert.equal(
+    pickBanner([globalBanner], 't1', none, 'ws-2', enabledWorkspaces),
+    null,
+  );
+
+  assert.equal(
+    pickBanner([globalBanner], 't1', none, null, enabledWorkspaces),
+    null,
+  );
+
+  assert.equal(
+    pickBanner([globalBanner], 't1', none, 'ws-1', enabledWorkspaces)?.id,
+    'global',
+  );
+
+  // Empty enabledWorkspaces array blocks banners everywhere.
+  assert.equal(
+    pickBanner([globalBanner], 't1', none, 'ws-1', {deploys: []}),
+    null,
+  );
+
+  assert.equal(
+    pickBanner([globalBanner], 't1', none, null, {deploys: []}),
+    null,
+  );
+});
+
 test('adds the thread to what the button sends, without replacing what the mod set', () => {
   const context = {threadId: 't1', workspaceId: 'p1'};
 

@@ -15,7 +15,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {ModMenuItems, useModUiContext} from '@/features/mods';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  useModUiContext,
+} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 
@@ -38,7 +42,11 @@ export function ProjectMenu({
   /** Items after New thread: a project without git has the ones its folder row had. */
   extra?: ReactNode;
 }) {
-  const modMenus = useModUiContext().snapshot.workspaceMenus;
+  const {snapshot: modUi} = useModUiContext();
+  const modMenus = modUi.workspaceMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, project.id),
+  );
+
   const [source] = project.sources;
 
   return (
@@ -93,6 +101,7 @@ export function ProjectMenu({
               kind="workspace-menu"
               context={{
                 workspaceId: project.id,
+                projectId: project.id,
                 workspacePath:
                   source?.kind === 'folder' ? source.path : undefined,
               }}

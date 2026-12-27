@@ -130,7 +130,7 @@ test('a file that could not be dropped is dropped the next time', async () => {
 test('a key that is not a staged name is refused', async () => {
   const {get} = setup();
   const res = await get(
-    'rokura-preview://pending.attachments/..%2F..%2Fsettings',
+    'werk-preview://pending.attachments/..%2F..%2Fsettings',
   );
 
   assert.equal(res.status, 404);
@@ -147,13 +147,13 @@ test('video assets inside a saved show_page preview folder support byte-range se
     new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]),
   );
 
-  const full = await get(`rokura-preview://${threadId}.${key}/before.mp4`);
+  const full = await get(`werk-preview://${threadId}.${key}/before.mp4`);
   assert.equal(full.status, 200);
   assert.equal(full.headers.get('content-type'), 'video/mp4');
   assert.equal(full.headers.get('accept-ranges'), 'bytes');
   assert.equal(full.headers.get('access-control-allow-origin'), '*');
 
-  const part = await get(`rokura-preview://${threadId}.${key}/before.mp4`, {
+  const part = await get(`werk-preview://${threadId}.${key}/before.mp4`, {
     range: 'bytes=2-5',
   });
 

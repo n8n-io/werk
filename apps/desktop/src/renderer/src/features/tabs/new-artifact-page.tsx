@@ -37,6 +37,7 @@ const SOON: {key: string; icon: ReactNode; title: string}[] = [];
 
 const NEW_THREAD_KEY = shortcutHint('new-thread');
 const TERMINAL_KEY = shortcutHint('toggle-terminal');
+const BROWSER_KEY = shortcutHint('new-browser');
 const EXPLORER_KEY = shortcutHint('panel-files');
 
 const ROW =
@@ -119,6 +120,7 @@ export function NewArtifactPage({
       icon: <ArtifactIcon kind="browser" size={16} />,
       title: 'New browser',
       note: '',
+      shortcut: BROWSER_KEY,
       run: onNewBrowser,
     });
   if (onOpenExplorer)

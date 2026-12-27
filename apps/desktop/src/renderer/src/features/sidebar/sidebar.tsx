@@ -77,7 +77,12 @@ export function Sidebar({
   /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
   todosNav?: ReactNode;
   /** Navigation shared with the mobile sheet for Bots, Memory and Scratchpad. */
-  railNav?: {title: string; content: ReactNode; back?: boolean} | null;
+  railNav?: {
+    title: string;
+    content: ReactNode;
+    back?: boolean;
+    showUsage?: boolean;
+  } | null;
   /** Leaves the open rail page (Tasks, Memory, Scratchpad, Settings) back to what's under it. */
   onCloseRail?: () => void;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
@@ -255,12 +260,17 @@ export function Sidebar({
     );
   }
 
+  const footer = usage && (
+    <div className="shrink-0 border-t border-hairline-soft p-2">{usage}</div>
+  );
+
   if (railNav) {
     return (
       <SidebarFrame>
         <SidebarTop title={railNav.title} />
         {railNav.back !== false && railBack}
         <SidebarScroll>{railNav.content}</SidebarScroll>
+        {railNav.showUsage && footer}
       </SidebarFrame>
     );
   }
@@ -326,10 +336,6 @@ export function Sidebar({
       </SidebarFrame>
     );
   }
-
-  const footer = usage && (
-    <div className="shrink-0 border-t border-hairline-soft p-2">{usage}</div>
-  );
 
   const shownProject =
     section.kind === 'workspace'

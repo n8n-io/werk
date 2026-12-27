@@ -67,6 +67,7 @@ import {
   type ModUiSnapshot,
   type ModsView,
   type ModView,
+  type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
@@ -253,7 +254,11 @@ interface ActiveMod {
   settingChangeHandlers: Set<
     (
       changed: Record<string, ModSettingValue | undefined>,
+      workspaceId?: string,
     ) => void | Promise<void>
+  >;
+  workspaceEnabledChangeHandlers: Set<
+    (workspaceIds: string[] | null) => void | Promise<void>
   >;
   botPromptExtenders: Set<
     (bot: ModBotInfo) => string | BotPromptAddition | void
@@ -1274,6 +1279,9 @@ export class ModManager {
         folderPath: item.folderPath,
         groupId: rec?.groupId ?? DEFAULT_GROUP_ID,
         enabled,
+        ...(rec?.enabledWorkspaces !== undefined
+          ? {enabledWorkspaces: [...rec.enabledWorkspaces]}
+          : {}),
         approved,
         status,
         ...(error ? {error} : {}),
@@ -1292,6 +1300,11 @@ export class ModManager {
           item.manifest.settings,
           this.store.allSettings(item.id),
         ),
+        ...(() => {
+          const wsSettings = this.store.allWorkspaceSettingOverrides(item.id);
+
+          return wsSettings ? {workspaceSettings: wsSettings} : {};
+        })(),
         secrets: (item.manifest.secrets ?? []).map(s => ({
           key: s.key,
           label: s.label,
@@ -1308,9 +1321,26 @@ export class ModManager {
 
     mods.sort((a, b) => a.name.localeCompare(b.name));
 
+    const seenWorkspaces = new Set<string>();
+    const workspaces: ModWorkspaceOption[] = [];
+
+    for (const w of this.deps.workspaces?.() ?? []) {
+      if (seenWorkspaces.has(w.id)) continue;
+      seenWorkspaces.add(w.id);
+      workspaces.push({id: w.id, name: w.name});
+    }
+
+    for (const b of this.deps.allBots()) {
+      const botWsId = b.workspaceId ?? b.projectId;
+      if (!botWsId || seenWorkspaces.has(botWsId)) continue;
+      seenWorkspaces.add(botWsId);
+      workspaces.push({id: botWsId, name: b.name, isBot: true});
+    }
+
     return {
       mods,
       groups: this.store.groups,
+      workspaces,
       paused: this.store.paused,
       userDir: this.deps.userDir,
     };
@@ -1358,6 +1388,87 @@ export class ModManager {
     this.deps.changed();
 
     return this.view();
+  }
+
+  /** Whether an active mod is enabled for the given workspace (or globally when no restriction is set). */
+  isEnabledForWorkspace(modId: string, workspaceId?: string): boolean {
+    if (this.store.paused || !this.active.has(modId)) return false;
+    const scoped = this.store.record(modId)?.enabledWorkspaces;
+    if (scoped === undefined) return true;
+    if (!workspaceId) return false;
+
+    return scoped.includes(workspaceId);
+  }
+
+  /** Restricts a mod to specific workspace IDs, or clears the restriction (`null`) for all workspaces. */
+  setWorkspaces(modId: string, workspaceIds: string[] | null): ModsView {
+    const item = this.discovered.get(modId);
+    if (!item) throw new Error(`Mod "${modId}" not found.`);
+
+    const normalized =
+      workspaceIds === null
+        ? null
+        : [...new Set(workspaceIds.map(id => id.trim()).filter(Boolean))];
+
+    const prev = this.store.record(modId)?.enabledWorkspaces;
+    const unchanged =
+      normalized === null
+        ? prev === undefined
+        : prev !== undefined &&
+          prev.length === normalized.length &&
+          prev.every((id, idx) => id === normalized[idx]);
+
+    if (unchanged) {
+      return this.view();
+    }
+
+    this.store.setEnabledWorkspaces(modId, normalized);
+
+    const active = this.active.get(modId);
+
+    if (active && !this.store.paused) {
+      this.pushTools();
+      const snapshot = normalized === null ? null : [...normalized];
+
+      for (const fn of active.workspaceEnabledChangeHandlers) {
+        this.runSafe(modId, active, fn, () => fn(snapshot));
+      }
+    }
+
+    this.deps.uiChanged?.();
+    this.deps.changed();
+
+    return this.view();
+  }
+
+  /** Cleans up persisted per-workspace mod state when a workspace is deleted. */
+  onWorkspaceDeleted(workspaceId: string): void {
+    const clean = workspaceId.trim();
+    if (!clean) return;
+
+    const {changed, affectedEnablementModIds} =
+      this.store.pruneWorkspace(clean);
+
+    if (!changed) return;
+
+    if (!this.store.paused && affectedEnablementModIds.length > 0) {
+      this.pushTools();
+
+      for (const modId of affectedEnablementModIds) {
+        const active = this.active.get(modId);
+        if (!active) continue;
+        const scoped = this.store.record(modId)?.enabledWorkspaces;
+        const snapshot = scoped === undefined ? null : [...scoped];
+
+        for (const fn of active.workspaceEnabledChangeHandlers) {
+          this.runSafe(modId, active, fn, () => fn(snapshot));
+        }
+      }
+
+      this.deps.uiChanged?.();
+    }
+
+    this.deps.changed();
   }
 
   /** Re-reads a broken mod from disk and starts it at most once. A mod the user turned off stays off. */
@@ -1445,9 +1556,15 @@ export class ModManager {
   setSettings(
     modId: string,
     values: Record<string, ModSettingValue | null>,
+    workspaceId?: string,
   ): ModsView {
     const item = this.discovered.get(modId);
     if (!item) throw new Error(`Mod "${modId}" not found.`);
+
+    const cleanWorkspaceId =
+      workspaceId !== undefined
+        ? modUiId(workspaceId.trim(), 'workspaceId', 120)
+        : undefined;
 
     const specs = item.manifest.settings ?? [];
     const byKey = new Map(specs.map(spec => [spec.key, spec]));
@@ -1463,7 +1580,10 @@ export class ModManager {
 
       if (raw === null) {
         validated[key] = null;
-        changed[key] = spec.default;
+        changed[key] =
+          cleanWorkspaceId && this.store.hasSetting(modId, key)
+            ? this.store.getSetting(modId, key)
+            : spec.default;
       } else {
         const clean = validateSettingValue(spec, raw);
         validated[key] = clean;
@@ -1472,14 +1592,19 @@ export class ModManager {
     }
 
     if (Object.keys(validated).length > 0) {
-      this.store.setSettings(modId, validated);
+      if (cleanWorkspaceId) {
+        this.store.setWorkspaceSettings(modId, cleanWorkspaceId, validated);
+      } else {
+        this.store.setSettings(modId, validated);
+      }
+
       const active = this.active.get(modId);
 
       if (active && !this.store.paused) {
         const snapshot = {...changed};
 
         for (const fn of active.settingChangeHandlers) {
-          this.runSafe(modId, active, fn, () => fn(snapshot));
+          this.runSafe(modId, active, fn, () => fn(snapshot, cleanWorkspaceId));
         }
       }
 
@@ -1520,15 +1645,19 @@ export class ModManager {
   /** Returns deferred ToolNamespaces for all active mods that registered agent tools. */
   toolNamespaces(context: {
     threadId: string;
-    workspaceId: string;
+    workspaceId?: string;
+    /** @deprecated Use workspaceId */
+    projectId?: string;
     isBot: boolean;
   }): ToolNamespace[] {
     if (this.store.paused) return [];
 
+    const workspaceId = context.workspaceId ?? context.projectId ?? '';
     const namespaces: ToolNamespace[] = [];
 
     for (const [modId, active] of this.active) {
       if (active.tools.size === 0) continue;
+      if (!this.isEnabledForWorkspace(modId, workspaceId)) continue;
       const item = this.discovered.get(modId);
       const modName = item?.manifest.name ?? modId;
       const modDesc = item?.manifest.description ?? '';
@@ -1603,6 +1732,10 @@ export class ModManager {
               return fail(`Mod "${modId}" is no longer active.`);
             }
 
+            if (!this.isEnabledForWorkspace(modId, workspaceId)) {
+              return fail(`Mod "${modId}" is not enabled in this workspace.`);
+            }
+
             const ms = this.deps.timeouts?.actionMs ?? ACTION_TIMEOUT_MS;
             const controller = new AbortController();
             const onAbort = () => controller.abort(coreRunCtx.signal.reason);
@@ -1632,8 +1765,8 @@ export class ModManager {
                   Promise.resolve().then(() =>
                     def.run(input as Record<string, unknown>, {
                       threadId: context.threadId,
-                      workspaceId: context.workspaceId,
-                      projectId: context.workspaceId,
+                      workspaceId,
+                      projectId: workspaceId,
                       workspaceDirs: this.deps.workspaceDirs(context.threadId),
                       isBot: context.isBot,
                       signal: controller.signal,
@@ -1695,12 +1828,19 @@ export class ModManager {
   }
 
   /** Collects dynamic prompt additions from active mods for a thread's system context. */
-  threadPromptAdditions(context: ModThreadPromptContext): string[] {
+  threadPromptAdditions(
+    context: Omit<ModThreadPromptContext, 'workspaceId'> & {
+      workspaceId?: string;
+    },
+  ): string[] {
     if (this.store.paused) return [];
+
+    const workspaceId = context.workspaceId ?? context.projectId ?? '';
 
     const sections: string[] = [];
 
     for (const [modId, active] of this.active) {
+      if (!this.isEnabledForWorkspace(modId, workspaceId)) continue;
       const modName = this.discovered.get(modId)?.manifest.name ?? modId;
 
       // Inject per-thread guidance ONLY for host-tracked threads created via ctx.threads.create()
@@ -1735,7 +1875,8 @@ export class ModManager {
 
       const promptCtx: ModThreadPromptContext = {
         ...context,
-        projectId: context.projectId ?? context.workspaceId,
+        workspaceId,
+        projectId: workspaceId,
       };
 
       for (const fn of active.threadPromptExtenders) {
@@ -2232,6 +2373,7 @@ export class ModManager {
   /** Returns all UI contributions currently registered by active mods. */
   uiSnapshot(): ModUiSnapshot {
     const browserOpenModIds: string[] = [];
+    const enabledWorkspaces: Record<string, string[]> = {};
     const panels: ModPanelContribution[] = [];
     const railPages: ModRailContribution[] = [];
     const artifacts: ModArtifactContribution[] = [];
@@ -2248,6 +2390,11 @@ export class ModManager {
 
     for (const [modId, active] of mods) {
       if (active.canOpenBrowserTab) browserOpenModIds.push(modId);
+      const scopedWorkspaces = this.store.record(modId)?.enabledWorkspaces;
+
+      if (scopedWorkspaces !== undefined) {
+        enabledWorkspaces[modId] = [...scopedWorkspaces];
+      }
 
       const discoveredMod = this.discovered.get(modId);
       const modName = discoveredMod?.manifest.name ?? modId;
@@ -2351,6 +2498,9 @@ export class ModManager {
       }
 
       for (const [threadId, byId] of active.threadBadges) {
+        const threadWorkspaceId = this.deps.threadMeta?.(threadId)?.workspaceId;
+        if (!this.isEnabledForWorkspace(modId, threadWorkspaceId)) continue;
+
         for (const [badgeId, badge] of byId) {
           threadBadges.push({
             id: badgeId,
@@ -2381,6 +2531,13 @@ export class ModManager {
       }
 
       for (const [pillId, pill] of active.statusPills) {
+        if (
+          pill.workspaceId &&
+          !this.isEnabledForWorkspace(modId, pill.workspaceId)
+        ) {
+          continue;
+        }
+
         statusPills.push({
           id: pillId,
           modId,
@@ -2390,12 +2547,28 @@ export class ModManager {
           detail: pill.detail,
           icon: resolveModIcon(folderPath, pill.icon),
           tone: pill.tone ?? 'neutral',
+          ...(pill.workspaceId ? {workspaceId: pill.workspaceId} : {}),
           rpcMethod: pill.rpcMethod,
           rpcPayload: pill.rpcPayload,
         });
       }
 
       for (const [bannerId, banner] of active.composerBanners) {
+        if (
+          banner.workspaceId &&
+          !this.isEnabledForWorkspace(modId, banner.workspaceId)
+        ) {
+          continue;
+        }
+
+        if (banner.threadId) {
+          const threadWs = this.deps.threadMeta?.(banner.threadId)?.workspaceId;
+
+          if (threadWs && !this.isEnabledForWorkspace(modId, threadWs)) {
+            continue;
+          }
+        }
+
         composerBanners.push({
           ...banner,
           icon: resolveModIcon(folderPath, banner.icon),
@@ -2422,6 +2595,7 @@ export class ModManager {
 
     return {
       browserOpenModIds,
+      ...(Object.keys(enabledWorkspaces).length > 0 ? {enabledWorkspaces} : {}),
       panels,
       railPages,
       artifacts,
@@ -2445,6 +2619,17 @@ export class ModManager {
 
     if (!active || !item) {
       throw new Error(`Mod "${input.modId}" is not active.`);
+    }
+
+    if (!opts?.diagnostic) {
+      const rawCtx = input.context ?? {};
+      const resolvedWorkspaceId = rawCtx.workspaceId ?? rawCtx.projectId;
+
+      if (!this.isEnabledForWorkspace(input.modId, resolvedWorkspaceId)) {
+        throw new Error(
+          `Mod "${input.modId}" is not enabled in this workspace.`,
+        );
+      }
     }
 
     let def: ModPanelDef | ModRailPageDef | ModArtifactDef | undefined;
@@ -2550,7 +2735,7 @@ export class ModManager {
 
           const pinKey = diagnostic
             ? undefined
-            : `mod:${input.modId}:${input.kind}:${input.slotId}:${input.context?.threadId ?? ''}`;
+            : `mod:${input.modId}:${input.kind}:${input.slotId}:${context.workspaceId ?? ''}:${input.context?.threadId ?? ''}`;
 
           return {
             kind: 'html',
@@ -2600,7 +2785,7 @@ export class ModManager {
 
       const pinKey = diagnostic
         ? undefined
-        : `mod:${input.modId}:${input.kind}:${input.slotId}:${input.context?.threadId ?? ''}`;
+        : `mod:${input.modId}:${input.kind}:${input.slotId}:${context.workspaceId ?? ''}:${input.context?.threadId ?? ''}`;
 
       return {
         kind: 'html',
@@ -2627,7 +2812,7 @@ export class ModManager {
 
       const pinKey = diagnostic
         ? undefined
-        : `mod:${input.modId}:${input.kind}:${input.slotId}:${input.context?.threadId ?? ''}`;
+        : `mod:${input.modId}:${input.kind}:${input.slotId}:${context.workspaceId ?? ''}:${input.context?.threadId ?? ''}`;
 
       return {
         kind: 'html',
@@ -2655,6 +2840,11 @@ export class ModManager {
     }
 
     const context: ModRenderContext = normalizeModRenderContext(input.context);
+
+    if (!this.isEnabledForWorkspace(input.modId, context.workspaceId)) {
+      throw new Error(`Mod "${input.modId}" is not enabled in this workspace.`);
+    }
+
     const target = {
       command: active.commands,
       'thread-menu': active.threadMenus,
@@ -2801,9 +2991,17 @@ export class ModManager {
     modId: string,
     method: string,
     payload: unknown,
+    workspaceId?: string,
   ): Promise<unknown> {
     const active = this.active.get(modId);
     if (!active) throw new Error(`Mod "${modId}" is not active.`);
+
+    if (
+      workspaceId !== undefined &&
+      !this.isEnabledForWorkspace(modId, workspaceId)
+    ) {
+      throw new Error(`Mod "${modId}" is not enabled in this workspace.`);
+    }
 
     const handler = active.rpcHandlers.get(method);
 
@@ -2818,7 +3016,11 @@ export class ModManager {
   onThreadEvent(threadId: string, event: CoreEvent): void {
     if (this.store.paused) return;
 
+    const workspaceId = this.deps.threadMeta?.(threadId)?.workspaceId;
+
     for (const [modId, active] of this.active) {
+      if (!this.isEnabledForWorkspace(modId, workspaceId)) continue;
+
       for (const fn of active.threadEventHandlers) {
         this.runSafe(modId, active, fn, () => fn(threadId, event));
       }
@@ -2829,7 +3031,11 @@ export class ModManager {
   onTurnFinished(threadId: string): void {
     if (this.store.paused) return;
 
+    const workspaceId = this.deps.threadMeta?.(threadId)?.workspaceId;
+
     for (const [modId, active] of this.active) {
+      if (!this.isEnabledForWorkspace(modId, workspaceId)) continue;
+
       for (const fn of active.turnFinishedHandlers) {
         this.runSafe(modId, active, fn, () => fn(threadId));
       }
@@ -2840,7 +3046,25 @@ export class ModManager {
   onBotEvent(event: BotModEvent): void {
     if (this.store.paused) return;
 
+    const workspaceId =
+      event.type === 'created' || event.type === 'updated'
+        ? (event.bot.workspaceId ?? event.bot.projectId)
+        : event.type === 'removed'
+          ? (event.workspaceId ?? event.projectId)
+          : event.type === 'bot-delegated'
+            ? (this.deps.getBot(event.toBotId)?.workspaceId ??
+              this.deps.getBot(event.toBotId)?.projectId ??
+              this.deps.getBot(event.fromBotId)?.workspaceId ??
+              this.deps.getBot(event.fromBotId)?.projectId)
+            : event.type === 'thread-delegated'
+              ? this.deps.threadMeta?.(event.threadId)?.workspaceId
+              : undefined;
+
     for (const [modId, active] of this.active) {
+      if (!this.isEnabledForWorkspace(modId, workspaceId)) {
+        continue;
+      }
+
       for (const fn of active.botEventHandlers) {
         this.runSafe(modId, active, fn, () => fn(event));
       }
@@ -2882,6 +3106,8 @@ export class ModManager {
     let hasExternalChannel = false;
 
     for (const [modId, active] of this.active) {
+      if (!this.isEnabledForWorkspace(modId, bot.projectId)) continue;
+
       for (const fn of active.botPromptExtenders) {
         try {
           const result = fn(bot);
@@ -3448,6 +3674,19 @@ export class ModManager {
         set: (key, value) => this.store.setStorageValue(modId, key, value),
         delete: key => this.store.deleteStorageValue(modId, key),
         all: () => this.store.allStorage(modId),
+        forWorkspace: workspaceId => {
+          const cleanWs = modUiId(workspaceId, 'workspaceId', 120);
+
+          return {
+            get: <T = unknown>(key: string) =>
+              this.store.getWorkspaceStorageValue<T>(modId, cleanWs, key),
+            set: (key, value) =>
+              this.store.setWorkspaceStorageValue(modId, cleanWs, key, value),
+            delete: key =>
+              this.store.deleteWorkspaceStorageValue(modId, cleanWs, key),
+            all: () => this.store.allWorkspaceStorage(modId, cleanWs),
+          };
+        },
       },
       secrets: {
         get: key => this.store.getSecret(modId, key),
@@ -3457,29 +3696,50 @@ export class ModManager {
         const specs = item.manifest.settings ?? [];
         const byKey = new Map(specs.map(spec => [spec.key, spec]));
 
+        const readKey = <T extends ModSettingValue = ModSettingValue>(
+          key: string,
+          workspaceId?: string,
+        ): T | undefined => {
+          const spec = byKey.get(key);
+          if (!spec) return undefined;
+
+          if (
+            workspaceId &&
+            this.store.hasWorkspaceSetting(modId, workspaceId, key)
+          ) {
+            return this.store.getWorkspaceSetting(modId, workspaceId, key) as
+              | T
+              | undefined;
+          }
+
+          if (this.store.hasSetting(modId, key)) {
+            return this.store.getSetting(modId, key) as T | undefined;
+          }
+
+          return spec.default as T | undefined;
+        };
+
+        const readAll = (workspaceId?: string) => {
+          const out: Record<string, ModSettingValue | undefined> = {};
+
+          for (const spec of specs) {
+            out[spec.key] = readKey(spec.key, workspaceId);
+          }
+
+          return out;
+        };
+
         return {
-          get: <T extends ModSettingValue = ModSettingValue>(
-            key: string,
-          ): T | undefined => {
-            const spec = byKey.get(key);
-            if (!spec) return undefined;
+          get: readKey,
+          all: readAll,
+          forWorkspace: workspaceId => {
+            const cleanWs = modUiId(workspaceId, 'workspaceId', 120);
 
-            if (this.store.hasSetting(modId, key)) {
-              return this.store.getSetting(modId, key) as T | undefined;
-            }
-
-            return spec.default as T | undefined;
-          },
-          all: () => {
-            const out: Record<string, ModSettingValue | undefined> = {};
-
-            for (const spec of specs) {
-              out[spec.key] = this.store.hasSetting(modId, spec.key)
-                ? this.store.getSetting(modId, spec.key)
-                : spec.default;
-            }
-
-            return out;
+            return {
+              get: <T extends ModSettingValue = ModSettingValue>(key: string) =>
+                readKey<T>(key, cleanWs),
+              all: () => readAll(cleanWs),
+            };
           },
           onChange: fn => {
             active.settingChangeHandlers.add(fn);
@@ -4340,6 +4600,11 @@ export class ModManager {
 
           return this.deps.workspaces?.() ?? [];
         },
+        list: () => {
+          requirePerm('workspace.read');
+
+          return this.deps.workspaces?.() ?? [];
+        },
         projects: () => {
           requirePerm('workspace.read');
 
@@ -4349,6 +4614,18 @@ export class ModManager {
           requirePerm('workspace.read');
 
           return this.deps.threads?.(workspaceId) ?? [];
+        },
+        enabledIds: () => {
+          const scoped = this.store.record(modId)?.enabledWorkspaces;
+
+          return scoped === undefined ? null : [...scoped];
+        },
+        isEnabled: workspaceId =>
+          this.isEnabledForWorkspace(modId, workspaceId),
+        onEnabledChange: fn => {
+          active.workspaceEnabledChangeHandlers.add(fn);
+
+          return () => active.workspaceEnabledChangeHandlers.delete(fn);
         },
       },
       mcp: createModMcpApi({
@@ -4427,6 +4704,7 @@ export class ModManager {
         botEventHandlers: new Set(),
         mcpChangeHandlers: new Set(),
         settingChangeHandlers: new Set(),
+        workspaceEnabledChangeHandlers: new Set(),
         botPromptExtenders: new Set(),
         threadPromptExtenders: new Set(),
         tools: new Map(),
@@ -4510,6 +4788,7 @@ export class ModManager {
     active.botEventHandlers.clear();
     active.mcpChangeHandlers.clear();
     active.settingChangeHandlers.clear();
+    active.workspaceEnabledChangeHandlers.clear();
     active.botPromptExtenders.clear();
     const hadTools =
       active.tools.size > 0 || active.threadPromptExtenders.size > 0;

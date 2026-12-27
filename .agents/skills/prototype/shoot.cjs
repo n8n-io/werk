@@ -9,7 +9,7 @@ const args = process.argv.slice(
 );
 
 const [root, dest, ...pages] = args;
-const SCHEME = 'rokura-preview';
+const SCHEME = 'werk-preview';
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
