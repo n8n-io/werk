@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   type BotWaitingNodeLike,
+  botsInWorkspace,
   buildBotTree,
   canMoveBotUnder,
   computeBotWaitingMap,
@@ -10,6 +11,7 @@ import {
   descendantIdsOf,
   flattenBotTree,
   formatWaitingSource,
+  fullSiblingIndex,
   type ThreadWaitingLike,
   validMoveTargets,
   waitingLabel,
@@ -159,4 +161,39 @@ test('waiting traversal tolerates cycles', () => {
 
   assert.equal(map.get('a')?.allWaiting.length, 1);
   assert.equal(map.get('b')?.delegatedWaiting.length, 0);
+});
+
+test('a workspace lists bots scoped to it or to none, plus the managers above them', () => {
+  const known = new Set(['w1', 'w2']);
+  const scoped = [
+    {...bot('vp'), workspaces: ['w2']},
+    {...bot('lead', 'vp'), workspaces: ['w1']},
+    {...bot('other', 'vp'), workspaces: ['w2']},
+    bot('solo'),
+    {...bot('gone'), workspaces: ['deleted']},
+  ];
+
+  const ids = (ws: string | null) =>
+    botsInWorkspace(scoped, ws, known).map(b => b.id);
+
+  assert.deepEqual(ids('w1'), ['vp', 'lead', 'solo', 'gone']);
+  assert.deepEqual(ids('w2'), ['vp', 'other', 'solo', 'gone']);
+  // No workspace open, or one it doesn't know: every bot.
+  assert.equal(botsInWorkspace(scoped, null, known), scoped);
+  assert.equal(botsInWorkspace(scoped, 'w3', known), scoped);
+});
+
+test('a move among shown bots lands at the same place among every sibling', () => {
+  const all = [bot('a'), bot('h1'), bot('b'), bot('h2'), bot('c')];
+  const shown = all.filter(b => !b.id.startsWith('h'));
+
+  // c moved to the top or between a and b; a moved past the last shown one.
+  assert.equal(fullSiblingIndex(shown, all, 'c', 0, null), 0);
+  assert.equal(fullSiblingIndex(shown, all, 'c', 1, null), 2);
+  assert.equal(fullSiblingIndex(shown, all, 'a', 2, null), 4);
+  // Under a parent with no shown children: the end of its children.
+  assert.equal(
+    fullSiblingIndex(shown, [...all, bot('k', 'a')], 'b', 0, 'a'),
+    1,
+  );
 });

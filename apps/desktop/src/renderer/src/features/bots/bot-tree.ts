@@ -41,6 +41,59 @@ export interface BotDropTarget {
   noop?: boolean;
 }
 
+/**
+ * The bots a workspace's sidebar lists: those shown in every workspace or in this one, with the managers above them so
+ * a team still reads as one. Outside a workspace of the user's (`workspaceId` not in `known`, e.g. a bot's own place),
+ * every bot; a bot whose picked workspaces are all gone shows everywhere again.
+ */
+export function botsInWorkspace<
+  T extends BotNodeLike & {workspaces?: readonly string[]},
+>(
+  bots: readonly T[],
+  workspaceId: string | null,
+  known: ReadonlySet<string>,
+): readonly T[] {
+  if (!workspaceId || !known.has(workspaceId)) return bots;
+  const byId = new Map(bots.map(b => [b.id, b]));
+  const shown = new Set<string>();
+
+  for (const bot of bots) {
+    const picked = bot.workspaces?.filter(id => known.has(id)) ?? [];
+    if (picked.length && !picked.includes(workspaceId)) continue;
+    let current: T | undefined = bot;
+
+    while (current && !shown.has(current.id)) {
+      shown.add(current.id);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
+
+  return shown.size === bots.length ? bots : bots.filter(b => shown.has(b.id));
+}
+
+/**
+ * A sibling index in a filtered list as the host's index among every sibling: before the same bot, or just after the
+ * last one shown, so moving a bot among the ones a sidebar lists keeps the hidden ones where they were.
+ */
+export function fullSiblingIndex<T extends BotNodeLike>(
+  shown: readonly T[],
+  all: readonly T[],
+  id: string,
+  index: number,
+  parentId: string | null,
+): number {
+  const peers = (list: readonly T[]) =>
+    list.filter(b => b.id !== id && (b.parentId ?? null) === parentId);
+
+  const visible = peers(shown);
+  const every = peers(all);
+  const target = visible[index];
+  if (target) return every.findIndex(b => b.id === target.id);
+  const last = visible.at(-1);
+
+  return last ? every.findIndex(b => b.id === last.id) + 1 : every.length;
+}
+
 /** Keep missing parents at root and preserve sibling order even if a child arrives first. */
 export function buildBotTree<T extends BotNodeLike>(
   bots: readonly T[],

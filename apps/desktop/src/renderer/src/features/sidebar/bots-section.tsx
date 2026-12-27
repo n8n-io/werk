@@ -63,6 +63,7 @@ import {
   type BotWaitingSummary,
   buildBotTree,
   flattenBotTree,
+  fullSiblingIndex,
   siblingCountOf,
   validMoveTargets,
   waitingLabel,
@@ -332,6 +333,7 @@ const STARTERS: readonly {
  */
 export function BotsSection({
   bots,
+  allBots,
   threads,
   activeBotId,
   maxDepth,
@@ -343,7 +345,10 @@ export function BotsSection({
   onDeleteBot,
   onRunBotRoutine,
 }: {
+  /** The bots this workspace's sidebar lists. */
   bots: readonly Bot[];
+  /** Every bot, when `bots` leaves some out, so moving one keeps the others' places. */
+  allBots?: readonly Bot[];
   threads: readonly ThreadSummary[];
   activeBotId: string | null;
   maxDepth?: number;
@@ -468,6 +473,7 @@ export function BotsSection({
       {open && bots.length > 0 && (
         <BotTreeList
           bots={bots}
+          {...(allBots && {allBots})}
           threads={threads}
           activeBotId={activeBotId}
           maxDepth={maxDepth}
@@ -494,7 +500,13 @@ export function BotsSection({
         />
       )}
 
-      {open && bots.length === 0 && (
+      {open && bots.length === 0 && !!allBots?.length && (
+        <p className="px-2 pt-1 pb-3 type-caption text-muted-soft">
+          No bots in this workspace. Bots in the rail lists them all.
+        </p>
+      )}
+
+      {open && bots.length === 0 && !allBots?.length && (
         <div className="pt-1 pb-2">
           <div className="rounded-[10px] border border-hairline-soft bg-gradient-to-b from-floor-hover/60 to-floor-hover/20 p-3">
             <div className="flex items-center gap-1.5">
@@ -550,6 +562,7 @@ export function BotsSection({
  */
 export function BotTreeList({
   bots,
+  allBots,
   threads,
   activeBotId,
   maxDepth,
@@ -565,6 +578,8 @@ export function BotTreeList({
   onDragChange,
 }: {
   bots: readonly Bot[];
+  /** Every bot, when `bots` leaves some out, so moving one keeps the others' places. */
+  allBots?: readonly Bot[];
   threads: readonly ThreadSummary[];
   activeBotId: string | null;
   maxDepth?: number;
@@ -605,8 +620,13 @@ export function BotTreeList({
       current = bots.find(bot => bot.id === current)?.parentId ?? null;
     }
 
+    const at =
+      allBots && allBots !== bots
+        ? fullSiblingIndex(bots, allBots, id, index, parentId)
+        : index;
+
     void host
-      .moveBot(id, index, parentId)
+      .moveBot(id, at, parentId)
       .catch((error: unknown) => console.error(error));
   }
 

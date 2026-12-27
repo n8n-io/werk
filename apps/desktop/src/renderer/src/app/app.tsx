@@ -63,7 +63,7 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
-import {computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
 import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
@@ -1111,6 +1111,21 @@ export function App() {
 
   const currentFrontCover = frontCover(view);
   const activeWorkspaceId = currentProject?.id ?? null;
+
+  // A bot can be listed in only some workspaces' sidebars; Bots in the rail always lists every one. The column's
+  // workspace decides, not the open thread's, so a bot's own conversation (in its own place) keeps the same list.
+  const sidebarWorkspaceId =
+    column.section.kind === 'project' ? column.section.projectId : null;
+
+  const sidebarBots = useMemo(
+    () =>
+      botsInWorkspace(
+        botsView?.bots ?? [],
+        sidebarWorkspaceId,
+        new Set((listed ?? workspace)?.projects.map(p => p.id)),
+      ),
+    [botsView?.bots, sidebarWorkspaceId, listed, workspace],
+  );
 
   const workspaceModPanels = useMemo(
     () =>
@@ -8103,7 +8118,8 @@ export function App() {
                       onSettingsTab={selectSettingsTab}
                       botsSection={
                         <BotsSection
-                          bots={botsView?.bots ?? []}
+                          bots={sidebarBots}
+                          allBots={botsView?.bots ?? []}
                           threads={botThreads}
                           maxDepth={settings.botTeamMaxDepth}
                           waitingMap={botWaitingMap}

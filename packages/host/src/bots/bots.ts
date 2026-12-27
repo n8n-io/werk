@@ -709,6 +709,7 @@ export class Bots {
       triggers: ___,
       model: __,
       parentId: _parentId,
+      workspaces,
       ...rest
     } = input;
 
@@ -728,6 +729,8 @@ export class Bots {
       ...(shape && {shape}),
       ...(model && {model}),
       ...(nextParentId && {parentId: nextParentId}),
+      // None listed means every workspace, so an empty list isn't kept.
+      ...(workspaces?.length && {workspaces: [...new Set(workspaces)]}),
       id: botId,
       projectId: place.projectId,
       threadId: place.threadId,

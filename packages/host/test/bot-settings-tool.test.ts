@@ -847,3 +847,36 @@ test('delayed approval recomputes inMinutes from approval time and fails expired
   assert.match(absResult.output ?? '', /in the past/);
   assert.equal(w.saved.length, 1);
 });
+
+test('workspaces are set by name or id, cleared with [], and unknown ones are refused', async () => {
+  const update = async (
+    w: ReturnType<typeof world>,
+    bot: string,
+    workspaces: string[],
+  ) => {
+    const input = {action: 'update', bot, workspaces};
+    const a = await w.approval(input);
+    assert.ok(
+      a && a.action.kind === 'app' && a.action.proposal.domain === 'bot',
+    );
+
+    return w.run(input, a.action.proposal);
+  };
+
+  const w = world();
+  const named = await update(w, 'Scout', ['Rokura', 'p1']);
+  assert.ok(named.ok, named.error);
+  assert.deepEqual(w.saved.at(-1)?.input.workspaces, ['p1']);
+
+  await assert.rejects(
+    update(w, 'Scout', ['nowhere']),
+    /no workspace called nowhere.*rokura/,
+  );
+
+  assert.equal(w.saved.length, 1);
+
+  const own = world(bot('s', 'Lead', {workspaces: ['p1']}));
+  const cleared = await update(own, 'Lead', []);
+  assert.ok(cleared.ok, cleared.error);
+  assert.deepEqual(own.saved.at(-1)?.input.workspaces ?? [], []);
+});
