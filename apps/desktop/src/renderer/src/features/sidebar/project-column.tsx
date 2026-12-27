@@ -553,6 +553,7 @@ export const ProjectColumn = memo(function ProjectColumn({
       local: activePlacement === 'local' ? issues : null,
       cloud: activePlacement === 'cloud' ? issues : null,
       worktrees: {},
+      worktreeTasks: {},
     }),
     [activePlacement, issues],
   );

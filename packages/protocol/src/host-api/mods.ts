@@ -99,6 +99,8 @@ export const ModPermission = z.enum([
   'workspace.read',
   'mcp.read',
   'mcp.write',
+  'tasks.read',
+  'tasks.write',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;

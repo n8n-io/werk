@@ -71,6 +71,11 @@ import {
   type ModView,
   type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
+import {
+  TodoCreateInput,
+  type TodoItem,
+  TodoUpdateInput,
+} from '@n8n-werk/protocol/host-api/todos';
 import type {
   BotModTriggerEvent,
   ModTriggerEvent,
@@ -138,6 +143,7 @@ import type {
   ModRailPageDef,
   ModSaveAttachmentInput,
   ModStatusPillInput,
+  ModTaskFilter,
   ModThreadBadgeInput,
   ModThreadInfo,
   ModThreadPromptContext,
@@ -235,6 +241,15 @@ export interface ModManagerDeps {
   /** Pushes an interactive prompt dialog request (confirm/pick/prompt) to the renderer. */
   promptRequest?(request: ModPromptRequest): void;
   mcp?: ModMcpBridge;
+  tasks?: {
+    list(filter?: ModTaskFilter): TodoItem[];
+    get(id: string): TodoItem | undefined;
+    forThread(threadId: string): TodoItem[];
+    create(input: TodoCreateInput): Promise<TodoItem>;
+    update(input: TodoUpdateInput): Promise<TodoItem>;
+    linkThread(taskId: string, threadId: string): Promise<TodoItem>;
+    unlinkThread(taskId: string): Promise<TodoItem>;
+  };
   /** Shorter waits for tests. */
   timeouts?: {renderMs?: number; actionMs?: number};
 }
@@ -260,6 +275,7 @@ interface ActiveMod {
   turnFinishedHandlers: Set<(threadId: string) => void | Promise<void>>;
   botEventHandlers: Set<(event: BotModEvent) => void | Promise<void>>;
   mcpChangeHandlers: Set<() => void | Promise<void>>;
+  taskChangeHandlers: Set<() => void | Promise<void>>;
   settingChangeHandlers: Set<
     (
       changed: Record<string, ModSettingValue | undefined>,
@@ -3334,6 +3350,17 @@ export class ModManager {
     }
   }
 
+  /** Notifies active mods subscribed via `ctx.tasks.onChange`. */
+  notifyTasksChanged(): void {
+    if (this.store.paused) return;
+
+    for (const [modId, active] of this.active) {
+      for (const fn of active.taskChangeHandlers) {
+        this.runSafe(modId, active, fn, () => fn());
+      }
+    }
+  }
+
   /**
    * Collects prompt additions from active mods for a bot's system context, plus whether any mod
    * gives this bot an external messaging channel (so Loop drops the "only in this app" limit).
@@ -4981,6 +5008,112 @@ export class ModManager {
           return Boolean(!result.cancelled && result.value === true);
         },
       }),
+      tasks: {
+        list: (filter?: ModTaskFilter) => {
+          requirePerm('tasks.read');
+
+          return this.deps.tasks?.list(filter) ?? [];
+        },
+        get: (id: string) => {
+          requirePerm('tasks.read');
+
+          if (typeof id !== 'string' || !id.trim()) {
+            throw new Error('tasks.get: id must be a non-empty string.');
+          }
+
+          return this.deps.tasks?.get(id.trim());
+        },
+        forThread: (threadId: string) => {
+          requirePerm('tasks.read');
+
+          if (typeof threadId !== 'string' || !threadId.trim()) {
+            throw new Error(
+              'tasks.forThread: threadId must be a non-empty string.',
+            );
+          }
+
+          return this.deps.tasks?.forThread(threadId.trim()) ?? [];
+        },
+        create: async (input: TodoCreateInput) => {
+          requirePerm('tasks.write');
+
+          if (!this.deps.tasks) {
+            throw new Error(
+              'tasks.create is not available in this host environment.',
+            );
+          }
+
+          const parsed = TodoCreateInput.parse(input);
+
+          if (parsed.runInLoop) {
+            requirePerm('threads.create');
+          }
+
+          return this.deps.tasks.create(parsed);
+        },
+        update: async (id: string, patch: Omit<TodoUpdateInput, 'id'>) => {
+          requirePerm('tasks.write');
+
+          if (!this.deps.tasks) {
+            throw new Error(
+              'tasks.update is not available in this host environment.',
+            );
+          }
+
+          if (typeof id !== 'string' || !id.trim()) {
+            throw new Error('tasks.update: id must be a non-empty string.');
+          }
+
+          const parsed = TodoUpdateInput.parse({...patch, id: id.trim()});
+
+          return this.deps.tasks.update(parsed);
+        },
+        linkThread: async (taskId: string, threadId: string) => {
+          requirePerm('tasks.write');
+
+          if (!this.deps.tasks) {
+            throw new Error(
+              'tasks.linkThread is not available in this host environment.',
+            );
+          }
+
+          if (typeof taskId !== 'string' || !taskId.trim()) {
+            throw new Error('tasks.linkThread: taskId is required.');
+          }
+
+          if (typeof threadId !== 'string' || !threadId.trim()) {
+            throw new Error('tasks.linkThread: threadId is required.');
+          }
+
+          return this.deps.tasks.linkThread(taskId.trim(), threadId.trim());
+        },
+        unlinkThread: async (taskId: string) => {
+          requirePerm('tasks.write');
+
+          if (!this.deps.tasks) {
+            throw new Error(
+              'tasks.unlinkThread is not available in this host environment.',
+            );
+          }
+
+          if (typeof taskId !== 'string' || !taskId.trim()) {
+            throw new Error('tasks.unlinkThread: taskId is required.');
+          }
+
+          return this.deps.tasks.unlinkThread(taskId.trim());
+        },
+        onChange: fn => {
+          requirePerm('tasks.read');
+
+          if (typeof fn !== 'function') {
+            throw new Error('tasks.onChange: callback must be a function.');
+          }
+
+          active.taskChangeHandlers.add(fn);
+
+          return () => active.taskChangeHandlers.delete(fn);
+        },
+      },
       log: {
         info: (...args) => {
           console.info(`[mod:${modId}]`, ...args);
@@ -5017,6 +5150,7 @@ export class ModManager {
         turnFinishedHandlers: new Set(),
         botEventHandlers: new Set(),
         mcpChangeHandlers: new Set(),
+        taskChangeHandlers: new Set(),
         settingChangeHandlers: new Set(),
         workspaceEnabledChangeHandlers: new Set(),
         botPromptExtenders: new Set(),
@@ -5103,6 +5237,7 @@ export class ModManager {
     active.turnFinishedHandlers.clear();
     active.botEventHandlers.clear();
     active.mcpChangeHandlers.clear();
+    active.taskChangeHandlers.clear();
     active.settingChangeHandlers.clear();
     active.workspaceEnabledChangeHandlers.clear();
     active.botPromptExtenders.clear();

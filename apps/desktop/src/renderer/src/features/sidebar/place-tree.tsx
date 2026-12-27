@@ -46,11 +46,13 @@ import {
   groupWorktreesByIssue,
   stripCommonPrefix,
 } from '@/features/issues/group-by-issue';
+import {linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
-import {IssueChip} from '@/features/issues/linear';
+import {IssueChip, TaskChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {pageSlice} from '@/lib/page-slice';
 import {latestThreadIn} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
@@ -674,6 +676,12 @@ export function PlaceTree({
       alias === undefined ? (issues?.worktrees[w.id] ?? null) : null;
 
     const issue = issueId ? issues?.[pl]?.issues[issueId] : undefined;
+    const taskLinks =
+      alias === undefined ? (issues?.worktreeTasks[w.id] ?? []) : [];
+
+    const linkedTasksMap = issues?.[pl]?.linkedTasks;
+    const visibleTaskLinks = taskLinks.slice(0, 2);
+    const extraTaskCount = taskLinks.length - visibleTaskLinks.length;
 
     return (
       <PlaceGroup
@@ -696,12 +704,31 @@ export function PlaceTree({
               board={isBoardWorktree}
               name={w.name}
               beforeName={
-                issueId && (
-                  <IssueChip
-                    id={issueId}
-                    issue={issue}
-                    showStatus={group !== 'status'}
-                  />
+                (issueId || visibleTaskLinks.length > 0) && (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {issueId && (
+                      <IssueChip
+                        id={issueId}
+                        issue={issue}
+                        showStatus={group !== 'status'}
+                      />
+                    )}
+                    {visibleTaskLinks.map((link, idx) => (
+                      <TaskChip
+                        key={linkedTaskKey(link.source, link.id)}
+                        link={link}
+                        task={
+                          linkedTasksMap?.[linkedTaskKey(link.source, link.id)]
+                        }
+                        iconOnly={Boolean(issueId) || idx > 0}
+                      />
+                    ))}
+                    {extraTaskCount > 0 && (
+                      <span className="shrink-0 font-mono text-[10px] text-muted-soft">
+                        +{extraTaskCount}
+                      </span>
+                    )}
+                  </span>
                 )
               }
               shortName={issue?.title}
@@ -848,23 +875,48 @@ export function PlaceTree({
                 onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
                 issueId,
-                onLinkIssue:
-                  issues?.[pl]?.connected && own[0]
-                    ? () => {
-                        const first = own[0];
-                        if (first)
-                          setLinkingWorktree({
-                            threadId: first.id,
-                            current: issueId,
-                          });
-                      }
-                    : undefined,
+                taskLinks,
+                onLinkIssue: own[0]
+                  ? () => {
+                      const first = own[0];
+                      if (first)
+                        setLinkingWorktree({
+                          threadId: first.id,
+                          current: issueId,
+                        });
+                    }
+                  : undefined,
                 onUnlinkIssue:
                   issueId && own.length > 0
                     ? () => {
                         for (const t of own) {
                           if (t.issue?.id === issueId)
-                            void host.setThreadIssue(t.id, null);
+                            void host
+                              .setThreadIssue(t.id, null)
+                              .catch((err: unknown) =>
+                                notify(ipcErrorMessage(err), 'error'),
+                              );
+                        }
+                      }
+                    : undefined,
+                onUnlinkTask:
+                  taskLinks.length > 0 && own.length > 0
+                    ? link => {
+                        for (const t of own) {
+                          if (
+                            t.links?.some(
+                              l =>
+                                l.source === link.source &&
+                                l.id === link.id &&
+                                !l.unlinked,
+                            )
+                          ) {
+                            void host
+                              .unlinkThreadTask(t.id, link.source, link.id)
+                              .catch((err: unknown) =>
+                                notify(ipcErrorMessage(err), 'error'),
+                              );
+                          }
                         }
                       }
                     : undefined,

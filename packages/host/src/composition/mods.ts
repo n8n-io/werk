@@ -336,6 +336,63 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         return ctx.mcpService.readResourceRaw(server, uri, signal);
       },
     },
+    tasks: {
+      list: filter => {
+        const items = filter?.threadId
+          ? (ctx.todos?.tasksForThread(filter.threadId) ?? [])
+          : (ctx.todos?.snapshot().tasks ?? []);
+
+        if (!filter) return items;
+        const q = filter.query?.trim().toLowerCase();
+
+        return items.filter(item => {
+          if (filter.source && item.source !== filter.source) return false;
+          if (filter.projectId && item.projectId !== filter.projectId)
+            return false;
+          if (
+            filter.completed !== undefined &&
+            item.completed !== filter.completed
+          )
+            return false;
+          if (
+            filter.plannedFor !== undefined &&
+            item.plannedFor !== filter.plannedFor
+          )
+            return false;
+
+          if (q) {
+            const hay =
+              `${item.key ?? ''} ${item.title} ${item.notes ?? ''}`.toLowerCase();
+
+            if (!hay.includes(q)) return false;
+          }
+
+          return true;
+        });
+      },
+      get: id => ctx.todos?.getTask(id),
+      forThread: threadId => ctx.todos?.tasksForThread(threadId) ?? [],
+      create: input => {
+        if (!ctx.todos) throw new Error('Tasks service is not available.');
+
+        return ctx.todos.create(input);
+      },
+      update: input => {
+        if (!ctx.todos) throw new Error('Tasks service is not available.');
+
+        return ctx.todos.update(input);
+      },
+      linkThread: (taskId, threadId) => {
+        if (!ctx.todos) throw new Error('Tasks service is not available.');
+
+        return ctx.todos.linkThread(taskId, threadId);
+      },
+      unlinkThread: taskId => {
+        if (!ctx.todos) throw new Error('Tasks service is not available.');
+
+        return ctx.todos.unlinkThread(taskId);
+      },
+    },
     workspaceDirs: threadId => {
       const bot = ctx.bots.ofThread(threadId);
 

@@ -31,6 +31,7 @@ import {formatRelativeUpdated} from './date-filters';
 const SOURCE_LABELS: Record<TodoSourceId, string> = {
   local: 'n8n Werk',
   linear: 'Linear',
+  plain: 'Plain',
   notion: 'Notion',
   todoist: 'Todoist',
   github: 'GitHub',

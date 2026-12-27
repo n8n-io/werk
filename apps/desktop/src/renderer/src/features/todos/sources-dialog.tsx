@@ -95,6 +95,8 @@ function sourceSubtitle(src: TodoSourceStatus): string {
       return 'Syncs lists from Apple Reminders on this Mac.';
     case 'linear':
       return 'Brings your assigned issues into Tasks with workflow status.';
+    case 'plain':
+      return 'Brings assigned support threads into Tasks and links them beside Linear.';
     case 'github':
       return 'Pulls open issues and PR reviews into your list.';
     case 'notion':

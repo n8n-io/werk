@@ -4,6 +4,7 @@ import type {
   Placement,
   Project,
   ThreadSummary,
+  ThreadTaskLink,
   Worktree,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -24,6 +25,7 @@ import {
 import {Fragment, type ReactNode} from 'react';
 
 import {ComposeIcon, PencilIcon, PlusIcon, TrashIcon} from '@/components/icons';
+import {SourceIcon} from '@/components/source-icons';
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -84,8 +86,10 @@ export function worktreeMenu({
   onRemove,
   openConflicts,
   issueId,
+  taskLinks = [],
   onLinkIssue,
   onUnlinkIssue,
+  onUnlinkTask,
   actions,
 }: {
   actions?: PlaceAction[];
@@ -114,8 +118,10 @@ export function worktreeMenu({
   onRemove: (force: boolean) => void;
   openConflicts?: () => void;
   issueId?: string | null;
+  taskLinks?: ThreadTaskLink[];
   onLinkIssue?: () => void;
   onUnlinkIssue?: () => void;
+  onUnlinkTask?: (link: ThreadTaskLink) => void;
 }): ReactNode {
   const isLocal = Boolean(localApi());
   const usable = !busy && !worktree.problem;
@@ -262,15 +268,82 @@ export function worktreeMenu({
       {onLinkIssue && (
         <DropdownMenuItem onClick={onLinkIssue}>
           <LinkIcon size={13} />
-          {issueId ? 'Change issue…' : 'Link issue…'}
+          Link task…
         </DropdownMenuItem>
       )}
-      {issueId && onUnlinkIssue && (
-        <DropdownMenuItem onClick={onUnlinkIssue}>
-          <Link2OffIcon size={13} />
-          Unlink issue
-        </DropdownMenuItem>
-      )}
+      {(() => {
+        const total = (issueId ? 1 : 0) + taskLinks.length;
+
+        if (total === 1 && issueId && onUnlinkIssue) {
+          return (
+            <DropdownMenuItem variant="destructive" onClick={onUnlinkIssue}>
+              <Link2OffIcon size={13} />
+              Unlink {issueId}
+            </DropdownMenuItem>
+          );
+        }
+
+        if (total === 1 && !issueId && taskLinks[0] && onUnlinkTask) {
+          const only = taskLinks[0];
+
+          return (
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => onUnlinkTask(only)}
+            >
+              <Link2OffIcon size={13} />
+              <span className="max-w-44 truncate">
+                Unlink {only.key ?? only.id}
+              </span>
+            </DropdownMenuItem>
+          );
+        }
+
+        if (total > 1 && (onUnlinkIssue || onUnlinkTask)) {
+          return (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Link2OffIcon size={13} />
+                Unlink task
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="min-w-44">
+                {issueId && onUnlinkIssue && (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={onUnlinkIssue}
+                  >
+                    <SourceIcon
+                      source="linear"
+                      size={12}
+                      className="shrink-0"
+                    />
+                    <span className="font-mono text-[11px]">{issueId}</span>
+                  </DropdownMenuItem>
+                )}
+                {onUnlinkTask &&
+                  taskLinks.map(link => (
+                    <DropdownMenuItem
+                      key={`${link.source}:${link.id}`}
+                      variant="destructive"
+                      onClick={() => onUnlinkTask(link)}
+                    >
+                      <SourceIcon
+                        source={link.source}
+                        size={12}
+                        className="shrink-0"
+                      />
+                      <span className="max-w-40 truncate font-mono text-[11px]">
+                        {link.key ?? link.id}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          );
+        }
+
+        return null;
+      })()}
     </>,
     actionItems(actions),
     placement === 'local' && reveal(project.id, worktree.id),

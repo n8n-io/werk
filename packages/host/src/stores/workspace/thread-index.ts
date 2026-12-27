@@ -48,6 +48,7 @@ export type ThreadPatch = Partial<
     | 'topics'
     | 'topicsCheckedTurns'
     | 'issue'
+    | 'links'
     | 'linearProgress'
   >
 >;
@@ -201,8 +202,9 @@ export class ThreadIndex {
       ...(source.topicsCheckedTurns !== undefined && {
         topicsCheckedTurns: Math.min(source.topicsCheckedTurns, turns),
       }),
-      // A fork carries on the same work, so it keeps the issue (or the user's unlinking) as it was.
+      // A fork carries on the same work, so it keeps the issue/task links (or the user's unlinking) as they were.
       ...(source.issue && {issue: source.issue}),
+      ...(source.links?.length && {links: source.links.map(l => ({...l}))}),
       owner: this.owner(now),
     };
 

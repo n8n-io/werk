@@ -19,9 +19,25 @@ import type {
   ModTriggerEventSpec,
   ModUiTone,
 } from '@n8n-werk/protocol/host-api/mods';
+import type {
+  TodoCreateInput,
+  TodoItem,
+  TodoSourceId,
+  TodoUpdateInput,
+} from '@n8n-werk/protocol/host-api/todos';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 /** Minimal bot metadata exposed to host mods. */
+/** Filter passed to `ctx.tasks.list(filter?)`. */
+export interface ModTaskFilter {
+  source?: TodoSourceId;
+  projectId?: string;
+  threadId?: string;
+  completed?: boolean;
+  plannedFor?: string | null;
+  query?: string;
+}
+
 export interface ModBotInfo {
   id: string;
   name: string;
@@ -559,6 +575,17 @@ export interface HostModContext {
       uri: string,
       options?: ModMcpCallOptions,
     ): Promise<ModMcpResourceResult>;
+    onChange(fn: () => void | Promise<void>): () => void;
+  };
+  /** Read, create, update, and link Werk tasks across connected sources. Read needs `tasks.read`; writes need `tasks.write`. */
+  readonly tasks: {
+    list(filter?: ModTaskFilter): TodoItem[];
+    get(id: string): TodoItem | undefined;
+    forThread(threadId: string): TodoItem[];
+    create(input: TodoCreateInput): Promise<TodoItem>;
+    update(id: string, patch: Omit<TodoUpdateInput, 'id'>): Promise<TodoItem>;
+    linkThread(taskId: string, threadId: string): Promise<TodoItem>;
+    unlinkThread(taskId: string): Promise<TodoItem>;
     onChange(fn: () => void | Promise<void>): () => void;
   };
   readonly log: {

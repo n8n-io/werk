@@ -1108,8 +1108,13 @@ export function App() {
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
-  // The open thread again, for the Issue tab, while it's linked to an issue.
-  const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
+  // The open thread again, for the Issue/Task tab, while it's linked to any issue or task.
+  const issueThread =
+    scheduleThread &&
+    (scheduleThread.issue?.id ||
+      (scheduleThread.links?.some(l => !l.unlinked) ?? false))
+      ? scheduleThread
+      : null;
 
   const currentFrontCover = frontCover(view);
   const activeWorkspaceId = currentProject?.id ?? null;
@@ -4881,8 +4886,9 @@ export function App() {
                         ? `bot: ${openBotOf.name}`
                         : rightOpen &&
                             panelTab === 'issue' &&
-                            issueThread?.issue?.id
-                          ? `issue: ${issueThread.issue.id}`
+                            (issueThread?.issue?.id ||
+                              issueThread?.links?.find(l => !l.unlinked))
+                          ? `task: ${issueThread.issue?.id ?? issueThread.links?.find(l => !l.unlinked)?.key ?? issueThread.links?.find(l => !l.unlinked)?.id}`
                           : null;
 
     const clip = (s: string, max = 220) => {

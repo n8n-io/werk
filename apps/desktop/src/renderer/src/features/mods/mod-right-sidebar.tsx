@@ -58,6 +58,8 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'workspace.read': 'Read workspace and thread metadata',
   'mcp.read': 'Read data from connected MCP apps',
   'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
+  'tasks.read': 'Read your tasks across connected sources',
+  'tasks.write': 'Create, update, and link tasks to threads',
   network: 'Connect to the internet',
 };
 

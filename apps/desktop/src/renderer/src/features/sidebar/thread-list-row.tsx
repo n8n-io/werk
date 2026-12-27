@@ -12,6 +12,7 @@ import {
 import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon} from '@/components/icons';
+import {SourceIcon} from '@/components/source-icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,8 +24,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuMetaClass} from '@/components/ui/menu-styles';
+import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
-import {IssueChip} from '@/features/issues/linear';
+import {IssueChip, TaskChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {
   isModEnabledForWorkspace,
@@ -163,9 +165,33 @@ export const ThreadListRow = memo(function ThreadListRow({
       ? issueId
       : null;
 
+  const worktreeTaskKeys = new Set(
+    (thread.worktreeId
+      ? issues?.worktreeTasks[thread.worktreeId]
+      : undefined
+    )?.map(l => linkedTaskKey(l.source, l.id)) ?? [],
+  );
+
+  const ownTaskLinks = issues
+    ? activeThreadLinks(thread).filter(
+        l => !worktreeTaskKeys.has(linkedTaskKey(l.source, l.id)),
+      )
+    : [];
+
+  const visibleOwnTaskLinks = ownTaskLinks.slice(0, 2);
+  const extraOwnTaskCount = ownTaskLinks.length - visibleOwnTaskLinks.length;
+
+  const allTaskLinks = activeThreadLinks(thread);
+  const totalLinks = (issueId ? 1 : 0) + allTaskLinks.length;
+
   const unlinkIssue = () =>
     void host
       .setThreadIssue(thread.id, null)
+      .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
+
+  const unlinkTask = (link: (typeof allTaskLinks)[number]) =>
+    void host
+      .unlinkThreadTask(thread.id, link.source, link.id)
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
 
   const rename = (next: string | null) => {
@@ -226,17 +252,63 @@ export const ThreadListRow = memo(function ThreadListRow({
           <CopyIcon size={13} />
           Copy thread ID
         </Item>
-        {issueId ? (
-          <Item onClick={unlinkIssue}>
+        {totalLinks === 1 && issueId && (
+          <Item variant="destructive" onClick={unlinkIssue}>
             <Link2OffIcon size={13} />
-            Unlink issue
+            Unlink {issueId}
           </Item>
-        ) : issues?.[thread.placement]?.connected ? (
-          <Item onClick={() => setLinking(true)}>
-            <LinkIcon size={13} />
-            Link issue…
+        )}
+        {totalLinks === 1 && !issueId && allTaskLinks[0] && (
+          <Item
+            variant="destructive"
+            onClick={() => unlinkTask(allTaskLinks[0]!)}
+          >
+            <Link2OffIcon size={13} />
+            <span className="max-w-44 truncate">
+              Unlink {allTaskLinks[0].key ?? allTaskLinks[0].id}
+            </span>
           </Item>
-        ) : null}
+        )}
+        {totalLinks > 1 && (
+          <Sub>
+            <SubTrigger>
+              <Link2OffIcon size={13} />
+              Unlink task
+            </SubTrigger>
+            <SubContent className="min-w-44">
+              {issueId && (
+                <Item variant="destructive" onClick={unlinkIssue}>
+                  <SourceIcon source="linear" size={12} className="shrink-0" />
+                  <span className="font-mono text-[11px]">{issueId}</span>
+                </Item>
+              )}
+              {allTaskLinks.map(link => {
+                const key = link.key ?? link.id;
+
+                return (
+                  <Item
+                    key={linkedTaskKey(link.source, link.id)}
+                    variant="destructive"
+                    onClick={() => unlinkTask(link)}
+                  >
+                    <SourceIcon
+                      source={link.source}
+                      size={12}
+                      className="shrink-0"
+                    />
+                    <span className="max-w-40 truncate font-mono text-[11px]">
+                      {key}
+                    </span>
+                  </Item>
+                );
+              })}
+            </SubContent>
+          </Sub>
+        )}
+        <Item onClick={() => setLinking(true)}>
+          <LinkIcon size={13} />
+          Link task…
+        </Item>
         {modMenus.length > 0 && (
           <>
             <Separator />
@@ -329,6 +401,24 @@ export const ThreadListRow = memo(function ThreadListRow({
           showStatus={groupBy !== 'status'}
           className="h-5 px-0.5"
         />
+      )}
+      {visibleOwnTaskLinks.map((link, idx) => (
+        <TaskChip
+          key={linkedTaskKey(link.source, link.id)}
+          link={link}
+          task={
+            issues?.[thread.placement]?.linkedTasks?.[
+              linkedTaskKey(link.source, link.id)
+            ]
+          }
+          iconOnly={Boolean(ownIssue) || idx > 0}
+          className="h-5 px-0.5"
+        />
+      ))}
+      {extraOwnTaskCount > 0 && (
+        <span className="shrink-0 font-mono text-[10px] text-muted-soft">
+          +{extraOwnTaskCount}
+        </span>
       )}
       <ModThreadBadges
         threadId={thread.id}

@@ -1264,6 +1264,7 @@ export class AppContext {
     (ctx as {bots: Bots}).bots = bots;
     (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
+    todos.onChanged(() => mods.notifyTasksChanged());
     moveOldAutomations(ctx);
     ctx.bots.start();
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;

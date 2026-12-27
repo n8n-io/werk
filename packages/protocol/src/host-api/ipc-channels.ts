@@ -151,6 +151,8 @@ export const invokeChannels = {
   getWorktreePrs: 'worktree:prs',
   getProjectIssues: 'issue:project',
   setThreadIssue: 'issue:set-thread',
+  linkThreadTask: 'issue:link-task',
+  unlinkThreadTask: 'issue:unlink-task',
   listRecentIssues: 'issue:recent',
   projectTicketPlan: 'project:ticket-plan',
   validateProjectTicket: 'project:validate-ticket',

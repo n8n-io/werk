@@ -162,8 +162,24 @@ export class TodoService {
     }
   }
 
+  private readonly changeListeners = new Set<() => void>();
+
+  onChanged(fn: () => void): () => void {
+    this.changeListeners.add(fn);
+
+    return () => this.changeListeners.delete(fn);
+  }
+
   private emitChanged(): void {
     this.ctx.events.push('todosChanged', null);
+
+    for (const fn of this.changeListeners) {
+      try {
+        fn();
+      } catch {
+        // Ignore listener errors so one subscriber can't break task updates.
+      }
+    }
   }
 
   private async save(): Promise<void> {
@@ -173,6 +189,187 @@ export class TodoService {
   /** The MCP server Linear is read through: the one the Linear source names, else `linear`. */
   linearServer(): string {
     return this.sourceConfig('linear').mcpServer ?? 'linear';
+  }
+
+  /** The MCP server Plain is read through: the one the Plain source names, else `plain`. */
+  plainServer(): string {
+    return this.sourceConfig('plain').mcpServer ?? 'plain';
+  }
+
+  /** Current config for any Todo source. */
+  configFor(id: TodoSourceId): TodoSourceConfig {
+    return this.sourceConfig(id);
+  }
+
+  /** Look up one task by full id (`source:externalId` or local id), or by `source` + `externalId`/`key`. */
+  getTask(id: string, source?: TodoSourceId): TodoItem | undefined {
+    const items = this.snapshot().tasks;
+    const exact = items.find(
+      t => t.id === id && (!source || t.source === source),
+    );
+
+    if (exact) return exact;
+    if (!source) return undefined;
+
+    return items.find(
+      t =>
+        t.source === source &&
+        (t.externalId === id ||
+          (t.key && t.key.toLowerCase() === id.toLowerCase())),
+    );
+  }
+
+  /** All tasks linked to a given thread (via overlay `linkedThreadId`, `ThreadMeta.links`, or legacy `ThreadMeta.issue`). */
+  tasksForThread(threadId: string): TodoItem[] {
+    const all = this.snapshot().tasks;
+    const meta = this.ctx.store.thread(threadId);
+    const activeLinks = (meta?.links ?? []).filter(l => !l.unlinked);
+    const legacyLinearId = meta?.issue?.id ?? null;
+    const seen = new Set<string>();
+    const out: TodoItem[] = [];
+
+    for (const t of all) {
+      if (t.linkedThreadId === threadId) {
+        seen.add(t.id);
+        out.push(t);
+        continue;
+      }
+
+      const matchesLegacy =
+        legacyLinearId &&
+        t.source === 'linear' &&
+        (t.key?.toUpperCase() === legacyLinearId.toUpperCase() ||
+          t.externalId === legacyLinearId);
+
+      const matchesLink =
+        matchesLegacy ||
+        activeLinks.some(
+          l =>
+            l.source === t.source &&
+            (l.id === t.id ||
+              l.id === t.externalId ||
+              (t.key && l.id.toLowerCase() === t.key.toLowerCase())),
+        );
+
+      if (matchesLink && !seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+
+    return out;
+  }
+
+  private attachLinkToThread(
+    threadId: string,
+    item: TodoItem,
+    origin: 'start' | 'user',
+  ): void {
+    const meta = this.ctx.store.thread(threadId);
+    if (!meta) return;
+    const linkId = item.externalId ?? item.id;
+    const existing = meta.links ?? [];
+    const nextLinks = [
+      ...existing.filter(
+        l =>
+          !(l.source === item.source && (l.id === linkId || l.id === item.id)),
+      ),
+      {
+        source: item.source,
+        id: linkId,
+        ...(item.key ? {key: item.key} : {}),
+        origin,
+      },
+    ];
+
+    const issueId =
+      item.source === 'linear'
+        ? parseIssueRef(item.key ?? item.externalId ?? '')
+        : null;
+
+    this.ctx.store.updateThread(threadId, {
+      links: nextLinks,
+      ...(issueId ? {issue: {id: issueId, source: origin}} : {}),
+    });
+  }
+
+  private detachLinkFromThread(threadId: string, item: TodoItem): void {
+    const meta = this.ctx.store.thread(threadId);
+    if (!meta) return;
+    const linkId = item.externalId ?? item.id;
+    const keyLower = item.key?.toLowerCase();
+    const matches = (l: {source: TodoSourceId; id: string; key?: string}) =>
+      l.source === item.source &&
+      (l.id === linkId ||
+        l.id === item.id ||
+        (keyLower && l.id.toLowerCase() === keyLower) ||
+        (keyLower && l.key?.toLowerCase() === keyLower));
+
+    const hadLink = (meta.links ?? []).some(matches);
+    const currentIssueId = meta.issue?.id ?? null;
+    const clearsIssue =
+      item.source === 'linear' &&
+      currentIssueId !== null &&
+      (currentIssueId.toUpperCase() === item.key?.toUpperCase() ||
+        currentIssueId === item.externalId);
+
+    if (!hadLink && !clearsIssue) return;
+    const nextLinks = (meta.links ?? []).filter(l => !matches(l));
+    this.ctx.store.updateThread(threadId, {
+      ...(meta.links ? {links: nextLinks} : {}),
+      ...(clearsIssue ? {issue: {id: null, source: 'user'}} : {}),
+    });
+  }
+
+  async linkThread(taskId: string, threadId: string): Promise<TodoItem> {
+    const item = this.findItem(taskId);
+    const meta = this.ctx.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
+    const prevThreadId = item.linkedThreadId;
+
+    if (prevThreadId && prevThreadId !== threadId) {
+      this.detachLinkFromThread(prevThreadId, item);
+    }
+
+    this.setLinkedThread(item.id, threadId);
+    this.attachLinkToThread(threadId, item, 'user');
+    await this.save();
+    this.ctx.broadcastWorkspace();
+    this.emitChanged();
+
+    return this.findItem(item.id);
+  }
+
+  /** Clear overlay `linkedThreadId` for any task matching `(threadId, source, id)` without mutating `ThreadMeta`. */
+  async clearOverlayLink(
+    threadId: string,
+    source: TodoSourceId,
+    id?: string | null,
+  ): Promise<void> {
+    const all = this.snapshot().tasks;
+    let changed = false;
+    const idLower = id?.toLowerCase();
+
+    for (const item of all) {
+      if (item.linkedThreadId !== threadId || item.source !== source) continue;
+
+      if (
+        idLower &&
+        item.id.toLowerCase() !== idLower &&
+        item.externalId?.toLowerCase() !== idLower &&
+        item.key?.toLowerCase() !== idLower
+      ) {
+        continue;
+      }
+
+      this.setLinkedThread(item.id, null);
+      changed = true;
+    }
+
+    if (changed) {
+      await this.save();
+      this.emitChanged();
+    }
   }
 
   private sourceConfig(id: TodoSourceId): TodoSourceConfig {
@@ -311,6 +508,7 @@ export class TodoService {
       checklist: overlay.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
+      ...(rec.sourceMeta ? {sourceMeta: rec.sourceMeta} : {}),
       capabilities,
       createdAt: rec.updatedAt,
       updatedAt: rec.updatedAt,
@@ -807,7 +1005,9 @@ export class TodoService {
 
   /** Unlike Run in Loop, Start work only links an empty thread. */
   async attachProjectThread(id: string, threadId: string): Promise<void> {
+    const item = this.getTask(id);
     this.setLinkedThread(id, threadId);
+    if (item) this.attachLinkToThread(threadId, item, 'start');
 
     try {
       await this.save();
@@ -818,6 +1018,7 @@ export class TodoService {
       throw error;
     }
 
+    this.ctx.broadcastWorkspace();
     this.emitChanged();
   }
 
@@ -847,16 +1048,8 @@ export class TodoService {
       threadOwnSettings(this.ctx.settings, modelId),
     );
 
-    // A thread started from a Linear issue works on it; that link outranks any found later (see issues/issue-link.ts).
-    const issueId =
-      item.source === 'linear'
-        ? parseIssueRef(item.key ?? item.externalId ?? '')
-        : null;
-
-    if (issueId)
-      this.ctx.store.updateThread(thread.id, {
-        issue: {id: issueId, source: 'start'},
-      });
+    // Record the link on the thread (and mirror Linear issues to ThreadMeta.issue for compatibility).
+    this.attachLinkToThread(thread.id, item, 'start');
 
     this.setLinkedThread(id, thread.id);
     await this.save();
@@ -964,9 +1157,20 @@ export class TodoService {
   }
 
   async unlinkThread(id: string): Promise<TodoItem> {
-    this.findItem(id);
+    const item = this.findItem(id);
+    const prevThreadId = item.linkedThreadId;
     this.setLinkedThread(id, null);
+
+    if (prevThreadId) {
+      this.detachLinkFromThread(prevThreadId, item);
+    }
+
     await this.save();
+
+    if (prevThreadId) {
+      this.ctx.broadcastWorkspace();
+    }
+
     this.emitChanged();
 
     return this.findItem(id);

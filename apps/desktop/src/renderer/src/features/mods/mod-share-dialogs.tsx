@@ -157,6 +157,18 @@ const PERMISSION_META: Record<
     detail: 'Run write actions on connected MCP apps with your approval',
     shortLabel: 'run approved MCP actions',
   },
+  'tasks.read': {
+    icon: CheckCircle2Icon,
+    title: 'Read tasks',
+    detail: 'Read your tasks across connected sources',
+    shortLabel: 'read tasks',
+  },
+  'tasks.write': {
+    icon: PenLineIcon,
+    title: 'Create and update tasks',
+    detail: 'Create, update, and link tasks to threads',
+    shortLabel: 'create and update tasks',
+  },
   network: {
     icon: GlobeIcon,
     title: 'Internet access',
