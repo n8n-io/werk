@@ -14,7 +14,12 @@ import {
 
 export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
 import {Schedule} from './host-api/schedule.ts';
-import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
+import {
+  MemoryChange,
+  MemoryOrigin,
+  MemoryScope,
+  normalizeMemoryScope,
+} from './long-term-memory.ts';
 import {
   followSubject,
   isMcpServerRequest,
@@ -121,7 +126,90 @@ const ThreadPlace = z.object({
  * A change to n8n Werk's own setup that the agent proposes, one kind per domain. Clients show it as a card,
  * the user may adjust it, and approving it applies it on the host with the same request the client's own UI sends.
  */
-export const AppProposal = z.discriminatedUnion('domain', [
+function normalizeLegacyThreadPlace(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const obj = raw as Record<string, unknown>;
+  if (!('projectId' in obj) && !('projectName' in obj)) return raw;
+  const {projectId, projectName, ...rest} = obj;
+
+  return {
+    ...rest,
+    workspaceId: obj.workspaceId ?? projectId,
+    workspaceName: obj.workspaceName ?? projectName,
+  };
+}
+
+/** Normalizes legacy pre-rename AppProposal records (domain: 'project', projectId, projectName) to the current shape. */
+export function normalizeAppProposal(raw: unknown): AppProposal {
+  if (!raw || typeof raw !== 'object') return raw as AppProposal;
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.domain === 'project') {
+    const {projectId, ...rest} = obj;
+
+    return {
+      ...rest,
+      domain: 'workspace',
+      ...(obj.workspaceId !== undefined || projectId !== undefined
+        ? {workspaceId: obj.workspaceId ?? projectId}
+        : {}),
+    } as AppProposal;
+  }
+
+  if (
+    obj.domain === 'worktree' &&
+    obj.action === 'move_to_project' &&
+    'projectId' in obj
+  ) {
+    const {projectId, ...rest} = obj;
+
+    return {
+      ...rest,
+      workspaceId: obj.workspaceId ?? projectId,
+    } as AppProposal;
+  }
+
+  if (obj.domain === 'thread') {
+    const hasLegacyId = 'projectId' in obj;
+    const rawPlaces = Array.isArray(obj.places) ? obj.places : undefined;
+    const hasLegacyPlace =
+      rawPlaces?.some(
+        p =>
+          p &&
+          typeof p === 'object' &&
+          ('projectId' in p || 'projectName' in p),
+      ) ?? false;
+
+    if (hasLegacyId || hasLegacyPlace) {
+      const {projectId, ...rest} = obj;
+
+      return {
+        ...rest,
+        workspaceId: obj.workspaceId ?? projectId,
+        ...(rawPlaces
+          ? {places: rawPlaces.map(normalizeLegacyThreadPlace)}
+          : {}),
+      } as AppProposal;
+    }
+  }
+
+  if (obj.domain === 'memory' && obj.scope && typeof obj.scope === 'object') {
+    const scope = obj.scope as Record<string, unknown>;
+
+    if (scope.kind === 'project' || 'projectId' in scope) {
+      return {
+        ...obj,
+        scope: normalizeMemoryScope(
+          scope as Parameters<typeof normalizeMemoryScope>[0],
+        ),
+      } as AppProposal;
+    }
+  }
+
+  return raw as AppProposal;
+}
+
+const AppProposalSchema = z.discriminatedUnion('domain', [
   z.object({
     domain: z.literal('mcp'),
     request: McpProposalRequest,
@@ -316,7 +404,12 @@ export const AppProposal = z.discriminatedUnion('domain', [
     reason: z.string().max(500).optional(),
   }),
 ]);
-export type AppProposal = z.infer<typeof AppProposal>;
+
+export const AppProposal = z.preprocess(
+  v => normalizeAppProposal(v),
+  AppProposalSchema,
+);
+export type AppProposal = z.infer<typeof AppProposalSchema>;
 export type ThreadPlace = z.infer<typeof ThreadPlace>;
 export type AppDomain = AppProposal['domain'];
 
@@ -333,7 +426,8 @@ export const APP_TOOLS = {
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
-export function describeProposal(p: AppProposal): string {
+export function describeProposal(raw: AppProposal): string {
+  const p = normalizeAppProposal(raw);
   if (p.domain === 'mcp') return describeMcp(p.request);
   if (p.domain === 'memory') return describeMemory(p);
   if (p.domain === 'worktree' && p.action === 'move_to_project')

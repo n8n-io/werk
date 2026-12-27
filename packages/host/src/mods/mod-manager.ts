@@ -3106,7 +3106,8 @@ export class ModManager {
     let hasExternalChannel = false;
 
     for (const [modId, active] of this.active) {
-      if (!this.isEnabledForWorkspace(modId, bot.projectId)) continue;
+      if (!this.isEnabledForWorkspace(modId, bot.workspaceId ?? bot.projectId))
+        continue;
 
       for (const fn of active.botPromptExtenders) {
         try {

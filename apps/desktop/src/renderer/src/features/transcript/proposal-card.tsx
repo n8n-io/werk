@@ -1,4 +1,8 @@
-import type {AppDomain, AppProposal} from '@n8n-werk/protocol';
+import {
+  type AppDomain,
+  type AppProposal,
+  normalizeAppProposal,
+} from '@n8n-werk/protocol';
 import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
@@ -43,7 +47,7 @@ export function ProposalCard({
 }) {
   const live = useContext(LiveProposals);
   if (item.action.kind !== 'app') return null;
-  const {proposal} = item.action;
+  const proposal = normalizeAppProposal(item.action.proposal);
   // A thread saved by a newer build can hold a domain this build has no card for; skip it rather than crash.
   const Card = CARDS[proposal.domain] as
     | ComponentType<ProposalCardProps>

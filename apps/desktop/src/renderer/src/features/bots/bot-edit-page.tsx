@@ -967,10 +967,14 @@ export function BotEditPage({
     !models.some(m => m.id === d.model);
 
   const model = missingModel ? null : d.model;
-  const keptServers = d.mcpServers.filter(n => servers.some(s => s.name === n));
+  const botMcpServers = d.mcpServers ?? [];
+  const keptServers = botMcpServers.filter(n =>
+    servers.some(s => s.name === n),
+  );
+
   const missingApps =
     importWarnings && mcp
-      ? d.mcpServers.filter(n => !keptServers.includes(n))
+      ? botMcpServers.filter(n => !keptServers.includes(n))
       : [];
 
   // Before one is picked, the model a new bot would start on: the subagent one, else the default.

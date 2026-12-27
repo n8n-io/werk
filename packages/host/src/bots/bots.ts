@@ -310,6 +310,11 @@ export class Bots {
         migrated = true;
       }
 
+      if (!Array.isArray(bot.mcpServers)) {
+        bot.mcpServers = [];
+        migrated = true;
+      }
+
       const legacy = bot as StoredBot & {projectId?: string};
 
       if (legacy.projectId !== undefined) {

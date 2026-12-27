@@ -723,7 +723,33 @@ function accumulateCall(
       ...(r.usage.reasoning ? {reasoningTokens: r.usage.reasoning} : {}),
     });
 
-  e.cost = addCosts([e.cost, r.cost]);
+  const cost =
+    r.cost && typeof r.cost.total === 'number' && Number.isFinite(r.cost.total)
+      ? {
+          input:
+            typeof r.cost.input === 'number' && Number.isFinite(r.cost.input)
+              ? r.cost.input
+              : 0,
+          cacheRead:
+            typeof r.cost.cacheRead === 'number' &&
+            Number.isFinite(r.cost.cacheRead)
+              ? r.cost.cacheRead
+              : 0,
+          cacheWrite:
+            typeof r.cost.cacheWrite === 'number' &&
+            Number.isFinite(r.cost.cacheWrite)
+              ? r.cost.cacheWrite
+              : 0,
+          output:
+            typeof r.cost.output === 'number' && Number.isFinite(r.cost.output)
+              ? r.cost.output
+              : 0,
+          total: r.cost.total,
+          estimated: Boolean(r.cost.estimated),
+        }
+      : null;
+
+  e.cost = addCosts([e.cost, cost]);
 }
 
 /** A record as the ledger keeps it: work no thread owns isn't any project's either. */

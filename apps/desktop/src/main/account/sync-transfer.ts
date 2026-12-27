@@ -420,12 +420,7 @@ export class AccountSyncTransfer {
             },
           );
 
-          if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
-          const hostOutdated = refuseHostVersion(
-            res.headers.get(API_VERSION_HEADER),
-          );
-
-          if (hostOutdated) throw new Error(hostOutdated);
+          assertSyncApiVersion(res);
 
           if (!res.ok) {
             const text = await res.text().catch(() => '');
@@ -519,13 +514,7 @@ export class AccountSyncTransfer {
                   },
                 );
 
-                if (res.status === 426)
-                  throw new Error(OUTDATED_CLIENT_MESSAGE);
-                const hostOutdated = refuseHostVersion(
-                  res.headers.get(API_VERSION_HEADER),
-                );
-
-                if (hostOutdated) throw new Error(hostOutdated);
+                assertSyncApiVersion(res);
 
                 if (res.status === 404) {
                   this.blobBatchSupported = false;
@@ -663,12 +652,7 @@ export class AccountSyncTransfer {
                 },
               );
 
-              if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
-              const hostOutdated = refuseHostVersion(
-                res.headers.get(API_VERSION_HEADER),
-              );
-
-              if (hostOutdated) throw new Error(hostOutdated);
+              assertSyncApiVersion(res);
 
               if (!res.ok) {
                 const text = await res.text().catch(() => '');
@@ -803,9 +787,7 @@ export class AccountSyncTransfer {
       signal,
     });
 
-    if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
-    const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
-    if (hostOutdated) throw new Error(hostOutdated);
+    assertSyncApiVersion(res);
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -835,9 +817,7 @@ export class AccountSyncTransfer {
       signal,
     });
 
-    if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
-    const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
-    if (hostOutdated) throw new Error(hostOutdated);
+    assertSyncApiVersion(res);
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -873,9 +853,7 @@ export class AccountSyncTransfer {
       signal,
     });
 
-    if (res.status === 426) throw new Error(OUTDATED_CLIENT_MESSAGE);
-    const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
-    if (hostOutdated) throw new Error(hostOutdated);
+    assertSyncApiVersion(res);
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -885,5 +863,21 @@ export class AccountSyncTransfer {
     }
 
     return res.json().catch(() => ({}));
+  }
+}
+
+function assertSyncApiVersion(res: Response): void {
+  if (res.status === 426) {
+    void res.body?.cancel();
+    throw Object.assign(new Error(OUTDATED_CLIENT_MESSAGE), {
+      nonRetryable: true,
+    });
+  }
+
+  const hostOutdated = refuseHostVersion(res.headers.get(API_VERSION_HEADER));
+
+  if (hostOutdated) {
+    void res.body?.cancel();
+    throw Object.assign(new Error(hostOutdated), {nonRetryable: true});
   }
 }

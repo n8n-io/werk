@@ -110,6 +110,7 @@ export async function callRemoteHost<T = unknown>(
   }
 
   if (res.status === 426) {
+    void res.body?.cancel();
     options.onOutdated?.(OUTDATED_CLIENT_MESSAGE);
     throw new Error(OUTDATED_CLIENT_MESSAGE);
   }
@@ -119,6 +120,7 @@ export async function callRemoteHost<T = unknown>(
   );
 
   if (hostOutdated) {
+    void res.body?.cancel();
     options.onOutdated?.(hostOutdated);
     throw new Error(hostOutdated);
   }

@@ -683,6 +683,7 @@ export function createRemoteStorage(
       }
 
       if (res.status === 426) {
+        void res.body?.cancel();
         throw new Error(OUTDATED_CLIENT_MESSAGE);
       }
 
@@ -691,6 +692,7 @@ export function createRemoteStorage(
       );
 
       if (hostOutdated) {
+        void res.body?.cancel();
         throw new Error(hostOutdated);
       }
 

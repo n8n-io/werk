@@ -357,6 +357,7 @@ export class JsonMemoryStore implements MemoryStore {
     const latest = Math.max(...revisions.map(r => r.version));
     const entry: MemoryEntry = {
       ...target,
+      scope: normalizeMemoryScope(target.scope) ?? target.scope,
       version: latest + 1,
       updatedAt: Date.now(),
     };
