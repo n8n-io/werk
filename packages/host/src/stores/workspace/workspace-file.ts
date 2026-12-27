@@ -165,7 +165,14 @@ export class WorkspaceFile implements DataBackend {
     let stored: StoredWorkspaceFile & {
       projects?: StoredWorkspace[];
       activeProjectId?: string | null;
-    } = {...this.stored, version: 1, ...parsed};
+    } = {
+      version: 1,
+      workspaces: [],
+      threads: [],
+      activeWorkspaceId: null,
+      activeThreadId: null,
+      ...parsed,
+    };
 
     const old = stored.version < WORKSPACE_VERSION;
 

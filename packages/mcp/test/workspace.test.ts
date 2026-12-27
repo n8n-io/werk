@@ -13,6 +13,7 @@ import {
 import os, {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
+import {pathToFileURL} from 'node:url';
 
 import {readMcpFile} from '../src/config.ts';
 import {
@@ -402,7 +403,7 @@ test('draft folder approval trusts config without launching before the workspace
         command: process.execPath,
         args: [
           '-e',
-          `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); import(${JSON.stringify(fixture)})`,
+          `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); import(${JSON.stringify(pathToFileURL(fixture).href)})`,
         ],
       },
     },

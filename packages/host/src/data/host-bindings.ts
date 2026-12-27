@@ -375,11 +375,14 @@ function joinWorkspace(
   if (binding) {
     for (const [id, path] of Object.entries(binding.sources)) {
       if (!path || activeFolderIds.has(id)) continue;
+      const isWin = /^[a-zA-Z]:[\\/]|^\\\\/.test(path);
       const name =
-        path
-          .replace(/[\\/]+$/, '')
-          .split(/[\\/]/)
-          .pop() ?? basename(path);
+        (isWin
+          ? path
+              .replace(/[\\/]+$/, '')
+              .split(/[\\/]/)
+              .pop()
+          : path.replace(/\/+$/, '').split('/').pop()) ?? basename(path);
 
       if (!name) continue;
       const list = orphansByName.get(name);

@@ -191,7 +191,7 @@ export function migrateWorkspace(
   })();
 
   const activeWorkspaceId =
-    raw.activeWorkspaceId ?? legacyActiveProjectId ?? null;
+    raw.activeWorkspaceId || legacyActiveProjectId || null;
 
   const data = {...base, workspaces: rawWorkspaces, activeWorkspaceId};
   const workspaces = data.workspaces.map(p => {
@@ -249,7 +249,7 @@ export function migrateWorkspace(
 
     return {
       ...rest,
-      workspaceId: rest.workspaceId ?? legacyProjectId ?? '',
+      workspaceId: rest.workspaceId || legacyProjectId || '',
     };
   });
 
