@@ -86,9 +86,12 @@ const defaultLocalURL = (id: ProviderId): string =>
       ? 'http://localhost:11434/v1'
       : '';
 
+const isSubscriptionCapable = (id: ProviderId) =>
+  id === 'openai' || (Boolean(local()) && id === 'anthropic');
+
 /** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
 const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
-  local() && (id === 'anthropic' || id === 'openai') && mode === 'subscription'
+  isSubscriptionCapable(id) && mode === 'subscription'
     ? `${id}:subscription`
     : id;
 
@@ -479,6 +482,7 @@ export function useModelConnect({
   );
 
   const cancelSignIn = useCallback(() => {
+    attemptRef.current += 1;
     const active = activeSignInRef.current;
 
     if (active) {
@@ -582,8 +586,7 @@ export function useModelConnect({
     [onSettings, provider],
   );
 
-  const isSubscriptionProvider =
-    provider === 'openai' || (Boolean(local()) && provider === 'anthropic');
+  const isSubscriptionProvider = isSubscriptionCapable(provider);
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
 

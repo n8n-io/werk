@@ -31,6 +31,7 @@ export function useChatGptManualSignIn({
   const [error, setError] = useState<string | null>(null);
 
   const sessionIdRef = useRef<string | null>(null);
+  const attemptRef = useRef(0);
   const mountedRef = useRef(true);
   const onConnectedRef = useRef(onConnected);
 
@@ -57,6 +58,7 @@ export function useChatGptManualSignIn({
   };
 
   const cancel = useCallback(async () => {
+    attemptRef.current += 1;
     const activeId = sessionIdRef.current;
     sessionIdRef.current = null;
     setPending(null);
@@ -70,6 +72,7 @@ export function useChatGptManualSignIn({
   }, []);
 
   const start = useCallback(async () => {
+    const attempt = ++attemptRef.current;
     setBusy(true);
     setError(null);
 
@@ -83,7 +86,7 @@ export function useChatGptManualSignIn({
 
       const started = await host.startChatGptSignIn(credentialId);
 
-      if (!mountedRef.current) {
+      if (!mountedRef.current || attemptRef.current !== attempt) {
         void host.cancelChatGptSignIn(started.sessionId).catch(() => {});
 
         return false;
@@ -101,13 +104,13 @@ export function useChatGptManualSignIn({
 
       return true;
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && attemptRef.current === attempt) {
         setError(ipcErrorMessage(err));
       }
 
       return false;
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && attemptRef.current === attempt) setBusy(false);
     }
   }, [credentialId]);
 
