@@ -30,7 +30,7 @@ export type Cover =
   | {kind: 'project'; editor: ProjectEditor}
   | {
       kind: 'rail';
-      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots' | 'threads';
     }
   | {kind: 'mod'; modId: string; pageId: string};
 
@@ -276,7 +276,8 @@ function isCover(v: unknown): v is Cover {
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
         v.page === 'todos' ||
-        v.page === 'bots'
+        v.page === 'bots' ||
+        v.page === 'threads'
       );
     case 'mod':
       return typeof v.modId === 'string' && typeof v.pageId === 'string';

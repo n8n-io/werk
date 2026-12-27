@@ -9,15 +9,13 @@ import type {
 import {
   CheckIcon,
   ChevronDownIcon,
-  ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
   GitBranchPlusIcon,
   LayoutGridIcon,
+  MessagesSquareIcon,
   PlusIcon,
   Rows3Icon,
-  SearchIcon,
-  XIcon,
 } from 'lucide-react';
 import {
   memo,
@@ -51,11 +49,9 @@ import {
   startsInNewWorktree,
 } from '@/features/composer/fresh-worktree';
 import {
-  keptDrafts,
   useHasDraft,
   useNewThreadDraftKeys,
 } from '@/features/composer/kept-drafts';
-import {segmentsToText} from '@/features/composer/segments';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {
   ProjectIssuesContext,
@@ -111,14 +107,18 @@ import {
   placesSignature,
   sidebarThreads,
 } from './project-places';
-import {ProjectMenu} from './project-section';
+import {MenuShortcut, ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
+  SidebarCaption,
   SidebarFold,
   SidebarFoldRow,
+  SidebarPageButton,
+  SidebarPages,
   SidebarScroll,
   SidebarTop,
+  SidebarTopGlyph,
 } from './sidebar-parts';
 import {PlainStatusGroupedList} from './status-grouped-tree';
 import {ThreadGroupItems} from './thread-group-items';
@@ -128,7 +128,6 @@ import {
   pinnedThenRecent,
 } from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
-import {enterSidebarThreadsFromFilter} from './thread-nav';
 import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
@@ -239,16 +238,14 @@ function GroupByAction({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button
-            type="button"
-            aria-label="Group threads"
-            title="Group threads"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+          <SidebarAction
+            aria-label={`Group threads by ${groupLabel(effective, isGit)}`}
+            title={`Group threads by ${groupLabel(effective, isGit)}`}
+            className="w-auto gap-0.5 px-1"
           />
         }
       >
-        <Rows3Icon size={11} className="text-muted-soft" />
-        <span>{groupLabel(effective, isGit)}</span>
+        <Rows3Icon size={12} />
         <ChevronDownIcon size={10} className="text-muted-soft" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-44">
@@ -605,9 +602,6 @@ export const ProjectColumn = memo(function ProjectColumn({
     );
   };
 
-  const showToolbar =
-    showMachineSwitch || canCreateWorktree || canManageWorktrees || showGroupBy;
-
   return (
     <>
       <SidebarTop
@@ -646,11 +640,11 @@ export const ProjectColumn = memo(function ProjectColumn({
                 <TooltipContent side="bottom">New project</TooltipContent>
               </Tooltip>
             )}
-            <NewThreadAction active={drafting} onClick={newThread} />
             <ProjectMenu
               project={project}
               threadIds={plain ? allIds : undefined}
               onEdit={() => onEditProject(project)}
+              onNewThread={newThread}
               extra={
                 !plain ? (
                   projectsOn && (
@@ -670,6 +664,7 @@ export const ProjectColumn = memo(function ProjectColumn({
                         >
                           <FolderGit2Icon size={13} />
                           Manage worktrees…
+                          <MenuShortcut id="manage-worktrees" />
                         </DropdownMenuItem>
                       )}
                     </>
@@ -697,54 +692,35 @@ export const ProjectColumn = memo(function ProjectColumn({
         }
       />
       {/* The workspace's own pages: compact 2-up row above the scrolling threads list. */}
-      <div
-        className={cn(
-          'grid shrink-0 gap-1 border-b border-hairline-soft px-2 pb-2',
-          boardOn ? 'grid-cols-2' : 'grid-cols-1',
-        )}
-      >
-        <button
-          type="button"
-          aria-current={overviewOpen ? 'page' : undefined}
+      <SidebarPages className={boardOn ? 'grid-cols-2' : 'grid-cols-1'}>
+        <SidebarPageButton
+          active={overviewOpen}
           onClick={() => {
             onOpenThread?.();
             void host.openOverview(project.id);
           }}
-          className={cn(
-            'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) px-2 text-[12px] font-medium transition-colors duration-(--duration-fast)',
-            overviewOpen
-              ? 'bg-selected text-ink'
-              : 'bg-hairline-soft/40 text-muted-ink hover:bg-floor-hover hover:text-ink',
-          )}
         >
-          <LayoutGridIcon size={13} className="shrink-0" />
+          <LayoutGridIcon size={13} />
           <span className="truncate">Overview</span>
-        </button>
+        </SidebarPageButton>
         {boardOn && (
-          <button
-            type="button"
-            aria-current={boardOpen ? 'page' : undefined}
+          <SidebarPageButton
+            active={boardOpen}
             onClick={() => {
               onOpenThread?.();
               void host.openBoard(project.id);
             }}
-            className={cn(
-              'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) px-2 text-[12px] font-medium transition-colors duration-(--duration-fast)',
-              boardOpen
-                ? 'bg-selected text-ink'
-                : 'bg-hairline-soft/40 text-muted-ink hover:bg-floor-hover hover:text-ink',
-            )}
           >
-            <Columns3Icon size={13} className="shrink-0" />
+            <Columns3Icon size={13} />
             <span className="truncate">Board</span>
             {boardAttention > 0 && (
               <span className="rounded-full bg-warning-ink/15 px-1.5 py-px text-[10px] font-medium text-warning-ink tabular-nums">
                 {boardAttention}
               </span>
             )}
-          </button>
+          </SidebarPageButton>
         )}
-      </div>
+      </SidebarPages>
       {/* With projects, the tree's rows fill to 4px from each edge (project-drop-zone): a 4px scrollbar lane, its
       thumb as thick as before, and 4px of padding stand in for the usual 8px lane. */}
       <SidebarScroll
@@ -762,7 +738,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             onEscape={() => addButton.current?.focus()}
           />
         )}
-        {showToolbar && !projectsOn && (
+        {!projectsOn && (
           <div className="flex h-7 items-center justify-between pr-1">
             {showMachineSwitch ? (
               <MachineSwitch value={side} onChange={setSide} threads={own} />
@@ -797,24 +773,27 @@ export const ProjectColumn = memo(function ProjectColumn({
                     sideOffset={6}
                     className="min-w-48"
                   >
+                    <DropdownMenuItem onClick={newThread}>
+                      <ComposeIcon size={13} />
+                      New thread
+                      <MenuShortcut id="new-thread" />
+                    </DropdownMenuItem>
                     {canCreateWorktree && (
                       <DropdownMenuItem
                         onClick={() => requestNewWorktree(project.id)}
                       >
                         <GitBranchPlusIcon size={13} />
                         New worktree…
+                        <MenuShortcut id="new-worktree" />
                       </DropdownMenuItem>
                     )}
-                    <DropdownMenuItem onClick={newThread}>
-                      <ComposeIcon size={13} />
-                      New thread
-                    </DropdownMenuItem>
                     {canManageWorktrees && (
                       <DropdownMenuItem
                         onClick={() => requestManageWorktrees(project.id)}
                       >
                         <FolderGit2Icon size={13} />
                         Manage worktrees…
+                        <MenuShortcut id="manage-worktrees" />
                       </DropdownMenuItem>
                     )}
                   </DropdownMenuContent>
@@ -827,17 +806,18 @@ export const ProjectColumn = memo(function ProjectColumn({
           <MachineSwitch value={side} onChange={setSide} threads={own} />
         )}
         {projectsOn && plain && showGroupBy && (
-          <div className="flex h-7 items-center justify-between pr-1">
-            <span className="pl-2 type-caption font-medium uppercase tracking-wide text-muted-soft">
-              Threads
-            </span>
-            <GroupByAction
-              value={groupBy}
-              onChange={setGroupBy}
-              isGit={isGit}
-              issuesConnected={issuesConnected}
-            />
-          </div>
+          <SidebarCaption
+            actions={
+              <GroupByAction
+                value={groupBy}
+                onChange={setGroupBy}
+                isGit={isGit}
+                issuesConnected={issuesConnected}
+              />
+            }
+          >
+            Threads
+          </SidebarCaption>
         )}
         {!plain && (
           <ProjectThreads
@@ -935,7 +915,7 @@ function PlainThreadList({
           onOpen={onOpenThread}
         />
       </ul>
-      {own.length === 0 && !hasDraft && (
+      {own.length === 0 && !hasDraft && !drafting && (
         <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
           <span>No threads yet ·</span>
           <button
@@ -1009,6 +989,8 @@ export function HomeColumn({
   footer,
   onNewThread,
   onOpenThread,
+  overviewActive = false,
+  onOverview,
 }: {
   workspace: Workspace;
   projectById: ReadonlyMap<string, Project>;
@@ -1017,13 +999,14 @@ export function HomeColumn({
   footer?: ReactNode;
   onNewThread?: () => void;
   onOpenThread?: () => void;
+  /** The Overview of every thread, across workspaces, is open. */
+  overviewActive?: boolean;
+  /** Opens the Overview of every thread, across workspaces. */
+  onOverview?: () => void;
 }): ReactNode {
   const [limit, setLimit] = useState(RECENT_PAGE);
   const [closedLimit, setClosedLimit] = useState(RECENT_PAGE);
-  const [query, setQuery] = useState('');
   const [closedOpen, setClosedOpen] = useState(false);
-
-  const normalizedQuery = query.trim().toLowerCase();
 
   const recent = useMemo(() => {
     return [...threads].sort(byRecent).filter(t => {
@@ -1034,18 +1017,9 @@ export function HomeColumn({
       // Runs of the old automations are listed with the bot that took each over.
       if (t.automationId) return false;
 
-      if (normalizedQuery) {
-        const projectName = projectById.get(t.projectId)?.name ?? '';
-
-        return (
-          t.title.toLowerCase().includes(normalizedQuery) ||
-          projectName.toLowerCase().includes(normalizedQuery)
-        );
-      }
-
       return true;
     });
-  }, [threads, normalizedQuery, projectById]);
+  }, [threads]);
 
   const {activeRecent, mergedRecent, states} = useMemo(() => {
     const states = new Map<string, ReturnType<typeof recentState>>();
@@ -1062,7 +1036,7 @@ export function HomeColumn({
     return {activeRecent: active, mergedRecent: merged, states};
   }, [recent, projectById]);
 
-  const closedExpanded = closedOpen || Boolean(normalizedQuery);
+  const closedExpanded = closedOpen;
   const archiveOrder = useMemo(
     () => (closedExpanded ? [...activeRecent, ...mergedRecent] : activeRecent),
     [activeRecent, mergedRecent, closedExpanded],
@@ -1088,8 +1062,27 @@ export function HomeColumn({
         )
       : null;
 
+  // The page open now is listed even before anything's typed in it, so it shows where the thread will land; when
+  // it's left empty, it stays listed while its row folds shut.
+  const [held, setHeld] = useState<string | null>(null);
+  const [prevDrafting, setPrevDrafting] = useState(drafting);
+
+  if (drafting !== prevDrafting) {
+    setPrevDrafting(drafting);
+    setHeld(prevDrafting);
+  }
+
+  const shownDraftKeys = useMemo(() => {
+    const extra = [drafting, held].filter(
+      (k, i, all): k is string =>
+        k !== null && !draftKeys.includes(k) && all.indexOf(k) === i,
+    );
+
+    return extra.length > 0 ? [...extra, ...draftKeys] : draftKeys;
+  }, [drafting, held, draftKeys]);
+
   const drafts = useMemo(() => {
-    return draftKeys.flatMap(key => {
+    return shownDraftKeys.flatMap(key => {
       const parsed = parseNewThreadKey(key);
       if (!parsed) return [];
       const project = projectById.get(parsed.projectId);
@@ -1108,34 +1101,23 @@ export function HomeColumn({
       )
         return [];
 
-      if (normalizedQuery) {
-        const draftText = segmentsToText(keptDrafts.get(key) ?? []);
-        const matches =
-          project.name.toLowerCase().includes(normalizedQuery) ||
-          group?.name.toLowerCase().includes(normalizedQuery) ||
-          draftText.toLowerCase().includes(normalizedQuery);
-
-        if (!matches) return [];
-      }
-
       return [{id: key, project, place, parentId, groupId}];
     });
-  }, [draftKeys, projectById, normalizedQuery, projectsOn]);
+  }, [shownDraftKeys, projectById, projectsOn]);
 
   const activePage = pageSlice(activeRecent, limit, RECENT_PAGE);
   const closedPage = pageSlice(mergedRecent, closedLimit, RECENT_PAGE);
   const shown = activePage.shown;
 
-  if (!normalizedQuery && limit > RECENT_PAGE && !activePage.fewer) {
+  if (limit > RECENT_PAGE && !activePage.fewer) {
     setLimit(RECENT_PAGE);
   }
 
-  if (!normalizedQuery && closedLimit > RECENT_PAGE && !closedPage.fewer) {
+  if (closedLimit > RECENT_PAGE && !closedPage.fewer) {
     setClosedLimit(RECENT_PAGE);
   }
 
   const list = useRef<HTMLUListElement>(null);
-  const scrollRef = useRef<HTMLElement>(null);
   useGlide(
     list,
     shown.map(t => t.id),
@@ -1171,12 +1153,9 @@ export function HomeColumn({
         className="h-10"
         title="Recent"
         icon={
-          <span
-            aria-hidden
-            className="-mx-px flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-hairline-soft/75 text-body-strong ring-1 ring-inset ring-hairline"
-          >
-            <ClockIcon size={11} strokeWidth={2.1} />
-          </span>
+          <SidebarTopGlyph>
+            <MessagesSquareIcon size={15} strokeWidth={1.9} />
+          </SidebarTopGlyph>
         }
         actions={
           onNewThread && (
@@ -1193,38 +1172,18 @@ export function HomeColumn({
           )
         }
       />
-      <div className="shrink-0 border-b border-hairline-soft px-2 pb-2">
-        <div className="flex h-7 items-center gap-1.5 rounded-(--radius-sm) bg-hairline-soft/40 px-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover/70 focus-within:bg-floor-hover focus-within:ring-1 focus-within:ring-hairline">
-          <SearchIcon size={12} className="shrink-0 text-muted-soft" />
-          <input
-            dir="auto"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Escape') {
-                setQuery('');
-                e.currentTarget.blur();
-              } else {
-                enterSidebarThreadsFromFilter(e, scrollRef.current);
-              }
-            }}
-            placeholder="Filter threads..."
-            aria-label="Filter threads"
-            className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted-soft"
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear filter"
-              onClick={() => setQuery('')}
-              className="cursor-pointer text-muted-soft hover:text-ink"
-            >
-              <XIcon size={11} />
-            </button>
-          )}
-        </div>
-      </div>
-      <SidebarScroll ref={scrollRef} className="pt-1">
+      {/* The column's own page, as a workspace's: every thread, across workspaces, to filter and sort. */}
+      {onOverview && (
+        <SidebarPages className="grid-cols-1">
+          <SidebarPageButton active={overviewActive} onClick={onOverview}>
+            <LayoutGridIcon size={13} />
+            <span className="truncate">Overview</span>
+          </SidebarPageButton>
+        </SidebarPages>
+      )}
+      <SidebarScroll className="pt-1">
+        {/* The same caption a workspace's column opens its list with. */}
+        <SidebarCaption>Threads</SidebarCaption>
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
             <DraftItem
@@ -1238,15 +1197,14 @@ export function HomeColumn({
               localBranch={localBranchOf(d.project)}
               below={drafts[i + 1]}
               onOpen={onOpenThread}
+              onGone={() => setHeld(h => (h === d.id ? null : h))}
             />
           ))}
         </ul>
         {activeRecent.length === 0 && mergedRecent.length === 0 ? (
           drafts.length === 0 && (
             <p className="px-2 py-1 type-small text-muted-ink">
-              {normalizedQuery
-                ? 'No matching threads.'
-                : 'Your threads will show up here.'}
+              Your threads will show up here.
             </p>
           )
         ) : (

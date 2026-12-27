@@ -8,6 +8,7 @@ import {
   ArchiveRestoreIcon,
   FileInputIcon,
   MessageSquareIcon,
+  MessagesSquareIcon,
   SearchIcon,
   SettingsIcon,
   XIcon,
@@ -92,15 +93,20 @@ function ThreadListRow({
   thread,
   pr,
   project,
-  localBranch,
-  cloudBranch,
+  showProject = false,
 }: {
   thread: ThreadSummary;
   pr?: BranchPr | null;
   project: Project;
-  localBranch: string | null;
-  cloudBranch: string | null;
+  /** The list spans workspaces: the row names the thread's. */
+  showProject?: boolean;
 }) {
+  const localStatus = cachedWorktreeStatus(project.id, 'local');
+  const localBranch = isPlainProject(localStatus, project)
+    ? null
+    : (localStatus?.branch ?? 'Local');
+
+  const cloudBranch = cachedWorktreeStatus(project.id, 'cloud')?.branch ?? null;
   const archived = Boolean(thread.archivedAt);
   const mark = !archived && hasMark(thread);
   const needsYou = mark && thread.status !== 'running';
@@ -131,6 +137,17 @@ function ThreadListRow({
               {thread.title}
             </span>
             <span className="flex min-w-0 items-center gap-1.5 type-caption">
+              {showProject && (
+                <>
+                  <span className="flex min-w-0 shrink items-center gap-1 text-muted-ink">
+                    <ProjectGlyph icon={project.icon} size={11} />
+                    <span className="truncate">{project.name}</span>
+                  </span>
+                  <span aria-hidden className="shrink-0 text-muted-soft">
+                    ·
+                  </span>
+                </>
+              )}
               <span className={cn('shrink-0', status.tone)}>
                 {status.label}
               </span>
@@ -233,16 +250,24 @@ function ThreadListRow({
 }
 
 /**
- * A workspace's Overview: its own page, with no thread open behind it. Shows the workspace header and a filterable
- * list of every thread in the workspace, styled after the sidebar's thread rows.
+ * An Overview: its own page, with no thread open behind it. Shows a header and a filterable list of every thread,
+ * styled after the sidebar's thread rows. Given a project, it's that workspace's; given none, it spans every
+ * workspace and each row names its own.
  */
 export function OverviewPage({
   project,
-  threads: all,
+  projects,
+  newThreadIn = project,
+  threads: everyThread,
   onEditProject,
 }: {
-  project: Project;
-  /** The workspace's threads, most recently updated first. */
+  /** The workspace the page is for; absent, the page spans every workspace. */
+  project?: Project;
+  /** The workspaces the threads belong to, when the page spans them. */
+  projects?: readonly Project[];
+  /** Where New thread starts one; none hides it. */
+  newThreadIn?: Project;
+  /** The threads, most recently updated first. */
   threads: ThreadSummary[];
   onEditProject?: () => void;
 }) {
@@ -250,10 +275,16 @@ export function OverviewPage({
   const [query, setQuery] = useState('');
   const topRef = useRef<HTMLDivElement>(null);
 
-  const localStatus = cachedWorktreeStatus(project.id, 'local');
-  const plain = isPlainProject(localStatus, project);
-  const localBranch = plain ? null : (localStatus?.branch ?? 'Local');
-  const cloudBranch = cachedWorktreeStatus(project.id, 'cloud')?.branch ?? null;
+  const projectById = useMemo(
+    () => new Map((projects ?? (project ? [project] : [])).map(p => [p.id, p])),
+    [projects, project],
+  );
+
+  // A thread whose workspace is gone has nowhere to show its place.
+  const all = useMemo(
+    () => everyThread.filter(t => projectById.has(t.projectId)),
+    [everyThread, projectById],
+  );
 
   const counts = useMemo(() => {
     let active = 0;
@@ -273,7 +304,14 @@ export function OverviewPage({
     const filtered = all.filter(t => {
       if (filter === 'archived' && !t.archivedAt) return false;
       if (filter === 'active' && t.archivedAt) return false;
-      if (needle && !t.title.toLowerCase().includes(needle)) return false;
+      if (
+        needle &&
+        !t.title.toLowerCase().includes(needle) &&
+        // Across workspaces, a workspace's name finds its threads too.
+        (project ||
+          !projectById.get(t.projectId)?.name.toLowerCase().includes(needle))
+      )
+        return false;
 
       return true;
     });
@@ -287,7 +325,7 @@ export function OverviewPage({
         b.updatedAt - a.updatedAt
       );
     });
-  }, [all, filter, needle]);
+  }, [all, filter, needle, project, projectById]);
 
   const tabs: {id: Filter; label: string; count: number}[] = [
     {id: 'active', label: 'Active', count: counts.active},
@@ -333,9 +371,17 @@ export function OverviewPage({
             hasThreads ? 'pb-8' : 'border-b border-hairline-soft pb-5',
           )}
         >
-          <ProjectGlyph icon={project.icon} size={22} />
+          {project ? (
+            <ProjectGlyph icon={project.icon} size={22} />
+          ) : (
+            <MessagesSquareIcon
+              size={20}
+              strokeWidth={1.9}
+              className="shrink-0 text-ink"
+            />
+          )}
           <h1 className="min-w-0 flex-1 truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
-            {project.name}
+            {project?.name ?? 'Threads'}
           </h1>
           <div className="flex shrink-0 items-center gap-1">
             {onEditProject && (
@@ -357,13 +403,13 @@ export function OverviewPage({
                 <TooltipContent>Workspace settings</TooltipContent>
               </Tooltip>
             )}
-            {hasThreads && (
+            {hasThreads && newThreadIn && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 className="h-7 border-hairline bg-surface-soft/60 px-2.5 type-caption text-ink hover:bg-floor-hover"
-                onClick={() => void host.newThread(project.id)}
+                onClick={() => void host.newThread(newThreadIn.id)}
               >
                 <PlusIcon size={12} /> New thread
               </Button>
@@ -448,33 +494,40 @@ export function OverviewPage({
                   No threads yet
                 </h2>
                 <p className="type-caption leading-relaxed text-muted-ink">
-                  Threads you start in {project.name} appear here, sorted by
-                  what needs your attention.
+                  Threads you start in {project?.name ?? 'any workspace'} appear
+                  here, sorted by what needs your attention.
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                className="mt-1 h-8 px-3.5 type-caption"
-                onClick={() => void host.newThread(project.id)}
-              >
-                <PlusIcon size={12.5} /> New thread
-              </Button>
+              {newThreadIn && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-1 h-8 px-3.5 type-caption"
+                  onClick={() => void host.newThread(newThreadIn.id)}
+                >
+                  <PlusIcon size={12.5} /> New thread
+                </Button>
+              )}
             </div>
           </div>
         ) : sorted.length > 0 ? (
           <>
             <ul className="-mx-2.5 mt-2 flex flex-col gap-px">
-              {visible.map(t => (
-                <ThreadListRow
-                  key={t.id}
-                  thread={t}
-                  pr={t.worktreeId ? prs[t.worktreeId] : null}
-                  project={project}
-                  localBranch={localBranch}
-                  cloudBranch={cloudBranch}
-                />
-              ))}
+              {visible.map(t => {
+                const owner = projectById.get(t.projectId);
+
+                return (
+                  owner && (
+                    <ThreadListRow
+                      key={t.id}
+                      thread={t}
+                      pr={t.worktreeId ? prs[t.worktreeId] : null}
+                      project={owner}
+                      showProject={!project}
+                    />
+                  )
+                );
+              })}
             </ul>
             {pager.count > 1 && (
               <div className="mt-4 border-t border-hairline-soft pt-3">
@@ -522,7 +575,8 @@ export function OverviewPage({
                         : 'No active threads'}
                     </h2>
                     <p className="type-caption leading-relaxed text-muted-ink">
-                      Switch filters to see other threads in this workspace.
+                      Switch filters to see other threads
+                      {project ? ' in this workspace' : ''}.
                     </p>
                   </div>
                   {filter !== 'all' && (

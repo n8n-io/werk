@@ -204,15 +204,27 @@ function cmdOrCtrl(
 }
 
 /**
- * Cmd+W, Cmd+N and Cmd+T: on desktop main takes them by the character typed. A browser keeps those for itself, so on
- * the web Alt+ stands in (and Cmd+ is taken too, should the browser ever let it through), by the key's position.
+ * Cmd+W, Cmd+N and Cmd+T (Shift or not): on desktop they're matched by the character typed. A browser keeps those for
+ * itself, so on the web Alt+ stands in (and Cmd+ is taken too, should the browser ever let it through), by the key's
+ * position.
  */
-function windowKey(char: string, code: string): ShortcutDef['keys'] {
+function windowKey(
+  char: string,
+  code: string,
+  extra: ShortcutModifier[] = [],
+): ShortcutDef['keys'] {
   return ({local}) =>
     local
-      ? cmd(letter(char))
-      : either(both({mods: ['alt'], ...at(code)}), quietly(cmd(at(code))));
+      ? cmd(letter(char), extra)
+      : either(
+          both({mods: ['alt', ...extra], ...at(code)}),
+          quietly(cmd(at(code), extra)),
+        );
 }
+
+/** Ctrl+Tab: a browser switches its own tabs on it, so on the web it's only matched, should the browser let it through. */
+const browserTab = (local: boolean, keys: ShortcutKeys): ShortcutKeys =>
+  local ? keys : quietly(keys);
 
 /** The terminal's own keys: Cmd on macOS (Shift or not), Ctrl+Shift elsewhere (the Windows key or not). */
 const terminalKey = (key: KeySpec): ShortcutKeys => ({
@@ -281,13 +293,35 @@ const SHORTCUT_DEFS = {
     label: 'New sub-thread',
     description: 'Start a sub-thread under the current thread.',
     icon: 'compose',
-    keys: ({local}) =>
-      local
-        ? cmd(letter('n'), ['shift'])
-        : either(
-            both({mods: ['alt', 'shift'], ...at('KeyN')}),
-            quietly(cmd(at('KeyN'), ['shift'])),
-          ),
+    keys: windowKey('n', 'KeyN', ['shift']),
+  },
+  'new-worktree': {
+    category: 'navigation',
+    label: 'New worktree',
+    description: 'Start a new worktree in the current workspace.',
+    icon: 'git',
+    // Cmd+Shift+N is the sub-thread's. Off macOS, Ctrl+Alt+N starts the NVDA screen reader, so Shift joins it; by the
+    // character typed, so AltGr (Ctrl+Alt) typing a letter of its own isn't taken for it.
+    keys: {
+      mac: [{mods: ['meta', 'ctrl'], ...letter('n')}],
+      win: [{mods: ['ctrl', 'alt', 'shift'], ...letter('n')}],
+    },
+  },
+  'manage-worktrees': {
+    category: 'navigation',
+    label: 'Manage worktrees',
+    description: "See, add and clean up the current workspace's worktrees.",
+    icon: 'git',
+    // A browser closes its window on Cmd+Shift+W, so the web has Alt+Shift+W.
+    keys: windowKey('w', 'KeyW', ['shift']),
+  },
+  'workspace-settings': {
+    category: 'navigation',
+    label: 'Workspace settings',
+    description: "Open the current workspace's settings.",
+    icon: 'settings',
+    // By the key's position: Shift changes the character typed.
+    keys: cmd(at('Comma'), ['shift']),
   },
   'archive-thread': {
     category: 'navigation',
@@ -301,7 +335,12 @@ const SHORTCUT_DEFS = {
     label: 'Undo archive',
     description: 'Undo the most recent visible thread archive notification.',
     icon: 'undo',
-    keys: cmd(at('KeyZ'), ['alt']),
+    // On macOS Option changes the character typed, so by the key's position. Elsewhere Ctrl+Alt is AltGr, which types
+    // letters of its own (ż on a Polish Z), so by the character typed.
+    keys: {
+      mac: cmd(at('KeyZ'), ['alt']).mac,
+      win: [{mods: ['ctrl', 'alt'], ...letter('z')}],
+    },
   },
   settings: {
     category: 'navigation',
@@ -360,20 +399,22 @@ const SHORTCUT_DEFS = {
     label: 'Next tab',
     description: 'Cycle forward through open tabs in the tab strip.',
     icon: 'tab-next',
-    keys: either(
-      cmd({codes: ['BracketRight'], chars: [']', '}']}, ['shift']),
-      both({mods: ['ctrl'], ...typed('Tab')}),
-    ),
+    keys: ({local}) =>
+      either(
+        cmd({codes: ['BracketRight'], chars: [']', '}']}, ['shift']),
+        browserTab(local, both({mods: ['ctrl'], ...typed('Tab')})),
+      ),
   },
   'prev-tab': {
     category: 'tabs',
     label: 'Previous tab',
     description: 'Cycle backward through open tabs in the tab strip.',
     icon: 'tab-prev',
-    keys: either(
-      cmd({codes: ['BracketLeft'], chars: ['[', '{']}, ['shift']),
-      both({mods: ['ctrl', 'shift'], ...typed('Tab')}),
-    ),
+    keys: ({local}) =>
+      either(
+        cmd({codes: ['BracketLeft'], chars: ['[', '{']}, ['shift']),
+        browserTab(local, both({mods: ['ctrl', 'shift'], ...typed('Tab')})),
+      ),
   },
   'pick-workspace': {
     category: 'tabs',

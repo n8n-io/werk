@@ -1,6 +1,12 @@
 import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useLayoutEffect, useRef} from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {hasDraftContent} from '@/features/composer/join-drafts';
@@ -14,7 +20,9 @@ import {
 import {segmentsToText} from '@/features/composer/segments';
 import {ProjectGlyph} from '@/features/projects';
 import {
+  clearDraftSent,
   closeRows,
+  isDraftSent,
   isFreshlyOpened,
   listedBelowDraft,
   openRow,
@@ -36,8 +44,8 @@ import {threadPlace} from './thread-place';
 
 /**
  * A new thread being shaped in a place: its page's unsent text or attachments, listed above the place's threads so
- * it's one click back to. It shows only while it has text or attachments, until they're cleared, it's archived, or its
- * message is sent. Each place keeps one such page, so a project shows one per worktree (and Local, Cloud) it has one in.
+ * it's one click back to. It shows while its page is open, and after that only while it has text or attachments, until
+ * they're cleared, it's archived, or its message is sent. Each place keeps one such page, so a project shows one per worktree (and Local, Cloud) it has one in.
  * On Home it reads like a thread there: its project and where it works under it, and "Draft" where the age goes.
  */
 /** A draft's page: its project, 'local', 'cloud' or the worktree's id, and the thread it's a sub-thread of, if any. */
@@ -72,6 +80,7 @@ export function DraftItem({
   localBranch = null,
   below,
   onOpen,
+  onGone,
 }: {
   project: Project;
   groupId?: string;
@@ -88,6 +97,8 @@ export function DraftItem({
   /** The draft listed right below it, which opens when it's archived while open (before any thread). */
   below?: DraftPlace;
   onOpen?: () => void;
+  /** Its row has gone (folded shut, or given way to the thread it became), for a list that held it while it did. */
+  onGone?: () => void;
 }): ReactNode {
   const {worktreeId, placement} = pageOf({project, place});
   const key = newThreadKey(
@@ -102,10 +113,18 @@ export function DraftItem({
   const attachmentCount = useDraftAttachmentCount(key);
   const draftedAt = useKeptDraftAt(key);
   // Its first line stands for it, as a thread's title does.
-  const text = segmentsToText(segments ?? [])
+  const typed = segmentsToText(segments ?? [])
     .trim()
     .split('\n')[0]
     ?.trim();
+
+  // Its message went out: the box empties at once, but the row keeps the text until the thread takes its place.
+  const sent = isDraftSent(key);
+  const [lastTyped, setLastTyped] = useState(typed);
+
+  if (typed && typed !== lastTyped) setLastTyped(typed);
+
+  const text = typed || (sent && active ? lastTyped : typed);
 
   const row = useRef<HTMLLIElement>(null);
   const mainRef = useRef<HTMLButtonElement>(null);
@@ -115,7 +134,49 @@ export function DraftItem({
     (segments !== undefined && hasDraftContent(segments)) ||
     attachmentCount > 0;
 
-  const visible = listed;
+  // While its page is open it shows even empty, so the user sees where the new thread will land; leaving the page
+  // with nothing typed folds it shut again, as archiving does. Sent, it goes at once: the thread takes its place.
+  const shown = listed || active;
+  const [prevShown, setPrevShown] = useState(shown);
+  const [closing, setClosing] = useState(false);
+
+  if (shown !== prevShown) {
+    setPrevShown(shown);
+    setClosing(!shown && !sent);
+  }
+
+  const visible = shown || closing;
+
+  useLayoutEffect(() => {
+    if (!closing) return;
+    let live = true;
+    void closeRows([key]).then(() => {
+      if (live) setClosing(false);
+    });
+
+    return () => {
+      live = false;
+    };
+  }, [closing, key]);
+
+  // Back before it had folded shut: it opens up again where it was.
+  useLayoutEffect(() => {
+    if (!shown || !row.current) return;
+    row.current.getAnimations().forEach(a => a.cancel());
+    row.current.style.overflow = '';
+  }, [shown]);
+
+  // Gone: the thread it became has its place, and a list holding it can let it go.
+  const goneRef = useRef(onGone);
+  useLayoutEffect(() => {
+    goneRef.current = onGone;
+  });
+
+  useLayoutEffect(() => {
+    if (visible) return;
+    clearDraftSent(key);
+    goneRef.current?.();
+  }, [visible, key]);
 
   // Opening its page brings the row into view, wherever the list was scrolled to.
   useEffect(() => {
@@ -125,7 +186,8 @@ export function DraftItem({
   // The row folds open when it flips from hidden to visible (in PlaceGroup / plain ProjectColumn), or when it mounts
   // freshly on Home right as text/attachments are added or after Undo.
   const wasVisible = useRef(visible);
-  const freshOnMount = useRef(isFreshlyOpened(key));
+  // Mounted for the page just opened with nothing in it yet (Home lists it only then), it folds open too.
+  const freshOnMount = useRef(isFreshlyOpened(key) || (active && !listed));
   useLayoutEffect(() => {
     const appeared = visible && !wasVisible.current;
     wasVisible.current = visible;

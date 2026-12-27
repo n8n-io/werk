@@ -1,4 +1,5 @@
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import type {Source, SourceKind} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
@@ -123,6 +124,10 @@ export function sourceInput(a: Source): SourceInput {
 
 /** The name an source will likely get before the project is saved. */
 export function draftName(a: SourceInput): string {
+  return workspaceName(sourceName(a));
+}
+
+function sourceName(a: SourceInput): string {
   switch (a.kind) {
     case 'folder':
       return a.path.split(/[\\/]/).filter(Boolean).at(-1) ?? a.path;

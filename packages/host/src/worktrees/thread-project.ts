@@ -19,6 +19,7 @@ import type {
 } from '@n8n-werk/protocol';
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
 import {isProjectGlyph} from '@n8n-werk/protocol/host-api/project-icons';
+import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
@@ -572,7 +573,7 @@ export function threadProjectHost(
           if (!trimmed) throw new Error('Workspace name cannot be empty.');
 
           if (trimmed !== target.name) {
-            nextName = trimmed;
+            nextName = workspaceName(trimmed);
             update.name = trimmed;
             changes.push({label: 'Name', before: target.name, after: trimmed});
           }
@@ -1122,7 +1123,7 @@ export function threadProjectHost(
           : undefined) ||
         'Untitled';
 
-      const name = input.name?.trim() || defaultName;
+      const name = workspaceName(input.name?.trim() || defaultName);
 
       const canMove = t.placement !== 'cloud' && resolvedDirs.length > 0;
       const move = canMove ? Boolean(input.move) : false;
