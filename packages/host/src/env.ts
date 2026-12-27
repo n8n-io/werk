@@ -203,6 +203,11 @@ export interface HostEnv {
    * use. Defaults to true unless `cloudOnly`; an accounts server's machine belongs to no one user.
    */
   ownMachine?: boolean;
+  /**
+   * A one-person server's folder for workspaces (`N8N_WERK_FOLDERS`): workspace folders must be inside it, since the
+   * browser can't pick folders on the server, and threads run in them as in the desktop app. Absent elsewhere.
+   */
+  foldersRoot?: string;
   /** Multi-tenant account id, used to tag server-managed cloud sandboxes so billing and cleanup can group them. */
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */

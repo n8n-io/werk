@@ -6,7 +6,6 @@ import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
-  ClockIcon,
   MessagesSquareIcon,
   Columns3Icon,
   FolderIcon,
@@ -75,7 +74,6 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
 import {platformUi} from '@/lib/platform';
-import {useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
@@ -238,7 +236,6 @@ const Rail = memo(function Rail({
   );
 
   const showNames = useRailNames();
-  const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
   const toggleNamesLabel = showNames
     ? 'Hide workspace names'
@@ -452,36 +449,30 @@ const Rail = memo(function Rail({
               : 'pb-1',
           )}
         >
-          {showBots && (
-            <div className="relative">
-              {view.kind === 'bots' && !showNames && <ActiveBar />}
-              <RailButton
-                label="Bots"
-                caption="Bots"
-                showLabel={showNames}
-                status={botsNeed?.text}
-                active={view.kind === 'bots'}
-                onClick={onBots}
-                dot={botsNeed?.dot ?? null}
-              >
-                <BotIcon size={iconSize} />
-              </RailButton>
-            </div>
-          )}
+          <div className="relative">
+            {view.kind === 'bots' && !showNames && <ActiveBar />}
+            <RailButton
+              label="Bots"
+              caption="Bots"
+              showLabel={showNames}
+              status={botsNeed?.text}
+              active={view.kind === 'bots'}
+              onClick={onBots}
+              dot={botsNeed?.dot ?? null}
+            >
+              <BotIcon size={iconSize} />
+            </RailButton>
+          </div>
           <div className="relative">
             {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
-              label={showBots ? 'Threads' : 'Recent threads'}
-              caption={showBots ? 'Threads' : 'Recent'}
+              label="Threads"
+              caption="Threads"
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={onHome}
             >
-              {showBots ? (
-                <MessagesSquareIcon size={iconSize} />
-              ) : (
-                <ClockIcon size={iconSize} />
-              )}
+              <MessagesSquareIcon size={iconSize} />
             </RailButton>
           </div>
           <span

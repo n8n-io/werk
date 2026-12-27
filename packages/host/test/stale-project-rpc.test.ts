@@ -38,7 +38,7 @@ test('stale project focus-burst RPCs reject without reporting telemetry errors',
       projects: Array<{id: string; name: string}>;
     };
 
-    const created = workspace.projects.find(p => p.name === 'demo');
+    const created = workspace.projects.find(p => p.name === 'Demo');
     assert.ok(created);
 
     await dispatcher.call('deleteProject', [created.id]);

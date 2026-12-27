@@ -73,6 +73,7 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {
@@ -88,6 +89,7 @@ import {useLatest} from '@/lib/hooks';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 import {BotFacePicker} from './bot-face';
 import {BotImportDialog} from './bot-import-dialog';
@@ -1208,6 +1210,9 @@ export function BotEditPage({
   const [saveError, setSaveError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importWarnings, setImportWarnings] = useState<string[] | null>(null);
+  const [tab, setTab] = useState<
+    'general' | 'behavior' | 'automations' | 'apps'
+  >('general');
 
   const set = (patch: Partial<Draft>) => {
     setSaveError('');
@@ -1263,10 +1268,30 @@ export function BotEditPage({
       m.id === (model ?? settings?.subagentModelId ?? settings?.defaultModelId),
   );
 
-  const canSave =
-    d.name.trim() !== '' &&
-    d.routines.every(r => r.prompt.trim() !== '') &&
-    d.triggers.every(t => t.prompt.trim() !== '');
+  const generalInvalid = d.name.trim() === '';
+  const automationsInvalid =
+    !d.routines.every(r => r.prompt.trim() !== '') ||
+    !d.triggers.every(t => t.prompt.trim() !== '');
+
+  const canSave = !generalInvalid && !automationsInvalid;
+
+  const automationsCount = d.routines.length + d.triggers.length;
+  const tabs: {
+    id: 'general' | 'behavior' | 'automations' | 'apps';
+    label: string;
+    count?: number;
+    invalid?: boolean;
+  }[] = [
+    {id: 'general', label: 'General', invalid: generalInvalid},
+    {id: 'behavior', label: 'Behavior'},
+    {
+      id: 'automations',
+      label: 'Automations',
+      count: automationsCount,
+      invalid: automationsInvalid,
+    },
+    {id: 'apps', label: 'Apps', count: keptServers.length},
+  ];
 
   // Escape goes back like Back does, wherever focus is (the page usually opens from a menu in the sidebar). In a
   // field it only leaves the field first, so a stray Escape mid-edit doesn't throw the unsaved words away. Menus,
@@ -1379,7 +1404,7 @@ export function BotEditPage({
           </Button>
         </SettingsHeader>
         {importWarnings && (
-          <div role="status" className="type-small text-muted-ink">
+          <div role="status" className="mb-2 type-small text-muted-ink">
             {importWarnings.map(w => (
               <p key={w}>{w}</p>
             ))}
@@ -1395,339 +1420,402 @@ export function BotEditPage({
           </div>
         )}
 
-        <SettingsSection
-          title="Name and job"
-          hint="Describe what it should automate and how it should behave. It reads this before every run."
+        <Tabs
+          value={tab}
+          onValueChange={v =>
+            setTab(v as 'general' | 'behavior' | 'automations' | 'apps')
+          }
+          className="mt-2 gap-0"
         >
-          <div className="flex items-center gap-2">
-            <BotFacePicker face={d.face} shape={d.shape} onChange={set} />
-            <Input
-              value={d.name}
-              onChange={e => set({name: e.target.value})}
-              placeholder="Name, e.g. Bug monitor"
-              aria-label="Name"
-              className="h-10 flex-1 type-body font-medium"
-              autoFocus={isNew}
-            />
-          </div>
-          <Textarea
-            value={d.job}
-            onChange={e => set({job: e.target.value})}
-            aria-label="Its job"
-            placeholder="e.g. Watch Slack bug reports and error spikes for regressions, group duplicates, and draft Linear tickets with repro context. Keep updates short and ask before creating issues."
-            className="min-h-32"
-          />
-        </SettingsSection>
-
-        <SettingsSection
-          title="How it acts"
-          hint="What it may do in its own folder without asking, and the model it answers with."
-        >
-          <SettingsCard>
-            <SettingsRow
-              title="Its files and commands"
-              description={`In its own folder${d.folders.length ? ' and the ones below' : ''}. ${policy.detail}`}
+          <div className="overflow-x-auto border-b border-hairline-soft">
+            <TabsList
+              variant="line"
+              aria-label="Bot settings sections"
+              className="flex h-auto min-w-0 flex-nowrap items-center gap-5 p-0"
             >
-              <SettingsSelect
-                icon={<policy.icon size={13} />}
-                label={policy.label}
-                value={d.policy}
-                onValueChange={v => set({policy: v as ApprovalPolicy})}
-                options={POLICIES.map(p => ({
-                  value: p.value,
-                  label: p.label,
-                  icon: <p.icon size={13} />,
-                }))}
-              />
-            </SettingsRow>
-            {models.length > 0 && (
-              <SettingsRow
-                title="Model"
-                description="What it thinks with. A quick one keeps answers fast."
-              >
-                <SearchSelect
-                  aria-label="Model"
-                  variant="filled"
-                  align="end"
-                  look="command"
-                  value={shownModel?.id ?? ''}
-                  placeholder="Pick a model"
-                  searchPlaceholder="Search models…"
-                  emptyText="No matching models."
-                  onValueChange={v => set({model: v})}
-                  groups={[
-                    {
-                      options: models.map(m => ({
-                        value: m.id,
-                        label: m.name,
-                        description: m.providerName,
-                      })),
-                    },
-                  ]}
-                />
-              </SettingsRow>
-            )}
-            <SettingsRow
-              title="Makes other bots"
-              description="Sets up a new bot when its job calls for one, asking you first unless it may act without asking. Off: only when you ask it to."
-            >
-              <Switch
-                checked={d.canCreateBots}
-                onCheckedChange={canCreateBots => set({canCreateBots})}
-                aria-label="Makes other bots"
-              />
-            </SettingsRow>
-            <SettingsRow
-              title="Mute notifications"
-              description="Silences desktop banners and finish chimes from this bot. Unread dots stay."
-            >
-              <Switch
-                checked={d.muted}
-                onCheckedChange={muted => set({muted})}
-                aria-label="Mute notifications"
-              />
-            </SettingsRow>
-            {d.folders.map(f => (
-              <SettingsRow key={f} title="Also works in" description={f}>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Stop working in ${f}`}
-                  onClick={() => set({folders: d.folders.filter(x => x !== f)})}
+              {tabs.map(t => (
+                <TabsTrigger
+                  key={t.id}
+                  value={t.id}
+                  className={cn(
+                    'relative h-auto flex-none shrink-0 cursor-pointer gap-1.5 rounded-none border-0 bg-transparent px-0.5 pt-1 pb-2.5 type-small font-normal transition-colors duration-100 focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring group-data-horizontal/tabs:after:inset-x-0 group-data-horizontal/tabs:after:bottom-0 group-data-horizontal/tabs:after:h-0.5 after:bg-ink',
+                    tab === t.id
+                      ? 'font-medium text-ink data-active:text-ink'
+                      : 'text-muted-ink hover:text-ink',
+                  )}
                 >
-                  <Trash2Icon size={14} />
-                </Button>
-              </SettingsRow>
-            ))}
-          </SettingsCard>
-        </SettingsSection>
-
-        {projects.length > 0 && (
-          <SettingsSection
-            title="Workspaces"
-            hint="Where it shows in the sidebar. Outside a workspace, the sidebar lists every bot."
-          >
-            <SettingsCard>
-              <SettingsRow
-                title="Shows in"
-                description={
-                  shownIn.length === 0
-                    ? 'The sidebar of every workspace.'
-                    : shownIn.length === 1
-                      ? 'Only the sidebar of this workspace.'
-                      : `Only the sidebars of these ${shownIn.length} workspaces.`
-                }
-              >
-                <BotWorkspacesPicker
-                  workspaces={projects}
-                  value={shownIn}
-                  onChange={workspaces => set({workspaces})}
-                />
-              </SettingsRow>
-            </SettingsCard>
-          </SettingsSection>
-        )}
-
-        <SettingsSection
-          title="Automations"
-          hint="Runs while n8n Werk is open. When you return, it checks for missed events where the app supports it."
-        >
-          <SettingsCard>
-            {!d.routines.length && !d.triggers.length && (
-              <SettingsRow
-                title="What should I do automatically?"
-                description="Try “Every Monday, summarise my open pull requests” or “When a thread fails, tell me why.”"
-              />
-            )}
-            {d.routines.map((r, i) => {
-              const saved = existing?.routines.find(x => x.id === r.id);
-
-              return (
-                <RoutineRow
-                  key={r.id ?? `new-${i}`}
-                  routine={r}
-                  onChange={next =>
-                    set({
-                      routines: d.routines.map((x, j) => (j === i ? next : x)),
-                    })
-                  }
-                  onRemove={() =>
-                    set({routines: d.routines.filter((_, j) => j !== i)})
-                  }
-                  onRun={() => r.id && onRunRoutine?.(r.id)}
-                  cantRun={cantRun(r)}
-                  lastRunAt={saved?.lastRunAt}
-                />
-              );
-            })}
-            {d.triggers.map((t, i) => {
-              const saved = existing?.triggers?.find(x => x.id === t.id);
-
-              return (
-                <TriggerRow
-                  key={t.id ?? `new-${i}`}
-                  trigger={t}
-                  health={saved?.health}
-                  projects={projects}
-                  mods={mods}
-                  modEventDisplay={modEventDisplay}
-                  {...(saved && {
-                    fired: {count: saved.fired, lastAt: saved.lastFiredAt},
-                  })}
-                  onChange={next =>
-                    set({
-                      triggers: d.triggers.map((x, j) => (j === i ? next : x)),
-                    })
-                  }
-                  onRemove={() =>
-                    set({triggers: d.triggers.filter((_, j) => j !== i)})
-                  }
-                />
-              );
-            })}
-          </SettingsCard>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() =>
-                set({
-                  triggers: [
-                    ...d.triggers,
-                    {
-                      when: {
-                        source: 'loop',
-                        event: 'thread.finished',
-                        match: {status: ['failed']},
-                      },
-                      prompt: '',
-                      enabled: true,
-                    },
-                  ],
-                })
-              }
-            >
-              <PlusIcon size={12} /> Add trigger
-            </Button>
-            {existing && d === initial ? (
-              <AutomationRequest bot={existing} openChat={onCancel} />
-            ) : (
-              <span className="type-caption text-muted-ink">
-                {isNew
-                  ? 'Or ask this bot in chat after creating it.'
-                  : 'Save your changes before asking in chat.'}
-              </span>
-            )}
-          </div>
-        </SettingsSection>
-
-        <SettingsSection
-          title="Apps it can use"
-          hint="The browser and the connected apps it may use, and how far it may go in each."
-        >
-          <SettingsCard>
-            <BrowserRow
-              value={accessIn(d.access, BROWSER_APP)}
-              onChange={v => set({access: {...d.access, [BROWSER_APP]: v}})}
-            />
-            {servers.length === 0 && (
-              <SettingsRow
-                className="border-t border-hairline-soft"
-                title="No apps connected yet"
-                description="Connect them in Settings → MCP servers."
-              />
-            )}
-            {servers.map(s => (
-              <ServerRow
-                key={s.name}
-                server={s}
-                actions={serverRowActions(s, run, () => {})}
-                canSaveSecrets={mcp?.canSaveSecrets}
-                signInFile={mcp ? signInFileOf(mcp, send) : undefined}
-                idleHint="Connects when the bot needs it"
-                trailing={
-                  <AccessPicker
-                    app={s.name}
-                    value={
-                      d.mcpServers.includes(s.name)
-                        ? (d.access[s.name] ?? 'ask')
-                        : 'off'
-                    }
-                    onChange={v =>
-                      set(
-                        v === 'off'
-                          ? {
-                              mcpServers: d.mcpServers.filter(
-                                n => n !== s.name,
-                              ),
-                            }
-                          : {
-                              mcpServers: d.mcpServers.includes(s.name)
-                                ? d.mcpServers
-                                : [...d.mcpServers, s.name],
-                              access: {...d.access, [s.name]: v},
-                            },
-                      )
-                    }
-                  />
-                }
-              />
-            ))}
-          </SettingsCard>
-        </SettingsSection>
-
-        {!isNew && (
-          <SettingsSection
-            title="Standing answers"
-            hint={`Actions ${existing.name} may always take, or never, without asking. For ${existing.name} only.`}
-          >
-            <SettingsCard>
-              {d.rules.length === 0 && (
-                <SettingsRow
-                  title="None yet"
-                  description={`Choose “Always allow” when ${existing.name} asks to add one.`}
-                />
-              )}
-              {d.rules.map((r, i) => (
-                <SettingsRow
-                  key={JSON.stringify(r.match)}
-                  title={describeRule(r)}
-                >
-                  <div className="flex items-center gap-1">
-                    <SettingsSelect
-                      small
-                      label={r.decision === 'allow' ? 'Just do it' : 'Never'}
-                      value={r.decision}
-                      onValueChange={v =>
-                        set({
-                          rules: d.rules.map((x, j) =>
-                            j === i
-                              ? {
-                                  ...x,
-                                  decision: v as PermissionRule['decision'],
-                                }
-                              : x,
-                          ),
-                        })
-                      }
-                      options={RULE_DECISIONS}
+                  <span>{t.label}</span>
+                  {typeof t.count === 'number' && t.count > 0 && (
+                    <span className="type-caption text-muted-ink tabular-nums">
+                      {t.count}
+                    </span>
+                  )}
+                  {t.invalid && tab !== t.id && (
+                    <span
+                      title="Required field missing"
+                      aria-label="Needs attention"
+                      className="size-1.5 rounded-full bg-danger"
                     />
+                  )}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+
+          <TabsContent value="general" keepMounted>
+            <SettingsSection
+              title="Name and job"
+              hint="Describe what it should automate and how it should behave. It reads this before every run."
+              className="border-t-0"
+            >
+              <div className="flex items-center gap-2">
+                <BotFacePicker face={d.face} shape={d.shape} onChange={set} />
+                <Input
+                  value={d.name}
+                  onChange={e => set({name: e.target.value})}
+                  placeholder="Name, e.g. Bug monitor"
+                  aria-label="Name"
+                  className="h-10 flex-1 type-body font-medium"
+                  autoFocus={isNew}
+                />
+              </div>
+              <Textarea
+                value={d.job}
+                onChange={e => set({job: e.target.value})}
+                aria-label="Its job"
+                placeholder="e.g. Watch Slack bug reports and error spikes for regressions, group duplicates, and draft Linear tickets with repro context. Keep updates short and ask before creating issues."
+                className="min-h-36"
+              />
+            </SettingsSection>
+
+            {projects.length > 0 && (
+              <SettingsSection
+                title="Workspaces"
+                hint="Where it shows in the sidebar. Outside a workspace, the sidebar lists every bot."
+              >
+                <SettingsCard>
+                  <SettingsRow
+                    title="Shows in"
+                    description={
+                      shownIn.length === 0
+                        ? 'The sidebar of every workspace.'
+                        : shownIn.length === 1
+                          ? 'Only the sidebar of this workspace.'
+                          : `Only the sidebars of these ${shownIn.length} workspaces.`
+                    }
+                  >
+                    <BotWorkspacesPicker
+                      workspaces={projects}
+                      value={shownIn}
+                      onChange={workspaces => set({workspaces})}
+                    />
+                  </SettingsRow>
+                </SettingsCard>
+              </SettingsSection>
+            )}
+          </TabsContent>
+
+          <TabsContent value="behavior" keepMounted>
+            <SettingsSection
+              title="How it acts"
+              hint="What it may do in its own folder without asking, and the model it answers with."
+              className="border-t-0"
+            >
+              <SettingsCard>
+                <SettingsRow
+                  title="Its files and commands"
+                  description={`In its own folder${d.folders.length ? ' and the ones below' : ''}. ${policy.detail}`}
+                >
+                  <SettingsSelect
+                    icon={<policy.icon size={13} />}
+                    label={policy.label}
+                    value={d.policy}
+                    onValueChange={v => set({policy: v as ApprovalPolicy})}
+                    options={POLICIES.map(p => ({
+                      value: p.value,
+                      label: p.label,
+                      icon: <p.icon size={13} />,
+                    }))}
+                  />
+                </SettingsRow>
+                {models.length > 0 && (
+                  <SettingsRow
+                    title="Model"
+                    description="What it thinks with. A quick one keeps answers fast."
+                  >
+                    <SearchSelect
+                      aria-label="Model"
+                      variant="filled"
+                      align="end"
+                      look="command"
+                      value={shownModel?.id ?? ''}
+                      placeholder="Pick a model"
+                      searchPlaceholder="Search models…"
+                      emptyText="No matching models."
+                      onValueChange={v => set({model: v})}
+                      groups={[
+                        {
+                          options: models.map(m => ({
+                            value: m.id,
+                            label: m.name,
+                            description: m.providerName,
+                          })),
+                        },
+                      ]}
+                    />
+                  </SettingsRow>
+                )}
+                <SettingsRow
+                  title="Makes other bots"
+                  description="Sets up a new bot when its job calls for one, asking you first unless it may act without asking. Off: only when you ask it to."
+                >
+                  <Switch
+                    checked={d.canCreateBots}
+                    onCheckedChange={canCreateBots => set({canCreateBots})}
+                    aria-label="Makes other bots"
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  title="Mute notifications"
+                  description="Silences desktop banners and finish chimes from this bot. Unread dots stay."
+                >
+                  <Switch
+                    checked={d.muted}
+                    onCheckedChange={muted => set({muted})}
+                    aria-label="Mute notifications"
+                  />
+                </SettingsRow>
+                {d.folders.map(f => (
+                  <SettingsRow key={f} title="Also works in" description={f}>
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label="Forget this answer"
+                      aria-label={`Stop working in ${f}`}
                       onClick={() =>
-                        set({rules: d.rules.filter((_, j) => j !== i)})
+                        set({folders: d.folders.filter(x => x !== f)})
                       }
                     >
                       <Trash2Icon size={14} />
                     </Button>
-                  </div>
-                </SettingsRow>
-              ))}
-            </SettingsCard>
-          </SettingsSection>
-        )}
+                  </SettingsRow>
+                ))}
+              </SettingsCard>
+            </SettingsSection>
+
+            {!isNew && (
+              <SettingsSection
+                title="Standing answers"
+                hint={`Actions ${existing.name} may always take, or never, without asking. For ${existing.name} only.`}
+              >
+                <SettingsCard>
+                  {d.rules.length === 0 && (
+                    <SettingsRow
+                      title="None yet"
+                      description={`Choose “Always allow” when ${existing.name} asks to add one.`}
+                    />
+                  )}
+                  {d.rules.map((r, i) => (
+                    <SettingsRow
+                      key={JSON.stringify(r.match)}
+                      title={describeRule(r)}
+                    >
+                      <div className="flex items-center gap-1">
+                        <SettingsSelect
+                          small
+                          label={
+                            r.decision === 'allow' ? 'Just do it' : 'Never'
+                          }
+                          value={r.decision}
+                          onValueChange={v =>
+                            set({
+                              rules: d.rules.map((x, j) =>
+                                j === i
+                                  ? {
+                                      ...x,
+                                      decision: v as PermissionRule['decision'],
+                                    }
+                                  : x,
+                              ),
+                            })
+                          }
+                          options={RULE_DECISIONS}
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Forget this answer"
+                          onClick={() =>
+                            set({rules: d.rules.filter((_, j) => j !== i)})
+                          }
+                        >
+                          <Trash2Icon size={14} />
+                        </Button>
+                      </div>
+                    </SettingsRow>
+                  ))}
+                </SettingsCard>
+              </SettingsSection>
+            )}
+          </TabsContent>
+
+          <TabsContent value="automations" keepMounted>
+            <SettingsSection
+              title="Automations"
+              hint="Runs while n8n Werk is open. When you return, it checks for missed events where the app supports it."
+              className="border-t-0"
+            >
+              <SettingsCard>
+                {!d.routines.length && !d.triggers.length && (
+                  <SettingsRow
+                    title="What should I do automatically?"
+                    description="Try “Every Monday, summarise my open pull requests” or “When a thread fails, tell me why.”"
+                  />
+                )}
+                {d.routines.map((r, i) => {
+                  const saved = existing?.routines.find(x => x.id === r.id);
+
+                  return (
+                    <RoutineRow
+                      key={r.id ?? `new-${i}`}
+                      routine={r}
+                      onChange={next =>
+                        set({
+                          routines: d.routines.map((x, j) =>
+                            j === i ? next : x,
+                          ),
+                        })
+                      }
+                      onRemove={() =>
+                        set({routines: d.routines.filter((_, j) => j !== i)})
+                      }
+                      onRun={() => r.id && onRunRoutine?.(r.id)}
+                      cantRun={cantRun(r)}
+                      lastRunAt={saved?.lastRunAt}
+                    />
+                  );
+                })}
+                {d.triggers.map((t, i) => {
+                  const saved = existing?.triggers?.find(x => x.id === t.id);
+
+                  return (
+                    <TriggerRow
+                      key={t.id ?? `new-${i}`}
+                      trigger={t}
+                      health={saved?.health}
+                      projects={projects}
+                      mods={mods}
+                      modEventDisplay={modEventDisplay}
+                      {...(saved && {
+                        fired: {count: saved.fired, lastAt: saved.lastFiredAt},
+                      })}
+                      onChange={next =>
+                        set({
+                          triggers: d.triggers.map((x, j) =>
+                            j === i ? next : x,
+                          ),
+                        })
+                      }
+                      onRemove={() =>
+                        set({triggers: d.triggers.filter((_, j) => j !== i)})
+                      }
+                    />
+                  );
+                })}
+              </SettingsCard>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() =>
+                    set({
+                      triggers: [
+                        ...d.triggers,
+                        {
+                          when: {
+                            source: 'loop',
+                            event: 'thread.finished',
+                            match: {status: ['failed']},
+                          },
+                          prompt: '',
+                          enabled: true,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  <PlusIcon size={12} /> Add trigger
+                </Button>
+                {existing && d === initial ? (
+                  <AutomationRequest bot={existing} openChat={onCancel} />
+                ) : (
+                  <span className="type-caption text-muted-ink">
+                    {isNew
+                      ? 'Or ask this bot in chat after creating it.'
+                      : 'Save your changes before asking in chat.'}
+                  </span>
+                )}
+              </div>
+            </SettingsSection>
+          </TabsContent>
+
+          <TabsContent value="apps" keepMounted>
+            <SettingsSection
+              title="Apps it can use"
+              hint="The browser and the connected apps it may use, and how far it may go in each."
+              className="border-t-0"
+            >
+              <SettingsCard>
+                <BrowserRow
+                  value={accessIn(d.access, BROWSER_APP)}
+                  onChange={v => set({access: {...d.access, [BROWSER_APP]: v}})}
+                />
+                {servers.length === 0 && (
+                  <SettingsRow
+                    className="border-t border-hairline-soft"
+                    title="No apps connected yet"
+                    description="Connect them in Settings → MCP servers."
+                  />
+                )}
+                {servers.map(s => (
+                  <ServerRow
+                    key={s.name}
+                    server={s}
+                    actions={serverRowActions(s, run, () => {})}
+                    canSaveSecrets={mcp?.canSaveSecrets}
+                    signInFile={mcp ? signInFileOf(mcp, send) : undefined}
+                    idleHint="Connects when the bot needs it"
+                    trailing={
+                      <AccessPicker
+                        app={s.name}
+                        value={
+                          d.mcpServers.includes(s.name)
+                            ? (d.access[s.name] ?? 'ask')
+                            : 'off'
+                        }
+                        onChange={v =>
+                          set(
+                            v === 'off'
+                              ? {
+                                  mcpServers: d.mcpServers.filter(
+                                    n => n !== s.name,
+                                  ),
+                                }
+                              : {
+                                  mcpServers: d.mcpServers.includes(s.name)
+                                    ? d.mcpServers
+                                    : [...d.mcpServers, s.name],
+                                  access: {...d.access, [s.name]: v},
+                                },
+                          )
+                        }
+                      />
+                    }
+                  />
+                ))}
+              </SettingsCard>
+            </SettingsSection>
+          </TabsContent>
+        </Tabs>
 
         <PageActions
           data-sticky-footer
@@ -1771,6 +1859,7 @@ export function BotEditPage({
             setSaveError('');
             setD(toDraft(undefined, taken, bot));
             setImportWarnings(warnings);
+            setTab('general');
           }}
         />
       )}

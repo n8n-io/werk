@@ -39,7 +39,7 @@ test('bootHost serves the portable contract through the memory transport, with n
   });
 
   const workspace = await client.invoke('getWorkspace');
-  assert.ok(workspace.projects.some(p => p.name === 'demo'));
+  assert.ok(workspace.projects.some(p => p.name === 'Demo'));
 
   client.close();
   await host.dispose(100);

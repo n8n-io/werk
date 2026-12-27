@@ -91,8 +91,57 @@ export function isFreshlyOpened(key: string): boolean {
   return freshlyOpened.has(key);
 }
 
+/**
+ * New threads' page keys whose message just went out. Their row stays as it was (its text, its place) until the thread
+ * it became takes its place, rather than reading "New thread" or folding shut in between.
+ */
+const sentDrafts = new Set<string>();
+
+/** Mark `key`'s page as just sent; it clears itself once the thread is shown, or after a few seconds if it never is. */
+export function markDraftSent(key: string): void {
+  sentDrafts.add(key);
+  setTimeout(() => sentDrafts.delete(key), 5000);
+}
+
+/** Whether `key`'s page was just sent. */
+export function isDraftSent(key: string): boolean {
+  return sentDrafts.has(key);
+}
+
+/** Forget that `key`'s page was sent, once its row has given way to the thread. */
+export function clearDraftSent(key: string): void {
+  sentDrafts.delete(key);
+}
+
 /** How long a row takes to fold shut on archive, or open in when a new draft appears. */
 const ROW_MOTION_DURATION = 90;
+
+/**
+ * The space that goes with `row`: the list's gap next to it, or, for a list's only row, the list's own margins when
+ * the list hides once empty. Folding it shut with the row keeps the rows below from jumping by it when the row goes.
+ */
+function spaceWith(row: HTMLElement): {
+  side: 'marginTop' | 'marginBottom';
+  shut: number;
+} {
+  const list = row.parentElement;
+  const side = row.nextElementSibling ? 'marginBottom' : 'marginTop';
+
+  if (!list) return {side, shut: 0};
+  const style = getComputedStyle(list);
+
+  if (row.nextElementSibling || row.previousElementSibling)
+    return {side, shut: parseFloat(style.rowGap) || 0};
+
+  if (!list.classList.contains('empty:hidden')) return {side, shut: 0};
+
+  return {
+    side,
+    shut:
+      (parseFloat(style.marginTop) || 0) +
+      (parseFloat(style.marginBottom) || 0),
+  };
+}
 
 /**
  * Folds a row open from 0px to its natural height, matching `closeRows` in reverse. Safe to call in `useLayoutEffect`
@@ -105,12 +154,7 @@ export function openRow(row: HTMLElement): () => void {
 
   if (height === 0) return () => {};
 
-  const gap = row.parentElement
-    ? parseFloat(getComputedStyle(row.parentElement).rowGap) || 0
-    : 0;
-
-  const side = row.nextElementSibling ? 'marginBottom' : 'marginTop';
-  const shut = row.nextElementSibling || row.previousElementSibling ? gap : 0;
+  const {side, shut} = spaceWith(row);
 
   row.style.overflow = 'hidden';
   const anim = row.animate(
@@ -128,7 +172,11 @@ export function openRow(row: HTMLElement): () => void {
     row.style.overflow = '';
   };
 
-  void anim.finished.then(restore, restore);
+  // The rows below have moved down for it; their lists measure them where they are now.
+  void anim.finished.then(() => {
+    restore();
+    remeasureGlide();
+  }, restore);
 
   return () => {
     anim.cancel();
@@ -163,14 +211,8 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
   await Promise.all(
     rows.map(row => {
       row.style.overflow = 'hidden';
-      // The list's gap next to the row closes too, or the rows below jump by it when the row goes.
-      const gap = row.parentElement
-        ? parseFloat(getComputedStyle(row.parentElement).rowGap) || 0
-        : 0;
-
-      const side = row.nextElementSibling ? 'marginBottom' : 'marginTop';
-      const shut =
-        row.nextElementSibling || row.previousElementSibling ? gap : 0;
+      // The space that goes with the row closes too, or the rows below jump by it when the row goes.
+      const {side, shut} = spaceWith(row);
 
       const finished = row
         .animate(
@@ -197,7 +239,7 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
   );
 
   // The rows below have already closed the gap; their lists mustn't slide them up again when the row goes.
-  for (const row of rows) remeasureGlide(row);
+  remeasureGlide();
 
   // A row the list kept after all (the archive failed) opens back up.
   setTimeout(() => {

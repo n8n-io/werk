@@ -307,6 +307,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'New worktree…',
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
+      meta: shortcutHint('new-worktree'),
       run: a.newWorktree,
     });
 
@@ -317,6 +318,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Manage worktrees…',
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
+      meta: shortcutHint('manage-worktrees'),
       run: a.manageWorktrees,
     });
 

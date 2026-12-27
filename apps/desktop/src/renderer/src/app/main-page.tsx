@@ -51,6 +51,7 @@ import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {modIcon, ModSlotRenderer, type ModsState} from '@/features/mods';
 import {
+  AllThreadsOverview,
   OverviewPage,
   ProjectPage,
   type ProjectTabId,
@@ -102,6 +103,7 @@ export type MainPageKind =
   | 'context'
   | 'project'
   | 'overview'
+  | 'threads'
   | 'board'
   | 'welcome'
   | 'start-error'
@@ -134,6 +136,8 @@ interface Props {
   /** The element the page scrolls in, shared by every kind. */
   scroller: HTMLElement | null;
   workspace: Workspace;
+  /** The workspace as its lists show it: bots' places and conversations, which live under Bots, left out. */
+  listedWorkspace: Workspace;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
   session: SessionInfo;
@@ -524,6 +528,7 @@ export function MainPage(props: Props): ReactNode {
             key={project.id}
             project={project}
             onEditProject={() => nav.openProject(project)}
+            onOpenThread={nav.openThread}
             // Runs of the old automations are listed with the bot that took each over.
             threads={workspace.threads.filter(
               t =>
@@ -534,6 +539,22 @@ export function MainPage(props: Props): ReactNode {
             )}
           />
         )
+      );
+
+    case 'threads':
+      return (
+        <AllThreadsOverview
+          onOpenThread={nav.openThread}
+          truncated={Boolean(props.listedWorkspace.threadsTruncated)}
+          projects={props.listedWorkspace.projects}
+          newThreadIn={props.listedWorkspace.projects.find(
+            p => p.id === project?.id,
+          )}
+          // As Recent lists them: a review, a bot's own thread and an old automation's run each open from elsewhere.
+          threads={props.listedWorkspace.threads.filter(
+            t => !t.automationId && !t.reviewOf && !t.privateTo,
+          )}
+        />
       );
 
     case 'board':

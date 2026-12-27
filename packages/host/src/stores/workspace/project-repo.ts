@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
+import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -87,6 +88,8 @@ export class ProjectRepo {
 
     return {
       ...rest,
+      // Names saved before they were capitalized show capitalized too.
+      name: workspaceName(rest.name),
       // Projects saved a plain list before there was an account-wide setting, and it replaced the default.
       ...(worktreeCopy && {
         worktreeCopy: Array.isArray(worktreeCopy)
@@ -128,7 +131,7 @@ export class ProjectRepo {
 
     const project: StoredProject = {
       id: randomUUID(),
-      name: input.name.trim() || sources[0]?.name || 'Untitled',
+      name: workspaceName(input.name.trim() || sources[0]?.name || 'Untitled'),
       sources,
       ...(icon && {icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
@@ -169,7 +172,10 @@ export class ProjectRepo {
     if (!project) throw new Error('Project not found');
     const sources = normalizeSources(input.sources, project.sources);
     const changed = JSON.stringify(sources) !== JSON.stringify(project.sources);
-    project.name = input.name.trim() || sources[0]?.name || project.name;
+    project.name = workspaceName(
+      input.name.trim() || sources[0]?.name || project.name,
+    );
+
     project.sources = sources;
     if (input.icon) project.icon = input.icon;
     else if (input.icon === null) delete project.icon;

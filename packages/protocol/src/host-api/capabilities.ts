@@ -159,6 +159,11 @@ export interface HostCapabilities {
    * theirs to use. A local host always is.
    */
   ownMachine?: boolean;
+  /**
+   * A remote host's folder for workspaces (one person's server with `N8N_WERK_FOLDERS`): workspaces can be folders
+   * inside it, typed in as paths since the browser can't pick folders on the server. Absent elsewhere.
+   */
+  serverFolders?: string;
 }
 
 const localInvokes: ReadonlySet<string> = new Set(LOCAL_ONLY_INVOKES);

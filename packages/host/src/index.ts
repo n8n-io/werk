@@ -44,6 +44,7 @@ export {
   threadPagesRoot,
 } from './canvas/preview-files.ts';
 export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
+export {insideFoldersRoot} from './folders-root.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {

@@ -3,13 +3,23 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import {copyFile} from 'node:fs/promises';
-import {dirname, isAbsolute, join, posix, relative} from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 
 import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 import type {Sandbox} from '@n8n-werk/sandbox';
@@ -90,17 +100,43 @@ export function ensurePagesIgnored(projectDir: string): void {
 export function isInside(parent: string, child: string): boolean {
   const rel = relative(parent, child);
 
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
 }
 
-/** The real path of something that may not exist yet, resolving as much of it as does. */
-export function realish(p: string): string {
+const MAX_SYMLINK_DEPTH = 40;
+
+/**
+ * The real path of something that may not exist yet, resolving as much of it as does — including dangling symlinks and
+ * canonical filesystem casing on macOS/Windows.
+ */
+export function realish(p: string, depth = 0): string {
   try {
-    return realpathSync(p);
+    // realpathSync.native resolves symlinks, canonical APFS casing on macOS, and Windows 8.3 short names.
+    return realpathSync.native(p);
   } catch {
+    // A dangling symlink fails realpathSync with ENOENT even though the link itself exists; follow its target so
+    // containment checks see where it actually points instead of treating it as a plain folder inside the parent.
+    if (depth < MAX_SYMLINK_DEPTH) {
+      try {
+        const link = lstatSync(p, {throwIfNoEntry: false});
+
+        if (link?.isSymbolicLink()) {
+          const target = readlinkSync(p);
+          const base = realish(dirname(p), depth + 1);
+
+          return realish(resolve(base, target), depth + 1);
+        }
+      } catch {
+        // Fall through to parent resolution on ELOOP, ENOTDIR, or concurrent removal.
+      }
+    }
+
     const parent = dirname(p);
 
-    return parent === p ? p : join(realish(parent), p.slice(parent.length + 1));
+    return parent === p ? p : join(realish(parent, depth), basename(p));
   }
 }
 

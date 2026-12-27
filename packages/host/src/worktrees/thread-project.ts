@@ -19,6 +19,7 @@ import type {
 } from '@n8n-werk/protocol';
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
 import {isProjectGlyph} from '@n8n-werk/protocol/host-api/project-icons';
+import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
@@ -29,6 +30,7 @@ import {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {assertInsideFoldersRoot} from '../folders-root';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import {nameOf, placementOf} from './worktree-service';
@@ -571,10 +573,13 @@ export function threadProjectHost(
           const trimmed = input.name.trim();
           if (!trimmed) throw new Error('Workspace name cannot be empty.');
 
-          if (trimmed !== target.name) {
-            nextName = trimmed;
-            update.name = trimmed;
-            changes.push({label: 'Name', before: target.name, after: trimmed});
+          // Compared as it will be saved, so a change only of case the store undoes isn't offered.
+          const named = workspaceName(trimmed);
+
+          if (named !== target.name) {
+            nextName = named;
+            update.name = named;
+            changes.push({label: 'Name', before: target.name, after: named});
           }
         }
 
@@ -753,6 +758,7 @@ export function threadProjectHost(
             }
 
             if (!isDir) throw new Error(`Path is not a directory: "${abs}".`);
+            assertInsideFoldersRoot(ctx.env?.foldersRoot, abs);
             const canonical = real(abs);
 
             if (!seenDirs.has(canonical)) {
@@ -1072,6 +1078,7 @@ export function threadProjectHost(
         }
 
         if (!isDir) throw new Error(`Path is not a directory: "${abs}".`);
+        assertInsideFoldersRoot(ctx.env?.foldersRoot, abs);
         const canonical = real(abs);
 
         if (!seenDirs.has(canonical)) {
@@ -1122,7 +1129,7 @@ export function threadProjectHost(
           : undefined) ||
         'Untitled';
 
-      const name = input.name?.trim() || defaultName;
+      const name = workspaceName(input.name?.trim() || defaultName);
 
       const canMove = t.placement !== 'cloud' && resolvedDirs.length > 0;
       const move = canMove ? Boolean(input.move) : false;
@@ -1162,6 +1169,13 @@ export function threadProjectHost(
           patch.machineSize !== undefined;
 
         if (hasProjectFields) {
+          if (patch.sources) {
+            for (const s of patch.sources) {
+              if (s.kind === 'folder')
+                assertInsideFoldersRoot(ctx.env?.foldersRoot, s.path);
+            }
+          }
+
           const sources: SourceInput[] =
             patch.sources ??
             target.sources.map(s =>
@@ -1289,6 +1303,9 @@ export function threadProjectHost(
           throw new Error(
             'This host runs every thread in the cloud, so workspaces are git repositories, not folders.',
           );
+        for (const s of sources)
+          if (s.kind === 'folder')
+            assertInsideFoldersRoot(ctx.env?.foldersRoot, s.path);
 
         // If the single folder is a checkout of an unbound account project, bind it instead of duplicating.
         let project = undefined as ReturnType<typeof store.project>;
