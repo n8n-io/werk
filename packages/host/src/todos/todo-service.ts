@@ -270,10 +270,14 @@ export class TodoService {
     const linkId = item.externalId ?? item.id;
     const existing = meta.links ?? [];
     const nextLinks = [
-      ...existing.filter(
-        l =>
-          !(l.source === item.source && (l.id === linkId || l.id === item.id)),
-      ),
+      ...existing.filter(l => {
+        if (item.source === 'linear' && l.source === 'linear') return false;
+
+        return !(
+          l.source === item.source &&
+          (l.id === linkId || l.id === item.id)
+        );
+      }),
       {
         source: item.source,
         id: linkId,
@@ -289,7 +293,9 @@ export class TodoService {
 
     this.ctx.store.updateThread(threadId, {
       links: nextLinks,
-      ...(issueId ? {issue: {id: issueId, source: origin}} : {}),
+      ...(issueId
+        ? {issue: {id: issueId, source: origin, provider: 'linear'}}
+        : {}),
     });
   }
 
@@ -297,13 +303,19 @@ export class TodoService {
     const meta = this.ctx.store.thread(threadId);
     if (!meta) return;
     const linkId = item.externalId ?? item.id;
-    const keyLower = item.key?.toLowerCase();
+    const matchKey =
+      item.source === 'plain'
+        ? /^T-\d+$/i.test(item.key ?? '')
+          ? item.key!.toLowerCase()
+          : undefined
+        : item.key?.toLowerCase();
+
     const matches = (l: {source: TodoSourceId; id: string; key?: string}) =>
       l.source === item.source &&
       (l.id === linkId ||
         l.id === item.id ||
-        (keyLower && l.id.toLowerCase() === keyLower) ||
-        (keyLower && l.key?.toLowerCase() === keyLower));
+        (matchKey !== undefined && l.id.toLowerCase() === matchKey) ||
+        (matchKey !== undefined && l.key?.toLowerCase() === matchKey));
 
     const hadLink = (meta.links ?? []).some(matches);
     const currentIssueId = meta.issue?.id ?? null;
@@ -314,11 +326,87 @@ export class TodoService {
         currentIssueId === item.externalId);
 
     if (!hadLink && !clearsIssue) return;
-    const nextLinks = (meta.links ?? []).filter(l => !matches(l));
+
+    const nextLinks =
+      item.source === 'plain'
+        ? (meta.links ?? []).map(l =>
+            matches(l)
+              ? {
+                  ...l,
+                  ...(item.key && !l.key ? {key: item.key} : {}),
+                  origin: 'user' as const,
+                  unlinked: true,
+                }
+              : l,
+          )
+        : (meta.links ?? []).filter(l => !matches(l));
+
     this.ctx.store.updateThread(threadId, {
       ...(meta.links ? {links: nextLinks} : {}),
       ...(clearsIssue ? {issue: {id: null, source: 'user'}} : {}),
     });
+  }
+
+  private clearStoredOverlayLinks(
+    threadId: string,
+    source: TodoSourceId,
+    id?: string | null,
+    excludeTaskId?: string,
+  ): boolean {
+    let changed = false;
+    const idLower = id?.toLowerCase();
+
+    if (source === 'local') {
+      for (const local of this.data.localTasks) {
+        if (local.linkedThreadId !== threadId || local.id === excludeTaskId) {
+          continue;
+        }
+
+        if (idLower && local.id.toLowerCase() !== idLower) continue;
+        local.linkedThreadId = null;
+        changed = true;
+      }
+
+      return changed;
+    }
+
+    const cachedByExternalId = new Map<string, string | undefined>();
+
+    for (const rec of this.data.remoteCache[source] ?? []) {
+      cachedByExternalId.set(rec.externalId, rec.key);
+    }
+
+    for (const [taskId, overlay] of Object.entries(this.data.overlays)) {
+      if (overlay.linkedThreadId !== threadId || taskId === excludeTaskId) {
+        continue;
+      }
+
+      const parsed = parseRemoteTaskId(taskId);
+      if (!parsed || parsed.source !== source) continue;
+
+      if (idLower) {
+        const cachedKey = cachedByExternalId.get(parsed.externalId);
+        const matchKey =
+          source === 'plain'
+            ? /^T-\d+$/i.test(cachedKey ?? '')
+              ? cachedKey!.toLowerCase()
+              : undefined
+            : cachedKey?.toLowerCase();
+
+        if (
+          taskId.toLowerCase() !== idLower &&
+          parsed.externalId.toLowerCase() !== idLower &&
+          matchKey !== idLower
+        ) {
+          continue;
+        }
+      }
+
+      overlay.linkedThreadId = null;
+      changed = true;
+    }
+
+    return changed;
   }
 
   async linkThread(taskId: string, threadId: string): Promise<TodoItem> {
@@ -329,6 +417,11 @@ export class TodoService {
 
     if (prevThreadId && prevThreadId !== threadId) {
       this.detachLinkFromThread(prevThreadId, item);
+    }
+
+    // A thread has a single active Linear issue: clear any previous Linear task overlay on this thread.
+    if (item.source === 'linear') {
+      this.clearStoredOverlayLinks(threadId, 'linear', undefined, item.id);
     }
 
     this.setLinkedThread(item.id, threadId);
@@ -346,25 +439,7 @@ export class TodoService {
     source: TodoSourceId,
     id?: string | null,
   ): Promise<void> {
-    const all = this.snapshot().tasks;
-    let changed = false;
-    const idLower = id?.toLowerCase();
-
-    for (const item of all) {
-      if (item.linkedThreadId !== threadId || item.source !== source) continue;
-
-      if (
-        idLower &&
-        item.id.toLowerCase() !== idLower &&
-        item.externalId?.toLowerCase() !== idLower &&
-        item.key?.toLowerCase() !== idLower
-      ) {
-        continue;
-      }
-
-      this.setLinkedThread(item.id, null);
-      changed = true;
-    }
+    const changed = this.clearStoredOverlayLinks(threadId, source, id);
 
     if (changed) {
       await this.save();
@@ -898,8 +973,29 @@ export class TodoService {
     const localIdx = this.data.localTasks.findIndex(t => t.id === id);
 
     if (localIdx >= 0) {
+      const removed = this.data.localTasks[localIdx]!;
       this.data.localTasks.splice(localIdx, 1);
+
+      let threadsChanged = false;
+
+      for (const t of this.ctx.store.threads) {
+        const links = t.links;
+
+        if (!links?.some(l => l.source === 'local' && l.id === removed.id)) {
+          continue;
+        }
+
+        this.ctx.store.updateThread(t.id, {
+          links: links.filter(
+            l => !(l.source === 'local' && l.id === removed.id),
+          ),
+        });
+
+        threadsChanged = true;
+      }
+
       await this.save();
+      if (threadsChanged) this.ctx.broadcastWorkspace();
       this.emitChanged();
 
       return;

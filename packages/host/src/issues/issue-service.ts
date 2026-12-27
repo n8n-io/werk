@@ -511,16 +511,25 @@ export function issueService(
         }
       }
 
+      const realPlainKey = (k?: string): string | undefined =>
+        k && /^T-\d+$/i.test(k) ? k.toUpperCase() : undefined;
+
       const matchesRef = (
         l: ThreadTaskLink,
         id: string,
         key?: string,
-      ): boolean =>
-        l.source === 'plain' &&
-        (l.id === id ||
-          (key !== undefined && l.key?.toUpperCase() === key.toUpperCase()) ||
-          l.id.toUpperCase() === (key ?? '').toUpperCase() ||
-          l.key?.toUpperCase() === id.toUpperCase());
+      ): boolean => {
+        if (l.source !== 'plain') return false;
+        if (l.id === id) return true;
+        const rk = realPlainKey(key);
+        const lk = realPlainKey(l.key);
+
+        return Boolean(
+          (rk && lk && rk === lk) ||
+          (rk && l.id.toUpperCase() === rk) ||
+          (lk && id.toUpperCase() === lk),
+        );
+      };
 
       for (const ref of refs) {
         const current = ctx.store.thread(t.id)?.links ?? t.links ?? [];
@@ -588,13 +597,17 @@ export function issueService(
         if (link.unlinked || link.source === 'linear') continue;
         const mapKey = `${link.source}:${link.id}`;
         if (out[mapKey]) continue;
-        const todo = todos.find(
-          item =>
-            item.source === link.source &&
-            (item.id === link.id ||
-              item.externalId === link.id ||
-              (item.key && item.key.toLowerCase() === link.id.toLowerCase())),
-        );
+        const todo =
+          todos.find(
+            item =>
+              item.source === link.source &&
+              (item.id === link.id ||
+                item.externalId === link.id ||
+                (item.key && item.key.toLowerCase() === link.id.toLowerCase())),
+          ) ??
+          (typeof ctx.todos?.getTask === 'function'
+            ? ctx.todos.getTask(link.id, link.source)
+            : null);
 
         if (todo) {
           out[mapKey] = todoToLinkedTask(todo);
@@ -658,11 +671,25 @@ export function issueService(
       )
         broadcast = true;
 
-      // Archived threads aren't read on every poll; the renderer names the one whose Issue tab is open.
+      // Archived threads aren't read on every poll; the renderer names the one whose Tasks tab is open.
+      const extraArchived = include
+        .filter(ref => ref.startsWith('thread:'))
+        .map(ref => ctx.store.thread(ref.slice('thread:'.length)))
+        .filter(
+          (t): t is ThreadMeta =>
+            Boolean(t) &&
+            t!.projectId === projectId &&
+            t!.placement === placement &&
+            Boolean(t!.archivedAt),
+        );
+
       const ids = [
         ...new Set([
           ...own().flatMap(t => (t.issue?.id ? [t.issue.id] : [])),
-          ...include.flatMap(ref => parseIssueRef(ref) ?? []),
+          ...extraArchived.flatMap(t => (t.issue?.id ? [t.issue.id] : [])),
+          ...include.flatMap(ref =>
+            ref.startsWith('thread:') ? [] : (parseIssueRef(ref) ?? []),
+          ),
         ]),
       ];
 
@@ -688,7 +715,21 @@ export function issueService(
 
     if (broadcast) ctx.broadcastWorkspace();
 
-    const linkedTasks = await resolveLinkedTasks(own());
+    const extraArchivedForTasks = include
+      .filter(ref => ref.startsWith('thread:'))
+      .map(ref => ctx.store.thread(ref.slice('thread:'.length)))
+      .filter(
+        (t): t is ThreadMeta =>
+          Boolean(t) &&
+          t!.projectId === projectId &&
+          t!.placement === placement &&
+          Boolean(t!.archivedAt),
+      );
+
+    const linkedTasks = await resolveLinkedTasks([
+      ...own(),
+      ...extraArchivedForTasks,
+    ]);
 
     return {
       issues: issuesMap,
@@ -708,6 +749,7 @@ export function issueService(
         'Give a Linear issue ID, like ENG-123, or a link to the issue.',
       );
 
+    const prevLinearId = meta.issue?.id ?? null;
     const existing = (meta.links ?? []).filter(l => l.source !== 'linear');
     const nextLinks: ThreadTaskLink[] = id
       ? [...existing, {source: 'linear', id, key: id, origin: 'user'}]
@@ -718,8 +760,12 @@ export function issueService(
       ...(meta.links || id ? {links: nextLinks} : {}),
     });
 
-    if (id === null && typeof ctx.todos?.clearOverlayLink === 'function') {
-      void ctx.todos.clearOverlayLink(threadId, 'linear');
+    if (typeof ctx.todos?.clearOverlayLink === 'function') {
+      if (id === null) {
+        void ctx.todos.clearOverlayLink(threadId, 'linear');
+      } else if (prevLinearId && prevLinearId !== id) {
+        void ctx.todos.clearOverlayLink(threadId, 'linear', prevLinearId);
+      }
     }
 
     ctx.broadcastWorkspace();
@@ -754,9 +800,11 @@ export function issueService(
 
     if (plainRef) {
       const resolved = await fetchPlainTask(plainRef.id);
+      const latestMeta = ctx.store.thread(threadId);
+      if (!latestMeta) throw new Error('Thread not found.');
       const id = resolved?.id ?? plainRef.id;
       const key = resolved?.key ?? input.key ?? plainRef.key ?? id;
-      const existing = (meta.links ?? []).filter(
+      const existing = (latestMeta.links ?? []).filter(
         l => !(l.source === 'plain' && (l.id === id || l.id === plainRef.id)),
       );
 

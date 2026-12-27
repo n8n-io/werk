@@ -3,6 +3,7 @@ import {describe, it} from 'node:test';
 
 import {issueService} from '../src/issues/issue-service.js';
 import {mapPlainThread, plainResolver} from '../src/link-previews/plain.js';
+import type {ThreadMeta} from '../src/stores/workspace/types.js';
 import type {StoredThreadMeta} from '../src/stores/workspace/types.js';
 import {
   extractPlainRefs,
@@ -133,6 +134,63 @@ describe('Plain adapter safety & parsing', () => {
     );
 
     assert.equal(miss, null);
+  });
+
+  it('filters Plain sync to current user when scope is assigned-to-me', async () => {
+    const calls: Array<{tool: string; args: Record<string, unknown>}> = [];
+    const fakeMcp = {
+      server: () => ({
+        tools: [{name: 'get_current_user'}, {name: 'list_threads'}],
+      }),
+      callToolRaw: async (
+        _srv: string,
+        tool: string,
+        args: Record<string, unknown>,
+      ) => {
+        calls.push({tool, args});
+
+        if (tool === 'get_current_user') {
+          return {
+            ok: true,
+            text: JSON.stringify({user: {id: 'u_me', fullName: 'Sam Patel'}}),
+          };
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {
+                id: 'th_mine',
+                ref: 'T-101',
+                title: 'Mine',
+                status: 'TODO',
+                assignedTo: {id: 'u_me', fullName: 'Sam Patel'},
+              },
+              {
+                id: 'th_other',
+                ref: 'T-102',
+                title: 'Someone else',
+                status: 'TODO',
+                assignedTo: {id: 'u_other', fullName: 'Alex Lee'},
+              },
+            ],
+          }),
+        };
+      },
+    } as never;
+
+    const synced = await TODO_ADAPTERS.plain.sync(fakeMcp, {
+      ...SOURCE_META.plain.defaultConfig,
+      scope: 'assigned-to-me',
+    });
+
+    assert.equal(synced.items.length, 1);
+    assert.equal(synced.items[0]?.externalId, 'th_mine');
+    assert.deepEqual(
+      calls.find(c => c.tool === 'list_threads')?.args.assignedToUser,
+      ['u_me'],
+    );
   });
 });
 
@@ -288,6 +346,139 @@ describe('Multi-task linking & backward compatibility', () => {
     assert.equal(
       t.links?.filter(l => l.source === 'plain' && !l.unlinked).length,
       1,
+    );
+  });
+
+  it('clears previous Linear overlay when replacing a Linear issue', () => {
+    const cleared: Array<{
+      threadId: string;
+      source: string;
+      id?: string | null;
+    }> = [];
+
+    const threads: ThreadMeta[] = [
+      {
+        id: 't1',
+        projectId: 'p1',
+        worktreeId: null,
+        placement: 'local',
+        title: 'Linear swap',
+        createdAt: 1,
+        updatedAt: 1,
+        issue: {id: 'ENG-1', source: 'user', provider: 'linear'},
+        links: [{source: 'linear', id: 'ENG-1', key: 'ENG-1', origin: 'user'}],
+      },
+    ];
+
+    const svc = issueService({
+      store: {
+        projects: [{id: 'p1', name: 'Demo', path: '/tmp/demo', worktrees: []}],
+        project: () => ({
+          id: 'p1',
+          name: 'Demo',
+          path: '/tmp/demo',
+          worktrees: [],
+        }),
+        threads,
+        thread: (id: string) => threads.find(t => t.id === id),
+        updateThread: (id: string, patch: Partial<ThreadMeta>) => {
+          const t = threads.find(x => x.id === id);
+          if (t) Object.assign(t, patch);
+        },
+        updateWorktree: () => {},
+      } as never,
+      threads: {
+        cachedEvents: () => [],
+        peekEvents: async () => [],
+      } as never,
+      todos: {
+        clearOverlayLink: async (
+          threadId: string,
+          source: string,
+          id?: string | null,
+        ) => {
+          cleared.push({threadId, source, id});
+        },
+      } as never,
+      broadcastWorkspace: () => {},
+    });
+
+    svc.setThreadIssue('t1', 'ENG-2');
+    assert.deepEqual(cleared, [
+      {threadId: 't1', source: 'linear', id: 'ENG-1'},
+    ]);
+
+    assert.equal(threads[0]!.issue?.id, 'ENG-2');
+  });
+
+  it('resolves non-Linear linked tasks for selected archived threads via include', async () => {
+    const threads: ThreadMeta[] = [
+      {
+        id: 't_arch',
+        projectId: 'p1',
+        worktreeId: null,
+        placement: 'local',
+        title: 'Archived thread',
+        createdAt: 1,
+        updatedAt: 1,
+        archivedAt: 10,
+        links: [{source: 'local', id: 'local_1', origin: 'user'}],
+      },
+    ];
+
+    const svc = issueService({
+      store: {
+        projects: [{id: 'p1', name: 'Demo', path: '/tmp/demo', worktrees: []}],
+        project: () => ({
+          id: 'p1',
+          name: 'Demo',
+          path: '/tmp/demo',
+          worktrees: [],
+        }),
+        threads,
+        thread: (id: string) => threads.find(t => t.id === id),
+        updateThread: () => {},
+        updateWorktree: () => {},
+      } as never,
+      threads: {
+        cachedEvents: () => [],
+        peekEvents: async () => [],
+      } as never,
+      todos: {
+        getTask: (id: string) =>
+          id === 'local_1'
+            ? {
+                id: 'local_1',
+                source: 'local',
+                title: 'Archived local task',
+                completed: false,
+                plannedFor: null,
+                updatedAt: 1,
+                capabilities: {
+                  canComplete: true,
+                  canUpdateTitle: true,
+                  canUpdateNotes: true,
+                  canChangeStatus: false,
+                  canDelete: true,
+                  canCreate: true,
+                  canComment: false,
+                  canChangeDue: false,
+                },
+              }
+            : null,
+        snapshot: () => ({
+          tasks: [],
+          sources: [],
+          lastSyncedAt: 0,
+        }),
+      } as never,
+      broadcastWorkspace: () => {},
+    });
+
+    const res = await svc.getProjectIssues('p1', 'local', ['thread:t_arch']);
+    assert.equal(
+      res.linkedTasks?.['local:local_1']?.title,
+      'Archived local task',
     );
   });
 });

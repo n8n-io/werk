@@ -5008,112 +5008,138 @@ export class ModManager {
           return Boolean(!result.cancelled && result.value === true);
         },
       }),
-      tasks: {
-        list: (filter?: ModTaskFilter) => {
-          requirePerm('tasks.read');
+      tasks: (() => {
+        const sanitizeTask = (item: TodoItem): TodoItem => {
+          const cloned = structuredClone(item);
 
-          return this.deps.tasks?.list(filter) ?? [];
-        },
-        get: (id: string) => {
-          requirePerm('tasks.read');
-
-          if (typeof id !== 'string' || !id.trim()) {
-            throw new Error('tasks.get: id must be a non-empty string.');
+          if (cloned.thread && !perms.has('threads.events')) {
+            delete cloned.thread.summary;
           }
 
-          return this.deps.tasks?.get(id.trim());
-        },
-        forThread: (threadId: string) => {
-          requirePerm('tasks.read');
+          return cloned;
+        };
 
-          if (typeof threadId !== 'string' || !threadId.trim()) {
-            throw new Error(
-              'tasks.forThread: threadId must be a non-empty string.',
+        return {
+          list: (filter?: ModTaskFilter) => {
+            requirePerm('tasks.read');
+
+            return (this.deps.tasks?.list(filter) ?? []).map(sanitizeTask);
+          },
+          get: (id: string) => {
+            requirePerm('tasks.read');
+
+            if (typeof id !== 'string' || !id.trim()) {
+              throw new Error('tasks.get: id must be a non-empty string.');
+            }
+
+            const item = this.deps.tasks?.get(id.trim());
+
+            return item ? sanitizeTask(item) : undefined;
+          },
+          forThread: (threadId: string) => {
+            requirePerm('tasks.read');
+
+            if (typeof threadId !== 'string' || !threadId.trim()) {
+              throw new Error(
+                'tasks.forThread: threadId must be a non-empty string.',
+              );
+            }
+
+            return (this.deps.tasks?.forThread(threadId.trim()) ?? []).map(
+              sanitizeTask,
             );
-          }
+          },
+          create: async (input: TodoCreateInput) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
 
-          return this.deps.tasks?.forThread(threadId.trim()) ?? [];
-        },
-        create: async (input: TodoCreateInput) => {
-          requirePerm('tasks.write');
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.create is not available in this host environment.',
+              );
+            }
 
-          if (!this.deps.tasks) {
-            throw new Error(
-              'tasks.create is not available in this host environment.',
+            const parsed = TodoCreateInput.parse(input);
+
+            if (parsed.runInLoop) {
+              throw new Error(
+                'tasks.create: runInLoop is not supported in the mod Tasks API. Create a mod-owned thread via ctx.threads.create and link it with ctx.tasks.linkThread instead.',
+              );
+            }
+
+            return sanitizeTask(await this.deps.tasks.create(parsed));
+          },
+          update: async (id: string, patch: Omit<TodoUpdateInput, 'id'>) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
+
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.update is not available in this host environment.',
+              );
+            }
+
+            if (typeof id !== 'string' || !id.trim()) {
+              throw new Error('tasks.update: id must be a non-empty string.');
+            }
+
+            const parsed = TodoUpdateInput.parse({...patch, id: id.trim()});
+
+            return sanitizeTask(await this.deps.tasks.update(parsed));
+          },
+          linkThread: async (taskId: string, threadId: string) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
+
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.linkThread is not available in this host environment.',
+              );
+            }
+
+            if (typeof taskId !== 'string' || !taskId.trim()) {
+              throw new Error('tasks.linkThread: taskId is required.');
+            }
+
+            if (typeof threadId !== 'string' || !threadId.trim()) {
+              throw new Error('tasks.linkThread: threadId is required.');
+            }
+
+            return sanitizeTask(
+              await this.deps.tasks.linkThread(taskId.trim(), threadId.trim()),
             );
-          }
+          },
+          unlinkThread: async (taskId: string) => {
+            requirePerm('tasks.write');
+            requirePerm('tasks.read');
 
-          const parsed = TodoCreateInput.parse(input);
+            if (!this.deps.tasks) {
+              throw new Error(
+                'tasks.unlinkThread is not available in this host environment.',
+              );
+            }
 
-          if (parsed.runInLoop) {
-            requirePerm('threads.create');
-          }
+            if (typeof taskId !== 'string' || !taskId.trim()) {
+              throw new Error('tasks.unlinkThread: taskId is required.');
+            }
 
-          return this.deps.tasks.create(parsed);
-        },
-        update: async (id: string, patch: Omit<TodoUpdateInput, 'id'>) => {
-          requirePerm('tasks.write');
-
-          if (!this.deps.tasks) {
-            throw new Error(
-              'tasks.update is not available in this host environment.',
+            return sanitizeTask(
+              await this.deps.tasks.unlinkThread(taskId.trim()),
             );
-          }
+          },
+          onChange: fn => {
+            requirePerm('tasks.read');
 
-          if (typeof id !== 'string' || !id.trim()) {
-            throw new Error('tasks.update: id must be a non-empty string.');
-          }
+            if (typeof fn !== 'function') {
+              throw new Error('tasks.onChange: callback must be a function.');
+            }
 
-          const parsed = TodoUpdateInput.parse({...patch, id: id.trim()});
+            active.taskChangeHandlers.add(fn);
 
-          return this.deps.tasks.update(parsed);
-        },
-        linkThread: async (taskId: string, threadId: string) => {
-          requirePerm('tasks.write');
-
-          if (!this.deps.tasks) {
-            throw new Error(
-              'tasks.linkThread is not available in this host environment.',
-            );
-          }
-
-          if (typeof taskId !== 'string' || !taskId.trim()) {
-            throw new Error('tasks.linkThread: taskId is required.');
-          }
-
-          if (typeof threadId !== 'string' || !threadId.trim()) {
-            throw new Error('tasks.linkThread: threadId is required.');
-          }
-
-          return this.deps.tasks.linkThread(taskId.trim(), threadId.trim());
-        },
-        unlinkThread: async (taskId: string) => {
-          requirePerm('tasks.write');
-
-          if (!this.deps.tasks) {
-            throw new Error(
-              'tasks.unlinkThread is not available in this host environment.',
-            );
-          }
-
-          if (typeof taskId !== 'string' || !taskId.trim()) {
-            throw new Error('tasks.unlinkThread: taskId is required.');
-          }
-
-          return this.deps.tasks.unlinkThread(taskId.trim());
-        },
-        onChange: fn => {
-          requirePerm('tasks.read');
-
-          if (typeof fn !== 'function') {
-            throw new Error('tasks.onChange: callback must be a function.');
-          }
-
-          active.taskChangeHandlers.add(fn);
-
-          return () => active.taskChangeHandlers.delete(fn);
-        },
-      },
+            return () => active.taskChangeHandlers.delete(fn);
+          },
+        };
+      })(),
       log: {
         info: (...args) => {
           console.info(`[mod:${modId}]`, ...args);

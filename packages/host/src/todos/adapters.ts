@@ -1210,13 +1210,48 @@ const plainAdapter: TodoAdapter = {
     ]);
 
     const args: Record<string, unknown> = {first: 30, limit: 30};
+    let currentUserId: string | undefined;
+    let currentUserName: string | undefined;
+    const scope = config.scope ?? 'assigned-to-me';
 
-    if (
-      config.scope &&
-      config.scope !== 'all' &&
-      config.scope !== 'assigned-to-me'
-    ) {
-      args.query = config.scope;
+    if (scope === 'assigned-to-me') {
+      const meTool = findPlainTool(mcp, server, [
+        'get_current_user',
+        'getCurrentUser',
+        'current_user',
+        'me',
+        'whoami',
+      ]);
+
+      if (meTool) {
+        const meRes = await mcp.callToolRaw(server, meTool, {});
+
+        if (meRes.ok) {
+          const meParsed = parseJsonLoose(meRes.text, meRes.structuredContent);
+          const meObj =
+            asRecord(asRecord(meParsed)?.user) ??
+            asRecord(asRecord(asRecord(meParsed)?.data)?.myUser) ??
+            asRecord(asRecord(meParsed)?.myUser) ??
+            asRecord(meParsed);
+
+          currentUserId = asString(meObj?.id);
+          currentUserName =
+            asString(meObj?.fullName) ??
+            asString(meObj?.publicName) ??
+            asString(meObj?.email);
+        }
+      }
+
+      if (currentUserId) {
+        args.assignedToUser = [currentUserId];
+        args.assignedToUserId = currentUserId;
+        args.filters = {assignedToUser: [currentUserId]};
+      } else {
+        args.assignedToMe = true;
+        args.assignee = 'me';
+      }
+    } else if (scope !== 'all') {
+      args.query = scope;
     }
 
     const res = await mcp.callToolRaw(server, tool, args);
@@ -1236,7 +1271,20 @@ const plainAdapter: TodoAdapter = {
     for (const row of rows) {
       const node = asRecord(row)?.node ?? row;
       const rec = parsePlainThreadRecord(node);
-      if (rec) items.push(rec);
+      if (!rec) continue;
+
+      if (scope === 'assigned-to-me' && (currentUserId || currentUserName)) {
+        const assignedTo = asRecord(asRecord(node)?.assignedTo);
+        const assignedId = asString(assignedTo?.id);
+        const matchesId = currentUserId && assignedId === currentUserId;
+        const matchesName =
+          currentUserName &&
+          rec.assignee?.toLowerCase() === currentUserName.toLowerCase();
+
+        if (!matchesId && !matchesName) continue;
+      }
+
+      items.push(rec);
     }
 
     return {items, connectionState: 'connected'};
