@@ -26,6 +26,7 @@ import {
 import type {
   ThreadContext,
   ThreadStatus,
+  ToolCallDetail,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {type ImageCodec, passthroughImages} from '../env';
@@ -38,6 +39,14 @@ import type {
   ThreadMeta,
   WorkspaceStore,
 } from '../stores/workspace-store';
+import {
+  ARTIFACT_CALL_TOOLS,
+  extractToolCallDetail,
+  hasOmittedDetails,
+  normalizeEventCallIds,
+  projectEventsForView,
+  trimTailToByteBudget,
+} from '../stores/workspace/event-compaction';
 import {INITIAL_EVENT_TAIL} from '../views/workspace';
 import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
@@ -85,9 +94,9 @@ export function lastMeasuredContextTokens(
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
 /** How long a running turn's write lease stays valid before another host can take over after a crash. */
-const LEASE_TTL_MS = 60_000;
+export const TURN_LEASE_TTL_MS = 45_000;
 /** How often a running turn renews its write lease. */
-const LEASE_RENEW_MS = 20_000;
+const TURN_LEASE_RENEW_MS = 15_000;
 
 interface LiveThread {
   session: Session | null;
@@ -99,6 +108,8 @@ interface LiveThread {
   status: ThreadStatus;
   /** Cards (questions, approvals) the running turn is waiting on the user to answer, by request id. */
   asking: Set<string>;
+  /** Raw callIds for artifact tools (show_page, show_code_guide) whose previewKey depends on the original ID. */
+  artifactCallIds?: Set<string>;
   /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
@@ -115,6 +126,8 @@ interface LiveThread {
   writing: boolean;
   /** Just created empty on this host; avoids redundant DB reads before its first turn. */
   fresh?: boolean;
+  /** True when loaded while another host held a write lease over an unrecovered journal; re-check recovery on next access. */
+  deferredRecovery?: boolean;
   /** Periodic lease-renewal timer while a turn is running. */
   leaseTimer?: ReturnType<typeof setInterval>;
   renewal?: Promise<void>;
@@ -266,9 +279,15 @@ export class ThreadRegistry {
     omittedFinishedTurns: number;
   }> {
     // Fast path 1: already in live — return immediately (stale-while-revalidate in background for idle hits).
+    // Never serve a deferred-recovery snapshot from cache when idle, so lease expiry triggers recovery immediately.
     const existing = this.live.get(id);
 
-    if (existing) {
+    if (
+      existing &&
+      (!existing.deferredRecovery ||
+        existing.session?.running ||
+        existing.writing)
+    ) {
       this.live.delete(id);
       this.live.set(id, existing);
 
@@ -311,13 +330,28 @@ export class ThreadRegistry {
         // Re-check live/loading after the storage await so a late prefetch never overwrites a running session or repopulates tailCache after get().
         const nowLive = this.live.get(id);
 
-        if (nowLive) {
+        if (
+          nowLive &&
+          (!nowLive.deferredRecovery ||
+            nowLive.session?.running ||
+            nowLive.writing)
+        ) {
           return this.sliceEventTail(nowLive.events, limit);
         }
 
+        if (nowLive?.deferredRecovery) {
+          this.live.delete(id);
+        }
+
         if (!this.loading.has(id)) {
-          // Small thread: we got every event, so populate `live` directly for instant warm hits & sends.
-          if (tail.total <= limit && tail.version !== undefined) {
+          // Complete thread with no trimmed turns and no omitted details: populate `live` directly for instant warm hits & sends.
+          // Byte-trimmed or projected tails must stay in `tailCache` so `live` never overwrites full history on save.
+          if (
+            tail.total === tail.events.length &&
+            tail.omittedFinishedTurns === 0 &&
+            tail.version !== undefined &&
+            !hasOmittedDetails(tail.events)
+          ) {
             const t: LiveThread = {
               session: null,
               history: null,
@@ -380,27 +414,52 @@ export class ThreadRegistry {
     all: CoreEvent[],
     limit: number,
   ): {events: CoreEvent[]; total: number; omittedFinishedTurns: number} {
-    if (all.length <= limit) {
-      return {events: all, total: all.length, omittedFinishedTurns: 0};
-    }
-
-    let start = all.length - limit;
-
-    while (start > 0 && all[start]!.type !== 'turn.started') {
-      start--;
-    }
-
+    let start = 0;
     let omittedFinishedTurns = 0;
 
-    for (let i = 0; i < start; i++) {
-      if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+    if (all.length > limit) {
+      start = all.length - limit;
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
     }
 
+    const projected = projectEventsForView(start > 0 ? all.slice(start) : all);
+    const trimmed = trimTailToByteBudget(projected);
+    const hasEarlier = start > 0 || trimmed.events.length < projected.length;
+
     return {
-      events: start > 0 ? all.slice(start) : all,
-      total: all.length,
-      omittedFinishedTurns,
+      events: trimmed.events,
+      total: hasEarlier
+        ? Math.max(all.length, trimmed.events.length + 1)
+        : trimmed.events.length,
+      omittedFinishedTurns: omittedFinishedTurns + trimmed.omittedFinishedTurns,
     };
+  }
+
+  /** Loads full `input` / `output` / `scriptSteps` for a collapsed tool call whose details were omitted from the tail view. */
+  async getToolCallDetail(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<ToolCallDetail | null> {
+    if (seqs.length === 0) return null;
+    const want = new Set(seqs);
+    const existing = this.live.get(id);
+
+    if (existing) {
+      const matched = existing.events.filter(e => want.has(e.seq));
+
+      return extractToolCallDetail(matched);
+    }
+
+    const rows = await this.deps.store.loadThreadEventsBySeqs(id, seqs);
+
+    return extractToolCallDetail(rows);
   }
 
   /**
@@ -464,7 +523,11 @@ export class ThreadRegistry {
     const t = this.live.get(id);
     if (t?.session?.running) return t.events;
     // Held and still the file's version: the copy here is the same (or ahead), so the file isn't read and parsed again.
-    if (t && t.version === (await this.deps.store.threadVersion(id)))
+    if (
+      t &&
+      !t.deferredRecovery &&
+      t.version === (await this.deps.store.threadVersion(id))
+    )
       return t.events;
 
     return this.deps.store.peekEvents(id);
@@ -512,7 +575,11 @@ export class ThreadRegistry {
     const t = this.live.get(id);
     if (t?.session?.running) return t.session.history;
 
-    if (t && t.version === (await this.deps.store.threadVersion(id))) {
+    if (
+      t &&
+      !t.deferredRecovery &&
+      t.version === (await this.deps.store.threadVersion(id))
+    ) {
       if (t.session) return t.session.history;
       if (t.history !== null) return t.history;
     }
@@ -762,8 +829,11 @@ export class ThreadRegistry {
   }
 
   /** The thread's session, created with current settings if it has none. */
-  async session(threadId: string): Promise<Session> {
-    const t = await this.get(threadId);
+  async session(
+    threadId: string,
+    options?: {holdsLease?: boolean},
+  ): Promise<Session> {
+    const t = await this.get(threadId, options);
     if (t.session && !t.updating) return t.session;
     const discovery = this.deps.globalSkillDirs?.(threadId);
 
@@ -892,6 +962,7 @@ export class ThreadRegistry {
         ),
       onEvent: event => this.onSessionEvent(threadId, event),
       onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
+      onApprovalResolved: () => this.flushJournal(threadId),
       memory: {
         ...(typeof harness.memory === 'object' && harness.memory),
         ...(this.deps.longTerm && {
@@ -1039,6 +1110,32 @@ export class ThreadRegistry {
     this.jobs.get(id)?.stopAll();
   }
 
+  /**
+   * Drops a cached deferred-recovery snapshot (and any cached event tail) once a remote write lease ends,
+   * without disturbing a newer local session, an in-flight load, or running background jobs.
+   */
+  invalidateDeferred(id: string): boolean {
+    if (this.loading.has(id)) return false;
+    const existing = this.live.get(id);
+
+    if (existing) {
+      if (
+        !existing.deferredRecovery ||
+        existing.session?.running ||
+        existing.writing
+      ) {
+        return false;
+      }
+
+      this.live.delete(id);
+      this.tailCache.delete(id);
+
+      return true;
+    }
+
+    return this.tailCache.delete(id);
+  }
+
   discard(id: string): void {
     const busy = (this.live.get(id)?.status ?? 'idle') !== 'idle';
     this.stopJobs(id);
@@ -1046,6 +1143,7 @@ export class ThreadRegistry {
     this.outputFiles.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
+    this.tailCache.delete(id);
     this.edits.delete(id);
     this.lastStatus.delete(id);
     // The end of its turn may come after it's gone, and is then ignored: say here that it went quiet.
@@ -1282,15 +1380,19 @@ export class ThreadRegistry {
   private readonly loading = new Map<string, Promise<LiveThread>>();
 
   /** The thread, reloaded if it is idle and another running copy of the app has saved it since. */
-  private async get(id: string): Promise<LiveThread> {
+  private async get(
+    id: string,
+    options?: {holdsLease?: boolean},
+  ): Promise<LiveThread> {
     const existing = this.live.get(id);
 
     if (existing) {
       if (
-        existing.fresh ||
         existing.session?.running ||
         existing.writing ||
-        existing.version === (await this.deps.store.threadVersion(id))
+        (!existing.deferredRecovery &&
+          (existing.fresh ||
+            existing.version === (await this.deps.store.threadVersion(id))))
       ) {
         // Map order is recency order: move it to the end.
         this.live.delete(id);
@@ -1301,10 +1403,28 @@ export class ThreadRegistry {
     }
 
     const inflight = this.loading.get(id);
-    if (inflight) return inflight;
+
+    if (inflight) {
+      const result = await inflight;
+
+      if (!options?.holdsLease || !result.deferredRecovery) return result;
+
+      // A concurrent read without holdsLease saw our own pre-flight lease and deferred recovery;
+      // reload once with ignoreOwnLease so the interrupted turn is recovered before the new turn starts.
+      if (
+        this.live.get(id) === result &&
+        !result.session?.running &&
+        !result.writing
+      ) {
+        this.live.delete(id);
+      }
+    }
 
     const load = (async (): Promise<LiveThread> => {
-      const data = await this.deps.store.loadThreadEvents(id);
+      const data = await this.deps.store.loadThreadEvents(
+        id,
+        options?.holdsLease ? {ignoreOwnLease: true} : undefined,
+      );
 
       const [version, bytes] =
         !data.recovered && data.version !== undefined && data.size !== undefined
@@ -1327,10 +1447,23 @@ export class ThreadRegistry {
         bytes,
         writeQueue: Promise.resolve(),
         writing: false,
+        ...(data.deferredRecovery ? {deferredRecovery: true} : {}),
       };
 
       this.tailCache.delete(id);
       this.live.set(id, t);
+
+      if (data.deferredRecovery) {
+        void this.deps.store.files
+          .leaseInfo(id)
+          .then(info => {
+            this.deps.store.watchLeasedJournal(id, info?.remainingMs);
+          })
+          .catch(() => {
+            this.deps.store.watchLeasedJournal(id);
+          });
+      }
+
       if (this.endLostJobs(id, t.events)) this.persist(id);
       void this.backfillContextBreakdown(id, t);
       this.evict(id);
@@ -1378,10 +1511,20 @@ export class ThreadRegistry {
     }
   }
 
-  private onSessionEvent(threadId: string, event: CoreEvent): void {
+  private onSessionEvent(threadId: string, rawEvent: CoreEvent): void {
     if (this.quitting) return;
     const t = this.live.get(threadId);
     if (!t) return;
+
+    if (
+      rawEvent.type === 'tool.started' &&
+      ARTIFACT_CALL_TOOLS.has(rawEvent.tool) &&
+      typeof rawEvent.callId === 'string'
+    ) {
+      (t.artifactCallIds ??= new Set()).add(rawEvent.callId);
+    }
+
+    const event = normalizeEventCallIds(rawEvent, t.artifactCallIds);
     t.events.push(event);
     this.deps.onEvent(event);
     this.deps.onThreadEvent?.(threadId, event);
@@ -1416,6 +1559,7 @@ export class ThreadRegistry {
           : 'running';
 
     if (event.type === 'turn.started') {
+      t.deferredRecovery = false;
       t.catchUpBefore = this.deps.store.thread(threadId)?.catchUp;
       this.deps.store.updateThread(threadId, {
         updatedAt: Date.now(),
@@ -1428,7 +1572,9 @@ export class ThreadRegistry {
     }
 
     // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
-    if (event.type === 'approval.request') this.journal(threadId);
+    // Record its resolution right away too so crash recovery knows an approved call was cleared to run.
+    if (event.type === 'approval.request' || event.type === 'approval.resolved')
+      this.journal(threadId);
 
     if (event.type === 'turn.finished') {
       // A withdrawn turn leaves no trace: the session already took its message out of the history.
@@ -1522,6 +1668,14 @@ export class ThreadRegistry {
     t.writeQueue = next;
   }
 
+  /** Ensures any buffered events (such as `approval.resolved`) are written to the journal before continuing. */
+  private flushJournal(threadId: string): Promise<void> {
+    this.journal(threadId);
+    const t = this.live.get(threadId);
+
+    return t ? t.writeQueue : Promise.resolve();
+  }
+
   /** Adds the turn's progress since the last save to its journal: how the conversation moved on, and the new events. */
   private journal(threadId: string, checkpoint?: Checkpoint): void {
     if (this.quitting) return;
@@ -1577,9 +1731,19 @@ export class ThreadRegistry {
 
     // Queue initial acquisition ahead of any journal writes so a journal row can't land before its lease exists.
     const acquire = async () => {
-      await this.deps.store
-        .acquireThreadLease(threadId, LEASE_TTL_MS)
+      const stillHeld = await this.deps.store
+        .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
         .catch(() => undefined);
+
+      if (stillHeld === false) {
+        if (t.leaseTimer) {
+          clearInterval(t.leaseTimer);
+          t.leaseTimer = undefined;
+        }
+
+        // Lease was lost (e.g. laptop slept and another device took over): cancel local turn to prevent split-brain writes.
+        void t.session?.cancel();
+      }
     };
 
     t.writeQueue = t.writeQueue.then(acquire, acquire);
@@ -1589,7 +1753,7 @@ export class ThreadRegistry {
         t.renewal = acquire().finally(() => {
           t.renewal = undefined;
         });
-    }, LEASE_RENEW_MS);
+    }, TURN_LEASE_RENEW_MS);
 
     t.leaseTimer.unref?.();
   }

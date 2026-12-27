@@ -81,6 +81,7 @@ type ThreadHandlers = Pick<
   | 'getSession'
   | 'threadEventsSince'
   | 'getEarlierThreadEvents'
+  | 'getToolCallDetail'
   | 'searchThreads'
   | 'send'
   | 'sendMessage'
@@ -560,6 +561,12 @@ export function threadHandlers(
       const allEvents = await ctx.threads.events(threadId);
 
       return earlierEventsPage(allEvents, beforeSeq, limit);
+    },
+
+    async getToolCallDetail(threadId, seqs) {
+      if (!store.thread(threadId)) throw new Error('No such thread.');
+
+      return ctx.threads.getToolCallDetail(threadId, seqs);
     },
 
     searchThreads(query, opts) {

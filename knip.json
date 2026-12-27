@@ -3,6 +3,8 @@
   "ignore": ["**/components/ui/**", ".agents/**"],
   "ignoreBinaries": [
     "ditto",
+    "ipcrm",
+    "ipcs",
     "lipo",
     "pgrep",
     "mkfifo",

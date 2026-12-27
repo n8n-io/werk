@@ -23,7 +23,7 @@ import type {BrowserControl, BrowserPage} from '../env';
 /** Longest a page may take to load, as in the app's browser. */
 const LOAD_TIMEOUT_MS = 30_000;
 /** How long an action waits to see whether it started a navigation, and then for the new page to load. */
-const NAV_DETECT_MS = 80;
+const NAV_DETECT_MS = 250;
 const SETTLE_MS = 5_000;
 const WAIT_FOR_DEFAULT_MS = 5_000;
 /** The size the app's browser lays out a page it isn't showing at. */
@@ -150,17 +150,96 @@ export class PlaywrightBrowser {
 
   /** The thread's tab, as the agent's browser tools drive it. */
   forThread(threadId: string): BrowserControl {
-    const info = async (page: Page): Promise<BrowserPage> => ({
-      url: page.url(),
-      title: await page.title().catch(() => ''),
-    });
+    const info = async (page: Page): Promise<BrowserPage> => {
+      let title = '';
 
-    /** Waits for a navigation the action may have started to load, as the app's browser does. */
-    const settle = async (page: Page) => {
-      await page.waitForTimeout(NAV_DETECT_MS);
-      await page
-        .waitForLoadState('load', {timeout: SETTLE_MS})
-        .catch(() => undefined);
+      try {
+        title = await page.title();
+      } catch (err) {
+        if (/Execution context was destroyed|navigat/i.test(String(err))) {
+          await page
+            .waitForLoadState('domcontentloaded', {timeout: SETTLE_MS})
+            .catch(() => undefined);
+
+          title = await page.title().catch(() => '');
+        }
+      }
+
+      return {url: page.url(), title};
+    };
+
+    /** Runs an action and waits for any navigation it starts to load, as the app's browser does. */
+    const runAndSettle = async (page: Page, action: () => Promise<unknown>) => {
+      let requested = false;
+      let navigated = false;
+      let loaded = false;
+      let resolveDetect: (() => void) | null = null;
+      let resolveNavigated: (() => void) | null = null;
+
+      const onRequest = (req: {
+        isNavigationRequest: () => boolean;
+        frame: () => unknown;
+      }) => {
+        if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+          requested = true;
+          resolveDetect?.();
+        }
+      };
+
+      const onFrameNavigated = (frame: unknown) => {
+        if (frame === page.mainFrame()) {
+          navigated = true;
+          loaded = false;
+          resolveDetect?.();
+          resolveNavigated?.();
+        }
+      };
+
+      const onLoad = () => {
+        if (navigated) loaded = true;
+      };
+
+      page.on('request', onRequest);
+      page.on('framenavigated', onFrameNavigated);
+      page.on('load', onLoad);
+
+      try {
+        await action();
+
+        if (!requested && !navigated) {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, NAV_DETECT_MS);
+
+            resolveDetect = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+        }
+
+        if (requested && !navigated) {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, SETTLE_MS);
+
+            resolveNavigated = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+        }
+      } finally {
+        resolveDetect = null;
+        resolveNavigated = null;
+        page.off('request', onRequest);
+        page.off('framenavigated', onFrameNavigated);
+        page.off('load', onLoad);
+      }
+
+      if ((requested || navigated) && !loaded) {
+        await page
+          .waitForLoadState('load', {timeout: SETTLE_MS})
+          .catch(() => undefined);
+      }
     };
 
     /** Runs a page script; a navigation it starts isn't an error. */
@@ -214,12 +293,12 @@ export class PlaywrightBrowser {
       },
       click: async target => {
         const tab = await this.tab(threadId);
-        await run(
-          tab.page,
-          `(() => { const el = ${findScript(target, tab.pageFirstRef, tab.nextRef)}; el.focus?.(); el.click(); })()`,
+        await runAndSettle(tab.page, () =>
+          run(
+            tab.page,
+            `(() => { const el = ${findScript(target, tab.pageFirstRef, tab.nextRef)}; el.focus?.(); el.click(); })()`,
+          ),
         );
-
-        await settle(tab.page);
 
         return info(tab.page);
       },
@@ -252,20 +331,21 @@ export class PlaywrightBrowser {
         }
 
         if (submit) {
-          const submitted = (await run(
-            page,
-            `(() => {
-              const el = document.activeElement;
-              if (el && el.form && typeof el.form.requestSubmit === 'function') {
-                el.form.requestSubmit();
-                return true;
-              }
-              return false;
-            })()`,
-          )) as boolean;
+          await runAndSettle(page, async () => {
+            const submitted = (await run(
+              page,
+              `(() => {
+                const el = document.activeElement;
+                if (el && el.form && typeof el.form.requestSubmit === 'function') {
+                  el.form.requestSubmit();
+                  return true;
+                }
+                return false;
+              })()`,
+            )) as boolean | undefined;
 
-          if (!submitted) await page.keyboard.press('Enter');
-          await settle(page);
+            if (submitted === false) await page.keyboard.press('Enter');
+          });
         }
 
         return info(page);

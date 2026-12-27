@@ -677,6 +677,7 @@ export function useAppState(callbacks: Callbacks) {
 
       // Main opens the next thread in the list, or a blank one when there's none.
       const replaced =
+        opening.current?.thread !== info.threadId &&
         !nowOverview &&
         !nowBoard &&
         was !== null &&

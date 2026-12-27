@@ -1,5 +1,5 @@
 import {
-  PREVIEW_SCHEME,
+  isPreviewMessageSource,
   type PreviewMessage,
 } from '@n8n-werk/protocol/host-api/preview';
 import {ExternalLinkIcon} from 'lucide-react';
@@ -168,7 +168,7 @@ function FileViewer({
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== PREVIEW_SCHEME || msg.type !== 'escape') return;
+      if (!isPreviewMessageSource(msg?.source) || msg.type !== 'escape') return;
       const frame = body.current?.querySelector('iframe');
       if (frame && frame.contentWindow === e.source) close.current();
     };

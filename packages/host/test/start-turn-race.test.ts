@@ -28,7 +28,7 @@ test('concurrent startTurn calls reject the second without releasing the active 
   const fakeCtx = {
     __proto__: AppContext.prototype,
     startingTurns: new Set<string>(),
-    turnLeases: new Map<string, ReturnType<typeof setInterval>>(),
+    preflightLeases: new Set<string>(),
     pendingTurnTokens: new Map<string, number>(),
     activeTurns: new Map<string, unknown>(),
     activeToolCalls: new Map<string, unknown>(),
@@ -37,6 +37,7 @@ test('concurrent startTurn calls reject the second without releasing the active 
       running: () => running,
       session: async () => session,
       liveSession: () => session,
+      flush: async () => {},
     },
     store: {
       acquireThreadLease: () => {
@@ -90,6 +91,5 @@ test('concurrent startTurn calls reject the second without releasing the active 
   assert.equal(handleCalls, 1);
   assert.equal(releaseCalls, 0);
 
-  const timer = fakeCtx.turnLeases.get('t1');
-  if (timer) clearInterval(timer);
+  assert.equal(fakeCtx.preflightLeases.has('t1'), true);
 });

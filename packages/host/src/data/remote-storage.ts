@@ -46,6 +46,7 @@ import type {Storage} from './storage';
 export const JSON_ONLY_STORAGE_RPC_OPS = new Set<string>([
   'threadLog.readEventTail',
   'threadLog.readEventsBefore',
+  'threadLog.readEventsBySeqs',
   'threadLog.readEvents',
   'threadLog.readEventsWithMeta',
   'threadLog.readHistory',
@@ -217,7 +218,9 @@ export async function dispatchStorageRpc(
 
       return storage.threadLog.recover(
         String(args[0]),
-        args[1] as {eventsOnly?: boolean} | undefined,
+        args[1] as
+          | {eventsOnly?: boolean; excludeLeaseOwner?: string}
+          | undefined,
       );
     }
 
@@ -250,6 +253,7 @@ export async function dispatchStorageRpc(
       return storage.threadLog.writtenElsewhere(
         String(args[0]),
         args[1] as JournalEntry[],
+        args[2] !== undefined ? String(args[2]) : undefined,
       );
     case 'threadLog.version':
       return storage.threadLog.version(String(args[0]));
@@ -287,6 +291,19 @@ export async function dispatchStorageRpc(
       return null;
     }
 
+    case 'threadLog.readEventsBySeqs': {
+      const id = String(args[0]);
+      const seqs = Array.isArray(args[1]) ? args[1].map(Number) : [];
+      if (storage.threadLog.readEventsBySeqs)
+        return storage.threadLog.readEventsBySeqs(id, seqs);
+      const want = new Set(seqs);
+      const all = storage.threadLog.readEvents
+        ? await storage.threadLog.readEvents(id)
+        : (await storage.threadLog.read(id)).events;
+
+      return all.filter(e => want.has(e.seq));
+    }
+
     case 'threadLog.readEventsWithMeta': {
       const id = String(args[0]);
       if (storage.threadLog.readEventsWithMeta)
@@ -318,13 +335,37 @@ export async function dispatchStorageRpc(
       }
 
       return null;
+    case 'threadLog.releaseOwnerLeases':
+      if (storage.threadLog.releaseOwnerLeases) {
+        await storage.threadLog.releaseOwnerLeases(String(args[0]));
+      }
+
+      return null;
     case 'threadLog.leaseOwner':
       return storage.threadLog.leaseOwner
         ? storage.threadLog.leaseOwner(
             String(args[0]),
-            args[1] !== undefined ? Number(args[1]) : undefined,
+            args[1] != null ? Number(args[1]) : undefined,
           )
         : null;
+    case 'threadLog.leaseInfo':
+      if (storage.threadLog.leaseInfo) {
+        return storage.threadLog.leaseInfo(
+          String(args[0]),
+          args[1] != null ? Number(args[1]) : undefined,
+        );
+      }
+
+      if (storage.threadLog.leaseOwner) {
+        const owner = await storage.threadLog.leaseOwner(
+          String(args[0]),
+          args[1] != null ? Number(args[1]) : undefined,
+        );
+
+        return owner ? {owner, remainingMs: 15_000} : null;
+      }
+
+      return null;
     case 'threadLog.search':
       return storage.threadLog.search
         ? storage.threadLog.search(args[0] as ThreadSearchOptions)
@@ -332,7 +373,7 @@ export async function dispatchStorageRpc(
     case 'threadLog.backfillSearchText':
       return storage.threadLog.backfillSearchText
         ? storage.threadLog.backfillSearchText(
-            args[0] !== undefined ? Number(args[0]) : undefined,
+            args[0] != null ? Number(args[0]) : undefined,
           )
         : 0;
 
@@ -963,10 +1004,16 @@ export function createRemoteStorage(
           readCall<JournalEntry[]>('threadLog.journal', false, id),
         ]);
 
-        if (
-          journal.length === 0 ||
-          (await call<boolean>('threadLog.writtenElsewhere', id, journal))
-        ) {
+        const leasedElsewhere =
+          journal.length > 0 &&
+          (await call<boolean>(
+            'threadLog.writtenElsewhere',
+            id,
+            journal,
+            recoverOptions?.excludeLeaseOwner,
+          ));
+
+        if (journal.length === 0 || leasedElsewhere) {
           const [version, size] = await Promise.all([
             readCall<number>('threadLog.version', false, id),
             readCall<number>('threadLog.size', false, id),
@@ -976,6 +1023,7 @@ export function createRemoteStorage(
             events: saved.events,
             history: recoverOptions?.eventsOnly ? null : saved.history,
             recovered: false,
+            ...(leasedElsewhere ? {deferredRecovery: true} : {}),
             version,
             size,
           };
@@ -1011,8 +1059,8 @@ export function createRemoteStorage(
         invalidateThreadReadCache(id);
         await call('threadLog.clearJournal', id);
       },
-      writtenElsewhere: (id, journal) =>
-        call<boolean>('threadLog.writtenElsewhere', id, journal),
+      writtenElsewhere: (id, journal, excludeOwner) =>
+        call<boolean>('threadLog.writtenElsewhere', id, journal, excludeOwner),
       version: id => readCall<number>('threadLog.version', true, id),
       eventsVersion: id =>
         readCall<string>('threadLog.eventsVersion', true, id),
@@ -1040,6 +1088,26 @@ export function createRemoteStorage(
           hasMore: boolean;
           omittedFinishedTurns?: number;
         }>('threadLog.readEventsBefore', false, id, beforeSeq, limit),
+      readEventsBySeqs: async (id, seqs) => {
+        try {
+          return await readCall<CoreEvent[]>(
+            'threadLog.readEventsBySeqs',
+            false,
+            id,
+            [...seqs],
+          );
+        } catch (err) {
+          if (!isUnknownRpcOp(err, 'threadLog.readEventsBySeqs')) throw err;
+          const want = new Set(seqs);
+          const all = await readCall<CoreEvent[]>(
+            'threadLog.readEvents',
+            true,
+            id,
+          );
+
+          return all.filter(e => want.has(e.seq));
+        }
+      },
       readEventsWithMeta: id =>
         readCall<{
           events: CoreEvent[];
@@ -1052,8 +1120,33 @@ export function createRemoteStorage(
       releaseLease: async (id, owner) => {
         await call('threadLog.releaseLease', id, owner);
       },
+      releaseOwnerLeases: async owner => {
+        try {
+          await call('threadLog.releaseOwnerLeases', owner);
+        } catch (err) {
+          if (!isUnknownRpcOp(err, 'threadLog.releaseOwnerLeases')) throw err;
+        }
+      },
       leaseOwner: (id, now) =>
         call<string | null>('threadLog.leaseOwner', id, now),
+      leaseInfo: async (id, now) => {
+        try {
+          return await call<{owner: string; remainingMs: number} | null>(
+            'threadLog.leaseInfo',
+            id,
+            now,
+          );
+        } catch (err) {
+          if (!isUnknownRpcOp(err, 'threadLog.leaseInfo')) throw err;
+          const owner = await call<string | null>(
+            'threadLog.leaseOwner',
+            id,
+            now,
+          );
+
+          return owner ? {owner, remainingMs: 15_000} : null;
+        }
+      },
       search: options =>
         readCall<ThreadSearchHit[]>('threadLog.search', false, options),
       backfillSearchText: batchSize =>

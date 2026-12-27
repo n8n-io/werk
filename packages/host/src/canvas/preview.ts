@@ -18,6 +18,7 @@ import {
   fileView,
   KIT_HOST,
   PREVIEW_HTTP_PATH,
+  LEGACY_PREVIEW_SCHEME,
   PREVIEW_SCHEME,
   splitPreviewTicket,
   THUMB_PATH,
@@ -177,11 +178,8 @@ const cspFor = (httpOrigin?: string) =>
     : `default-src ${PREVIEW_SCHEME}: data: blob: 'unsafe-inline' 'unsafe-eval'`;
 
 /**
- * Adds a `<base>` tag if there isn't one, or rewrites root-relative asset paths (`src="/..."`, `href="/..."`,
- * `url(/...)`)? No: built prototypes may use root-relative paths like `/assets/app.js` that work under
- * `rokura-preview://<host>/`, whereas under `/_preview/<host>/` they would resolve against `/` instead of
- * `/_preview/<host>/`. Adding `<base href="/_preview/<host>/">` doesn't help leading-`/` paths, so we rewrite
- * leading-`/` `src`/`href` attributes too when serving over HTTP.
+ * Rewrites legacy `rokura-preview://` URLs baked into older saved pages to `werk-preview://`, and when serving over
+ * HTTP rewrites `werk-preview://` and root-relative `src`/`href` paths to the `/_preview/<host>/` mount.
  */
 const rewriteForHttp = (
   html: string,
@@ -189,8 +187,13 @@ const rewriteForHttp = (
   previewRoot?: string,
   mount = PREVIEW_HTTP_PATH,
 ): string => {
-  if (!httpOrigin) return html;
-  let out = html.replaceAll(`${PREVIEW_SCHEME}://`, `${httpOrigin}${mount}`);
+  let out = html.replaceAll(
+    `${LEGACY_PREVIEW_SCHEME}://`,
+    `${PREVIEW_SCHEME}://`,
+  );
+
+  if (!httpOrigin) return out;
+  out = out.replaceAll(`${PREVIEW_SCHEME}://`, `${httpOrigin}${mount}`);
 
   if (previewRoot)
     out = out.replace(
@@ -295,7 +298,7 @@ async function fileResponse(
 }
 
 /**
- * An attached file of a thread, as `rokura-preview://<threadId>.attachments/<id>`: an HTML page sandboxed like a
+ * An attached file of a thread, as `werk-preview://<threadId>.attachments/<id>`: an HTML page sandboxed like a
  * preview, or a PDF, video, audio or SVG file for Chromium to show (see fileView).
  */
 async function serveAttachment(
@@ -620,7 +623,7 @@ async function serveKit(url: URL, kitDir?: string): Promise<Response> {
 }
 
 /**
- * Serves the files of saved previews, each from its own host, as `rokura-preview://` requests, or over HTTP when
+ * Serves the files of saved previews, each from its own host, as `werk-preview://` requests, or over HTTP when
  * mounted at `/_preview/<host>/<path>`. A plain fetch handler, so the desktop app serves it through Electron's
  * protocol and a headless host serves it over HTTP. `kitDir` is where an installed app ships the design kit's files
  * (canvas-assets.ts); `stageDir` is the host's `PreviewStage` folder, read on every request since the dev build can

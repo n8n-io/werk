@@ -9,10 +9,13 @@ import {
 } from '../../stores/thread-packing';
 import {
   compactEvents,
+  normalizeCallId,
+  projectEventsForView,
   type ThreadLog,
   type ThreadLogPatch,
   type ThreadLogPatchResult,
   type ThreadLogRecoverResult,
+  trimTailToByteBudget,
 } from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
@@ -161,7 +164,7 @@ export class PgThreadLog implements ThreadLog {
     private readonly budget = THREAD_TEXT_BUDGET,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
-    private readonly sharedWriter = false,
+    readonly sharedWriter = false,
   ) {}
 
   async read(id: string): Promise<ThreadData> {
@@ -318,15 +321,9 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async readEventTailRaw(id: string, limit: number): Promise<string> {
-    if (!this.sharedWriter) {
-      const parsed = await this.readEventTail(id, limit);
+    const parsed = await this.readEventTail(id, limit);
 
-      return JSON.stringify(parsed);
-    }
-
-    const r = await this.queryEventTailRaw(id, limit);
-
-    return `{"events":${r.bodyJson},"total":${r.total},"omittedFinishedTurns":${r.omittedFinishedTurns},"hasJournal":${r.hasJournal},"version":${r.version},"size":${r.size}}`;
+    return JSON.stringify(parsed);
   }
 
   async readEventTail(
@@ -342,11 +339,19 @@ export class PgThreadLog implements ThreadLog {
   }> {
     if (this.sharedWriter) {
       const r = await this.queryEventTailRaw(id, limit);
+      const rawEvents = JSON.parse(r.bodyJson) as CoreEvent[];
+      const projected = projectEventsForView(rawEvents);
+      const trimmed = trimTailToByteBudget(projected);
+      const hasEarlier =
+        r.total > rawEvents.length || trimmed.events.length < projected.length;
 
       return {
-        events: JSON.parse(r.bodyJson) as CoreEvent[],
-        total: r.total,
-        omittedFinishedTurns: r.omittedFinishedTurns,
+        events: trimmed.events,
+        total: hasEarlier
+          ? Math.max(r.total, trimmed.events.length + 1)
+          : trimmed.events.length,
+        omittedFinishedTurns:
+          r.omittedFinishedTurns + trimmed.omittedFinishedTurns,
         hasJournal: r.hasJournal,
         version: r.version,
         size: r.size,
@@ -404,10 +409,20 @@ export class PgThreadLog implements ThreadLog {
         ? false
         : (await this.journal(id)).length > 0;
 
+      const projected = projectEventsForView(
+        start > 0 ? all.slice(start) : all,
+      );
+
+      const trimmed = trimTailToByteBudget(projected);
+      const hasEarlier = start > 0 || trimmed.events.length < projected.length;
+
       return {
-        events: start > 0 ? all.slice(start) : all,
-        total: all.length,
-        omittedFinishedTurns,
+        events: trimmed.events,
+        total: hasEarlier
+          ? Math.max(all.length, trimmed.events.length + 1)
+          : trimmed.events.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
         hasJournal,
         version,
         size,
@@ -415,11 +430,19 @@ export class PgThreadLog implements ThreadLog {
     }
 
     const r = await this.queryEventTailRaw(id, limit);
+    const rawEvents = JSON.parse(r.bodyJson) as CoreEvent[];
+    const projected = projectEventsForView(rawEvents);
+    const trimmed = trimTailToByteBudget(projected);
+    const hasEarlier =
+      r.total > rawEvents.length || trimmed.events.length < projected.length;
 
     return {
-      events: JSON.parse(r.bodyJson) as CoreEvent[],
-      total: r.total,
-      omittedFinishedTurns: r.omittedFinishedTurns,
+      events: trimmed.events,
+      total: hasEarlier
+        ? Math.max(r.total, trimmed.events.length + 1)
+        : trimmed.events.length,
+      omittedFinishedTurns:
+        r.omittedFinishedTurns + trimmed.omittedFinishedTurns,
       hasJournal: r.hasJournal,
       version,
       size,
@@ -554,7 +577,7 @@ export class PgThreadLog implements ThreadLog {
       }
 
       return {
-        events,
+        events: projectEventsForView(events),
         total: totalRows[0]?.total ?? 0,
         hasMore,
         omittedFinishedTurns,
@@ -564,6 +587,43 @@ export class PgThreadLog implements ThreadLog {
     return this.sharedWriter
       ? this.sql.transaction(tx => runBefore(tx))
       : runBefore(this.sql);
+  }
+
+  async readEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    if (seqs.length === 0) return [];
+
+    if (!this.sharedWriter) {
+      const version = (await this.meta(id)).version;
+      if (version === 0) return [];
+      const cached = this.cachedText(id, version);
+
+      if (cached?.events !== undefined) {
+        const want = new Set(seqs);
+        const all = JSON.parse(cached.events) as CoreEvent[];
+
+        return all.filter(e => want.has(e.seq));
+      }
+    }
+
+    const valid = seqs.filter(s => Number.isInteger(s) && s >= 0);
+    if (valid.length === 0) return [];
+    const placeholders = valid.map((_, i) => `$${i + 3}`).join(', ');
+    const rows = await this.sql.query<{body: CoreEvent}>(
+      `select body
+       from thread_events
+       where account_id = $1 and thread_id = $2
+         and (
+           (seq is not null and seq in (${placeholders}))
+           or (seq is null and (body->>'seq')::bigint in (${placeholders}))
+         )
+       order by idx`,
+      [this.accountId, id, ...valid],
+    );
+
+    return rows.map(r => r.body);
   }
 
   async readHistory(id: string): Promise<History> {
@@ -764,27 +824,29 @@ export class PgThreadLog implements ThreadLog {
 
       const tailStart = prev.eventRefs.length;
 
-      if (
-        prev.openToolOutputCallIds.size > 0 ||
-        prev.finishedToolCallIds.size > 0
-      ) {
-        for (let i = tailStart; i < data.events.length; i++) {
-          const e = data.events[i]!;
+      for (let i = tailStart; i < data.events.length; i++) {
+        const e = data.events[i]!;
 
-          if (
-            e.type === 'tool.finished' &&
-            e.output !== undefined &&
-            prev.openToolOutputCallIds.has(e.callId)
-          ) {
-            return false;
-          }
+        if (e.type === 'tool.started' && e.input !== undefined) {
+          // A real tool.started may supersede a streaming placeholder saved in the prefix.
+          return false;
+        }
 
-          if (
-            e.type === 'tool.output' &&
-            prev.finishedToolCallIds.has(e.callId)
-          ) {
-            return false;
-          }
+        if (
+          (e.type === 'tool.finished' ||
+            (e.type === 'job.updated' && e.state !== 'running')) &&
+          e.output !== undefined &&
+          prev.openToolOutputCallIds.has(normalizeCallId(e.callId))
+        ) {
+          return false;
+        }
+
+        if (
+          e.type === 'tool.output' &&
+          (prev.finishedToolCallIds.has(normalizeCallId(e.callId)) ||
+            prev.openToolOutputCallIds.has(normalizeCallId(e.callId)))
+        ) {
+          return false;
         }
       }
 
@@ -1176,12 +1238,15 @@ export class PgThreadLog implements ThreadLog {
    */
   async recover(
     id: string,
-    options?: {eventsOnly?: boolean},
+    options?: {eventsOnly?: boolean; excludeLeaseOwner?: string},
   ): Promise<ThreadLogRecoverResult> {
     const eventsOnly = Boolean(options?.eventsOnly);
     const journal = await this.journal(id);
+    const leasedElsewhere =
+      journal.length > 0 &&
+      (await this.writtenElsewhere(id, journal, options?.excludeLeaseOwner));
 
-    if (journal.length === 0 || (await this.writtenElsewhere(id))) {
+    if (journal.length === 0 || leasedElsewhere) {
       const [m, events, history] = await Promise.all([
         this.meta(id),
         eventsOnly ? this.readEvents(id) : Promise.resolve(null),
@@ -1192,6 +1257,7 @@ export class PgThreadLog implements ThreadLog {
         events: eventsOnly ? events! : history!.events,
         history: eventsOnly ? null : history!.history,
         recovered: false,
+        ...(leasedElsewhere ? {deferredRecovery: true} : {}),
         version: m.version,
         size: m.size,
       };
@@ -1547,6 +1613,13 @@ export class PgThreadLog implements ThreadLog {
     );
   }
 
+  async releaseOwnerLeases(owner: string): Promise<void> {
+    await this.sql.query(
+      'delete from thread_leases where account_id = $1 and owner = $2',
+      [this.accountId, owner],
+    );
+  }
+
   async leaseOwner(id: string, now?: number): Promise<string | null> {
     const rows =
       now !== undefined
@@ -1564,9 +1637,42 @@ export class PgThreadLog implements ThreadLog {
     return rows[0]?.owner ?? null;
   }
 
+  async leaseInfo(
+    id: string,
+    now?: number,
+  ): Promise<{owner: string; remainingMs: number} | null> {
+    const rows =
+      now !== undefined
+        ? await this.sql.query<{owner: string; remaining_ms: string | number}>(
+            `select owner, greatest(0, expires_at - $3) as remaining_ms
+             from thread_leases
+             where account_id = $1 and thread_id = $2 and expires_at > $3`,
+            [this.accountId, id, now],
+          )
+        : await this.sql.query<{owner: string; remaining_ms: string | number}>(
+            `with t as (select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as now_ms)
+             select l.owner, greatest(0, l.expires_at - t.now_ms) as remaining_ms
+             from thread_leases l, t
+             where l.account_id = $1 and l.thread_id = $2 and l.expires_at > t.now_ms`,
+            [this.accountId, id],
+          );
+
+    const row = rows[0];
+
+    return row
+      ? {owner: row.owner, remainingMs: Number(row.remaining_ms)}
+      : null;
+  }
+
   /** Whether another host currently holds an unexpired write lease for this thread. */
-  async writtenElsewhere(id: string): Promise<boolean> {
-    return (await this.leaseOwner(id)) !== null;
+  async writtenElsewhere(
+    id: string,
+    _journal?: JournalEntry[],
+    excludeOwner?: string,
+  ): Promise<boolean> {
+    const owner = await this.leaseOwner(id);
+
+    return owner !== null && owner !== excludeOwner;
   }
 
   async version(id: string): Promise<number> {

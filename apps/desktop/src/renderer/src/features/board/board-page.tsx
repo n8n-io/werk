@@ -627,6 +627,7 @@ export function BoardPage({
 
                           <ModThreadBadges
                             threadId={card.id}
+                            workspaceId={project.id}
                             className="flex-wrap"
                           />
 

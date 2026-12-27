@@ -131,12 +131,17 @@ export function useThreadTabs({
           ...(streamed !== undefined && {streamed}),
           status,
           ...(job?.state === 'running' && {jobId: job.id}),
+          // Background jobs carry their live/final output and exit code via commandState(item);
+          // only lazily hydrate tool.finished output for foreground commands without a job.
+          ...(!job && threadId && {threadId}),
+          ...(!job && item.detailsOmitted && {detailsOmitted: true}),
+          ...(!job && item.detailSeqs?.length && {detailSeqs: item.detailSeqs}),
         });
       }
     }
 
     return calls;
-  }, [commandTabs.tabs, items]);
+  }, [commandTabs.tabs, items, threadId]);
 
   // A file or folder the file tree was asked to show, for the tree it was asked in; a folder shown open, with `open`.
   const [reveal, setReveal] = useState<{

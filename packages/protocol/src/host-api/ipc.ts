@@ -153,6 +153,7 @@ import {
   ModRenameGroupInput,
   ModRpcInput,
   ModSetEnabledInput,
+  ModSetWorkspacesInput,
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
@@ -199,6 +200,8 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  ChatGptSignInCompleteResult,
+  ChatGptSignInStart,
   SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
@@ -215,6 +218,7 @@ import type {
   ConflictState,
   DevDataState,
   EarlierEventsPage,
+  ToolCallDetail,
   FileDiff,
   GhTokenSyncResult,
   GitHubReposResult,
@@ -446,6 +450,14 @@ export const invokes = {
   ),
   /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
   cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
+  /** Starts a two-step ChatGPT subscription sign-in (for remote/web hosts) and returns the authorize URL. */
+  startChatGptSignIn: returns<ChatGptSignInStart>()(z.tuple([Id.optional()])),
+  /** Finishes a two-step ChatGPT subscription sign-in using the pasted callback URL. */
+  completeChatGptSignIn: returns<ChatGptSignInCompleteResult>()(
+    z.tuple([Id, z.string().trim().min(1).max(8192)]),
+  ),
+  /** Cancels an in-progress two-step ChatGPT subscription sign-in. */
+  cancelChatGptSignIn: returns()(z.tuple([Id])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
@@ -625,6 +637,10 @@ export const invokes = {
       z.number().int().min(0),
       z.number().int().min(1).max(20_000).optional(),
     ]),
+  ),
+  /** Loads full input/output/steps for a tool call whose oversized details were omitted from the initial tail view. */
+  getToolCallDetail: returns<ToolCallDetail | null>()(
+    z.tuple([Id, z.array(z.number().int().nonnegative()).min(1).max(10)]),
   ),
   /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
   searchThreads: returns<ThreadSummary[]>()(
@@ -1547,7 +1563,11 @@ export const invokes = {
    * with more than that, `now` waits as `idle` does, so the windows can say so first.
    */
   updateInstall: returns()(
-    z.tuple([z.enum(['now', 'idle']).optional(), z.number().optional()]),
+    z.tuple([
+      z.enum(['now', 'idle']).optional(),
+      z.number().optional(),
+      z.enum(['navbar', 'notice', 'settings']).optional(),
+    ]),
   ),
   /** Takes back a restart that waits for agents to finish; the update stays ready. */
   updateCancelRestart: returns()(none),
@@ -1785,6 +1805,8 @@ export const invokes = {
   modsRetry: returns<ModsView>()(z.tuple([ModId])),
   /** Turns a mod on or off. */
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Sets which workspaces a mod is enabled for (null = all workspaces). */
+  modsSetWorkspaces: returns<ModsView>()(z.tuple([ModSetWorkspacesInput])),
   /** Approves a workspace mod (and optionally enables it). */
   modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
   /** Moves a mod into another group. */
@@ -2070,6 +2092,9 @@ export interface RunningWork {
  * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
  * version has downloaded and installs on restart or the next quit.
  */
+/** Where the user triggered the restart to install an update. */
+export type UpdateInstallSource = 'navbar' | 'notice' | 'settings';
+
 export interface UpdateState {
   version: string;
   status:

@@ -434,6 +434,7 @@ export async function createHost({
         context.commitWatch.stop();
         context.bots.stop();
         context.threadRoutines.stop();
+        context.store.dispose();
         context.todos.dispose();
         context.queue.dispose();
         context.fileWatch.stop();

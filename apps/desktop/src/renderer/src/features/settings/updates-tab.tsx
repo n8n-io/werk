@@ -1,6 +1,7 @@
 import type {
   ReleaseInfo,
   RunningWork,
+  UpdateInstallSource,
   UpdateState,
 } from '@n8n-werk/protocol/host-api/ipc';
 import {ChevronRightIcon} from 'lucide-react';
@@ -150,7 +151,13 @@ function ReleaseRow({
   );
 }
 
-export function UpdatesTab({blurb}: {blurb: string}) {
+export function UpdatesTab({
+  blurb,
+  source = 'settings',
+}: {
+  blurb: string;
+  source?: UpdateInstallSource;
+}) {
   const local = localApi();
   const state = useUpdateState();
   const offered = state?.status === 'ready' && !state.restart;
@@ -225,8 +232,12 @@ export function UpdatesTab({blurb}: {blurb: string}) {
                   className={cn(canWait && 'rounded-r-none')}
                   onClick={() =>
                     void (state.restart
-                      ? local?.updateInstall('now', state.restart.work?.queued)
-                      : local?.updateInstall('idle'))
+                      ? local?.updateInstall(
+                          'now',
+                          state.restart.work?.queued,
+                          source,
+                        )
+                      : local?.updateInstall('idle', undefined, source))
                   }
                 >
                   {state.restart
@@ -243,7 +254,11 @@ export function UpdatesTab({blurb}: {blurb: string}) {
                         label: 'Restart now',
                         detail: nowDetail,
                         onClick: () =>
-                          void local?.updateInstall('now', work?.queued),
+                          void local?.updateInstall(
+                            'now',
+                            work?.queued,
+                            source,
+                          ),
                       },
                     ]}
                     trigger={

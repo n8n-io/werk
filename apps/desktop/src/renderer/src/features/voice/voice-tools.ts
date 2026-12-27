@@ -281,6 +281,7 @@ export function describeVoiceToolCall(
       const viewLabels: Record<string, string> = {
         conversation: 'conversation',
         changes: 'changes',
+        conflicts: 'conflicts',
         context: 'context',
         board: 'board',
         overview: 'overview',
@@ -289,6 +290,7 @@ export function describeVoiceToolCall(
         memory: 'memory',
         scratchpad: 'scratchpad',
         settings: 'settings',
+        project: 'workspace settings',
         usage: 'usage',
         new_artifact: 'a new artifact',
       };
@@ -345,6 +347,7 @@ export function describeVoiceToolCall(
         create_file: 'Creating file...',
         search_files: 'Searching files...',
         open_command_palette: 'Opening command palette...',
+        close_overlay: 'Closing overlay...',
       };
 
       return uiActionLabels[act] ?? 'Updating UI...';
@@ -658,8 +661,9 @@ export function buildVoiceInstructions(
     'run_app_script `app` API (async JS body; use await + return):',
     '- app.state() -> live snapshot (activeView, activeTab, openTabs, composerState, activeSelection, pendingApproval, threads, projects, bots, models, recentVoiceTurns)',
     '- app.view.read() -> reads what is currently on screen (active tab, changes summary, active view)',
-    '- app.view.navigate(view, {settingsTab?, project?}) -> view: conversation|changes|context|board|overview|bots|todos|memory|scratchpad|settings|usage|new_artifact',
-    '- app.ui.control(action, {url?, path?, tab?, panelTab?}) -> toggle_sidebar|open_sidebar|close_sidebar|toggle_terminal|open_terminal|open_browser|next_tab|previous_tab|switch_tab|close_tab|split_right|split_down|focus_other_pane|go_back|go_forward|toggle_panel|open_panel|close_panel|set_panel_tab|dock_panel_right|dock_panel_bottom|open_file|create_file|search_files|open_command_palette',
+    `- app.view.navigate(view, {settingsTab?, provider?, section?, project?}) -> view: conversation|changes|conflicts|context|board|overview|bots|todos|memory|scratchpad|settings|project|usage|new_artifact; section targets a sub-section or scope (e.g. "Voice control" in Settings, "pending"/"user" in Memory); settingsTab: ${(snapshot.availableSettingsTabs ?? ['editor', 'accessibility', 'terminal', 'shortcuts', 'models', 'agent', 'mcp', 'skills', 'mods', 'cloud', 'updates', 'flags', 'advanced']).join('|')}`,
+    '- app.view.closeOverlay() -> closes the active overlay (Settings, Usage, Project editor, etc.) and returns to the view underneath',
+    '- app.ui.control(action, {url?, path?, tab?, panelTab?}) -> toggle_sidebar|open_sidebar|close_sidebar|toggle_terminal|open_terminal|open_browser|next_tab|previous_tab|switch_tab|close_tab|split_right|split_down|focus_other_pane|go_back|go_forward|toggle_panel|open_panel|close_panel|set_panel_tab|dock_panel_right|dock_panel_bottom|open_file|create_file|search_files|open_command_palette|close_overlay',
     '- app.ui.readTab(tab?), app.ui.openBot(bot, message?), app.ui.switchProject(project)',
     '- app.threads: list() -> [{id, title, status, failed, unread}], search(query?, status?) -> matching thread array, switch(idOrQueryOrOpts), read(idOrOpts?), create({project?, freshWorktree?, prompt?}), send(text, {thread?, mode?, includeDraft?, includePendingComments?}), stop(thread?), rename(title, thread?), archive(thread?), unarchive(thread), delete(thread?, confirmed?), fork(thread?), export(thread?), import()',
     '- app.terminal: open(), run(command, {submit?, tab?, newTab?}), read(tab?)',
@@ -667,7 +671,7 @@ export function buildVoiceInstructions(
     '- app.git: status(), stageAll(), commit(message), push(), pull()',
     '- app.approval: respond(approvedOrDecision, {note?, remember?}), answerQuestion(answers?, {skip?})',
     '- app.worktrees: create(project?), manage(project?)',
-    '- app.settings: setModel({model?, effort?, subagentModel?, subagentEffort?}), update({policy?, network?, theme?})',
+    '- app.settings: setModel({model?, effort?, subagentModel?, subagentEffort?}), update({policy?, network?, theme?, voiceInputMode?, voiceSpokenReplies?, featureFlag?: {id, enabled}})',
     spokenReplies
       ? '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say only "Bye."'
       : '- When the user says stop listening, close voice, or goodbye, call end_voice_session immediately.',

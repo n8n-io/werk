@@ -262,7 +262,13 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
       for (const id of released) ctx.threads.invalidate(id);
 
       if (ctx.settings.featureFlag('mods')) {
-        ctx.mods?.onBotEvent({type: 'removed', botId: bot.id});
+        ctx.mods?.onBotEvent({
+          type: 'removed',
+          botId: bot.id,
+          projectId: bot.workspaceId,
+        });
+
+        ctx.mods?.onWorkspaceDeleted(bot.workspaceId);
       }
 
       ctx.broadcastWorkspace();

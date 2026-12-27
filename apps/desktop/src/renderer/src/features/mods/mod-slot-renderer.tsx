@@ -277,7 +277,7 @@ function SandboxedModHtml({
 
 /**
  * Renders a mod-contributed panel or rail page. Supports both declarative `ViewSpec`
- * (rendered natively with `ViewCard`) and custom HTML inside a sandboxed `rokura-preview:` iframe.
+ * (rendered natively with `ViewCard`) and custom HTML inside a sandboxed `werk-preview:` iframe.
  */
 export function ModSlotRenderer({
   modId,
@@ -309,12 +309,12 @@ export function ModSlotRenderer({
     [context?.params],
   );
 
-  const workspaceId = context?.workspaceId ?? context?.projectId;
+  const resolvedWorkspaceId = context?.workspaceId ?? context?.projectId;
   const stableContext = useMemo<ModRenderContext>(
     () => ({
       threadId: context?.threadId,
-      workspaceId,
-      projectId: workspaceId,
+      workspaceId: resolvedWorkspaceId,
+      projectId: resolvedWorkspaceId,
       workspacePath: context?.workspacePath,
       branch: context?.branch,
       ...(context?.params ? {params: context.params} : {}),
@@ -322,7 +322,7 @@ export function ModSlotRenderer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       context?.threadId,
-      workspaceId,
+      resolvedWorkspaceId,
       context?.workspacePath,
       context?.branch,
       paramsKey,

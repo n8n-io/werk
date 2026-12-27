@@ -397,7 +397,7 @@ function ProjectEditor({
     if (onLaptop) return <NewWorkspacePage onClose={onClose} />;
 
     return (
-      <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
+      <Page wide onEscape={onClose}>
         <PageBody>
           <SettingsHeader
             title="New workspace"
@@ -499,7 +499,7 @@ function ProjectEditor({
   const current = PROJECT_TABS.find(t => t.id === tab) ?? PROJECT_TABS[0];
 
   return (
-    <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
+    <Page wide onEscape={onClose}>
       <PageBody key={tab}>
         <SettingsHeader title={current.label} description={current.blurb} />
 

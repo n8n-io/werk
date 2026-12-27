@@ -10,6 +10,7 @@ import type {
   ModelCapabilities,
   ModelReasoning,
   NetworkAccess,
+  ScriptStep,
   SettingsView,
   StepUsage,
   ThreadPlacementDefault,
@@ -35,6 +36,17 @@ export interface SubscriptionCliStatus {
   email?: string;
   plan?: string;
 }
+
+/** Result of starting a two-step ChatGPT subscription sign-in for remote/web hosts. */
+export interface ChatGptSignInStart {
+  sessionId: string;
+  authorizeUrl: string;
+}
+
+/** Result of completing a two-step ChatGPT subscription sign-in with a pasted callback URL. */
+export type ChatGptSignInCompleteResult =
+  | {status: 'connected'; settings: AppSettings}
+  | {status: 'retry'; sessionId: string; authorizeUrl: string};
 
 /** A provider n8n Werk can connect to, for creating credentials. */
 export interface ProviderSummary {
@@ -1187,6 +1199,13 @@ export interface EarlierEventsPage {
   earliestSeq: number | null;
   totalCount: number;
   omittedFinishedTurns?: number;
+}
+
+/** Full input/output/steps fetched on demand when expanding a collapsed tool row whose details were omitted from the tail. */
+export interface ToolCallDetail {
+  input?: unknown;
+  output?: string;
+  scriptSteps?: ScriptStep[];
 }
 
 /** Why a thread's bot message queue is paused. */

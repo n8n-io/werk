@@ -33,7 +33,7 @@ export interface ModBotInfo {
 export type BotModEvent =
   | {type: 'created'; bot: ModBotInfo}
   | {type: 'updated'; bot: ModBotInfo; previousName?: string}
-  | {type: 'removed'; botId: string}
+  | {type: 'removed'; botId: string; projectId?: string}
   | {type: 'bot-delegated'; fromBotId: string; toBotId: string}
   | {type: 'thread-delegated'; botId: string; threadId: string};
 
@@ -47,6 +47,7 @@ export interface BotPromptAddition {
 /** Context passed to a mod's `extendThreadPrompt` hook. */
 export interface ModThreadPromptContext {
   threadId: string;
+  workspaceId: string;
   projectId: string;
   branch?: string;
   workspaceDirs: ModWorkspaceDir[];
@@ -54,8 +55,9 @@ export interface ModThreadPromptContext {
 }
 
 /** Context passed to a mod-registered agent tool's `run` handler. */
-export interface ModToolRunContext {
+interface ModToolRunContext {
   threadId: string;
+  workspaceId: string;
   projectId: string;
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
@@ -174,10 +176,24 @@ export interface ModWorkspaceDir {
   path: string;
 }
 
-export interface ModProjectInfo {
+interface ModWorkspaceInfo {
   id: string;
   name: string;
   dirs: string[];
+}
+
+export type ModProjectInfo = ModWorkspaceInfo;
+
+interface ModStorageBucket {
+  get<T = unknown>(key: string): T | undefined;
+  set(key: string, value: unknown): void;
+  delete(key: string): void;
+  all(): Record<string, unknown>;
+}
+
+interface ModWorkspaceSettingsView {
+  get<T extends ModSettingValue = ModSettingValue>(key: string): T | undefined;
+  all(): Record<string, ModSettingValue | undefined>;
 }
 
 export interface ModThreadInfo {
@@ -340,6 +356,8 @@ export interface ModStatusPillInput {
   detail?: string;
   icon?: string;
   tone?: ModUiTone;
+  /** Shows the pill only when this workspace is active; in every enabled workspace when absent. */
+  workspaceId?: string;
   rpcMethod?: string;
   rpcPayload?: unknown;
 }
@@ -352,6 +370,8 @@ export interface ModComposerBannerInput {
   tone?: ModUiTone;
   /** Shows the banner only in this thread; in every thread when absent. */
   threadId?: string;
+  /** Shows the banner only in this workspace; in every enabled workspace when absent. */
+  workspaceId?: string;
   action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
 }
 
@@ -363,11 +383,9 @@ export interface HostModContext {
   readonly modId: string;
   readonly manifest: ModManifest;
   readonly folderPath: string;
-  readonly storage: {
-    get<T = unknown>(key: string): T | undefined;
-    set(key: string, value: unknown): void;
-    delete(key: string): void;
-    all(): Record<string, unknown>;
+  readonly storage: ModStorageBucket & {
+    /** Returns an isolated key-value storage bucket scoped to one workspace. */
+    forWorkspace(workspaceId: string): ModStorageBucket;
   };
   readonly secrets: {
     get(key: string): string | undefined;
@@ -377,11 +395,15 @@ export interface HostModContext {
   readonly settings: {
     get<T extends ModSettingValue = ModSettingValue>(
       key: string,
+      workspaceId?: string,
     ): T | undefined;
-    all(): Record<string, ModSettingValue | undefined>;
+    all(workspaceId?: string): Record<string, ModSettingValue | undefined>;
+    /** Returns a read view of settings resolved for one workspace (falling back to global values). */
+    forWorkspace(workspaceId: string): ModWorkspaceSettingsView;
     onChange(
       fn: (
         changed: Record<string, ModSettingValue | undefined>,
+        workspaceId?: string,
       ) => void | Promise<void>,
     ): () => void;
   };
@@ -482,10 +504,21 @@ export interface HostModContext {
     /** Shows a native text input dialog and resolves to the entered string or null if cancelled. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     prompt(input: ModPromptInput): Promise<string | null>;
   };
-  /** Read-only workspace and thread metadata. */
+  /** Read-only workspace metadata, enablement state, and thread listing. */
   readonly workspace: {
+    /** Lists available workspaces. Needs `workspace.read`. */
+    list(): ModWorkspaceInfo[];
+    /** Alias for `list()`, kept for existing mods. Needs `workspace.read`. */
     projects(): ModProjectInfo[];
-    threads(projectId?: string): ModThreadInfo[];
+    threads(workspaceId?: string): ModThreadInfo[];
+    /** Workspace IDs this mod is enabled for, or `null` when enabled for all workspaces. */
+    enabledIds(): string[] | null;
+    /** Whether this mod is enabled for the given workspace. */
+    isEnabled(workspaceId: string): boolean;
+    /** Fires whenever the user changes which workspaces this mod is enabled for. */
+    onEnabledChange(
+      fn: (workspaceIds: string[] | null) => void | Promise<void>,
+    ): () => void;
   };
   /** Direct access to connected MCP servers declared in `mod.json` (`mcp` / `mcpSlots`). Read needs `mcp.read`; writes need `mcp.write` and user confirmation. */
   readonly mcp: {

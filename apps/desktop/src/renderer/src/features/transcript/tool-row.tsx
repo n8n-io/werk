@@ -34,6 +34,7 @@ import {
   editStrings,
   stopJob,
 } from './tool-calls';
+import {useToolDetail} from './tool-detail';
 import type {Item, JobInfo} from './transcript-reducer';
 
 // Results line up with the status icon's left edge, i.e. the summary's left padding.
@@ -138,10 +139,19 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   const keys = [toolKey(item.id)];
   const open = isOpen(expanded, keys);
   const [renderBody, setRenderBody] = useState(open);
-  const path = toolCallSubject(item.input) ?? '';
+  const {
+    item: detailItem,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useToolDetail(item, renderBody || open);
+
+  const path = toolCallSubject(detailItem.input) ?? '';
   const {openCommand, canSplit} = useArtifacts();
-  const command = item.tool === 'run_command' ? commandInput(item.input) : null;
-  const shown = command ? commandState(item) : null;
+  const command =
+    detailItem.tool === 'run_command' ? commandInput(detailItem.input) : null;
+
+  const shown = command ? commandState(detailItem) : null;
   const job = shown?.job;
   const status = shown?.status ?? item.status;
   const details = useRef<HTMLDetailsElement>(null);
@@ -280,10 +290,35 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100 [@media(hover:none)]:opacity-100"
         />
       </summary>
-      {!(renderBody || open) ? null : item.tool === 'run_script' ? (
-        <ScriptResult item={item} label={toolLabel} />
-      ) : item.tool === 'read_file' && item.status === 'ok' ? (
-        <FileExcerpt output={item.output} path={path} />
+      {!(renderBody || open) ? null : detailLoading ? (
+        <div
+          className={cn(
+            RESULT_MARGIN,
+            'px-2.5 py-2 text-[11.5px] text-muted-soft',
+          )}
+        >
+          Loading details…
+        </div>
+      ) : detailError ? (
+        <div
+          className={cn(
+            RESULT_MARGIN,
+            'flex items-center gap-2 px-2.5 py-2 text-[11.5px] text-danger',
+          )}
+        >
+          <span>{detailError}</span>
+          <button
+            type="button"
+            onClick={retryDetail}
+            className="cursor-pointer underline hover:text-ink"
+          >
+            Retry
+          </button>
+        </div>
+      ) : detailItem.tool === 'run_script' ? (
+        <ScriptResult item={detailItem} label={toolLabel} />
+      ) : detailItem.tool === 'read_file' && detailItem.status === 'ok' ? (
+        <FileExcerpt output={detailItem.output} path={path} />
       ) : command ? (
         <div className={RESULT_MARGIN}>
           <CommandTerminal
@@ -292,30 +327,30 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             streamed={shown!.streamed}
             running={status === 'running'}
             failed={status === 'error'}
-            quoteItem={item.id}
+            quoteItem={detailItem.id}
             onOpenTab={
-              openCommand && (() => openCommand(item.id, command.command))
+              openCommand && (() => openCommand(detailItem.id, command.command))
             }
             onSplitTab={
               openCommand && canSplit
-                ? edge => openCommand(item.id, command.command, edge)
+                ? edge => openCommand(detailItem.id, command.command, edge)
                 : undefined
             }
           />
         </div>
-      ) : item.tool === 'list_files' && item.status === 'ok' ? (
-        <FileTree className={RESULT_MARGIN} output={item.output} />
-      ) : item.tool === 'edit_file' &&
-        item.status === 'ok' &&
-        editStrings(item.input) ? (
-        <EditDiff path={path} input={editStrings(item.input)!} />
-      ) : item.tool === 'multi_edit' &&
-        item.status === 'ok' &&
-        multiEditStrings(item.input).length > 0 ? (
-        <EditDiff path={path} input={multiEditStrings(item.input)} />
+      ) : detailItem.tool === 'list_files' && detailItem.status === 'ok' ? (
+        <FileTree className={RESULT_MARGIN} output={detailItem.output} />
+      ) : detailItem.tool === 'edit_file' &&
+        detailItem.status === 'ok' &&
+        editStrings(detailItem.input) ? (
+        <EditDiff path={path} input={editStrings(detailItem.input)!} />
+      ) : detailItem.tool === 'multi_edit' &&
+        detailItem.status === 'ok' &&
+        multiEditStrings(detailItem.input).length > 0 ? (
+        <EditDiff path={path} input={multiEditStrings(detailItem.input)} />
       ) : (
         <CodePre className={RESULT_MARGIN}>
-          {item.output || JSON.stringify(item.input, null, 2)}
+          {detailItem.output || JSON.stringify(detailItem.input, null, 2)}
         </CodePre>
       )}
     </details>

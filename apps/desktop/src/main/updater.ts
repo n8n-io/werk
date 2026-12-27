@@ -2,6 +2,7 @@ import type {Handlers} from '@n8n-werk/host';
 import type {
   ReleaseInfo,
   RunningWork,
+  UpdateInstallSource,
   UpdateState,
 } from '@n8n-werk/protocol/host-api/ipc';
 import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
@@ -142,6 +143,10 @@ export class Updater {
   private idleTimer?: ReturnType<typeof setTimeout>;
   /** Counts "restart now" clicks and cancels, so one still asking the host knows it was overtaken. */
   private nowRequest = 0;
+  /** Where the user triggered the pending restart, forwarded to `update_installed` telemetry. */
+  private installSource?: UpdateInstallSource;
+  /** Whether the pending restart was triggered as `'now'` or `'idle'`, forwarded to `update_installed` telemetry. */
+  private installMode?: 'now' | 'idle';
 
   constructor(
     private readonly onChange: (state: UpdateState) => void,
@@ -321,8 +326,10 @@ export class Updater {
   }
 
   /** Restarts once no agent is working and no message waits for its turn: at once when that's already so. */
-  private async restartWhenIdle(): Promise<void> {
+  private async restartWhenIdle(source?: UpdateInstallSource): Promise<void> {
     if (this.state.status !== 'ready' || this.state.restart) return;
+    this.installSource = source;
+    this.installMode = 'idle';
     // Told to the windows only if there's something to wait for, so an idle app just restarts.
     this.state = {...this.state, restart: {work: null}};
     await this.lookIfIdle(true);
@@ -332,11 +339,16 @@ export class Updater {
    * Restarts without waiting for agents. Queued messages are lost, so when there are more than the clicked button told
    * of (one queued just before the click), it waits instead: the windows then say so, and the next click restarts.
    */
-  private async restartNow(toldQueued: number): Promise<void> {
+  private async restartNow(
+    toldQueued: number,
+    source?: UpdateInstallSource,
+  ): Promise<void> {
     const request = ++this.nowRequest;
     const work = await this.runningWork().catch(() => null);
     // Called off, or clicked again, while the host answered.
     if (request !== this.nowRequest || this.state.status !== 'ready') return;
+    if (source) this.installSource = source;
+    this.installMode = 'now';
 
     // A host that can't tell mustn't keep the update from installing.
     if (!work || work.queued <= toldQueued) {
@@ -352,6 +364,8 @@ export class Updater {
 
   private cancelRestart(): void {
     this.nowRequest++;
+    this.installSource = undefined;
+    this.installMode = undefined;
     if (!this.state.restart) return;
     this.stopWaiting();
     this.set({});
@@ -399,6 +413,10 @@ export class Updater {
   /** Stops the app and restarts it into the downloaded update. */
   private async install(): Promise<void> {
     if (this.state.status !== 'ready' || !this.updater) return;
+    const source = this.installSource;
+    const mode = this.installMode;
+    this.installSource = undefined;
+    this.installMode = undefined;
     this.stopWaiting();
     const nextVersion = this.readyVersion ?? this.state.next;
 
@@ -426,7 +444,11 @@ export class Updater {
     }
 
     if (nextVersion) {
-      getMainTelemetry().track('update_installed', {version: nextVersion});
+      getMainTelemetry().track('update_installed', {
+        version: nextVersion,
+        ...(source && {source}),
+        ...(mode && {mode}),
+      });
     }
 
     if (!appImageUpdate) this.set({status: 'installing'});
@@ -476,8 +498,10 @@ export class Updater {
     return {
       updateState: () => this.state,
       updateCheck: () => this.check(),
-      updateInstall: (when, toldQueued = 0) =>
-        when === 'idle' ? this.restartWhenIdle() : this.restartNow(toldQueued),
+      updateInstall: (when, toldQueued = 0, source) =>
+        when === 'idle'
+          ? this.restartWhenIdle(source)
+          : this.restartNow(toldQueued, source),
       updateCancelRestart: () => this.cancelRestart(),
       updateRunningWork: () => this.runningWork(),
     };

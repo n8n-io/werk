@@ -1,4 +1,8 @@
 import type {CoreEvent} from '@n8n-werk/protocol';
+import {
+  LEGACY_PREVIEW_SCHEME,
+  PREVIEW_SCHEME,
+} from '@n8n-werk/protocol/constants';
 import type {
   LocalApi,
   PortableApi,
@@ -230,12 +234,21 @@ export const local = (): LocalApi | undefined => {
   return raw.capabilities?.local ? raw : undefined;
 };
 
+const LEGACY_PREVIEW_PREFIX = `${LEGACY_PREVIEW_SCHEME}://`;
+const PREVIEW_PREFIX = `${PREVIEW_SCHEME}://`;
+
 /**
- * Turns a `rokura-preview://` URL into one this browser can load. The Electron app registers `rokura-preview:`
- * directly; the web client loads the same files through the cloud server's `/_preview/` route.
+ * Turns a `werk-preview://` (or legacy `rokura-preview://` from an older remote host) URL into one this browser
+ * can load. The Electron app registers `werk-preview:` directly; the web client loads the same files through the
+ * cloud server's `/_preview/` route.
  */
-export const previewSrc = (url: string): string =>
-  local() ? url : previewHttpUrl(url);
+export const previewSrc = (url: string): string => {
+  if (!local()) return previewHttpUrl(url);
+
+  return url.startsWith(LEGACY_PREVIEW_PREFIX)
+    ? `${PREVIEW_PREFIX}${url.slice(LEGACY_PREVIEW_PREFIX.length)}`
+    : url;
+};
 
 /** The calls for terminal tabs and their shells. */
 export type TerminalApi = Pick<

@@ -109,6 +109,9 @@ export function InlineModelConnect({
               locked={mc.locked}
               error={mc.error}
               errorInfo={mc.errorInfo}
+              manualChatGpt={mc.manualChatGpt}
+              manualCallbackUrl={mc.manualCallbackUrl}
+              onManualCallbackUrlChange={mc.setManualCallbackUrl}
               onConnect={() =>
                 void mc.connect().then(outcome => {
                   if (outcome === 'pick-model') setPickingModel(true);

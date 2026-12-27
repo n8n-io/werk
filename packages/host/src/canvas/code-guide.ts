@@ -81,7 +81,6 @@ export function codeGuideTools({
   projectKey,
   choices,
   blobs,
-  deferred = false,
   onShown,
 }: {
   threadId?: string;
@@ -92,7 +91,6 @@ export function codeGuideTools({
   choices?: ThemeChoices;
   /** Optional cloud blob store: used when the sandbox runs in the cloud so step diagrams are persisted there. */
   blobs?: BlobStore;
-  deferred?: boolean;
   onShown?: () => void;
 }): ExtraTools {
   return {
@@ -252,12 +250,6 @@ export function codeGuideTools({
         },
       }),
     },
-    sections: [
-      {
-        slot: 'app',
-        title: 'Code guides',
-        body: `When the user asks to see an implementation or understand how code works, use ${SHOW_CODE_GUIDE}${deferred ? " (in the tool catalog's display namespace)" : ''} instead of pasting code snippets into chat. Read the files first, and give the references in explanation order. Keep the chat response short; the explanation belongs in the guide. When a picture helps a step, give that reference a diagram instead of a separate show_page. Use show_page for other diagrams and interactive UI, not for displaying source files.`,
-      },
-    ],
+    sections: [],
   };
 }

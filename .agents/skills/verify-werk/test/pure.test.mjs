@@ -355,3 +355,31 @@ test('classifyPgProcess verifies PostgreSQL executable and sandbox data dir', as
     'unknown',
   );
 });
+
+test('parsePostmasterShm extracts key and shmid (including 0) from postmaster.pid line 7', async () => {
+  const {parsePostmasterShm} = await import('../lib/instance.mjs');
+
+  const sample = [
+    '43885',
+    '/tmp/embedded-pg',
+    '1798112611',
+    '55481',
+    '/tmp',
+    '127.0.0.1',
+    '241362930 191496203',
+    'ready   ',
+  ].join('\n');
+
+  assert.deepEqual(parsePostmasterShm(sample), {
+    pid: 43885,
+    key: 241362930,
+    shmid: 191496203,
+  });
+
+  assert.deepEqual(
+    parsePostmasterShm('1\n/tmp/pg\n3\n4\n5\n6\n241362930 0\nready\n'),
+    {pid: 1, key: 241362930, shmid: 0},
+  );
+
+  assert.equal(parsePostmasterShm('43885\n/tmp/embedded-pg\n'), null);
+});

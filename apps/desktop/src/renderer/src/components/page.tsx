@@ -5,9 +5,11 @@ import {cn} from '@/lib/utils';
 /** A narrow, centred page that rises in, e.g. new project. `wide` is for tabbed pages such as settings. */
 function Page({
   wide = false,
+  onEscape,
+  onKeyDown,
   className,
   ...props
-}: ComponentProps<'div'> & {wide?: boolean}) {
+}: ComponentProps<'div'> & {wide?: boolean; onEscape?: () => void}) {
   return (
     <div
       className={cn(
@@ -15,6 +17,18 @@ function Page({
         wide && 'max-w-[880px] pt-[8vh] max-md:pt-4',
         className,
       )}
+      onKeyDown={
+        onEscape || onKeyDown
+          ? e => {
+              onKeyDown?.(e);
+
+              if (!e.defaultPrevented && e.key === 'Escape' && onEscape) {
+                e.preventDefault();
+                onEscape();
+              }
+            }
+          : undefined
+      }
       {...props}
     />
   );

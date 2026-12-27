@@ -257,6 +257,7 @@ export class Session {
       signal: () => this.abort?.signal,
       steered: () => this.steers.length > 0,
       expireAfterMs: () => this.opts.approvalTimeout?.(this.turnIntent),
+      onApprovalResolved: this.opts.onApprovalResolved,
     });
 
     this.runner = new ToolRunner({

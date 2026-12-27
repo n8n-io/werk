@@ -6,6 +6,7 @@ import type {
   BotRoutine,
   BotsView,
 } from '@n8n-werk/protocol/host-api/bots';
+import type {UpdateInstallSource} from '@n8n-werk/protocol/host-api/ipc';
 import type {
   ModArtifactContribution,
   ModPanelContribution,
@@ -143,6 +144,9 @@ interface Props {
   projectTab: ProjectTabId;
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
+  settingsSection: string | null;
+  updatesSource?: UpdateInstallSource;
+  onSettingsSectionScrolled(): void;
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Workspace[];
@@ -294,10 +298,7 @@ export function MainPage(props: Props): ReactNode {
             defaultProjectId={
               props.project?.id ?? props.todoProjects[0]?.id ?? null
             }
-            onOpenThread={id => {
-              nav.uncover('rail');
-              void host.openThread(id);
-            }}
+            onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
         </McpIconsContext.Provider>
@@ -327,10 +328,7 @@ export function MainPage(props: Props): ReactNode {
           threads={workspace.threads}
           settings={settings}
           onSave={save}
-          onOpenThread={id => {
-            nav.uncover('rail');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 
@@ -360,6 +358,9 @@ export function MainPage(props: Props): ReactNode {
           settings={settings}
           tab={props.settingsTab}
           provider={props.settingsProvider}
+          section={props.settingsSection}
+          updatesSource={props.updatesSource}
+          onSectionScrolled={props.onSettingsSectionScrolled}
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
@@ -387,6 +388,7 @@ export function MainPage(props: Props): ReactNode {
             cancelSignIn: async provider => {
               await localApi()?.cancelSubscriptionSignIn(provider);
             },
+            applySettings: next => setSettings(next),
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),
@@ -408,10 +410,7 @@ export function MainPage(props: Props): ReactNode {
           bots={props.bots?.bots ?? []}
           settings={settings}
           onClose={() => nav.uncover('usage')}
-          onOpenThread={id => {
-            nav.uncover('usage');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 

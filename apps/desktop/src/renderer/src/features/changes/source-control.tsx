@@ -61,7 +61,11 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
 import {fileTabId} from '@/features/artifacts/file-tabs';
 import {useChecks} from '@/features/checks/use-checks';
-import {ModMenuItems, useModUiContext} from '@/features/mods';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  useModUiContext,
+} from '@/features/mods';
 import {
   type Edge,
   SplitContextSubmenu,
@@ -570,7 +574,12 @@ export const SourceControl = memo(function SourceControl({
     : [];
 
   // Beside the app's own actions, never in place of one: a mod can't hold up a commit.
-  const modMenus = useModUiContext().snapshot.sourceControlMenus;
+  const {snapshot: modUi} = useModUiContext();
+  const modWorkspaceId = place?.workspaceId ?? project?.id;
+  const modMenus = modUi.sourceControlMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, modWorkspaceId),
+  );
+
   const hasMenu = menuItems.length > 0 || modMenus.length > 0;
   const modMenuItems = modMenus.length > 0 && (
     <>
@@ -580,7 +589,8 @@ export const SourceControl = memo(function SourceControl({
         kind="source-control-menu"
         context={{
           threadId: threadId ?? undefined,
-          projectId: place?.workspaceId,
+          workspaceId: modWorkspaceId,
+          projectId: modWorkspaceId,
           branch: log?.branch ?? undefined,
         }}
         icons={false}

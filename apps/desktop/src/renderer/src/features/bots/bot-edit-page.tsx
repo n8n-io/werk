@@ -59,6 +59,7 @@ import {
   ItemText,
 } from '@/components/item-row';
 import {Page, PageActions, PageBody} from '@/components/page';
+import {SearchSelect} from '@/components/search-select';
 import {
   SettingsCard,
   SettingsHeader,
@@ -1159,16 +1160,25 @@ export function BotEditPage({
                 title="Model"
                 description="What it thinks with. A quick one keeps answers fast."
               >
-                <SettingsSelect
+                <SearchSelect
                   aria-label="Model"
-                  label={shownModel?.name ?? 'Pick a model'}
+                  variant="filled"
+                  align="end"
+                  look="command"
                   value={shownModel?.id ?? ''}
+                  placeholder="Pick a model"
+                  searchPlaceholder="Search models…"
+                  emptyText="No matching models."
                   onValueChange={v => set({model: v})}
-                  options={models.map(m => ({
-                    value: m.id,
-                    label: m.name,
-                    description: m.providerName,
-                  }))}
+                  groups={[
+                    {
+                      options: models.map(m => ({
+                        value: m.id,
+                        label: m.name,
+                        description: m.providerName,
+                      })),
+                    },
+                  ]}
                 />
               </SettingsRow>
             )}
