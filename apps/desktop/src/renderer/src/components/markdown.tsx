@@ -110,7 +110,10 @@ function withPriorityTag(children: ReactNode): ReactNode {
 
   return (
     <>
-      <span className="me-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink">
+      <span
+        dir="ltr"
+        className="me-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink"
+      >
         {match[1]}
       </span>
       {list.slice(0, -1)}
@@ -311,20 +314,23 @@ const components: Components = {
   ),
   ol: list('ol', 'list-decimal'),
   // In a roomy list (see `list`), a point opening with a bold title gets it as a line of its own.
-  li: ({node, className, ...props}) => {
+  li: ({node, className, children, ...props}) => {
     const lead = isBoldLead(node?.children);
 
     return (
       <li
-        dir="auto"
         {...props}
         className={cn(
           'my-[3px] marker:text-muted-ink [[data-roomy]>&]:my-[0.45em]',
           lead &&
-            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>strong:first-child]:block',
+            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>div>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>div>strong:first-child]:block',
           className,
         )}
-      />
+      >
+        <div dir="auto" className="min-w-0">
+          {children}
+        </div>
+      </li>
     );
   },
   blockquote: ({node, className, ...props}) => (

@@ -10,6 +10,7 @@ test('detects RTL across all major RTL scripts', () => {
   assert.equal(textDir('אַ גוטן טאָג'), 'rtl');
   // Arabic
   assert.equal(textDir('مرحبا بالعالم'), 'rtl');
+  assert.equal(textDir('ـمرحبا'), 'rtl');
   // Persian / Farsi
   assert.equal(textDir('سلام دنیا'), 'rtl');
   // Urdu

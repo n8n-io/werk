@@ -333,6 +333,7 @@ export function ServerDialog({
           </HintedLabel>
           <Textarea
             id="mcp-json"
+            dir="ltr"
             value={json}
             onChange={e => setJson(e.target.value)}
             placeholder={

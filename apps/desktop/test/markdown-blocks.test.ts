@@ -192,7 +192,7 @@ test('isBoldLead handles Arabic/Persian/Urdu punctuation', () => {
     {
       type: 'element',
       tagName: 'strong',
-      children: [{type: 'text', value: 'ملاحظة'}],
+      children: [{type: 'text', value: 'ملاحظة؟'}],
     },
     {type: 'text', value: '، تفاصيل إضافية'},
   ];

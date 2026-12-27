@@ -13,7 +13,7 @@ const FIRST_STRONG = /(?:\p{L}|[\u200E\u200F\u061C])/u;
  * plus historic RTL scripts in U+10800..U+10FFF / U+1E800..U+1EFFF and RLM/ALM marks.
  */
 const RTL_STRONG =
-  /^(?:\p{Script=Hebrew}|\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Thaana}|\p{Script=Nko}|\p{Script=Samaritan}|\p{Script=Mandaic}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Yezidi}|[\u200F\u061C\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])$/u;
+  /^(?:\p{Script=Hebrew}|\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Thaana}|\p{Script=Nko}|\p{Script=Samaritan}|\p{Script=Mandaic}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Yezidi}|[\u0640\u200F\u061C\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])$/u;
 
 /** Returns 'rtl' or 'ltr' from the first strong directional character in `text`, or undefined if none exists. */
 export function textDir(text: string): 'rtl' | 'ltr' | undefined {

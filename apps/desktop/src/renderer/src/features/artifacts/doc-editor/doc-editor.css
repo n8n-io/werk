@@ -130,9 +130,15 @@
   color: var(--color-muted);
 }
 
-.loop-doc-editor .ProseMirror blockquote:has(> p:dir(rtl)),
-.loop-doc-editor .ProseMirror ul:has(> li > p:dir(rtl)),
-.loop-doc-editor .ProseMirror ol:has(> li > p:dir(rtl)) {
+.loop-doc-editor .ProseMirror blockquote:has(> p:first-child:dir(rtl)),
+.loop-doc-editor
+  .ProseMirror
+  ul:not([data-type='taskList']):has(> li:first-child > p:dir(rtl)),
+.loop-doc-editor .ProseMirror ol:has(> li:first-child > p:dir(rtl)),
+.loop-doc-editor
+  .ProseMirror
+  ul[data-type='taskList']
+  li:has(> div > p:dir(rtl)) {
   direction: rtl;
 }
 
