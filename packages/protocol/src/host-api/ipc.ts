@@ -165,6 +165,7 @@ import {
   type ModUiSnapshot,
   type ModsView,
 } from './mods.ts';
+import {type PaneCommand, ThreadUiLayout} from './panes.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -1869,6 +1870,8 @@ export const invokes = {
   requestInterview: returns<FeedbackReceipt>()(
     z.tuple([InterviewRequestInput]),
   ),
+  /** Reports the active thread's pane & sidebar layout to the host for agent awareness. */
+  setThreadLayout: returns()(z.tuple([Id, ThreadUiLayout])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1932,6 +1935,8 @@ export interface Pushes {
   modUiEffect: ModUiEffect;
   /** A mod asked for an interactive user prompt (confirm, pick, or text input). */
   modPromptRequest: ModPromptRequest;
+  /** The agent asked to open, move, or close a tab in a thread's split panes. */
+  paneCommand: PaneCommand;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */

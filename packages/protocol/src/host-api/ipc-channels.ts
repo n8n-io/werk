@@ -389,6 +389,7 @@ export const invokeChannels = {
   previewFeedbackReport: 'feedback:preview-report',
   submitFeedback: 'feedback:submit',
   requestInterview: 'feedback:request-interview',
+  setThreadLayout: 'thread:set-layout',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -444,6 +445,7 @@ export const pushChannels = {
   modThreadDraft: 'mods:thread-draft',
   modUiEffect: 'mods:ui-effect',
   modPromptRequest: 'mods:prompt-request',
+  paneCommand: 'panes:command',
   threadImportRequested: 'thread:import-requested',
   mcpInstallRequested: 'mcp:install-requested',
   voiceToggle: 'voice:toggle',

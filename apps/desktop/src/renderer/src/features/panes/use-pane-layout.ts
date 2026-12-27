@@ -16,6 +16,7 @@ import {
   openInSplit as openInSplitLayout,
   type PaneLayout,
   paneOf,
+  placeTab as placeTabLayout,
   type PaneResize,
   resizeSplit,
   resolve,
@@ -311,6 +312,47 @@ export function usePaneLayout({
     [now, key, enabled, commit, isBrowser],
   );
 
+  const placeTab = useCallback(
+    (
+      tab: string,
+      opts: {
+        pane?: string;
+        split?: Edge;
+        focus?: boolean;
+        prefer?: (id: string) => boolean;
+      } = {},
+    ) => {
+      if (now.current.key !== key) return;
+
+      if (!enabled) {
+        if (opts.focus) focusOn(tab);
+
+        return;
+      }
+
+      const share = Number(localStorage.getItem(CHAT_SHARE));
+      const next = placeTabLayout(
+        now.current.resolved,
+        tab,
+        {
+          ...(opts.pane ? {pane: opts.pane} : {}),
+          ...(opts.split ? {split: opts.split} : {}),
+          prefer: opts.prefer ?? isBrowser,
+        },
+        share,
+        now.current.listed,
+      );
+
+      commit(next);
+
+      if (opts.focus) {
+        focusOn(tab);
+        setRefocusing(tab);
+      }
+    },
+    [now, key, enabled, commit, isBrowser, focusOn],
+  );
+
   /** Moves a tab to another pane. */
   const moveTo = useCallback(
     (tab: string, pane: string) =>
@@ -533,6 +575,7 @@ export function usePaneLayout({
       canSplit(resolved.layout, tab, beside, isOpen),
     focusOn,
     openBesideChat,
+    placeTab,
     moveTo,
     splitOff,
     openInSplit,

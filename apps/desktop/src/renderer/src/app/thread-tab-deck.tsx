@@ -172,8 +172,8 @@ export function ThreadTabDeck({
 
   const askBrowserId = !showingAsk
     ? null
-    : ((tabs.peekBrowser &&
-        shownBrowsers.find(({tab}) => tab.id === tabs.peekBrowser?.id)?.tab
+    : ((tabs.agentBrowser &&
+        shownBrowsers.find(({tab}) => tab.id === tabs.agentBrowser?.id)?.tab
           .id) ??
       (keptAskBrowserId &&
         shownBrowsers.find(({tab}) => tab.id === keptAskBrowserId)?.tab.id) ??

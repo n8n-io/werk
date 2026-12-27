@@ -26,6 +26,7 @@ import {
   parseMcpFile,
 } from '@n8n-werk/mcp';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {ThreadUiLayout} from '@n8n-werk/protocol/host-api/panes';
 import type {
   ModelPricing,
   Placement,
@@ -1861,6 +1862,47 @@ export class AppContext {
     if (focused) this.refreshModelsIfDue?.();
     if (focused && this.attention.seen(this.store.activeThreadId))
       this.broadcastWorkspace();
+  }
+
+  /** Latest pane & sidebar UI layout reported by the renderer, keyed by thread ID. */
+  private readonly threadLayouts = new Map<string, ThreadUiLayout>();
+
+  /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
+  private readonly agentLayoutActionAt = new Map<string, number>();
+
+  setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
+    // Refresh insertion order for true LRU eviction.
+    this.threadLayouts.delete(threadId);
+    this.threadLayouts.set(threadId, layout);
+
+    if (this.threadLayouts.size > 200) {
+      const oldest = this.threadLayouts.keys().next().value;
+      if (oldest && oldest !== threadId) this.threadLayouts.delete(oldest);
+    }
+  }
+
+  threadLayout(threadId: string): ThreadUiLayout | undefined {
+    return this.threadLayouts.get(threadId);
+  }
+
+  clearThreadLayout(threadId: string): void {
+    this.threadLayouts.delete(threadId);
+    this.agentLayoutActionAt.delete(threadId);
+  }
+
+  markAgentLayoutAction(threadId: string): void {
+    this.agentLayoutActionAt.delete(threadId);
+    this.agentLayoutActionAt.set(threadId, Date.now());
+
+    if (this.agentLayoutActionAt.size > 200) {
+      const oldest = this.agentLayoutActionAt.keys().next().value;
+      if (oldest && oldest !== threadId)
+        this.agentLayoutActionAt.delete(oldest);
+    }
+  }
+
+  agentLayoutActionTime(threadId: string): number {
+    return this.agentLayoutActionAt.get(threadId) ?? 0;
   }
 
   /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */

@@ -5,9 +5,6 @@ import {
   agentAsk,
   browsingNow,
   browsingTurnId,
-  isPeekMinimized,
-  showBrowserPeek,
-  togglePeekMinimizedTurn,
   waitsOnUser,
 } from '../src/renderer/src/features/browser/agent-ask.ts';
 import type {Item} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
@@ -53,17 +50,6 @@ const question: Item = {
 
 const end: Item = {kind: 'turn-end', id: 'end1', steps: [], durationMs: 1000};
 
-const baseGate = {
-  hasPeek: true,
-  chatCovered: false,
-  peekInView: false,
-  ask: null,
-  relayedAskWaiting: false,
-  showingProjectPage: false,
-  hasProject: true,
-  hasItems: true,
-};
-
 test('waitsOnUser is true while an approval or question is pending in a browsing turn', () => {
   const approvalItems = [user(), browse, approval('pending')];
   assert.equal(browsingNow(approvalItems, true), true);
@@ -90,89 +76,22 @@ test('once answered or finished, the agent no longer waits on the user', () => {
   assert.equal(waitsOnUser(null), false);
 });
 
-test('showBrowserPeek hides for pending approvals, questions, relayed asks, and layout gates', () => {
-  const pendingApproval = agentAsk([user(), browse, approval('pending')], true);
-  const pendingQuestion = agentAsk([user(), browse, question], true);
-  const answeredApproval = agentAsk(
-    [user(), browse, approval('approved'), browse],
-    true,
+test('browsingTurnId tracks active browsing turns across reloads and new turns', () => {
+  assert.equal(browsingTurnId([user('u1'), browse], true), 'u1');
+  assert.equal(browsingTurnId([user('local-1', 10), browse], true), '10');
+  assert.equal(
+    browsingTurnId(
+      [user('local-99', 10), browse, user('local-100', undefined, true)],
+      true,
+    ),
+    '10',
   );
 
-  assert.equal(showBrowserPeek(baseGate), true);
-  assert.equal(showBrowserPeek({...baseGate, ask: pendingApproval}), false);
-  assert.equal(showBrowserPeek({...baseGate, ask: pendingQuestion}), false);
-  assert.equal(showBrowserPeek({...baseGate, relayedAskWaiting: true}), false);
-  assert.equal(showBrowserPeek({...baseGate, ask: answeredApproval}), true);
-
-  assert.equal(showBrowserPeek({...baseGate, hasPeek: false}), false);
-  assert.equal(showBrowserPeek({...baseGate, chatCovered: true}), false);
-  assert.equal(showBrowserPeek({...baseGate, peekInView: true}), false);
-  assert.equal(showBrowserPeek({...baseGate, showingProjectPage: true}), false);
-  assert.equal(showBrowserPeek({...baseGate, hasProject: false}), false);
-  assert.equal(showBrowserPeek({...baseGate, hasItems: false}), false);
-});
-
-test('minimized peek state is scoped per thread and browsing turn', () => {
-  const turnA1 = browsingTurnId([user('uA1'), browse], true);
-  const turnB1 = browsingTurnId([user('uB1'), browse], true);
-  assert.equal(turnA1, 'uA1');
-  assert.equal(turnB1, 'uB1');
-
-  let state: ReadonlyMap<string, string> = new Map();
-
-  // Minimizing in thread A stays minimized in thread A, even across an approval pause in the same turn.
-  state = togglePeekMinimizedTurn(state, 'thread-a', turnA1);
-  assert.equal(isPeekMinimized(state, 'thread-a', turnA1), true);
-  const turnA1Paused = browsingTurnId(
-    [user('uA1'), browse, approval('pending')],
-    true,
+  assert.equal(
+    browsingTurnId(
+      [user('local-99', 10), browse, end, user('local-101', 25), browse],
+      true,
+    ),
+    '25',
   );
-
-  assert.equal(isPeekMinimized(state, 'thread-a', turnA1Paused), true);
-
-  // Thread B browsing concurrently is unaffected.
-  assert.equal(isPeekMinimized(state, 'thread-b', turnB1), false);
-
-  // Visiting a non-browsing thread C does not clear thread A's minimized state.
-  assert.equal(isPeekMinimized(state, 'thread-c', null), false);
-  assert.equal(isPeekMinimized(state, 'thread-a', turnA1), true);
-
-  // Starting a new browsing turn in thread A resets it to expanded.
-  const turnA2 = browsingTurnId(
-    [user('uA1'), browse, end, user('uA2'), browse],
-    true,
-  );
-
-  assert.equal(turnA2, 'uA2');
-  assert.equal(isPeekMinimized(state, 'thread-a', turnA2), false);
-
-  // Toggling off in thread A restores expanded.
-  state = togglePeekMinimizedTurn(state, 'thread-a', turnA1);
-  assert.equal(isPeekMinimized(state, 'thread-a', turnA1), false);
-});
-
-test('minimized peek survives transcript reload (new local id, same seq) and mid-turn steering', () => {
-  const initialTurn = browsingTurnId([user('local-1', 10), browse], true);
-  assert.equal(initialTurn, '10');
-
-  const state = togglePeekMinimizedTurn(new Map(), 'thread-a', initialTurn);
-  assert.equal(isPeekMinimized(state, 'thread-a', initialTurn), true);
-
-  // Reloading the transcript after background progress mints a new local id but keeps the same event seq.
-  const reloadedTurn = browsingTurnId(
-    [user('local-99', 10), browse, user('local-100', undefined, true)],
-    true,
-  );
-
-  assert.equal(reloadedTurn, '10');
-  assert.equal(isPeekMinimized(state, 'thread-a', reloadedTurn), true);
-
-  // A genuinely new turn has a new seq and resets to expanded.
-  const nextTurn = browsingTurnId(
-    [user('local-99', 10), browse, end, user('local-101', 25), browse],
-    true,
-  );
-
-  assert.equal(nextTurn, '25');
-  assert.equal(isPeekMinimized(state, 'thread-a', nextTurn), false);
 });

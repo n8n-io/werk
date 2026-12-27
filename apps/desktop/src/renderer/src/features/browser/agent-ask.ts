@@ -63,56 +63,6 @@ export function browsingNow(items: readonly Item[], running: boolean): boolean {
   return browsingTurnId(items, running) !== null;
 }
 
-/** Whether the floating browser peek should render over the bottom-right of the chat. */
-export function showBrowserPeek(state: {
-  hasPeek: boolean;
-  chatCovered: boolean;
-  peekInView: boolean;
-  ask: AgentAsk | null;
-  relayedAskWaiting?: boolean;
-  showingProjectPage: boolean;
-  hasProject: boolean;
-  hasItems: boolean;
-}): boolean {
-  return (
-    state.hasPeek &&
-    !state.chatCovered &&
-    !state.peekInView &&
-    !waitsOnUser(state.ask) &&
-    !state.relayedAskWaiting &&
-    !state.showingProjectPage &&
-    state.hasProject &&
-    state.hasItems
-  );
-}
-
-/** Whether this thread's peek was minimized during its current browsing turn. */
-export function isPeekMinimized(
-  minimizedByThread: ReadonlyMap<string, string>,
-  threadId: string | null,
-  browsingTurn: string | null,
-): boolean {
-  return Boolean(
-    threadId &&
-    browsingTurn &&
-    minimizedByThread.get(threadId) === browsingTurn,
-  );
-}
-
-/** Toggles minimized state for a thread's active browsing turn without affecting other threads. */
-export function togglePeekMinimizedTurn(
-  prev: ReadonlyMap<string, string>,
-  threadId: string | null,
-  browsingTurn: string | null,
-): ReadonlyMap<string, string> {
-  if (!threadId || !browsingTurn) return prev;
-  const next = new Map(prev);
-  if (next.get(threadId) === browsingTurn) next.delete(threadId);
-  else next.set(threadId, browsingTurn);
-
-  return next;
-}
-
 /** A browser tool call, made directly or through call_tool from the deferred browser namespace. */
 function usedBrowser(item: Item): boolean {
   if (item.kind !== 'tool') return false;
