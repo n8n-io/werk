@@ -397,6 +397,7 @@ export function accountGate(
             'content-type': 'application/octet-stream',
             'content-length': String(bytes.byteLength),
             'cache-control': 'no-store',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
           });
 
           res.end(bytes);

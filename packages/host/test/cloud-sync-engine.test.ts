@@ -7,6 +7,11 @@ import {afterEach, describe, it} from 'node:test';
 import {gunzipSync} from 'node:zlib';
 
 import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  refuseClientVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {
   CloudSyncEngine,
@@ -124,9 +129,24 @@ describe('CloudSyncEngine', () => {
       events: [{type: 'user', text: 'hello 2', seq: 1} as never],
     });
 
-    // Fake cloud sync server backed by `remote` storage
+    // Fake cloud sync server backed by `remote` storage (enforcing API version header like apps/server/src/http.ts)
     const server = createServer(async (req, res) => {
       try {
+        const versionError = refuseClientVersion(
+          req.headers[API_VERSION_HEADER],
+        );
+
+        if (versionError) {
+          res.writeHead(426, {
+            'content-type': 'application/json',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
+          });
+
+          res.end(JSON.stringify({error: versionError}));
+
+          return;
+        }
+
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk as Buffer);
         const raw = Buffer.concat(chunks);
@@ -233,6 +253,58 @@ describe('CloudSyncEngine', () => {
       server.close();
       await observed.close();
       await remote.close();
+    }
+  });
+
+  it('refuses sync cleanly when the remote cloud server responds with an older v2 API version', async () => {
+    const localDir = makeDir();
+    const rawLocal = fileStorage(localDir);
+
+    const server = createServer((_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        [API_VERSION_HEADER]: '2',
+      });
+
+      res.end(JSON.stringify({threads: {}, blobs: {}, collections: {}}));
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+    const serverUrl = `http://127.0.0.1:${addr.port}`;
+
+    const states: CloudSyncState[] = [];
+    const errors: (string | undefined)[] = [];
+    const engine = new CloudSyncEngine({
+      storage: rawLocal,
+      dataDir: localDir,
+      hostId: 'test-host',
+      account: {serverUrl, token: 'test-token'},
+      onProgress: () => {},
+      onRemoteApplied: async () => {},
+      onState: (s, err) => {
+        states.push(s);
+        errors.push(err);
+      },
+    });
+
+    try {
+      engine.start();
+
+      const deadline = Date.now() + 5_000;
+
+      while (states.at(-1) !== 'error' && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+
+      assert.equal(states.at(-1), 'error');
+      assert.match(errors.at(-1) ?? '', /older version/i);
+    } finally {
+      engine.stop();
+      server.closeAllConnections?.();
+      server.close();
+      await rawLocal.close();
     }
   });
 });

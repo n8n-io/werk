@@ -4,6 +4,11 @@ import {gzip} from 'node:zlib';
 
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  refuseHostVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {plainCipher} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
@@ -1377,11 +1382,18 @@ export class CloudSyncEngine {
               authorization: `Bearer ${this.opts.account.token}`,
               'content-type': 'application/octet-stream',
               'x-werk-origin': this.origin,
+              [API_VERSION_HEADER]: String(HOST_API_VERSION),
             },
             body: Buffer.from(bytes),
             signal: this.ac.signal,
           },
         );
+
+        const hostRefusal = refuseHostVersion(
+          res.headers?.get?.(API_VERSION_HEADER),
+        );
+
+        if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
         if (!res.ok) {
           const text = await res.text().catch(() => '');
@@ -1640,10 +1652,17 @@ export class CloudSyncEngine {
             {
               headers: {
                 authorization: `Bearer ${this.opts.account.token}`,
+                [API_VERSION_HEADER]: String(HOST_API_VERSION),
               },
               signal: this.ac.signal,
             },
           );
+
+          const hostRefusal = refuseHostVersion(
+            res.headers?.get?.(API_VERSION_HEADER),
+          );
+
+          if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
           if (res.status === 404) return undefined;
 
@@ -1694,9 +1713,16 @@ export class CloudSyncEngine {
       const res = await this.fetchImpl(`${this.base}${path}`, {
         headers: {
           authorization: `Bearer ${this.opts.account.token}`,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         },
         signal: this.ac.signal,
       });
+
+      const hostRefusal = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');
@@ -1718,10 +1744,17 @@ export class CloudSyncEngine {
           authorization: `Bearer ${this.opts.account.token}`,
           'content-type': 'application/json',
           'x-werk-origin': this.origin,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         },
         body: JSON.stringify(body),
         signal: this.ac.signal,
       });
+
+      const hostRefusal = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');
@@ -1749,10 +1782,17 @@ export class CloudSyncEngine {
           'content-type': 'application/json',
           'content-encoding': 'gzip',
           'x-werk-origin': this.origin,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         },
         body: gz,
         signal: this.ac.signal,
       });
+
+      const hostRefusal = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');
