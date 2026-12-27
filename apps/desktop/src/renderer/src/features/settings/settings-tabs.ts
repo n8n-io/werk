@@ -14,7 +14,6 @@ import {
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
-import {useAccountStatus} from '@/lib/account';
 import {local} from '@/lib/host';
 
 import {shownTabs} from './shown-tabs';
@@ -108,8 +107,7 @@ export const SETTINGS_TABS = [
     blurb:
       'Sign in for cloud sandboxes and sync, or keep everything running locally.',
     keywords:
-      'account sign in google cloud sandbox remote api key git token sync storage optimize',
-    flag: 'cloud' satisfies FeatureFlagId,
+      'account sign in google cloud sandbox remote api key git token sync',
   },
   {
     id: 'updates',
@@ -142,12 +140,6 @@ export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
 /** The tabs to offer now: those behind a feature flag that's off, or desktop-only on web, are left out. */
 export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
   const flags = useFeatureFlags();
-  const account = useAccountStatus();
-  const signedIn = Boolean(account?.signedIn);
 
-  return shownTabs(
-    SETTINGS_TABS,
-    id => flags.enabled(id) || (id === 'cloud' && signedIn),
-    Boolean(local()),
-  );
+  return shownTabs(SETTINGS_TABS, id => flags.enabled(id), Boolean(local()));
 }

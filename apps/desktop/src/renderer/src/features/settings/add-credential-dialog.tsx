@@ -767,7 +767,7 @@ export function AddCredentialDialog({
                         >
                           <span>
                             {local()
-                              ? 'Encrypted with your OS keychain; never leaves this computer.'
+                              ? 'Encrypted with your OS keychain. Synced encrypted to your Cloud account when signed in.'
                               : 'Saved encrypted in your account.'}
                           </span>
                         </TooltipContent>

@@ -2,6 +2,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import type {FeatureFlagId} from '@n8n-werk/protocol';
+import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
 import {remoteCloudProvider} from '@n8n-werk/sandbox';
 import {
   createTelemetryClient,
@@ -14,10 +15,14 @@ import {detectNodeOsInfo} from '@n8n-werk/telemetry/os-info';
 import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 
 import type {Host, HostOptions} from './create-host';
-import {BindingBackend} from './data/host-bindings';
+import {
+  CloudSyncEngine,
+  type CloudSyncState,
+  type LocalStorageChange,
+  observeStorage,
+} from './data/cloud-sync-engine';
+import {fileStorage} from './data/file-storage';
 import {databaseInUse, openStorage} from './data/pg/open-storage';
-import {createRemoteStorage, type RemoteStorage} from './data/remote-storage';
-import {RemoteSyncWatcher} from './data/remote-sync-watcher';
 import type {Storage} from './data/storage';
 import {hostId} from './host-id';
 import {adoptLoginShellPath, appendBundledBinToPath} from './platform';
@@ -39,12 +44,16 @@ export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
 /** How long after boot the turns an update's restart cut off are continued. */
 const RESUME_AFTER_MS = 1_500;
 
-/** The signed-in account a host keeps its data with. */
+/** The signed-in cloud account attached to a local-first desktop host. */
 export interface HostAccount {
   serverUrl: string;
   token: string;
   /** Called when the account server answers 401. */
   onUnauthorized?: () => void;
+  /** Called as background cloud sync makes progress (including per-thread `syncingThreadIds`). */
+  onSyncProgress?: (progress: AccountSyncProgress | undefined) => void;
+  /** Called when background cloud sync changes state (`idle`, `syncing`, `offline`, `error`). */
+  onSyncState?: (state: CloudSyncState, error?: string) => void;
 }
 
 /** What differs between the shells that boot a host: the desktop (in main or its utility server) and the cloud server. */
@@ -84,42 +93,91 @@ export async function bootHost({
       adoptLoginShellPath(process.env, path.shellPathCache);
   }
 
-  const remote = account && createRemoteStorage(account);
-  const [kept, {createHost}] = await Promise.all([
-    remote
-      ? {
-          ...remote,
-          workspace: new BindingBackend(
-            remote.workspace,
-            hostId(env.dataDir),
-            undefined,
-            undefined,
-            env.dataDir,
-          ),
-        }
-      : openKept(env.dataDir, storage),
+  const [rawKept, {createHost}] = await Promise.all([
+    openKept(env.dataDir, storage),
     import('./create-host'),
   ]);
 
+  const fullLocalStorage: Storage = {
+    ...fileStorage(env.dataDir),
+    ...rawKept,
+  };
+
+  let syncEngine: CloudSyncEngine | undefined;
+  const observedStorage = observeStorage(fullLocalStorage, () =>
+    syncEngine
+      ? (change: LocalStorageChange) => syncEngine?.notifyLocalWrite(change)
+      : undefined,
+  );
+
+  const mutableEnv = {
+    ...env,
+    ...(account && {cloudProvider: remoteCloudProvider(account)}),
+    featureFlags: {
+      ...HOST_FLAG_DEFAULTS,
+      ...env.featureFlags,
+    },
+  };
+
   const built = await createHost({
     ...options,
-    ...(kept && {storage: kept}),
-    env: {
-      ...env,
-      ...(account && {cloudProvider: remoteCloudProvider(account)}),
-      featureFlags: {
-        ...HOST_FLAG_DEFAULTS,
-        ...(account && {cloud: true}),
-        ...env.featureFlags,
-      },
-    },
+    storage: observedStorage,
+    env: mutableEnv,
   });
 
-  if (account && !built.context.settings.featureFlag('cloud')) {
-    await built.context.settings.update({featureFlags: {cloud: true}});
+  const setAccount = async (next: HostAccount | null): Promise<void> => {
+    syncEngine?.stop();
+    syncEngine = undefined;
+
+    if (next) {
+      mutableEnv.cloudProvider = remoteCloudProvider(next);
+      built.context.cloudChanged();
+      built.context.broadcastSettings();
+      built.context.broadcastWorkspace();
+      void built.context.broadcastSession();
+
+      syncEngine = new CloudSyncEngine({
+        storage: fullLocalStorage,
+        dataDir: env.dataDir,
+        hostId: hostId(env.dataDir),
+        account: next,
+        onProgress: progress => next.onSyncProgress?.(progress),
+        onState: (state, error) => next.onSyncState?.(state, error),
+        onRemoteApplied: async scope => {
+          if (typeof scope === 'object' && 'threadId' in scope) {
+            if (!built.context.threads.running(scope.threadId)) {
+              built.context.threads.discard(scope.threadId);
+
+              if (built.context.store.activeThreadId === scope.threadId) {
+                void built.context.broadcastSession();
+              }
+            }
+
+            built.context.broadcastWorkspace();
+
+            return;
+          }
+
+          await built.context.syncFromDisk().catch(() => {});
+          built.context.broadcastSettings();
+          built.context.broadcastWorkspace();
+        },
+      });
+
+      syncEngine.start();
+    } else {
+      mutableEnv.cloudProvider = undefined;
+      built.context.cloudChanged();
+      built.context.broadcastSettings();
+      built.context.broadcastWorkspace();
+      void built.context.broadcastSession();
+    }
+  };
+
+  if (account) {
+    await setAccount(account);
   }
 
-  const watcher = remote && account && followAccount(built, account, remote);
   const mcpTimer =
     startMcpAfterMs === undefined
       ? undefined
@@ -135,10 +193,12 @@ export async function bootHost({
 
   return {
     ...built,
+    setAccount,
     async dispose(snapshotMs) {
       clearTimeout(mcpTimer);
       clearTimeout(resumeTimer);
-      watcher?.stop();
+      syncEngine?.stop();
+      syncEngine = undefined;
       await built.dispose(snapshotMs);
     },
   };
@@ -161,44 +221,6 @@ async function openKept(
   }
 
   return storage === 'database' ? opened.storage : undefined;
-}
-
-/** Keeps the host in step with what the account's other hosts change. */
-function followAccount(
-  built: Host,
-  account: HostAccount,
-  remote: RemoteStorage,
-): RemoteSyncWatcher {
-  const watcher = new RemoteSyncWatcher({
-    ...account,
-    origin: remote.origin,
-    onChange: scope => {
-      remote.invalidateCache(scope);
-
-      if (typeof scope === 'object' && 'threadId' in scope) {
-        if (!built.context.threads.running(scope.threadId)) {
-          built.context.threads.discard(scope.threadId);
-
-          if (built.context.store.activeThreadId === scope.threadId) {
-            built.context.broadcastSession();
-          }
-        }
-
-        built.context.broadcastWorkspace();
-
-        return;
-      }
-
-      void built.context
-        .syncFromDisk()
-        .then(() => built.context.broadcastWorkspace())
-        .catch(() => {});
-    },
-  });
-
-  watcher.start();
-
-  return watcher;
 }
 
 function isLocallyOptedOut(dataDir: string): boolean {

@@ -1,18 +1,15 @@
-import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CommandIcon,
   CornerDownLeftIcon,
   FileIcon,
   FolderOpenIcon,
-  Loader2Icon,
-  LogOutIcon,
   MonitorIcon,
   MoonIcon,
   PlusIcon,
   SunIcon,
 } from 'lucide-react';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 
 import {
   SettingsCard,
@@ -24,7 +21,6 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {openKeymapFile, useUserKeymap} from '@/features/vim/user-keymap';
-import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
 import {
   BUILT_IN_ICON_THEME,
@@ -57,7 +53,6 @@ import {
 import {cn} from '@/lib/utils';
 import {setVimMode, useVimMode} from '@/lib/vim-mode';
 import {linkTarget, setLinkTarget} from '@/lib/web-links';
-import {markExplicitWebSignOut} from '@/lib/web-session';
 
 import type {Save} from './agent-tab';
 
@@ -500,101 +495,6 @@ function RailPicker() {
   );
 }
 
-const TOKEN_KEY = 'rokura.deviceToken';
-
-interface WebAccount {
-  id: string;
-  email: string;
-  name: string;
-}
-
-/** Signed-in account info and Sign out button when running in the web client. */
-function WebAccountSection() {
-  const [account, setAccount] = useState<WebAccount | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void fetch(API_ROUTES.me, {credentials: 'same-origin'})
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: {account?: WebAccount} | null) => {
-        if (!live) return;
-        setAccount(data?.account ?? null);
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (live) setLoaded(true);
-      });
-
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  if (!loaded || !account) return null;
-
-  const signOut = async () => {
-    setSigningOut(true);
-    markExplicitWebSignOut();
-
-    try {
-      await fetch(API_ROUTES.signOut, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {'content-type': 'application/json'},
-      });
-    } finally {
-      try {
-        localStorage.removeItem(TOKEN_KEY);
-      } catch {
-        // Ignore storage errors.
-      }
-
-      location.reload();
-    }
-  };
-
-  return (
-    <SettingsSection title="Account" hint="Your signed-in cloud account.">
-      <SettingsCard>
-        <SettingsRow
-          icon={
-            <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
-              {accountInitial(account)}
-            </span>
-          }
-          title={signingOut ? 'Signing out' : account.name || account.email}
-          description={
-            signingOut
-              ? 'Ending your session on this browser…'
-              : account.name
-                ? account.email
-                : 'Signed in on this browser.'
-          }
-        >
-          {signingOut ? (
-            <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
-              <Loader2Icon size={13} className="animate-spin" />
-              Signing out…
-            </span>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 px-3"
-              onClick={() => void signOut()}
-            >
-              <LogOutIcon size={13} />
-              Sign out
-            </Button>
-          )}
-        </SettingsRow>
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
 export function EditorTab({
   settings,
   blurb,
@@ -621,8 +521,6 @@ export function EditorTab({
   return (
     <>
       <SettingsHeader title="Editor" description={blurb} />
-
-      {!local() && <WebAccountSection />}
 
       <SettingsSection
         title="Appearance"

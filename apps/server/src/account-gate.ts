@@ -281,8 +281,19 @@ export function accountGate(
             ? (body as {hostId?: string}).hostId!.trim()
             : undefined;
 
+        const origin =
+          typeof req.headers['x-werk-origin'] === 'string'
+            ? req.headers['x-werk-origin']
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncMeta(found.accountId, body, mode, clientHostId),
+          hosts.importSyncMeta(
+            found.accountId,
+            body,
+            mode,
+            clientHostId,
+            origin,
+          ),
         );
 
         send(res, 200, result, req);
@@ -331,8 +342,13 @@ export function accountGate(
           threads: body.threads,
         };
 
+        const origin =
+          typeof req.headers['x-werk-origin'] === 'string'
+            ? req.headers['x-werk-origin']
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncThreads(found.accountId, batch),
+          hosts.importSyncThreads(found.accountId, batch, origin),
         );
 
         send(res, 200, result, req);

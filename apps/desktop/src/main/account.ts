@@ -1,8 +1,8 @@
 import {createHash, randomBytes} from 'node:crypto';
 
 import {
+  type CloudSyncState,
   measureStorage as measureLocalStorage,
-  openStorage,
   optimizeStorage as optimizeLocalStorage,
 } from '@n8n-werk/host/desktop';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
@@ -27,60 +27,32 @@ import {
   DEFAULT_SERVER_URL,
   loadAccountState,
   normalizeServerUrl,
-  type PendingBackgroundSync,
-  readPendingSync as readPendingSyncFile,
   saveAccountState,
   type StoredAccountSession,
-  writePendingSync as writePendingSyncFile,
 } from './account/session-store';
-import {AccountSyncTransfer} from './account/sync-transfer';
-import {serverFlag} from './server-flag';
 
 export type {StoredAccountSession};
 
-/** Optional host-lifecycle hooks used when initial sync transitions the desktop between local and cloud hosts. */
-export interface AccountSyncHooks {
-  /** Pause/close the local host before reading or writing local storage so there is no concurrent writer. */
-  beforeExportLocal?: () => Promise<void>;
-  /** Restart the local host if sync is cancelled, fails, or stays on local storage. */
-  rollbackLocal?: () => Promise<void>;
-  /** Switch the app to the cloud host once initial sync completes. */
-  onSignedIn?: (session: StoredAccountSession) => Promise<void>;
-}
-
 /**
- * Single source of truth for whether a stored account session has completed initial sync and may use the remote
- * cloud host. Legacy sessions without an explicit `synced: true` stay on the local host until synced.
- */
-function isSessionSynced(session: StoredAccountSession | null): boolean {
-  return session?.synced === true;
-}
-
-/**
- * Manages the optional cloud account on desktop: stores the session token in OS keychain (`safeStorage`), drives
- * loopback PKCE sign-in in the system browser, uploads local storage on sign-in, copies account storage down to local
- * Postgres on sign-out, and keeps the user's `gh auth token` synced to the account.
+ * Manages the optional cloud account on desktop: stores the session token in OS keychain (`safeStorage`),
+ * drives loopback PKCE Google sign-in in the system browser, keeps `gh auth token` synced, and surfaces
+ * live background sync state/progress reported by the host's local-first `CloudSyncEngine`.
  *
- * When signed out (the default for all existing users), nothing here runs except reading the absent file.
+ * Local Postgres/file storage always remains the live source of truth on desktop. Signing in attaches Cloud
+ * features and background sync live; signing out detaches them immediately without touching local data.
  */
 export class AccountManager {
   private session: StoredAccountSession | null = null;
   private serverUrl: string = DEFAULT_SERVER_URL;
-  private autoSync = false;
   private loaded = false;
   private hasUnreadableSession = false;
   private unexpectedSignOut: {reason: string; email?: string} | undefined;
   private unauthorizedCheck: Promise<void> | null = null;
   private busy: AccountStatus['busy'] | undefined;
+  private syncState: CloudSyncState | undefined;
   private syncProgress: AccountSyncProgress | undefined;
   private error: string | undefined;
   private activeSignIn: {cancel: (byUser?: boolean) => void} | undefined;
-  private authSyncAbort: AbortController | null = null;
-  private bgSyncAbort: AbortController | null = null;
-  private bgSyncPromise: Promise<void> | null = null;
-  private bgSyncRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private bgSyncRetryCount = 0;
-  private readonly transfer: AccountSyncTransfer;
   private readonly dataDir: () => string;
   private readonly onChanged: (status: AccountStatus) => void;
 
@@ -91,12 +63,6 @@ export class AccountManager {
   ) {
     this.dataDir = dataDir;
     this.onChanged = onChanged;
-    this.transfer = new AccountSyncTransfer({
-      dataDir,
-      setSyncProgress: progress => this.setSyncProgress(progress),
-      writePendingSync: state => this.writePendingSync(state),
-      clearPendingSync: () => this.clearPendingSync(),
-    });
 
     if (!options?.deferLoad) this.init();
   }
@@ -113,20 +79,18 @@ export class AccountManager {
     return this.session;
   }
 
-  /** Whether the desktop should connect to the remote cloud host (only after initial sync completes). */
+  /** True whenever signed in (desktop attaches cloud features & background sync immediately). */
   get usesRemoteHost(): boolean {
-    return isSessionSynced(this.session);
+    return Boolean(this.session);
   }
 
   status(): AccountStatus {
-    const cloudActive = this.usesRemoteHost;
+    const signedIn = Boolean(this.session);
 
     return {
-      signedIn: Boolean(this.session),
-      cloudActive,
+      signedIn,
+      cloudActive: signedIn,
       serverUrl: this.serverUrl,
-      autoSync: this.autoSync,
-      ...(this.session && !cloudActive && {pendingInitialSync: true}),
       ...(this.session && {
         account: {
           id: this.session.accountId,
@@ -134,6 +98,7 @@ export class AccountManager {
           name: this.session.name ?? this.session.email,
         },
       }),
+      ...(signedIn && this.syncState && {syncState: this.syncState}),
       ...(this.busy && {busy: this.busy}),
       ...(this.syncProgress && {syncProgress: this.syncProgress}),
       ...(this.error && {error: this.error}),
@@ -141,6 +106,22 @@ export class AccountManager {
         unexpectedSignOut: this.unexpectedSignOut,
       }),
     };
+  }
+
+  /** Updates live background sync progress reported by the host's `CloudSyncEngine`. */
+  setExternalSyncProgress(progress: AccountSyncProgress | undefined): void {
+    if (!this.session && progress) return;
+    this.syncProgress = progress;
+    this.emit();
+  }
+
+  /** Updates live background sync state reported by the host's `CloudSyncEngine`. */
+  setExternalSyncState(state: CloudSyncState, error?: string): void {
+    if (!this.session) return;
+    this.syncState = state;
+    if (state === 'error' && error) this.error = error;
+    else if (state === 'idle' || state === 'syncing') this.error = undefined;
+    this.emit();
   }
 
   /** Clears the unexpected sign-out notice once the user has dismissed it. */
@@ -153,261 +134,124 @@ export class AccountManager {
   }
 
   /**
-   * Called when a cloud RPC returns 401. Confirms against `GET /api/me` so transient proxy/DB blips never log the
-   * user out; only a confirmed 401 clears the local session and surfaces the unexpected sign-out popup.
+   * Called when an authenticated cloud request receives HTTP 401. Confirms with the server that the session is
+   * genuinely invalid before signing out locally, so transient network/proxy hiccups never drop the user's session.
    */
   handleUnauthorized(hooks: {onSignedOut: () => Promise<void>}): Promise<void> {
     if (this.unauthorizedCheck) return this.unauthorizedCheck;
     const active = this.session;
-    if (!active || this.busy === 'signing-out') return Promise.resolve();
+    if (!active) return Promise.resolve();
 
-    const check = (async () => {
-      let confirmed = false;
-
+    const task = (async () => {
       try {
         const res = await fetch(`${active.serverUrl}${API_ROUTES.me}`, {
           headers: {authorization: `Bearer ${active.token}`},
         });
 
-        confirmed = res.status === 401;
+        // Only clear the session if the server explicitly confirms it's rejected (401/403).
+        if (res.status !== 401 && res.status !== 403) return;
       } catch {
-        // Network or server outage: keep the session intact.
+        // Network error / server unreachable: keep the session so the user can retry when back online.
         return;
       }
 
-      if (!confirmed) return;
       if (this.session?.token !== active.token) return;
-      if (this.busy === 'signing-out') return;
 
-      const wasRemote = this.usesRemoteHost;
-      await this.stopBackgroundSync();
-      this.clearPendingSync();
-
+      const email = active.email;
       this.session = null;
       this.hasUnreadableSession = false;
       this.busy = undefined;
+      this.syncState = undefined;
       this.syncProgress = undefined;
       this.error = undefined;
       this.unexpectedSignOut = {
         reason:
-          'Your cloud session is no longer active. It may have been ended from another device or reset on the server.',
-        email: active.email,
+          'Your cloud session expired or was signed out on another device. Your local work is still on this computer — sign in again to reconnect Cloud.',
+        email,
       };
 
       this.save();
       this.emit();
-
-      if (wasRemote) {
-        await hooks.onSignedOut();
-      }
+      await hooks.onSignedOut().catch(() => {});
     })().finally(() => {
       this.unauthorizedCheck = null;
     });
 
-    this.unauthorizedCheck = check;
+    this.unauthorizedCheck = task;
 
-    return check;
+    return task;
   }
 
-  private setSyncProgress(progress: AccountSyncProgress | undefined): void {
-    this.syncProgress = progress;
-    this.emit();
-  }
+  setServerUrl(url: string): AccountStatus {
+    const normalized = normalizeServerUrl(url);
 
-  private emit(): void {
-    this.onChanged(this.status());
-  }
-
-  private load(): void {
-    const state = loadAccountState(this.dataDir());
-    this.session = state.session;
-    this.serverUrl = state.serverUrl;
-    this.autoSync = state.autoSync;
-    this.hasUnreadableSession = Boolean(state.hasUnreadableSession);
-
-    if (state.loadError) {
-      this.unexpectedSignOut = {reason: state.loadError};
+    if (normalized !== this.serverUrl) {
+      this.serverUrl = normalized;
+      this.save();
+      this.emit();
     }
-  }
-
-  private save(): void {
-    // Never overwrite a session file we couldn't decrypt (e.g. locked keychain); wait for explicit sign-in or sign-out.
-    if (!this.session && this.hasUnreadableSession) return;
-
-    saveAccountState(this.dataDir(), {
-      session: this.session,
-      serverUrl: this.serverUrl,
-      autoSync: this.autoSync,
-    });
-  }
-
-  private readPendingSync(): PendingBackgroundSync | null {
-    return readPendingSyncFile(this.dataDir());
-  }
-
-  private writePendingSync(state: PendingBackgroundSync): void {
-    writePendingSyncFile(this.dataDir(), state);
-  }
-
-  private clearPendingSync(): void {
-    clearPendingSyncFile(this.dataDir());
-  }
-
-  /** Resumes any unfinished background upload from an earlier fast sign-in (safe to call on startup). */
-  resumeBackgroundSyncIfNeeded(): void {
-    if (!this.session || !this.usesRemoteHost) return;
-    const pending = this.readPendingSync();
-    if (!pending) return;
-
-    if (pending.accountId !== this.session.accountId) {
-      this.clearPendingSync();
-
-      return;
-    }
-
-    void this.runBackgroundSync(this.session);
-  }
-
-  private clearBgSyncRetry(): void {
-    if (this.bgSyncRetryTimer) {
-      clearTimeout(this.bgSyncRetryTimer);
-      this.bgSyncRetryTimer = null;
-    }
-  }
-
-  /** Cleanly stops an in-flight background upload (called on sign-out and app quit). */
-  async stopBackgroundSync(): Promise<void> {
-    this.clearBgSyncRetry();
-    this.bgSyncRetryCount = 0;
-
-    if (this.bgSyncAbort) {
-      this.bgSyncAbort.abort();
-      this.bgSyncAbort = null;
-    }
-
-    if (this.bgSyncPromise) {
-      await this.bgSyncPromise.catch(() => {});
-    }
-  }
-
-  setServerUrl(raw: string): AccountStatus {
-    this.serverUrl = normalizeServerUrl(raw);
-    this.save();
-    this.emit();
 
     return this.status();
   }
 
+  /** Deprecated no-op kept for IPC compatibility; sync is always automatic while signed in. */
   setAutoSync(enabled: boolean): AccountStatus {
-    this.autoSync = Boolean(enabled);
-    this.save();
-    this.emit();
+    void enabled;
 
     return this.status();
   }
 
-  /** Starts an explicit background upload of local data into the signed-in cloud account. */
-  startSyncUpload(hooks?: AccountSyncHooks): AccountStatus {
-    const active = this.session;
-
-    if (!active) {
-      throw new Error('Sign in before syncing local data to the cloud.');
-    }
-
-    if (this.busy || this.bgSyncAbort) {
-      return this.status();
-    }
-
-    this.error = undefined;
-    void this.runManualUpload(active, hooks);
-
-    return this.status();
-  }
-
-  /** Starts an explicit background download of cloud account data into local storage. */
-  startSyncDownload(hooks?: AccountSyncHooks): AccountStatus {
-    const active = this.session;
-
-    if (!active) {
-      throw new Error(
-        'Sign in before downloading cloud data to this computer.',
-      );
-    }
-
-    if (this.busy || this.bgSyncAbort) {
-      return this.status();
-    }
-
-    this.error = undefined;
-    void this.runManualDownload(active, hooks);
-
-    return this.status();
-  }
-
-  /** Skips an active sign-in/sign-out sync or cancels an in-flight background sync. */
-  cancelSync(): AccountStatus {
-    if (this.authSyncAbort) {
-      this.authSyncAbort.abort();
-      this.syncProgress = undefined;
-      this.emit();
-
-      return this.status();
-    }
-
-    this.clearBgSyncRetry();
-    this.bgSyncRetryCount = 0;
-
-    if (this.bgSyncAbort) {
-      this.bgSyncAbort.abort();
-      this.bgSyncAbort = null;
-      this.clearPendingSync();
-      this.syncProgress = undefined;
-      this.emit();
-    }
-
-    return this.status();
-  }
-
-  /** Cancels a sign-in that is waiting for the browser; does nothing when none is waiting. */
+  /** Cancels an in-progress browser sign-in flow and clears the waiting state. */
   cancelSignIn(): AccountStatus {
-    const active = this.activeSignIn;
-    if (!active) return this.status();
-
-    this.busy = undefined;
-    this.error = undefined;
-    this.emit();
-    active.cancel(true);
+    if (this.activeSignIn) {
+      const pending = this.activeSignIn;
+      this.activeSignIn = undefined;
+      if (this.busy === 'signing-in') this.busy = undefined;
+      this.error = undefined;
+      pending.cancel(true);
+      this.emit();
+    } else if (this.busy === 'signing-in') {
+      this.busy = undefined;
+      this.error = undefined;
+      this.emit();
+    }
 
     return this.status();
   }
 
-  /** Measures the current size of local synced blob storage on disk. */
-  async storageUsage(): Promise<StorageUsage> {
-    return measureLocalStorage(this.dataDir());
+  /** Deprecated no-op kept for IPC compatibility. */
+  cancelSync(): AccountStatus {
+    return this.status();
   }
 
-  /** Optimizes local synced blob storage (legacy preview CAS migration, gzipping logs/patches, GC). */
-  async optimizeStorage(): Promise<StorageOptimizeResult> {
-    if (this.busy || this.syncProgress) {
-      throw new Error('Wait for sync to finish before optimizing storage.');
-    }
+  /** Deprecated no-op kept for IPC compatibility. */
+  startSyncUpload(): AccountStatus {
+    return this.status();
+  }
 
+  /** Deprecated no-op kept for IPC compatibility. */
+  startSyncDownload(): AccountStatus {
+    return this.status();
+  }
+
+  /** Measures local synced blob storage on disk. */
+  async storageUsage(): Promise<StorageUsage> {
+    return await measureLocalStorage(this.dataDir());
+  }
+
+  /** Optimizes local synced blob storage on disk. */
+  async optimizeStorage(): Promise<StorageOptimizeResult> {
     return optimizeLocalStorage(this.dataDir());
   }
 
   /**
-   * Starts a loopback PKCE sign-in in the system browser against `serverUrl`, exchanges the code for a session token,
-   * uploads the user's local storage into the account (merge mode, never clobbering existing account data),
-   * syncs `gh auth token`, and calls `onSignedIn` so main can switch the window to the cloud host.
+   * Starts loopback PKCE Google sign-in in the system browser against `serverUrl`, exchanges the code for a
+   * session token, persists it, and calls `onSignedIn` so the live local host immediately attaches Cloud features
+   * and background sync (zero host restart, zero blocking).
    */
   async signIn(
     requestedServerUrl: string | undefined,
     hooks: {
-      /** Pause/close the local host before reading local storage so there is no concurrent writer. */
-      beforeExportLocal: () => Promise<void>;
-      /** Restart the local host if upload fails after `beforeExportLocal` stopped it. */
-      rollbackLocal?: () => Promise<void>;
-      /** Switch the app to the newly signed-in account. */
       onSignedIn: (session: StoredAccountSession) => Promise<void>;
     },
   ): Promise<AccountStatus> {
@@ -454,71 +298,26 @@ export class AccountManager {
         ...(payload.account.name && {name: payload.account.name}),
         accountId: payload.account.id,
         sessionId: payload.session.id,
-        synced: false,
+        synced: true,
       };
 
-      let hasPendingBackground = false;
+      // Clean up any legacy pending-cloud-sync checkpoint file from older versions.
+      clearPendingSyncFile(this.dataDir());
 
-      if (this.autoSync) {
-        this.busy = 'uploading';
-        this.error = undefined;
-        this.emit();
-
-        const controller = new AbortController();
-        this.authSyncAbort = controller;
-
-        try {
-          const result = await this.runInitialCutover(
-            nextSession,
-            controller.signal,
-            hooks,
-            {
-              persistSession: () => {
-                this.session = nextSession;
-                this.hasUnreadableSession = false;
-                this.unexpectedSignOut = undefined;
-                this.busy = undefined;
-                this.syncProgress = undefined;
-                this.error = undefined;
-                this.save();
-              },
-              revertOnSwitchFailure: () => {
-                this.session = null;
-                this.save();
-              },
-            },
-          );
-
-          hasPendingBackground = result.hasPendingBackground;
-
-          if (!result.switched) {
-            this.session = nextSession;
-            this.hasUnreadableSession = false;
-            this.unexpectedSignOut = undefined;
-            this.busy = undefined;
-            this.syncProgress = undefined;
-            this.error = undefined;
-            this.save();
-          }
-        } finally {
-          if (this.authSyncAbort === controller) this.authSyncAbort = null;
-        }
-      } else {
-        this.clearPendingSync();
-        this.session = nextSession;
-        this.hasUnreadableSession = false;
-        this.unexpectedSignOut = undefined;
-        this.busy = undefined;
-        this.syncProgress = undefined;
-        this.error = undefined;
-        this.save();
-      }
-
+      this.session = nextSession;
+      this.hasUnreadableSession = false;
+      this.unexpectedSignOut = undefined;
+      this.busy = undefined;
+      this.syncState = 'syncing';
+      this.syncProgress = undefined;
+      this.error = undefined;
+      this.save();
       this.emit();
 
-      if (hasPendingBackground && this.usesRemoteHost) {
-        void this.runBackgroundSync(nextSession);
-      }
+      await hooks.onSignedIn(nextSession);
+
+      // Best-effort sync of local `gh auth token` in the background.
+      void this.syncGhToken().catch(() => {});
 
       return this.status();
     } catch (err) {
@@ -539,9 +338,8 @@ export class AccountManager {
   }
 
   /**
-   * Signs out of the cloud account: copies the account's storage snapshot down into the local Postgres database
-   * (so the user keeps all threads, projects, settings, and keys locally), revokes the session on the server,
-   * clears the stored token, and calls `onSignedOut` so main boots the local host again.
+   * Signs out of the cloud account instantly: detaches Cloud features and stops background sync on the live
+   * local host (keeping all local work untouched), best-effort revokes the server session, and clears stored tokens.
    */
   async signOut(hooks: {
     onSignedOut: () => Promise<void>;
@@ -550,103 +348,49 @@ export class AccountManager {
 
     if (!active) {
       this.busy = undefined;
+      this.syncState = undefined;
+      this.syncProgress = undefined;
       this.error = undefined;
       this.emit();
 
       return this.status();
     }
 
-    const wasRemote = this.usesRemoteHost;
-
-    // Stop any background upload before copying down cloud state so local Postgres has no concurrent reader.
-    await this.stopBackgroundSync();
-    this.clearPendingSync();
-
-    this.busy = 'signing-out';
-    this.error = undefined;
-    this.emit();
-
-    if (wasRemote && this.autoSync) {
-      const controller = new AbortController();
-      this.authSyncAbort = controller;
-
-      this.setSyncProgress({
-        direction: 'download',
-        stage: 'preparing',
-        label: 'Checking cloud data to copy down…',
-        done: 0,
-        total: 0,
-        bytesDone: 0,
-        bytesTotal: 0,
-      });
-
-      try {
-        await this.assertNoRunningCloudTurn(active, controller.signal);
-
-        if (!controller.signal.aborted) {
-          await this.transfer.copyAccountToLocal(active, controller.signal);
-        }
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          this.busy = undefined;
-          this.syncProgress = undefined;
-          this.error =
-            err instanceof Error
-              ? err.message
-              : `Couldn't copy account data down: ${String(err)}`;
-
-          this.emit();
-          throw err;
-        }
-      } finally {
-        if (this.authSyncAbort === controller) this.authSyncAbort = null;
-      }
-    }
-
-    // Revoke on the server (best effort; even if unreachable, proceed to sign out locally).
-    await fetch(`${active.serverUrl}${API_ROUTES.signOut}`, {
-      method: 'POST',
-      headers: {authorization: `Bearer ${active.token}`},
-    }).catch(() => {});
-
     this.session = null;
     this.hasUnreadableSession = false;
     this.unexpectedSignOut = undefined;
     this.busy = undefined;
+    this.syncState = undefined;
     this.syncProgress = undefined;
     this.error = undefined;
+    clearPendingSyncFile(this.dataDir());
     this.save();
-
-    if (wasRemote) {
-      await hooks.onSignedOut();
-    }
-
     this.emit();
+
+    await hooks.onSignedOut().catch(() => {});
+
+    // Best-effort server-side session revocation; never blocks sign-out when offline.
+    void fetch(`${active.serverUrl}${API_ROUTES.signOut}`, {
+      method: 'POST',
+      headers: {authorization: `Bearer ${active.token}`},
+    }).catch(() => {});
 
     return this.status();
   }
 
   /**
-   * Reads `gh auth token` from the local machine and uploads it to the signed-in account's `updateSettings({gitToken})`
-   * when it has changed (or when `force` is true).
+   * Reads the user's local `gh auth token` and saves it to the signed-in account's cloud git token when it
+   * changed (or when `force` is true).
    */
   async syncGhToken(force = false): Promise<GhTokenSyncResult> {
     const active = this.session;
     if (!active) return {status: 'missing'};
-    // Avoid pre-creating cloud settings.json/auth.json via token sync before initial upload completes.
-    if (!isSessionSynced(active)) return {status: 'missing'};
 
     const token = await readGhToken();
-
-    if (!token) {
-      return {status: 'missing'};
-    }
+    if (!token) return {status: 'missing'};
 
     const hash = sha256Hex(token);
-
-    if (!force && active.ghTokenHash === hash) {
-      return {status: 'unchanged'};
-    }
+    if (!force && active.ghTokenHash === hash) return {status: 'unchanged'};
 
     await callRemoteHost(
       {base: active.serverUrl, token: active.token},
@@ -654,451 +398,48 @@ export class AccountManager {
       [{gitToken: token}],
     );
 
-    active.ghTokenHash = hash;
-    this.save();
+    if (this.session?.token === active.token) {
+      this.session = {...this.session, ghTokenHash: hash};
+      this.save();
+    }
 
     return {status: 'synced'};
   }
 
-  /** Checks whether any cloud thread is currently mid-turn so sign-out doesn't copy a half-finished turn. */
-  private async assertNoRunningCloudTurn(
-    session: StoredAccountSession,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    try {
-      const ws = await callRemoteHost<{
-        threads?: {id: string; title?: string; busy?: boolean}[];
-      }>({base: session.serverUrl, token: session.token}, 'getWorkspace', [], {
-        signal,
-      });
-
-      const running = (ws?.threads ?? []).filter(t => t.busy);
-
-      if (running.length > 0) {
-        throw new Error(
-          `Stop the running thread (${running[0]!.title || running[0]!.id}) before signing out so no work is lost.`,
-        );
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith('Stop the running')) {
-        throw err;
-      }
-      // Best-effort check: if workspace lookup fails, let copyAccountToLocal surface any server error.
-    }
-  }
-
-  /**
-   * Fast foreground sign-in sync (~5–10s):
-   * 1. Diff local vs remote `/api/sync/manifest` so retries skip already-synced threads & blobs.
-   * 2. Upload tiny eager config blobs (`themes/`, `skills/`, `bots/`).
-
-   * 1. Local host is paused (`beforeExportLocal`) before reading local storage.
-   * 2. Local data is uploaded via `uploadLocalToAccount`.
-   * 3. `session.synced` only flips to `true` (and `onSignedIn` only runs) if upload completes without abort.
-   * 4. On abort or failure, `session.synced` stays `false`, pending sync is cleared on abort, and `rollbackLocal`
-   *    restarts the local host so the user is never stranded.
-   * 5. Best-effort `syncGhToken()` runs only after the cutover succeeds.
-   */
-  private async runInitialCutover(
-    session: StoredAccountSession,
-    signal: AbortSignal,
-    hooks?: AccountSyncHooks,
-    opts?: {
-      persistSession: () => void;
-      revertOnSwitchFailure: () => void;
-    },
-  ): Promise<{switched: boolean; hasPendingBackground: boolean}> {
-    let stoppedLocal = false;
-    let switched = false;
-
-    try {
-      if (signal.aborted) {
-        this.clearPendingSync();
-
-        return {switched: false, hasPendingBackground: false};
-      }
-
-      await hooks?.beforeExportLocal?.();
-      stoppedLocal = true;
-
-      if (signal.aborted) {
-        this.clearPendingSync();
-
-        return {switched: false, hasPendingBackground: false};
-      }
-
-      const hasPendingBackground = await this.transfer.uploadLocalToAccount(
-        session,
-        signal,
-      );
-
-      if (signal.aborted) {
-        this.clearPendingSync();
-
-        return {switched: false, hasPendingBackground: false};
-      }
-
-      session.synced = true;
-      opts?.persistSession();
-
-      try {
-        await hooks?.onSignedIn?.(session);
-        switched = true;
-      } catch (switchErr) {
-        session.synced = false;
-        opts?.revertOnSwitchFailure();
-        throw switchErr;
-      }
-
-      // Best-effort sync of local `gh auth token` into the account after initial sync completes so cloud sandboxes
-      // can clone immediately without pre-creating empty cloud settings/auth before the first upload.
-      await this.syncGhToken().catch(() => {});
-
-      return {switched: true, hasPendingBackground};
-    } catch (err) {
-      if (signal.aborted) {
-        this.clearPendingSync();
-
-        return {switched: false, hasPendingBackground: false};
-      }
-
-      throw err;
-    } finally {
-      if (stoppedLocal && !switched) {
-        await hooks?.rollbackLocal?.().catch(() => {});
-      }
-    }
-  }
-
-  /**
-   * Runs a manual upload of local data into the cloud account.
-   * When the session has not yet completed initial sync (`!isSessionSynced(session)`), delegates to
-   * `runInitialCutover` so pausing local storage, switching to the cloud host, and rolling back on cancel/failure
-   * go through the exact same gate as `signIn()`.
-   */
-  private runManualUpload(
-    session: StoredAccountSession,
-    hooks?: AccountSyncHooks,
-  ): Promise<void> {
-    if (this.bgSyncAbort && this.bgSyncPromise) return this.bgSyncPromise;
-    this.clearBgSyncRetry();
-
-    const prev = this.bgSyncPromise;
-    const controller = new AbortController();
-    this.bgSyncAbort = controller;
-
-    this.setSyncProgress({
-      direction: 'upload',
-      stage: 'preparing',
-      label: 'Checking what needs to sync…',
-      done: 0,
-      total: 0,
-      bytesDone: 0,
-      bytesTotal: 0,
-    });
-
-    let task: Promise<void> | null = null;
-    task = (async () => {
-      const needsInitialCutover = !isSessionSynced(session);
-      let hasPending = false;
-
-      try {
-        if (prev) await prev.catch(() => {});
-        if (controller.signal.aborted) return;
-
-        if (needsInitialCutover) {
-          const result = await this.runInitialCutover(
-            session,
-            controller.signal,
-            hooks,
-            {
-              persistSession: () => this.save(),
-              revertOnSwitchFailure: () => this.save(),
-            },
-          );
-
-          hasPending = result.hasPendingBackground;
-        } else {
-          hasPending = await this.transfer.uploadLocalToAccount(
-            session,
-            controller.signal,
-          );
-        }
-
-        if (!controller.signal.aborted && !hasPending) {
-          this.setSyncProgress(undefined);
-        }
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          this.error =
-            err instanceof Error
-              ? err.message
-              : `Couldn't upload local data: ${String(err)}`;
-
-          this.setSyncProgress(undefined);
-        }
-      } finally {
-        if (this.bgSyncAbort === controller) this.bgSyncAbort = null;
-        if (this.bgSyncPromise === task) this.bgSyncPromise = null;
-      }
-
-      if (hasPending && !controller.signal.aborted && this.usesRemoteHost) {
-        await this.runBackgroundSync(session);
-      }
-    })();
-
-    this.bgSyncPromise = task;
-
-    return task;
-  }
-
-  /**
-   * Runs a manual download of cloud account data into local storage.
-   * When the desktop is still running on the local host (`!isSessionSynced(session)`), pauses the local host around
-   * the write so local Postgres has no concurrent writer, then restarts it.
-   */
-  private runManualDownload(
-    session: StoredAccountSession,
-    hooks?: AccountSyncHooks,
-  ): Promise<void> {
-    if (this.bgSyncAbort && this.bgSyncPromise) return this.bgSyncPromise;
-    this.clearBgSyncRetry();
-
-    const prev = this.bgSyncPromise;
-    const controller = new AbortController();
-    this.bgSyncAbort = controller;
-
-    this.setSyncProgress({
-      direction: 'download',
-      stage: 'preparing',
-      label: 'Checking cloud data to copy down…',
-      done: 0,
-      total: 0,
-      bytesDone: 0,
-      bytesTotal: 0,
-    });
-
-    let task: Promise<void> | null = null;
-    task = (async () => {
-      const pauseLocal = !isSessionSynced(session);
-      let stoppedLocal = false;
-
-      try {
-        if (prev) await prev.catch(() => {});
-        if (controller.signal.aborted) return;
-
-        if (pauseLocal) {
-          await hooks?.beforeExportLocal?.();
-          stoppedLocal = true;
-          if (controller.signal.aborted) return;
-        }
-
-        await this.transfer.copyAccountToLocal(session, controller.signal);
-
-        if (!controller.signal.aborted) {
-          this.setSyncProgress(undefined);
-        }
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          this.error =
-            err instanceof Error
-              ? err.message
-              : `Couldn't download cloud data: ${String(err)}`;
-
-          this.setSyncProgress(undefined);
-        }
-      } finally {
-        if (stoppedLocal) {
-          await hooks?.rollbackLocal?.().catch(() => {});
-        }
-
-        if (this.bgSyncAbort === controller) this.bgSyncAbort = null;
-        if (this.bgSyncPromise === task) this.bgSyncPromise = null;
-      }
-    })();
-
-    this.bgSyncPromise = task;
-
-    return task;
-  }
-
-  /**
-   * Streams any remaining older threads and blobs silently in the background after sign-in,
-   * checkpointing `pending-cloud-sync.json` after each batch so restarts resume seamlessly.
-   */
-  private runBackgroundSync(session: StoredAccountSession): Promise<void> {
-    if (this.bgSyncPromise) return this.bgSyncPromise;
-    this.clearBgSyncRetry();
-
-    const controller = new AbortController();
-    this.bgSyncAbort = controller;
-
-    let task: Promise<void> | null = null;
-    task = (async () => {
-      const pending = this.readPendingSync();
-      if (!pending || pending.accountId !== session.accountId) return;
-
-      const dir = this.dataDir();
-      const opened = await openStorage(dir, serverFlag(dir));
-
-      try {
-        const remainingThreads = new Set(pending.threadIds);
-        const remainingBlobs = new Set(pending.blobKeys);
-        let syncedThreads = pending.alreadySyncedThreads;
-
-        const saveCheckpoint = () => {
-          const nextSizes: Record<string, number> = {};
-
-          for (const k of remainingBlobs) {
-            nextSizes[k] = pending.blobSizes[k] ?? 0;
-          }
-
-          this.writePendingSync({
-            ...pending,
-            threadIds: [...remainingThreads],
-            blobKeys: [...remainingBlobs],
-            alreadySyncedThreads: syncedThreads,
-            blobSizes: nextSizes,
-          });
-        };
-
-        // Phase A: older threads in parallel batches.
-        if (remainingThreads.size > 0 && !controller.signal.aborted) {
-          const initialThreadCount = remainingThreads.size;
-          let threadsDone = 0;
-
-          this.setSyncProgress({
-            direction: 'upload',
-            stage: 'threads',
-            label: `Syncing older threads (${syncedThreads} / ${pending.totalThreads})…`,
-            done: 0,
-            total: initialThreadCount,
-            bytesDone: 0,
-            bytesTotal: 0,
-          });
-
-          await this.transfer.uploadThreadIdsInParallel(
-            session,
-            opened.storage.threadLog,
-            [...remainingThreads],
-            controller.signal,
-            sentIds => {
-              for (const id of sentIds) remainingThreads.delete(id);
-              threadsDone += sentIds.length;
-              syncedThreads += sentIds.length;
-              saveCheckpoint();
-
-              this.setSyncProgress({
-                direction: 'upload',
-                stage: 'threads',
-                label: `Syncing older threads (${syncedThreads} / ${pending.totalThreads})…`,
-                done: threadsDone,
-                total: initialThreadCount,
-                bytesDone: 0,
-                bytesTotal: 0,
-              });
-            },
-          );
-        }
-
-        // Phase B: attachments & previews (batched small files + concurrent large files).
-        if (remainingBlobs.size > 0 && !controller.signal.aborted) {
-          const initialBlobList = [...remainingBlobs];
-          const bytesTotal = initialBlobList.reduce(
-            (sum, k) => sum + (pending.blobSizes[k] ?? 0),
-            0,
-          );
-
-          let blobsDone = 0;
-          let bytesDone = 0;
-
-          this.setSyncProgress({
-            direction: 'upload',
-            stage: 'blobs',
-            label: `Syncing files in background (0 / ${initialBlobList.length})…`,
-            done: 0,
-            total: initialBlobList.length,
-            bytesDone: 0,
-            bytesTotal,
-          });
-
-          await this.transfer.uploadBlobsBatched(
-            session,
-            dir,
-            initialBlobList,
-            pending.blobSizes,
-            controller.signal,
-            (count, bytes, uploadedKeys) => {
-              for (const k of uploadedKeys) remainingBlobs.delete(k);
-              blobsDone += count;
-              bytesDone += bytes;
-              saveCheckpoint();
-
-              this.setSyncProgress({
-                direction: 'upload',
-                stage: 'blobs',
-                label: `Syncing files in background (${blobsDone} / ${initialBlobList.length})…`,
-                done: blobsDone,
-                total: initialBlobList.length,
-                bytesDone,
-                bytesTotal,
-              });
-            },
-          );
-        }
-
-        if (!controller.signal.aborted) {
-          this.bgSyncRetryCount = 0;
-          this.clearPendingSync();
-          this.setSyncProgress(undefined);
-        }
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          const msg = err instanceof Error ? err.message : String(err);
-          this.setSyncProgress(undefined);
-
-          if (
-            this.bgSyncRetryCount < 3 &&
-            this.session?.accountId === session.accountId
-          ) {
-            const delayMs = 15_000 * 2 ** this.bgSyncRetryCount;
-            this.bgSyncRetryCount += 1;
-            console.warn(
-              `Background cloud sync paused (${msg}); retrying in ${delayMs / 1000}s.`,
-            );
-
-            this.clearBgSyncRetry();
-            this.bgSyncRetryTimer = setTimeout(() => {
-              this.bgSyncRetryTimer = null;
-
-              if (this.session?.accountId === session.accountId) {
-                void this.runBackgroundSync(this.session);
-              }
-            }, delayMs);
-
-            this.bgSyncRetryTimer.unref?.();
-          } else {
-            console.warn(
-              `Background cloud sync paused (will resume on next launch): ${msg}`,
-            );
-          }
-        }
-      } finally {
-        await opened.storage.close?.();
-        if (this.bgSyncAbort === controller) this.bgSyncAbort = null;
-        if (this.bgSyncPromise === task) this.bgSyncPromise = null;
-      }
-    })();
-
-    this.bgSyncPromise = task;
-
-    return task;
-  }
-
-  /** Spins up a one-shot loopback HTTP server on 127.0.0.1, opens `/auth/start` in the system browser, and awaits `?code=`. */
   private runLoopbackAuth(base: string, challenge: string): Promise<string> {
     return runLoopbackAuth(base, challenge, handle => {
       this.activeSignIn = handle;
     });
+  }
+
+  private load(): void {
+    const loaded = loadAccountState(this.dataDir());
+    this.serverUrl = loaded.serverUrl;
+    this.session = loaded.session;
+    this.hasUnreadableSession = Boolean(loaded.hasUnreadableSession);
+
+    if (loaded.hasUnreadableSession && loaded.loadError) {
+      this.unexpectedSignOut = {
+        reason: loaded.loadError,
+      };
+    }
+
+    if (this.session) {
+      this.syncState = 'syncing';
+    }
+  }
+
+  private save(): void {
+    if (this.hasUnreadableSession && !this.session) return;
+
+    saveAccountState(this.dataDir(), {
+      serverUrl: this.serverUrl,
+      session: this.session,
+      autoSync: false,
+    });
+  }
+
+  private emit(): void {
+    this.onChanged(this.status());
   }
 }

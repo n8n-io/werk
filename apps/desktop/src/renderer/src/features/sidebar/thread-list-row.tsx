@@ -5,6 +5,7 @@ import {
   FolderInputIcon,
   Link2OffIcon,
   LinkIcon,
+  Loader2Icon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -23,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuMetaClass} from '@/components/ui/menu-styles';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
@@ -32,6 +34,7 @@ import {
   ModThreadBadges,
   useModUiContext,
 } from '@/features/mods';
+import {useIsThreadSyncing} from '@/lib/account';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -155,6 +158,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   );
 
   const groupBy = useThreadGroupBy(thread.projectId);
+  const isSyncing = useIsThreadSyncing(thread.id);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
@@ -336,6 +340,24 @@ export const ThreadListRow = memo(function ThreadListRow({
         max={1}
         className="max-w-[45%] shrink"
       />
+      {isSyncing && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                className="flex shrink-0 items-center text-muted-soft"
+                aria-label="Syncing thread"
+                data-thread-syncing=""
+              />
+            }
+          >
+            <Loader2Icon size={11} className="animate-spin" />
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={6}>
+            Syncing to Cloud…
+          </TooltipContent>
+        </Tooltip>
+      )}
       {trailing}
       {/* The pin unpins. In a project's tree it shows on every row under the pointer, to pin one (project-tree.css). */}
       <button

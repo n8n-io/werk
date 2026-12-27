@@ -30,6 +30,15 @@ export interface ServerBridge {
   closePlace(place: unknown): void;
   closeProject(projectId: string): void;
   onAccountUnauthorized?: () => void;
+  onAccountSyncProgress?: (
+    progress:
+      | import('@n8n-werk/protocol/host-api/types').AccountSyncProgress
+      | undefined,
+  ) => void;
+  onAccountSyncState?: (
+    state: import('@n8n-werk/host/desktop').CloudSyncState,
+    error?: string,
+  ) => void;
 }
 
 /** Restarts after a crash wait this long, doubling each time it crashes again soon after starting. */
@@ -272,6 +281,30 @@ export class ServerProcess {
         this.bridge.onAccountUnauthorized?.();
 
         return;
+      case 'accountSyncProgress':
+        this.bridge.onAccountSyncProgress?.(
+          payload as
+            | import('@n8n-werk/protocol/host-api/types').AccountSyncProgress
+            | undefined,
+        );
+
+        return;
+
+      case 'accountSyncState': {
+        const info = payload as
+          | {
+              state: import('@n8n-werk/host/desktop').CloudSyncState;
+              error?: string;
+            }
+          | undefined;
+
+        if (info) {
+          this.bridge.onAccountSyncState?.(info.state, info.error);
+        }
+
+        return;
+      }
+
       case 'telemetryEnabled':
         setMainTelemetryEnabled(Boolean(payload));
     }

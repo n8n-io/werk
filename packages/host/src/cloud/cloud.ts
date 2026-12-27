@@ -73,7 +73,11 @@ export class CloudThreads {
    * behind the `cloud` feature flag. Off, nothing reaches a cloud provider.
    */
   get enabled(): boolean {
-    return Boolean(this.env.cloudOnly) || this.settings.featureFlag('cloud');
+    return (
+      Boolean(this.env.cloudOnly) ||
+      Boolean(this.env.cloudProvider) ||
+      this.settings.featureFlag('cloud')
+    );
   }
 
   /** Whether every thread on this host runs in the cloud (the cloud server), whatever a draft's placement says. */

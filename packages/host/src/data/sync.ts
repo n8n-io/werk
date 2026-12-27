@@ -406,6 +406,141 @@ function mergeSettingsJson(
   return changed ? JSON.stringify(merged, null, 2) : null;
 }
 
+const MERGEABLE_COLLECTION_DOCS = new Set([
+  'bots.json',
+  'todos.json',
+  'mcp/servers.json',
+  'mods.json',
+  'thread-routines.json',
+  'memory/memory.json',
+]);
+
+/**
+ * Merges item-based JSON documents (`bots.json`, `todos.json`, `mcp/servers.json`, `mods.json`,
+ * `thread-routines.json`, `memory/memory.json`) by item `id` (keeping newer `updatedAt`) or map key
+ * instead of silently dropping incoming items when the target document already exists.
+ */
+function mergeCollectionDocJson(
+  name: string,
+  existingText: string,
+  incomingText: string,
+): string | null {
+  if (!MERGEABLE_COLLECTION_DOCS.has(name)) return null;
+
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  const mergeIdArray = (
+    base: readonly unknown[],
+    inc: readonly unknown[],
+  ): {list: unknown[]; changed: boolean} => {
+    const out = [...base];
+    const indexById = new Map<string, number>();
+
+    for (let i = 0; i < out.length; i++) {
+      const item = out[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        indexById.set(item.id, i);
+      }
+    }
+
+    let changed = false;
+
+    for (const item of inc) {
+      if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+      const idx = indexById.get(item.id);
+
+      if (idx === undefined) {
+        indexById.set(item.id, out.length);
+        out.push(item);
+        changed = true;
+      } else {
+        const prev = out[idx];
+
+        if (
+          isPlainObject(prev) &&
+          typeof item.updatedAt === 'number' &&
+          (typeof prev.updatedAt !== 'number' ||
+            item.updatedAt > prev.updatedAt)
+        ) {
+          out[idx] = item;
+          changed = true;
+        }
+      }
+    }
+
+    return {list: out, changed};
+  };
+
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    const {list, changed} = mergeIdArray(existing, incoming);
+
+    return changed ? JSON.stringify(list, null, 2) : null;
+  }
+
+  if (!isPlainObject(existing) || !isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  for (const [k, v] of Object.entries(incoming)) {
+    const prev = merged[k];
+
+    if (Array.isArray(prev) && Array.isArray(v)) {
+      const {list, changed: arrChanged} = mergeIdArray(prev, v);
+
+      if (arrChanged) {
+        merged[k] = list;
+        changed = true;
+      }
+    } else if (isPlainObject(prev) && isPlainObject(v)) {
+      const nextMap: Record<string, unknown> = {...prev};
+      let mapChanged = false;
+
+      for (const [mk, mv] of Object.entries(v)) {
+        if (nextMap[mk] === undefined && mv !== undefined) {
+          nextMap[mk] = mv;
+          mapChanged = true;
+        } else if (
+          isPlainObject(nextMap[mk]) &&
+          isPlainObject(mv) &&
+          typeof mv.updatedAt === 'number' &&
+          (typeof (nextMap[mk] as Record<string, unknown>).updatedAt !==
+            'number' ||
+            mv.updatedAt >
+              ((nextMap[mk] as Record<string, unknown>).updatedAt as number))
+        ) {
+          nextMap[mk] = mv;
+          mapChanged = true;
+        }
+      }
+
+      if (mapChanged) {
+        merged[k] = nextMap;
+        changed = true;
+      }
+    } else if (prev === undefined && v !== undefined) {
+      merged[k] = v;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
 export function transformAuthJson(
   text: string,
   transform: (value: string) => string,
@@ -903,7 +1038,7 @@ export async function importSyncMeta(
             ? mergeAuthJson(existing, text)
             : name === 'settings.json'
               ? mergeSettingsJson(existing, text)
-              : null;
+              : mergeCollectionDocJson(name, existing, text);
 
         if (merged === null) continue;
         await target.documents.write(name, merged);

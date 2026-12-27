@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {afterEach, describe, it} from 'node:test';
+import {gunzipSync} from 'node:zlib';
+
+import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+
+import {
+  CloudSyncEngine,
+  type CloudSyncState,
+  observeStorage,
+} from '../src/data/cloud-sync-engine';
+import {fileStorage} from '../src/data/file-storage';
+import {
+  buildSyncManifest,
+  exportSyncMeta,
+  importSyncMeta,
+  importSyncThreadBatch,
+} from '../src/data/sync';
+
+const tempDirs: string[] = [];
+
+function makeDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'werk-cloud-sync-engine-'));
+  tempDirs.push(dir);
+
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+describe('collection document merge in importSyncMeta', () => {
+  it('merges bots.json, todos.json, and mcp/servers.json by id/key keeping newer updatedAt', async () => {
+    const srcDir = makeDir();
+    const dstDir = makeDir();
+    const src = fileStorage(srcDir);
+    const dst = fileStorage(dstDir);
+
+    await dst.documents.write(
+      'bots.json',
+      JSON.stringify([
+        {id: 'bot-cloud', name: 'Cloud Bot', updatedAt: 100},
+        {id: 'bot-shared', name: 'Older Cloud Name', updatedAt: 100},
+      ]),
+    );
+
+    await src.documents.write(
+      'bots.json',
+      JSON.stringify([
+        {id: 'bot-local', name: 'Local Bot', updatedAt: 200},
+        {id: 'bot-shared', name: 'Newer Local Name', updatedAt: 300},
+      ]),
+    );
+
+    await dst.documents.write(
+      'mcp/servers.json',
+      JSON.stringify({
+        servers: {
+          linear: {url: 'https://linear.example.com', updatedAt: 50},
+        },
+      }),
+    );
+
+    await src.documents.write(
+      'mcp/servers.json',
+      JSON.stringify({
+        servers: {
+          slack: {url: 'https://slack.example.com', updatedAt: 80},
+        },
+      }),
+    );
+
+    const meta = await exportSyncMeta(src);
+    await importSyncMeta(dst, meta, 'merge');
+
+    const mergedBots = JSON.parse((await dst.documents.read('bots.json'))!) as {
+      id: string;
+      name: string;
+    }[];
+
+    assert.equal(mergedBots.length, 3);
+    assert.equal(
+      mergedBots.find(b => b.id === 'bot-shared')?.name,
+      'Newer Local Name',
+    );
+
+    assert.ok(mergedBots.some(b => b.id === 'bot-cloud'));
+    assert.ok(mergedBots.some(b => b.id === 'bot-local'));
+
+    const mergedMcp = JSON.parse(
+      (await dst.documents.read('mcp/servers.json'))!,
+    ) as {servers: Record<string, {url: string}>};
+
+    assert.equal(mergedMcp.servers.linear?.url, 'https://linear.example.com');
+    assert.equal(mergedMcp.servers.slack?.url, 'https://slack.example.com');
+
+    await src.close();
+    await dst.close();
+  });
+});
+
+describe('CloudSyncEngine', () => {
+  it('uploads local threads with syncingThreadIds progress and transitions to idle', async () => {
+    const localDir = makeDir();
+    const remoteDir = makeDir();
+    const rawLocal = fileStorage(localDir);
+    const remote = fileStorage(remoteDir);
+
+    // Seed two local threads
+    await rawLocal.threadLog.write('t-1', {
+      history: [],
+      events: [{type: 'user', text: 'hello 1', seq: 1} as never],
+    });
+
+    await rawLocal.threadLog.write('t-2', {
+      history: [],
+      events: [{type: 'user', text: 'hello 2', seq: 1} as never],
+    });
+
+    // Fake cloud sync server backed by `remote` storage
+    const server = createServer(async (req, res) => {
+      try {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const raw = Buffer.concat(chunks);
+        const bodyBuf =
+          req.headers['content-encoding'] === 'gzip' ? gunzipSync(raw) : raw;
+
+        if (req.url === '/api/sync/manifest' && req.method === 'GET') {
+          const manifest = await buildSyncManifest(remote, {
+            dataDir: remoteDir,
+          });
+
+          res.writeHead(200, {'content-type': 'application/json'});
+          res.end(JSON.stringify(manifest));
+
+          return;
+        }
+
+        if (req.url === '/api/sync/meta' && req.method === 'GET') {
+          const meta = await exportSyncMeta(remote);
+          res.writeHead(200, {'content-type': 'application/json'});
+          res.end(JSON.stringify(meta));
+
+          return;
+        }
+
+        if (req.url === '/api/sync/meta' && req.method === 'POST') {
+          const parsed = JSON.parse(bodyBuf.toString('utf8'));
+          await importSyncMeta(remote, parsed, 'merge');
+          res.writeHead(200, {'content-type': 'application/json'});
+          res.end(JSON.stringify({ok: true}));
+
+          return;
+        }
+
+        if (req.url === '/api/sync/threads' && req.method === 'POST') {
+          const parsed = JSON.parse(bodyBuf.toString('utf8'));
+          await importSyncThreadBatch(remote, parsed);
+          res.writeHead(200, {'content-type': 'application/json'});
+          res.end(JSON.stringify({ok: true}));
+
+          return;
+        }
+
+        if (req.url === '/api/storage/events') {
+          res.writeHead(200, {'content-type': 'text/event-stream'});
+
+          return;
+        }
+
+        res.writeHead(404);
+        res.end();
+      } catch (err) {
+        res.writeHead(500);
+        res.end(String(err));
+      }
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+    const serverUrl = `http://127.0.0.1:${addr.port}`;
+
+    const progressEvents: (AccountSyncProgress | undefined)[] = [];
+    const states: CloudSyncState[] = [];
+
+    const observed = observeStorage(rawLocal, () => () => {});
+    const engine = new CloudSyncEngine({
+      storage: rawLocal,
+      dataDir: localDir,
+      hostId: 'test-host',
+      account: {serverUrl, token: 'test-token'},
+      onRemoteApplied: async () => {},
+      onProgress: p => progressEvents.push(p),
+      onState: s => states.push(s),
+    });
+
+    try {
+      engine.start();
+
+      // Wait for engine to reach idle
+      const deadline = Date.now() + 10_000;
+
+      while (states.at(-1) !== 'idle' && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+
+      assert.equal(states.at(-1), 'idle');
+
+      // Verify syncingThreadIds were reported during the thread upload stage
+      const threadProgress = progressEvents.find(
+        p => p?.stage === 'threads' && (p.syncingThreadIds?.length ?? 0) > 0,
+      );
+
+      assert.ok(threadProgress, 'expected syncingThreadIds during thread sync');
+      assert.ok(threadProgress.syncingThreadIds!.includes('t-1'));
+      assert.ok(threadProgress.syncingThreadIds!.includes('t-2'));
+
+      // Verify both threads landed on the remote storage
+      const remoteIds = await remote.threadLog.ids?.();
+      assert.ok(remoteIds?.includes('t-1'));
+      assert.ok(remoteIds?.includes('t-2'));
+    } finally {
+      engine.stop();
+      server.close();
+      await observed.close();
+      await remote.close();
+    }
+  });
+});

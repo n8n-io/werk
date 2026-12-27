@@ -202,6 +202,12 @@ export interface Host {
    * handler table, so the app can rebuild its own parts.
    */
   dispatcher(app: () => AppHandlers): Dispatcher;
+  /**
+   * Attaches or detaches a signed-in cloud account on a live desktop host without restarting it or swapping
+   * local storage. Passing `null` stops background sync and hides cloud-only features/threads while keeping
+   * all local data untouched.
+   */
+  setAccount?(account: import('./boot').HostAccount | null): Promise<void>;
   /** Stops threads, writes the last snapshots (waiting at most `snapshotMs`) and closes MCP servers. */
   dispose(snapshotMs?: number): Promise<void>;
 }

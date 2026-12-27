@@ -1,0 +1,1072 @@
+import {randomUUID} from 'node:crypto';
+import {promisify} from 'node:util';
+import {gzip} from 'node:zlib';
+
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+
+import {plainCipher} from '../key-cipher';
+import type {ThreadData} from '../stores/workspace/types';
+import {EAGER_BLOB_PREFIXES} from './blob-sync';
+import {RemoteSyncWatcher, type RemoteSyncScope} from './remote-sync-watcher';
+import type {Storage} from './storage';
+import {
+  buildSyncManifest,
+  diffSyncManifests,
+  exportSyncMeta,
+  importSyncMeta,
+  importSyncThreadBatch,
+  readSyncBlob,
+  SYNC_BLOB_BATCH_BYTES,
+  SYNC_SMALL_BLOB_BYTES,
+  SYNC_THREAD_BATCH_BYTES,
+  type SyncBlobBatch,
+  type SyncManifest,
+  type SyncMeta,
+  writeSyncBlob,
+} from './sync';
+
+const gzipAsync = promisify(gzip);
+
+/** Debounce window for coalescing bursty local writes before pushing incremental deltas to Cloud. */
+const FLUSH_DEBOUNCE_MS = 2_500;
+/** Number of threads fetched per `POST /api/sync/threads/fetch` batch. */
+const THREAD_FETCH_BATCH_SIZE = 25;
+/** Concurrent thread upload batches (matches server's 3-slot semaphore). */
+const THREAD_UPLOAD_CONCURRENCY = 3;
+/** Concurrent small-blob batch uploads. */
+const SMALL_BLOB_BATCH_CONCURRENCY = 2;
+/** Concurrent large-blob uploads/downloads. */
+const LARGE_BLOB_CONCURRENCY = 4;
+/** Initial retry delay (ms) when offline or encountering transient server errors. */
+const RETRY_BASE_MS = 15_000;
+/** Max retry delay (ms) when offline. */
+const RETRY_MAX_MS = 60_000;
+
+export type CloudSyncState = 'idle' | 'syncing' | 'offline' | 'error';
+
+export type LocalStorageChange =
+  | {kind: 'meta'}
+  | {kind: 'thread'; threadId: string};
+
+interface CloudSyncAccount {
+  serverUrl: string;
+  token: string;
+  onUnauthorized?: () => void;
+}
+
+export interface CloudSyncEngineOptions {
+  storage: Storage;
+  dataDir: string;
+  hostId: string;
+  account: CloudSyncAccount;
+  onProgress: (progress: AccountSyncProgress | undefined) => void;
+  onState: (state: CloudSyncState, error?: string) => void;
+  onRemoteApplied: (scope: RemoteSyncScope) => Promise<void>;
+  fetch?: typeof fetch;
+}
+
+class HttpStatusError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.name === 'AbortError' || err.message.includes('aborted'))
+  );
+}
+
+function isLikelyOfflineError(err: unknown): boolean {
+  if (err instanceof HttpStatusError) return false;
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+
+  return (
+    err.name === 'TypeError' ||
+    msg.includes('fetch failed') ||
+    msg.includes('econnrefused') ||
+    msg.includes('enotfound') ||
+    msg.includes('enetunreach') ||
+    msg.includes('etimedout') ||
+    msg.includes('network')
+  );
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> {
+  let next = 0;
+
+  const runners = Array.from(
+    {length: Math.min(limit, items.length)},
+    async () => {
+      while (next < items.length) {
+        if (signal?.aborted) return;
+        const item = items[next++]!;
+        await worker(item);
+      }
+    },
+  );
+
+  await Promise.all(runners);
+}
+
+/**
+ * Wraps a local `Storage` with a zero-overhead read pass-through and a write listener so `CloudSyncEngine`
+ * knows which metadata or thread IDs changed locally without polling or scanning manifests.
+ */
+export function observeStorage(
+  storage: Storage,
+  getListener: () => ((change: LocalStorageChange) => void) | undefined,
+): Storage {
+  const notify = (change: LocalStorageChange) => {
+    try {
+      getListener()?.(change);
+    } catch {
+      // Never let sync bookkeeping disrupt a local write.
+    }
+  };
+
+  return {
+    ...storage,
+    workspace: {
+      ...storage.workspace,
+      load: kind => storage.workspace.load(kind),
+      flush: () => storage.workspace.flush(),
+      ...(storage.workspace.collectionVersion && {
+        collectionVersion: kind => storage.workspace.collectionVersion!(kind),
+      }),
+      ...(storage.workspace.nextEpoch && {
+        nextEpoch: () => storage.workspace.nextEpoch!(),
+      }),
+      ...(storage.workspace.close && {
+        close: () => storage.workspace.close!(),
+      }),
+      async write(batch) {
+        await storage.workspace.write(batch);
+
+        for (const kind of Object.keys(batch)) {
+          if (kind !== 'selection') {
+            notify({kind: 'meta'});
+            break;
+          }
+        }
+      },
+    },
+    documents: {
+      ...storage.documents,
+      read: name => storage.documents.read(name),
+      version: name => storage.documents.version(name),
+      setAside: (name, reason) => storage.documents.setAside(name, reason),
+      async write(name, text) {
+        await storage.documents.write(name, text);
+
+        if (name !== 'storage-gc.json' && !name.startsWith('linear-cache/')) {
+          notify({kind: 'meta'});
+        }
+      },
+    },
+    threadLog: new Proxy(storage.threadLog, {
+      get(target, prop, receiver) {
+        if (prop === 'write') {
+          return async (
+            id: string,
+            data: Parameters<Storage['threadLog']['write']>[1],
+          ) => {
+            await target.write(id, data);
+            notify({kind: 'thread', threadId: id});
+          };
+        }
+
+        if (prop === 'writePatch' && target.writePatch) {
+          return async (
+            id: string,
+            patch: Parameters<
+              NonNullable<Storage['threadLog']['writePatch']>
+            >[1],
+          ) => {
+            const res = await target.writePatch!(id, patch);
+            if (res.applied) notify({kind: 'thread', threadId: id});
+
+            return res;
+          };
+        }
+
+        if (prop === 'writeBatch' && target.writeBatch) {
+          return async (
+            entries: Parameters<
+              NonNullable<Storage['threadLog']['writeBatch']>
+            >[0],
+          ) => {
+            await target.writeBatch!(entries);
+
+            for (const entry of entries) {
+              notify({kind: 'thread', threadId: entry.id});
+            }
+          };
+        }
+
+        if (prop === 'recover' && target.recover) {
+          return async (
+            id: string,
+            opts?: Parameters<NonNullable<Storage['threadLog']['recover']>>[1],
+          ) => {
+            const res = await target.recover!(id, opts);
+            if (res.recovered) notify({kind: 'thread', threadId: id});
+
+            return res;
+          };
+        }
+
+        if (prop === 'remove') {
+          return async (id: string) => {
+            await target.remove(id);
+            notify({kind: 'meta'});
+          };
+        }
+
+        const value = Reflect.get(target, prop, receiver);
+
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }),
+  };
+}
+
+/**
+ * Local-first background cloud sync engine.
+ *
+ * Keeps the desktop's local Postgres/file storage as the live source of truth while continuously
+ * reconciling with the user's cloud account:
+ * - Immediate (<1s) non-blocking sync of workspaces, settings, bots, API keys, and recent threads on sign-in.
+ * - Background, newest-first chunked upload/download of remaining thread history and blobs with per-thread
+ *   `syncingThreadIds` reporting so the UI can show minimal sync indicators on importing threads.
+ * - Debounced incremental delta pushes on local writes and live SSE pulls (`/api/sync/events`) for remote writes.
+ * - Instant, clean cancellation on sign-out with zero host restarts or local data loss.
+ */
+export class CloudSyncEngine {
+  private readonly base: string;
+  private readonly origin = randomUUID();
+  private readonly fetchImpl: typeof fetch;
+  private readonly ac = new AbortController();
+  private watcher: RemoteSyncWatcher | undefined;
+  private stopped = false;
+  private applyingRemote = false;
+  private initialSyncDone = false;
+  private blobBatchSupported = true;
+  private dirtyMeta = false;
+  private readonly dirtyThreads = new Set<string>();
+  private flushTimer: ReturnType<typeof setTimeout> | undefined;
+  private flushRunning = false;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryDelayMs = RETRY_BASE_MS;
+
+  constructor(private readonly opts: CloudSyncEngineOptions) {
+    this.base = opts.account.serverUrl.replace(/\/+$/, '');
+    this.fetchImpl = opts.fetch ?? globalThis.fetch;
+  }
+
+  start(): void {
+    if (this.stopped) return;
+    void this.runInitialSync();
+  }
+
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.ac.abort();
+    this.watcher?.stop();
+    this.watcher = undefined;
+
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = undefined;
+    }
+
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+
+    this.opts.onProgress(undefined);
+  }
+
+  /** Called by `observeStorage` whenever local storage mutates. */
+  notifyLocalWrite(change: LocalStorageChange): void {
+    if (this.stopped || this.applyingRemote) return;
+
+    if (change.kind === 'meta') {
+      this.dirtyMeta = true;
+    } else {
+      this.dirtyThreads.add(change.threadId);
+    }
+
+    if (this.initialSyncDone) {
+      this.scheduleFlush();
+    }
+  }
+
+  private scheduleFlush(): void {
+    if (this.stopped || this.flushTimer) return;
+
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      void this.flushDirty();
+    }, FLUSH_DEBOUNCE_MS);
+
+    this.flushTimer.unref?.();
+  }
+
+  private scheduleRetry(fn: () => Promise<void>): void {
+    if (this.stopped || this.retryTimer) return;
+    const delay = this.retryDelayMs;
+    this.retryDelayMs = Math.min(this.retryDelayMs * 2, RETRY_MAX_MS);
+
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (!this.stopped) void fn();
+    }, delay);
+
+    this.retryTimer.unref?.();
+  }
+
+  private resetRetry(): void {
+    this.retryDelayMs = RETRY_BASE_MS;
+
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+  }
+
+  private startWatcher(): void {
+    if (this.stopped || this.watcher) return;
+
+    this.watcher = new RemoteSyncWatcher({
+      serverUrl: this.base,
+      token: this.opts.account.token,
+      origin: this.origin,
+      fetch: this.fetchImpl,
+      onUnauthorized: () => {
+        this.stop();
+        this.opts.account.onUnauthorized?.();
+      },
+      onChange: scope => {
+        void this.handleRemoteChange(scope);
+      },
+    });
+
+    this.watcher.start();
+  }
+
+  private async runInitialSync(): Promise<void> {
+    if (this.stopped) return;
+    this.opts.onState('syncing');
+
+    try {
+      // Phase 1 (<1s): Sync workspaces, settings, bots, API keys, MCP servers immediately in both directions.
+      const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
+      if (this.stopped) return;
+
+      this.applyingRemote = true;
+
+      try {
+        const imported = await importSyncMeta(
+          this.opts.storage,
+          remoteMeta,
+          'merge',
+          plainCipher,
+        );
+
+        if (
+          imported.records > 0 ||
+          imported.documents > 0 ||
+          imported.logEntries > 0
+        ) {
+          await this.opts.onRemoteApplied('all');
+        }
+      } finally {
+        this.applyingRemote = false;
+      }
+
+      if (this.stopped) return;
+
+      const localMeta = await exportSyncMeta(this.opts.storage, plainCipher);
+      await this.postGzipJson(API_ROUTES.syncMeta, {
+        ...localMeta,
+        mode: 'merge',
+        hostId: this.opts.hostId,
+      });
+
+      if (this.stopped) return;
+
+      // Start live SSE listener immediately once metadata is in sync.
+      this.startWatcher();
+
+      // Phase 2: Diff manifests to find threads & blobs needing transfer in either direction.
+      const [localManifest, remoteManifest] = await Promise.all([
+        buildSyncManifest(this.opts.storage, {dataDir: this.opts.dataDir}),
+        this.fetchJson<SyncManifest>(API_ROUTES.syncManifest),
+      ]);
+
+      if (this.stopped) return;
+
+      const toUpload = diffSyncManifests(
+        localManifest,
+        remoteManifest,
+        'merge',
+      );
+
+      const toDownload = diffSyncManifests(
+        remoteManifest,
+        localManifest,
+        'merge',
+      );
+
+      const sortNewest = (
+        ids: readonly string[],
+        manifest: SyncManifest,
+      ): string[] =>
+        [...ids].sort(
+          (a, b) =>
+            (manifest.threads[b]?.updatedAt ?? 0) -
+            (manifest.threads[a]?.updatedAt ?? 0),
+        );
+
+      const downloadThreadIds = sortNewest(
+        toDownload.threadIds,
+        remoteManifest,
+      );
+
+      const uploadThreadIds = sortNewest(toUpload.threadIds, localManifest);
+
+      const syncingThreadIds = new Set<string>([
+        ...downloadThreadIds,
+        ...uploadThreadIds,
+      ]);
+
+      const totalThreads = downloadThreadIds.length + uploadThreadIds.length;
+      let doneThreads = 0;
+
+      const emitThreadProgress = (
+        label: string,
+        direction: 'upload' | 'download' | 'sync',
+      ) => {
+        if (this.stopped) return;
+        this.opts.onProgress({
+          direction,
+          stage: 'threads',
+          label,
+          done: doneThreads,
+          total: totalThreads,
+          bytesDone: 0,
+          bytesTotal: 0,
+          alreadySynced: toUpload.alreadySyncedThreads,
+          syncingThreadIds: [...syncingThreadIds],
+        });
+      };
+
+      // Phase 3: Eager config blobs (themes, skills, bots) first so UI assets appear right away.
+      const eagerPrefixes = EAGER_BLOB_PREFIXES.map(p => `${p}/`);
+      const isEager = (k: string) => eagerPrefixes.some(p => k.startsWith(p));
+
+      const eagerUploadBlobs = toUpload.blobKeys.filter(isEager);
+      const bgUploadBlobs = toUpload.blobKeys.filter(k => !isEager(k));
+      const eagerDownloadBlobs = toDownload.blobKeys.filter(isEager);
+      const bgDownloadBlobs = toDownload.blobKeys.filter(k => !isEager(k));
+
+      if (eagerDownloadBlobs.length > 0) {
+        await this.downloadBlobs(eagerDownloadBlobs);
+      }
+
+      if (eagerUploadBlobs.length > 0 && !this.stopped) {
+        await this.uploadBlobsBatched(eagerUploadBlobs, localManifest);
+      }
+
+      // Phase 4: Sync threads newest-first (downloads first so cloud/other-device threads open immediately).
+      if (totalThreads > 0 && !this.stopped) {
+        emitThreadProgress(
+          totalThreads === 1
+            ? 'Syncing 1 thread…'
+            : `Syncing 0 of ${totalThreads} threads…`,
+          downloadThreadIds.length > 0 ? 'download' : 'upload',
+        );
+      }
+
+      if (downloadThreadIds.length > 0 && !this.stopped) {
+        for (
+          let i = 0;
+          i < downloadThreadIds.length;
+          i += THREAD_FETCH_BATCH_SIZE
+        ) {
+          if (this.stopped) return;
+          const batchIds = downloadThreadIds.slice(
+            i,
+            i + THREAD_FETCH_BATCH_SIZE,
+          );
+
+          const res = await this.postJson<{
+            version: 1;
+            threads: Record<string, ThreadData>;
+          }>(API_ROUTES.syncThreadsFetch, {ids: batchIds});
+
+          if (this.stopped) return;
+
+          this.applyingRemote = true;
+
+          try {
+            await importSyncThreadBatch(this.opts.storage, {
+              version: 1,
+              mode: 'merge',
+              threads: res.threads ?? {},
+            });
+          } finally {
+            this.applyingRemote = false;
+          }
+
+          for (const id of batchIds) {
+            syncingThreadIds.delete(id);
+            await this.opts.onRemoteApplied({threadId: id});
+          }
+
+          doneThreads += batchIds.length;
+          emitThreadProgress(
+            `Syncing ${doneThreads} of ${totalThreads} threads…`,
+            'download',
+          );
+        }
+      }
+
+      if (uploadThreadIds.length > 0 && !this.stopped) {
+        await this.uploadThreadIds(uploadThreadIds, sentIds => {
+          for (const id of sentIds) syncingThreadIds.delete(id);
+          doneThreads += sentIds.length;
+          emitThreadProgress(
+            `Syncing ${doneThreads} of ${totalThreads} threads…`,
+            'upload',
+          );
+        });
+      }
+
+      // Phase 5: Background blobs (attachments, previews, subagent logs).
+      const totalBgBlobs = bgDownloadBlobs.length + bgUploadBlobs.length;
+
+      if (totalBgBlobs > 0 && !this.stopped) {
+        this.opts.onProgress({
+          direction: bgDownloadBlobs.length > 0 ? 'download' : 'upload',
+          stage: 'blobs',
+          label:
+            totalBgBlobs === 1
+              ? 'Syncing 1 attachment…'
+              : `Syncing ${totalBgBlobs} attachments…`,
+          done: 0,
+          total: totalBgBlobs,
+          bytesDone: 0,
+          bytesTotal: 0,
+          syncingThreadIds: [],
+        });
+      }
+
+      if (bgDownloadBlobs.length > 0 && !this.stopped) {
+        await this.downloadBlobs(bgDownloadBlobs);
+      }
+
+      if (bgUploadBlobs.length > 0 && !this.stopped) {
+        await this.uploadBlobsBatched(bgUploadBlobs, localManifest);
+      }
+
+      if (this.stopped) return;
+
+      this.initialSyncDone = true;
+      this.resetRetry();
+      this.opts.onProgress(undefined);
+      this.opts.onState('idle');
+
+      // Flush any local writes that happened while initial sync was running.
+      if (this.dirtyMeta || this.dirtyThreads.size > 0) {
+        this.scheduleFlush();
+      }
+    } catch (err) {
+      if (this.stopped || isAbortError(err)) return;
+
+      if (err instanceof HttpStatusError && err.status === 401) {
+        this.stop();
+        this.opts.account.onUnauthorized?.();
+
+        return;
+      }
+
+      this.opts.onProgress(undefined);
+
+      if (isLikelyOfflineError(err)) {
+        this.opts.onState('offline');
+        this.scheduleRetry(() => this.runInitialSync());
+      } else {
+        this.opts.onState(
+          'error',
+          err instanceof Error ? err.message : String(err),
+        );
+
+        this.scheduleRetry(() => this.runInitialSync());
+      }
+    }
+  }
+
+  private async flushDirty(): Promise<void> {
+    if (this.stopped || this.flushRunning) return;
+    if (!this.dirtyMeta && this.dirtyThreads.size === 0) return;
+
+    this.flushRunning = true;
+    const pushMeta = this.dirtyMeta;
+    const threadIds = [...this.dirtyThreads];
+    this.dirtyMeta = false;
+    this.dirtyThreads.clear();
+
+    try {
+      if (threadIds.length > 0) {
+        await this.uploadThreadIds(threadIds, () => {});
+      }
+
+      if (pushMeta && !this.stopped) {
+        const localMeta = await exportSyncMeta(this.opts.storage, plainCipher);
+        await this.postGzipJson(API_ROUTES.syncMeta, {
+          ...localMeta,
+          mode: 'merge',
+          hostId: this.opts.hostId,
+        });
+      }
+
+      if (!this.stopped) {
+        this.resetRetry();
+        this.opts.onState('idle');
+      }
+    } catch (err) {
+      if (this.stopped || isAbortError(err)) return;
+
+      if (err instanceof HttpStatusError && err.status === 401) {
+        this.stop();
+        this.opts.account.onUnauthorized?.();
+
+        return;
+      }
+
+      // Put dirty markers back so the retry pushes them once reconnected.
+      if (pushMeta) this.dirtyMeta = true;
+      for (const id of threadIds) this.dirtyThreads.add(id);
+
+      if (isLikelyOfflineError(err)) {
+        this.opts.onState('offline');
+      } else {
+        this.opts.onState(
+          'error',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+
+      this.scheduleRetry(() => this.flushDirty());
+    } finally {
+      this.flushRunning = false;
+
+      if (
+        !this.stopped &&
+        (this.dirtyMeta || this.dirtyThreads.size > 0) &&
+        !this.retryTimer
+      ) {
+        this.scheduleFlush();
+      }
+    }
+  }
+
+  private async handleRemoteChange(scope: RemoteSyncScope): Promise<void> {
+    if (this.stopped) return;
+
+    try {
+      if (typeof scope === 'object' && 'threadId' in scope) {
+        const res = await this.postJson<{
+          version: 1;
+          threads: Record<string, ThreadData>;
+        }>(API_ROUTES.syncThreadsFetch, {ids: [scope.threadId]});
+
+        if (this.stopped) return;
+
+        this.applyingRemote = true;
+
+        try {
+          await importSyncThreadBatch(this.opts.storage, {
+            version: 1,
+            mode: 'merge',
+            threads: res.threads ?? {},
+          });
+        } finally {
+          this.applyingRemote = false;
+        }
+
+        await this.opts.onRemoteApplied(scope);
+
+        return;
+      }
+
+      const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
+      if (this.stopped) return;
+
+      this.applyingRemote = true;
+
+      try {
+        await importSyncMeta(
+          this.opts.storage,
+          remoteMeta,
+          'merge',
+          plainCipher,
+        );
+      } finally {
+        this.applyingRemote = false;
+      }
+
+      await this.opts.onRemoteApplied(scope);
+    } catch (err) {
+      if (this.stopped || isAbortError(err)) return;
+
+      if (err instanceof HttpStatusError && err.status === 401) {
+        this.stop();
+        this.opts.account.onUnauthorized?.();
+      }
+    }
+  }
+
+  private async uploadThreadIds(
+    threadIds: readonly string[],
+    onBatchDone: (sentIds: string[]) => void,
+  ): Promise<void> {
+    interface Chunk {
+      ids: string[];
+      threads: Record<string, ThreadData>;
+    }
+
+    const inFlight = new Set<Promise<void>>();
+
+    const enqueue = async (chunk: Chunk) => {
+      const p = (async () => {
+        if (this.stopped) return;
+        await this.postGzipJson(API_ROUTES.syncThreads, {
+          version: 1 as const,
+          mode: 'merge' as const,
+          threads: chunk.threads,
+        });
+
+        if (!this.stopped) onBatchDone(chunk.ids);
+      })();
+
+      inFlight.add(p);
+      void p.finally(() => inFlight.delete(p));
+
+      if (inFlight.size >= THREAD_UPLOAD_CONCURRENCY) {
+        await Promise.race(inFlight);
+      }
+    };
+
+    let currentIds: string[] = [];
+    let currentThreads: Record<string, ThreadData> = {};
+    let currentBytes = 0;
+
+    try {
+      for (const id of threadIds) {
+        if (this.stopped) break;
+        if ((await this.opts.storage.threadLog.version(id)) === 0) continue;
+        const data = await this.opts.storage.threadLog.read(id);
+        const est = Buffer.byteLength(JSON.stringify(data), 'utf8');
+
+        if (
+          currentIds.length > 0 &&
+          currentBytes + est > SYNC_THREAD_BATCH_BYTES
+        ) {
+          await enqueue({ids: currentIds, threads: currentThreads});
+          currentIds = [];
+          currentThreads = {};
+          currentBytes = 0;
+        }
+
+        currentIds.push(id);
+        currentThreads[id] = data;
+        currentBytes += est;
+
+        if (currentBytes >= SYNC_THREAD_BATCH_BYTES) {
+          await enqueue({ids: currentIds, threads: currentThreads});
+          currentIds = [];
+          currentThreads = {};
+          currentBytes = 0;
+        }
+      }
+
+      if (currentIds.length > 0 && !this.stopped) {
+        await enqueue({ids: currentIds, threads: currentThreads});
+      }
+
+      await Promise.all(inFlight);
+    } finally {
+      await Promise.allSettled(inFlight);
+    }
+  }
+
+  private async uploadBlobsBatched(
+    keys: readonly string[],
+    manifest: SyncManifest,
+  ): Promise<void> {
+    const smallKeys: string[] = [];
+    const largeKeys: string[] = [];
+
+    for (const key of keys) {
+      const sz = manifest.blobs[key]?.size ?? 0;
+      if (sz < SYNC_SMALL_BLOB_BYTES) smallKeys.push(key);
+      else largeKeys.push(key);
+    }
+
+    const uploadSingle = async (key: string, bytes: Uint8Array) => {
+      await this.withRetry(async () => {
+        const res = await this.fetchImpl(
+          `${this.base}${API_ROUTES.syncBlob}?key=${encodeURIComponent(key)}`,
+          {
+            method: 'PUT',
+            headers: {
+              authorization: `Bearer ${this.opts.account.token}`,
+              'content-type': 'application/octet-stream',
+              'x-werk-origin': this.origin,
+            },
+            body: Buffer.from(bytes),
+            signal: this.ac.signal,
+          },
+        );
+
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          throw new HttpStatusError(
+            res.status,
+            `Upload blob ${key} failed (${res.status})${text ? `: ${text}` : ''}.`,
+          );
+        }
+      });
+    };
+
+    const smallBatches: string[][] = [];
+    let batch: string[] = [];
+    let batchBytes = 0;
+
+    for (const key of smallKeys) {
+      const sz = Math.max(manifest.blobs[key]?.size ?? 1024, 1);
+
+      if (batch.length > 0 && batchBytes + sz > SYNC_BLOB_BATCH_BYTES) {
+        smallBatches.push(batch);
+        batch = [];
+        batchBytes = 0;
+      }
+
+      batch.push(key);
+      batchBytes += sz;
+    }
+
+    if (batch.length > 0) smallBatches.push(batch);
+
+    await runWithConcurrency(
+      smallBatches,
+      SMALL_BLOB_BATCH_CONCURRENCY,
+      async batchKeys => {
+        const loaded: {key: string; bytes: Uint8Array}[] = [];
+
+        for (const key of batchKeys) {
+          const bytes = await readSyncBlob(key, {dataDir: this.opts.dataDir});
+          if (bytes) loaded.push({key, bytes});
+        }
+
+        if (loaded.length === 0) return;
+
+        if (this.blobBatchSupported) {
+          const blobs: Record<string, string> = {};
+
+          for (const {key, bytes} of loaded) {
+            blobs[key] = Buffer.from(
+              bytes.buffer,
+              bytes.byteOffset,
+              bytes.byteLength,
+            ).toString('base64');
+          }
+
+          try {
+            const payload: SyncBlobBatch = {version: 1, blobs};
+            await this.postGzipJson(API_ROUTES.syncBlobsBatch, payload);
+
+            return;
+          } catch (err) {
+            if (err instanceof HttpStatusError && err.status === 404) {
+              this.blobBatchSupported = false;
+            } else {
+              throw err;
+            }
+          }
+        }
+
+        for (const {key, bytes} of loaded) {
+          if (this.stopped) return;
+          await uploadSingle(key, bytes);
+        }
+      },
+      this.ac.signal,
+    );
+
+    await runWithConcurrency(
+      largeKeys,
+      LARGE_BLOB_CONCURRENCY,
+      async key => {
+        const bytes = await readSyncBlob(key, {dataDir: this.opts.dataDir});
+        if (bytes) await uploadSingle(key, bytes);
+      },
+      this.ac.signal,
+    );
+  }
+
+  private async downloadBlobs(keys: readonly string[]): Promise<void> {
+    await runWithConcurrency(
+      keys,
+      LARGE_BLOB_CONCURRENCY,
+      async key => {
+        const bytes = await this.withRetry(async () => {
+          const res = await this.fetchImpl(
+            `${this.base}${API_ROUTES.syncBlob}?key=${encodeURIComponent(key)}`,
+            {
+              headers: {
+                authorization: `Bearer ${this.opts.account.token}`,
+              },
+              signal: this.ac.signal,
+            },
+          );
+
+          if (res.status === 404) return undefined;
+
+          if (!res.ok) {
+            const text = await res.text().catch(() => '');
+            throw new HttpStatusError(
+              res.status,
+              `Download blob ${key} failed (${res.status})${text ? `: ${text}` : ''}.`,
+            );
+          }
+
+          return new Uint8Array(await res.arrayBuffer());
+        });
+
+        if (bytes && !this.stopped) {
+          await writeSyncBlob(key, bytes, {dataDir: this.opts.dataDir});
+        }
+      },
+      this.ac.signal,
+    );
+  }
+
+  private async fetchJson<T>(path: string): Promise<T> {
+    return this.withRetry(async () => {
+      const res = await this.fetchImpl(`${this.base}${path}`, {
+        headers: {
+          authorization: `Bearer ${this.opts.account.token}`,
+        },
+        signal: this.ac.signal,
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new HttpStatusError(
+          res.status,
+          `GET ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
+        );
+      }
+
+      return (await res.json()) as T;
+    });
+  }
+
+  private async postJson<T>(path: string, body: unknown): Promise<T> {
+    return this.withRetry(async () => {
+      const res = await this.fetchImpl(`${this.base}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${this.opts.account.token}`,
+          'content-type': 'application/json',
+          'x-werk-origin': this.origin,
+        },
+        body: JSON.stringify(body),
+        signal: this.ac.signal,
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new HttpStatusError(
+          res.status,
+          `POST ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
+        );
+      }
+
+      return (await res.json()) as T;
+    });
+  }
+
+  private async postGzipJson(path: string, body: unknown): Promise<void> {
+    const gz = await gzipAsync(Buffer.from(JSON.stringify(body), 'utf8'));
+
+    await this.withRetry(async () => {
+      const res = await this.fetchImpl(`${this.base}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${this.opts.account.token}`,
+          'content-type': 'application/json',
+          'content-encoding': 'gzip',
+          'x-werk-origin': this.origin,
+        },
+        body: gz,
+        signal: this.ac.signal,
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new HttpStatusError(
+          res.status,
+          `POST ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
+        );
+      }
+    });
+  }
+
+  private async withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+    let lastErr: unknown;
+
+    for (let i = 0; i < attempts; i++) {
+      if (this.stopped) throw new Error('Sync stopped.');
+
+      try {
+        return await fn();
+      } catch (err) {
+        lastErr = err;
+        if (this.stopped || isAbortError(err)) throw err;
+
+        // Never retry HTTP 4xx (401 auth errors, 400 validation errors, 404 unsupported endpoint).
+        if (
+          err instanceof HttpStatusError &&
+          err.status >= 400 &&
+          err.status < 500
+        ) {
+          throw err;
+        }
+
+        if (i + 1 < attempts) {
+          await new Promise(resolve => setTimeout(resolve, 400 * (i + 1)));
+        }
+      }
+    }
+
+    throw lastErr;
+  }
+}
