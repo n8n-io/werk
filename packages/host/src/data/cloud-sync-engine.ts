@@ -507,8 +507,10 @@ export class CloudSyncEngine {
         'merge',
       );
 
-      // Record synced thread event counts for revision-checked incremental updates.
+      // Record synced thread event counts for revision-checked incremental updates,
+      // preserving saved base revisions for pending conflicts so newer Cloud events are not overwritten.
       for (const [id, info] of Object.entries(localManifest.threads)) {
+        if (this.pendingConflictBases.has(id)) continue;
         const remote = remoteManifest.threads[id];
         this.syncedThreadCounts.set(
           id,
@@ -899,7 +901,8 @@ export class CloudSyncEngine {
 
         const hasLocalEdit =
           this.dirtyThreads.has(scope.threadId) ||
-          this.inflightThreads.has(scope.threadId);
+          this.inflightThreads.has(scope.threadId) ||
+          this.pendingConflictBases.has(scope.threadId);
 
         if (hasLocalEdit) {
           this.pendingRemoteResync = true;
@@ -981,7 +984,11 @@ export class CloudSyncEngine {
           for (const id of toPull.threadIds) {
             if (this.conflictedThreads.has(id)) continue;
 
-            if (this.dirtyThreads.has(id) || this.inflightThreads.has(id)) {
+            if (
+              this.dirtyThreads.has(id) ||
+              this.inflightThreads.has(id) ||
+              this.pendingConflictBases.has(id)
+            ) {
               this.pendingRemoteResync = true;
               continue;
             }
@@ -1013,7 +1020,11 @@ export class CloudSyncEngine {
             for (const [id, data] of Object.entries(res.threads ?? {})) {
               if (this.conflictedThreads.has(id)) continue;
 
-              if (this.dirtyThreads.has(id) || this.inflightThreads.has(id)) {
+              if (
+                this.dirtyThreads.has(id) ||
+                this.inflightThreads.has(id) ||
+                this.pendingConflictBases.has(id)
+              ) {
                 this.pendingRemoteResync = true;
                 continue;
               }
@@ -1473,7 +1484,6 @@ export class CloudSyncEngine {
         if (typeof base === 'number' && Number.isFinite(base)) {
           this.pendingConflictBases.set(id, base);
           this.syncedThreadCounts.set(id, base);
-          this.dirtyThreads.add(id);
         }
       }
     } catch {
