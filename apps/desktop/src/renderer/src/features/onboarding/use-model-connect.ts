@@ -170,6 +170,7 @@ export function useModelConnect({
   const activeSignInRef = useRef<SubscriptionProvider | null>(null);
   const signInCanceledRef = useRef(false);
   const manualSessionIdRef = useRef<string | null>(null);
+  const manualAuthPendingRef = useRef(false);
   const [manualChatGpt, setManualChatGpt] =
     useState<ManualChatGptPending | null>(null);
 
@@ -482,8 +483,15 @@ export function useModelConnect({
   );
 
   const cancelSignIn = useCallback(() => {
-    attemptRef.current += 1;
     const active = activeSignInRef.current;
+    const authPending =
+      active !== null ||
+      manualAuthPendingRef.current ||
+      manualSessionIdRef.current !== null;
+
+    if (authPending) {
+      attemptRef.current += 1;
+    }
 
     if (active) {
       signInCanceledRef.current = true;
@@ -609,7 +617,14 @@ export function useModelConnect({
           const activeManualId = manualSessionIdRef.current;
 
           if (!activeManualId) {
-            const started = await host.startChatGptSignIn();
+            manualAuthPendingRef.current = true;
+            let started;
+
+            try {
+              started = await host.startChatGptSignIn();
+            } finally {
+              manualAuthPendingRef.current = false;
+            }
 
             if (!mountedRef.current || attemptRef.current !== attempt) {
               void host.cancelChatGptSignIn(started.sessionId).catch(() => {});
@@ -635,6 +650,8 @@ export function useModelConnect({
 
           let result;
 
+          manualAuthPendingRef.current = true;
+
           try {
             result = await host.completeChatGptSignIn(activeManualId, trimmed);
           } catch (err) {
@@ -650,6 +667,8 @@ export function useModelConnect({
             }
 
             throw err;
+          } finally {
+            manualAuthPendingRef.current = false;
           }
 
           if (!mountedRef.current || attemptRef.current !== attempt) return;
