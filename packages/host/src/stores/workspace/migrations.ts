@@ -224,9 +224,10 @@ export function migrateWorkspace(
       return {...kept, repos};
     });
 
-    let board = data.version < 5 ? migratePresetBoard(rest.board) : rest.board;
+    const version = data.version ?? 1;
+    let board = version < 5 ? migratePresetBoard(rest.board) : rest.board;
 
-    if (data.version < 7) board = migrateBoardStagePrompts(board);
+    if (version < 7) board = migrateBoardStagePrompts(board);
 
     const migrated: StoredWorkspace = {
       ...rest,

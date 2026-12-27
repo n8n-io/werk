@@ -168,7 +168,12 @@ export class WorkspaceFile implements DataBackend {
     } = {...this.stored, version: 1, ...parsed};
 
     const old = stored.version < WORKSPACE_VERSION;
-    if (old) stored = migrateWorkspace(stored);
+
+    if (old) {
+      stored = mapWorktreePaths(migrateWorkspace(stored), p =>
+        resolveStoredDataPath(p, this.dataDir),
+      );
+    }
 
     this.stored = stored;
     if (old) this.save();

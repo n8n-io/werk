@@ -153,14 +153,18 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
         action.kind === 'write' &&
         globRegExp(normalizePath(m.path)).test(normalizePath(action.path))
       );
-    case 'external':
+
+    case 'external': {
+      if (action.kind !== 'external') return false;
+      const dir = normalizePath(action.directory);
+      const ruleDir = normalizePath(m.directory);
+
       return (
-        action.kind === 'external' &&
-        (action.directory === m.directory ||
-          action.directory.startsWith(
-            m.directory.endsWith('/') ? m.directory : `${m.directory}/`,
-          ))
+        dir === ruleDir ||
+        dir.startsWith(ruleDir.endsWith('/') ? ruleDir : `${ruleDir}/`)
       );
+    }
+
     case 'mcp':
       return (
         action.kind === 'mcp' &&

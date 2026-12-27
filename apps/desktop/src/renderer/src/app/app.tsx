@@ -3512,7 +3512,7 @@ export function App() {
     ? undefined
     : placeWorktreeId
       ? project?.groups?.find(
-          g => g.id !== 'default' && g.worktreeIds.includes(placeWorktreeId),
+          g => g.id !== 'default' && g.worktreeIds?.includes(placeWorktreeId),
         )?.id
       : session.threadId
         ? undefined

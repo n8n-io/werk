@@ -325,9 +325,11 @@ export class Bots {
 
       if (Array.isArray(bot.triggers)) {
         for (const t of bot.triggers) {
-          const match = ('match' in t.when ? t.when.match : undefined) as
-            | Record<string, unknown>
-            | undefined;
+          const match = (
+            t.when && typeof t.when === 'object' && 'match' in t.when
+              ? t.when.match
+              : undefined
+          ) as Record<string, unknown> | undefined;
 
           if (match && 'project' in match) {
             if (!('workspace' in match)) match.workspace = match.project;

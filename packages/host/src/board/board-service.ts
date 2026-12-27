@@ -254,7 +254,7 @@ function stageBotsFor(
     source: 'loop',
     type: 'board.stage.finished',
     at: 0,
-    fields: {stage: stageId, project: workspaceId},
+    fields: {stage: stageId, workspace: workspaceId},
     summary: '',
     details: [],
   };

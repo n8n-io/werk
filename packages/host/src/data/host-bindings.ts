@@ -375,7 +375,12 @@ function joinWorkspace(
   if (binding) {
     for (const [id, path] of Object.entries(binding.sources)) {
       if (!path || activeFolderIds.has(id)) continue;
-      const name = basename(path);
+      const name =
+        path
+          .replace(/[\\/]+$/, '')
+          .split(/[\\/]/)
+          .pop() ?? basename(path);
+
       if (!name) continue;
       const list = orphansByName.get(name);
       if (list) list.push(path);
@@ -504,12 +509,11 @@ export class BindingBackend implements DataBackend {
       if (this.dataDir) {
         const {binding, changed} = normalizeBinding(keyed, this.dataDir);
         if (binding.workspaceId) bindings.set(binding.workspaceId, binding);
-        if ((changed || hasLegacyKey) && !this.migratedLegacyBindings)
+        if (hasLegacyKey || (changed && !this.migratedLegacyBindings))
           rewrittenBindings.set(binding.id, binding);
       } else {
         if (keyed.workspaceId) bindings.set(keyed.workspaceId, keyed);
-        if (hasLegacyKey && !this.migratedLegacyBindings)
-          rewrittenBindings.set(keyed.id, keyed);
+        if (hasLegacyKey) rewrittenBindings.set(keyed.id, keyed);
       }
     }
 
