@@ -24,6 +24,12 @@ import {
   isPostgresCommand,
   startEmbeddedPostgres,
 } from '../src/data/pg/local-pg.ts';
+import {
+  isSysvShmExhaustedError,
+  parseIpcsOutput,
+  parsePostmasterShmId,
+  selectOrphanedPostgresShmSegments,
+} from '../src/data/pg/sysv-shm.ts';
 
 test('isPostgresCommand handles NUL-delimited Linux /proc cmdline argv[0]', () => {
   assert.equal(
@@ -332,4 +338,100 @@ test('ensureBinaryExecutable skips chmod when already X_OK and adds +x when miss
     chmodSync(alreadyExec, 0o644);
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('parsePostmasterShmId extracts shmid from line 7 of postmaster.pid', () => {
+  const sample = [
+    '43885',
+    '/tmp/embedded-pg',
+    '1798112611',
+    '55481',
+    '/tmp',
+    '127.0.0.1',
+    '241362930 191496203',
+    'ready   ',
+  ].join('\n');
+
+  assert.equal(parsePostmasterShmId(sample), 191496203);
+  assert.equal(parsePostmasterShmId('43885\n/tmp/embedded-pg\n'), null);
+  assert.equal(parsePostmasterShmId('1\n2\n3\n4\n5\n6\nnot-a-shm\n'), null);
+});
+
+test('isSysvShmExhaustedError matches Postgres SHMMNI / ENOSPC failures only', () => {
+  assert.equal(
+    isSysvShmExhaustedError(
+      'FATAL:  could not create shared memory segment: No space left on device\nDETAIL:  Failed system call was shmget(key=257615653, size=56, 03600).',
+    ),
+    true,
+  );
+
+  assert.equal(
+    isSysvShmExhaustedError(
+      'Failed system call was shmget(key=123, size=56, 03600): ENOSPC',
+    ),
+    true,
+  );
+
+  assert.equal(
+    isSysvShmExhaustedError('could not write file: No space left on device'),
+    false,
+  );
+
+  assert.equal(
+    isSysvShmExhaustedError(
+      'FATAL: could not bind IPv4 address: Address already in use',
+    ),
+    false,
+  );
+});
+
+test('parseIpcsOutput and selectOrphanedPostgresShmSegments handle macOS ipcs -ma safely', () => {
+  const macIpcs = [
+    'IPC status from <running system> as of Sun Dec 27 11:12:36 CET 2026',
+    'T     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP NATTCH  SEGSZ  CPID  LPID   ATIME    DTIME    CTIME',
+    'Shared Memory:',
+    // Orphaned 56-byte Postgres segment owned by alice -> SHOULD select
+    'm 297140224 0x0de16617 --rw-------   alice    staff   alice    staff      0     56  76472  76472 19:27:27 19:34:16 19:27:27',
+    // Live Postgres segment (nattch=6) -> must NOT select
+    'm 191496203 0x0e62e7f2 --rw-------   alice    staff   alice    staff      6     56  43885  43885 12:43:31 11:12:35 12:43:31',
+    // Brand-new segment before shmat (dtime=no-entry) -> must NOT select
+    'm 191496204 0x0e62e7f3 --rw-------   alice    staff   alice    staff      0     56  43886  43886 no-entry no-entry 11:12:35',
+    // Different owner -> must NOT select
+    'm 191496205 0x0e62e7f4 --rw-------     bob    staff     bob    staff      0     56  43887  43887 12:43:31 12:44:00 12:43:31',
+    // Non-Postgres size (4096) -> must NOT select
+    'm 191496206 0x0e62e7f5 --rw-------   alice    staff   alice    staff      0   4096  43888  43888 12:43:31 12:44:00 12:43:31',
+    // Already marked for deletion -> must NOT select
+    'm 191496207 0x0e62e7f6 D-rw-------   alice    staff   alice    staff      0     56  43889  43889 12:43:31 12:44:00 12:43:31',
+  ].join('\n');
+
+  const parsed = parseIpcsOutput(macIpcs, 'darwin');
+  assert.equal(parsed.length, 6);
+
+  const orphans = selectOrphanedPostgresShmSegments(parsed, 'alice', 'darwin');
+  assert.deepEqual(
+    orphans.map(s => s.id),
+    [297140224],
+  );
+});
+
+test('parseIpcsOutput and selectOrphanedPostgresShmSegments handle Linux ipcs -m safely', () => {
+  const linuxIpcs = [
+    '------ Shared Memory Segments --------',
+    'key        shmid      owner      perms      bytes      nattch     status',
+    '0x0052e2c1 32768      alice      600        56         0',
+    '0x0052e2c2 32769      alice      600        56         4',
+    '0x0052e2c3 32770      alice      600        56         0          dest',
+    '0x0052e2c4 32771      bob        600        56         0',
+    '0x0052e2c5 32772      alice      644        56         0',
+    '0x0052e2c6 32773      alice      600        40         0',
+  ].join('\n');
+
+  const parsed = parseIpcsOutput(linuxIpcs, 'linux');
+  assert.equal(parsed.length, 6);
+
+  const orphans = selectOrphanedPostgresShmSegments(parsed, 'alice', 'linux');
+  assert.deepEqual(
+    orphans.map(s => s.id),
+    [32768, 32773],
+  );
 });

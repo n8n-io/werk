@@ -27,6 +27,12 @@ import {pathToFileURL} from 'node:url';
 import {osPlatform} from '../../platform';
 import {ServerSql} from './server-sql';
 import type {Sql, SqlValue} from './sql';
+import {
+  isSysvShmExhaustedError,
+  parsePostmasterShmId,
+  reclaimOrphanedPostgresShmSegments,
+  removeOrphanedShmSegment,
+} from './sysv-shm';
 
 /**
  * Env var pointing at an already-running local Postgres cluster (e.g. started by `apps/desktop/scripts/dev.mjs` so
@@ -457,11 +463,14 @@ export async function clearStalePid(
   if (!existsSync(pidFile)) return;
 
   try {
-    const lines = readFileSync(pidFile, 'utf8').split(/\r?\n/);
+    const pidContent = readFileSync(pidFile, 'utf8');
+    const lines = pidContent.split(/\r?\n/);
     const pid = Number(lines[0]?.trim());
     const recordedDir = lines[1]?.trim();
+    const shmid = parsePostmasterShmId(pidContent);
 
     if (!isProcessAlive(pid)) {
+      removeOrphanedShmSegment(shmid);
       unlinkSync(pidFile);
 
       return;
@@ -536,6 +545,7 @@ export async function clearStalePid(
       log(`orphaned postgres (pid ${pid}) did not exit; forcing termination`);
       osPlatform.killProcessTree(pid, 'SIGKILL');
       exited = await waitForExit(pid, 1_000);
+      removeOrphanedShmSegment(shmid);
     }
 
     if (exited && existsSync(pidFile)) unlinkSync(pidFile);
@@ -656,11 +666,35 @@ export async function startEmbeddedPostgres(options: {
     }
   };
 
+  const runWithShmRecovery = async (
+    step: () => Promise<void>,
+    beforeRetry?: () => void,
+  ) => {
+    try {
+      await step();
+    } catch (err) {
+      const text = [
+        err instanceof Error ? err.message : String(err),
+        ...errorLines,
+      ].join('\n');
+
+      if (
+        !isSysvShmExhaustedError(text) ||
+        reclaimOrphanedPostgresShmSegments(recordLog) === 0
+      ) {
+        throw err;
+      }
+
+      beforeRetry?.();
+      await step();
+    }
+  };
+
   await ensurePostgresSymlinks(bins.postgres);
   const permissionIds = resolvePosixRootDropIds();
 
   if (!existsSync(join(databaseDir, 'PG_VERSION'))) {
-    await runPg('initialise', async () => {
+    const runInitdb = async () => {
       await ensureBinaryExecutable(bins.initdb);
       await ensureBinaryExecutable(bins.postgres);
 
@@ -727,7 +761,16 @@ export async function startEmbeddedPostgres(options: {
       } finally {
         await unlink(passwordFile).catch(() => {});
       }
-    });
+    };
+
+    await runPg('initialise', () =>
+      runWithShmRecovery(runInitdb, () => {
+        if (!existsSync(join(databaseDir, 'PG_VERSION'))) {
+          osPlatform.rmSync(databaseDir);
+          mkdirSync(databaseDir, {recursive: true, mode: 0o700});
+        }
+      }),
+    );
   }
 
   const url = `postgres://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${port}/postgres`;
@@ -801,11 +844,12 @@ export async function startEmbeddedPostgres(options: {
 
   let child: ChildProcess | undefined;
 
-  await runPg('start', async () => {
+  const runPosixStart = async () => {
     await ensureBinaryExecutable(bins.postgres);
 
     await new Promise<void>((resolveStart, rejectStart) => {
       let settled = false;
+      let stderrOutput = '';
       const proc = spawn(
         bins.postgres,
         ['-D', databaseDir, '-p', String(port), ...postgresFlags],
@@ -820,6 +864,7 @@ export async function startEmbeddedPostgres(options: {
 
       proc.stderr?.on('data', (chunk: Buffer) => {
         const text = chunk.toString('utf8');
+        stderrOutput += text;
         recordLog(text);
 
         if (
@@ -840,14 +885,19 @@ export async function startEmbeddedPostgres(options: {
       proc.once('close', (code, signal) => {
         if (settled) return;
         settled = true;
+        const detail = stderrOutput.trim();
         rejectStart(
           new Error(
-            `postgres exited before ready (code: ${code ?? 'null'}, signal: ${signal ?? 'null'})`,
+            detail
+              ? `postgres exited before ready (code: ${code ?? 'null'}, signal: ${signal ?? 'null'}): ${detail}`
+              : `postgres exited before ready (code: ${code ?? 'null'}, signal: ${signal ?? 'null'})`,
           ),
         );
       });
     });
-  });
+  };
+
+  await runPg('start', () => runWithShmRecovery(runPosixStart));
 
   let stopped = false;
   let stopping: Promise<void> | null = null;

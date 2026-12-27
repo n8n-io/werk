@@ -382,25 +382,79 @@ function inspectPgProcess(pid, pgDir) {
   }
 }
 
+export function parsePostmasterShmId(pidContent) {
+  const line = pidContent.split(/\r?\n/)[6]?.trim();
+  const match = line ? /^\d+\s+(\d+)$/.exec(line) : null;
+  const id = match ? Number(match[1]) : NaN;
+
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function removeOrphanedShmSegment(shmid) {
+  if (!shmid || (process.platform !== 'darwin' && process.platform !== 'linux'))
+    return false;
+
+  try {
+    const out = execFileSync(
+      'ipcs',
+      process.platform === 'darwin' ? ['-ma'] : ['-m'],
+      {encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+
+    let detached = false;
+
+    for (const rawLine of out.split(/\r?\n/)) {
+      const line = rawLine.trim();
+
+      if (process.platform === 'darwin') {
+        if (!line.startsWith('m ')) continue;
+        const parts = line.split(/\s+/);
+
+        if (parts.length >= 10 && Number(parts[1]) === shmid) {
+          detached = Number(parts[8]) === 0;
+          break;
+        }
+      } else {
+        if (!line.startsWith('0x')) continue;
+        const parts = line.split(/\s+/);
+
+        if (parts.length >= 6 && Number(parts[1]) === shmid) {
+          detached = Number(parts[5]) === 0;
+          break;
+        }
+      }
+    }
+
+    if (!detached) return false;
+    execFileSync('ipcrm', ['-m', String(shmid)], {
+      timeout: 2000,
+      stdio: 'ignore',
+    });
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function sandboxPgStatus() {
   const pgDir = join(paths.data, 'embedded-pg');
   let pid;
+  let shmid = null;
 
   try {
-    const parsed = Number(
-      readFileSync(join(pgDir, 'postmaster.pid'), 'utf8')
-        .split(/\r?\n/, 1)[0]
-        ?.trim(),
-    );
+    const content = readFileSync(join(pgDir, 'postmaster.pid'), 'utf8');
+    const parsed = Number(content.split(/\r?\n/, 1)[0]?.trim());
+    shmid = parsePostmasterShmId(content);
 
     if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
   } catch {
-    return {status: 'none'};
+    return {status: 'none', shmid: null};
   }
 
-  if (!pid || !alive(pid)) return {status: 'none'};
+  if (!pid || !alive(pid)) return {status: 'none', shmid};
 
-  return {status: inspectPgProcess(pid, pgDir), pid};
+  return {status: inspectPgProcess(pid, pgDir), pid, shmid};
 }
 
 function killGroup(pid, signal) {
@@ -442,8 +496,37 @@ export async function stopProcesses(state) {
     pid => pid && alive(pid),
   );
 
+  // Send PostgreSQL fast shutdown (SIGINT) to our verified sandbox postgres before SIGTERM/SIGKILL hits
+  // the process group. PostgreSQL treats SIGTERM as smart shutdown (waiting forever for open clients),
+  // so escalating to SIGKILL would otherwise leak its 56-byte System V shared memory segment on macOS.
+  const pgBefore = sandboxPgStatus();
+
+  if (pgBefore.status === 'owned') {
+    if (process.platform === 'win32') killGroup(pgBefore.pid, 'SIGTERM');
+    else {
+      try {
+        process.kill(pgBefore.pid, 'SIGINT');
+      } catch {}
+    }
+  }
+
   for (const pid of pids) killGroup(pid, 'SIGTERM');
   for (let i = 0; i < 20 && pids.some(alive); i++) await sleep(250);
+
+  // If the dev process group needs SIGKILL, give our owned postgres a final chance to exit cleanly first.
+  if (
+    pids.some(alive) &&
+    pgBefore.status === 'owned' &&
+    alive(pgBefore.pid) &&
+    process.platform !== 'win32'
+  ) {
+    try {
+      process.kill(pgBefore.pid, 'SIGINT');
+    } catch {}
+
+    for (let i = 0; i < 12 && alive(pgBefore.pid); i++) await sleep(250);
+  }
+
   for (const pid of pids.filter(alive)) killGroup(pid, 'SIGKILL');
   await sleep(200);
 
@@ -451,7 +534,13 @@ export async function stopProcesses(state) {
   const pg = sandboxPgStatus();
 
   if (pg.status === 'owned') {
-    killGroup(pg.pid, 'SIGTERM');
+    if (process.platform === 'win32') killGroup(pg.pid, 'SIGTERM');
+    else {
+      try {
+        process.kill(pg.pid, 'SIGINT');
+      } catch {}
+    }
+
     for (let i = 0; i < 20 && alive(pg.pid); i++) await sleep(250);
 
     if (alive(pg.pid)) {
@@ -463,6 +552,12 @@ export async function stopProcesses(state) {
   } else if (pg.status === 'unknown' && !left.includes(pg.pid)) {
     // Ownership cannot be verified: never signal an unverified PID, and keep the sandbox intact.
     left.push(pg.pid);
+  }
+
+  const shmid = pg.shmid ?? pgBefore.shmid;
+
+  if (shmid && (!pg.pid || !alive(pg.pid))) {
+    removeOrphanedShmSegment(shmid);
   }
 
   return left;

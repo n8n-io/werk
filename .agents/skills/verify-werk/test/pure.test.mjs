@@ -355,3 +355,21 @@ test('classifyPgProcess verifies PostgreSQL executable and sandbox data dir', as
     'unknown',
   );
 });
+
+test('parsePostmasterShmId extracts shmid from postmaster.pid line 7', async () => {
+  const {parsePostmasterShmId} = await import('../lib/instance.mjs');
+
+  const sample = [
+    '43885',
+    '/tmp/embedded-pg',
+    '1798112611',
+    '55481',
+    '/tmp',
+    '127.0.0.1',
+    '241362930 191496203',
+    'ready   ',
+  ].join('\n');
+
+  assert.equal(parsePostmasterShmId(sample), 191496203);
+  assert.equal(parsePostmasterShmId('43885\n/tmp/embedded-pg\n'), null);
+});
