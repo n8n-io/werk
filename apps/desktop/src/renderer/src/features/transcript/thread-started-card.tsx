@@ -37,7 +37,6 @@ export function ThreadStartedCard({
 }): ReactElement {
   const id = useId();
   const contentRef = useRef<HTMLDivElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [openForId, setOpenForId] = useState<string | null>(null);
   const open = openForId === itemId;
@@ -62,8 +61,27 @@ export function ThreadStartedCard({
 
   const collapsed = overflows && !open;
 
+  const toggleButton = (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={`${id}-brief`}
+      onClick={() => setOpenForId(cur => (cur === itemId ? null : itemId))}
+      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 type-caption text-muted-ink transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+    >
+      <span>{open ? 'Collapse' : 'Expand'}</span>
+      <ChevronDownIcon
+        size={12}
+        className={cn(
+          'transition-transform duration-(--duration-fast) ease-(--ease-out)',
+          open && 'rotate-180',
+        )}
+      />
+    </button>
+  );
+
   return (
-    <div className="my-2 w-[480px] max-w-full self-end overflow-hidden rounded-[16px] rounded-br-[6px] border border-hairline bg-surface-card">
+    <div className="my-2 w-[656px] max-w-full self-end overflow-hidden rounded-[16px] rounded-br-[6px] border border-hairline bg-surface-card">
       <div className="flex items-center justify-between gap-2 px-4 pt-2.5 pb-2">
         <div className="flex min-w-0 items-center gap-1.5 type-caption">
           <MessagesSquareIcon size={12} className="shrink-0 text-muted-soft" />
@@ -94,28 +112,6 @@ export function ThreadStartedCard({
             </span>
           )}
         </div>
-
-        {hasBody && overflows && (
-          <button
-            ref={toggleRef}
-            type="button"
-            aria-expanded={open}
-            aria-controls={`${id}-brief`}
-            onClick={() =>
-              setOpenForId(cur => (cur === itemId ? null : itemId))
-            }
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-soft transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-          >
-            <span>{open ? 'Collapse' : 'Expand'}</span>
-            <ChevronDownIcon
-              size={12}
-              className={cn(
-                'transition-transform duration-(--duration-fast) ease-(--ease-out)',
-                open && 'rotate-180',
-              )}
-            />
-          </button>
-        )}
       </div>
 
       {hasBody && (
@@ -133,24 +129,15 @@ export function ThreadStartedCard({
               <Markdown text={text} />
             </div>
             {collapsed && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-linear-to-t from-surface via-surface/80 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 flex items-end justify-center bg-linear-to-t from-surface from-35% via-surface/90 via-65% to-transparent pt-9 pb-0.5">
+                {toggleButton}
+              </div>
             )}
           </div>
 
           {overflows && open && (
-            <div className="flex items-center">
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={`${id}-brief`}
-                onClick={() => {
-                  setOpenForId(null);
-                  toggleRef.current?.focus();
-                }}
-                className="cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-              >
-                Show less
-              </button>
+            <div className="flex items-center justify-center">
+              {toggleButton}
             </div>
           )}
         </div>
