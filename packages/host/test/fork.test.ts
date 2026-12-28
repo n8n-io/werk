@@ -112,7 +112,7 @@ test("a fork's usage leaves out the turns it inherited", () => {
   const more = [...fork.events, ...turn('four', 40)];
   const meta = {
     id: 'new',
-    projectId: 'p',
+    workspaceId: 'p',
     createdAt: 1,
     updatedAt: 1,
     inheritedTurns: 2,

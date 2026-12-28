@@ -39,10 +39,13 @@ export interface DesktopShell {
   /** Downloads a pending Open in Loop link once, or returns null if none was opened. */
   takeDevHubImport?(): Promise<Uint8Array | null>;
   /** Asks for one file to open; null when they cancel. */
-  pickOpenFile?(filter: {
-    name: string;
-    extensions: string[];
-  }): Promise<string | null>;
+  pickOpenFile?(
+    filter: {
+      name: string;
+      extensions: string[];
+    },
+    title?: string,
+  ): Promise<string | null>;
   /**
    * Shows a system notification. Clicking it brings the window to the front and, with `threadId`, tells the host
    * (`AppContext.notificationClicked`) so it opens that thread: a plain value rather than a callback, so it can cross
@@ -195,6 +198,16 @@ export interface HostEnv {
    * offer threads.
    */
   cloudOnly?: boolean;
+  /**
+   * The machine the host runs on belongs to its one user, so sign-ins made there (such as Claude Code's) are theirs to
+   * use. Defaults to true unless `cloudOnly`; an accounts server's machine belongs to no one user.
+   */
+  ownMachine?: boolean;
+  /**
+   * A one-person server's folder for workspaces (`N8N_WERK_FOLDERS`): workspace folders must be inside it, since the
+   * browser can't pick folders on the server, and threads run in them as in the desktop app. Absent elsewhere.
+   */
+  foldersRoot?: string;
   /** Multi-tenant account id, used to tag server-managed cloud sandboxes so billing and cleanup can group them. */
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
@@ -203,12 +216,16 @@ export interface HostEnv {
   mcpEvents?: boolean;
   /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
   mcp?: import('@n8n-werk/mcp').McpRuntime | 'disabled';
+  /** How often a run is renewed and how long its saves are tried again; tests shorten it. */
+  runTiming?: Partial<import('./threads/run-keeper').RunTiming>;
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
   appTools?: boolean;
   /** Private in-memory headless CLI host (omits desktop UI surfaces and shares prompt caches by prefix hash). */
   ephemeral?: boolean;
   /** Compact read-only review defaults (200-line reads, 30-match searches, concise review role). */
   reviewProfile?: boolean;
+  /** Skip the startup `memory_snapshot` telemetry event (e.g. short-lived CLI host boots). */
+  skipMemorySnapshot?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.
@@ -236,6 +253,11 @@ export interface HostEnv {
   /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */
   telemetry?: TelemetryClient;
 }
+
+/** Whether the host runs on a machine of its user's own (see `HostEnv.ownMachine`). */
+export const onOwnMachine = (
+  env: Pick<HostEnv, 'ownMachine' | 'cloudOnly'>,
+): boolean => env.ownMachine ?? !env.cloudOnly;
 
 /** Why a call that needs the app on the user's machine (a picker, Finder) was refused. */
 export const DESKTOP_ONLY =

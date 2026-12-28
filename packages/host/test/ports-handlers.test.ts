@@ -276,7 +276,7 @@ test(
       } as unknown as AppContext;
 
       const ports = await portsHandlers(ctx).listPorts({
-        projectId: 'p',
+        workspaceId: 'p',
       } as Place);
 
       assert.equal(ports.find(p => p.port === port)?.ownedByPlace, true);

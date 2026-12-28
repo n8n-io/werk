@@ -1,13 +1,22 @@
 import type {
   LinearIssue,
   LinearStatus,
+  LinkedTask,
+  ThreadTaskLink,
 } from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 
+import {SourceIcon} from '@/components/source-icons';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
-import {issueTooltipLines, type StatusKind, statusKind} from './issue-link';
+import {
+  issueTooltipLines,
+  sourceLabel,
+  type StatusKind,
+  statusKind,
+  taskTooltipLines,
+} from './issue-link';
 
 /** Theme-aware semantic status colours so icons stay legible in both Dark and Light themes. */
 const COLOR: Record<StatusKind, string> = {
@@ -151,8 +160,81 @@ export function IssueChip({
   );
 }
 
-/** A sidebar mark's tooltip: the first line as its heading, one fact per line after it, the last (where a click goes) muted. */
-export function TooltipLines({lines}: {lines: string[]}): ReactNode {
+/**
+ * A linked task/ticket chip (Plain, GitHub, Notion, Gmail, Todoist, Local) styled inline beside Linear's `IssueChip`.
+ */
+export function TaskChip({
+  link,
+  task,
+  iconOnly = false,
+  className,
+}: {
+  link: ThreadTaskLink;
+  task?: LinkedTask;
+  /** When multiple items are linked inline, secondary chips render as compact source icons with full hover tooltips. */
+  iconOnly?: boolean;
+  className?: string;
+}): ReactNode {
+  const label = task?.key ?? link.key ?? link.id;
+  const base =
+    'flex shrink-0 items-center gap-1 rounded-(--radius-xs) font-mono text-[10.5px] font-normal tracking-normal text-muted-soft';
+
+  if (!task) {
+    return (
+      <span
+        aria-label={
+          iconOnly ? `${sourceLabel(link.source)} ${label}` : undefined
+        }
+        className={cn(base, iconOnly && 'px-0.5', className)}
+        title={`${sourceLabel(link.source)} ${label}`}
+      >
+        <SourceIcon source={link.source} size={11} className="shrink-0" />
+        {!iconOnly && <span className="max-w-[76px] truncate">{label}</span>}
+      </span>
+    );
+  }
+
+  const lines = taskTooltipLines(task);
+  const trigger = task.url ? (
+    <a
+      href={task.url}
+      target="_blank"
+      rel="noreferrer"
+      onClick={e => e.stopPropagation()}
+      aria-label={`Open ${label} in ${sourceLabel(task.source)}`}
+      className={cn(
+        base,
+        'cursor-pointer hover:text-ink',
+        iconOnly ? 'px-0.5' : 'hover:underline',
+        className,
+      )}
+    />
+  ) : (
+    <span
+      aria-label={`${sourceLabel(task.source)} ${label}: ${task.title}`}
+      className={cn(base, iconOnly && 'px-0.5', className)}
+    />
+  );
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger}>
+        <SourceIcon source={task.source} size={11} className="shrink-0" />
+        {!iconOnly && <span className="max-w-[76px] truncate">{label}</span>}
+      </TooltipTrigger>
+      <TooltipLines lines={lines} mutedLast={Boolean(task.url)} />
+    </Tooltip>
+  );
+}
+
+/** A sidebar mark's tooltip: the first line as its heading, one fact per line after it, optional muted action hint at the end. */
+export function TooltipLines({
+  lines,
+  mutedLast = true,
+}: {
+  lines: string[];
+  mutedLast?: boolean;
+}): ReactNode {
   const last = lines.length - 1;
 
   return (
@@ -165,7 +247,7 @@ export function TooltipLines({lines}: {lines: string[]}): ReactNode {
           key={i}
           className={cn(
             i === 0 ? 'font-medium' : 'font-normal',
-            i > 0 && i === last && 'opacity-70',
+            mutedLast && i > 0 && i === last && 'opacity-70',
           )}
         >
           {line}

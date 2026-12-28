@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {
-  Project,
+  Workspace,
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -15,6 +15,9 @@ import {
   groupPlaces,
   groupThreadWorktree,
   isPlainProject,
+  mainRepoView,
+  placesSignature,
+  reposOpenKey,
   showMainPlaceHeader,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
@@ -38,7 +41,7 @@ const t = (
   extra: Partial<ThreadSummary> = {},
 ): ThreadSummary => ({
   id,
-  projectId: 'p',
+  workspaceId: 'p',
   worktreeId: null,
   placement: 'local',
   title: id,
@@ -61,7 +64,7 @@ test('plain projects keep separate blank pages that Recent can reopen', () => {
   assert.equal(new Set([a, b, main]).size, 3);
   assert.notEqual(a, newThreadKey('p', null, 'cloud', null, 'a'));
   assert.deepEqual(parseNewThreadKey(a), {
-    projectId: 'p',
+    workspaceId: 'p',
     place: 'local',
     parentId: null,
     groupId: 'a',
@@ -94,22 +97,22 @@ test('the latest thread is the newest one the sidebar lists there', () => {
     t('archived', 9, {archivedAt: 9}),
     t('run', 8, {automationId: 'a'}),
     t('new', 5),
-    t('other-project', 7, {projectId: 'q'}),
+    t('other-project', 7, {workspaceId: 'q'}),
     t('worktree', 6, {worktreeId: 'w'}),
   ];
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: null})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: null})?.id,
     'new',
   );
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: 'w'})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: 'w'})?.id,
     'worktree',
   );
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'r', worktreeId: null}),
+    latestThreadIn(threads, {workspaceId: 'r', worktreeId: null}),
     null,
   );
 });
@@ -122,13 +125,13 @@ test("a main checkout is one per placement; a worktree's placement doesn't matte
   ];
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: null})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: null})?.id,
     'local',
   );
 
   assert.equal(
     latestThreadIn(threads, {
-      projectId: 'p',
+      workspaceId: 'p',
       worktreeId: null,
       placement: 'cloud',
     })?.id,
@@ -136,21 +139,21 @@ test("a main checkout is one per placement; a worktree's placement doesn't matte
   );
 
   assert.equal(
-    latestThreadIn(threads, {projectId: 'p', worktreeId: 'w'})?.id,
+    latestThreadIn(threads, {workspaceId: 'p', worktreeId: 'w'})?.id,
     'cloud-wt',
   );
 
   assert.ok(
     samePlace(
-      {projectId: 'p', worktreeId: 'w', placement: 'cloud'},
-      {projectId: 'p', worktreeId: 'w'},
+      {workspaceId: 'p', worktreeId: 'w', placement: 'cloud'},
+      {workspaceId: 'p', worktreeId: 'w'},
     ),
   );
 
   assert.ok(
     !samePlace(
-      {projectId: 'p', worktreeId: null, placement: 'cloud'},
-      {projectId: 'p', worktreeId: null},
+      {workspaceId: 'p', worktreeId: null, placement: 'cloud'},
+      {workspaceId: 'p', worktreeId: null},
     ),
   );
 });
@@ -165,14 +168,14 @@ test('opening a place goes to its latest thread, or starts one there', async () 
     },
   };
 
-  await openPlace([t('a', 1)], {projectId: 'p', worktreeId: null});
+  await openPlace([t('a', 1)], {workspaceId: 'p', worktreeId: null});
   await openPlace([t('a', 1)], {
-    projectId: 'p',
+    workspaceId: 'p',
     worktreeId: null,
     placement: 'cloud',
   });
 
-  await openPlace([], {projectId: 'p', worktreeId: 'w'});
+  await openPlace([], {workspaceId: 'p', worktreeId: 'w'});
 
   assert.deepEqual(calls, [
     ['open', 'a'],
@@ -188,18 +191,18 @@ test('returning to a removed worktree falls back to the main checkout, while ope
     n8nWerk: {
       openThread: async (...a: unknown[]) => void calls.push(['open', ...a]),
       newThread: async (
-        projectId: string,
+        workspaceId: string,
         worktreeId?: string,
         placement?: string,
       ) => {
-        calls.push(['new', projectId, worktreeId, placement]);
+        calls.push(['new', workspaceId, worktreeId, placement]);
         if (worktreeId === 'wt-gone') throw new Error('Worktree not found.');
       },
       setViewState: async () => {},
     },
   };
 
-  const gone = {projectId: 'p', worktreeId: 'wt-gone'};
+  const gone = {workspaceId: 'p', worktreeId: 'wt-gone'};
   rememberPlaceView(gone, null);
   await returnToProject([], 'p');
   await returnToPlace([], gone);
@@ -217,7 +220,7 @@ test('returning to a removed worktree falls back to the main checkout, while ope
 test('cloud-only sidebar never returns blank when cloud git is not ready and keeps synced threads visible', () => {
   const project = {
     id: 'p',
-    name: 'Project',
+    name: 'Workspace',
     sources: [],
     worktrees: [
       {
@@ -237,7 +240,7 @@ test('cloud-only sidebar never returns blank when cloud git is not ready and kee
     ],
     createdAt: 0,
     updatedAt: 0,
-  } as unknown as Project;
+  } as unknown as Workspace;
 
   // Synced project with local worktrees is not plain even before cloud sandbox git is ready.
   assert.equal(isPlainProject(null, project), false);
@@ -297,7 +300,7 @@ test('unbound synced project with a remote repo or cloud machine is not treated 
     worktrees: [],
     createdAt: 0,
     updatedAt: 0,
-  } as unknown as Project;
+  } as unknown as Workspace;
 
   assert.equal(isPlainProject(null, withRemote), false);
 
@@ -308,7 +311,7 @@ test('unbound synced project with a remote repo or cloud machine is not treated 
     worktrees: [],
     createdAt: 0,
     updatedAt: 0,
-  } as unknown as Project;
+  } as unknown as Workspace;
 
   assert.equal(isPlainProject(null, plainFolder), true);
 });
@@ -333,7 +336,7 @@ test('plain folders stay plain with projects and list each thread in its own pro
     groups: [group],
     createdAt: 0,
     cloud: null,
-  } satisfies Project;
+  } satisfies Workspace;
 
   const legacy = t('legacy', 1);
   const assigned = t('assigned', 2, {workspaceGroupId: group.id});
@@ -374,7 +377,7 @@ test('a blank thread in a project other than Default starts in one of its worktr
       placement: 'local',
       problem: null,
       ...extra,
-    }) as Project['worktrees'][number];
+    }) as Workspace['worktrees'][number];
 
   const trees = [
     wt('broken', {problem: 'gone'}),
@@ -471,7 +474,7 @@ test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
 
   for (let i = 0; i < total; i++) {
     rememberPlaceView(
-      {projectId: `proj-${i}`, worktreeId: null},
+      {workspaceId: `proj-${i}`, worktreeId: null},
       `thread-${i}`,
     );
   }
@@ -479,12 +482,12 @@ test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
   // Refresh an older surviving entry so it moves to the end and survives the next eviction.
   const keepIdx = total - MAX_PLACE_VIEWS;
   rememberPlaceView(
-    {projectId: `proj-${keepIdx}`, worktreeId: null},
+    {workspaceId: `proj-${keepIdx}`, worktreeId: null},
     `thread-${keepIdx}-updated`,
   );
 
   rememberPlaceView(
-    {projectId: 'proj-extra', worktreeId: null},
+    {workspaceId: 'proj-extra', worktreeId: null},
     'thread-extra',
   );
 
@@ -521,4 +524,170 @@ test('a new thread page in the main checkout lights only the project it was star
   // A worktree is in one project already, whichever group asks.
   assert.equal(groupDraftPlace('w', undefined, 'a'), 'w');
   assert.equal(groupDraftPlace(null, 'a', 'a'), null);
+});
+
+test('placesSignature reacts to workspace source additions, removals, edits, and order', () => {
+  const base = (sources: Workspace['sources']): Workspace => ({
+    id: 'p',
+    name: 'Multi',
+    sources,
+    worktrees: [],
+    createdAt: 0,
+    cloud: null,
+  });
+
+  const repoA: Workspace['sources'][number] = {
+    id: 's1',
+    kind: 'folder',
+    name: 'repo-a',
+    path: '/tmp/repo-a',
+    problem: null,
+  };
+
+  const repoB: Workspace['sources'][number] = {
+    id: 's2',
+    kind: 'folder',
+    name: 'repo-b',
+    path: '/tmp/repo-b',
+    problem: null,
+  };
+
+  const skills: Workspace['sources'][number] = {
+    id: 's3',
+    kind: 'folder',
+    name: 'skills',
+    path: '/Users/test/.claude/skills',
+    problem: null,
+  };
+
+  const remote: Workspace['sources'][number] = {
+    id: 's4',
+    kind: 'repo',
+    name: 'remote-api',
+    url: 'https://github.com/acme/api',
+    branch: 'main',
+    problem: null,
+  };
+
+  const idle = [t('t1', 100)];
+  const sInitial = placesSignature(base([repoA, repoB]), idle);
+  const sWithSkills = placesSignature(base([repoA, repoB, skills]), idle);
+  const sRemoved = placesSignature(base([repoA]), idle);
+  const sReordered = placesSignature(base([repoB, repoA]), idle);
+  const sProblem = placesSignature(
+    base([repoA, {...repoB, problem: 'missing'}]),
+    idle,
+  );
+
+  const sRenamed = placesSignature(
+    base([repoA, {...repoB, name: 'repo-b-renamed'}]),
+    idle,
+  );
+
+  const sRemoteMain = placesSignature(base([repoA, remote]), idle);
+  const sRemoteDev = placesSignature(
+    base([repoA, {...remote, branch: 'dev'}]),
+    idle,
+  );
+
+  assert.notEqual(sInitial, sWithSkills);
+  assert.notEqual(sInitial, sRemoved);
+  assert.notEqual(sInitial, sReordered);
+  assert.notEqual(sInitial, sProblem);
+  assert.notEqual(sInitial, sRenamed);
+  assert.notEqual(sRemoteMain, sRemoteDev);
+
+  // Running threads still do not churn the signature until they settle.
+  assert.equal(
+    placesSignature(base([repoA, repoB]), [
+      ...idle,
+      t('running', 200, {status: 'running'}),
+    ]),
+    sInitial,
+  );
+});
+
+test('mainRepoView handles single-repo, shared-branch multi-repo expansion, and split-branch multi-repo', () => {
+  // Non-git or single-repo checkouts never show multi-repo controls or tooltip breakdown.
+  assert.deepEqual(
+    mainRepoView(false, [{branch: 'main'}, {branch: 'main'}], true),
+    {
+      multiRepo: false,
+      split: false,
+      canToggleRepos: false,
+      showRepos: false,
+      showRepoTooltip: false,
+    },
+  );
+
+  assert.deepEqual(mainRepoView(true, [{branch: 'main'}], true), {
+    multiRepo: false,
+    split: false,
+    canToggleRepos: false,
+    showRepos: false,
+    showRepoTooltip: false,
+  });
+
+  // Multi-repo on the same branch (split === false): collapsed by default, expandable via reposOpen.
+  const sameBranch = [{branch: 'main'}, {branch: 'main'}, {branch: 'main'}];
+  assert.deepEqual(mainRepoView(true, sameBranch, false), {
+    multiRepo: true,
+    split: false,
+    canToggleRepos: true,
+    showRepos: false,
+    showRepoTooltip: true,
+  });
+
+  assert.deepEqual(mainRepoView(true, sameBranch, true), {
+    multiRepo: true,
+    split: false,
+    canToggleRepos: true,
+    showRepos: true,
+    showRepoTooltip: true,
+  });
+
+  // Multi-repo on different branches (split === true): always shows per-repo list regardless of reposOpen.
+  const splitBranch = [{branch: 'main'}, {branch: 'feat/sidebar'}];
+  assert.deepEqual(mainRepoView(true, splitBranch, false), {
+    multiRepo: true,
+    split: true,
+    canToggleRepos: false,
+    showRepos: true,
+    showRepoTooltip: true,
+  });
+
+  assert.deepEqual(mainRepoView(true, splitBranch, true), {
+    multiRepo: true,
+    split: true,
+    canToggleRepos: false,
+    showRepos: true,
+    showRepoTooltip: true,
+  });
+
+  // Detached HEAD across repos: same when all detached, split when mixed.
+  assert.deepEqual(
+    mainRepoView(true, [{branch: null}, {branch: null}], false),
+    {
+      multiRepo: true,
+      split: false,
+      canToggleRepos: true,
+      showRepos: false,
+      showRepoTooltip: true,
+    },
+  );
+
+  assert.deepEqual(
+    mainRepoView(true, [{branch: 'main'}, {branch: null}], false),
+    {
+      multiRepo: true,
+      split: true,
+      canToggleRepos: false,
+      showRepos: true,
+      showRepoTooltip: true,
+    },
+  );
+
+  // Persistent fold keys are distinct per placement.
+  assert.equal(reposOpenKey('local'), 'local:repos-open');
+  assert.equal(reposOpenKey('cloud'), 'cloud:repos-open');
 });

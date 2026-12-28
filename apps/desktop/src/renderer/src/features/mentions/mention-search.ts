@@ -19,7 +19,7 @@ export interface MentionScope {
   /** A project's thread, or a bot's conversation. */
   chat: 'project' | 'bot';
   /** The project the message's thread works in. */
-  projectId: string | null;
+  workspaceId: string | null;
   /** The thread being written in, left out of the threads offered. */
   threadId: string | null;
 }
@@ -93,8 +93,8 @@ export function mentionSections(
   query: string,
   files: readonly string[],
 ): MentionSection[] {
-  const botPlaces = new Set(dir.bots.map(b => b.projectId));
-  const projectName = new Map(dir.projects.map(p => [p.id, p.name]));
+  const botPlaces = new Set(dir.bots.map(b => b.workspaceId));
+  const workspaceName = new Map(dir.projects.map(p => [p.id, p.name]));
 
   const threads = dir.threads
     .filter(
@@ -103,8 +103,8 @@ export function mentionSections(
         !t.reviewOf &&
         !t.privateTo &&
         t.id !== scope.threadId &&
-        !botPlaces.has(t.projectId) &&
-        (scope.chat === 'bot' || t.projectId === scope.projectId),
+        !botPlaces.has(t.workspaceId) &&
+        (scope.chat === 'bot' || t.workspaceId === scope.workspaceId),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map((t): MentionRow => ({
@@ -115,13 +115,13 @@ export function mentionSections(
       },
       meta:
         scope.chat === 'bot'
-          ? `${projectName.get(t.projectId) ?? ''} · ${relativeTime(t.updatedAt)}`
+          ? `${workspaceName.get(t.workspaceId) ?? ''} · ${relativeTime(t.updatedAt)}`
           : relativeTime(t.updatedAt),
     }));
 
   // A bot's own place isn't a project; and in a project's thread, that project is already the agent's.
   const projects = dir.projects
-    .filter(p => !botPlaces.has(p.id) && p.id !== scope.projectId)
+    .filter(p => !botPlaces.has(p.id) && p.id !== scope.workspaceId)
     .map((p): MentionRow => ({
       mention: {
         kind: 'project',
@@ -135,7 +135,7 @@ export function mentionSections(
     }));
 
   const bots = dir.bots
-    .filter(b => b.projectId !== scope.projectId)
+    .filter(b => b.workspaceId !== scope.workspaceId)
     .map((b): MentionRow => ({
       mention: {kind: 'bot', target: loopTarget('bot', b.id), label: b.name},
       meta: b.job.split('\n')[0],

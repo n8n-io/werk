@@ -6,6 +6,7 @@ import {
   encodeWire,
   HOST_API_VERSION,
   OUTDATED_CLIENT_MESSAGE,
+  refuseHostVersion,
 } from './wire.ts';
 
 /** Longest wait between attempts to reopen the event stream. */
@@ -109,8 +110,19 @@ export async function callRemoteHost<T = unknown>(
   }
 
   if (res.status === 426) {
+    void res.body?.cancel();
     options.onOutdated?.(OUTDATED_CLIENT_MESSAGE);
     throw new Error(OUTDATED_CLIENT_MESSAGE);
+  }
+
+  const hostOutdated = refuseHostVersion(
+    res.headers?.get?.(API_VERSION_HEADER),
+  );
+
+  if (hostOutdated) {
+    void res.body?.cancel();
+    options.onOutdated?.(hostOutdated);
+    throw new Error(hostOutdated);
   }
 
   const body = (await res.json().catch(() => ({}))) as CallEnvelope;
@@ -200,7 +212,19 @@ export class HttpHostTransport {
         }
 
         if (res.status === 426) {
+          void res.body?.cancel();
           this.opts.onOutdated?.(OUTDATED_CLIENT_MESSAGE);
+
+          return;
+        }
+
+        const hostOutdated = refuseHostVersion(
+          res.headers?.get?.(API_VERSION_HEADER),
+        );
+
+        if (hostOutdated) {
+          void res.body?.cancel();
+          this.opts.onOutdated?.(hostOutdated);
 
           return;
         }

@@ -88,12 +88,12 @@ A hint for the agent's next message, e.g. "Wait for the user to confirm the flag
 /** The Observer's extra section: facts worth keeping beyond the thread, for long-term memory. Only the Observer writes it. */
 const DURABLE_FORMAT = `<durable>
 - [user] [said] Prefers small commits with imperative messages
-- [project] Desktop tests run through turbo (from: file:package.json) {command: pnpm turbo test --filter desktop}
+- [workspace] Desktop tests run through turbo (from: file:package.json) {command: pnpm turbo test --filter desktop}
 </durable>`;
 
 const DURABLE_GUIDELINES = `=== DURABLE FACTS ===
 
-Last, in <durable>, list facts from the new messages that will still be true and useful in future, unrelated conversations: the user's stated preferences and habits ([user]), and stable facts about the codebase, its commands and conventions ([project]). One line each, tagged, self-contained.
+Last, in <durable>, list facts from the new messages that will still be true and useful in future, unrelated conversations: the user's stated preferences and habits ([user]), and stable facts about the codebase, its commands and conventions ([workspace]). One line each, tagged, self-contained.
 - Mark with [said] what the user stated in their own words. A [user] line without [said] is only for a way of working the user's own messages show without stating it (a correction, a choice between options, the same kind of request again), worded as the general habit; it is kept as a hint until other conversations show it too. Never infer a preference from the agent's work
 - Write the lasting rule, not the request: a request about something in this conversation ("rewrite this plan with X") is only worth keeping as the general way the user wants things ("Plans should include X"), and only if it reads as how they always want it
 - A [user] line is about how the user works or wants to be answered, in any project. What they want a product to do or look like ("wants the panel to show a live preview", "expects approvals to be reachable from the browser view") is the work, not a preference: leave it out
@@ -132,7 +132,7 @@ It is not a log: nothing about what happened or what was learned, which belongs 
 
 function guidelines(canReadHistory: boolean): string {
   const toolDetails = canReadHistory
-    ? 'When a tool input or result is clipped (`[clipped, N chars total]`) or holds large raw details you summarize, preserve its `(turn N, toolCallId <id>)` reference so the agent can fetch the full output with `read_history`'
+    ? 'When a tool input or result is clipped (`[clipped, N chars total]`) or holds large raw details you summarize, preserve its `(turn N, toolCallId <id>)` reference so the agent can fetch the full output with `history.read` inside `run_script`'
     : 'The agent cannot retrieve earlier tool calls. Keep the key details of tool inputs and results inline, and note when a result was clipped';
 
   const source = canReadHistory

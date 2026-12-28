@@ -51,7 +51,7 @@ function ls(dir: string): string[] {
   }
 }
 
-/** The checkouts in the data folder: `worktrees/<projectId>/<worktreeId>/<repo>`. */
+/** The checkouts in the data folder: `worktrees/<workspaceId>/<worktreeId>/<repo>`. */
 function worktreePaths(dataDir: string): string[] {
   const root = join(dataDir, 'worktrees');
 

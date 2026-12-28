@@ -42,7 +42,7 @@ export interface TodosState {
   remove: (id: string) => Promise<void>;
   runInLoop: (
     id: string,
-    projectId?: string,
+    workspaceId?: string,
     forceNew?: boolean,
   ) => Promise<TodoItem>;
   reply: (id: string, text: string) => Promise<TodoItem>;
@@ -185,8 +185,8 @@ export function useTodos(enabled: boolean): TodosState {
   );
 
   const runInLoop = useCallback(
-    async (id: string, projectId?: string, forceNew?: boolean) => {
-      const item = await host.todosRunInLoop(id, projectId, forceNew);
+    async (id: string, workspaceId?: string, forceNew?: boolean) => {
+      const item = await host.todosRunInLoop(id, workspaceId, forceNew);
       void refresh();
 
       return item;
@@ -302,8 +302,8 @@ function applyUpdate(task: TodoItem, input: TodoUpdateInput): TodoItem {
     if (status) next.remoteStatus = status;
   }
 
-  if (input.projectId !== undefined && !task.thread) {
-    next.projectId = input.projectId;
+  if (input.workspaceId !== undefined && !task.thread) {
+    next.workspaceId = input.workspaceId;
   }
 
   return next;

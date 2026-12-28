@@ -73,7 +73,7 @@ test('ephemeral sessions keep built-in skills from env.appSkillsDir', async () =
       {},
     );
 
-    const project = ctx.store.createProject({
+    const project = ctx.store.createWorkspace({
       name: 'Ephemeral',
       sources: [{kind: 'folder', path: projectDir}],
     });

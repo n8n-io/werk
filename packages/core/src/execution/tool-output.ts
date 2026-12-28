@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {clip, safeSlice} from '../shared/text.ts';
 
-/** Where outputs too large to hand the model whole are saved, for it to page through with read_file. */
+/** Where outputs too large to hand the model whole are saved, for it to page through with fs.read. */
 export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'n8n-werk-tool-output');
 /** Legacy output directory from n8n Loop, still readable when resuming pre-upgrade transcripts. */
 export const LEGACY_TOOL_OUTPUT_DIR = path.join(
@@ -65,13 +65,13 @@ export interface SpillOptions {
   force?: boolean;
   /** Override the inline threshold (defaults to `INLINE_CHARS`). */
   maxChars?: number;
-  /** Formats follow-up hints with script-mode helpers (`fs.read` / `fs.search` / `sh`) when true. */
-  scriptMode?: boolean;
+  /** Optional structured preview to return instead of a raw character slice when spilled. */
+  previewText?: string;
 }
 
 /**
  * An output as the model should get it: whole when it's small enough, else part of it and the path of a file holding
- * all of it. JSON is saved pretty-printed, so read_file can page through it by line rather than one huge line.
+ * all of it. JSON is saved pretty-printed, so fs.read can page through it by line rather than one huge line.
  */
 export async function spillLargeOutput(
   output: string,
@@ -83,7 +83,7 @@ export async function spillLargeOutput(
     preview = 'start',
     force = false,
     maxChars = INLINE_CHARS,
-    scriptMode = false,
+    previewText,
   } = typeof opts === 'string' ? {id: opts} : opts;
 
   if (output.length <= maxChars && !force) {
@@ -117,15 +117,30 @@ export async function spillLargeOutput(
 
     toolOutputFiles?.add(file);
   } catch {
+    if (previewText && previewText.length > 0) {
+      const safePreview =
+        previewText.length <= maxChars
+          ? previewText
+          : clip(previewText, maxChars);
+
+      return `${safePreview}\n\n[Full output could not be spilled to disk.]`;
+    }
+
     return clip(output, maxChars);
   }
 
   const lines = text.split('\n').length;
-  const where = scriptMode
-    ? `All of it is saved at ${file}: page through it with fs.read(path, {offset, limit}) or search it with fs.search, ` +
-      'rather than running it again. If you inspect it with jq or rg via sh(), pass the file path inline without shell variables or redirects.'
-    : `All of it is saved at ${file}: page through it with read_file (offset/limit) or search it with the search ` +
-      'tool, rather than running it again. If you inspect it with jq or rg via run_command, pass the file path inline without shell variables or redirects.';
+  const where =
+    `All of it is saved at ${file}: page through it with fs.read(path, {offset, limit}) or search it with fs.search, ` +
+    'rather than running it again. If you inspect it with jq or rg via sh(), pass the file path inline without shell variables or redirects.';
+
+  if (previewText && previewText.length > 0) {
+    return [
+      clip(previewText, Math.max(maxChars, PREVIEW_CHARS)),
+      '',
+      `[The full output is ${text.length} characters (${lines} lines); a structured preview is above. ${where}]`,
+    ].join('\n');
+  }
 
   if (text.length <= PREVIEW_CHARS) return `${text}\n\n[${where}]`;
 
@@ -167,7 +182,7 @@ export function isLexicalToolOutput(p: string): boolean {
   );
 }
 
-/** Whether `p` is a file `spillLargeOutput` saved, which read_file may read though it's outside the workspace. */
+/** Whether `p` is a file `spillLargeOutput` saved, which fs.read may read though it's outside the workspace. */
 export async function isToolOutput(
   p: string,
   files?: ReadonlySet<string>,

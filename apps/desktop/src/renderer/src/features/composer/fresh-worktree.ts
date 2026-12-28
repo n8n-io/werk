@@ -12,8 +12,9 @@ const picked = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 let version = 0;
 
-const keyOf = (projectId: string, placement: Placement) =>
-  `${projectId}:${placement}`;
+/** A named project has a blank page of its own, so it has a pick of its own too. */
+const keyOf = (workspaceId: string, placement: Placement, groupId?: string) =>
+  `${workspaceId}:${placement}:${groupId ?? ''}`;
 
 function changed() {
   version++;
@@ -33,41 +34,50 @@ export function setStartThreadsIn(value: StartThreadsIn): void {
   changed();
 }
 
+/** Whether Settings has new threads start in a new worktree. */
+export const startsInNewWorktree = (): boolean => startIn === 'worktree';
+
 /** Whether the blank thread in this project's main checkout on `placement` will get a new worktree. */
 export function freshWorktree(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
+  groupId?: string,
 ): boolean {
-  return picked.get(keyOf(projectId, placement)) ?? startIn === 'worktree';
+  return (
+    picked.get(keyOf(workspaceId, placement, groupId)) ?? startsInNewWorktree()
+  );
 }
 
 /** Picks a new worktree (true) or the main checkout (false) for the blank thread there. */
 export function pickFreshWorktree(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
   on: boolean,
+  groupId?: string,
 ): void {
-  picked.set(keyOf(projectId, placement), on);
+  picked.set(keyOf(workspaceId, placement, groupId), on);
   changed();
 }
 
 /** Forgets the pick once the thread has started, so the next blank thread there follows the setting again. */
 export function clearFreshWorktree(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
+  groupId?: string,
 ): void {
-  if (picked.delete(keyOf(projectId, placement))) changed();
+  if (picked.delete(keyOf(workspaceId, placement, groupId))) changed();
 }
 
 /** Whether the blank thread there gets a new worktree, and whether that's the default from Settings. */
 export function useFreshWorktree(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
+  groupId?: string,
 ): {on: boolean; byDefault: boolean} {
   useSyncExternalStore(subscribe, () => version);
 
   return {
-    on: freshWorktree(projectId, placement),
-    byDefault: startIn === 'worktree',
+    on: freshWorktree(workspaceId, placement, groupId),
+    byDefault: startsInNewWorktree(),
   };
 }

@@ -153,7 +153,7 @@ function StaleBranchSummary({
       {behind === 1 ? 'commit' : 'commits'} behind
       {age && <span className="text-muted-soft"> · {age}</span>}
       {blockedNote ? (
-        <span className="text-attention"> · {blockedNote}</span>
+        <span className="text-attention-ink"> · {blockedNote}</span>
       ) : (
         autoPullNote && (
           <span className="text-muted-soft"> · {autoPullNote}</span>
@@ -205,7 +205,7 @@ function StaleBranchFeedback({
  * Runs a throttled read-only fetch on mount and window focus (and fast-forwards when auto-pull is on, clean and idle).
  */
 export function StaleBranchTab({
-  projectId,
+  workspaceId,
   placement,
   status,
   busy = false,
@@ -215,7 +215,7 @@ export function StaleBranchTab({
   onAutoPull,
   onRefresh,
 }: {
-  projectId: string | null;
+  workspaceId: string | null;
   placement: Placement;
   status: StaleBranchStatus | null;
   busy?: boolean;
@@ -226,7 +226,7 @@ export function StaleBranchTab({
   onAutoPull: (on: boolean) => Promise<void>;
   onRefresh?: () => void;
 }): React.JSX.Element | null {
-  const key = projectId ? `${placement}:${projectId}` : null;
+  const key = workspaceId ? `${placement}:${workspaceId}` : null;
   const [pullingKey, setPullingKey] = useState<string | null>(null);
   const [enablingKey, setEnablingKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<BannerFeedback | null>(null);
@@ -269,13 +269,13 @@ export function StaleBranchTab({
 
   // Throttled read-only fetch on project open and window focus; refreshes status when remote moved or auto-pulled.
   useEffect(() => {
-    if (!projectId) return;
+    if (!workspaceId) return;
     let live = true;
 
     const check = () => {
       setSnoozes(readSnoozes());
       void host
-        .checkDefaultBranch(projectId, placement)
+        .checkDefaultBranch(workspaceId, placement)
         .then(res => {
           if (live && (res.fetched || res.pulled)) refreshRef.current?.();
         })
@@ -289,7 +289,7 @@ export function StaleBranchTab({
       live = false;
       window.removeEventListener('focus', check);
     };
-  }, [projectId, placement]);
+  }, [workspaceId, placement]);
 
   const view = deriveStaleBranchView(status, autoPull, integration);
   const {branch, onDefault, behind, dirty, diverged, blocked} = view;
@@ -303,7 +303,7 @@ export function StaleBranchTab({
     if (
       !wasBusy ||
       busy ||
-      !projectId ||
+      !workspaceId ||
       !autoPull ||
       behind <= 0 ||
       dirty ||
@@ -315,7 +315,7 @@ export function StaleBranchTab({
 
     let live = true;
     void host
-      .checkDefaultBranch(projectId, placement, true)
+      .checkDefaultBranch(workspaceId, placement, true)
       .then(res => {
         if (live && (res.fetched || res.pulled)) refreshRef.current?.();
       })
@@ -326,7 +326,7 @@ export function StaleBranchTab({
     };
   }, [
     busy,
-    projectId,
+    workspaceId,
     placement,
     autoPull,
     behind,
@@ -345,7 +345,7 @@ export function StaleBranchTab({
 
   if (
     !shouldShowStaleBranchTab({
-      projectId,
+      workspaceId,
       key,
       branch,
       onDefault,
@@ -359,7 +359,7 @@ export function StaleBranchTab({
       hasActiveFeedback: activeFeedback !== null,
       hasError: error !== null,
     }) ||
-    !projectId ||
+    !workspaceId ||
     !key ||
     !branch
   ) {
@@ -376,7 +376,7 @@ export function StaleBranchTab({
     setErrorState(null);
 
     try {
-      const res = await host.pullCurrent(projectId, placement);
+      const res = await host.pullCurrent(workspaceId, placement);
       refreshRef.current?.();
 
       if (res.queued) return;
@@ -427,7 +427,12 @@ export function StaleBranchTab({
         setPullingKey(key);
 
         try {
-          const res = await host.checkDefaultBranch(projectId, placement, true);
+          const res = await host.checkDefaultBranch(
+            workspaceId,
+            placement,
+            true,
+          );
+
           if (res.fetched || res.pulled) refreshRef.current?.();
           if (res.pulled) showTransientFeedback(key, 'done');
         } finally {

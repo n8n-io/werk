@@ -19,7 +19,7 @@ export function isBotWork(ctx: BotWorkContext, threadId: string): boolean {
 
   if (
     thread.fromBot ||
-    botForThread(ctx, thread.projectId, threadId) ||
+    botForThread(ctx, thread.workspaceId, threadId) ||
     (thread.startedBy && ctx.bots.ofThread(thread.startedBy))
   )
     return true;

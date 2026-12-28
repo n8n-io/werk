@@ -2,6 +2,7 @@ import type {AdapterId} from '@n8n-werk/protocol';
 
 import type {Adapter} from './adapter.ts';
 import {anthropic} from './anthropic.ts';
+import {deepseek} from './deepseek.ts';
 import {googleVertex} from './google-vertex.ts';
 import {google} from './google.ts';
 import {openaiCompatible} from './openai-compatible.ts';
@@ -20,6 +21,10 @@ export const adapters: Record<AdapterId, Adapter> = {
 export function adapterFor(adapterId: AdapterId, providerId?: string): Adapter {
   if (adapterId === 'openai-compatible' && providerId === 'openrouter') {
     return openrouter;
+  }
+
+  if (adapterId === 'openai-compatible' && providerId === 'deepseek') {
+    return deepseek;
   }
 
   return adapters[adapterId];

@@ -35,8 +35,21 @@ export interface NavLocation {
 function visible(l: NavLocation): string {
   const front = frontCover(l.view);
   if (front?.kind === 'hub') return JSON.stringify({hub: front.hub});
+  // The Overview of every thread hides the thread the same way.
+  if (front?.kind === 'rail' && front.page === 'threads')
+    return JSON.stringify({threads: true});
+
+  const where = {
+    thread: l.thread,
+    overview: l.overview,
+    groupId: l.groupId,
+    board: l.board,
+  };
+
+  if (front?.kind === 'usage') return JSON.stringify({...where, usage: true});
+
   // A project page stays where it is while settings is open over it.
-  const editor = coverOf(l.view, 'project')?.editor;
+  const editor = coverOf(l.view, 'workspace')?.editor;
 
   const page = editor
     ? {editor}
@@ -52,26 +65,26 @@ function visible(l: NavLocation): string {
               : {settings: l.settingsTab, provider: l.settingsProvider}
       : front?.kind === 'mod'
         ? {mod: `${front.modId}:${front.pageId}`}
-        : front?.kind === 'usage'
-          ? {usage: true}
-          : {
-              tab: l.view.tab,
-              changes: l.view.page.kind === 'changes',
-              context: l.view.page.kind === 'context',
-            };
+        : {
+            tab: l.view.tab,
+            changes: l.view.page.kind === 'changes',
+            context: l.view.page.kind === 'context',
+          };
 
-  return JSON.stringify({
-    thread: l.thread,
-    overview: l.overview,
-    groupId: l.groupId,
-    board: l.board,
-    ...page,
-  });
+  return JSON.stringify({...where, ...page});
 }
 
-/** Whether a Bots page is what's on screen, rather than a page over it. */
+/**
+ * Whether a page that hides the thread entirely (a Bots page, the Overview of every thread) is what's on screen,
+ * rather than a page over it. These come back over whatever thread is open.
+ */
 export function isHubPage(l: NavLocation): boolean {
-  return frontCover(l.view)?.kind === 'hub';
+  const front = frontCover(l.view);
+
+  return (
+    front?.kind === 'hub' ||
+    (front?.kind === 'rail' && front.page === 'threads')
+  );
 }
 
 /**

@@ -280,6 +280,20 @@ class BrowserTabView {
   private painted = false;
   /** Over the page while the agent acts, so the user can't click or type into it. */
   private overlay: WebContentsView | null = null;
+  /** True once the overlay has finished loading (or was explicitly handed focus from the page). */
+  private overlayAcceptsFocus = false;
+  /** Refcount of in-flight programmatic loads/reveals that should not steal focus from the main renderer. */
+  private suppressViewFocus = 0;
+  /** True only after the user explicitly clicked or typed in this view since the main renderer last had focus. */
+  private userFocused = false;
+  /** Whether this view was visible on the last `place()` call. */
+  private wasPlaced = false;
+  /** Deferred focus-theft check for visible views (gives macOS mouseDown a few ms to arrive after native focus). */
+  private focusGuardTimer: NodeJS.Timeout | null = null;
+  /** Releases the temporary focus guard added when showing a previously hidden view. */
+  private showGuardTimer: NodeJS.Timeout | null = null;
+  private releaseShowGuard: (() => void) | null = null;
+  private unsubPageFocus: (() => void) | null = null;
   /** Agent actions in flight, and the timer that unlocks the page after the last one. */
   private agentActions = 0;
   private unlockTimer: NodeJS.Timeout | null = null;
@@ -303,7 +317,12 @@ class BrowserTabView {
       how?: 'reveal' | 'touched' | 'pressed',
     ) => void,
     private readonly onFindKey: (key: FindKey) => boolean,
-  ) {}
+  ) {
+    this.unsubPageFocus =
+      this.window.onPageFocus?.(() => {
+        this.userFocused = false;
+      }) ?? null;
+  }
 
   contents(): WebContents | null {
     const wc = this.view?.webContents;
@@ -465,12 +484,21 @@ class BrowserTabView {
 
   dispose(): void {
     this.cancelPendingLoad?.(new Error('Tab closed.'));
+    this.clearFocusTimers();
+    this.unsubPageFocus?.();
+    this.unsubPageFocus = null;
     if (this.unlockTimer) clearTimeout(this.unlockTimer);
     this.unlockTimer = null;
     this.agentActions = 0;
     this.closePopups();
-    this.dropOverlay();
     const view = this.view;
+    const viewHadFocus = Boolean(
+      view?.webContents &&
+      !view.webContents.isDestroyed() &&
+      view.webContents.isFocused?.(),
+    );
+
+    this.dropOverlay();
     this.view = null;
     if (!view) return;
     if (this.host && !this.host.isDestroyed())
@@ -478,6 +506,7 @@ class BrowserTabView {
     this.host = null;
     if (view.webContents && !view.webContents.isDestroyed())
       view.webContents.close();
+    if (viewHadFocus) this.restorePageFocus();
   }
 
   private closePopups(): void {
@@ -522,7 +551,20 @@ class BrowserTabView {
       }
 
       // Regular target="_blank" links open in place, in the tab that opened them.
-      if (/^https?:/i.test(url)) void wc.loadURL(url);
+      if (/^https?:/i.test(url)) {
+        const guarded =
+          wc === this.view?.webContents &&
+          Boolean(this.window.isPageFocused?.());
+
+        if (guarded) this.suppressViewFocus++;
+        void wc
+          .loadURL(url)
+          .catch(() => undefined)
+          .finally(() => {
+            if (guarded)
+              this.suppressViewFocus = Math.max(0, this.suppressViewFocus - 1);
+          });
+      }
 
       return {action: 'deny'};
     });
@@ -787,15 +829,20 @@ class BrowserTabView {
       },
     });
 
+    this.overlayAcceptsFocus = false;
+    overlay.webContents.on('focus', () => {
+      if (this.overlay !== overlay) return;
+      if (!this.placed() || !this.overlayAcceptsFocus) this.restorePageFocus();
+    });
+
     overlay.setBackgroundColor('#00000000');
     overlay.setVisible(false);
     // Added after the page, so it sits on top of it.
     win.contentView.addChildView(overlay);
+    this.overlay = overlay;
     void overlay.webContents.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_HTML)}`,
     );
-
-    this.overlay = overlay;
 
     return overlay;
   }
@@ -803,11 +850,19 @@ class BrowserTabView {
   private dropOverlay(): void {
     const overlay = this.overlay;
     this.overlay = null;
+    this.overlayAcceptsFocus = false;
     if (!overlay) return;
+    const hadFocus = Boolean(
+      overlay.webContents &&
+      !overlay.webContents.isDestroyed() &&
+      overlay.webContents.isFocused?.(),
+    );
+
     if (this.host && !this.host.isDestroyed())
       this.host.contentView.removeChildView(overlay);
     if (overlay.webContents && !overlay.webContents.isDestroyed())
       overlay.webContents.close();
+    if (hadFocus) this.restorePageFocus();
   }
 
   private page(): BrowserPage {
@@ -849,6 +904,50 @@ class BrowserTabView {
     const wc = view.webContents;
     this.wirePopups(wc);
 
+    // Electron's WebContentsView can steal window focus on loadURL, parked capture, or page window.focus().
+    // Bounce focus back to the main renderer whenever this view isn't allowed to take it (hidden, agent-driven, or
+    // loading in the background), without ever activating the window if the user is in another OS app.
+    wc.on('focus', () => {
+      if (this.view !== view) return;
+
+      if (this.shouldGuardViewFocus()) {
+        this.restorePageFocus();
+
+        return;
+      }
+
+      // Even when visible and idle, a page's autofocus / element.focus() / navigation must not
+      // steal focus from the main renderer unless the user explicitly clicked into the view.
+      // On macOS, native focus can arrive a few ms before the mouseDown input event, so wait
+      // briefly for user interaction before restoring focus to the main renderer.
+      if (!this.userFocused) {
+        if (this.focusGuardTimer) clearTimeout(this.focusGuardTimer);
+        this.focusGuardTimer = setTimeout(() => {
+          this.focusGuardTimer = null;
+
+          if (
+            this.view === view &&
+            !this.userFocused &&
+            !wc.isDestroyed() &&
+            wc.isFocused()
+          ) {
+            this.restorePageFocus();
+          }
+        }, 40);
+      }
+    });
+
+    wc.on('before-mouse-event', (_e, mouse) => {
+      if (
+        mouse.type === 'mouseDown' &&
+        this.agentActions === 0 &&
+        !this.agentActive &&
+        this.placed()
+      ) {
+        this.noteUserFocus();
+      }
+    });
+
     // If page script calls window.close(), Electron detaches view.webContents; drop the dead view so the tab recovers.
     wc.once('destroyed', () => {
       if (this.view !== view) return;
@@ -862,6 +961,20 @@ class BrowserTabView {
     // Cmd+F and friends reach the page, not the app's renderer, while it has focus; find takes them here, as Chrome's
     // find bar does over any page.
     wc.on('before-input-event', (e, input) => {
+      // A stray keystroke arriving while the user hasn't clicked into this view (e.g. during an unconfirmed
+      // focus steal while typing in the composer) must never be eaten by the page or confirm its focus.
+      if (
+        this.agentActions === 0 &&
+        (input.type === 'keyDown' || input.type === 'rawKeyDown') &&
+        (this.shouldGuardViewFocus() || !this.userFocused)
+      ) {
+        e.preventDefault();
+        this.clearFocusTimers();
+        this.restorePageFocus();
+
+        return;
+      }
+
       const key = findKey(input, process.platform);
       if (key && this.onFindKey(key)) e.preventDefault();
       // What the app's page does with one of its own keys (the picker for a new tab, a new thread, Settings) is
@@ -876,7 +989,15 @@ class BrowserTabView {
     let lastPress = 0;
     wc.on('input-event', (_e, input) => {
       if (this.agentActions > 0) return;
+      if (input.type === 'mouseDown' && !this.agentActive && this.placed())
+        this.noteUserFocus();
       if (!/^(mouseDown|keyDown|rawKeyDown|mouseWheel)$/.test(input.type))
+        return;
+      // Ignore stray key events if the user never clicked into this view.
+      if (
+        (input.type === 'keyDown' || input.type === 'rawKeyDown') &&
+        !this.userFocused
+      )
         return;
       const now = Date.now();
       const pressed = input.type !== 'mouseWheel' && now - lastPress >= 250;
@@ -924,16 +1045,61 @@ class BrowserTabView {
     return view;
   }
 
+  /** True when the embedded page must not take keyboard focus away from the main renderer. */
+  private shouldGuardViewFocus(): boolean {
+    return !this.placed() || this.agentActive || this.suppressViewFocus > 0;
+  }
+
+  /** Marks that the user explicitly interacted with this view and cancels any pending focus guard. */
+  private noteUserFocus(): void {
+    this.userFocused = true;
+    this.suppressViewFocus = 0;
+    this.clearFocusTimers();
+  }
+
+  private clearFocusTimers(): void {
+    if (this.focusGuardTimer) {
+      clearTimeout(this.focusGuardTimer);
+      this.focusGuardTimer = null;
+    }
+
+    if (this.showGuardTimer) {
+      clearTimeout(this.showGuardTimer);
+      this.showGuardTimer = null;
+    }
+
+    const release = this.releaseShowGuard;
+    this.releaseShowGuard = null;
+    release?.();
+  }
+
+  /** Returns keyboard focus to the app's renderer, only if the app window itself is the active OS window. */
+  private restorePageFocus(): void {
+    if (this.window.isWindowFocused?.()) this.window.focusPage();
+  }
+
   private place(): void {
     const b = this.bounds;
     if (!b && !this.view) return;
     const view = this.ensure();
 
     if (!b || b.width < 1 || b.height < 1) {
+      this.wasPlaced = false;
+      this.userFocused = false;
+      this.clearFocusTimers();
+      const hadFocus =
+        Boolean(view.webContents.isFocused?.()) ||
+        Boolean(
+          this.overlay?.webContents &&
+          !this.overlay.webContents.isDestroyed() &&
+          this.overlay.webContents.isFocused?.(),
+        );
+
       // A page never shown has no size, so it couldn't be captured for the peek: give it a window's worth.
       if (view.getBounds().width < 1) view.setBounds(HIDDEN_BOUNDS);
       view.setVisible(false);
       this.overlay?.setVisible(false);
+      if (hadFocus) this.restorePageFocus();
 
       return;
     }
@@ -945,6 +1111,31 @@ class BrowserTabView {
       height: Math.round(b.height),
     };
 
+    const showingFromHidden = !this.wasPlaced;
+    this.wasPlaced = true;
+    const guardShow =
+      showingFromHidden && Boolean(this.window.isPageFocused?.());
+
+    if (guardShow) {
+      this.userFocused = false;
+      this.clearFocusTimers();
+      this.suppressViewFocus++;
+      let released = false;
+
+      const release = () => {
+        if (released) return;
+        released = true;
+        this.suppressViewFocus = Math.max(0, this.suppressViewFocus - 1);
+      };
+
+      this.releaseShowGuard = release;
+      this.showGuardTimer = setTimeout(() => {
+        this.showGuardTimer = null;
+        this.releaseShowGuard = null;
+        release();
+      }, 100);
+    }
+
     view.setBounds(rect);
     view.setVisible(true);
     this.painted = true;
@@ -953,10 +1144,14 @@ class BrowserTabView {
       const overlay = this.ensureOverlay();
       overlay?.setBounds(rect);
       overlay?.setVisible(true);
+
       // Keys go to the veil, not the page, while the agent acts.
-      if (overlay && view.webContents.isFocused()) overlay.webContents.focus();
-    } else {
-      this.overlay?.setVisible(false);
+      if (overlay && view.webContents.isFocused()) {
+        this.overlayAcceptsFocus = true;
+        overlay.webContents.focus();
+      }
+    } else if (this.overlay) {
+      this.dropOverlay();
     }
   }
 
@@ -978,6 +1173,19 @@ class BrowserTabView {
     this.cancelPendingLoad?.();
     const wc = this.ensure().webContents;
     const loopbackOnly = Boolean(options?.loopbackOnly);
+    const guardFocus = Boolean(this.window.isPageFocused?.());
+    let focusGuardReleased = false;
+
+    const releaseFocusGuard = () => {
+      if (!guardFocus || focusGuardReleased) return;
+      focusGuardReleased = true;
+      this.suppressViewFocus = Math.max(0, this.suppressViewFocus - 1);
+    };
+
+    if (guardFocus) {
+      this.userFocused = false;
+      this.suppressViewFocus++;
+    }
 
     return withTimeout(
       new Promise<{redirected: boolean}>((resolve, reject) => {
@@ -988,6 +1196,7 @@ class BrowserTabView {
         const finish = (err?: Error, redirected = false) => {
           if (settled) return;
           settled = true;
+          releaseFocusGuard();
           if (postTimer) clearTimeout(postTimer);
           if (this.cancelPendingLoad === cancel) this.cancelPendingLoad = null;
           wc.off('dom-ready', onDomReady);
@@ -1097,7 +1306,7 @@ class BrowserTabView {
         return outcome;
       }),
       `Loading ${url} took over ${LOAD_TIMEOUT_MS / 1000}s; it may still be loading.`,
-    );
+    ).finally(releaseFocusGuard);
   }
 
   /**

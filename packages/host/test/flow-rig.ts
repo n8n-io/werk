@@ -3,17 +3,20 @@ import assert from 'node:assert/strict';
 import type {CoreEvent, MessageIntent, TurnStatus} from '@n8n-werk/protocol';
 import {
   DEFAULT_BOARD_STAGES,
-  type ProjectBoard,
+  type WorkspaceBoard,
 } from '@n8n-werk/protocol/host-api/board';
 import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {TriggerEvent} from '@n8n-werk/protocol/host-api/triggers';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
 import {boardService} from '../src/board/board-service.ts';
 import {boardToolProvider} from '../src/board/board-tool.ts';
 import {Bots} from '../src/bots/bots.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
+import type {InboxItem} from '../src/data/runs/thread-runs.ts';
 import {Flows} from '../src/flows/flows.ts';
+import {messageItem, messageOf} from '../src/threads/inbox-items.ts';
 import {
   MessageQueue,
   type OutgoingMessage,
@@ -35,7 +38,8 @@ export interface Turn {
 
 /**
  * A host with the real board, bots, triggers, message queue and flows, where the test plays the agents: it sees each
- * turn that starts and says what the agent does and how it ends. What's saved outlives `restart`; the queue doesn't.
+ * turn that starts and says what the agent does and how it ends. What's saved outlives `restart`, waiting messages
+ * included.
  */
 export class Rig {
   readonly storage = memoryStorage();
@@ -51,12 +55,15 @@ export class Rig {
   /** The app is gone: whatever is sent now never arrives. */
   dead = false;
   ctx!: AppContext;
+  /** The next message is saved for its thread, and the app is gone before the turn starts. */
+  dieBeforeStart = false;
+  private readonly inbox = new Map<string, InboxItem[]>();
   private readonly running = new Set<string>();
   private readonly status = new Map<string, TurnStatus>();
   private readonly timers: MessageQueue[] = [];
   private next = 1;
 
-  private constructor(board: ProjectBoard) {
+  private constructor(board: WorkspaceBoard) {
     this.project = {
       id: 'p1',
       name: 'Relay',
@@ -67,7 +74,7 @@ export class Rig {
     };
   }
 
-  static async open(opts: {flow?: boolean; board?: ProjectBoard} = {}) {
+  static async open(opts: {flow?: boolean; board?: WorkspaceBoard} = {}) {
     const board = opts.board ?? {stages: [...DEFAULT_BOARD_STAGES]};
     const rig = new Rig({
       ...board,
@@ -99,8 +106,19 @@ export class Rig {
       held: () => false,
       botHeld: id => threads.get(id)?.board?.botReview?.phase === 'waiting',
       start: (id, message) => this.begin(id, message),
-      steer: () => false,
-      unsteer: () => false,
+      keep: async (id, message) => {
+        if (!this.dead)
+          this.put(id, {
+            messageId: message.id,
+            body: {queued: message},
+            held: true,
+          });
+      },
+      drop: async (id, messageId) => {
+        if (!this.dead) this.take(id, messageId);
+      },
+      steer: async () => {},
+      unsteer: async () => false,
       cancel: () => {},
       onChanged: () => {},
     });
@@ -114,10 +132,11 @@ export class Rig {
       get threads() {
         return [...threads.values()];
       },
-      project: (id: string) => (id === project.id ? project : undefined),
+      workspace: (id: string) => (id === project.id ? project : undefined),
+      runs: {inbox: async (id: string) => this.inbox.get(id) ?? []},
       thread: (id: string) => threads.get(id),
       createThread: (
-        projectId: string,
+        workspaceId: string,
         title: string,
         modelId: string,
         worktreeId: string | undefined,
@@ -126,7 +145,7 @@ export class Rig {
       ) => {
         const t = {
           id: `t${this.next++}`,
-          projectId,
+          workspaceId,
           title,
           modelId,
           worktreeId: worktreeId ?? null,
@@ -163,10 +182,10 @@ export class Rig {
       documents: this.storage.documents,
       makePlace: ({name}) => {
         const threadId = `b${this.next++}`;
-        const projectId = `bp-${threadId}`;
-        threads.set(threadId, {id: threadId, projectId, title: name});
+        const workspaceId = `bp-${threadId}`;
+        threads.set(threadId, {id: threadId, workspaceId, title: name});
 
-        return {projectId, threadId};
+        return {workspaceId, threadId};
       },
       syncPlace: () => {},
       removePlace: () => {},
@@ -181,7 +200,7 @@ export class Rig {
 
     const loopEvents = new LoopTriggerSource({
       thread: id => threads.get(id),
-      projectName: () => project.name,
+      workspaceName: () => project.name,
       stageName: (_p, id) =>
         project.board?.stages.find((s: {id: string}) => s.id === id)?.name,
       ofBot: id => Boolean(bots.ofThread(id)),
@@ -228,10 +247,54 @@ export class Rig {
 
     this.ctx = ctx;
     (ctx as {flows: Flows}).flows = await Flows.open(ctx, 'host-1');
+
+    // The order the app starts in: queued messages are back, flows pick up, then what was cut off or waits goes on.
+    for (const [id, items] of this.inbox)
+      queue.restore(
+        id,
+        items.flatMap(i =>
+          i.held ? [(i.body as {queued: QueuedMessage}).queued] : [],
+        ),
+      );
+
     await ctx.flows.start();
+
+    // A turn that was cut off has no end yet, and goes on.
+    for (const [id, events] of this.history)
+      if (
+        events.findLast(
+          e => e.type === 'turn.started' || e.type === 'turn.finished',
+        )?.type === 'turn.started'
+      )
+        this.running.add(id);
+
+    for (const [id, items] of this.inbox)
+      for (const item of items.filter(i => !i.held))
+        // One that finds a turn running is read by that turn; either way the agent gets it.
+        await this.begin(id, {...messageOf(item)!, id: item.messageId});
+
+    for (const id of queue.threadIds())
+      if ((this.status.get(id) ?? 'completed') === 'completed')
+        queue.resume(id);
   }
 
-  private begin(threadId: string, message: OutgoingMessage): void {
+  private put(threadId: string, item: InboxItem): void {
+    this.take(threadId, item.messageId);
+    this.inbox.set(threadId, [...(this.inbox.get(threadId) ?? []), item]);
+  }
+
+  private take(threadId: string, messageId: string): void {
+    const items = this.inbox.get(threadId) ?? [];
+    this.inbox.set(
+      threadId,
+      items.filter(i => i.messageId !== messageId),
+    );
+  }
+
+  private async begin(
+    threadId: string,
+    message: OutgoingMessage,
+  ): Promise<void> {
     if (this.dead) return;
 
     if (this.startError) {
@@ -241,9 +304,20 @@ export class Rig {
         this.startError,
       );
 
+      throw new Error(this.startError);
+    }
+
+    const id = message.id ?? `m${this.next++}`;
+    this.put(threadId, messageItem({...message, id}));
+
+    if (this.dieBeforeStart) {
+      this.dieBeforeStart = false;
+      this.dead = true;
+
       return;
     }
 
+    this.take(threadId, id);
     const {text, intent} = message;
     this.running.add(threadId);
     this.turns.push({threadId, text, ...(intent && {intent})});
@@ -322,7 +396,7 @@ export class Rig {
           when: {
             source: 'loop',
             event: 'board.stage.finished',
-            match: {project: ['p1'], stage: [stage]},
+            match: {workspace: ['p1'], stage: [stage]},
           },
           prompt: 'Review this card.',
           enabled: true,
@@ -353,7 +427,7 @@ export class Rig {
 
   async card(title = 'Fix export', prompt?: string): Promise<string> {
     const sent = await boardService(this.ctx).sendToBoard({
-      projectId: 'p1',
+      workspaceId: 'p1',
       title,
       ...(prompt && {prompt}),
     });

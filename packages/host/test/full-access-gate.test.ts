@@ -7,12 +7,12 @@ import {fullAccessGate, skipsCards} from '../src/full-access-gate.ts';
 
 type Ctx = Parameters<typeof fullAccessGate>[0];
 
-const bot = {id: 'b1', threadId: 'bot-thread', projectId: 'bot-place'};
+const bot = {id: 'b1', threadId: 'bot-thread', workspaceId: 'bot-place'};
 
 const threads: Record<
   string,
   {
-    projectId?: string;
+    workspaceId?: string;
     startedBy?: string;
     privateTo?: string;
     fromBot?: boolean;
@@ -20,7 +20,7 @@ const threads: Record<
 > = {
   mine: {},
   child: {startedBy: 'mine'},
-  'bot-thread': {projectId: 'bot-place'},
+  'bot-thread': {workspaceId: 'bot-place'},
   'bot-private': {privateTo: 'b1'},
   'bot-visible': {startedBy: 'bot-thread'},
   'bot-nested': {fromBot: true},
@@ -29,7 +29,7 @@ const threads: Record<
 let turns: (string | undefined)[] = [];
 
 const ctx = {
-  store: {thread: (id: string) => ({projectId: 'p1', ...threads[id]})},
+  store: {thread: (id: string) => ({workspaceId: 'p1', ...threads[id]})},
   threads: {
     cachedEvents: () =>
       turns.map(kind => ({
@@ -39,7 +39,7 @@ const ctx = {
   },
   bots: {
     all: () => [bot],
-    ofProject: (id: string) => (id === bot.projectId ? bot : undefined),
+    ofWorkspace: (id: string) => (id === bot.workspaceId ? bot : undefined),
     ofThread: (id: string) => (id === bot.threadId ? bot : undefined),
   },
 } as unknown as Ctx;

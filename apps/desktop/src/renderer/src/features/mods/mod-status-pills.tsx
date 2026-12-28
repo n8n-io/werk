@@ -13,7 +13,7 @@ import {cn} from '@/lib/utils';
 
 import {ModBoundary} from './mod-boundary';
 import {modErrorText} from './mod-display';
-import {modIcon, useModUiContext} from './use-mod-ui';
+import {isModEnabledForWorkspace, modIcon, useModUiContext} from './use-mod-ui';
 
 const DOT_TONE: Record<ModUiTone, string> = {
   neutral: 'bg-muted-ink/60',
@@ -131,13 +131,22 @@ function PillItem({
 /** Renders mod-contributed status pills for a specific app chrome slot. */
 export function ModStatusPills({
   slot,
+  workspaceId,
   className,
 }: {
   slot: ModStatusPillSlot;
+  workspaceId?: string | null;
   className?: string;
 }) {
-  const {snapshot} = useModUiContext();
-  const pills = snapshot.statusPills.filter(p => p.slot === slot);
+  const {snapshot, activeWorkspaceId} = useModUiContext();
+  const resolvedWorkspaceId = workspaceId ?? activeWorkspaceId ?? null;
+  const pills = snapshot.statusPills.filter(
+    p =>
+      p.slot === slot &&
+      isModEnabledForWorkspace(snapshot, p.modId, resolvedWorkspaceId) &&
+      (p.workspaceId === undefined || p.workspaceId === resolvedWorkspaceId),
+  );
+
   if (pills.length === 0) return null;
 
   const compact = slot === 'windowbar' || slot === 'composer';

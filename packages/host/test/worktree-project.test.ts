@@ -12,7 +12,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {createHost} from '../src/index.ts';
-import type {StoredProject} from '../src/stores/workspace-store.ts';
+import type {StoredWorkspace} from '../src/stores/workspace-store.ts';
 import {threadWorktreeHost} from '../src/worktrees/thread-move.ts';
 import {testEnv} from './host-env.ts';
 
@@ -46,7 +46,7 @@ test("a worktree a thread makes stays in the thread's project", async () => {
   try {
     const {store} = host.context;
     await host.context.settings.update({featureFlags: {projects: true}});
-    const project = store.createProject({
+    const project = store.createWorkspace({
       name: 'demo',
       sources: [{kind: 'folder', path: repo}],
     });
@@ -62,7 +62,7 @@ test("a worktree a thread makes stays in the thread's project", async () => {
     });
 
     const groupOf = (branch: string) => {
-      const p = store.project(project.id)!;
+      const p = store.workspace(project.id)!;
       const tree = p.worktrees?.find(w => w.repos[0]?.branch === branch);
       assert.ok(tree, branch);
 
@@ -171,14 +171,14 @@ test("a worktree a thread makes stays in the thread's project", async () => {
     const add = store.addWorktree.bind(store);
 
     store.addWorktree = (...args) => {
-      const records = store.projects as StoredProject[];
+      const records = store.workspaces as StoredWorkspace[];
       const [stale] = records.splice(
         records.findIndex(x => x.id === project.id),
         1,
       );
 
       // Looked up while it is out, so the store's index takes in the record that replaces it.
-      assert.equal(store.project(project.id), undefined);
+      assert.equal(store.workspace(project.id), undefined);
       records.push({
         ...structuredClone(stale!),
         groups: stale!.groups?.filter(x => x.id !== 'hotfix'),
@@ -199,7 +199,7 @@ test("a worktree a thread makes stays in the thread's project", async () => {
     assert.equal(
       store.thread(loose.id)!.worktreeId,
       store
-        .project(project.id)!
+        .workspace(project.id)!
         .worktrees?.find(x => x.repos[0]?.branch === 'feat/race')?.id,
     );
   } finally {

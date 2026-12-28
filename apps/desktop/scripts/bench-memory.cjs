@@ -219,7 +219,7 @@ async function run(win) {
   const samples = [await sample(win, 'idle')];
 
   const ws = await win.webContents.executeJavaScript(
-    'window.n8nWerk.getWorkspace()',
+    'window.n8nWerk.getAppState()',
   );
 
   const ids = ws.threads

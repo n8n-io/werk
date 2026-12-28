@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 
 /** A page of `items`, clamped so removing the last item of the last page doesn't leave an empty one. */
 export function usePage<T>(items: readonly T[], size: number) {
@@ -7,7 +7,12 @@ export function usePage<T>(items: readonly T[], size: number) {
   const current = Math.min(page, count - 1);
   if (page !== current) setPage(current);
   const start = current * size;
-  const visible = items.slice(start, start + size);
+  const visible = useMemo(
+    () => items.slice(start, start + size),
+    [items, start, size],
+  );
+
+  const reset = useCallback(() => setPage(0), []);
 
   return {
     visible,
@@ -19,6 +24,6 @@ export function usePage<T>(items: readonly T[], size: number) {
       count,
       onPage: setPage,
     },
-    reset: () => setPage(0),
+    reset,
   };
 }

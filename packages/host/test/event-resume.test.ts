@@ -86,7 +86,7 @@ test('a client that drops mid-turn catches up from its last seq to the same even
     if (seen.length === 5) flaky.close();
   });
 
-  await watcher.invoke('createProject', {
+  await watcher.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });

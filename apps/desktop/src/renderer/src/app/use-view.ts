@@ -1,15 +1,15 @@
 import {useEffect, useReducer} from 'react';
 
 import {type HubView, isHubView} from '@/features/hub';
-import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+import {PROJECT_TABS, type ProjectTabId} from '@/features/workspaces';
 import {useStableCallback} from '@/lib/hooks';
 import {leaveBlocked} from '@/lib/unsaved-changes';
 
 import {leavesProject} from './leaves-project';
 
-/** Which project page is open. `projectId` is null while creating one. */
+/** Which project page is open. `workspaceId` is null while creating one. */
 interface ProjectEditor {
-  projectId: string | null;
+  workspaceId: string | null;
   tab: ProjectTabId;
 }
 
@@ -27,10 +27,10 @@ export type ThreadPage =
 export type Cover =
   | {kind: 'hub'; hub: HubView}
   | {kind: 'usage'}
-  | {kind: 'project'; editor: ProjectEditor}
+  | {kind: 'workspace'; editor: ProjectEditor}
   | {
       kind: 'rail';
-      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots' | 'threads';
     }
   | {kind: 'mod'; modId: string; pageId: string};
 
@@ -51,11 +51,11 @@ export interface View {
   under?: ThreadPage;
 }
 
-/** Covers stack in this order: settings opens over a project page, a project page over Bots. */
+/** Covers stack from the thread upwards, with Usage over the page it was opened from. */
 const RANK: Record<Cover['kind'], number> = {
   hub: 0,
-  usage: 1,
-  project: 2,
+  usage: 4,
+  workspace: 2,
   rail: 3,
   mod: 3,
 };
@@ -147,7 +147,7 @@ function restoreView(view: View, back: View): View {
   };
 }
 
-function viewReducer(view: View, action: ViewAction): View {
+export function viewReducer(view: View, action: ViewAction): View {
   switch (action.type) {
     case 'cover': {
       const rank = RANK[action.cover.kind];
@@ -255,33 +255,51 @@ const LEGACY = {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null;
 
-const isEditor = (v: unknown): v is ProjectEditor =>
-  isRecord(v) &&
-  (v.projectId === null || typeof v.projectId === 'string') &&
-  PROJECT_TABS.some(t => t.id === v.tab);
+function normalizeEditor(v: unknown): ProjectEditor | null {
+  if (!isRecord(v)) return null;
+  const workspaceId = v.workspaceId !== undefined ? v.workspaceId : v.projectId;
 
-function isCover(v: unknown): v is Cover {
-  if (!isRecord(v)) return false;
+  if (
+    (workspaceId === null || typeof workspaceId === 'string') &&
+    PROJECT_TABS.some(t => t.id === v.tab)
+  ) {
+    return {workspaceId, tab: v.tab as ProjectEditor['tab']};
+  }
+
+  return null;
+}
+
+function normalizeCover(v: unknown): Cover | null {
+  if (!isRecord(v)) return null;
 
   switch (v.kind) {
     case 'hub':
-      return isHubView(v.hub);
+      return v.hub && isHubView(v.hub) ? {kind: 'hub', hub: v.hub} : null;
     case 'usage':
-      return true;
-    case 'project':
-      return isEditor(v.editor);
+      return {kind: 'usage'};
+    case 'workspace':
+
+    case 'project': {
+      const editor = normalizeEditor(v.editor);
+
+      return editor ? {kind: 'workspace', editor} : null;
+    }
+
     case 'rail':
-      return (
-        v.page === 'settings' ||
+      return v.page === 'settings' ||
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
         v.page === 'todos' ||
-        v.page === 'bots'
-      );
+        v.page === 'bots' ||
+        v.page === 'threads'
+        ? {kind: 'rail', page: v.page}
+        : null;
     case 'mod':
-      return typeof v.modId === 'string' && typeof v.pageId === 'string';
+      return typeof v.modId === 'string' && typeof v.pageId === 'string'
+        ? {kind: 'mod', modId: v.modId, pageId: v.pageId}
+        : null;
     default:
-      return false;
+      return null;
   }
 }
 
@@ -306,8 +324,8 @@ function readLegacy(): View {
   const hub = read(LEGACY.hub);
   if (hub && isHubView(hub)) covers.push({kind: 'hub', hub});
   if (read(LEGACY.usage) === true) covers.push({kind: 'usage'});
-  const editor = read(LEGACY.editor);
-  if (isEditor(editor)) covers.push({kind: 'project', editor});
+  const editor = normalizeEditor(read(LEGACY.editor));
+  if (editor) covers.push({kind: 'workspace', editor});
 
   if (read(LEGACY.settings) === true)
     covers.push({
@@ -338,7 +356,8 @@ function readView(): View {
   ) {
     // A page the app no longer has (the Inbox) is dropped on its own, keeping the rest of where the user was.
     const covers = (stored.covers as unknown[])
-      .filter(isCover)
+      .map(normalizeCover)
+      .filter((c): c is Cover => c !== null)
       .sort((a, b) => RANK[a.kind] - RANK[b.kind]);
 
     return {page: stored.page, covers, tab: null};

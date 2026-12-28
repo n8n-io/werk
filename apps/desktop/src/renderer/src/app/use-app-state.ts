@@ -8,7 +8,7 @@ import type {
   BotQueuePauseReason,
   QueuedMessage,
   SessionInfo,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
@@ -32,7 +32,6 @@ import {
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
-import {telemetry} from '@/lib/telemetry';
 
 import {runningTurnPrompt} from './running-turn-prompt';
 import {SessionCache} from './session-cache';
@@ -45,6 +44,119 @@ const SHELL_LAG_MS = 250;
 
 /** How long to wait for a navigation push before asking the host for the current state. */
 const OPEN_FALLBACK_MS = 3000;
+
+/**
+ * How long a cold (uncached) thread switch waits before tearing down the previous transcript to a blank view.
+ * Local hosts typically answer in 10-25ms, so deferring avoids a wasted unmount/re-render commit that blocks the
+ * MessagePort queue and flashes a blank screen; slower remote hosts still show the loading state after this delay.
+ */
+const COLD_BLANK_DELAY_MS = 80;
+
+function sameQueued(
+  a: readonly QueuedMessage[],
+  b: readonly QueuedMessage[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.text !== y.text ||
+      x.steering !== y.steering ||
+      x.interrupting !== y.interrupting ||
+      x.botQueue !== y.botQueue
+    )
+      return false;
+  }
+
+  return true;
+}
+
+function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
+  if (!a) return false;
+
+  return (
+    a.threadId === b.threadId &&
+    a.workspaceId === b.workspaceId &&
+    a.modelLabel === b.modelLabel &&
+    a.modelId === b.modelId &&
+    a.contextWindow === b.contextWindow &&
+    a.threadContextLimit === b.threadContextLimit &&
+    a.threadPolicy === b.threadPolicy &&
+    a.threadNetwork === b.threadNetwork &&
+    a.threadEffort === b.threadEffort &&
+    a.threadFast === b.threadFast &&
+    a.threadSubagentModelId === b.threadSubagentModelId &&
+    a.threadSubagentEffort === b.threadSubagentEffort &&
+    a.sandbox === b.sandbox &&
+    a.error === b.error &&
+    a.errorSource === b.errorSource &&
+    a.promptSuggestion === b.promptSuggestion &&
+    a.hasEarlierEvents === b.hasEarlierEvents &&
+    a.earliestSeq === b.earliestSeq &&
+    a.totalEventCount === b.totalEventCount &&
+    a.omittedFinishedTurns === b.omittedFinishedTurns &&
+    a.botQueuePaused === b.botQueuePaused &&
+    a.botQueuePauseReason === b.botQueuePauseReason &&
+    a.spend?.cost === b.spend?.cost &&
+    a.spend?.calls === b.spend?.calls &&
+    a.spend?.planCost === b.spend?.planCost &&
+    sameQueued(a.queued, b.queued)
+  );
+}
+
+function sameWorkspaceSwitch(a: AppState, b: AppState): boolean {
+  if (a === b) return true;
+
+  if (
+    a.activeWorkspaceId !== b.activeWorkspaceId ||
+    a.activeThreadId !== b.activeThreadId ||
+    a.activeWorktreeId !== b.activeWorktreeId ||
+    a.activePlacement !== b.activePlacement ||
+    Boolean(a.overview) !== Boolean(b.overview) ||
+    Boolean(a.board) !== Boolean(b.board) ||
+    a.workspaces.length !== b.workspaces.length ||
+    a.threads.length !== b.threads.length ||
+    a.gitJobs.length !== b.gitJobs.length
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < a.workspaces.length; i++) {
+    if (a.workspaces[i] !== b.workspaces[i]) return false;
+  }
+
+  for (let i = 0; i < a.gitJobs.length; i++) {
+    if (a.gitJobs[i] !== b.gitJobs[i]) return false;
+  }
+
+  for (let i = 0; i < a.threads.length; i++) {
+    const x = a.threads[i]!;
+    const y = b.threads[i]!;
+    if (x === y) continue;
+
+    if (
+      x.id !== y.id ||
+      x.unread !== y.unread ||
+      x.failed !== y.failed ||
+      x.interrupted !== y.interrupted ||
+      x.status !== y.status ||
+      x.lastTurnStatus !== y.lastTurnStatus ||
+      x.updatedAt !== y.updatedAt ||
+      x.title !== y.title ||
+      x.worktreeId !== y.worktreeId ||
+      x.pinned !== y.pinned ||
+      x.archivedAt !== y.archivedAt
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
 export interface Restored {
@@ -70,7 +182,7 @@ interface Callbacks {
 /** Loads settings, workspace and the open session, and keeps them in sync with pushes from main. */
 export function useAppState(callbacks: Callbacks) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [workspace, setWorkspace] = useState<AppState | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const retryBootstrapRef = useRef<(() => void) | null>(null);
@@ -140,7 +252,7 @@ export function useAppState(callbacks: Callbacks) {
   const openOverview = useRef(false);
   const openBoard = useRef(false);
   const seenSession = useRef(false);
-  const lastWorkspace = useRef<Workspace | null>(null);
+  const lastWorkspace = useRef<AppState | null>(null);
   // The projects that are bots' places: a turn finishing there chimes as a bot.
   const botProjects = useRef<ReadonlySet<string>>(new Set());
   const mutedBotProjects = useRef<ReadonlySet<string>>(new Set());
@@ -162,9 +274,10 @@ export function useAppState(callbacks: Callbacks) {
   // A thread opened here and shown at once, while main switches to it and sends its session.
   const opening = useRef<{
     thread: string;
-    placeOf: Workspace;
+    placeOf: AppState;
     cachedCount?: number;
     cachedLastSeq?: number;
+    deferred?: boolean;
   } | null>(null);
 
   const [openingThread, setOpeningThread] = useState<string | null>(null);
@@ -207,6 +320,8 @@ export function useAppState(callbacks: Callbacks) {
       pending = [];
     };
 
+    let coldBlankTimer: ReturnType<typeof setTimeout> | undefined;
+
     const showSession = (
       info: SessionInfo,
       navigated: boolean,
@@ -219,6 +334,8 @@ export function useAppState(callbacks: Callbacks) {
         opening.current.cachedCount === info.events.length &&
         opening.current.cachedLastSeq === incomingLastSeq;
 
+      clearTimeout(coldBlankTimer);
+      coldBlankTimer = undefined;
       leaveThread();
       opening.current = null;
       setOpeningThread(null);
@@ -226,7 +343,7 @@ export function useAppState(callbacks: Callbacks) {
       const first = !seenSession.current;
       seenSession.current = true;
       openThread.current = info.threadId;
-      openProject.current = info.projectId;
+      openProject.current = info.workspaceId;
       openOverview.current =
         info.threadId === null && Boolean(lastWorkspace.current?.overview);
 
@@ -251,22 +368,29 @@ export function useAppState(callbacks: Callbacks) {
           }
         : info;
 
-      // Don't retain 10k-100k raw CoreEvents in React state once reduced into Transcript.
-      setSession(
-        effectiveInfo.events.length > 0
-          ? {...effectiveInfo, events: [], eventsOmitted: true}
-          : effectiveInfo,
-      );
+      // On a warm cache hit where metadata is unchanged, skip redundant React state updates and shell re-render.
+      const metaUnchanged =
+        cachedHit && sameSessionMeta(shownSession.current, effectiveInfo);
 
-      setHasEarlierEvents(Boolean(effectiveInfo.hasEarlierEvents));
+      if (!metaUnchanged) {
+        // Don't retain 10k-100k raw CoreEvents in React state once reduced into Transcript.
+        setSession(
+          effectiveInfo.events.length > 0
+            ? {...effectiveInfo, events: [], eventsOmitted: true}
+            : effectiveInfo,
+        );
+
+        setHasEarlierEvents(Boolean(effectiveInfo.hasEarlierEvents));
+        setQueued(effectiveInfo.queued);
+        setBotQueueState({
+          paused: Boolean(effectiveInfo.botQueuePaused),
+          reason: effectiveInfo.botQueuePauseReason,
+        });
+      }
+
       earliestSeqRef.current = effectiveInfo.earliestSeq ?? null;
       loadingEarlierRef.current = false;
       setLoadingEarlierEvents(false);
-      setQueued(effectiveInfo.queued);
-      setBotQueueState({
-        paused: Boolean(effectiveInfo.botQueuePaused),
-        reason: effectiveInfo.botQueuePauseReason,
-      });
 
       if (!cachedHit) {
         dispatch({type: 'load', events: info.events});
@@ -274,7 +398,12 @@ export function useAppState(callbacks: Callbacks) {
 
       lastSeq = incomingLastSeq;
       catchingUp = null;
-      turns.current = sessionCache.save(effectiveInfo, store.get());
+
+      if (!metaUnchanged) {
+        turns.current = sessionCache.save(effectiveInfo, store.get());
+      } else if (priorCached) {
+        turns.current = priorCached.turns;
+      }
 
       if (info.threadId && info.events.length > 0) {
         const prompt = runningTurnPrompt(info.events);
@@ -282,7 +411,9 @@ export function useAppState(callbacks: Callbacks) {
         else startedText.current.delete(info.threadId);
       }
 
-      latest.current.onSessionShown(info, !first && navigated, replaced);
+      if (!cachedHit || navigated || replaced) {
+        latest.current.onSessionShown(info, !first && navigated, replaced);
+      }
 
       if (restoreOnShow.current) {
         setRestored(restoreOnShow.current);
@@ -312,9 +443,9 @@ export function useAppState(callbacks: Callbacks) {
         .then(v => {
           if (disposed) return;
           botsRetryAttempt = 0;
-          botProjects.current = new Set(v.bots.map(b => b.projectId));
+          botProjects.current = new Set(v.bots.map(b => b.workspaceId));
           mutedBotProjects.current = new Set(
-            v.bots.filter(b => b.muted).map(b => b.projectId),
+            v.bots.filter(b => b.muted).map(b => b.workspaceId),
           );
 
           mutedBotIds.current = new Set(
@@ -360,7 +491,7 @@ export function useAppState(callbacks: Callbacks) {
         .catch(onBootstrapError);
 
       void host
-        .getWorkspace()
+        .getAppState()
         .then(w => {
           if (disposed || gen !== loadGen) return;
           lastWorkspace.current ??= w;
@@ -389,18 +520,19 @@ export function useAppState(callbacks: Callbacks) {
       setLoadError(null);
       const ws = lastWorkspace.current;
       const nonBotProject =
-        ws?.projects.find(
+        ws?.workspaces.find(
           p =>
-            p.id === ws.activeProjectId &&
+            p.id === ws.activeWorkspaceId &&
             !p.botId &&
             !botProjects.current.has(p.id),
-        ) ?? ws?.projects.find(p => !p.botId && !botProjects.current.has(p.id));
+        ) ??
+        ws?.workspaces.find(p => !p.botId && !botProjects.current.has(p.id));
 
       const showFallback = () => {
         if (disposed) return;
         showSession(
           {
-            projectId: nonBotProject?.id ?? ws?.activeProjectId ?? null,
+            workspaceId: nonBotProject?.id ?? ws?.activeWorkspaceId ?? null,
             threadId: null,
             modelLabel: null,
             modelId: null,
@@ -538,25 +670,31 @@ export function useAppState(callbacks: Callbacks) {
 
       const navigated =
         info.threadId !== was ||
-        info.projectId !== openProject.current ||
+        info.workspaceId !== openProject.current ||
         nowOverview !== openOverview.current ||
         nowBoard !== openBoard.current;
 
       // Main opens the next thread in the list, or a blank one when there's none.
       const replaced =
+        opening.current?.thread !== info.threadId &&
         !nowOverview &&
         !nowBoard &&
         was !== null &&
         info.threadId !== was &&
-        info.projectId === openProject.current &&
+        info.workspaceId === openProject.current &&
         (!before || !!before.archivedAt);
 
       // Only settings changed, or a remote SSE push omitted a large event log: reuse the transcript when we already
-      // have this thread open, otherwise fetch the full session over gzipped HTTP (which also handles switching).
+      // have this thread loaded without a load error, otherwise fetch the full session over gzipped HTTP.
       if (info.eventsOmitted) {
         const expectedThread = opening.current?.thread ?? info.threadId;
+        const canReuseTranscript =
+          !navigated &&
+          seenSession.current &&
+          !opening.current &&
+          shownSession.current?.errorSource !== 'thread';
 
-        if (!navigated && seenSession.current && !opening.current) {
+        if (canReuseTranscript) {
           setSession(prev =>
             prev && prev.threadId === info.threadId
               ? {
@@ -577,11 +715,17 @@ export function useAppState(callbacks: Callbacks) {
             reason: info.botQueuePauseReason,
           });
         } else {
-          // Not the thread shown here (or we just switched to it): its events come with the whole session.
+          // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
           void host.getSession().then(full => {
+            if (disposed) return;
             if (opening.current && full.threadId !== opening.current.thread)
               return;
-            if (!opening.current && full.threadId !== expectedThread) return;
+            if (
+              !opening.current &&
+              (full.threadId !== expectedThread ||
+                (!navigated && openThread.current !== expectedThread))
+            )
+              return;
             showSession(full, navigated, replaced);
           });
         }
@@ -622,13 +766,13 @@ export function useAppState(callbacks: Callbacks) {
 
     // Page requests can finish before the workspace pushes arrive. Consume the selections in order, but
     // always show the last click, even when the user switched back before the first push arrived.
-    let pendingPages: {projectId: string; board: boolean}[] = [];
+    let pendingPages: {workspaceId: string; board: boolean}[] = [];
     let pageFallback: ReturnType<typeof setTimeout> | undefined;
 
-    const showWorkspace = (ws: Workspace) => {
+    const showWorkspace = (ws: AppState) => {
       if (!pendingPages.length) return setWorkspace(ws);
       if (
-        ws.activeProjectId !== pendingPages[0]?.projectId ||
+        ws.activeWorkspaceId !== pendingPages[0]?.workspaceId ||
         !(ws.overview || ws.board)
       )
         pendingPages = [];
@@ -641,67 +785,118 @@ export function useAppState(callbacks: Callbacks) {
       );
     };
 
+    const applyThreadSelection = (
+      base: AppState,
+      target: AppState['threads'][number],
+    ): AppState => ({
+      ...base,
+      activeWorkspaceId: target.workspaceId,
+      activeThreadId: target.id,
+      activeWorktreeId: target.worktreeId ?? null,
+      activePlacement: target.placement ?? homePlacement(base),
+      overview: false,
+      board: false,
+      threads: target.unread
+        ? base.threads.map(x =>
+            x.id === target.id ? {...x, unread: false} : x,
+          )
+        : base.threads,
+    });
+
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       const ws = lastWorkspace.current;
       const t = ws?.threads.find(x => x.id === id);
-      if (!ws || !t || id === openThread.current) return;
+      if (!ws || !t) return;
 
-      const now = shownSession.current;
-      leaveThread();
-      catchingUp = null;
-      openThread.current = id;
-      openProject.current = t.projectId;
-      openOverview.current = false;
-      openBoard.current = false;
-      const cached = restoreThread(id);
-      // Until the session comes, show the cached thread right away (or keep the old one's settings if uncached).
-      const info: SessionInfo | null = cached
-        ? cached.info
-        : now && {
+      if (id === openThread.current) {
+        // Switching back to the currently shown thread while a deferred cold switch is pending: cancel the pending switch.
+        if (opening.current && opening.current.thread !== id) {
+          clearTimeout(coldBlankTimer);
+          coldBlankTimer = undefined;
+          clearTimeout(fallback);
+          opening.current = null;
+          setOpeningThread(null);
+        }
+
+        return;
+      }
+
+      if (id === opening.current?.thread) return;
+
+      clearTimeout(coldBlankTimer);
+      coldBlankTimer = undefined;
+
+      const placeOf = applyThreadSelection(ws, t);
+
+      const cached = sessionCache.get(id);
+
+      if (cached) {
+        leaveThread();
+        catchingUp = null;
+        openThread.current = id;
+        openProject.current = t.workspaceId;
+        openOverview.current = false;
+        openBoard.current = false;
+        restoreThread(id);
+        setSession(cached.info);
+        opening.current = {
+          thread: id,
+          placeOf,
+          cachedCount: cached.eventCount,
+          cachedLastSeq: lastSeq,
+        };
+
+        setOpeningThread(null);
+        lastWorkspace.current = placeOf;
+        showWorkspace(placeOf);
+        if (seenSession.current)
+          latest.current.onSessionShown(cached.info, true, false);
+      } else {
+        // Cold switch: let the host's workspace + session pushes drive a single swap instead of blocking the
+        // main thread with an immediate blank teardown. If the host is slow (e.g. remote DB), blank after a beat.
+        opening.current = {thread: id, placeOf, deferred: true};
+        coldBlankTimer = setTimeout(() => {
+          coldBlankTimer = undefined;
+          if (
+            disposed ||
+            opening.current?.thread !== id ||
+            !opening.current.deferred
+          )
+            return;
+          const now = shownSession.current;
+          leaveThread();
+          catchingUp = null;
+          openThread.current = id;
+          openProject.current = t.workspaceId;
+          openOverview.current = false;
+          openBoard.current = false;
+          restoreThread(id);
+          const info: SessionInfo | null = now && {
             ...now,
             threadId: id,
-            projectId: t.projectId,
+            workspaceId: t.workspaceId,
             error: null,
             errorSource: null,
             spend: null,
             events: [],
             queued: [],
-            // The thread left behind's guess isn't this one's.
             promptSuggestion: null,
           };
 
-      if (info) setSession(info);
+          const latestWs = lastWorkspace.current ?? placeOf;
+          const latestThread = latestWs.threads.find(x => x.id === id) ?? t;
+          const freshPlaceOf = applyThreadSelection(latestWs, latestThread);
 
-      const placeOf: Workspace = {
-        ...ws,
-        activeProjectId: t.projectId,
-        activeThreadId: id,
-        activeWorktreeId: t.worktreeId ?? null,
-        activePlacement: t.placement ?? homePlacement(ws),
-        overview: false,
-        board: false,
-        threads: t.unread
-          ? ws.threads.map(x => (x.id === id ? {...x, unread: false} : x))
-          : ws.threads,
-      };
-
-      opening.current = cached
-        ? {
-            thread: id,
-            placeOf,
-            cachedCount: cached.eventCount,
-            cachedLastSeq: lastSeq,
-          }
-        : {thread: id, placeOf};
-
-      setOpeningThread(cached ? null : id);
-      lastWorkspace.current = placeOf;
-      showWorkspace(placeOf);
-      // A move from a blank new thread counts too: by the time its session comes, the thread is already the open one,
-      // so it wouldn't read as navigated and a page over it (a new bot's) would stay.
-      if (info && seenSession.current)
-        latest.current.onSessionShown(info, true, false);
+          if (info) setSession(info);
+          opening.current = {thread: id, placeOf: freshPlaceOf};
+          setOpeningThread(id);
+          lastWorkspace.current = freshPlaceOf;
+          showWorkspace(freshPlaceOf);
+          if (info && seenSession.current)
+            latest.current.onSessionShown(info, true, false);
+        }, COLD_BLANK_DELAY_MS);
+      }
 
       // Main normally sends the session on its own; if it doesn't (the open failed), ask for what it has.
       clearTimeout(fallback);
@@ -729,6 +924,8 @@ export function useAppState(callbacks: Callbacks) {
       if (!opening.current) return;
       clearTimeout(fallback);
       fallback = undefined;
+      clearTimeout(coldBlankTimer);
+      coldBlankTimer = undefined;
       opening.current = null;
       setOpeningThread(null);
     };
@@ -737,10 +934,13 @@ export function useAppState(callbacks: Callbacks) {
       cancelOpening();
       const detail = (e as CustomEvent<ProjectPageRequest>).detail;
       const board = e.type === OPEN_BOARD_EVENT;
-      const page = {projectId: detail.projectId, board};
+      const page = {workspaceId: detail.workspaceId, board};
       const ws = lastWorkspace.current;
 
-      if (ws?.activeProjectId === page.projectId && (ws.overview || ws.board)) {
+      if (
+        ws?.activeWorkspaceId === page.workspaceId &&
+        (ws.overview || ws.board)
+      ) {
         pendingPages.push(page);
         showWorkspace(ws);
       } else pendingPages = [];
@@ -753,7 +953,7 @@ export function useAppState(callbacks: Callbacks) {
           pageFallback = setTimeout(() => {
             if (pendingPages.at(-1) !== page) return;
             void host
-              .getWorkspace()
+              .getAppState()
               .then(current => {
                 if (disposed || pendingPages.at(-1) !== page) return;
                 pendingPages = [];
@@ -820,7 +1020,7 @@ export function useAppState(callbacks: Callbacks) {
       setSession(s => (s && s.threadId === spend.threadId ? {...s, spend} : s));
     });
 
-    const applyWorkspace = (pushed: Workspace) => {
+    const applyWorkspace = (pushed: AppState) => {
       // Unchanged threads and projects keep their objects, so their rows don't re-render; a push that changed nothing
       // renders nothing.
       // A push from before main switched to the thread being opened still names the old one as active; the thread
@@ -830,7 +1030,7 @@ export function useAppState(callbacks: Callbacks) {
         o && pushed.activeThreadId !== o.thread
           ? {
               ...pushed,
-              activeProjectId: o.placeOf.activeProjectId,
+              activeWorkspaceId: o.placeOf.activeWorkspaceId,
               activeThreadId: o.placeOf.activeThreadId,
               activeWorktreeId: o.placeOf.activeWorktreeId,
               activePlacement: o.placeOf.activePlacement,
@@ -849,9 +1049,9 @@ export function useAppState(callbacks: Callbacks) {
       const rendererDeltas = Boolean(
         (
           (window.n8nWerk ?? window.n8nLoop) as
-            | {onWorkspaceUpdate?: unknown}
+            | {onAppStateUpdate?: unknown}
             | undefined
-        )?.onWorkspaceUpdate,
+        )?.onAppStateUpdate,
       );
 
       const next =
@@ -859,7 +1059,17 @@ export function useAppState(callbacks: Callbacks) {
           ? shareStructure(lastWorkspace.current, adjusted)
           : adjusted;
 
-      if (next === lastWorkspace.current) return showWorkspace(next);
+      if (
+        next === lastWorkspace.current ||
+        (o &&
+          !o.deferred &&
+          pushed.activeThreadId === o.thread &&
+          lastWorkspace.current &&
+          sameWorkspaceSwitch(lastWorkspace.current, next))
+      ) {
+        return;
+      }
+
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
       // Only non-idle threads (typically 0-5) can transition to idle+unread, avoiding an O(T) Map allocation per tick.
       const prevThreads = lastWorkspace.current?.threads;
@@ -883,7 +1093,7 @@ export function useAppState(callbacks: Callbacks) {
                 prevNonIdle!.has(t.id) &&
                 t.unread &&
                 t.status === 'idle' &&
-                !mutedBotProjects.current.has(t.projectId) &&
+                !mutedBotProjects.current.has(t.workspaceId) &&
                 !(t.privateTo && mutedBotIds.current.has(t.privateTo)),
             )
           : [];
@@ -899,12 +1109,12 @@ export function useAppState(callbacks: Callbacks) {
           status === 'context-full';
 
         const nextBotProjectIds = new Set(
-          next.projects.filter(p => p.botId).map(p => p.id),
+          next.workspaces.filter(p => p.botId).map(p => p.id),
         );
 
         const isBot = (t: (typeof finished)[number]) =>
-          botProjects.current.has(t.projectId) ||
-          nextBotProjectIds.has(t.projectId) ||
+          botProjects.current.has(t.workspaceId) ||
+          nextBotProjectIds.has(t.workspaceId) ||
           Boolean(t.privateTo);
 
         const negative = finished.filter(t => isNegative(t.lastTurnStatus));
@@ -926,7 +1136,7 @@ export function useAppState(callbacks: Callbacks) {
       showWorkspace(next);
     };
 
-    const offWorkspace = host.onWorkspaceChanged(applyWorkspace);
+    const offWorkspace = host.onAppStateChanged(applyWorkspace);
     const offSettings = host.onSettingsChanged(setSettings);
 
     return () => {
@@ -936,6 +1146,7 @@ export function useAppState(callbacks: Callbacks) {
       skipBootstrapRef.current = null;
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
+      clearTimeout(coldBlankTimer);
       clearTimeout(pageFallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
       window.removeEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
@@ -985,18 +1196,17 @@ export function useAppState(callbacks: Callbacks) {
 
         // A blank thread in the main checkout set to start in a new worktree asks the host to create it atomically on send.
         const ws = lastWorkspace.current;
-        const projectId = ws?.activeProjectId;
+        const workspaceId = ws?.activeWorkspaceId;
         const placement = ws?.activePlacement ?? 'local';
+        const groupId = ws?.activeDraftGroupId;
+        const fromMainPage = Boolean(
+          !threadId && !intent && !ws?.activeThreadId && !ws?.activeWorktreeId,
+        );
+
         const wantFresh = Boolean(
-          !threadId &&
-          !intent &&
-          ws &&
-          projectId &&
-          !ws.activeThreadId &&
-          !ws.activeWorktreeId &&
-          // A thread started in a project keeps to the main checkout.
-          !ws.activeDraftGroupId &&
-          freshWorktree(projectId, placement),
+          fromMainPage &&
+          workspaceId &&
+          freshWorktree(workspaceId, placement, groupId),
         );
 
         const input = {
@@ -1011,18 +1221,12 @@ export function useAppState(callbacks: Callbacks) {
           ? host.messageThread(threadId, input)
           : host.sendMessage(input));
 
-        if (started && wantFresh && projectId) {
-          clearFreshWorktree(projectId, placement);
+        // Either pick, a new worktree or the main checkout, was for this thread alone.
+        if (started && fromMainPage && workspaceId) {
+          clearFreshWorktree(workspaceId, placement, groupId);
         }
 
         if (!started) return giveBack();
-
-        if (!intent) {
-          telemetry.track('message_sent', {
-            is_new_thread: !threadId && !ws?.activeThreadId,
-            has_attachments: attachments.length > 0,
-          });
-        }
 
         return true;
       } catch (err) {
@@ -1160,17 +1364,18 @@ export function useAppState(callbacks: Callbacks) {
   );
 
   /** Fetches the next earlier page of events for a truncated huge thread and prepends them. */
-  const loadEarlierEvents = useCallback(async () => {
+  const loadEarlierEvents = useCallback(async (): Promise<boolean> => {
     const threadId = openThread.current;
     const beforeSeq = earliestSeqRef.current;
-    if (!threadId || beforeSeq === null || loadingEarlierRef.current) return;
+    if (!threadId || beforeSeq === null || loadingEarlierRef.current)
+      return false;
 
     loadingEarlierRef.current = true;
     setLoadingEarlierEvents(true);
 
     try {
       const page = await host.getEarlierThreadEvents(threadId, beforeSeq);
-      if (openThread.current !== threadId) return;
+      if (openThread.current !== threadId) return false;
 
       if (page.events.length > 0) {
         dispatch({type: 'prepend', events: page.events});
@@ -1203,9 +1408,13 @@ export function useAppState(callbacks: Callbacks) {
 
         cached.transcript = store.get();
       }
+
+      return true;
     } catch (err) {
       if (openThread.current === threadId)
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+
+      return false;
     } finally {
       loadingEarlierRef.current = false;
       setLoadingEarlierEvents(false);

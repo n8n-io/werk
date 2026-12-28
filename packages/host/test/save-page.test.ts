@@ -140,7 +140,7 @@ test("a canvas page gets the kit's font, and a diagram library only when it draw
   );
 
   const plain = await standalonePage(root, 'index.html', kitDir);
-  assert.ok(!plain.includes('rokura-preview://kit/inter.woff2'));
+  assert.ok(!plain.includes('werk-preview://kit/inter.woff2'));
   assert.ok(plain.includes(Buffer.from('INTER').toString('base64')));
   assert.ok(!plain.includes(Buffer.from('MERMAID').toString('base64')));
 
@@ -150,9 +150,22 @@ test("a canvas page gets the kit's font, and a diagram library only when it draw
   );
 
   const drawn = await standalonePage(root, 'index.html', kitDir);
-  assert.ok(!drawn.includes('rokura-preview://kit/mermaid.js'));
+  assert.ok(!drawn.includes('werk-preview://kit/mermaid.js'));
   assert.ok(drawn.includes(Buffer.from('MERMAID').toString('base64')));
-  assert.ok(drawn.includes('rokura-preview://kit/elk.js'));
+  assert.ok(drawn.includes('werk-preview://kit/elk.js'));
+
+  // Pages saved before the scheme rename still inline their kit assets.
+  writeFileSync(
+    join(root, 'legacy.html'),
+    canvasDocument('Legacy', '<h1>Old</h1>').replaceAll(
+      'werk-preview://',
+      'rokura-preview://',
+    ),
+  );
+
+  const legacy = await standalonePage(root, 'legacy.html', kitDir);
+  assert.ok(!legacy.includes('rokura-preview://kit/inter.woff2'));
+  assert.ok(legacy.includes(Buffer.from('INTER').toString('base64')));
 });
 
 test('savePage asks where in Downloads under the title and writes the page there', async () => {

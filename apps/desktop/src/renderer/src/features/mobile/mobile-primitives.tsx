@@ -130,7 +130,7 @@ export const ThreadOriginFilter = memo(function ThreadOriginFilter({
             className={cn(
               'flex h-[34px] flex-1 items-center justify-center gap-1.5 rounded-[7px] text-[12.5px] font-medium transition-all',
               active
-                ? 'bg-surface text-ink shadow-(--shadow-xs)'
+                ? 'bg-surface text-ink shadow-(--shadow-sm)'
                 : 'text-muted-ink hover:text-ink',
             )}
           >

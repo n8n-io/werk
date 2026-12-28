@@ -1,3 +1,5 @@
+import {parseScratchpadDeepLink} from '@n8n-werk/protocol';
+
 import {kindOf, targetId} from '../features/mentions/mention';
 
 /** What a link's right-click menu offers: the text to copy, and how the link opens, when it can. */
@@ -5,8 +7,11 @@ export interface LinkTarget {
   /** What Copy puts on the clipboard: the link's address, not its text. */
   copy: string;
   copyLabel: 'Copy link' | 'Copy email address';
-  /** A web page opens in the system browser; a thread opens here. */
-  open?: {kind: 'web'; url: string} | {kind: 'thread'; id: string};
+  /** A web page opens in the system browser; a thread or scratchpad entry opens here. */
+  open?:
+    | {kind: 'web'; url: string}
+    | {kind: 'thread'; id: string}
+    | {kind: 'scratchpad'; padId: string; key?: string};
 }
 
 /**
@@ -39,6 +44,16 @@ export function linkTarget(href: string | undefined): LinkTarget | null {
       copy: url,
       copyLabel: 'Copy link',
       open: id ? {kind: 'thread', id} : undefined,
+    };
+  }
+
+  const scratchpad = parseScratchpadDeepLink(url);
+
+  if (scratchpad) {
+    return {
+      copy: url,
+      copyLabel: 'Copy link',
+      open: {kind: 'scratchpad', ...scratchpad},
     };
   }
 

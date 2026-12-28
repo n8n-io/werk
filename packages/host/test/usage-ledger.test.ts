@@ -8,6 +8,8 @@ import {priceCall} from '@n8n-werk/core';
 import type {UsageRecord} from '@n8n-werk/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
+import {FileEntryLog} from '../src/data/file-documents.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
 import {
   HOURLY_RETENTION_HOURS,
   importedRecord,
@@ -33,7 +35,7 @@ const call = (more: Partial<UsageRecord> = {}): UsageRecord => {
     at,
     feature: 'agent',
     threadId: 't1',
-    projectId: 'p1',
+    workspaceId: 'p1',
     modelId: 'anthropic/sonnet',
     modelName: 'Sonnet',
     providerId: 'anthropic',
@@ -159,7 +161,7 @@ test("work no thread owns is no project's either", async () => {
 
   const [e] = await ledger.report();
   assert.equal(e!.feature, 'memory.dream');
-  assert.equal(e!.projectId, undefined);
+  assert.equal(e!.workspaceId, undefined);
 });
 
 test('thread spend includes memory tokens and preserves known cost when another call is unpriced', async () => {
@@ -198,7 +200,7 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
     return [
       importedRecord(
-        {at, feature: 'agent', threadId: 'old', projectId: 'p1'},
+        {at, feature: 'agent', threadId: 'old', workspaceId: 'p1'},
         {
           modelId: 'anthropic/sonnet',
           modelName: 'Sonnet',
@@ -239,14 +241,14 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
 test("a bot's calls are stamped with it when they're recorded, and keep it after the bot is gone", async () => {
   const dir = dataDir();
-  let bots = [{id: 'b1', projectId: 'bp', threadId: 'bt'}];
+  let bots = [{id: 'b1', workspaceId: 'bp', threadId: 'bt'}];
   const privateTo: Record<string, string | undefined> = {own: 'b1'};
   const owner = () => botOwner(bots, id => ({privateTo: privateTo[id]}));
 
   const ledger = new UsageLedger(dir, undefined, owner);
-  ledger.record(call({threadId: 'bt', projectId: 'bp'}));
+  ledger.record(call({threadId: 'bt', workspaceId: 'bp'}));
   // A thread it started for itself, in one of the user's projects.
-  ledger.record(call({threadId: 'own', projectId: 'p1'}));
+  ledger.record(call({threadId: 'own', workspaceId: 'p1'}));
   // Its upkeep, tagged with it by the caller.
   ledger.record(call({feature: 'bot-status', botId: 'b1', threadId: 'bt'}));
   ledger.record(call());
@@ -277,11 +279,11 @@ test("a bot's calls are stamped with it when they're recorded, and keep it after
 test("calls written before bots were stamped are matched to a bot by its place when they're read", async () => {
   const dir = dataDir();
   const initial = new UsageLedger(dir);
-  initial.record(call({threadId: 'bt', projectId: 'bp'}));
+  initial.record(call({threadId: 'bt', workspaceId: 'bp'}));
   await initial.flush();
 
   const ledger = new UsageLedger(dir, undefined, () =>
-    botOwner([{id: 'b1', projectId: 'bp', threadId: 'bt'}], () => undefined),
+    botOwner([{id: 'b1', workspaceId: 'bp', threadId: 'bt'}], () => undefined),
   );
 
   assert.equal((await ledger.report())[0]!.botId, 'b1');
@@ -663,4 +665,296 @@ test('month cache is not written after a failed append so phantom calls cannot p
   );
 
   assert.equal((await restarted.spend('t1'))!.calls, 1);
+});
+
+test('a closed ledger has saved its calls, and writes nothing more', async () => {
+  const storage = memoryStorage();
+  const now = Date.now();
+  const ledger = new UsageLedger('', undefined, undefined, storage, () => now);
+  await ledger.close();
+  await ledger.load();
+  assert.deepEqual(await storage.documents.names?.(), []);
+});
+
+test('a reload that sync asks for while the ledger closes is over once it is closed', async () => {
+  const storage = memoryStorage();
+  const month = 'usage/2026-11.jsonl';
+  const ledger = new UsageLedger('', undefined, undefined, storage);
+  ledger.record(call());
+  await ledger.flush();
+  assert.equal(ledger.isLoaded, true);
+
+  const steps: string[] = [];
+  const read = storage.logs.read.bind(storage.logs);
+
+  storage.logs.read = async <T>(name: string) => {
+    const entries = await read<T>(name);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    steps.push('read');
+
+    return entries;
+  };
+
+  const closing = ledger.close().then(() => steps.push('closed'));
+  await Promise.all([closing, ledger.reload([month])]);
+  await ledger.reload([month]);
+  assert.deepEqual(steps, ['read', 'closed']);
+});
+
+test('calls another copy of the app wrote are counted once the month is reloaded, without a relaunch', async () => {
+  const dir = dataDir();
+  const ledger = new UsageLedger(dir);
+  ledger.record(call());
+  await ledger.flush();
+  assert.equal((await ledger.report()).length, 1);
+
+  // Sync replaces the month with the server's longer copy: today's call plus the days before it.
+  const day = 86_400_000;
+  await new FileEntryLog(dir).replace('usage/2026-11.jsonl', [
+    call({at: at - 2 * day, threadId: 't2'}),
+    call({at: at - day, threadId: 't3'}),
+    call(),
+  ]);
+
+  // Read once and kept, so it hasn't noticed yet.
+  assert.equal((await ledger.report()).length, 1);
+
+  await ledger.reload(['usage/2026-11.jsonl', 'memory/other.jsonl']);
+  const days = (await ledger.report()).map(e => e.day).sort();
+  assert.equal(days.length, 3);
+  assert.equal(new Set(days).size, 3);
+  assert.equal((await ledger.spend('t1'))?.calls, 1);
+  assert.equal((await ledger.spend('t2'))?.calls, 1);
+
+  // A relaunch reads the same.
+  const relaunched = new UsageLedger(dir);
+  assert.deepEqual(
+    (await relaunched.report()).map(e => [e.day, e.threadId, e.calls]).sort(),
+    (await ledger.report()).map(e => [e.day, e.threadId, e.calls]).sort(),
+  );
+});
+
+test("a call recorded while its month is reloaded is counted once and kept, in storage that doesn't version logs", async () => {
+  const storage = memoryStorage();
+  const ledger = new UsageLedger('', undefined, undefined, storage);
+  ledger.record(call());
+  ledger.record(call({at: new Date(2026, 9, 3).getTime(), threadId: 'old'}));
+  await ledger.flush();
+  await ledger.report();
+
+  await storage.logs.replace('usage/2026-11.jsonl', [
+    call(),
+    call({threadId: 't2'}),
+  ]);
+
+  const reloading = ledger.reload(['usage/2026-11.jsonl']);
+  ledger.record(call({threadId: 't3'}));
+  await reloading;
+  await ledger.flush();
+
+  const threads = (await ledger.report()).map(e => e.threadId).sort();
+  assert.deepEqual(threads, ['old', 't1', 't2', 't3']);
+  assert.equal((await storage.logs.read('usage/2026-11.jsonl')).length, 3);
+  // Months it wasn't asked to read are left as they were.
+  assert.equal((await ledger.spend('old'))?.calls, 1);
+});
+
+test('reloading before the ledger was ever read does nothing', async () => {
+  const storage = memoryStorage();
+  const ledger = new UsageLedger('', undefined, undefined, storage);
+  await storage.logs.replace('usage/2026-11.jsonl', [call()]);
+  await ledger.reload(['usage/2026-11.jsonl']);
+  assert.equal(ledger.isLoaded, false);
+  assert.equal((await ledger.report()).length, 1);
+});
+
+test("a reload doesn't save a call whose write later fails into the month's cache", async () => {
+  const docs = new Map<string, string>();
+  const streams = new Map<string, unknown[]>();
+  const versions = new Map<string, number>();
+  let failNextAppend = false;
+
+  const storage = {
+    documents: {
+      async read(name: string) {
+        return docs.get(name);
+      },
+      async write(name: string, body: string) {
+        docs.set(name, body);
+      },
+      async remove(name: string) {
+        docs.delete(name);
+      },
+      async setAside() {},
+      async list(prefix: string) {
+        return [...docs.keys()].filter(k => k.startsWith(prefix));
+      },
+      async version(name: string) {
+        return versions.get(name) ?? 0;
+      },
+    },
+    logs: {
+      async append(name: string, entries: readonly unknown[]) {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error('disk full');
+        }
+
+        const list = streams.get(name) ?? [];
+        list.push(...entries);
+        streams.set(name, list);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+      async read<T>(name: string) {
+        return (streams.get(name) ?? []) as T[];
+      },
+      async streams(prefix: string) {
+        return [...streams.keys()].filter(k => k.startsWith(prefix));
+      },
+      async replace(name: string, entries: readonly unknown[]) {
+        streams.set(name, [...entries]);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+    },
+  };
+
+  const ledger = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  ledger.record(call());
+  await ledger.flush();
+  await ledger.report();
+
+  await storage.logs.replace('usage/2026-11.jsonl', [
+    call(),
+    call({threadId: 't2'}),
+  ]);
+
+  const reloading = ledger.reload(['usage/2026-11.jsonl']);
+  failNextAppend = true;
+  ledger.record(call({threadId: 't3'}));
+  await reloading;
+  await ledger.flush();
+
+  const restarted = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  assert.deepEqual((await restarted.report()).map(e => e.threadId).sort(), [
+    't1',
+    't2',
+  ]);
+});
+
+test("a call recorded while the month's cache is being saved isn't saved into it", async () => {
+  const docs = new Map<string, string>();
+  const streams = new Map<string, unknown[]>();
+  const versions = new Map<string, number>();
+  let failNextAppend = false;
+  // Runs once, inside the cache writer's last read of the log version.
+  let duringCacheVersionRead: (() => void) | undefined;
+  let versionReadsSinceLogRead = 0;
+
+  const storage = {
+    documents: {
+      async read(name: string) {
+        return docs.get(name);
+      },
+      async write(name: string, body: string) {
+        docs.set(name, body);
+      },
+      async remove(name: string) {
+        docs.delete(name);
+      },
+      async setAside() {},
+      async list(prefix: string) {
+        return [...docs.keys()].filter(k => k.startsWith(prefix));
+      },
+      async version(name: string) {
+        versionReadsSinceLogRead += 1;
+
+        // The reload reads the version before and after the log, then the cache writer reads it once more.
+        if (versionReadsSinceLogRead === 2 && duringCacheVersionRead) {
+          const run = duringCacheVersionRead;
+          duringCacheVersionRead = undefined;
+          run();
+        }
+
+        return versions.get(name) ?? 0;
+      },
+    },
+    logs: {
+      async append(name: string, entries: readonly unknown[]) {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error('disk full');
+        }
+
+        const list = streams.get(name) ?? [];
+        list.push(...entries);
+        streams.set(name, list);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+      async read<T>(name: string) {
+        versionReadsSinceLogRead = 0;
+
+        return (streams.get(name) ?? []) as T[];
+      },
+      async streams(prefix: string) {
+        return [...streams.keys()].filter(k => k.startsWith(prefix));
+      },
+      async replace(name: string, entries: readonly unknown[]) {
+        streams.set(name, [...entries]);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+    },
+  };
+
+  const ledger = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  ledger.record(call());
+  await ledger.flush();
+  await ledger.report();
+
+  await storage.logs.replace('usage/2026-11.jsonl', [
+    call(),
+    call({threadId: 't2'}),
+  ]);
+
+  duringCacheVersionRead = () => {
+    failNextAppend = true;
+    ledger.record(call({threadId: 't3'}));
+  };
+
+  await ledger.reload(['usage/2026-11.jsonl']);
+  await ledger.flush();
+  assert.equal(duringCacheVersionRead, undefined);
+
+  const restarted = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  assert.deepEqual((await restarted.report()).map(e => e.threadId).sort(), [
+    't1',
+    't2',
+  ]);
 });

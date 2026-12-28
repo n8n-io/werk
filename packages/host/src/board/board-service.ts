@@ -12,8 +12,8 @@ import {
   isRecommendedBoardModel,
   type MoveBoardCardInput,
   type MoveBoardCardResult,
-  type ProjectBoard,
-  projectBoardStages,
+  type WorkspaceBoard,
+  workspaceBoardStages,
   RECOMMENDED_BOARD_EFFORT,
   type RemoveFromBoardInput,
   type SendToBoardInput,
@@ -29,7 +29,7 @@ import {
 
 import type {AppContext} from '../app-context';
 import type {StoredWorktree} from '../sources';
-import type {StoredProject, ThreadMeta} from '../stores/workspace-store';
+import type {StoredWorkspace, ThreadMeta} from '../stores/workspace-store';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
@@ -151,7 +151,7 @@ function reviewedCardIdsFromLastTurn(
 /** Creates a board-managed worktree when the project has git repositories; returns null for non-git projects. */
 async function createBoardWorktree(
   ctx: AppContext,
-  project: StoredProject,
+  project: StoredWorkspace,
   title: string,
   placement: 'local' | 'cloud',
 ): Promise<StoredWorktree | null> {
@@ -210,6 +210,7 @@ function botToInput(bot: Bot, overrides?: Partial<BotInput>): BotInput {
     access: bot.access,
     rules: bot.rules,
     folders: bot.folders,
+    ...(bot.workspaces?.length && {workspaces: bot.workspaces}),
     policy: bot.policy,
     model: bot.model,
     ...(bot.canCreateBots !== undefined && {
@@ -322,9 +323,9 @@ const TRACKED =
 export function boardService(ctx: AppContext) {
   const {store} = ctx;
 
-  function requireProject(projectId: string): StoredProject {
-    const p = store.project(projectId);
-    if (!p) throw new Error('Project not found.');
+  function requireProject(workspaceId: string): StoredWorkspace {
+    const p = store.workspace(workspaceId);
+    if (!p) throw new Error('Workspace not found.');
 
     return p;
   }
@@ -369,13 +370,13 @@ export function boardService(ctx: AppContext) {
         throw new Error('Bot threads cannot be sent to the board.');
       }
 
-      const project = requireProject(thread.projectId);
+      const project = requireProject(thread.workspaceId);
 
-      if (ctx.bots?.ofProject(project.id)) {
-        throw new Error('Bot projects cannot use the board.');
+      if (ctx.bots?.ofWorkspace(project.id)) {
+        throw new Error('Bot workspaces cannot use the board.');
       }
 
-      const stages = projectBoardStages(project.board);
+      const stages = workspaceBoardStages(project.board);
       const stage = resolveStage(stages, input.stageId);
 
       // If already on the board, delegate to moveBoardCard so leave/enter events stay consistent.
@@ -491,13 +492,13 @@ export function boardService(ctx: AppContext) {
     }
 
     // New item on the board: create a worktree + thread and kick off the first stage.
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
 
-    if (ctx.bots?.ofProject(project.id)) {
-      throw new Error('Bot projects cannot use the board.');
+    if (ctx.bots?.ofWorkspace(project.id)) {
+      throw new Error('Bot workspaces cannot use the board.');
     }
 
-    const stages = projectBoardStages(project.board);
+    const stages = workspaceBoardStages(project.board);
     const stage = resolveStage(stages, input.stageId);
     const placements = ctx.placements();
     const preferred =
@@ -595,13 +596,19 @@ export function boardService(ctx: AppContext) {
       boardState: boardStateSnapshot,
     });
 
-    queueStagePrompt(ctx, thread.id, text, {
-      kind: 'board',
-      stageId: stage.id,
-      stageName: stage.name,
-      userPrompt,
-      boardState: boardStateSnapshot,
-    });
+    queueStagePrompt(
+      ctx,
+      thread.id,
+      text,
+      {
+        kind: 'board',
+        stageId: stage.id,
+        stageName: stage.name,
+        userPrompt,
+        boardState: boardStateSnapshot,
+      },
+      true,
+    );
 
     return {
       threadId: thread.id,
@@ -624,8 +631,8 @@ export function boardService(ctx: AppContext) {
 
     if (thread.board?.flow) throw new Error(TRACKED);
 
-    const project = requireProject(thread.projectId);
-    const stages = projectBoardStages(project.board);
+    const project = requireProject(thread.workspaceId);
+    const stages = workspaceBoardStages(project.board);
     const target = resolveStage(stages, input.toStageId);
 
     if (!thread.board) {
@@ -813,8 +820,8 @@ export function boardService(ctx: AppContext) {
       throw new Error('Thread is not waiting for approval.');
     }
 
-    const project = requireProject(thread.projectId);
-    const stages = projectBoardStages(project.board);
+    const project = requireProject(thread.workspaceId);
+    const stages = workspaceBoardStages(project.board);
     const currentIdx = stages.findIndex(s => s.id === thread.board!.stageId);
     const pendingValid =
       thread.board.pendingStageId &&
@@ -861,7 +868,7 @@ export function boardService(ctx: AppContext) {
 
   function updateBoardConfig(input: UpdateBoardConfigInput): void {
     requireBoardEnabled();
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
     const seen = new Set<string>();
 
     for (const s of input.board.stages) {
@@ -877,9 +884,9 @@ export function boardService(ctx: AppContext) {
     const flow = project.board?.flow;
     const stagesChanged =
       JSON.stringify(input.board.stages) !==
-      JSON.stringify(projectBoardStages(project.board));
+      JSON.stringify(workspaceBoardStages(project.board));
 
-    const nextBoard: ProjectBoard = {
+    const nextBoard: WorkspaceBoard = {
       ...input.board,
       // Only `configureFlow` turns flows on or off; work in progress keeps the version it started with.
       ...(flow
@@ -891,7 +898,7 @@ export function boardService(ctx: AppContext) {
         project.board?.effort && {effort: project.board.effort}),
     };
 
-    store.updateBoard(input.projectId, nextBoard);
+    store.updateBoard(input.workspaceId, nextBoard);
 
     if (input.applyModelToBots && ctx.bots && nextBoard.model) {
       const targetModel = ctx.settings.model(nextBoard.model);
@@ -903,14 +910,17 @@ export function boardService(ctx: AppContext) {
           : undefined;
 
       for (const bot of ctx.bots.all()) {
-        const isProjectBoardBot = (bot.triggers ?? []).some(
-          t =>
-            t.when.source === 'loop' &&
-            t.when.event.startsWith('board.') &&
-            Boolean(t.when.match?.project?.includes(input.projectId)),
-        );
+        const isWorkspaceBoardBot = (bot.triggers ?? []).some(t => {
+          if (t.when.source !== 'loop' || !t.when.event.startsWith('board.')) {
+            return false;
+          }
 
-        if (!isProjectBoardBot) continue;
+          const matched = t.when.match?.workspace ?? t.when.match?.project;
+
+          return Boolean(matched?.includes(input.workspaceId));
+        });
+
+        if (!isWorkspaceBoardBot) continue;
 
         ctx.bots.save(bot.id, botToInput(bot, {model: nextBoard.model}));
 
@@ -925,7 +935,8 @@ export function boardService(ctx: AppContext) {
     const fallbackStageId = input.board.stages[0]!.id;
 
     for (const t of store.threads ?? []) {
-      if (t.projectId !== input.projectId || !t.board || t.board.flow) continue;
+      if (t.workspaceId !== input.workspaceId || !t.board || t.board.flow)
+        continue;
       const stageMissing = !validIds.has(t.board.stageId);
       const pendingMissing = Boolean(
         t.board.pendingStageId && !validIds.has(t.board.pendingStageId),
@@ -953,10 +964,10 @@ export function boardService(ctx: AppContext) {
 
   function enableBoard(input: EnableBoardInput): EnableBoardResult {
     requireBoardEnabled();
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
 
-    if (ctx.bots?.ofProject(project.id)) {
-      throw new Error('Bot projects cannot use the board.');
+    if (ctx.bots?.ofWorkspace(project.id)) {
+      throw new Error('Bot workspaces cannot use the board.');
     }
 
     const defaultModel = ctx.settings.modelFor(null);
@@ -977,7 +988,7 @@ export function boardService(ctx: AppContext) {
       (project.board?.stages ?? []).map(s => [s.id, s.prompt]),
     );
 
-    const board: ProjectBoard = {
+    const board: WorkspaceBoard = {
       stages: DEFAULT_BOARD_STAGES.map(stage => ({
         ...stage,
         prompt: existingPrompts.get(stage.id) ?? stage.prompt,
@@ -1028,12 +1039,17 @@ export function boardService(ctx: AppContext) {
 
         if (reusable) {
           const nextTriggers = (reusable.triggers ?? []).map(t => {
+            const matched =
+              t.when.source === 'loop'
+                ? (t.when.match?.workspace ?? t.when.match?.project)
+                : undefined;
+
             if (
               !t.enabled ||
               t.when.source !== 'loop' ||
               t.when.event !== 'board.stage.finished' ||
               !t.when.match?.stage?.includes(preset.stageId) ||
-              !t.when.match.project?.length
+              !matched?.length
             ) {
               return {
                 id: t.id,
@@ -1044,13 +1060,15 @@ export function boardService(ctx: AppContext) {
               };
             }
 
+            const {project: _legacyProject, ...restMatch} = t.when.match;
+
             return {
               id: t.id,
               when: {
                 ...t.when,
                 match: {
-                  ...t.when.match,
-                  project: [...new Set([...t.when.match.project, project.id])],
+                  ...restMatch,
+                  workspace: [...new Set([...matched, project.id])],
                 },
               },
               prompt: t.prompt,
@@ -1096,7 +1114,7 @@ export function boardService(ctx: AppContext) {
                 source: 'loop',
                 event: 'board.stage.finished',
                 match: {
-                  project: [project.id],
+                  workspace: [project.id],
                   stage: [preset.stageId],
                 },
               },
@@ -1127,14 +1145,14 @@ export function boardService(ctx: AppContext) {
 
   function deleteBoard(input: DeleteBoardInput): DeleteBoardResult {
     requireBoardEnabled();
-    const project = requireProject(input.projectId);
+    const project = requireProject(input.workspaceId);
 
     store.updateBoard(project.id, undefined);
 
     const removedThreadIds: string[] = [];
 
     for (const t of store.threads ?? []) {
-      if (t.projectId !== project.id || !t.board) continue;
+      if (t.workspaceId !== project.id || !t.board) continue;
       store.setThreadBoard(t.id, undefined);
       removedThreadIds.push(t.id);
     }
@@ -1151,35 +1169,49 @@ export function boardService(ctx: AppContext) {
         const isBoardOnlyForProject =
           bot.routines.length === 0 &&
           triggers.length > 0 &&
-          triggers.every(
-            t =>
-              t.when.source === 'loop' &&
-              t.when.event.startsWith('board.') &&
-              t.when.match?.project?.length === 1 &&
-              t.when.match.project[0] === project.id,
-          );
+          triggers.every(t => {
+            if (
+              t.when.source !== 'loop' ||
+              !t.when.event.startsWith('board.')
+            ) {
+              return false;
+            }
+
+            const matched = t.when.match?.workspace ?? t.when.match?.project;
+
+            return matched?.length === 1 && matched[0] === project.id;
+          });
 
         if (isBoardOnlyForProject) {
           deletedBotIds.push(bot.id);
           continue;
         }
 
-        const hasSharedProjectTrigger = triggers.some(
-          t =>
-            t.when.source === 'loop' &&
-            t.when.event.startsWith('board.') &&
-            (t.when.match?.project?.length ?? 0) > 1 &&
-            Boolean(t.when.match?.project?.includes(project.id)),
-        );
+        const hasSharedProjectTrigger = triggers.some(t => {
+          if (t.when.source !== 'loop' || !t.when.event.startsWith('board.')) {
+            return false;
+          }
+
+          const matched = t.when.match?.workspace ?? t.when.match?.project;
+
+          return (
+            (matched?.length ?? 0) > 1 && Boolean(matched?.includes(project.id))
+          );
+        });
 
         if (!hasSharedProjectTrigger) continue;
 
         const nextTriggers = triggers.map(t => {
+          const matched =
+            t.when.source === 'loop'
+              ? (t.when.match?.workspace ?? t.when.match?.project)
+              : undefined;
+
           if (
             t.when.source !== 'loop' ||
             !t.when.event.startsWith('board.') ||
-            (t.when.match?.project?.length ?? 0) <= 1 ||
-            !t.when.match?.project?.includes(project.id)
+            (matched?.length ?? 0) <= 1 ||
+            !matched?.includes(project.id)
           ) {
             return {
               id: t.id,
@@ -1190,13 +1222,15 @@ export function boardService(ctx: AppContext) {
             };
           }
 
+          const {project: _legacyProject, ...restMatch} = t.when.match ?? {};
+
           return {
             id: t.id,
             when: {
               ...t.when,
               match: {
-                ...t.when.match,
-                project: t.when.match.project.filter(id => id !== project.id),
+                ...restMatch,
+                workspace: matched!.filter(id => id !== project.id),
               },
             },
             prompt: t.prompt,
@@ -1210,8 +1244,10 @@ export function boardService(ctx: AppContext) {
         for (const t of nextTriggers) {
           if (t.when.source !== 'loop') continue;
 
-          for (const pid of t.when.match?.project ?? []) {
-            const p = store.project(pid);
+          for (const pid of t.when.match?.workspace ??
+            t.when.match?.project ??
+            []) {
+            const p = store.workspace(pid);
             if (!p) continue;
 
             for (const s of p.sources) {
@@ -1274,7 +1310,7 @@ export function boardService(ctx: AppContext) {
         const board = card.board!;
         const review = board.botReview!;
         const activeBotIds = new Set(
-          stageBotsFor(ctx, card.projectId, board.stageId).map(b => b.id),
+          stageBotsFor(ctx, card.workspaceId, board.stageId).map(b => b.id),
         );
 
         const remaining = review.pendingBotIds.filter(
@@ -1320,9 +1356,9 @@ export function boardService(ctx: AppContext) {
 
         ctx.broadcastWorkspace();
 
-        const project = store.project(card.projectId);
+        const project = store.workspace(card.workspaceId);
         if (!project) continue;
-        const stages = projectBoardStages(project.board);
+        const stages = workspaceBoardStages(project.board);
         const curIdx = stages.findIndex(s => s.id === board.stageId);
         if (curIdx < 0) continue;
         const currentStage = stages[curIdx]!;
@@ -1333,7 +1369,7 @@ export function boardService(ctx: AppContext) {
 
         const boardStateSnapshot = buildBoardStateSnapshot(
           ctx,
-          card.projectId,
+          card.workspaceId,
           stages,
           currentStage.id,
           'bots checked in',
@@ -1371,16 +1407,17 @@ export function boardService(ctx: AppContext) {
 
     if (thread.board.flow || thread.board.botReview) return;
 
-    // Do not start stage bot review when a turn is already running or a non-bot message
-    // (such as a "[Board: moved to ...]" entry prompt queued during this turn) is still waiting.
-    if (
-      ctx.threads.running?.(threadId) ||
-      ctx.queue.list(threadId).some(m => !m.botQueue)
-    ) {
-      return;
-    }
+    // Do not start stage bot review while a non-bot message (such as a "[Board: moved to ...]" entry prompt queued
+    // during this turn) is still waiting. The thread itself still counts as running here: the session reports the end
+    // of a turn just before it stops.
+    if (ctx.queue.list(threadId).some(m => !m.botQueue)) return;
 
-    const stageBots = stageBotsFor(ctx, thread.projectId, thread.board.stageId);
+    const stageBots = stageBotsFor(
+      ctx,
+      thread.workspaceId,
+      thread.board.stageId,
+    );
+
     if (stageBots.length === 0) return;
 
     store.setThreadBoard(threadId, {

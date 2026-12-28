@@ -12,11 +12,11 @@ const NONE: ToolTab[] = [];
  * `loaded` once the checkout's tabs are known: until then a tab that isn't among them may only be on its way.
  */
 export function usePlaceTabs(
-  projectId: string | null,
+  workspaceId: string | null,
   worktreeId: string | null,
   placement: Placement = 'local',
 ): {tabs: ToolTab[]; loaded: boolean} {
-  const at = `${projectId}\n${worktreeId}\n${placement}`;
+  const at = `${workspaceId}\n${worktreeId}\n${placement}`;
 
   // Kept with the checkout they're of, so the last checkout's tabs are never taken for this one's while its own load.
   // `stale` once nothing keeps them up to date: shown on coming back to the checkout, but not taken for all there is.
@@ -29,19 +29,19 @@ export function usePlaceTabs(
   useEffect(() => {
     const api = terminals(placement);
     // Where no terminal can open (this computer, from the web app) there are no tabs.
-    if (!projectId || !api) return;
+    if (!workspaceId || !api) return;
     let live = true;
     // A push is newer than whatever the first fetch returns, so once one arrives the fetch is ignored.
     let pushed = false;
     const off = api.onTabsChanged(p => {
-      if (p.projectId !== projectId || p.worktreeId !== worktreeId) return;
+      if (p.workspaceId !== workspaceId || p.worktreeId !== worktreeId) return;
       if ((p.placement ?? 'local') !== placement) return;
       pushed = true;
       setKnown({at, tabs: p.tabs});
     });
 
     api
-      .getTabs({projectId, worktreeId, placement})
+      .getTabs({workspaceId, worktreeId, placement})
       .then(list => live && !pushed && setKnown({at, tabs: list}))
       .catch(() => undefined);
 
@@ -50,12 +50,13 @@ export function usePlaceTabs(
       off();
       setKnown(prev => (prev && !prev.stale ? {...prev, stale: true} : prev));
     };
-  }, [projectId, worktreeId, placement, at]);
+  }, [workspaceId, worktreeId, placement, at]);
 
   const own = known?.at === at ? known : null;
 
   return {
     tabs: own?.tabs ?? NONE,
-    loaded: (own !== null && !own.stale) || !projectId || !terminals(placement),
+    loaded:
+      (own !== null && !own.stale) || !workspaceId || !terminals(placement),
   };
 }

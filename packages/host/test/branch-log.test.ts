@@ -36,7 +36,7 @@ async function setup() {
   });
 
   const {store} = host.context;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'app',
     sources: [{kind: 'folder', path: app}],
   });
@@ -356,7 +356,7 @@ test('pushChanges publishes only the shown branch of a project over two reposito
   git(lib, 'checkout', '-qb', 'draft');
 
   const {store} = host.context;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'both',
     sources: [
       {kind: 'folder', path: app},
@@ -396,18 +396,18 @@ test('pushChanges publishes a new branch even when it has no commits of its own'
 test("a worktree's place stages, commits and pushes on the worktree's branch, and leaves the main checkout alone", async () => {
   const {host, origin, app, id} = await setup();
   const {store} = host.context;
-  const projectId = store.thread(id)!.projectId;
+  const workspaceId = store.thread(id)!.workspaceId;
   const worktreeId = (
-    await host.handlers.createWorktree(projectId, {
+    await host.handlers.createWorktree(workspaceId, {
       branch: 'feat',
     })
   ).worktreeId!;
 
   const wt = store
-    .project(projectId)!
+    .workspace(workspaceId)!
     .worktrees!.find(w => w.id === worktreeId)!.repos[0]!.path;
 
-  const at = {projectId, worktreeId};
+  const at = {workspaceId, worktreeId};
   const main = git(app, 'rev-parse', 'HEAD');
   writeFileSync(join(wt, 'a.txt'), 'two\n');
   writeFileSync(join(app, 'a.txt'), 'local edit\n');
@@ -427,16 +427,16 @@ test("a worktree's place stages, commits and pushes on the worktree's branch, an
 test('pushChanges publishes a branch cut from origin/main under its own name, never to main', async () => {
   const {host, origin, app, id} = await setup();
   const {store} = host.context;
-  const projectId = store.thread(id)!.projectId;
+  const workspaceId = store.thread(id)!.workspaceId;
   const worktreeId = (
-    await host.handlers.createWorktree(projectId, {
+    await host.handlers.createWorktree(workspaceId, {
       branch: 'feat',
       from: 'origin/main',
     })
   ).worktreeId!;
 
   const wt = store
-    .project(projectId)!
+    .workspace(workspaceId)!
     .worktrees!.find(w => w.id === worktreeId)!.repos[0]!.path;
 
   const main = git(origin, 'rev-parse', 'main');
@@ -445,7 +445,7 @@ test('pushChanges publishes a branch cut from origin/main under its own name, ne
   writeFileSync(join(wt, 'a.txt'), 'two\n');
   git(wt, 'commit', '-qam', 'on feat');
 
-  await host.handlers.pushChanges({projectId, worktreeId}, []);
+  await host.handlers.pushChanges({workspaceId, worktreeId}, []);
 
   assert.equal(git(origin, 'rev-parse', 'main'), main);
   assert.equal(git(origin, 'rev-parse', 'feat'), git(wt, 'rev-parse', 'HEAD'));
@@ -708,8 +708,8 @@ test('fetching drops a parent branch deleted on the remote, so the default branc
 
   // As GitHub does once the parent's pull request is merged.
   git(origin, 'branch', '-D', 'release');
-  const projectId = host.context.store.activeProjectId!;
-  assert.equal(await host.handlers.fetchBranches(projectId), true);
+  const workspaceId = host.context.store.activeWorkspaceId!;
+  assert.equal(await host.handlers.fetchBranches(workspaceId), true);
 
   const after = await host.handlers.getBranchLog(id, undefined);
   assert.equal(after?.base, 'origin/main');
@@ -733,8 +733,8 @@ test('getBranchLog compares automatically again once the picked base is deleted 
   assert.equal(before?.base, 'origin/release');
 
   git(origin, 'branch', '-D', 'release');
-  const projectId = host.context.store.activeProjectId!;
-  assert.equal(await host.handlers.fetchBranches(projectId), true);
+  const workspaceId = host.context.store.activeWorkspaceId!;
+  assert.equal(await host.handlers.fetchBranches(workspaceId), true);
 
   const after = await host.handlers.getBranchLog(id, 'origin/release');
   assert.equal(after?.base, 'origin/main');

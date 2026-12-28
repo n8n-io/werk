@@ -89,7 +89,7 @@ test('staging in the cloud reports names with spaces and quotes', async () => {
 test("cloud commits wait for a worktree operation on the machine's checkout, and for each other", async () => {
   const root = repo();
   const locks = new GitLocks();
-  const lock = {locks, projectId: 'p'};
+  const lock = {locks, workspaceId: 'p'};
   const log: string[] = [];
   let finishMerge!: () => void;
   const mergeDone = new Promise<void>(r => (finishMerge = r));

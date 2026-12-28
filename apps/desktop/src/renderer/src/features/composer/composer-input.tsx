@@ -25,6 +25,7 @@ import {
   useMentionDirectory,
   useMentionResults,
 } from '@/features/mentions';
+import {textDir} from '@/lib/bidi';
 import {isSteppedSidebarRowFocused} from '@/lib/focus';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
@@ -58,6 +59,7 @@ const LINK_ICON_SVG =
 function chipNode(url: string): HTMLElement {
   const chip = document.createElement('span');
   chip.contentEditable = 'false';
+  chip.dir = 'ltr';
   chip.dataset.url = url;
   chip.title = url;
   chip.className = cn(linkChipClass.root, 'mx-px');
@@ -69,7 +71,11 @@ function chipNode(url: string): HTMLElement {
   label.className = linkChipClass.label;
   label.textContent = linkLabel(url);
   const arrow = document.createElement('span');
-  arrow.className = cn(linkChipClass.arrow, 'group-hover/chip:hidden');
+  arrow.className = cn(
+    linkChipClass.arrow,
+    'group-hover/chip:hidden [@media(hover:none)]:hidden',
+  );
+
   arrow.textContent = '↗';
   const remove = document.createElement('span');
   remove.dataset.chipRemove = '';
@@ -77,7 +83,7 @@ function chipNode(url: string): HTMLElement {
   remove.textContent = '×';
   // Takes the ↗'s place inside the chip on hover, so it's never clipped by the box's scroll edge or drawn over the caret.
   remove.className =
-    'hidden size-[1.1em] shrink-0 items-center justify-center self-center rounded-full bg-blue-500/20 text-[12px] leading-none hover:bg-blue-500/35 group-hover/chip:inline-flex';
+    'hidden size-[1.1em] shrink-0 items-center justify-center self-center rounded-full bg-info-soft text-[12px] leading-none hover:bg-info-ink/25 group-hover/chip:inline-flex [@media(hover:none)]:inline-flex';
 
   chip.append(icon, label, arrow, remove);
 
@@ -91,6 +97,7 @@ function chipNode(url: string): HTMLElement {
 function imageChipNode(key: string): HTMLElement {
   const chip = document.createElement('span');
   chip.contentEditable = 'false';
+  chip.dir = 'ltr';
   chip.dataset.imageKey = key;
   chip.className =
     'mx-px inline cursor-default rounded-[6px] box-decoration-clone bg-ink/[0.06] py-px pr-1.5 pl-[3px] align-baseline text-ink transition-colors duration-(--duration-fast) selection:bg-transparent hover:bg-ink/10 data-selected:bg-(--color-selection)';
@@ -916,6 +923,7 @@ export const ComposerInput = forwardRef<
       <div className={cn('relative', fill && 'flex min-h-0 flex-1 flex-col')}>
         <div
           ref={el}
+          dir={suggestion ? (textDir(suggestion) ?? 'auto') : 'auto'}
           role="textbox"
           tabIndex={disabled ? -1 : 0}
           aria-label={label}
@@ -928,7 +936,7 @@ export const ComposerInput = forwardRef<
           suppressContentEditableWarning
           // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
           className={cn(
-            'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none',
+            'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none [unicode-bidi:plaintext] [&>div]:[unicode-bidi:plaintext]',
             'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
             fill
               ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
@@ -1072,7 +1080,7 @@ export const ComposerInput = forwardRef<
               })
             ) {
               e.preventDefault();
-              onSubmit();
+              if (!e.repeat) onSubmit();
             }
           }}
         />
@@ -1080,10 +1088,11 @@ export const ComposerInput = forwardRef<
           // A copy of the text, laid out as the placeholder is but unseen, puts the badge right where the text ends.
           <div
             aria-hidden
+            dir="auto"
             data-prompt-suggestion=""
             className={cn(
               // No taller than the box, so a badge that wraps past it is cut off rather than lying over the toolbar.
-              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-hidden py-1 whitespace-pre-wrap wrap-break-word',
+              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-hidden py-1 whitespace-pre-wrap wrap-break-word [unicode-bidi:plaintext]',
               fill
                 ? 'text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
                 : 'text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
@@ -1095,7 +1104,7 @@ export const ComposerInput = forwardRef<
               tabIndex={-1}
               title="Use this suggestion (Tab)"
               data-prompt-suggestion-accept=""
-              className="pointer-events-auto ml-1.5 cursor-pointer rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px align-[1px] font-mono text-[10px] leading-3.5 font-normal text-muted-soft hover:text-ink"
+              className="pointer-events-auto ms-1.5 cursor-pointer rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px align-[1px] font-mono text-[10px] leading-3.5 font-normal text-muted-soft hover:text-ink"
               // Keep the focus (and caret) in the box.
               onMouseDown={e => e.preventDefault()}
               onClick={acceptSuggestion}

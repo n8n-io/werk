@@ -20,6 +20,7 @@ import {
   ScratchpadAppendEntryInput,
   type ScratchpadChangedEvent,
   type ScratchpadEntry,
+  type ScratchpadLinkTarget,
   ScratchpadEntryKey,
   type ScratchpadPad,
   ScratchpadPadId,
@@ -45,6 +46,7 @@ import {
   type AgentSessionMatch,
   type AgentSessionTranscript,
 } from './agent-sessions.ts';
+import type {AppStateChanges, AppStateUpdate} from './app-state-delta.ts';
 import type {
   CodeMatch,
   DirEntry,
@@ -123,7 +125,7 @@ import {
   Place,
   Placement,
   PostPrReviewInput,
-  ProjectInput,
+  WorkspaceInput,
   QueueMessageInput,
   RemoveWorktreeInput,
   ResolveConflictInput,
@@ -144,7 +146,13 @@ import {
   type ProjectMemoryDiscoveryProgress,
 } from './memory-discovery.ts';
 import {
+  ModApplyImportInput,
+  type ModApplyImportResult,
   ModCreateGroupInput,
+  ModExportInput,
+  type ModExportResult,
+  type ModImportPreview,
+  ModOpenImportInput,
   type ModEventPayload,
   type ModPromptRequest,
   ModPromptResponseInput,
@@ -155,16 +163,19 @@ import {
   ModRenameGroupInput,
   ModRpcInput,
   ModSetEnabledInput,
+  ModSetWorkspacesInput,
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
   ModSetSettingsInput,
   ModUiActionInput,
+  ModUiErrorInput,
   ModUiRenderInput,
   type ModUiRenderResult,
   type ModUiSnapshot,
   type ModsView,
 } from './mods.ts';
+import {type PaneCommand, PaneCommandAck, ThreadUiLayout} from './panes.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -175,8 +186,8 @@ import {
 import {
   CreateHookInput,
   CreateScriptInput,
-  type ProjectHook,
-  type ProjectScript,
+  type WorkspaceHook,
+  type WorkspaceScript,
   RunScriptInput,
   type ScriptRunState,
   type ScriptsView,
@@ -200,6 +211,8 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  ChatGptSignInCompleteResult,
+  ChatGptSignInStart,
   SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
@@ -211,10 +224,12 @@ import type {
   BranchPr,
   BtwEvent,
   CatalogProviderSummary,
+  DetectedLocalProvider,
   CloudProgressEvent,
   ConflictState,
   DevDataState,
   EarlierEventsPage,
+  ToolCallDetail,
   FileDiff,
   GhTokenSyncResult,
   GitHubReposResult,
@@ -233,7 +248,7 @@ import type {
   ProjectLinearView,
   GroupLinearIssues,
   ProjectLaunchResult,
-  ProjectIssues,
+  WorkspaceIssues,
   ProviderSummary,
   QueuedMessage,
   SecretFileChoice,
@@ -251,11 +266,10 @@ import type {
   UnstagedChange,
   UsageHourlyReport,
   UsageReport,
-  Workspace,
+  AppState,
   WorktreeResult,
   WorktreeStatus,
 } from './types.ts';
-import type {WorkspaceChanges, WorkspaceUpdate} from './workspace-delta.ts';
 
 /**
  * The renderer <-> main contract. Each entry is one `ipcRenderer.invoke` call on the channel of
@@ -294,13 +308,6 @@ const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
  */
 export const KeepAwakeMode = z.enum(['off', 'agents', 'always']);
 export type KeepAwakeMode = z.infer<typeof KeepAwakeMode>;
-
-/** Partial update to the computer's keep-awake settings. */
-export const KeepAwakeUpdate = z.object({
-  mode: KeepAwakeMode.optional(),
-  keepDisplay: z.boolean().optional(),
-});
-export type KeepAwakeUpdate = z.infer<typeof KeepAwakeUpdate>;
 
 /** macOS / OS microphone permission status for realtime voice control. */
 export type VoiceMicStatus =
@@ -429,6 +436,8 @@ export const invokes = {
   /** Re-fetches the models.dev catalog now, bypassing the on-disk cache, and returns the updated list. */
   refreshCatalog: returns<CatalogProviderSummary[]>()(none),
   getProviders: returns<ProviderSummary[]>()(none),
+  /** Probes well-known local inference servers (Ollama, LM Studio) on this machine. */
+  detectLocalProviders: returns<DetectedLocalProvider[]>()(none),
   addCredential: returns<AppSettings>()(z.tuple([CredentialInput])),
   updateCredential: returns<AppSettings>()(z.tuple([Id, CredentialUpdate])),
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
@@ -444,6 +453,14 @@ export const invokes = {
   ),
   /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
   cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
+  /** Starts a two-step ChatGPT subscription sign-in (for remote/web hosts) and returns the authorize URL. */
+  startChatGptSignIn: returns<ChatGptSignInStart>()(z.tuple([Id.optional()])),
+  /** Finishes a two-step ChatGPT subscription sign-in using the pasted callback URL. */
+  completeChatGptSignIn: returns<ChatGptSignInCompleteResult>()(
+    z.tuple([Id, z.string().trim().min(1).max(8192)]),
+  ),
+  /** Cancels an in-progress two-step ChatGPT subscription sign-in. */
+  cancelChatGptSignIn: returns()(z.tuple([Id])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
@@ -459,9 +476,9 @@ export const invokes = {
   selectModel: returns<AppSettings>()(z.tuple([Id])),
   /** Any settings change, as every client sends it, e.g. a proposal card saving the API key the user typed. */
   settings: returns<AppSettings>()(z.tuple([SettingsRequest])),
-  getWorkspace: returns<Workspace>()(none),
-  /** The way from a workspace a window has (null for none) to now; see workspace-delta.ts. Transports call it, not views. */
-  getWorkspaceChanges: returns<WorkspaceChanges>()(
+  getAppState: returns<AppState>()(none),
+  /** The way from an app state a window has (null for none) to now; see app-state-delta.ts. Transports call it, not views. */
+  getAppStateChanges: returns<AppStateChanges>()(
     z.tuple([
       z
         .object({epoch: z.string().max(100), seq: z.number().int().min(0)})
@@ -498,14 +515,16 @@ export const invokes = {
   ),
   wslDistros:
     returns<{name: string; default: boolean; rootPath: string}[]>()(none),
-  createProject: returns()(z.tuple([ProjectInput])),
+  createWorkspace: returns()(z.tuple([WorkspaceInput])),
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
-  createPersonalProject: returns()(none),
-  updateProject: returns()(z.tuple([Id, ProjectInput])),
+  createPersonalWorkspace: returns()(none),
+  updateWorkspace: returns()(z.tuple([Id, WorkspaceInput])),
   moveThreadToGroup: returns()(z.tuple([Id, GroupId, Id])),
   moveWorktreesToGroup: returns()(
     z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
   ),
+  /** Orders a workspace's named projects as listed, as the sidebar shows them. */
+  reorderWorkspaceGroups: returns()(z.tuple([Id, z.array(GroupId).max(1000)])),
   workspaceGroupImpact: returns<{
     name: string;
     worktrees: number;
@@ -534,9 +553,9 @@ export const invokes = {
       z.enum(['create', 'edit']).optional(),
     ]),
   ),
-  deleteProject: returns()(z.tuple([Id])),
+  deleteWorkspace: returns()(z.tuple([Id])),
   /** Moves a project to this position in the sidebar's list. */
-  moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
+  moveWorkspace: returns()(z.tuple([Id, z.number().int().min(0)])),
   /**
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
    * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead. With a
@@ -622,13 +641,17 @@ export const invokes = {
       z.number().int().min(1).max(20_000).optional(),
     ]),
   ),
+  /** Loads full input/output/steps for a tool call whose oversized details were omitted from the initial tail view. */
+  getToolCallDetail: returns<ToolCallDetail | null>()(
+    z.tuple([Id, z.array(z.number().int().nonnegative()).min(1).max(10)]),
+  ),
   /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
   searchThreads: returns<ThreadSummary[]>()(
     z.tuple([
       z.string().max(500),
       z
         .object({
-          projectId: Id.optional(),
+          workspaceId: Id.optional(),
           limit: z.number().int().min(1).max(500).optional(),
           excludeIds: z.array(Id).max(10_000).optional(),
         })
@@ -636,7 +659,7 @@ export const invokes = {
     ]),
   ),
   /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
-  listProjectThreads: returns<{
+  listWorkspaceThreads: returns<{
     threads: ThreadSummary[];
     total: number;
     hasMore: boolean;
@@ -789,7 +812,7 @@ export const invokes = {
   /** Answers a question about the thread's change on the side, without touching the conversation. */
   askReview: returns<string>()(z.tuple([Id, ReviewQuestion])),
   /** Artifacts the project's other recent threads showed, newest thread first; `except` is left out. */
-  listProjectArtifacts: returns<ThreadArtifact[]>()(
+  listWorkspaceArtifacts: returns<ThreadArtifact[]>()(
     z.tuple([Id, Id.nullable()]),
   ),
   /**
@@ -921,7 +944,7 @@ export const invokes = {
    * statuses. Links found in branch names, pull requests and first messages are saved first; `connected` is false, and
    * nothing changes, when Linear isn't connected. `include` names issues to read as well, like an archived thread's.
    */
-  getProjectIssues: returns<ProjectIssues>()(
+  getWorkspaceIssues: returns<WorkspaceIssues>()(
     z.tuple([
       Id,
       Placement.optional(),
@@ -934,6 +957,21 @@ export const invokes = {
    */
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
+  ),
+  /** Links a thread to a task/ticket from any Todo source (by ref/URL or existing TodoItem id). */
+  linkThreadTask: returns()(
+    z.tuple([
+      Id,
+      z.object({
+        source: TodoSourceId.optional(),
+        ref: z.string().trim().min(1).max(2000),
+        key: z.string().trim().max(120).optional(),
+      }),
+    ]),
+  ),
+  /** Unlinks a specific task/ticket from a thread so auto-detection won't re-add it. */
+  unlinkThreadTask: returns()(
+    z.tuple([Id, TodoSourceId, z.string().trim().min(1).max(500)]),
   ),
   /** Read ticket status and dependencies without a model call. */
   projectTicketPlan: returns<ProjectLinearView>()(
@@ -1151,6 +1189,8 @@ export const invokes = {
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
   /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
   takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
+  /** Claims a pending `werk://scratchpad/<pad>/<key>` deep link held by main, if any. */
+  takePendingScratchpadLink: returns<ScratchpadLinkTarget | null>()(none),
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
@@ -1537,8 +1577,20 @@ export const invokes = {
   updateState: returns<UpdateState>()(none),
   /** Looks for a newer release now; one that's found downloads in the background. */
   updateCheck: returns<UpdateState>()(none),
-  /** Restarts into a downloaded update. */
-  updateInstall: returns()(none),
+  /**
+   * Restarts into a downloaded update: at once, or (`idle`) as soon as no agent is working. Agents cut off by a
+   * restart continue in the new version, and queued messages stay queued.
+   */
+  updateInstall: returns()(
+    z.tuple([
+      z.enum(['now', 'idle']).optional(),
+      z.enum(['navbar', 'notice', 'settings']).optional(),
+    ]),
+  ),
+  /** Takes back a restart that waits for agents to finish; the update stays ready. */
+  updateCancelRestart: returns()(none),
+  /** What restarting now would cut short; null when the host can't say. */
+  updateRunningWork: returns<RunningWork | null>()(none),
   /** macOS only: whether the app currently has Full Disk Access (checked without triggering a TCC prompt). */
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
@@ -1557,10 +1609,8 @@ export const invokes = {
   takeFactoryReset: returns<boolean>()(none),
   /** When this computer is kept from sleeping, and whether it is right now. */
   keepAwake: returns<KeepAwakeState>()(none),
-  /** Chooses when this computer is kept from sleeping (and whether to keep the screen on); saved on this computer only. */
-  setKeepAwake: returns<KeepAwakeState>()(
-    z.tuple([z.union([KeepAwakeMode, KeepAwakeUpdate])]),
-  ),
+  /** Chooses when this computer and its screen are kept from sleeping; saved on this computer only. */
+  setKeepAwake: returns<KeepAwakeState>()(z.tuple([KeepAwakeMode])),
   /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
@@ -1568,15 +1618,15 @@ export const invokes = {
   /** Project scripts, lifecycle hooks, and their current run state in this checkout. */
   listScripts: returns<ScriptsView>()(z.tuple([Place])),
   /** Adds a new script to a project. */
-  createScript: returns<ProjectScript>()(z.tuple([Id, CreateScriptInput])),
+  createScript: returns<WorkspaceScript>()(z.tuple([Id, CreateScriptInput])),
   /** Updates an existing project script's name or command. */
-  updateScript: returns<ProjectScript>()(z.tuple([Id, UpdateScriptInput])),
+  updateScript: returns<WorkspaceScript>()(z.tuple([Id, UpdateScriptInput])),
   /** Deletes a project script and stops any running instance of it. */
   deleteScript: returns()(z.tuple([Id, Id])),
   /** Adds a new lifecycle hook to a project. */
-  createHook: returns<ProjectHook>()(z.tuple([Id, CreateHookInput])),
+  createHook: returns<WorkspaceHook>()(z.tuple([Id, CreateHookInput])),
   /** Updates a lifecycle hook's trigger, command, or enabled state. */
-  updateHook: returns<ProjectHook>()(z.tuple([Id, UpdateHookInput])),
+  updateHook: returns<WorkspaceHook>()(z.tuple([Id, UpdateHookInput])),
   /** Deletes a lifecycle hook and stops any running instance of it. */
   deleteHook: returns()(z.tuple([Id, Id])),
   /** Starts (or restarts) a project script or hook in the given checkout. */
@@ -1781,6 +1831,8 @@ export const invokes = {
   modsRetry: returns<ModsView>()(z.tuple([ModId])),
   /** Turns a mod on or off. */
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Sets which workspaces a mod is enabled for (null = all workspaces). */
+  modsSetWorkspaces: returns<ModsView>()(z.tuple([ModSetWorkspacesInput])),
   /** Approves a workspace mod (and optionally enables it). */
   modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
   /** Moves a mod into another group. */
@@ -1805,6 +1857,18 @@ export const invokes = {
   modsSetGroupEnabled: returns<ModsView>()(z.tuple([ModSetGroupEnabledInput])),
   /** Opens a mod's folder (or the root user mods folder when omitted) in Finder / Explorer. */
   modsOpenFolder: returns()(z.tuple([ModId.optional()])),
+  /** Packs one or more mods into a .werkmod archive and saves it via the native save dialog. */
+  modsExport: returns<ModExportResult>()(z.tuple([ModExportInput])),
+  /** Inspects a .werkmod archive (from native file picker or dropped bytes) without running any mod code. */
+  modsOpenImport: returns<ModImportPreview | null>()(
+    z.tuple([ModOpenImportInput]),
+  ),
+  /** Installs selected mods from a previously inspected .werkmod archive. */
+  modsApplyImport: returns<ModApplyImportResult>()(
+    z.tuple([ModApplyImportInput]),
+  ),
+  /** Discards a held .werkmod import preview when the user cancels. */
+  modsDiscardImport: returns()(z.tuple([z.string().min(1).max(120)])),
   /** Calls a custom RPC method registered by an active host mod. */
   modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
   /** Lists UI contributions registered by active mods (panels, rail pages, commands, badges, menus, pills). */
@@ -1813,10 +1877,16 @@ export const invokes = {
   modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
   /** Executes a mod-registered command palette or thread context-menu action. */
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
+  /** Records a runtime error reported by a mod's sandboxed HTML slot into its log buffer. */
+  modsReportUiError: returns()(z.tuple([ModUiErrorInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */
   setTitleBarOverlay: returns()(z.tuple([TitleBarOverlayAppearanceInput])),
+  /** Whether the user just pressed something in the frame loaded with this nonce, once per press; null if no input was seen. */
+  takeFrameGesture: returns<boolean | null>()(
+    z.tuple([z.string().min(1).max(200)]),
+  ),
   /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
   /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */
@@ -1825,6 +1895,10 @@ export const invokes = {
   requestInterview: returns<FeedbackReceipt>()(
     z.tuple([InterviewRequestInput]),
   ),
+  /** Reports the active thread's pane & sidebar layout (or null when no thread is selected) to the host for agent awareness and command routing. */
+  setThreadLayout: returns()(z.tuple([Id.nullable(), ThreadUiLayout])),
+  /** Acknowledges completion (or rejection) of a host-issued PaneCommand in the renderer. */
+  ackPaneCommand: returns()(z.tuple([PaneCommandAck])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1839,11 +1913,11 @@ export type TabKeyAction =
 export interface Pushes {
   event: CoreEvent;
   sessionChanged: SessionInfo;
-  /** A change since the last push, or the whole workspace (see workspace-delta.ts); transports apply it. */
-  workspaceChanged: WorkspaceUpdate;
+  /** A change since the last push, or the whole app state (see app-state-delta.ts); transports apply it. */
+  appStateChanged: AppStateUpdate;
   /** The latest turn has a cached outcome. Refresh an open project drawer. */
   projectCatchUpChanged: {threadId: string};
-  projectLinearChanged: {projectId: string; groupId: string};
+  projectLinearChanged: {workspaceId: string; groupId: string};
   /** How far a review of a project's threads for its memory is. */
   projectMemoryDiscoveryProgress: ProjectMemoryDiscoveryProgress;
   /** A thread's queued messages changed. */
@@ -1888,6 +1962,8 @@ export interface Pushes {
   modUiEffect: ModUiEffect;
   /** A mod asked for an interactive user prompt (confirm, pick, or text input). */
   modPromptRequest: ModPromptRequest;
+  /** The agent asked to open, move, or close a tab in a thread's split panes. */
+  paneCommand: PaneCommand;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
@@ -1953,13 +2029,15 @@ export interface Pushes {
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
   accountChanged: AccountStatus;
   /** A project's scripts, hooks, or running script output changed; Scripts panels for it should refresh. */
-  scriptsChanged: {projectId: string};
+  scriptsChanged: {workspaceId: string};
   /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
   todosChanged: null;
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
   threadImportRequested: null;
   /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */
   mcpInstallRequested: null;
+  /** Main has a `werk://scratchpad/<pad>/<key>` deep link waiting for the Scratchpad page. */
+  scratchpadLinkRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */
@@ -2034,10 +2112,23 @@ export type FindEditorCommand =
   | {type: 'step'; forward: boolean}
   | {type: 'close'; focus: boolean};
 
+/** What's going on in the host that a restart would cut short. */
+export interface RunningWork {
+  /** Threads with a turn going; `waiting` when it needs the user's answer before it can go on. */
+  agents: {threadId: string; title: string; waiting: boolean}[];
+  /** Commands agents left running in the background. */
+  commands: number;
+  /** Messages waiting for their turn. */
+  queued: number;
+}
+
 /**
  * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
  * version has downloaded and installs on restart or the next quit.
  */
+/** Where the user triggered the restart to install an update. */
+export type UpdateInstallSource = 'navbar' | 'notice' | 'settings';
+
 export interface UpdateState {
   version: string;
   status:
@@ -2056,6 +2147,11 @@ export interface UpdateState {
   /** Why updates are disabled, when status is 'disabled'. */
   disabledReason?: 'dev' | 'not-in-applications';
   error?: string;
+  /**
+   * Set while a restart waits for agents to finish: what it still waits for (null when the host can't say), and once
+   * nothing is, when it restarts, in ms since the epoch.
+   */
+  restart?: {work: RunningWork | null; at?: number};
   /** The latest published releases, newest first (at most 5); refreshed on every check. Absent until fetched. */
   releases?: ReleaseInfo[];
 }
@@ -2070,8 +2166,6 @@ export interface FactoryResetWorktree {
 
 export interface KeepAwakeState {
   mode: KeepAwakeMode;
-  /** Also keep the screen from turning off and locking while awake. */
-  keepDisplay: boolean;
   /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
   active: boolean;
 }
@@ -2154,9 +2248,9 @@ export type N8nWerkApi = {
   ) => () => void;
 };
 
-/** Pushes as views get them: transports turn the workspace's changes back into the whole workspace. */
-export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
-  workspaceChanged: Workspace;
+/** Pushes as views get them: transports turn the app state's changes back into the whole app state. */
+export type ViewPushes = Omit<Pushes, 'appStateChanged'> & {
+  appStateChanged: AppState;
 };
 
 /** @deprecated Use `N8nWerkApi`. */

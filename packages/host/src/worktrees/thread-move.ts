@@ -9,7 +9,7 @@ import {isBotWork} from '../full-access-gate';
 import {type Git} from '../git/git';
 import {projectsEnabled, requireProjects} from '../issues/projects-flag';
 import {sandboxMounts, type StoredWorktree} from '../sources';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {type PlaceMachine, requireRoots} from './place-machine';
 import {nameOf, placementOf, worktreePlaces} from './worktree-service';
 import * as wt from './worktrees';
@@ -43,7 +43,7 @@ async function placeChanges(
   return out;
 }
 
-const worktreesFor = (p: StoredProject, placement: 'local' | 'cloud') =>
+const worktreesFor = (p: StoredWorkspace, placement: 'local' | 'cloud') =>
   (p.worktrees ?? []).filter(w => placementOf(w) === placement);
 
 const defaultGroup = {
@@ -52,7 +52,7 @@ const defaultGroup = {
   worktreeIds: [] as string[],
 };
 
-export function groupsOf(p: StoredProject) {
+export function groupsOf(p: StoredWorkspace) {
   const groups = p.groups ?? [];
 
   return [defaultGroup, ...groups.filter(g => g.id !== 'default')];
@@ -101,7 +101,7 @@ export const resolveGroup = (
 
 /** The project a thread is in: its worktree's, else the one it is marked with. */
 export function groupOfThread(
-  p: StoredProject,
+  p: StoredWorkspace,
   t: {worktreeId?: string | null; workspaceGroupId?: string},
 ) {
   const groups = groupsOf(p);
@@ -115,7 +115,7 @@ const branchesOf = (tree: StoredWorktree) => tree.repos.map(r => r.branch);
 
 function mountsFor(
   ctx: AppContext,
-  p: StoredProject,
+  p: StoredWorkspace,
   placement: 'local' | 'cloud',
   w: StoredWorktree | undefined,
 ): readonly Mount[] {
@@ -141,7 +141,7 @@ export function threadWorktreeHost(
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
     const placement = ctx.effectivePlacement(t.placement);
-    const p = project(t.projectId);
+    const p = project(t.workspaceId);
     const w = t.worktreeId ? worktree(p, t.worktreeId) : undefined;
     const mainLabel =
       placement === 'cloud' ? 'your cloud checkout' : 'your main checkout';
@@ -382,7 +382,7 @@ export function threadWorktreeHost(
 
       const {t} = here();
 
-      return exclusive(t.projectId, t.placement, async () => {
+      return exclusive(t.workspaceId, t.placement, async () => {
         const {p: proj, w: fromW, placement, mainLabel, label} = here();
         const m = machineFor(proj.id, placement);
         let target: StoredWorktree | undefined;

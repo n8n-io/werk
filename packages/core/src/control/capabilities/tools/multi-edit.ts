@@ -7,6 +7,7 @@ import {
   matchLineNumbers,
   nearestLineHint,
 } from './edit-diagnostics.ts';
+import {inFileTurn} from './file-queue.ts';
 
 const Edit = z.object({
   old_string: z.string().min(1),
@@ -92,11 +93,16 @@ export const multiEdit = toolFromDef({
     };
   },
   files: ({path}) => [path],
-  async run({path: p, edits}, {sandbox}) {
-    const text = await sandbox.readFile(p);
-    const result = applyEdits(text, edits);
+  async run({path: p, edits}, {sandbox, signal}) {
+    // See edit_file: parallel calls on this file wait their turn from read to write.
+    const result = await inFileTurn(sandbox, p, signal, async () => {
+      const applied = applyEdits(await sandbox.readFile(p), edits);
+      if (applied.ok) await sandbox.writeFile(p, applied.text);
+
+      return applied;
+    });
+
     if (!result.ok) return fail(`${p}: ${result.error}`);
-    await sandbox.writeFile(p, result.text);
     const n = edits.length;
 
     return ok(

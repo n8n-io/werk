@@ -28,7 +28,7 @@ import {
 function scan(ctx: AppContext): FoundSetup {
   return findSetups(ctx.env.homeDir, {
     servers: ctx.mcp.view().servers.map(s => s.name),
-    folders: ctx.store.projects.flatMap(p =>
+    folders: ctx.store.workspaces.flatMap(p =>
       p.sources.flatMap(s => (s.kind === 'folder' ? [s.path] : [])),
     ),
   });
@@ -188,7 +188,7 @@ export function importHandlers(
         p => !p.existing && folders.has(p.path),
       )) {
         try {
-          const project = ctx.store.createProject({
+          const project = ctx.store.createWorkspace({
             name: path.basename(folder),
             sources: [{kind: 'folder', path: folder}],
           });

@@ -155,7 +155,7 @@ export function setNoticesPaused(next: boolean): void {
   }
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeNotices(listener: () => void): () => void {
   listeners.add(listener);
 
   return () => {
@@ -168,7 +168,7 @@ function getSnapshot(): NoticeRecord[] {
 }
 
 export function useNotices(): NoticeRecord[] {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeNotices, getSnapshot, getSnapshot);
 }
 
 /** Open notices by message, so a repeat bumps the count on the one showing instead of stacking a copy. */

@@ -1,0 +1,22 @@
+{
+  "turns": [
+    {
+      "expect": "push to remote",
+      "say": "I'll push the current branch to the local bare remote.",
+      "tools": [
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Push branch to local bare remote",
+            "timeout_ms": 2000,
+            "code": "const r = await sh('git push origin HEAD');\nreturn { ok: r.ok, exitCode: r.exitCode, running: r.running ?? false, output: r.output };"
+          }
+        }
+      ]
+    },
+    {
+      "expect": "\"ok\":true",
+      "say": "Push succeeded after approval without timing out."
+    }
+  ]
+}

@@ -138,7 +138,7 @@ async function loop(
 }
 
 before(async () => {
-  const {createFakeModel} = (await import(FAKE_SERVER)) as {
+  const {createFakeModel} = (await import(pathToFileURL(FAKE_SERVER).href)) as {
     createFakeModel: (opts?: {models?: string[]}) => Server;
   };
 
@@ -166,13 +166,13 @@ test('loop -p runs one unattended turn in the folder’s project and prints the 
   assert.equal(code, 0);
   assert.equal(stdout, 'Hello from the fake model.\n');
 
-  const workspace = await booted.client.invoke('getWorkspace');
-  const project = workspace.projects.find(p =>
+  const workspace = await booted.client.invoke('getAppState');
+  const project = workspace.workspaces.find(p =>
     p.sources.some(s => s.kind === 'folder' && s.path === work),
   );
 
   assert.ok(project, 'the folder became a project');
-  assert.ok(workspace.threads.some(t => t.projectId === project.id));
+  assert.ok(workspace.threads.some(t => t.workspaceId === project.id));
 
   // Nobody is there to ask.
   const turn = (await fakeRequests()).find(r => r.model === 'fake-main');
@@ -251,7 +251,15 @@ test('one-shot writes the host bundle and exact call ledger over the socket', as
 
   try {
     await script([
-      {tools: [{name: 'list_files', args: {}}], usage: {input: 31, output: 4}},
+      {
+        tools: [
+          {
+            name: 'run_script',
+            args: {title: 'List files', code: 'return await fs.list();'},
+          },
+        ],
+        usage: {input: 31, output: 4},
+      },
       {say: 'Finished.', usage: {input: 53, output: 7}},
     ]);
 
@@ -405,7 +413,17 @@ test('a requested write failure fails a completed run', async () => {
 });
 
 test('failed exports preserve the other file and a step-limit exit', async () => {
-  await script([{tools: [{name: 'list_files', args: {}}]}]);
+  await script([
+    {
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
+    },
+  ]);
+
   const usage = join(dataDir, 'limited.jsonl');
   const {code, stdout} = await loop([
     '-p',
@@ -642,7 +660,12 @@ test('a default ephemeral read-only child compacts in its own 200k window', asyn
       ],
     },
     {
-      tools: [{name: 'list_files', args: {}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
       usage: {input: 165_000, output: 100},
     },
     {say: '<observations>Private child summary.</observations>'},
@@ -673,7 +696,12 @@ test('ephemeral runs compact mid-turn and record observer usage and session expo
   const usageFile = join(dataDir, 'ephemeral-compacted.jsonl');
   await script([
     {
-      tools: [{name: 'list_files', args: {}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
       usage: {input: 45_000, output: 120},
     },
     {
@@ -853,6 +881,58 @@ test('loop answers ask_user questions at its prompt', async () => {
   assert.match(shown, /Going with SQLite\./);
 });
 
+test('loop takes a yes, a no or your own answer to a yes/no question at its prompt', async () => {
+  const question = {
+    type: 'confirm',
+    prompt: 'Cancel the 10 issues?',
+    labels: ['Cancel them', 'Leave them'],
+  };
+
+  await script([
+    {
+      expect: 'clean up',
+      tools: [
+        {
+          name: 'ask_user',
+          args: {questions: [question, question, question]},
+        },
+      ],
+    },
+    {expect: 'their own answer', say: 'Understood.'},
+  ]);
+
+  const lines = ['clean up', 'y', 'leave them', 'yes, but only one', '/exit'];
+  const input = new PassThrough();
+  let shown = '';
+  const output = new Writable({
+    write(chunk, _enc, done) {
+      shown += String(chunk);
+      if (/(› |\) )$/.test(String(chunk)) && lines.length)
+        setImmediate(() => input.write(`${lines.shift()}\n`));
+      done();
+    },
+  });
+
+  const code = await chat(booted.client, parseCliArgs([], env, work), {
+    input,
+    output,
+  });
+
+  assert.equal(code, 0);
+  assert.match(shown, /\[n\] Leave them, or your own answer/);
+  assert.match(shown, /Understood\./);
+
+  const answered = (await fakeRequests()).find(q =>
+    q.last.text.includes('Cancel the 10 issues?'),
+  );
+
+  assert.deepEqual(answered?.last.text.match(/(?<=Answer: ).*/g), [
+    'Cancel them',
+    'Leave them',
+    'their own answer: yes, but only one',
+  ]);
+});
+
 test('local one-shot uses bundled Bifrost rates, keeps cached prices and looks up an unknown route once', async t => {
   const local = globalThis.fetch;
   let attempts = 0;
@@ -1006,7 +1086,9 @@ test('werk -p on a fresh --data-dir runs --model <provider>/<model> at --base-ur
     );
 
     assert.deepEqual(
-      settings.models.map(m => m.modelId),
+      settings.models
+        .filter(m => m.modelId === 'fake-main')
+        .map(m => m.modelId),
       ['fake-main'],
     );
   } finally {

@@ -38,7 +38,6 @@ import type {PgStorage} from '../../src/data/pg/pg-storage';
 import {plainCipher} from '../../src/key-cipher';
 import {
   memoryScriptNamespace,
-  memorySqlTool,
   SCRIPT_MEMORY_GUIDANCE,
 } from '../../src/memory/memory-sql-tool';
 import {searchThreads} from '../../src/memory/thread-search';
@@ -50,7 +49,7 @@ import {
   type SeedThread,
 } from './fixtures/core-experience';
 
-type Arm = 'fixed' | 'sql' | 'script_sql';
+type Arm = 'fixed' | 'script_sql';
 
 interface AgentEvalCase {
   id: string;
@@ -370,12 +369,10 @@ async function main() {
   const argv = process.argv.slice(2);
   const dataDir = parseFlag(argv, '--data-dir') ?? defaultAppDataDir();
   const modelFlag = parseFlag(argv, '--model');
-  const armsArg = parseFlag(argv, '--arms') ?? 'fixed,sql';
+  const armsArg = parseFlag(argv, '--arms') ?? 'fixed,script_sql';
   const arms = armsArg
     .split(',')
-    .filter(
-      (a): a is Arm => a === 'fixed' || a === 'sql' || a === 'script_sql',
-    );
+    .filter((a): a is Arm => a === 'fixed' || a === 'script_sql');
 
   const concurrency = Math.max(
     1,
@@ -631,7 +628,7 @@ async function main() {
             answer = turn.text.trim();
             inputTokens = turn.usage.inputTokens;
             outputTokens = turn.usage.outputTokens;
-          } else if (arm === 'script_sql') {
+          } else {
             const historyReader: ThreadHistoryReader = {
               loadFull: async id => {
                 const vis = aclByThreadId.get(id) ?? 'org';
@@ -710,41 +707,6 @@ async function main() {
             answer = turn.text.trim();
             inputTokens = turn.usage.inputTokens;
             outputTokens = turn.usage.outputTokens;
-          } else {
-            // Pure SQL arm: ONLY `query_memory` (no `memory`, no `read_history`).
-            const sqlTool = memorySqlTool({
-              sql: pgStorage.sql,
-              accountId: pgStorage.accountId,
-              visibilities: c.callerAcls,
-            });
-
-            const session = new Session({
-              model: resolved.model,
-              modelId: chosenModel.id,
-              providerOptions: resolved.providerOptions,
-              modelHarness: resolved.modelHarness,
-              sandbox,
-              policy: 'yolo' as ApprovalPolicy,
-              maxSteps,
-              tools: {query_memory: sqlTool},
-              watchWorkspace: false,
-              memory: false,
-              onEvent,
-            });
-
-            const prompt = [
-              'Answer the engineering question below using ONLY `query_memory` over the org `memories` and `events` views.',
-              'Combine `memories` and `events` in a single query (e.g. UNION ALL) or start with fast `search_tsv @@ websearch_to_tsquery(...)` / `title ILIKE` queries.',
-              'When multiple events or turns mention a topic, check `occurred_at DESC` and `turn_num DESC` to verify the LATEST/FINAL decision rather than earlier drafts or standup mentions.',
-              'If there is no evidence in `memories` or `events`, clearly state that there is no record of it.',
-              '',
-              `Question: ${c.question}`,
-            ].join('\n');
-
-            const turn = await session.run(prompt);
-            answer = turn.text.trim();
-            inputTokens = turn.usage.inputTokens;
-            outputTokens = turn.usage.outputTokens;
           }
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
@@ -758,7 +720,7 @@ async function main() {
         const totalTokens = inputTokens + outputTokens;
         const badge = graded.passed ? 'PASS' : 'FAIL';
         console.log(
-          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` - ${graded.reason}` : ''}`,
+          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'script_sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` - ${graded.reason}` : ''}`,
         );
 
         return {
@@ -807,7 +769,7 @@ async function main() {
       );
 
       console.log(
-        `  ${arm.padEnd(6)} | Pass: ${passed}/${rows.length} (${((passed / Math.max(1, rows.length)) * 100).toFixed(1)}%) | ACL leaks: ${leaks} | Avg tools: ${avgTools.toFixed(1)}${arm === 'sql' ? ` (sqlErr: ${totalSqlErr})` : ''} | Tokens: ${totalIn.toLocaleString()} in + ${totalOut.toLocaleString()} out (avg ${avgTok.toLocaleString()}/case) | Avg latency: ${(avgMs / 1000).toFixed(1)}s`,
+        `  ${arm.padEnd(6)} | Pass: ${passed}/${rows.length} (${((passed / Math.max(1, rows.length)) * 100).toFixed(1)}%) | ACL leaks: ${leaks} | Avg tools: ${avgTools.toFixed(1)}${arm === 'script_sql' ? ` (sqlErr: ${totalSqlErr})` : ''} | Tokens: ${totalIn.toLocaleString()} in + ${totalOut.toLocaleString()} out (avg ${avgTok.toLocaleString()}/case) | Avg latency: ${(avgMs / 1000).toFixed(1)}s`,
       );
     }
 

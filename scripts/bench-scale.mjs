@@ -26,15 +26,15 @@ import {FileThreadLog} from '../packages/host/src/stores/workspace/thread-log.ts
 import {
   earlierEventsPage,
   INITIAL_EVENT_TAIL,
-  listProjectThreadsView,
+  listWorkspaceThreadsView,
   searchThreadsView,
   sessionView,
   workspaceView,
 } from '../packages/host/src/views/workspace.ts';
 import {
-  applyWorkspaceDelta,
-  diffWorkspace,
-} from '../packages/protocol/src/host-api/workspace-delta.ts';
+  applyAppStateDelta,
+  diffAppState,
+} from '../packages/protocol/src/host-api/app-state-delta.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -405,7 +405,7 @@ async function runBenchmarks() {
   record(
     boot.label,
     boot.ms,
-    `${store.projects.length} ws, ${store.threads.length} threads`,
+    `${store.workspaces.length} ws, ${store.threads.length} threads`,
   );
 
   // 2. ThreadIndex linear lookups
@@ -423,7 +423,7 @@ async function runBenchmarks() {
   record(lookup1.label, lookup1.ms);
 
   const lookup2 = measure('2b. ThreadIndex.inProject(id) × 50', () => {
-    const pid = store.projects[499].id;
+    const pid = store.workspaces[499].id;
     let list;
     for (let i = 0; i < 50; i++) list = store.threadIndex.inProject(pid);
 
@@ -454,7 +454,7 @@ async function runBenchmarks() {
   record(
     view1.label,
     view1.ms,
-    `${view1.res.projects.length} ws, ${view1.res.threads.length}/${view1.res.totalThreadCount ?? view1.res.threads.length} threads (truncated=${Boolean(view1.res.threadsTruncated)})`,
+    `${view1.res.workspaces.length} ws, ${view1.res.threads.length}/${view1.res.totalThreadCount ?? view1.res.threads.length} threads (truncated=${Boolean(view1.res.threadsTruncated)})`,
   );
 
   const viewWarm = measure('3b. workspaceView() [warm FS + view cache]', () =>
@@ -463,7 +463,7 @@ async function runBenchmarks() {
 
   record(viewWarm.label, viewWarm.ms);
 
-  const searchSample = store.projects[42]?.name ?? 'workspace';
+  const searchSample = store.workspaces[42]?.name ?? 'workspace';
   const hostSearch = measure(
     `3c. searchThreadsView("${searchSample}", limit=50) [80k threads]`,
     () => searchThreadsView(fakeCtx, searchSample, {limit: 50}),
@@ -472,8 +472,9 @@ async function runBenchmarks() {
   record(hostSearch.label, hostSearch.ms, `${hostSearch.res.length} matches`);
 
   const listProj = measure(
-    '3d. listProjectThreadsView(pid, limit=50) [80k threads]',
-    () => listProjectThreadsView(fakeCtx, store.projects[499].id, {limit: 50}),
+    '3d. listWorkspaceThreadsView(wid, limit=50) [80k threads]',
+    () =>
+      listWorkspaceThreadsView(fakeCtx, store.workspaces[499].id, {limit: 50}),
   );
 
   record(
@@ -497,9 +498,8 @@ async function runBenchmarks() {
 
   // 5. diffWorkspace() after 1 thread moved to top
   const view2 = workspaceView(fakeCtx);
-  const diff = measure(
-    '5. diffWorkspace(prev, next) [1 thread reordered]',
-    () => diffWorkspace(view1.res, view2),
+  const diff = measure('5. diffAppState(prev, next) [1 thread reordered]', () =>
+    diffAppState(view1.res, view2),
   );
 
   record(
@@ -509,8 +509,8 @@ async function runBenchmarks() {
   );
 
   // 6. applyWorkspaceDelta()
-  const apply = measure('6. applyWorkspaceDelta(ws, delta)', () =>
-    applyWorkspaceDelta(view1.res, diff.res),
+  const apply = measure('6. applyAppStateDelta(ws, delta)', () =>
+    applyAppStateDelta(view1.res, diff.res),
   );
 
   record(apply.label, apply.ms);
@@ -533,14 +533,14 @@ async function runBenchmarks() {
     () => {
       const clonedDelta = structuredClone(diff.res);
 
-      return applyWorkspaceDelta(view1.res, clonedDelta);
+      return applyAppStateDelta(view1.res, clonedDelta);
     },
   );
 
   record(deltaBridge.label, deltaBridge.ms);
 
   // 8. ref-cache byRefs() cache hit on repo with 500 snapshot turn refs
-  const ws0Repo = store.projects[0].sources[0].path;
+  const ws0Repo = store.workspaces[0].sources[0].path;
   await byRefs(ws0Repo, 'bench', async () => 'ok'); // warm
   const refHit = await measureAsync(
     '8. ref-cache byRefs() × 20 cache hits (500 refs)',
@@ -581,9 +581,9 @@ async function runBenchmarks() {
     },
     store: {
       activeThreadId: thread100kId,
-      activeProjectId: store.projects[0].id,
+      activeWorkspaceId: store.workspaces[0].id,
       thread: id => store.thread(id),
-      project: id => store.project(id),
+      workspace: id => store.workspace(id),
     },
     threads: {
       events: async () => read100k.res.events,
@@ -705,7 +705,8 @@ async function runBenchmarks() {
         .filter(t => !t.archivedAt)
         .sort(
           (x, y) =>
-            x.projectId.localeCompare(y.projectId) || y.updatedAt - x.updatedAt,
+            x.workspaceId.localeCompare(y.workspaceId) ||
+            y.updatedAt - x.updatedAt,
         );
     },
   );

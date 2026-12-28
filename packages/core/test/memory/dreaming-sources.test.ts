@@ -434,7 +434,7 @@ test('in the user’s own memory, filing is done directly and what changes an en
 
 // A named project's memory (a group scope): a flat list, and what the user pinned is theirs
 
-const group: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'g'};
+const group: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'g'};
 const inGroup = (id: string, over: Partial<MemoryEntry> = {}) =>
   entry(id, {scope: group, topic: 'project', ...over});
 
@@ -500,7 +500,7 @@ test("a named project's memory is never filed under topics, added to or moved ou
   const elsewhere = parseDream(
     'RETOPIC c | architecture\nMOVE d | system:hex',
     entries,
-    {kind: 'project', projectId: 'p'},
+    {kind: 'workspace', workspaceId: 'p'},
     'dream:x',
   );
 
@@ -560,7 +560,7 @@ test("in a named project's memory, a change to what a pinned entry says waits fo
   assert.match(g.asked(), /\[pinned by the user\]/);
 
   // As before in a workspace's memory: pinned or not, a rewording that keeps the words is made directly.
-  const workspace: MemoryScope = {kind: 'project', projectId: 'p'};
+  const workspace: MemoryScope = {kind: 'workspace', workspaceId: 'p'};
   const w = tidy(pair(workspace), lines);
   await dream({
     store: w.store,

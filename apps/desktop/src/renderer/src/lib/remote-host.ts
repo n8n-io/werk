@@ -1,14 +1,14 @@
+import {
+  type AppStateChanges,
+  type AppStateUpdate,
+  appStateClient,
+} from '@n8n-werk/protocol/host-api/app-state-delta';
 import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
 import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
 } from '@n8n-werk/protocol/host-api/ipc-channels';
-import {
-  type WorkspaceChanges,
-  type WorkspaceUpdate,
-  workspaceClient,
-} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 type Listener = (payload: unknown) => void;
 
@@ -25,6 +25,10 @@ export interface RemoteHostOptions {
   onReconnect?: () => void;
   /** Whether the server disabled telemetry via process environment variables. */
   telemetryDisabled?: boolean;
+  /** The server runs on a machine of the user's own (`/api/capabilities`), so its sign-ins are theirs to use. */
+  ownMachine?: boolean;
+  /** A self-hosted server's folder root, from `/api/capabilities`: workspaces can be folders under it. */
+  serverFolders?: string;
 }
 
 /**
@@ -38,6 +42,8 @@ export function remoteHost({
   onOutdated,
   onReconnect,
   telemetryDisabled,
+  ownMachine,
+  serverFolders,
 }: RemoteHostOptions): N8nWerkApi {
   const listeners = new Map<string, Set<Listener>>();
 
@@ -61,9 +67,9 @@ export function remoteHost({
       console.warn('Lost the connection to the host; retrying.', err);
     },
     onReconnect: () => {
-      void workspace
+      void appState
         .get()
-        .then(ws => emit('workspaceChanged', ws))
+        .then(ws => emit('appStateChanged', ws))
         .catch(() => {});
 
       void transport
@@ -79,17 +85,17 @@ export function remoteHost({
     },
   });
 
-  const workspace = workspaceClient(
+  const appState = appStateClient(
     cursor =>
-      transport.call('getWorkspaceChanges', [
+      transport.call('getAppStateChanges', [
         cursor,
-      ]) as Promise<WorkspaceChanges>,
+      ]) as Promise<AppStateChanges>,
   );
 
   transport.startEvents((name, value) => {
-    if (name === 'workspaceChanged') {
-      void workspace
-        .received(value as WorkspaceUpdate)
+    if (name === 'appStateChanged') {
+      void appState
+        .received(value as AppStateUpdate)
         .then(ws => emit(name, ws))
         .catch(() => {});
     } else {
@@ -100,7 +106,11 @@ export function remoteHost({
   const api: Record<string, unknown> = {
     platform: 'web',
     // A cloud host isn't on this machine: no dialogs, terminals or file paths.
-    capabilities: {local: false},
+    capabilities: {
+      local: false,
+      ...(ownMachine && {ownMachine: true}),
+      ...(serverFolders && {serverFolders}),
+    },
     pathForFile: () => '',
     ...(telemetryDisabled ? {telemetryDisabled: true} : {}),
   };
@@ -109,7 +119,7 @@ export function remoteHost({
     api[name] = (...args: unknown[]) => transport.call(name, args);
   }
 
-  api.getWorkspace = () => workspace.get();
+  api.getAppState = () => appState.get();
 
   for (const name of Object.keys(pushChannels)) {
     api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (

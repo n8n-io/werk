@@ -1,5 +1,4 @@
 import type {BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
-import {cn} from 'cn';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -16,12 +15,17 @@ import {
 } from 'react';
 
 import {IconButton} from '@/features/artifacts/parts';
+import {focusPaneElement} from '@/lib/focus';
 import {local as localApi} from '@/lib/host';
+import {subscribeNotices} from '@/lib/notify';
 
 import {browserTitle} from './browser-tabs';
 
 const POPUPS =
-  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [role="menu"], [role="listbox"]';
+  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="preview-card-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"]';
+
+const NOTICE_PAD = 8;
+const MIN_VISIBLE_BROWSER_HEIGHT = 80;
 
 /** Whether an open menu, popover, select or dialog, or a pane's drop area while a tab is dragged, reaches into `area`. */
 const popupOverlaps = (area: DOMRect): boolean => {
@@ -41,6 +45,42 @@ const popupOverlaps = (area: DOMRect): boolean => {
 };
 
 /**
+ * Reserves space above the native browser view for any visible top-right notifications that overlap `area`,
+ * so the page stays visible and usable below the toast instead of going completely blank.
+ */
+const boundsClearingNotices = (
+  area: DOMRect,
+): {x: number; y: number; width: number; height: number} | null => {
+  let top = Math.max(0, area.top);
+
+  for (const toast of document.querySelectorAll(
+    '[data-sonner-toaster] > div, [data-sonner-toast]',
+  )) {
+    const r = toast.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+
+    if (
+      r.left < area.right &&
+      r.right > area.left &&
+      r.top < area.bottom &&
+      r.bottom > top
+    ) {
+      top = Math.max(top, r.bottom + NOTICE_PAD);
+    }
+  }
+
+  const height = Math.max(0, area.bottom - top);
+  if (height < MIN_VISIBLE_BROWSER_HEIGHT) return null;
+
+  return {
+    x: Math.max(0, area.left),
+    y: top,
+    width: Math.max(0, area.width),
+    height,
+  };
+};
+
+/**
  * A browser tab, laid out like every artifact: the header names it, and the page sits in the same framed area. The
  * page is a native view over the window, so its slot reports where it sits whenever it moves, and nothing while the
  * tab is hidden.
@@ -56,7 +96,7 @@ export function BrowserView({
   active: boolean;
   /** It has the keyboard too: with the thread area split, a page in another pane doesn't. */
   focused: boolean;
-  /** Shown beside the page, e.g. what the agent needs from the user; the page narrows to make room. */
+  /** Shown below the page, e.g. what the agent needs from the user; the page shrinks to make room. */
   aside?: ReactNode;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
@@ -75,9 +115,8 @@ export function BrowserView({
 
   // Like an artifact, the tab takes focus when it comes to the front; an empty one goes to its address bar.
   useEffect(() => {
-    if (!focused) return;
-    if (tab.url) root.current?.focus();
-    else field.current?.focus();
+    if (!focused || root.current?.contains(document.activeElement)) return;
+    focusPaneElement(tab.url ? root.current : field.current);
     // Only on coming to the front, not each time the page changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused]);
@@ -93,7 +132,7 @@ export function BrowserView({
     if (!local || !el) return;
 
     if (!active) {
-      void local.browserSetBounds(id, null);
+      void local.browserSetBounds(id, null).catch(() => undefined);
 
       return;
     }
@@ -102,20 +141,17 @@ export function BrowserView({
 
     const report = () => {
       const r = el.getBoundingClientRect();
-      const b = {
-        x: Math.max(0, r.left),
-        y: Math.max(0, r.top),
-        width: Math.max(0, r.width),
-        height: Math.max(0, r.height),
-      };
-
       // The page is a native view drawn above the whole renderer, so a menu or dialog that reaches into
-      // it would be hidden behind it. Hide the page while one does.
-      const covered = popupOverlaps(r);
-      const key = covered ? 'hidden' : `${b.x},${b.y},${b.width},${b.height}`;
+      // it would be hidden behind it. Hide the page while one does; for top-right notifications, reserve
+      // space above the page so the rest of the browser remains visible.
+      const next = popupOverlaps(r) ? null : boundsClearingNotices(r);
+      const key = next
+        ? `${next.x},${next.y},${next.width},${next.height}`
+        : 'hidden';
+
       if (key === last) return;
       last = key;
-      void local.browserSetBounds(id, covered ? null : b);
+      void local.browserSetBounds(id, next).catch(() => undefined);
     };
 
     report();
@@ -139,6 +175,24 @@ export function BrowserView({
       childList: true,
     });
 
+    // Notices render inside #root rather than directly under body, so subscribe directly for immediate hide/show
+    // and observe the toaster for height animations / hover-expansion.
+    let observedToaster: Element | null = null;
+
+    const syncToasterObserver = () => {
+      const toaster = document.querySelector('[data-sonner-toaster]');
+      if (toaster === observedToaster) return;
+      if (observedToaster) observer.unobserve(observedToaster);
+      observedToaster = toaster;
+      if (toaster) observer.observe(toaster);
+    };
+
+    syncToasterObserver();
+    const unsubNotices = subscribeNotices(() => {
+      scheduleReport();
+      requestAnimationFrame(syncToasterObserver);
+    });
+
     // The sidebar resizing moves the slot without resizing it.
     const timer = setInterval(report, 500);
 
@@ -146,6 +200,7 @@ export function BrowserView({
       if (rafId) cancelAnimationFrame(rafId);
       observer.disconnect();
       popups.disconnect();
+      unsubNotices();
       clearInterval(timer);
       void local.browserSetBounds(id, null).catch(() => undefined);
     };
@@ -163,7 +218,15 @@ export function BrowserView({
       role="tabpanel"
       aria-label={browserTitle(tab)}
       onKeyDown={e => {
-        if (e.key !== 'Escape' || e.target === field.current) return;
+        if (
+          e.key !== 'Escape' ||
+          e.defaultPrevented ||
+          (e.target instanceof Element &&
+            e.target.closest(
+              'input, textarea, select, [contenteditable="true"], [data-agent-panel="question"]',
+            ))
+        )
+          return;
         e.preventDefault();
         onBack();
       }}
@@ -185,15 +248,17 @@ export function BrowserView({
         >
           <IconButton
             label="Back"
+            disabled={!tab.canGoBack}
             onClick={() => go('back')}
-            className={cn('size-7', !tab.canGoBack && 'opacity-40')}
+            className="size-7"
           >
             <ArrowLeftIcon size={14} />
           </IconButton>
           <IconButton
             label="Forward"
+            disabled={!tab.canGoForward}
             onClick={() => go('forward')}
-            className={cn('size-7', !tab.canGoForward && 'opacity-40')}
+            className="size-7"
           >
             <ArrowRightIcon size={14} />
           </IconButton>
@@ -240,10 +305,7 @@ export function BrowserView({
       <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pt-1 pb-4">
         <div
           ref={slot}
-          className={cn(
-            'min-h-0 w-full flex-1 overflow-hidden rounded-[10px] shadow-(--shadow-md) ring-1 ring-hairline-soft',
-            tab.url ? 'bg-white' : 'bg-surface',
-          )}
+          className="min-h-0 w-full flex-1 overflow-hidden rounded-(--radius-card) bg-surface shadow-(--shadow-md) ring-1 ring-hairline-soft"
         >
           {!tab.url && (
             <div className="flex size-full items-center justify-center px-6 text-center type-small text-muted-ink">

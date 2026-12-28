@@ -6,6 +6,7 @@ import type {SecretCipher} from '../env';
 import {unwrapPlain} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import {recoverThread} from '../threads/thread-recovery';
 import type {BlobStore} from './blob-store';
 import {
   DEFAULT_BLOB_PREFIXES,
@@ -15,10 +16,25 @@ import {
 } from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
 import {
-  dedupeProjectSources,
-  mergeProjectRecord,
-  preserveProjectPaths,
+  DOC_SYNC_META,
+  type DocSyncPair,
+  filterDocSyncMeta,
+  followSyncKey,
+  isIdArrayField,
+  isTombstoned,
+  MERGEABLE_COLLECTION_DOCS,
+  mergeDocSyncMeta,
+  parseDocSyncMeta,
+  serializeDocSyncMeta,
+  shouldTakeIncomingField,
+  withDocSyncLock,
+} from './doc-sync-meta';
+import {
+  dedupeWorkspaceSources,
+  mergeWorkspaceRecord,
+  preserveWorkspacePaths,
 } from './host-bindings';
+import {ThreadMovedError, type ThreadWriter} from './runs/thread-runs';
 import type {Storage} from './storage';
 
 /** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
@@ -69,6 +85,14 @@ export interface SyncMeta {
 export interface SyncThreadBatch {
   version: 1;
   mode: 'merge' | 'replace';
+  /** When true in `merge` mode, equal-length edits (e.g. in-place event patches) overwrite, and shorter revised histories overwrite when `baseEventCounts[id]` matches the destination's current length. */
+  preferIncoming?: boolean;
+  /** Event count each thread edit started from (threadId -> count), allowing intentional history rewrites without erasing concurrent newer events. */
+  baseEventCounts?: Record<string, number>;
+  /** `turnsMark` of each thread at `baseEventCounts`: another edit can leave as many events. */
+  baseTurns?: Record<string, string>;
+  /** The app waits for the turn to end when a thread comes back in `busyIds`. */
+  knowsBusy?: boolean;
   threads: Record<string, ThreadData>;
 }
 
@@ -90,11 +114,40 @@ export interface SyncMetaResult {
   records: number;
   documents: number;
   logEntries: number;
+  /** The logs whose entries were replaced, e.g. `usage/2026-12.jsonl`; absent from older servers. */
+  logStreams?: string[];
 }
 
 export interface SyncThreadBatchResult {
   written: number;
   skipped: number;
+  writtenIds?: string[];
+  skippedIds?: string[];
+  unchangedIds?: string[];
+  conflictedIds?: string[];
+  /** Left alone because a turn is open there. In `conflictedIds` too. */
+  busyIds?: string[];
+  /** The version there of each thread that is now the same on both sides. */
+  versions?: Record<string, number>;
+}
+
+/** Threads as `/api/sync/threads/fetch` returns them; an older server sends no versions. */
+export interface SyncFetchedThreads {
+  version: 1;
+  threads: Record<string, ThreadData>;
+  versions?: Record<string, number>;
+}
+
+/** What tells whether both sides have the same of a thread, without sending it. */
+interface SyncThreadMark {
+  events: number;
+  turns: string;
+  version: number;
+}
+
+export interface SyncThreadMarks {
+  version: 1;
+  marks: Record<string, SyncThreadMark>;
 }
 
 export const isSafeSyncBlobKey = isSafeBlobKey;
@@ -105,7 +158,12 @@ const sha256Hex = (bytes: Uint8Array): string =>
 const md5Hex = (bytes: Uint8Array): string =>
   createHash('md5').update(bytes).digest('hex');
 
-function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
+export type BlobStatCache = Map<
+  string,
+  {mtimeMs: number; size: number; sha256: string}
+>;
+
+export function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
   if (a.size !== b.size) return false;
   if (a.sha256 && b.sha256) return a.sha256 === b.sha256;
   if (a.md5 && b.md5) return a.md5 === b.md5;
@@ -129,11 +187,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 function parseChatGptOAuthBlob(
   raw: string,
+  decrypt?: (value: string) => string | undefined,
 ): {accountId: string; expires: number} | undefined {
-  if (!raw.startsWith('{')) return undefined;
+  const decoded = unwrapPlain(decrypt?.(raw) ?? raw);
+  if (!decoded.startsWith('{')) return undefined;
 
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
 
     if (
       parsed.type === 'chatgpt_oauth' &&
@@ -155,9 +215,10 @@ function parseChatGptOAuthBlob(
 function isNewerChatGptOAuth(
   existingRaw: string,
   incomingRaw: string,
+  decrypt?: (value: string) => string | undefined,
 ): boolean {
-  const existing = parseChatGptOAuthBlob(existingRaw);
-  const incoming = parseChatGptOAuthBlob(incomingRaw);
+  const existing = parseChatGptOAuthBlob(existingRaw, decrypt);
+  const incoming = parseChatGptOAuthBlob(incomingRaw, decrypt);
 
   return Boolean(
     existing &&
@@ -170,6 +231,9 @@ function isNewerChatGptOAuth(
 export function mergeAuthJson(
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
+  decrypt?: (value: string) => string | undefined,
+  sync?: DocSyncPair,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -193,23 +257,61 @@ export function mergeAuthJson(
   let changed = false;
 
   const mergeStringMap = (field: 'credentials' | 'mcpSecrets' | 'mcpAuth') => {
-    const incomingMap = incoming[field];
-    if (!isPlainObject(incomingMap)) return;
+    const incomingMap = isPlainObject(incoming[field])
+      ? incoming[field]
+      : undefined;
 
     const existingMap = isPlainObject(existing[field])
       ? {...existing[field]}
       : {};
 
     let fieldChanged = false;
+    const prefix = `${field}.`;
+    const allKeys = new Set<string>([
+      ...Object.keys(existingMap),
+      ...(incomingMap ? Object.keys(incomingMap) : []),
+    ]);
 
-    for (const [k, v] of Object.entries(incomingMap)) {
+    for (const delKey of [
+      ...Object.keys(sync?.existing?.deletedAt ?? {}),
+      ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+    ]) {
+      if (delKey.startsWith(prefix)) allKeys.add(delKey.slice(prefix.length));
+    }
+
+    for (const k of allKeys) {
+      const unitKey = `${field}.${k}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (k in existingMap) {
+          delete existingMap[k];
+          fieldChanged = true;
+        }
+
+        continue;
+      }
+
+      const v = incomingMap?.[k];
       if (typeof v !== 'string' || v.length === 0) continue;
       const prev = existingMap[k];
 
+      const prevIsNewerChatGpt =
+        field === 'credentials' &&
+        typeof prev === 'string' &&
+        isNewerChatGptOAuth(v, prev, decrypt);
+
+      const incomingIsNewerChatGpt =
+        field === 'credentials' &&
+        typeof prev === 'string' &&
+        isNewerChatGptOAuth(prev, v, decrypt);
+
       if (
-        typeof prev !== 'string' ||
-        prev.length === 0 ||
-        (field === 'credentials' && isNewerChatGptOAuth(prev, v))
+        !prevIsNewerChatGpt &&
+        (typeof prev !== 'string' ||
+          prev.length === 0 ||
+          incomingIsNewerChatGpt ||
+          (prev !== v &&
+            shouldTakeIncomingField(unitKey, prev, v, preferIncoming, sync)))
       ) {
         existingMap[k] = v;
         fieldChanged = true;
@@ -226,7 +328,16 @@ export function mergeAuthJson(
   mergeStringMap('mcpSecrets');
   mergeStringMap('mcpAuth');
 
-  if (isPlainObject(incoming.daytona)) {
+  if (
+    isPlainObject(incoming.daytona) ||
+    isPlainObject(existing.daytona) ||
+    isTombstoned('daytona.apiKey', sync) ||
+    isTombstoned('daytona.gitToken', sync)
+  ) {
+    const incomingDaytona = isPlainObject(incoming.daytona)
+      ? incoming.daytona
+      : undefined;
+
     const existingDaytona = isPlainObject(existing.daytona)
       ? {...existing.daytona}
       : {};
@@ -234,11 +345,33 @@ export function mergeAuthJson(
     let daytonaChanged = false;
 
     for (const field of ['apiKey', 'gitToken'] as const) {
-      const incomingVal = incoming.daytona[field];
+      const unitKey = `daytona.${field}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (field in existingDaytona) {
+          delete existingDaytona[field];
+          daytonaChanged = true;
+        }
+
+        continue;
+      }
+
+      const incomingVal = incomingDaytona?.[field];
       if (typeof incomingVal !== 'string' || incomingVal.length === 0) continue;
       const prev = existingDaytona[field];
 
-      if (typeof prev !== 'string' || prev.length === 0) {
+      if (
+        typeof prev !== 'string' ||
+        prev.length === 0 ||
+        (prev !== incomingVal &&
+          shouldTakeIncomingField(
+            unitKey,
+            prev,
+            incomingVal,
+            preferIncoming,
+            sync,
+          ))
+      ) {
         existingDaytona[field] = incomingVal;
         daytonaChanged = true;
       }
@@ -260,7 +393,20 @@ export function mergeAuthJson(
       continue;
     }
 
-    if (merged[k] === undefined && v !== undefined) {
+    if (isTombstoned(k, sync)) {
+      if (k in merged) {
+        delete merged[k];
+        changed = true;
+      }
+
+      continue;
+    }
+
+    if (
+      v !== undefined &&
+      JSON.stringify(merged[k]) !== JSON.stringify(v) &&
+      shouldTakeIncomingField(k, merged[k], v, preferIncoming, sync)
+    ) {
       merged[k] = v;
       changed = true;
     }
@@ -270,13 +416,15 @@ export function mergeAuthJson(
 }
 
 /**
- * Merges an incoming `settings.json` into an existing target `settings.json`,
- * adding missing credentials/models by id and filling unset model defaults without overwriting target settings.
- * Returns `null` when nothing changed.
+ * Merges an incoming `settings.json` into an existing target `settings.json` using per-key/per-item
+ * timestamps and deletion tombstones from `doc-sync-meta.json`, with backward-compatible `preferIncoming`
+ * fallback for legacy peers. Returns `null` when nothing changed.
  */
-function mergeSettingsJson(
+export function mergeSettingsJson(
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -300,33 +448,77 @@ function mergeSettingsJson(
   let changed = false;
 
   const mergeById = (field: 'credentials' | 'models') => {
-    const incomingList = incoming[field];
-    if (!Array.isArray(incomingList)) return;
+    const incomingList = Array.isArray(incoming[field])
+      ? incoming[field]
+      : undefined;
 
     const existingList = Array.isArray(existing[field])
       ? [...existing[field]]
       : [];
 
-    const seenIds = new Set(
-      existingList
-        .map(item =>
-          isPlainObject(item) && typeof item.id === 'string' ? item.id : null,
-        )
-        .filter((id): id is string => id !== null),
-    );
+    if (!incomingList && existingList.length === 0) return;
+
+    const existingById = new Map<string, number>();
+
+    for (let i = 0; i < existingList.length; i++) {
+      const item = existingList[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        existingById.set(item.id, i);
+      }
+    }
 
     let listChanged = false;
+    const prefix = `${field}.`;
 
-    for (const item of incomingList) {
+    // Remove tombstoned items that were deleted more recently than either side's update.
+    const kept: unknown[] = [];
+
+    for (const item of existingList) {
+      if (
+        isPlainObject(item) &&
+        typeof item.id === 'string' &&
+        isTombstoned(`${prefix}${item.id}`, sync)
+      ) {
+        listChanged = true;
+        continue;
+      }
+
+      kept.push(item);
+    }
+
+    const indexById = new Map<string, number>();
+
+    for (let i = 0; i < kept.length; i++) {
+      const item = kept[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        indexById.set(item.id, i);
+      }
+    }
+
+    for (const item of incomingList ?? []) {
       if (!isPlainObject(item) || typeof item.id !== 'string') continue;
-      if (seenIds.has(item.id)) continue;
-      existingList.push(item);
-      seenIds.add(item.id);
-      listChanged = true;
+      const unitKey = `${prefix}${item.id}`;
+      if (isTombstoned(unitKey, sync)) continue;
+
+      const idx = indexById.get(item.id);
+
+      if (idx === undefined) {
+        indexById.set(item.id, kept.length);
+        kept.push(item);
+        listChanged = true;
+      } else if (
+        JSON.stringify(kept[idx]) !== JSON.stringify(item) &&
+        shouldTakeIncomingField(unitKey, kept[idx], item, preferIncoming, sync)
+      ) {
+        kept[idx] = item;
+        listChanged = true;
+      }
     }
 
     if (listChanged || existing[field] === undefined) {
-      merged[field] = existingList;
+      merged[field] = kept;
       changed = true;
     }
   };
@@ -334,7 +526,7 @@ function mergeSettingsJson(
   mergeById('credentials');
   mergeById('models');
 
-  for (const field of [
+  const MODEL_PICKER_FIELDS = new Set<string>([
     'defaultModelId',
     'smallModelId',
     'subagentModelId',
@@ -342,11 +534,29 @@ function mergeSettingsJson(
     'decisionModelId',
     'voiceModelId',
     'voiceName',
-  ] as const) {
+  ]);
+
+  for (const field of MODEL_PICKER_FIELDS) {
     const prev = merged[field];
     const next = incoming[field];
+    if (next === undefined || prev === next) continue;
 
-    if (
+    const hasTimestamps =
+      sync?.existing?.updatedAt?.[field] !== undefined ||
+      sync?.incoming?.updatedAt?.[field] !== undefined;
+
+    if (hasTimestamps) {
+      if (shouldTakeIncomingField(field, prev, next, preferIncoming, sync)) {
+        merged[field] = next;
+        changed = true;
+      }
+    } else if (preferIncoming) {
+      // Live sync from a peer without doc-sync-meta: accept both string picks and explicit null clears.
+      if (next === null || (typeof next === 'string' && next.length > 0)) {
+        merged[field] = next;
+        changed = true;
+      }
+    } else if (
       (prev === undefined || prev === null || prev === '') &&
       typeof next === 'string' &&
       next.length > 0
@@ -365,10 +575,25 @@ function mergeSettingsJson(
 
     for (const [flag, val] of Object.entries(incoming.featureFlags)) {
       if (typeof val !== 'boolean') continue;
+      const unitKey = `featureFlags.${flag}`;
+
+      const cloudEnable =
+        flag === 'cloud' &&
+        val &&
+        !existingFlags[flag] &&
+        sync?.existing?.updatedAt?.[unitKey] === undefined;
 
       if (
-        existingFlags[flag] === undefined ||
-        (flag === 'cloud' && val && !existingFlags[flag])
+        existingFlags[flag] !== val &&
+        (existingFlags[flag] === undefined ||
+          cloudEnable ||
+          shouldTakeIncomingField(
+            unitKey,
+            existingFlags[flag],
+            val,
+            preferIncoming,
+            sync,
+          ))
       ) {
         existingFlags[flag] = val;
         flagsChanged = true;
@@ -381,29 +606,549 @@ function mergeSettingsJson(
     }
   }
 
-  for (const [k, v] of Object.entries(incoming)) {
+  const allScalarKeys = new Set<string>([
+    ...Object.keys(existing),
+    ...Object.keys(incoming),
+  ]);
+
+  for (const k of allScalarKeys) {
     if (
       k === 'credentials' ||
       k === 'models' ||
-      k === 'defaultModelId' ||
-      k === 'smallModelId' ||
-      k === 'subagentModelId' ||
-      k === 'observerModelId' ||
-      k === 'decisionModelId' ||
-      k === 'voiceModelId' ||
-      k === 'voiceName' ||
-      k === 'featureFlags'
+      k === 'featureFlags' ||
+      MODEL_PICKER_FIELDS.has(k)
     ) {
       continue;
     }
 
-    if (merged[k] === undefined && v !== undefined) {
+    if (isTombstoned(k, sync)) {
+      if (k in merged) {
+        delete merged[k];
+        changed = true;
+      }
+
+      continue;
+    }
+
+    const v = incoming[k];
+    if (v === undefined) continue;
+
+    if (
+      JSON.stringify(merged[k]) !== JSON.stringify(v) &&
+      shouldTakeIncomingField(k, merged[k], v, preferIncoming, sync)
+    ) {
       merged[k] = v;
       changed = true;
     }
   }
 
   return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/**
+ * Merges item-based JSON documents (`bots.json`, `todos.json`, `mcp/servers.json`, `mods.json`,
+ * `thread-routines.json`, `memory/memory.json`) by item `id` or map key, honoring `updatedAt`,
+ * `doc-sync-meta.json` timestamps/tombstones, and `preferIncoming`.
+ */
+export function mergeCollectionDocJson(
+  name: string,
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  if (!MERGEABLE_COLLECTION_DOCS.has(name)) return null;
+
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  const mergeIdArray = (
+    fieldKey: string,
+    base: readonly unknown[],
+    inc: readonly unknown[],
+  ): {list: unknown[]; changed: boolean} => {
+    const out: unknown[] = [];
+    let changed = false;
+
+    for (const item of base) {
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        const unitKey = `${fieldKey}.${item.id}`;
+        const itemUpdated =
+          typeof item.updatedAt === 'number' ? item.updatedAt : 0;
+
+        if (isTombstoned(unitKey, sync, itemUpdated)) {
+          changed = true;
+          continue;
+        }
+      }
+
+      out.push(item);
+    }
+
+    const indexById = new Map<string, number>();
+
+    for (let i = 0; i < out.length; i++) {
+      const item = out[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        indexById.set(item.id, i);
+      }
+    }
+
+    for (const item of inc) {
+      if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+      const unitKey = `${fieldKey}.${item.id}`;
+      const incItemUpdated =
+        typeof item.updatedAt === 'number' ? item.updatedAt : 0;
+
+      if (isTombstoned(unitKey, sync, incItemUpdated)) continue;
+
+      const idx = indexById.get(item.id);
+
+      if (idx === undefined) {
+        indexById.set(item.id, out.length);
+        out.push(item);
+        changed = true;
+      } else {
+        const prev = out[idx];
+        if (JSON.stringify(prev) === JSON.stringify(item)) continue;
+
+        const prevItemUpdated =
+          isPlainObject(prev) && typeof prev.updatedAt === 'number'
+            ? prev.updatedAt
+            : 0;
+
+        const exTs = Math.max(
+          prevItemUpdated,
+          sync?.existing?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incTs = Math.max(
+          incItemUpdated,
+          sync?.incoming?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incomingLegacy = !(
+          sync?.incomingTracked ?? sync?.incoming !== undefined
+        );
+
+        const take =
+          incTs > exTs ||
+          (incTs === exTs && preferIncoming) ||
+          (incTs === 0 && exTs > 0 && incomingLegacy && preferIncoming);
+
+        if (take) {
+          out[idx] = item;
+          changed = true;
+        }
+      }
+    }
+
+    return {list: out, changed};
+  };
+
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    const {list, changed} = mergeIdArray('items', existing, incoming);
+
+    return changed ? JSON.stringify(list, null, 2) : null;
+  }
+
+  if (!isPlainObject(existing) || !isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  const allKeys = new Set<string>([
+    ...Object.keys(existing),
+    ...Object.keys(incoming),
+  ]);
+
+  for (const k of allKeys) {
+    const prev = merged[k];
+    const v = incoming[k];
+
+    if (
+      (isIdArrayField(k, prev) || isIdArrayField(k, v)) &&
+      (Array.isArray(prev) || prev === undefined) &&
+      (Array.isArray(v) || v === undefined)
+    ) {
+      const {list, changed: arrChanged} = mergeIdArray(k, prev ?? [], v ?? []);
+
+      if (arrChanged || prev === undefined) {
+        merged[k] = list;
+        changed = true;
+      }
+    } else if (
+      (isPlainObject(prev) || prev === undefined) &&
+      (isPlainObject(v) || v === undefined) &&
+      (isPlainObject(prev) || isPlainObject(v))
+    ) {
+      const nextMap: Record<string, unknown> = isPlainObject(prev)
+        ? {...prev}
+        : {};
+
+      const incMap = isPlainObject(v) ? v : {};
+      let mapChanged = prev === undefined;
+      const prefix = `${k}.`;
+
+      const mapKeys = new Set<string>([
+        ...Object.keys(nextMap),
+        ...Object.keys(incMap),
+      ]);
+
+      for (const delKey of [
+        ...Object.keys(sync?.existing?.deletedAt ?? {}),
+        ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+      ]) {
+        if (delKey.startsWith(prefix)) mapKeys.add(delKey.slice(prefix.length));
+      }
+
+      for (const mk of mapKeys) {
+        const unitKey = `${k}.${mk}`;
+        const prevVal = nextMap[mk];
+        const incVal = incMap[mk];
+
+        const prevItemUpdated =
+          isPlainObject(prevVal) && typeof prevVal.updatedAt === 'number'
+            ? prevVal.updatedAt
+            : 0;
+
+        const incItemUpdated =
+          isPlainObject(incVal) && typeof incVal.updatedAt === 'number'
+            ? incVal.updatedAt
+            : 0;
+
+        if (
+          isTombstoned(unitKey, sync, Math.max(prevItemUpdated, incItemUpdated))
+        ) {
+          if (mk in nextMap) {
+            delete nextMap[mk];
+            mapChanged = true;
+          }
+
+          continue;
+        }
+
+        if (incVal === undefined) continue;
+
+        if (prevVal === undefined) {
+          nextMap[mk] = incVal;
+          mapChanged = true;
+          continue;
+        }
+
+        if (JSON.stringify(prevVal) === JSON.stringify(incVal)) continue;
+
+        const exTs = Math.max(
+          prevItemUpdated,
+          sync?.existing?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incTs = Math.max(
+          incItemUpdated,
+          sync?.incoming?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incomingLegacy = !(
+          sync?.incomingTracked ?? sync?.incoming !== undefined
+        );
+
+        const take =
+          incTs > exTs ||
+          (incTs === exTs && preferIncoming) ||
+          (incTs === 0 && exTs > 0 && incomingLegacy && preferIncoming);
+
+        if (take) {
+          nextMap[mk] = incVal;
+          mapChanged = true;
+        }
+      }
+
+      if (mapChanged) {
+        merged[k] = nextMap;
+        changed = true;
+      }
+    } else {
+      const unitKey = `field.${k}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (k in merged) {
+          delete merged[k];
+          changed = true;
+        }
+
+        continue;
+      }
+
+      if (
+        v !== undefined &&
+        JSON.stringify(prev) !== JSON.stringify(v) &&
+        shouldTakeIncomingField(unitKey, prev, v, preferIncoming, sync)
+      ) {
+        merged[k] = v;
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/** Merges `mod-secrets.json` (`{[modId]: {[key]: value}}`) with per-secret timestamps and tombstones. */
+export function mergeModSecretsJson(
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(existing)) return incomingText;
+  if (!isPlainObject(incoming)) return null;
+
+  const merged: Record<string, Record<string, string>> = {};
+
+  for (const [modId, bucket] of Object.entries(existing)) {
+    if (!isPlainObject(bucket)) continue;
+    const copy: Record<string, string> = {};
+
+    for (const [k, v] of Object.entries(bucket)) {
+      if (typeof v === 'string') copy[k] = v;
+    }
+
+    merged[modId] = copy;
+  }
+
+  let changed = false;
+  const modIds = new Set<string>([
+    ...Object.keys(merged),
+    ...Object.keys(incoming),
+  ]);
+
+  for (const delKey of [
+    ...Object.keys(sync?.existing?.deletedAt ?? {}),
+    ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+  ]) {
+    const sep = delKey.indexOf('\0');
+    if (sep > 0) modIds.add(delKey.slice(0, sep));
+  }
+
+  for (const modId of modIds) {
+    const incBucket = isPlainObject(incoming[modId])
+      ? (incoming[modId] as Record<string, unknown>)
+      : {};
+
+    const curBucket = merged[modId] ? {...merged[modId]} : {};
+    const prefix = `${modId}\0`;
+
+    const keys = new Set<string>([
+      ...Object.keys(curBucket),
+      ...Object.keys(incBucket),
+    ]);
+
+    for (const delKey of [
+      ...Object.keys(sync?.existing?.deletedAt ?? {}),
+      ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+    ]) {
+      if (delKey.startsWith(prefix)) keys.add(delKey.slice(prefix.length));
+    }
+
+    let bucketChanged = false;
+
+    for (const k of keys) {
+      const unitKey = `${modId}\0${k}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (k in curBucket) {
+          delete curBucket[k];
+          bucketChanged = true;
+        }
+
+        continue;
+      }
+
+      const incVal = incBucket[k];
+      if (typeof incVal !== 'string') continue;
+      const prevVal = curBucket[k];
+
+      if (
+        prevVal === undefined ||
+        (prevVal !== incVal &&
+          shouldTakeIncomingField(
+            unitKey,
+            prevVal,
+            incVal,
+            preferIncoming,
+            sync,
+          ))
+      ) {
+        curBucket[k] = incVal;
+        bucketChanged = true;
+      }
+    }
+
+    if (bucketChanged) {
+      changed = true;
+
+      if (Object.keys(curBucket).length > 0) merged[modId] = curBucket;
+      else delete merged[modId];
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/** Merges `view-state.json` (`Record<string, unknown>`) per key with timestamps and tombstones. */
+export function mergeViewStateJson(
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(existing)) return incomingText;
+  if (!isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  const allKeys = new Set<string>([
+    ...Object.keys(existing),
+    ...Object.keys(incoming),
+    ...Object.keys(sync?.existing?.deletedAt ?? {}),
+    ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+  ]);
+
+  for (const k of allKeys) {
+    if (isTombstoned(k, sync)) {
+      if (k in merged) {
+        delete merged[k];
+        changed = true;
+      }
+
+      continue;
+    }
+
+    const v = incoming[k];
+    if (v === undefined) continue;
+
+    if (
+      JSON.stringify(merged[k]) !== JSON.stringify(v) &&
+      shouldTakeIncomingField(k, merged[k], v, preferIncoming, sync)
+    ) {
+      merged[k] = v;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/** Merges `mcp/follows.json` (`Follow[]`) by deterministic follow key with timestamps and tombstones. */
+export function mergeFollowsJson(
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!Array.isArray(existing)) return incomingText;
+  if (!Array.isArray(incoming)) return null;
+
+  const out: unknown[] = [];
+  let changed = false;
+
+  for (const item of existing) {
+    const fk = followSyncKey(item);
+
+    if (fk && isTombstoned(fk, sync)) {
+      changed = true;
+      continue;
+    }
+
+    out.push(item);
+  }
+
+  const indexByKey = new Map<string, number>();
+
+  for (let i = 0; i < out.length; i++) {
+    const fk = followSyncKey(out[i]);
+    if (fk) indexByKey.set(fk, i);
+  }
+
+  for (const item of incoming) {
+    const fk = followSyncKey(item);
+    if (!fk || isTombstoned(fk, sync)) continue;
+
+    const idx = indexByKey.get(fk);
+
+    if (idx === undefined) {
+      indexByKey.set(fk, out.length);
+      out.push(item);
+      changed = true;
+    } else if (
+      JSON.stringify(out[idx]) !== JSON.stringify(item) &&
+      shouldTakeIncomingField(fk, out[idx], item, preferIncoming, sync)
+    ) {
+      out[idx] = item;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(out, null, 2) : null;
 }
 
 export function transformAuthJson(
@@ -465,33 +1210,149 @@ function isNewerRecord(
 export async function listDataDirBlobManifest(
   dataDir: string,
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
+  statCache?: BlobStatCache,
 ): Promise<Record<string, SyncBlobMeta>> {
   const out: Record<string, SyncBlobMeta> = {};
   const files = await walkBlobFiles(dataDir, prefixes);
 
   for (const {key, full} of files) {
-    const st = await stat(full);
-    if (st.size > SYNC_MAX_BLOB_BYTES) continue;
-    const bytes = await readFile(full);
+    let stBefore;
+
+    try {
+      stBefore = await stat(full);
+    } catch {
+      continue;
+    }
+
+    if (stBefore.size > SYNC_MAX_BLOB_BYTES) continue;
+
+    let bytes;
+
+    try {
+      bytes = await readFile(full);
+    } catch {
+      continue;
+    }
+
+    if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+    const sha256 = sha256Hex(bytes);
+
     out[key] = {
       size: bytes.byteLength,
-      sha256: sha256Hex(bytes),
+      sha256,
       md5: md5Hex(bytes),
     };
+
+    if (statCache) {
+      try {
+        const stAfter = await stat(full);
+
+        if (
+          stAfter.mtimeMs === stBefore.mtimeMs &&
+          stAfter.size === stBefore.size
+        ) {
+          statCache.set(key, {
+            mtimeMs: stBefore.mtimeMs,
+            size: stBefore.size,
+            sha256,
+          });
+        }
+      } catch {
+        // Ignore files removed concurrently.
+      }
+    }
   }
 
   return out;
+}
+
+/**
+ * Finds local blobs that are new or whose `(mtimeMs, size)` changed since last sync,
+ * skipping files above `SYNC_MAX_BLOB_BYTES` and reading/hashing only changed files.
+ */
+export async function findDirtyLocalBlobs(
+  dataDir: string,
+  syncedBlobHashes: ReadonlyMap<string, string>,
+  statCache: BlobStatCache,
+): Promise<Record<string, SyncBlobMeta>> {
+  const files = await walkBlobFiles(dataDir);
+  const dirty: Record<string, SyncBlobMeta> = {};
+
+  for (const {key, full} of files) {
+    let stBefore;
+
+    try {
+      stBefore = await stat(full);
+    } catch {
+      continue;
+    }
+
+    if (stBefore.size > SYNC_MAX_BLOB_BYTES) continue;
+
+    const cached = statCache.get(key);
+
+    if (
+      cached &&
+      cached.mtimeMs === stBefore.mtimeMs &&
+      cached.size === stBefore.size &&
+      syncedBlobHashes.get(key) === cached.sha256
+    ) {
+      continue;
+    }
+
+    let bytes;
+
+    try {
+      bytes = await readFile(full);
+    } catch {
+      continue;
+    }
+
+    if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+    const sha256 = sha256Hex(bytes);
+
+    try {
+      const stAfter = await stat(full);
+
+      if (
+        stAfter.mtimeMs === stBefore.mtimeMs &&
+        stAfter.size === stBefore.size
+      ) {
+        statCache.set(key, {
+          mtimeMs: stBefore.mtimeMs,
+          size: stBefore.size,
+          sha256,
+        });
+      }
+    } catch {
+      // Ignore files removed concurrently.
+    }
+
+    if (syncedBlobHashes.get(key) !== sha256) {
+      dirty[key] = {size: bytes.byteLength, sha256};
+    }
+  }
+
+  return dirty;
 }
 
 /** Lists blobs from either a `BlobStore` or `dataDir` (merging both when both exist). */
 export async function listBlobManifest(options: {
   dataDir?: string;
   blobs?: BlobStore;
+  blobStatCache?: BlobStatCache;
 }): Promise<Record<string, SyncBlobMeta>> {
   const out: Record<string, SyncBlobMeta> = {};
 
   if (options.dataDir) {
-    Object.assign(out, await listDataDirBlobManifest(options.dataDir));
+    Object.assign(
+      out,
+      await listDataDirBlobManifest(
+        options.dataDir,
+        DEFAULT_BLOB_PREFIXES,
+        options.blobStatCache,
+      ),
+    );
   }
 
   if (options.blobs) {
@@ -550,6 +1411,22 @@ export async function listBlobManifest(options: {
   }
 
   return out;
+}
+
+/** Returns true if a safe blob key already exists on disk under `dataDir` (including files larger than `SYNC_MAX_BLOB_BYTES`). */
+export async function blobExistsOnDisk(
+  key: string,
+  dataDir: string,
+): Promise<boolean> {
+  if (!isSafeSyncBlobKey(key)) return false;
+
+  try {
+    await stat(join(dataDir, ...key.split('/')));
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Reads one blob by safe key from `dataDir` (or falls back to `blobs` store). */
@@ -644,7 +1521,11 @@ async function buildThreadManifestEntries(
 /** Builds a lightweight manifest of thread versions and blob hashes for diffing before a chunked sync. */
 export async function buildSyncManifest(
   source: Storage,
-  options: {dataDir?: string; blobs?: BlobStore} = {},
+  options: {
+    dataDir?: string;
+    blobs?: BlobStore;
+    blobStatCache?: BlobStatCache;
+  } = {},
 ): Promise<SyncManifest> {
   const listing = source as unknown as Listing;
   const recordCounts: Record<string, number> = {};
@@ -756,7 +1637,12 @@ export async function exportSyncMeta(
   const documents: Record<string, string> = {};
 
   for (const name of docNames) {
-    if (name === 'storage-gc.json' || name.startsWith('linear-cache/'))
+    if (
+      name === 'storage-gc.json' ||
+      name === 'sync-pending-conflicts.json' ||
+      name === 'sync-synced-threads.json' ||
+      name.startsWith('linear-cache/')
+    )
       continue;
     const text = await source.documents.read(name);
     if (text === undefined) continue;
@@ -792,16 +1678,56 @@ export async function importSyncMeta(
   target: Storage,
   meta: SyncMeta,
   mode: 'merge' | 'replace',
-  encrypt?: Pick<SecretCipher, 'encrypt'>,
+  encrypt?: Pick<SecretCipher, 'encrypt'> &
+    Partial<Pick<SecretCipher, 'decrypt'>>,
+  options?: {
+    preferIncoming?: boolean;
+    /**
+     * `meta` is the whole state of the computer `target` is joined with: its folder and worktree paths replace the
+     * saved ones, and the folders and worktrees it removed are dropped. For the server importing a computer's upload.
+     */
+    ownPaths?: boolean;
+  },
 ): Promise<SyncMetaResult> {
-  const result: SyncMetaResult = {records: 0, documents: 0, logEntries: 0};
+  const logStreams: string[] = [];
+  const result: SyncMetaResult = {
+    records: 0,
+    documents: 0,
+    logEntries: 0,
+    logStreams,
+  };
 
   for (const {kind} of WORKSPACE_COLLECTIONS) {
     if (kind === 'selection') continue;
-    const incoming = (meta.collections[kind] ?? []) as {
+    interface RawSyncRec {
       id: string;
       updatedAt?: unknown;
-    }[];
+      workspaceId?: unknown;
+      projectId?: unknown;
+    }
+    const rawIncoming: RawSyncRec[] = (() => {
+      const primary = (meta.collections[kind] ?? []) as RawSyncRec[];
+      if ((kind as string) !== 'workspaces') return primary;
+      const legacy = (meta.collections['projects'] ?? []) as RawSyncRec[];
+      if (legacy.length === 0) return primary;
+      if (primary.length === 0) return legacy;
+      const seen = new Set(primary.map(r => r.id));
+
+      return [...primary, ...legacy.filter(r => !seen.has(r.id))];
+    })();
+
+    const incoming =
+      kind === 'threads'
+        ? rawIncoming.map(r => {
+            if (r.projectId === undefined) return r;
+            const {projectId, ...rest} = r;
+
+            return {
+              ...rest,
+              workspaceId: r.workspaceId || projectId,
+            };
+          })
+        : rawIncoming;
 
     if (mode === 'replace') {
       const existing = (await target.workspace.load(kind)) as {id: string}[];
@@ -812,9 +1738,12 @@ export async function importSyncMeta(
         .filter(id => !incomingIds.has(id));
 
       const toPut =
-        kind === 'projects'
+        (kind as string) === 'workspaces' || (kind as string) === 'projects'
           ? incoming.map(r =>
-              preserveProjectPaths(r as never, existingById.get(r.id) as never),
+              preserveWorkspacePaths(
+                r as never,
+                existingById.get(r.id) as never,
+              ),
             )
           : incoming;
 
@@ -834,9 +1763,21 @@ export async function importSyncMeta(
       }[];
 
       const existingById = new Map(existing.map(r => [r.id, r]));
-      const tombstonesById = new Map(
-        ((await target.tombstones?.(kind)) ?? []).map(t => [t.id, t.deletedAt]),
-      );
+      const tombstonesById = new Map<string, number>();
+
+      for (const t of (await target.tombstones?.(kind)) ?? []) {
+        tombstonesById.set(t.id, t.deletedAt);
+      }
+
+      if ((kind as string) === 'workspaces') {
+        for (const t of (await target.tombstones?.('projects')) ?? []) {
+          const prevDel = tombstonesById.get(t.id);
+
+          if (prevDel === undefined || t.deletedAt > prevDel) {
+            tombstonesById.set(t.id, t.deletedAt);
+          }
+        }
+      }
 
       const toPut: {id: string; updatedAt?: unknown}[] = [];
       const addedIds: string[] = [];
@@ -855,14 +1796,20 @@ export async function importSyncMeta(
           }
 
           toPut.push(
-            kind === 'projects'
-              ? dedupeProjectSources(rec as never).project
+            (kind as string) === 'workspaces' || (kind as string) === 'projects'
+              ? dedupeWorkspaceSources(rec as never).workspace
               : rec,
           );
 
           addedIds.push(rec.id);
-        } else if (kind === 'projects') {
-          const merged = mergeProjectRecord(rec as never, prev as never);
+        } else if (
+          (kind as string) === 'workspaces' ||
+          (kind as string) === 'projects'
+        ) {
+          const merged = mergeWorkspaceRecord(rec as never, prev as never, {
+            ownPaths: options?.ownPaths,
+          });
+
           if (merged) toPut.push(merged);
         } else if (isNewerRecord(rec, prev)) {
           toPut.push(rec);
@@ -883,37 +1830,124 @@ export async function importSyncMeta(
     }
   }
 
-  for (const [name, rawText] of Object.entries(meta.documents)) {
-    if (name.startsWith('linear-cache/')) continue;
-    const text =
-      name === 'auth.json' && encrypt
-        ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
-        : name === 'mod-secrets.json' && encrypt
-          ? transformModSecretsJson(rawText, v =>
-              encrypt.encrypt(unwrapPlain(v)),
-            )
-          : rawText;
+  const docEntries = Object.entries(meta.documents);
 
-    if (mode === 'merge') {
-      const existing = await target.documents.read(name);
+  if (docEntries.length > 0) {
+    const incomingTracked = meta.documents[DOC_SYNC_META] !== undefined;
+    const incomingDocMeta = parseDocSyncMeta(meta.documents[DOC_SYNC_META]);
 
-      if (existing !== undefined) {
-        const merged =
-          name === 'auth.json'
-            ? mergeAuthJson(existing, text)
-            : name === 'settings.json'
-              ? mergeSettingsJson(existing, text)
-              : null;
+    await withDocSyncLock(target.documents, async rawDocs => {
+      const existingDocMeta = parseDocSyncMeta(
+        await rawDocs.read(DOC_SYNC_META),
+      );
 
-        if (merged === null) continue;
-        await target.documents.write(name, merged);
+      const processedDocNames = new Set<string>();
+
+      for (const [name, rawText] of docEntries) {
+        if (
+          name === DOC_SYNC_META ||
+          name === 'sync-pending-conflicts.json' ||
+          name === 'sync-synced-threads.json' ||
+          name.startsWith('linear-cache/')
+        )
+          continue;
+        processedDocNames.add(name);
+        const text =
+          name === 'auth.json' && encrypt
+            ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
+            : name === 'mod-secrets.json' && encrypt
+              ? transformModSecretsJson(rawText, v =>
+                  encrypt.encrypt(unwrapPlain(v)),
+                )
+              : rawText;
+
+        if (mode === 'merge') {
+          const existing = await rawDocs.read(name);
+
+          if (existing !== undefined) {
+            const preferIncoming = Boolean(options?.preferIncoming);
+            const decryptFn = encrypt?.decrypt
+              ? (v: string) => encrypt.decrypt?.(v) ?? v
+              : undefined;
+
+            const syncPair: DocSyncPair = {
+              existing: existingDocMeta.docs[name],
+              incoming: incomingDocMeta.docs[name],
+              incomingTracked,
+            };
+
+            const merged =
+              name === 'auth.json'
+                ? mergeAuthJson(
+                    existing,
+                    text,
+                    preferIncoming,
+                    decryptFn,
+                    syncPair,
+                  )
+                : name === 'settings.json'
+                  ? mergeSettingsJson(existing, text, preferIncoming, syncPair)
+                  : name === 'mod-secrets.json'
+                    ? mergeModSecretsJson(
+                        existing,
+                        text,
+                        preferIncoming,
+                        syncPair,
+                      )
+                    : name === 'view-state.json'
+                      ? mergeViewStateJson(
+                          existing,
+                          text,
+                          preferIncoming,
+                          syncPair,
+                        )
+                      : name === 'mcp/follows.json'
+                        ? mergeFollowsJson(
+                            existing,
+                            text,
+                            preferIncoming,
+                            syncPair,
+                          )
+                        : mergeCollectionDocJson(
+                            name,
+                            existing,
+                            text,
+                            preferIncoming,
+                            syncPair,
+                          );
+
+            if (merged === null) continue;
+            await rawDocs.write(name, merged);
+            result.documents++;
+            continue;
+          }
+        }
+
+        await rawDocs.write(name, text);
         result.documents++;
-        continue;
       }
-    }
 
-    await target.documents.write(name, text);
-    result.documents++;
+      if (mode === 'replace') {
+        if (meta.documents[DOC_SYNC_META] !== undefined) {
+          await rawDocs.write(DOC_SYNC_META, meta.documents[DOC_SYNC_META]);
+        }
+      } else if (meta.documents[DOC_SYNC_META] !== undefined) {
+        // Only merge metadata for documents that were actually part of this import pass.
+        const scopedIncoming = filterDocSyncMeta(
+          incomingDocMeta,
+          processedDocNames,
+        );
+
+        const {merged: mergedMeta, changed: metaChanged} = mergeDocSyncMeta(
+          existingDocMeta,
+          scopedIncoming,
+        );
+
+        if (metaChanged) {
+          await rawDocs.write(DOC_SYNC_META, serializeDocSyncMeta(mergedMeta));
+        }
+      }
+    });
   }
 
   for (const [stream, entries] of Object.entries(meta.logs)) {
@@ -926,45 +1960,193 @@ export async function importSyncMeta(
 
     await target.logs.replace(stream, entries);
     result.logEntries += entries.length;
+    logStreams.push(stream);
   }
 
   return result;
+}
+
+/**
+ * Puts a turn that an app from before logs left cut off into the conversation, which is all that syncs; false while that
+ * app may still be running it.
+ */
+export async function foldOlderTurn(
+  log: Storage['threadLog'],
+  id: string,
+): Promise<boolean> {
+  const journal = await log.journal(id);
+  if (journal.length === 0) return true;
+  if (await log.writtenElsewhere(id, journal)) return false;
+  const version = await log.version(id);
+  const {recovered, ...data} = recoverThread(await log.read(id), journal);
+
+  if (!recovered) {
+    await log.clearJournal(id);
+
+    return true;
+  }
+
+  try {
+    await log.write(id, data, {version, betweenTurns: true});
+
+    return true;
+  } catch (err) {
+    if (err instanceof ThreadMovedError) return false;
+    throw err;
+  }
+}
+
+const turnStarts = ({events}: ThreadData): string[] =>
+  (events ?? []).flatMap(e =>
+    e.type === 'turn.started' ? [`${e.at ?? ''} ${e.text}`] : [],
+  );
+
+/** Whether `copy` goes on from all of `other`'s turns. Two devices never start the same turn. */
+export function hasTurnsOf(copy: ThreadData, other: ThreadData): boolean {
+  const mine = turnStarts(copy);
+
+  return turnStarts(other).every((turn, i) => turn === mine[i]);
+}
+
+/** Tells copies of a thread with different turns apart. */
+export const turnsMark = (thread: ThreadData): string =>
+  sha256Hex(Buffer.from(JSON.stringify(turnStarts(thread))));
+
+/** Threads to send to the other side. The version is read first: a write in between makes it look changed, never unchanged. */
+export async function exportSyncThreads(
+  {threadLog}: Storage,
+  ids: readonly string[],
+): Promise<Required<SyncFetchedThreads>> {
+  const threads: Record<string, ThreadData> = {};
+  const versions: Record<string, number> = {};
+
+  for (const id of ids) {
+    const version = await threadLog.version(id);
+    if (version === 0) continue;
+    versions[id] = version;
+    threads[id] = await threadLog.read(id);
+  }
+
+  return {version: 1, threads, versions};
+}
+
+/** What `exportSyncThreads` would send of each thread, in short. */
+export async function syncThreadMarks(
+  {threadLog}: Storage,
+  ids: readonly string[],
+): Promise<SyncThreadMarks> {
+  const marks: Record<string, SyncThreadMark> = {};
+
+  for (const id of ids) {
+    const version = await threadLog.version(id);
+    if (version === 0) continue;
+    const thread = await threadLog.read(id);
+    marks[id] = {
+      events: thread.events?.length ?? 0,
+      turns: turnsMark(thread),
+      version,
+    };
+  }
+
+  return {version: 1, marks};
 }
 
 /** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
 export async function importSyncThreadBatch(
   target: Storage,
   batch: SyncThreadBatch,
-): Promise<SyncThreadBatchResult> {
-  const toWrite: {id: string; data: ThreadData}[] = [];
-  let skipped = 0;
+): Promise<Required<SyncThreadBatchResult>> {
+  const toWrite: {id: string; data: ThreadData; writer: ThreadWriter}[] = [];
+  const unchangedIds: string[] = [];
+  const conflictedIds: string[] = [];
+
+  const busyIds: string[] = [];
 
   for (const [id, data] of Object.entries(batch.threads)) {
-    if (batch.mode === 'merge' && (await target.threadLog.version(id)) !== 0) {
+    if (!(await foldOlderTurn(target.threadLog, id))) {
+      busyIds.push(id);
+      continue;
+    }
+
+    const version = await target.threadLog.version(id);
+
+    if (batch.mode === 'merge' && version !== 0) {
       const existing = await target.threadLog.read(id);
       const existingLen = existing.events?.length ?? 0;
       const incomingLen = data.events?.length ?? 0;
 
-      if (incomingLen <= existingLen) {
-        skipped++;
+      const base = batch.preferIncoming
+        ? batch.baseEventCounts?.[id]
+        : undefined;
+
+      const baseTurns = batch.baseTurns?.[id];
+      const matchesBase =
+        base === existingLen &&
+        (baseTurns === undefined || baseTurns === turnsMark(existing));
+
+      if (
+        !matchesBase &&
+        (incomingLen < existingLen || !hasTurnsOf(data, existing))
+      ) {
+        conflictedIds.push(id);
+        continue;
+      }
+
+      if (!batch.preferIncoming && incomingLen === existingLen) {
+        unchangedIds.push(id);
         continue;
       }
     }
 
-    toWrite.push({id, data});
+    toWrite.push({id, data, writer: {version, betweenTurns: true}});
   }
 
-  if (toWrite.length > 0) {
-    if (target.threadLog.writeBatch) {
+  const writtenIds: string[] = [];
+
+  const writeAll = async (): Promise<boolean> => {
+    if (!target.threadLog.writeBatch) return false;
+
+    try {
       await target.threadLog.writeBatch(toWrite);
-    } else {
-      for (const {id, data} of toWrite) {
-        await target.threadLog.write(id, data);
+
+      return true;
+    } catch (err) {
+      if (err instanceof ThreadMovedError) return false;
+      throw err;
+    }
+  };
+
+  if (toWrite.length > 0 && (await writeAll())) {
+    writtenIds.push(...toWrite.map(t => t.id));
+  } else {
+    for (const {id, data, writer} of toWrite) {
+      try {
+        await target.threadLog.write(id, data, writer);
+        writtenIds.push(id);
+      } catch (err) {
+        if (!(err instanceof ThreadMovedError)) throw err;
+        busyIds.push(id);
       }
     }
   }
 
-  return {written: toWrite.length, skipped};
+  // For an app that doesn't know of `busyIds`: it keeps both copies.
+  conflictedIds.push(...busyIds);
+  const skippedIds = [...unchangedIds, ...conflictedIds];
+  const versions: Record<string, number> = {};
+  for (const id of [...writtenIds, ...unchangedIds])
+    versions[id] = await target.threadLog.version(id);
+
+  return {
+    written: writtenIds.length,
+    skipped: skippedIds.length,
+    writtenIds,
+    skippedIds,
+    unchangedIds,
+    conflictedIds,
+    busyIds,
+    versions,
+  };
 }
 
 /** Computes which threads and blobs need to be transferred from `source` to `target`. */

@@ -6,14 +6,14 @@ import {Id} from './inputs.ts';
  * A project's opt-in to flows, kept with its board. Cards sent to the board while it's on are tracked by a durable
  * work item; ones already on the board stay on the legacy path, and tracked ones stay tracked once it's off.
  */
-export const ProjectFlowSettings = z.object({
+export const WorkspaceFlowSettings = z.object({
   enabled: z.boolean(),
   /** Nothing new starts for the project's items while set; what already runs carries on. */
   paused: z.boolean().optional(),
   /** Goes up whenever the stages change. Items keep the version they started with. */
   version: z.number().int().min(1),
 });
-export type ProjectFlowSettings = z.infer<typeof ProjectFlowSettings>;
+export type WorkspaceFlowSettings = z.infer<typeof WorkspaceFlowSettings>;
 
 /** What an attempt at a stage can end in. */
 export type FlowOutcome = 'continue' | 'send-back' | 'more-evidence';
@@ -138,7 +138,7 @@ export type FlowItemStatus = 'working' | 'waiting' | 'done' | 'cancelled';
 /** A piece of work going through a flow. It's the record of where the work stands; the board card only shows it. */
 export interface FlowItem {
   id: string;
-  projectId: string;
+  workspaceId: string;
   threadId: string;
   /** The host that runs it: another computer on the same account shows it but never acts on it. */
   hostId: string;
@@ -175,7 +175,7 @@ const Reason = z.string().trim().max(2000).optional();
 const Revision = z.number().int().min(1);
 
 export const ConfigureFlowInput = z.object({
-  projectId: Id,
+  workspaceId: Id,
   enabled: z.boolean().optional(),
   paused: z.boolean().optional(),
 });

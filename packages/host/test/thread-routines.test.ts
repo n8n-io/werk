@@ -202,7 +202,7 @@ test('deleting a thread deletes its schedules, and only its own', async () => {
   mkdirSync(dataDir, {recursive: true});
   mkdirSync(folder, {recursive: true});
   const store = await WorkspaceStore.open(null, dataDir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'repo',
     sources: [{kind: 'folder', path: folder}],
   });

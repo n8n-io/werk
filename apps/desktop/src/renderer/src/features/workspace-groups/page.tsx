@@ -1,7 +1,7 @@
 import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
-  Project,
   Workspace,
+  AppState,
   WorkspaceGroup,
   LinearIssue,
   Worktree,
@@ -74,8 +74,8 @@ import {useProjectLinear} from './use-project-linear';
 
 interface Props {
   todos: TodosState;
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   create: boolean;
 }
 
@@ -104,8 +104,8 @@ function failed(err: unknown) {
 // A saved folder (or cached sidebar status) can predate git init. Only a live
 // answer for this checkout can enable a direct start.
 function useProjectMode(
-  project: Project,
-  workspace: Workspace,
+  project: Workspace,
+  workspace: AppState,
   signature: string,
 ) {
   const candidate = isPlainProject(null, project);
@@ -442,7 +442,7 @@ function Details({
             </TabsList>
             <TabsContent value="Overview" keepMounted className="space-y-5">
               <CatchUp
-                projectId={project.id}
+                workspaceId={project.id}
                 group={group}
                 threads={threads}
                 trees={trees}
@@ -458,7 +458,7 @@ function Details({
                   group.notes,
                   group.description,
                 ])}
-                projectId={project.id}
+                workspaceId={project.id}
                 group={group}
                 threads={threads}
               />
@@ -474,7 +474,7 @@ function Details({
                 <ProjectMemory
                   project={project}
                   group={group}
-                  projects={workspace.projects}
+                  projects={workspace.workspaces}
                   threads={workspace.threads}
                   threadCount={threads.length}
                 />
@@ -515,7 +515,7 @@ function Details({
       )}
       {action === 'delete' && (
         <DeleteProject
-          projectId={project.id}
+          workspaceId={project.id}
           groupId={group.id}
           onClose={() => setAction(undefined)}
         />
@@ -613,7 +613,7 @@ function ProjectForm({
   onClose,
   onCreated,
 }: {
-  project: Project;
+  project: Workspace;
   editing?: WorkspaceGroup;
   groups: WorkspaceGroup[];
   onClose: () => void;
@@ -724,7 +724,7 @@ function MoveWorktrees({
   trees,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   group: WorkspaceGroup;
   trees: Worktree[];
   onClose: () => void;
@@ -800,7 +800,7 @@ function StartWork({
   issue,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   group: WorkspaceGroup;
   issue: LinearIssue | TodoItem;
   onClose: () => void;

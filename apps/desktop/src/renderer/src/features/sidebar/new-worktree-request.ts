@@ -11,27 +11,27 @@ const openers = new Map<string, OpenWorktree>();
 
 /** Called by a git project's places; returns the function that takes it back. */
 export function registerNewWorktree(
-  projectId: string,
+  workspaceId: string,
   open: OpenWorktree,
 ): () => void {
-  openers.set(projectId, open);
+  openers.set(workspaceId, open);
 
   return () => {
-    if (openers.get(projectId) === open) openers.delete(projectId);
+    if (openers.get(workspaceId) === open) openers.delete(workspaceId);
   };
 }
 
 /** Whether the project can start a worktree now: it's a git repository whose places are in the sidebar. */
-export function canNewWorktree(projectId: string): boolean {
-  return openers.has(projectId);
+export function canNewWorktree(workspaceId: string): boolean {
+  return openers.has(workspaceId);
 }
 
 /** Opens the project's new worktree dialog; false when it has none. */
 export function requestNewWorktree(
-  projectId: string,
+  workspaceId: string,
   group?: WorkspaceGroup,
 ): boolean {
-  const open = openers.get(projectId);
+  const open = openers.get(workspaceId);
   open?.(group);
 
   return Boolean(open);
@@ -41,25 +41,25 @@ const managerOpeners = new Map<string, () => void>();
 
 /** Called by a git project's places; returns the function that takes it back. */
 export function registerManageWorktrees(
-  projectId: string,
+  workspaceId: string,
   open: () => void,
 ): () => void {
-  managerOpeners.set(projectId, open);
+  managerOpeners.set(workspaceId, open);
 
   return () => {
-    if (managerOpeners.get(projectId) === open)
-      managerOpeners.delete(projectId);
+    if (managerOpeners.get(workspaceId) === open)
+      managerOpeners.delete(workspaceId);
   };
 }
 
 /** Whether the project can open the worktree manager: it's a git repository or has worktrees. */
-export function canManageWorktrees(projectId: string): boolean {
-  return managerOpeners.has(projectId);
+export function canManageWorktrees(workspaceId: string): boolean {
+  return managerOpeners.has(workspaceId);
 }
 
 /** Opens the project's worktree manager dialog; false when it has none. */
-export function requestManageWorktrees(projectId: string): boolean {
-  const open = managerOpeners.get(projectId);
+export function requestManageWorktrees(workspaceId: string): boolean {
+  const open = managerOpeners.get(workspaceId);
   open?.();
 
   return Boolean(open);

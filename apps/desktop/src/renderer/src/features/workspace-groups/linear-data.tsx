@@ -8,13 +8,13 @@ export type LinearData = Awaited<ReturnType<typeof host.groupLinearIssues>>;
 
 // Workspace snapshots can replace the arrays even if the links haven't changed.
 export function useLinear(
-  projectId: string,
+  workspaceId: string,
   input: Parameters<typeof host.groupLinearIssues>[1] | null,
   delay = input?.query ? 220 : 0,
 ): {data?: LinearData; message?: ReactNode} {
   const key = JSON.stringify(input);
   const [attempt, setAttempt] = useState(0);
-  const request = JSON.stringify([projectId, key, attempt]);
+  const request = JSON.stringify([workspaceId, key, attempt]);
   const [result, setResult] = useState<
     | {request: string; data: LinearData}
     | {request: string; error: string}
@@ -26,7 +26,7 @@ export function useLinear(
     let active = true;
     const timer = setTimeout(() => {
       host
-        .groupLinearIssues(projectId, JSON.parse(key))
+        .groupLinearIssues(workspaceId, JSON.parse(key))
         .then(data => {
           if (active) setResult({request, data});
         })
@@ -39,7 +39,7 @@ export function useLinear(
       active = false;
       clearTimeout(timer);
     };
-  }, [projectId, key, delay, request]);
+  }, [workspaceId, key, delay, request]);
 
   if (!input) return {};
   if (result?.request !== request)

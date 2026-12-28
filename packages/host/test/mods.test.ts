@@ -27,6 +27,7 @@ import {fileStorage} from '../src/data/file-storage.ts';
 import {modHandlers} from '../src/handlers/mod-handlers.ts';
 import {createHost} from '../src/index.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
+import {MOD_LINK_SCRIPT} from '../src/mods/mod-link-script.ts';
 import {
   ModManager,
   type ModManagerDeps,
@@ -76,7 +77,7 @@ async function createHarness(
     name: 'Ops Bot',
     job: 'Watch deploys and report failures.',
     threadId: 'thread-bot-1',
-    projectId: 'proj-bot-1',
+    workspaceId: 'proj-bot-1',
   };
 
   const manager = new ModManager(store, {
@@ -264,7 +265,7 @@ export default {
     name: h.bot.name,
     job: h.bot.job,
     threadId: h.bot.threadId,
-    projectId: h.bot.projectId,
+    workspaceId: h.bot.workspaceId,
     face: 'iris',
     policy: 'ask',
     mcpServers: [],
@@ -719,12 +720,12 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
     emitEvent: payload => {
       emitted.push(payload);
     },
-    projects: () => [{id: 'proj-1', name: 'rokura', dirs: ['/tmp/rokura']}],
+    workspaces: () => [{id: 'proj-1', name: 'rokura', dirs: ['/tmp/rokura']}],
     threads: () => [
       {
         id: 'thread-1',
         title: 'Fix login',
-        projectId: 'proj-1',
+        workspaceId: 'proj-1',
         branch: 'fix/login',
         running: false,
         updatedAt: 1000,
@@ -880,6 +881,7 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
 
   assert.equal(htmlRes.kind, 'html');
   assert.match(htmlRes.html, /tmux sidebar/);
+  assert.ok(htmlRes.html.includes(MOD_LINK_SCRIPT));
   assert.doesNotMatch(htmlRes.html, /openBrowserTab: function/);
 
   const toggled = (await manager.callRpc('rig-panel', 'toggle', undefined)) as {
@@ -972,8 +974,8 @@ test('only active mods with browser.open get browser access in panel and rail HT
       parent: {
         postMessage: (data: unknown) => sent.push(structuredClone(data)),
       },
-      addEventListener: (_type: string, fn: typeof receive) => {
-        receive = fn;
+      addEventListener: (type: string, fn: typeof receive) => {
+        if (type === 'message') receive = fn;
       },
     };
 
@@ -1325,7 +1327,7 @@ test('ctx.threads.draft needs threads.draft and only works while the mod handles
     {},
     {prompt: ' '},
     {prompt: 5},
-    {prompt: 'p', projectId: 1},
+    {prompt: 'p', workspaceId: 1},
     {prompt: 'x'.repeat(50_001)},
   ])
     assert.match(
@@ -1658,14 +1660,14 @@ test('bot sessions expose werk_mods in the werk namespace for list and rpc under
 
     // When mods feature flag is off, werk_mods is not exposed.
     await ctx.settings.update({featureFlags: {mods: false}});
-    const providerOff = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const providerOff = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const werkOff = providerOff.deferred?.find(ns => ns.name === 'werk');
     assert.ok(werkOff);
     assert.equal(werkOff.tools.werk_mods, undefined);
 
     // When mods feature flag is on, bot gets werk_mods in the werk namespace.
     await ctx.settings.update({featureFlags: {mods: true}});
-    const providerOn = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const providerOn = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const werkOn = providerOn.deferred?.find(ns => ns.name === 'werk');
     assert.ok(werkOn);
     assert.match(werkOn.summary ?? '', /calling mod RPC methods/);
@@ -1805,7 +1807,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
       {},
     );
 
-    await ctx.settings.update({featureFlags: {mods: true, scriptMode: true}});
+    await ctx.settings.update({featureFlags: {mods: true}});
 
     const modDir = join(ctx.mods.view().userDir, 'dashboard');
     mkdirSync(modDir, {recursive: true});
@@ -1871,7 +1873,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
       routines: [],
     });
 
-    const botProvider = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const botProvider = await sessionTools(ctx)(bot.workspaceId, bot.threadId);
     const botModel = fakeModel([
       [
         toolCall('find_tools', {namespace: 'werk', tools: ['werk_mods']}, 'c1'),
@@ -2027,7 +2029,7 @@ test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_s
     assert.match(scriptOut.result.reloadErr ?? '', /Invalid arguments/);
 
     // Regular thread under 'ask' policy: rpc runs without prompt, reload asks approval
-    const project = ctx.store.createProject({
+    const project = ctx.store.createWorkspace({
       name: 'TestProj',
       sources: [{kind: 'folder', path: workspaceDir}],
     });
@@ -2213,6 +2215,32 @@ test('drops only the UI items that cannot be shown, and shortens long text', asy
   assert.equal(h.mod().status, 'active');
   assert.equal(h.mod().errorCount, 0);
   assert.match(h.mod().error ?? '', /Couldn't show status pill "object"/);
+  await h.manager.stop();
+});
+
+test('keeps panels out of bot chats unless the mod asks for them', async () => {
+  const h = await startUiMod(`
+    const panel = {title: 'P', render: () => ({})};
+    ctx.ui.registerPanel({...panel, id: 'default'});
+    ctx.ui.registerPanel({...panel, id: 'both', surfaces: ['bot', 'thread', 'bot']});
+    ctx.ui.registerPanel({...panel, id: 'bot', surfaces: ['bot', 'nowhere']});
+    ctx.ui.registerPanel({...panel, id: 'wrong', surfaces: [{}, 'nowhere']});
+    ctx.ui.registerPanel({...panel, id: 'empty', surfaces: []});
+  `);
+
+  assert.deepEqual(
+    Object.fromEntries(
+      h.manager.uiSnapshot().panels.map(p => [p.id, p.surfaces]),
+    ),
+    {
+      default: ['thread'],
+      both: ['thread', 'bot'],
+      bot: ['bot'],
+      wrong: ['thread'],
+      empty: ['thread'],
+    },
+  );
+
   await h.manager.stop();
 });
 
@@ -2462,7 +2490,8 @@ test('adds items to the workspace and Source Control menus and runs the one that
     ['Source'],
   );
 
-  const context = {projectId: 'p1'};
+  const context = {workspaceId: 'p1'};
+  const normalizedContext = {projectId: 'p1', workspaceId: 'p1'};
   assert.deepEqual(
     await h.manager.runUiAction({
       modId: 'probe',
@@ -2470,7 +2499,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
       itemId: 'same',
       context,
     }),
-    ['source', context],
+    ['source', normalizedContext],
   );
 
   assert.deepEqual(
@@ -2480,7 +2509,7 @@ test('adds items to the workspace and Source Control menus and runs the one that
       itemId: 'same',
       context,
     }),
-    ['workspace', context],
+    ['workspace', normalizedContext],
   );
 
   await h.manager.setEnabled('probe', false);
@@ -3067,7 +3096,7 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
     export default {
       onStart(ctx) {
         ctx.extendThreadPrompt(tctx => {
-          return 'Active branch: ' + (tctx.branch ?? 'main') + ' (project ' + tctx.projectId + ')';
+          return 'Active branch: ' + (tctx.branch ?? 'main') + ' (project ' + tctx.workspaceId + ')';
         });
         ctx.tools.register({
           name: 'current_version',
@@ -3123,7 +3152,7 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   // Thread prompt additions
   const promptSections = h.manager.threadPromptAdditions({
     threadId: 't-1',
-    projectId: 'p-1',
+    workspaceId: 'p-1',
     branch: 'feat/mods',
     workspaceDirs: [],
     isBot: false,
@@ -3136,7 +3165,7 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   // Tool namespace & execution
   const namespaces = h.manager.toolNamespaces({
     threadId: 't-1',
-    projectId: 'p-1',
+    workspaceId: 'p-1',
     isBot: false,
   });
 
@@ -3386,6 +3415,112 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
     env: 'staging',
     note: 'Shipped!',
   });
+
+  await h.manager.stop();
+});
+
+test('Mod Tasks API supports workspaceId and deprecated projectId aliases across list, create, update, and returned items', async () => {
+  const wsDir = makeTempDir();
+
+  const items: Array<
+    NonNullable<ReturnType<NonNullable<ModManagerDeps['tasks']>['get']>>
+  > = [];
+
+  const caps = {} as NonNullable<
+    ReturnType<NonNullable<ModManagerDeps['tasks']>['get']>
+  >['capabilities'];
+
+  const h = await createHarness(
+    [{workspaceId: 'ws-1', workspaceName: 'WS 1', dir: wsDir}],
+    {
+      tasks: {
+        list: filter =>
+          items.filter(it => {
+            const target = filter?.workspaceId ?? filter?.projectId;
+
+            return !target || it.workspaceId === target;
+          }),
+        get: id => items.find(it => it.id === id),
+        forThread: () => [],
+        create: async input => {
+          const item = {
+            id: 't1',
+            source: 'local' as const,
+            title: input.title,
+            workspaceId: input.workspaceId,
+            completed: false,
+            plannedFor: null,
+            checklist: [],
+            createdAt: 1,
+            updatedAt: 1,
+            capabilities: caps,
+          };
+
+          items.push(item);
+
+          return item;
+        },
+        update: async input => {
+          const item = items.find(it => it.id === input.id)!;
+
+          if (input.workspaceId !== undefined) {
+            item.workspaceId = input.workspaceId ?? undefined;
+          }
+
+          return item;
+        },
+        linkThread: async () => items[0]!,
+        unlinkThread: async () => items[0]!,
+      },
+    },
+  );
+
+  const modDir = join(h.userDir, 'task-compat');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'task-compat',
+      name: 'Task Compat',
+      description: 'Tests Mod Tasks workspaceId/projectId compat',
+      host: 'host.mjs',
+      permissions: ['tasks.read', 'tasks.write'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('roundtrip', async () => {
+          const created = await ctx.tasks.create({title: 'Legacy create', projectId: 'ws-1'});
+          const updated = await ctx.tasks.update(created.id, {projectId: 'ws-2'});
+          const byWs = ctx.tasks.list({workspaceId: 'ws-2'});
+          const byProj = ctx.tasks.list({projectId: 'ws-2'});
+          return {created, updated, byWs, byProj};
+        });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  const out = (await h.manager.callRpc(
+    'task-compat',
+    'roundtrip',
+    undefined,
+  )) as {
+    created: {workspaceId?: string; projectId?: string};
+    updated: {workspaceId?: string; projectId?: string};
+    byWs: Array<{id: string}>;
+    byProj: Array<{id: string}>;
+  };
+
+  assert.equal(out.created.workspaceId, 'ws-1');
+  assert.equal(out.created.projectId, 'ws-1');
+  assert.equal(out.updated.workspaceId, 'ws-2');
+  assert.equal(out.updated.projectId, 'ws-2');
+  assert.equal(out.byWs.length, 1);
+  assert.equal(out.byProj.length, 1);
 
   await h.manager.stop();
 });

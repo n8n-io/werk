@@ -48,6 +48,8 @@ export function useBotTreeDnd(
   onMove: (id: string, index: number, parentId: string | null) => void,
   options?: {
     maxDepth?: number;
+    /** Every bot, when `bots` is a filtered list, so hidden reports count towards the depth limit. */
+    allBots?: readonly Bot[];
     onExpand?: (id: string) => void;
     onDragChange?: (id: string | null) => void;
     boundsContainer?: () => HTMLElement | null;
@@ -71,6 +73,7 @@ export function useBotTreeDnd(
     rows,
     onMove,
     maxDepth: options?.maxDepth,
+    allBots: options?.allBots,
     onExpand: options?.onExpand,
     onDragChange: options?.onDragChange,
     boundsContainer: options?.boundsContainer,
@@ -83,6 +86,7 @@ export function useBotTreeDnd(
       rows,
       onMove,
       maxDepth: options?.maxDepth,
+      allBots: options?.allBots,
       onExpand: options?.onExpand,
       onDragChange: options?.onDragChange,
       boundsContainer: options?.boundsContainer,
@@ -93,6 +97,7 @@ export function useBotTreeDnd(
     rows,
     onMove,
     options?.maxDepth,
+    options?.allBots,
     options?.onExpand,
     options?.onDragChange,
     options?.boundsContainer,
@@ -135,6 +140,7 @@ export function useBotTreeDnd(
       bots: all,
       rows: allVisible,
       maxDepth: limit,
+      allBots: everyBot,
       boundsContainer,
       scrollContainer,
     } = latest.current;
@@ -192,6 +198,7 @@ export function useBotTreeDnd(
           const updated = computeDropTarget(all, id, anchorRow, 0.9, limit, {
             projectedDepth,
             rows: allVisible,
+            all: everyBot,
           });
 
           return updated.noop ? null : updated;
@@ -215,6 +222,7 @@ export function useBotTreeDnd(
       const target = computeDropTarget(all, id, row, ratio, limit, {
         projectedDepth,
         rows: allVisible,
+        all: everyBot,
       });
 
       return target.noop ? null : target;

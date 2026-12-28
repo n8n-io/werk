@@ -1,7 +1,7 @@
 import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   BotQueuePauseReason,
-  Project,
+  Workspace,
   QueuedMessage,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
@@ -29,10 +29,10 @@ import {
 } from '@/components/composer-tab';
 import {Markdown} from '@/components/markdown';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ProjectGlyph} from '@/features/projects/project-icon';
 import {BotPeersContext} from '@/features/transcript/bot-peers-context';
 import {parseBoardStageMessage} from '@/features/transcript/parse-board-stage-message';
 import {revealIn} from '@/features/transcript/reveal';
+import {ProjectGlyph} from '@/features/workspaces/project-icon';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -62,7 +62,7 @@ export function QueueBar({
   botQueuePauseReason?: BotQueuePauseReason;
   /** To name the project a message from another thread came from. */
   threads?: readonly ThreadSummary[];
-  projects?: readonly Project[];
+  projects?: readonly Workspace[];
   /** The agent is working, so a message can steer it. */
   running: boolean;
   /** A git change waits to run in the thread's place: messages go out after it, and can't be sent ahead of it. */
@@ -206,13 +206,13 @@ function BotQueueHeader({
 function projectOf(
   m: QueuedMessage,
   threads: readonly ThreadSummary[],
-  projects: readonly Project[],
-): Project | undefined {
+  projects: readonly Workspace[],
+): Workspace | undefined {
   if (m.intent?.kind !== 'thread') return undefined;
   const threadId = m.intent.threadId;
   const sender = threads.find(t => t.id === threadId);
 
-  return sender && projects.find(p => p.id === sender.projectId);
+  return sender && projects.find(p => p.id === sender.workspaceId);
 }
 
 /** Whether the text runs past its one line, so the row offers to open it in full. */
@@ -253,7 +253,7 @@ function QueueRow({
   running: boolean;
   held: boolean;
   /** The sending thread's project, for a message from another thread. */
-  project: Project | undefined;
+  project: Workspace | undefined;
   /** Rendered inside the inset bot-queue group tray. */
   nested?: boolean;
   onAction: (id: string, action: QueueAction) => void;
@@ -278,11 +278,12 @@ function QueueRow({
         )
     : undefined;
 
-  const text = from
-    ? stripHandoff(m.text)
-    : boardStage
-      ? boardStage.userPrompt || boardStage.reason || boardStage.prompt
-      : m.text;
+  const text =
+    from && !from.started
+      ? stripHandoff(m.text)
+      : boardStage
+        ? boardStage.userPrompt || boardStage.reason || boardStage.prompt
+        : m.text;
 
   const [open, setOpen] = useState(false);
   const {ref, clipped} = useClipped(text);
@@ -389,11 +390,19 @@ function QueueRow({
         )}
         {from && (
           <span className="text-muted-ink">
-            From{' '}
+            {from.started ? 'Started by ' : 'From '}
             <button
               type="button"
-              title="Open the thread at the card where it sent this"
-              onClick={e => revealIn(from.threadId, text, e.currentTarget)}
+              title={
+                from.started
+                  ? `Open "${from.title}"`
+                  : 'Open the thread at the card where it sent this'
+              }
+              onClick={e =>
+                from.started
+                  ? void host.openThread(from.threadId).catch(() => {})
+                  : revealIn(from.threadId, text, e.currentTarget)
+              }
               className="cursor-pointer text-ink underline-offset-2 hover:underline"
             >
               {from.title}
@@ -405,8 +414,15 @@ function QueueRow({
           <div className="mt-1 type-small text-ink">
             <Markdown text={text} />
           </div>
+        ) : text ? (
+          <span
+            dir="auto"
+            className={open ? 'block [unicode-bidi:plaintext]' : undefined}
+          >
+            {text}
+          </span>
         ) : (
-          text || <span className="text-muted-ink">Attachments only</span>
+          <span className="text-muted-ink">Attachments only</span>
         )}
         {held && !m.steering && !m.interrupting && (
           <span className="text-muted-ink"> · sends after the git change</span>

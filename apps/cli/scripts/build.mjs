@@ -20,6 +20,10 @@ export const {version} = JSON.parse(
   readFileSync(resolve(root, '../desktop/package.json'), 'utf8'),
 );
 
+const isReleaseBuild =
+  process.env.N8N_WERK_RELEASE_BUILD === '1' ||
+  process.env.N8N_LOOP_RELEASE_BUILD === '1';
+
 mkdirSync(dirname(outfile), {recursive: true});
 
 /** `?raw` imports (the host's prompts, styles and scripts) as their text, as Vite and the host's raw-loader load them. */
@@ -65,7 +69,10 @@ await build({
   sourcemap: false,
   logLevel: 'info',
   external,
-  define: {__WERK_VERSION__: JSON.stringify(version)},
+  define: {
+    __WERK_VERSION__: JSON.stringify(version),
+    __RELEASE_BUILD__: JSON.stringify(isReleaseBuild),
+  },
   plugins: [raw],
   banner: {
     js: [

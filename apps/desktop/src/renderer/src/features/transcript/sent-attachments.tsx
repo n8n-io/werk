@@ -71,6 +71,7 @@ export function SentImageChip({
 
   return (
     <span
+      dir="ltr"
       data-image-text={`[Image ${n}]`}
       title={attachment.name}
       role="button"

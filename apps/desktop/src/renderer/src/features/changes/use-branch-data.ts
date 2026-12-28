@@ -131,13 +131,13 @@ export function usePlaceStatus(
 ) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
   const [reloads, setReloads] = useState(0);
-  const projectId = place?.projectId;
+  const workspaceId = place?.workspaceId;
   const pl = place?.placement;
 
   useEffect(() => {
-    if (!projectId || !active) return;
+    if (!workspaceId || !active) return;
     let live = true;
-    host.getWorktreeStatus(projectId, pl).then(
+    host.getWorktreeStatus(workspaceId, pl).then(
       s => live && setStatus(s),
       () => undefined,
     );
@@ -145,7 +145,7 @@ export function usePlaceStatus(
     return () => {
       live = false;
     };
-  }, [projectId, pl, git.version, git.indexVersion, reloads, active]);
+  }, [workspaceId, pl, git.version, git.indexVersion, reloads, active]);
 
   return {
     status,

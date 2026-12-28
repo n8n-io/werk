@@ -1,9 +1,10 @@
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 import type {
   Placement,
-  Project,
-  ThreadSummary,
   Workspace,
+  RepoBranchStatus,
+  ThreadSummary,
+  AppState,
   WorkspaceGroup,
   Worktree,
   WorktreeStatus,
@@ -15,11 +16,11 @@ import type {
  */
 export const sidebarThreads = (
   threads: readonly ThreadSummary[],
-  projectId: string,
+  workspaceId: string,
 ): ThreadSummary[] =>
   threads.filter(
     t =>
-      t.projectId === projectId &&
+      t.workspaceId === workspaceId &&
       !t.archivedAt &&
       !t.automationId &&
       !t.reviewOf &&
@@ -28,7 +29,7 @@ export const sidebarThreads = (
 
 /** Filter only what the column lists. Git operations and workspace pages still use the complete project. */
 export function groupPlaces(
-  project: Project,
+  project: Workspace,
   threads: ThreadSummary[],
   group: WorkspaceGroup,
 ): {visibleWorktrees: Worktree[]; visibleThreads: ThreadSummary[]} {
@@ -100,14 +101,21 @@ export function groupThreadWorktree(
 }
 
 /**
- * What says a project's places changed: a turn finishing, a worktree added or removed. Running threads only count once
- * they settle, so a burst of agents starting doesn't ask git again for every one of them.
+ * What says a project's places changed: a turn finishing, a source or worktree added or removed. Running threads only
+ * count once they settle, so a burst of agents starting doesn't ask git again for every one of them.
  */
 export const placesSignature = (
-  project: Project,
+  project: Workspace,
   threads: readonly ThreadSummary[],
 ): string =>
   [
+    project.sources
+      .map(s =>
+        s.kind === 'folder'
+          ? `${s.id}:${s.kind}:${s.name}:${s.path}:${s.problem ?? ''}`
+          : `${s.id}:${s.kind}:${s.name}:${s.url}:${s.branch ?? ''}:${s.problem ?? ''}`,
+      )
+      .join(),
     project.worktrees
       .map(w => w.id)
       .sort()
@@ -117,25 +125,62 @@ export const placesSignature = (
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
   ].join('|');
 
+/** Persistent fold key for whether a multi-repo main checkout's per-repo list is expanded. */
+export const reposOpenKey = (placement: Placement): string =>
+  `${placement}:repos-open`;
+
+interface MainRepoView {
+  /** More than one git repository is in the checkout. */
+  multiRepo: boolean;
+  /** Repositories are checked out on different branches. */
+  split: boolean;
+  /** Whether the user can toggle the per-repo list (multi-repo on a shared branch). */
+  canToggleRepos: boolean;
+  /** Whether the per-repo list is currently visible under the main checkout header. */
+  showRepos: boolean;
+  /** Whether the branch tooltip should include the per-repo breakdown. */
+  showRepoTooltip: boolean;
+}
+
+/**
+ * Decides how a multi-repo main checkout header displays its repositories:
+ * - When repos are on different branches (`split`), the per-repo list is always shown.
+ * - When all repos share one branch (`!split`), the user can expand/collapse the per-repo list via `reposOpen`.
+ * - Whenever there are multiple repos, the hover tooltip lists every repo and its branch.
+ */
+export function mainRepoView(
+  hasGit: boolean,
+  repos: readonly Pick<RepoBranchStatus, 'branch'>[],
+  reposOpen: boolean,
+): MainRepoView {
+  const multiRepo = hasGit && repos.length > 1;
+  const split = multiRepo && new Set(repos.map(r => r.branch)).size > 1;
+  const canToggleRepos = multiRepo && !split;
+  const showRepos = multiRepo && (split || reposOpen);
+  const showRepoTooltip = multiRepo;
+
+  return {multiRepo, split, canToggleRepos, showRepos, showRepoTooltip};
+}
+
 /**
  * The machine holding a project's own checkout, whose git decides whether the project has places and names its
  * threads: this computer, or on a cloud-only server (no computer of its own) the project's cloud machine.
  */
-export const homePlacement = (workspace: Workspace): Placement =>
+export const homePlacement = (workspace: AppState): Placement =>
   workspace.local === false ? 'cloud' : 'local';
 
 /** Whether the project has a remote git repo identity (synced from another host or added as a repo) or a cloud machine. */
-export const hasProjectCloudGit = (project: Project): boolean =>
+export const hasProjectCloudGit = (project: Workspace): boolean =>
   project.cloud?.state === 'ready' ||
   project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
 
 /** Plain projects group threads directly, without branches or worktrees. */
 export const isPlainProject = (
   status: WorktreeStatus | null,
-  project: Project,
+  project: Workspace,
 ): boolean =>
   status?.git !== true &&
-  usesProjectThreads(project) &&
+  usesWorkspaceThreads(project) &&
   project.cloud?.state !== 'ready';
 
 /** Whether a place tree's main checkout needs its own collapsible header row. Without git or worktrees, the top machine switch already names Local vs Cloud. */
@@ -175,7 +220,7 @@ export function cloudSidebarView({
  *   worktree threads, so synced local threads remain visible and navigable underneath.
  */
 export function cloudFallbackThreads(
-  project: Project,
+  project: Workspace,
   threads: readonly ThreadSummary[],
   cloudReady: boolean,
 ): ThreadSummary[] {

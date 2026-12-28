@@ -19,6 +19,7 @@ import {
   SHORTCUT_IDS,
   chordMatches,
   matchesShortcut,
+  shortcutChords,
   shortcutKeys,
   tabSwitch,
 } from '../src/shared/shortcuts.ts';
@@ -27,8 +28,7 @@ const SRC = join(import.meta.dirname, '..', 'src');
 
 /** Files that check modifier keys without the shortcut table, and why that's fine. Keep it short. */
 const NOT_SHORTCUTS: Record<string, string> = {
-  'renderer/src/lib/transcript-links.ts':
-    'a modified click opens a link elsewhere',
+  'renderer/src/lib/web-links.ts': 'a modified click opens a link elsewhere',
   'renderer/src/features/sidebar/pr-mark.tsx':
     'a modified click opens the PR on GitHub instead of in-app',
   'renderer/src/features/terminal/terminal-links.ts':
@@ -544,5 +544,115 @@ test("Vim-style navigation's default keys are none of the app's shortcuts, on ea
     'scroll.halfDown C-d: split-right',
     'scroll.halfDown C-d: split-right (web)',
     'scroll.pageDown C-f: find',
+    'scroll.pageUp C-b: toggle-sidebar',
+    'scroll.pageUp C-b: toggle-sidebar (web)',
   ]);
+});
+
+/** Keys a browser keeps for itself (a page never sees them), per platform: closing, opening and switching tabs and windows. */
+const BROWSER_KEYS: Record<'mac' | 'win', KeyPress[]> = (() => {
+  const press = (
+    key: string,
+    code: string,
+    mods: {meta?: boolean; ctrl?: boolean; shift?: boolean},
+  ): KeyPress => ({
+    key: mods.shift && key.length === 1 ? key.toUpperCase() : key,
+    code,
+    metaKey: Boolean(mods.meta),
+    ctrlKey: Boolean(mods.ctrl),
+    altKey: false,
+    shiftKey: Boolean(mods.shift),
+  });
+
+  const letters = [
+    ['w', 'KeyW'],
+    ['n', 'KeyN'],
+    ['t', 'KeyT'],
+  ] as const;
+
+  const each = (mod: 'meta' | 'ctrl', extra: [string, string][]) =>
+    [...letters, ...extra].flatMap(([key, code]) => [
+      press(key, code, {[mod]: true}),
+      press(key, code, {[mod]: true, shift: true}),
+    ]);
+
+  return {
+    mac: [
+      ...each('meta', [['q', 'KeyQ']]),
+      press('Tab', 'Tab', {ctrl: true}),
+      press('Tab', 'Tab', {ctrl: true, shift: true}),
+    ],
+    win: [
+      ...each('ctrl', [['Tab', 'Tab']]),
+      press('F4', 'F4', {ctrl: true}),
+      press('PageUp', 'PageUp', {ctrl: true}),
+      press('PageDown', 'PageDown', {ctrl: true}),
+    ],
+  };
+})();
+
+test('no shortcut on the web asks for a key the browser keeps for itself', () => {
+  const clashes: string[] = [];
+
+  for (const id of SHORTCUT_IDS)
+    for (const mac of [true, false])
+      for (const chord of shortcutChords(id, {mac, local: false})) {
+        // A quiet chord is a leniency, there for a browser that lets the key through.
+        if (chord.quiet) continue;
+        for (const e of BROWSER_KEYS[mac ? 'mac' : 'win'])
+          if (chordMatches(chord, e))
+            clashes.push(
+              `${id} on ${mac ? 'macOS' : 'Windows/Linux'}: ${e.code}`,
+            );
+      }
+
+  assert.deepEqual(clashes, []);
+});
+
+test('no Ctrl+Alt shortcut off macOS is matched by position, where AltGr types letters', () => {
+  // Windows reports AltGr as Ctrl+Alt: AltGr+Z types ż on a Polish layout, which a Ctrl+Alt+Z by position would take.
+  const byPosition: string[] = [];
+  for (const id of SHORTCUT_IDS)
+    for (const local of [true, false])
+      for (const chord of shortcutChords(id, {mac: false, local}))
+        if (
+          chord.mods.includes('ctrl') &&
+          chord.mods.includes('alt') &&
+          chord.codes?.some(code => /^(Key|Digit)/.test(code))
+        )
+          byPosition.push(id);
+
+  assert.deepEqual([...new Set(byPosition)], []);
+});
+
+test('no two shortcuts share a chord where they both listen', () => {
+  // Same chord, same platform, same build: the first handler would swallow the other.
+  const seen = new Map<string, string>();
+  const dupes: string[] = [];
+  const SCOPED = new Set(['terminal', 'editor', 'vim', 'composer']);
+
+  for (const id of SHORTCUT_IDS) {
+    if (SCOPED.has(SHORTCUTS[id].category)) continue;
+
+    for (const mac of [true, false])
+      for (const local of [true, false])
+        for (const chord of shortcutChords(id, {mac, local})) {
+          const keys = [
+            ...(chord.chars ?? []).map(c => c.toLowerCase()),
+            ...(chord.codes ?? []),
+          ];
+
+          for (const k of keys) {
+            const sig = [mac, local, [...chord.mods].sort().join('+'), k].join(
+              ' ',
+            );
+
+            const other = seen.get(sig);
+            if (other && other !== id) dupes.push(`${other} / ${id}: ${sig}`);
+            else seen.set(sig, id);
+          }
+        }
+  }
+
+  assert.deepEqual([...new Set(dupes)], []);
 });

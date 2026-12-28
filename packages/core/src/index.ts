@@ -29,10 +29,10 @@ export {
 } from './control/capabilities/history-tool.ts';
 export type {
   OtherPlace,
-  ProjectHost,
-  ProjectPlan,
-  ProjectPlanInput,
-} from './control/capabilities/app/project-tool.ts';
+  WorkspaceHost,
+  WorkspacePlan,
+  WorkspacePlanInput,
+} from './control/capabilities/app/workspace-tool.ts';
 export {norm, pick} from './control/capabilities/app/pick.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export {
@@ -73,6 +73,27 @@ export {
   isBifrostAdapterSupported,
   normalizeBifrostGatewayURL,
 } from './intelligence/models/bifrost.ts';
+export {withOpenAICompatibleDialect} from './intelligence/models/adapters/openai-compatible.ts';
+export {
+  configFromOpenAICompatibleModel,
+  discoverOpenAICompatibleModels,
+  endpointPrice,
+} from './intelligence/models/openai-compatible-discovery.ts';
+export {
+  detectLocalProviders,
+  discoverLMStudioModels,
+  discoverOllamaModels,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
+  LMSTUDIO_PROVIDER_ID,
+  LOCAL_PROVIDERS,
+  type LocalProviderDef,
+  localProviderDef,
+  nativeApiRoot,
+  normalizeLocalBaseURL,
+  OLLAMA_PROVIDER_ID,
+} from './intelligence/models/local-providers.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,
@@ -93,13 +114,19 @@ export {
   subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
 export {
+  ChatGptCallbackInputError,
+  type ChatGptManualCompleteResult,
+  type ChatGptManualSignInSession,
   type ChatGptOAuth,
   chatGptOAuthSchema,
   chatgptRefresh,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  resetChatGptJwksCache,
   createChatGptFetch,
   discoverChatGptSubscriptionModels,
   parseChatGptOAuth,
+  startChatGptManualSignIn,
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {
   type ClaudeCliAuth,
@@ -109,6 +136,7 @@ export {
   claudeChildEnv,
   claudeCliAuthSchema,
   claudeCliRefresh,
+  claudeInstallHint,
   claudeInvocation,
   claudePickerModels,
   claudeSignIn,
@@ -119,6 +147,15 @@ export {
   resolveClaudeCli,
 } from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
+export {
+  mergeHeaders,
+  validateCustomHeaders,
+} from './intelligence/models/headers.ts';
+export {
+  clearUnsupportedTemperatureCache,
+  isUnsupportedTemperatureError,
+  temperatureFallbackMiddleware,
+} from './intelligence/models/adapters/temperature-fallback.ts';
 export {
   cleanCommitMessage,
   generateCommitMessage,
@@ -156,7 +193,10 @@ export {
   generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
-export {testModelConnection} from './intelligence/models/test-connection.ts';
+export {
+  ModelUnavailableError,
+  testModelConnection,
+} from './intelligence/models/test-connection.ts';
 export {
   type BotDraft,
   generateBotDraft,
@@ -264,10 +304,14 @@ export {
   formatAttributionLabel,
 } from './intelligence/context/commit-attribution.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
+export type {TurnOptions} from './control/loop/session-options.ts';
 export {REVIEW_PROFILE} from './control/review-profile.ts';
 export type {AgentRole} from './intelligence/context/system-prompt.ts';
-export type {AskApproval} from './control/policy/approval-flow.ts';
-export type {Checkpoint} from './control/loop/types.ts';
+export type {
+  AskApproval,
+  AskedQuestion,
+} from './control/policy/approval-flow.ts';
+export type {Checkpoint, OpenTurn} from './control/loop/types.ts';
 export {
   type ExtraTools,
   mergeProviders,

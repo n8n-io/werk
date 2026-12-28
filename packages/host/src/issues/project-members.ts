@@ -24,14 +24,14 @@ export function isProjectMember(
   ctx: Pick<AppContext, 'cloudHidden'>,
   t: ThreadMeta,
   scope: {
-    projectId: string;
+    workspaceId: string;
     groupId: string;
     /** The project's worktrees, as the caller counts them (e.g. without cloud-hidden ones). */
     worktreeIds: {has(id: string): boolean};
   },
 ): boolean {
   return (
-    t.projectId === scope.projectId &&
+    t.workspaceId === scope.workspaceId &&
     !t.archivedAt &&
     !t.privateTo &&
     !t.fromBot &&

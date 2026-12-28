@@ -148,7 +148,7 @@ export async function collectDiagnosticReport(
   const credentials = ctx.settings?.credentials ?? [];
   const models = ctx.settings?.models ?? [];
   const servers = ctx.mcp?.view?.().servers ?? [];
-  const projects = ctx.store?.projects ?? [];
+  const projects = ctx.store?.workspaces ?? [];
   const threads = ctx.store?.threads ?? [];
 
   const projectFolders = projects.flatMap(p =>

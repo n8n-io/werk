@@ -11,8 +11,6 @@ import {catalogTools, type ToolNamespace} from './tools/tool-catalog.ts';
 export interface ToolProvider {
   /** Offered to the model with every request. */
   tools: Tools;
-  /** When true, omit the core built-in file/command tools (e.g. script mode replaces them with `run_script`). */
-  omitBuiltins?: boolean;
   /** Loaded only when the model looks them up in the tool catalog. */
   deferred?: ToolNamespace[];
   /**
@@ -77,11 +75,9 @@ export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
 
   const notes = parts.flatMap(p => p.notes ?? []);
   const watchers = parts.flatMap(p => (p.onChange ? [p.onChange] : []));
-  const omitBuiltins = parts.some(p => p.omitBuiltins);
 
   return {
     tools: Object.assign({}, ...parts.map(p => p.tools)),
-    ...(omitBuiltins ? {omitBuiltins: true} : {}),
     ...(deferred.length ? {deferred} : {}),
     ...(liveDeferreds.length
       ? {liveDeferred: () => liveDeferreds.flatMap(fn => fn())}
@@ -116,7 +112,7 @@ export function assembleTools(
     ? catalogTools(provider.deferred ?? [], provider.liveDeferred)
     : {};
 
-  const sets = [provider.tools, catalog, provider.omitBuiltins ? {} : builtins];
+  const sets = [provider.tools, catalog, builtins];
 
   const dupes = clashes(sets);
   if (dupes.length) throw new ToolNameClash(dupes);

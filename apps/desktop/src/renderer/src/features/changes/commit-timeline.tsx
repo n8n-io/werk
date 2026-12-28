@@ -293,14 +293,14 @@ function TimelineCommitRow({
 /** The base the branch is compared against: a command-menu popover over the project's remote branches, remembered per project. */
 export function CompareBase({
   variant = 'inline',
-  projectId,
+  workspaceId,
   placement,
   log,
   value: saved,
   onChange,
 }: {
   variant?: 'inline' | 'field';
-  projectId: string;
+  workspaceId: string;
   placement: 'local' | 'cloud';
   log: BranchLog;
   value: string | null;
@@ -392,7 +392,7 @@ export function CompareBase({
         setActive(0);
         setBranches(null);
         void host
-          .listBranches(projectId, '', placement)
+          .listBranches(workspaceId, '', placement)
           .then(list => setBranches(list.filter(b => b.kind === 'remote')))
           .catch(() => setBranches([]));
       }}
@@ -415,7 +415,7 @@ export function CompareBase({
       ) : (
         <PopoverTrigger
           title={`Change the branch to compare with (${log.base})`}
-          className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
+          className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-floor-hover hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
         >
           <span className="truncate">{log.base}</span>
           <ChevronDownIcon size={10} className="shrink-0 opacity-70" />

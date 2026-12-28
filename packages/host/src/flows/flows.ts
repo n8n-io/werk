@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import type {CoreEvent, MessageIntent} from '@n8n-werk/protocol';
 import {
   type MoveBoardCardResult,
-  projectBoardStages,
+  workspaceBoardStages,
   type ThreadBoardState,
 } from '@n8n-werk/protocol/host-api/board';
 import type {
@@ -27,7 +27,8 @@ import {
   stageBotsFor,
   stageTurnMessage,
 } from '../board/stages';
-import type {StoredProject, ThreadMeta} from '../stores/workspace-store';
+import type {StoredWorkspace, ThreadMeta} from '../stores/workspace-store';
+import {messageOf} from '../threads/inbox-items';
 import {
   cancelItem,
   checkInReviewer,
@@ -174,7 +175,7 @@ export class Flows {
   }
 
   /** Whether a card sent to the board now is tracked by a flow. Cloud threads aren't yet: only this computer runs them. */
-  tracks(project: StoredProject, placement: string): boolean {
+  tracks(project: StoredWorkspace, placement: string): boolean {
     return Boolean(project.board?.flow?.enabled) && placement === 'local';
   }
 
@@ -192,7 +193,7 @@ export class Flows {
   /** Puts a thread on the board as a tracked item and starts its first stage. */
   async begin(input: {
     thread: ThreadMeta;
-    project: StoredProject;
+    project: StoredWorkspace;
     stageId: string;
     /** The user's task, for a card made on the board. */
     objective?: string;
@@ -214,13 +215,13 @@ export class Flows {
   }: Parameters<Flows['begin']>[0]): Promise<FlowItem> {
     const change = startItem(
       {
-        projectId: project.id,
+        workspaceId: project.id,
         threadId: thread.id,
         hostId: this.hostId,
         title: thread.title,
         ...(objective !== undefined && {objective}),
         flow: flowFromStages(
-          projectBoardStages(project.board),
+          workspaceBoardStages(project.board),
           project.board?.flow?.version ?? 1,
         ),
         stageId,
@@ -398,6 +399,8 @@ export class Flows {
     await this.recover(itemId);
     await this.refresh(itemId, true);
     await this.reviewIfDone(itemId);
+    // A message that couldn't start a turn went back to waiting, for someone to try again.
+    this.ctx.queue.resume(this.need(itemId).item.threadId);
   }
 
   private async refresh(itemId: string, askFailed: boolean): Promise<void> {
@@ -426,10 +429,10 @@ export class Flows {
     this.ctx.broadcastWorkspace();
   }
 
-  async cancelProject(projectId: string): Promise<void> {
+  async cancelWorkspace(workspaceId: string): Promise<void> {
     for (const {item} of this.store.all())
       if (
-        item.projectId === projectId &&
+        item.workspaceId === workspaceId &&
         item.hostId === this.hostId &&
         isOpen(item)
       )
@@ -448,12 +451,12 @@ export class Flows {
   async configure(input: ConfigureFlowInput): Promise<void> {
     this.requireEnabled();
     const {store} = this.ctx;
-    const board = store.project(input.projectId)?.board;
+    const board = store.workspace(input.workspaceId)?.board;
     if (!board) throw new Error('Set up the board first.');
     const {paused: was, ...flow} = board.flow ?? {enabled: false, version: 1};
     const paused = input.paused ?? was;
 
-    store.updateBoard(input.projectId, {
+    store.updateBoard(input.workspaceId, {
       ...board,
       flow: {
         ...flow,
@@ -467,7 +470,7 @@ export class Flows {
 
     for (const {item} of this.store.all())
       if (
-        item.projectId === input.projectId &&
+        item.workspaceId === input.workspaceId &&
         item.hostId === this.hostId &&
         isOpen(item)
       )
@@ -653,10 +656,10 @@ export class Flows {
         }
 
         const thread = this.ctx.store.thread(item.threadId);
-        const project = this.ctx.store.project(item.projectId);
+        const project = this.ctx.store.workspace(item.workspaceId);
 
         // The card's thread or board went away before the item could be closed.
-        if (!project?.board || thread?.projectId !== item.projectId) {
+        if (!project?.board || thread?.workspaceId !== item.workspaceId) {
           await this.cancel(item.id);
           continue;
         }
@@ -672,8 +675,8 @@ export class Flows {
   }
 
   /**
-   * Works out what still has to be sent. The message queue doesn't outlive the app, so an action handed over before a
-   * stop may or may not have arrived: the thread's own history tells, and only what isn't in it is sent again.
+   * Works out what still has to be sent. An action handed over before a stop may wait in the thread's queue or its
+   * inbox, or be in its history. Only what is in none of them is sent again.
    */
   private async recover(itemId: string): Promise<void> {
     await this.store.exclusive(itemId, async () => {
@@ -743,6 +746,7 @@ export class Flows {
       const events = await threads.events(item.threadId);
       const got =
         queue.list(item.threadId).some(m => has(m.intent)) ||
+        (await this.unread(item.threadId)).some(has) ||
         events.some(
           e =>
             (e.type === 'turn.started' || e.type === 'turn.steered') &&
@@ -764,6 +768,19 @@ export class Flows {
     return askAgain(action, waiting);
   }
 
+  /** What the messages saved for a thread are about that it hasn't read yet, apart from the queued ones. */
+  private async unread(
+    threadId: string,
+  ): Promise<(MessageIntent | undefined)[]> {
+    const items = await this.ctx.store.runs.inbox(threadId);
+
+    return items.flatMap(i => {
+      const message = i.held ? undefined : messageOf(i);
+
+      return message ? [message.intent] : [];
+    });
+  }
+
   /** Whether a reviewer still has the question: waiting in its queue, gathered by its trigger, or in a turn cut short. */
   private async asked(botId: string, {attemptId}: FlowAction) {
     const {bots, threads, queue} = this.ctx;
@@ -777,6 +794,7 @@ export class Flows {
 
     if (this.ctx.isStartingTurn(bot.threadId)) return true;
     if (queue.list(bot.threadId).some(m => about(m.intent))) return true;
+    if ((await this.unread(bot.threadId)).some(about)) return true;
     if (
       bot.triggers?.some(t =>
         t.gathered?.events.some(e => e.fields.attempt === attemptId),
@@ -786,10 +804,12 @@ export class Flows {
 
     const events = await threads.events(bot.threadId);
     if (!attemptsReviewed(events).includes(attemptId)) return false;
-    const last = events.findLast(e => e.type === 'turn.finished');
+    const last = events.findLast(
+      e => e.type === 'turn.started' || e.type === 'turn.finished',
+    );
 
-    // Only a turn that was cut off carries on by itself. One that ended without its answer being saved has to be made
-    // again: what it said to the thread may be lost.
+    // Only a turn that was cut off carries on by itself: it has no end yet. One that ended without its answer being
+    // saved has to be made again: what it said to the thread may be lost.
     return (
       threads.running(bot.threadId) ||
       last?.type !== 'turn.finished' ||
@@ -805,7 +825,7 @@ export class Flows {
     return (
       !isOpen(item) ||
       Boolean(item.paused) ||
-      Boolean(store.project(item.projectId)?.board?.flow?.paused) ||
+      Boolean(store.workspace(item.workspaceId)?.board?.flow?.paused) ||
       item.hostId !== this.hostId ||
       !thread ||
       Boolean(thread.archivedAt) ||
@@ -857,7 +877,7 @@ export class Flows {
     const sentBack = attempt.cause === 'sent-back';
     const boardState = buildBoardStateSnapshot(
       ctx,
-      item.projectId,
+      item.workspaceId,
       item.flow.stages,
       stage.id,
       checkIn ? 'bots checked in' : sentBack ? 'sent-back' : 'working',
@@ -967,7 +987,7 @@ export class Flows {
     const {threadId} = item;
     const worktreeId = store.thread(threadId)?.worktreeId;
     const worktree = store
-      .project(item.projectId)
+      .workspace(item.workspaceId)
       ?.worktrees?.find(w => w.id === worktreeId);
 
     const branch = worktree?.repos[0]?.branch ?? worktree?.name ?? null;
@@ -1003,14 +1023,14 @@ export class Flows {
   }
 
   private reviewers(item: FlowItem) {
-    return stageBotsFor(this.ctx, item.projectId, item.stageId);
+    return stageBotsFor(this.ctx, item.workspaceId, item.stageId);
   }
 
   /** Whether the board has a gate at the item's stage today, even if its own version of the flow doesn't. */
   private gatedNow(item: FlowItem): boolean {
-    const board = this.ctx.store.project(item.projectId)?.board;
+    const board = this.ctx.store.workspace(item.workspaceId)?.board;
 
-    return projectBoardStages(board).some(
+    return workspaceBoardStages(board).some(
       s => s.id === item.stageId && s.gate === 'you',
     );
   }

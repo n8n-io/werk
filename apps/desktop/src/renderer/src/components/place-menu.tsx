@@ -1,4 +1,4 @@
-import type {Placement, Project} from '@n8n-werk/protocol/host-api/types';
+import type {Placement, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {GitBranchIcon, GitForkIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
@@ -45,12 +45,13 @@ export function PlaceMenu({
   triggerClassName,
   children,
 }: {
-  project: Project;
+  project: Workspace;
   worktreeId: string | null;
   placement: Placement;
   /** Label for the main checkout row: its branch name, or Local/Cloud when unknown. */
   mainLabel: string;
-  onPlace: (worktreeId: string | null) => void;
+  /** Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   onNewWorktree?: () => void;
   /**
    * "A new worktree from <base>": a worktree of its own made when the first message is sent, its branch named for you.
@@ -103,8 +104,7 @@ export function PlaceMenu({
           value={fresh?.on && !worktreeId ? FRESH : (worktreeId ?? '')}
           onValueChange={v => {
             if (v === FRESH) {
-              fresh?.onPick(true);
-              if (worktreeId) onPlace(null);
+              if (!worktreeId || onPlace(null, true)) fresh?.onPick(true);
 
               return;
             }

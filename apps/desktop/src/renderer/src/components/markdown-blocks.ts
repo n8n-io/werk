@@ -120,9 +120,9 @@ export function markdownBlocks(text: string): string[] {
 }
 
 /** A bold phrase that ends like a title or label ("For engineers:", "Split Settings."), not mid-sentence. */
-const LEAD_END = /[.:!?)。：！？]\s*$/;
+const LEAD_END = /[.:!?)。：！？؟]\s*$/;
 /** Punctuation that attaches to the preceding word and should never be stranded on a new line after `</strong>`. */
-const ATTACHED_PUNCT = /^[,.;:!?)\]—–'’”。，、；：！？）」】]/;
+const ATTACHED_PUNCT = /^[,.;:!?)\]—–'’”。，、；：！？؟،؛）」】]/;
 
 export interface HastNode {
   type: string;

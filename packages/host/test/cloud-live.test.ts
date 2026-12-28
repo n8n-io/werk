@@ -60,51 +60,51 @@ test(
       gitToken: env.GIT_TOKEN,
     });
 
-    await h.createProject({
+    await h.createWorkspace({
       name: 'Live',
       sources: [{kind: 'folder', path: work}],
     });
 
-    const projectId = ctx.store.activeProjectId!;
+    const workspaceId = ctx.store.activeWorkspaceId!;
 
     try {
-      const candidates = await h.cloudSecretCandidates(projectId);
+      const candidates = await h.cloudSecretCandidates(workspaceId);
       assert.ok(candidates.some(c => c.path === '.env.local' && c.ignored));
-      ctx.store.updateCloud(projectId, {
+      ctx.store.updateCloud(workspaceId, {
         state: 'ready',
         secretFiles: ['.env.local'],
       });
 
       // A real machine starts, clones the repo and gets the secret file outside git.
-      const machine = ctx.cloud.machine(projectId);
+      const machine = ctx.cloud.machine(workspaceId);
       await machine.ready();
       const out = await machine.exec('cat .env.local; git status --porcelain');
       assert.match(out.output, /LIVE_TEST_KEY=abc/);
       assert.doesNotMatch(out.output, /\.env\.local/);
 
       // Branch picker reads the machine's branches.
-      const branches = await h.listBranches(projectId, '', 'cloud');
+      const branches = await h.listBranches(workspaceId, '', 'cloud');
       assert.ok(
         JSON.stringify(branches).includes(base),
         JSON.stringify(branches),
       );
 
       // A cloud worktree is made on the machine.
-      const cw = await h.createWorktree(projectId, {
+      const cw = await h.createWorktree(workspaceId, {
         branch: `loop-live-${Date.now()}`,
         placement: 'cloud',
       });
 
-      const status = await h.getWorktreeStatus(projectId, 'cloud');
+      const status = await h.getWorktreeStatus(workspaceId, 'cloud');
       assert.ok(status.worktrees[cw.worktreeId!]);
 
       // A local worktree with an unpushed commit and a draft file goes to the machine intact.
-      const lw = await h.createWorktree(projectId, {
+      const lw = await h.createWorktree(workspaceId, {
         branch: `loop-live-fix-${Date.now()}`,
       });
 
       const lwPath = ctx.store
-        .project(projectId)!
+        .workspace(workspaceId)!
         .worktrees!.find(w => w.id === lw.worktreeId)!.repos[0]!.path;
 
       git(lwPath, 'config', 'user.email', 't@t');
@@ -114,13 +114,13 @@ test(
       git(lwPath, 'commit', '-m', 'live: local commit');
       writeFileSync(join(lwPath, 'loop-draft.txt'), 'draft\n');
 
-      const sent = await h.sendWorktreeToCloud(projectId, lw.worktreeId!);
+      const sent = await h.sendWorktreeToCloud(workspaceId, lw.worktreeId!);
       assert.match(sent.message, /1 unpushed commit/);
       const cloudPath = ctx.store
-        .project(projectId)!
+        .workspace(workspaceId)!
         .worktrees!.find(w => w.id === sent.worktreeId)!.repos[0]!.path;
 
-      const g = ctx.cloud.git(projectId).g;
+      const g = ctx.cloud.git(workspaceId).g;
       assert.match(
         await g.git(cloudPath, ['log', '--oneline', '-3']),
         /live: local commit/,
@@ -144,7 +144,7 @@ test(
       ]);
 
       const back = await h.openCloudWorktreeLocally(
-        projectId,
+        workspaceId,
         sent.worktreeId!,
       );
 
@@ -153,7 +153,7 @@ test(
     } finally {
       // Always delete the machine, even when an assertion failed. Nothing is pushed to the repo.
       try {
-        await h.resetCloud(projectId);
+        await h.resetCloud(workspaceId);
       } catch (e) {
         console.error('reset failed', e);
       }

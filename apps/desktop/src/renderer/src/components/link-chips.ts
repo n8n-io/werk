@@ -1,5 +1,7 @@
 import {type ClipboardEvent, type RefObject, useEffect} from 'react';
 
+import {serializeFileChipFragment} from '@/features/comments/reply-copy';
+
 /**
  * A short label for a link: its page title when known, else the domain and a short path, e.g. `eu.hex.tech/…/logic`.
  * The full URL is never replaced in what's sent or stored; this only changes how it's shown.
@@ -41,11 +43,16 @@ export const linkChipClass = {
   arrow: 'ml-1 text-[0.85em]',
 };
 
-// Sent image chips (data-image-text) copy as their `[Image n]`, the way link chips copy as their URL.
-const CHIP_SELECTOR = '[data-link-url], [data-url], [data-image-text]';
+// Sent image chips (data-image-text) and short file chips (data-file-path) copy as their full value.
+const CHIP_SELECTOR =
+  '[data-link-url], [data-url], [data-image-text], [data-file-path]';
 
 const chipUrl = (chip: HTMLElement) =>
-  chip.dataset.linkUrl ?? chip.dataset.url ?? chip.dataset.imageText ?? '';
+  chip.dataset.linkUrl ??
+  chip.dataset.url ??
+  chip.dataset.imageText ??
+  chip.dataset.filePath ??
+  '';
 
 /** Plain text of the selection inside `root`, with every link chip it touches written as its full URL. */
 function selectedTextWithUrls(root: HTMLElement): string | null {
@@ -79,6 +86,41 @@ export function copyWithUrls(e: ClipboardEvent<HTMLElement>): boolean {
   if (text === null) return false;
   e.preventDefault();
   e.clipboardData.setData('text/plain', text);
+
+  return true;
+}
+
+/**
+ * Fallback onCopy for Markdown rendered outside a transcript reply: expands shortened file chips
+ * to their full path only when the selection touches one, leaving native copy untouched otherwise.
+ */
+export function copyFilePaths(e: ClipboardEvent<HTMLElement>): boolean {
+  if (e.defaultPrevented || e.currentTarget.closest('[data-quote="reply"]'))
+    return false;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+    return false;
+  const range = selection.getRangeAt(0);
+  if (!e.currentTarget.contains(range.commonAncestorContainer)) return false;
+
+  const common = range.commonAncestorContainer;
+  const inside = (
+    common instanceof HTMLElement ? common : common.parentElement
+  )?.closest<HTMLElement>('[data-file-path]');
+
+  if (inside?.dataset.filePath) {
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', inside.dataset.filePath);
+
+    return true;
+  }
+
+  const serialized = serializeFileChipFragment(range.cloneContents(), range);
+  if (!serialized?.plain) return false;
+
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', serialized.plain);
+  e.clipboardData.setData('text/html', serialized.html);
 
   return true;
 }

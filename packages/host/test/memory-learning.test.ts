@@ -87,9 +87,9 @@ const cand = (
   extra: Partial<WatchCandidate> = {},
 ): WatchCandidate => ({
   source: 'observer',
-  projectId: 'p1',
+  workspaceId: 'p1',
   threadId: 't1',
-  scope: 'project',
+  scope: 'workspace',
   text,
   confidence: 'observed',
   reason: 'test',
@@ -227,7 +227,7 @@ test('code an entry names is found by how it is written, and looked up in the pr
   git('add', '-A');
 
   const store = {
-    projects: [
+    workspaces: [
       {
         id: 'p1',
         sources: [
@@ -247,7 +247,7 @@ test('code an entry names is found by how it is written, and looked up in the pr
   ];
 
   assert.deepEqual(
-    await goneFromCode(store, {kind: 'project', projectId: 'p1'}, entries),
+    await goneFromCode(store, {kind: 'workspace', workspaceId: 'p1'}, entries),
     {
       a: ['pickLastingFacts'],
       c: ['src/filters/durable.ts'],
@@ -525,7 +525,7 @@ test('memory an earlier data folder left behind is taken in once, following a re
   writeFileSync(
     path.join(legacyDir, 'workspace.json'),
     JSON.stringify({
-      projects: [
+      workspaces: [
         {sources: [{path: '/code/api', repo: {remote: 'github.com/acme/old'}}]},
       ],
     }),

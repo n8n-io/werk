@@ -58,6 +58,7 @@ function setup(
   const session: Session = new Session({
     model,
     policy,
+    tools,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: e => {
       events.push(e);
@@ -681,6 +682,7 @@ function quickSetup(
   const session: Session = new Session({
     model,
     policy: 'yolo',
+    tools,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     quickReply: ({message}) => quickReply(message),
     onEvent: e => events.push(e),

@@ -54,13 +54,13 @@ const appText = flag('app-text');
 const steps = flag('steps');
 const plain = flag('plain');
 
-interface Workspace {
-  projects: {
+interface WorkspaceFile {
+  workspaces: {
     id: string;
     name: string;
     sources?: {repo?: {remote?: string}}[];
   }[];
-  threads: {id: string; projectId: string; title?: string}[];
+  threads: {id: string; workspaceId: string; title?: string}[];
 }
 
 const read = <T>(file: string, fallback: T): T => {
@@ -76,8 +76,8 @@ if (!existsSync(join(dataDir, 'workspace.json'))) {
   process.exit(1);
 }
 
-const workspace = read<Workspace>('workspace.json', {
-  projects: [],
+const workspace = read<WorkspaceFile>('workspace.json', {
+  workspaces: [],
   threads: [],
 });
 
@@ -93,11 +93,11 @@ const now = Date.now();
 const strength = (id: string) => strengthOf(tallies[id], now);
 
 /** The entries a project's threads read: the user's, its repositories', its own, and every outside system's. */
-function entriesFor(projectId: string): MemoryEntry[] {
+function entriesFor(workspaceId: string): MemoryEntry[] {
   const remotes = new Set(
-    (workspace.projects.find(p => p.id === projectId)?.sources ?? []).flatMap(
-      s => (s.repo?.remote ? [s.repo.remote] : []),
-    ),
+    (
+      workspace.workspaces.find(p => p.id === workspaceId)?.sources ?? []
+    ).flatMap(s => (s.repo?.remote ? [s.repo.remote] : [])),
   );
 
   return entries.filter(
@@ -105,7 +105,7 @@ function entriesFor(projectId: string): MemoryEntry[] {
       e.scope.kind === 'user' ||
       e.scope.kind === 'system' ||
       (e.scope.kind === 'repo' && remotes.has(e.scope.remote)) ||
-      (e.scope.kind === 'project' && e.scope.projectId === projectId),
+      (e.scope.kind === 'workspace' && e.scope.workspaceId === workspaceId),
   );
 }
 
@@ -168,9 +168,9 @@ const usual = (() => {
 for (const meta of workspace.threads) {
   const file = join('threads', `${meta.id}.json`);
   const events = read<{events?: CoreEvent[]}>(file, {}).events ?? [];
-  const pool = entriesFor(meta.projectId);
+  const pool = entriesFor(meta.workspaceId);
   const project =
-    workspace.projects.find(p => p.id === meta.projectId)?.name ?? '?';
+    workspace.workspaces.find(p => p.id === meta.workspaceId)?.name ?? '?';
 
   // As in a thread: an entry is told once, and what the context shows in full is never recalled.
   const told = new Set<string>();

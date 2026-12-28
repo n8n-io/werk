@@ -46,7 +46,7 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     enableBoard: input => s.enableBoard(input),
     deleteBoard: async input => {
       const res = s.deleteBoard(input);
-      await ctx.flows.cancelProject(input.projectId);
+      await ctx.flows.cancelWorkspace(input.workspaceId);
 
       return res;
     },

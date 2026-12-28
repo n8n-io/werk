@@ -1,6 +1,8 @@
 import {ChevronRightIcon, TerminalIcon} from 'lucide-react';
 
 import {CopyButton} from '@/components/copy-button';
+import {local} from '@/lib/host';
+import {PLATFORM, platformUi} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
 import type {ClaudeCliIssue, ClaudeCliProblem} from './claude-cli-problem';
@@ -21,19 +23,32 @@ function copy(problem: ClaudeCliProblem): {
   steps: Step[];
 } {
   switch (problem) {
-    case 'missing':
+    case 'missing': {
+      const os =
+        (typeof window !== 'undefined'
+          ? window.n8nWerk?.platform
+          : undefined) ?? PLATFORM;
+
+      const ui = platformUi(os);
+
       return {
         title: 'Claude Code isn’t installed',
-        description:
-          'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.',
+        description: local()
+          ? 'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.'
+          : 'Claude plan sign-in runs through Claude Code where n8n Werk runs. Run these in a terminal on that machine, then try again.',
         steps: [
           {
-            label: 'Install Claude Code',
-            command: 'curl -fsSL https://claude.ai/install.sh | bash',
+            label:
+              os === 'win32'
+                ? 'Install Claude Code in PowerShell'
+                : 'Install Claude Code',
+            command: ui.claudeInstallCommand,
           },
           SIGN_IN,
         ],
       };
+    }
+
     case 'outdated':
       return {
         title: 'Claude Code needs an update',
@@ -51,8 +66,9 @@ function copy(problem: ClaudeCliProblem): {
     case 'signed-out':
       return {
         title: 'Claude Code isn’t signed in',
-        description:
-          'Run this in a terminal to connect it to your Claude plan, then try again.',
+        description: local()
+          ? 'Run this in a terminal to connect it to your Claude plan, then try again.'
+          : 'Run this in a terminal where n8n Werk runs to connect it to your Claude plan, then try again.',
         steps: [SIGN_IN],
       };
     case 'login-timed-out':

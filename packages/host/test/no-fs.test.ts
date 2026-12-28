@@ -17,9 +17,15 @@ const ALLOWED: Record<string, string> = {
   'stores/workspace/thread-log.ts': 'file backend',
   'data/pg/local-pg.ts':
     'database backend: manages the local embedded Postgres cluster directory and pid file',
+  'data/pg/sysv-shm.ts':
+    'database backend: reads Linux /proc/sysvipc/shm to verify orphaned embedded Postgres segments',
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
   'data/blob-store.ts': 'blobs: file-backed blob store',
+  'threads/older-restart.ts':
+    'this computer only: the note an older app left when it updated itself',
+  'threads/process-socket.ts':
+    "this computer only: a process's socket, which shows whether it is alive",
   'data/blob-sync.ts': 'blobs: syncing local data folder blobs',
   'data/snapshot.ts': 'blobs: exporting and importing data folder snapshots',
   'data/sync.ts': 'blobs: syncing local data folder records and blobs',
@@ -36,6 +42,12 @@ const ALLOWED: Record<string, string> = {
     'git and local folders: clones skill repositories and scans local skill folders on disk',
   'mods/mod-manager.ts':
     "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
+  'mods/mod-bundle.ts':
+    "the user's mod folders on disk: packs and inspects .werkmod archives",
+  'mods/mod-icon.ts':
+    "the user's mod folders on disk: reads and validates custom SVG/PNG/WebP mod icon assets",
+  'handlers/mod-handlers.ts':
+    'blobs: .werkmod archives saved and opened via desktop file dialogs',
   'composition/bots.ts': "blobs: bots' attached files",
   'bots/move-automations.ts':
     "host: an older app's automations.json, moved into bots once",
@@ -63,7 +75,7 @@ const ALLOWED: Record<string, string> = {
   'triggers/git-commit-watch.ts':
     'git: watches local .git refs for commit triggers',
   'worktrees/place-machine.ts': 'worktrees',
-  'worktrees/thread-project.ts': 'worktrees',
+  'worktrees/thread-workspace.ts': 'worktrees',
   'worktrees/worktree-service.ts': 'worktrees',
   'stores/workspace-store.ts':
     "the project's folders: a deleted thread's pages and snapshots",
@@ -78,7 +90,7 @@ const ALLOWED: Record<string, string> = {
     "the project's folders: the thread that does the watching",
   'handlers/ports-handlers.ts':
     "the project's folders: matching a server's working folder to a checkout",
-  'handlers/project-handlers.ts': 'the Personal folder',
+  'handlers/workspace-handlers.ts': 'the Personal folder',
   'cloud/cloud.ts': "the project's secret files, sent to its cloud machine",
   'cloud/cloud-move.ts': 'worktrees',
   'handlers/cloud-handlers.ts': 'worktrees',

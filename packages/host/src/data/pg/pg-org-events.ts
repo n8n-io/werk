@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
+import {bodyJson} from './pg-helpers';
 import type {Sql, SqlValue} from './sql';
 
 type OrgEventSource = 'thread' | 'session_summary' | (string & {});
@@ -28,7 +29,7 @@ export interface OrgEventRecord extends OrgEventInput {
 
 /**
  * Writer for Postgres `org_events` (e.g. Observer `session_summary` rows).
- * Reads go through the unified `events` view via `query_memory`.
+ * Reads go through the unified `events` view via `mem.query`.
  */
 export class PgOrgEventStore {
   constructor(
@@ -72,7 +73,7 @@ export class PgOrgEventStore {
         input.sourceUrl ?? null,
         input.occurredAt,
         ingestedAt,
-        JSON.stringify(metadata),
+        bodyJson(metadata),
       ] as SqlValue[],
     );
 

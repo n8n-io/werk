@@ -95,9 +95,28 @@ export function nearestLineHint(
   }
 
   if (bestLine === -1 || bestScore < MIN_SIMILARITY) return undefined;
-  const snippet = clip(fileLines[bestLine - 1]!.trimEnd(), MAX_HINT_LINE_CHARS);
 
-  return `Nearest match at line ${bestLine}: ${snippet}`;
+  if (needleLines.length <= 1) {
+    const snippet = clip(
+      fileLines[bestLine - 1]!.trimEnd(),
+      MAX_HINT_LINE_CHARS,
+    );
+
+    return `Nearest match at line ${bestLine}: ${snippet}`;
+  }
+
+  const startIdx = Math.max(0, bestLine - 1 - anchorIdx);
+  const windowSize = Math.min(Math.max(needleLines.length, 3), 6);
+  const endIdx = Math.min(fileLines.length, startIdx + windowSize);
+  const lines = fileLines
+    .slice(startIdx, endIdx)
+    .map(
+      (line, offset) =>
+        `  ${startIdx + offset + 1}|${clip(line.trimEnd(), MAX_HINT_LINE_CHARS)}`,
+    );
+
+  // endIdx is exclusive in slice(), so it equals the last 1-based line number shown.
+  return `Nearest match at lines ${startIdx + 1}-${endIdx}:\n${lines.join('\n')}`;
 }
 
 function lineSimilarity(

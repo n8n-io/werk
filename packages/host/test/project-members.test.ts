@@ -8,7 +8,7 @@ import type {ThreadMeta} from '../src/stores/workspace/types.ts';
 const thread = (patch: Partial<ThreadMeta> = {}) =>
   ({
     id: 't',
-    projectId: 'p',
+    workspaceId: 'p',
     worktreeId: null,
     workspaceGroupId: 'g',
     placement: 'local',
@@ -19,7 +19,7 @@ const ctx = {
   cloudHidden: (t: {placement?: string}) => t.placement === 'cloud',
 } as unknown as AppContext;
 
-const scope = {projectId: 'p', groupId: 'g', worktreeIds: new Set(['tree'])};
+const scope = {workspaceId: 'p', groupId: 'g', worktreeIds: new Set(['tree'])};
 
 test('a thread is in a project with its worktree, or by its own mark when it has none', () => {
   const trees = new Set(['tree']);
@@ -54,7 +54,7 @@ test("a project's members are the user's own live threads in it, with or without
   );
 
   for (const patch of [
-    {projectId: 'other'},
+    {workspaceId: 'other'},
     {workspaceGroupId: 'other'},
     {workspaceGroupId: undefined},
     {worktreeId: 'elsewhere'},

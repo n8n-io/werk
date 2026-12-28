@@ -53,6 +53,7 @@ export function CommentEditor({
       {(quote || code) && <QuoteExcerpt quote={quote ?? ''} code={code} />}
       <textarea
         ref={area}
+        dir="auto"
         value={text}
         rows={2}
         aria-label={placeholder}

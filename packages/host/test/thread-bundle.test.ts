@@ -29,7 +29,7 @@ async function samsThread() {
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
   const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'shop',
     sources: [{kind: 'folder', path: repo}],
   });
@@ -102,7 +102,7 @@ async function myApp() {
   const repo = path.join(home, 'work', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'shop',
     sources: [{kind: 'folder', path: repo}],
   });
@@ -513,10 +513,10 @@ test('re-exporting an import keeps where it came from first', async () => {
   void readFileSync;
 });
 
-test('restorePaths leaves identifiers like $projectName and $threadId untouched while restoring path placeholders', async () => {
+test('restorePaths leaves identifiers like $workspaceName and $threadId untouched while restoring path placeholders', async () => {
   const {restorePaths} = await import('../src/thread-bundle/scrub.ts');
   const input =
-    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+    'const $workspaceName = "app"; const $project_id = 1; const $threadId = 42; ' +
     'paths: $project/src, $project2/api, $thread/img.png, ~/notes.md';
 
   const restored = restorePaths(input, {
@@ -527,7 +527,7 @@ test('restorePaths leaves identifiers like $projectName and $threadId untouched 
 
   assert.equal(
     restored,
-    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+    'const $workspaceName = "app"; const $project_id = 1; const $threadId = 42; ' +
       'paths: /Users/bob/work/shop/src, /Users/bob/work/api/api, /Users/bob/data/attachments/t1/img.png, /Users/bob/notes.md',
   );
 });
@@ -644,7 +644,7 @@ test('bundle export records canonical origin remote without credentials and open
     testEnv(path.join(ciHome, 'data')),
   );
 
-  const ciProject = ciStore.createProject({
+  const ciProject = ciStore.createWorkspace({
     name: 'checkout',
     sources: [{kind: 'folder', path: ciRepo}],
   });
@@ -694,17 +694,17 @@ test('bundle export records canonical origin remote without credentials and open
     path.join(userHome, 'data'),
   );
 
-  userStore.createProject({
+  userStore.createWorkspace({
     name: 'DevHub',
     sources: [{kind: 'folder', path: devhubDir}],
   });
 
-  const n8n = userStore.createProject({
+  const n8n = userStore.createWorkspace({
     name: 'n8n',
     sources: [{kind: 'folder', path: n8nDir}],
   });
 
-  const botProject = userStore.createProject({
+  const botProject = userStore.createWorkspace({
     name: 'Bot on n8n',
     sources: [{kind: 'folder', path: n8nDir}],
   });
@@ -729,20 +729,20 @@ test('bundle export records canonical origin remote without credentials and open
   // Unique match: n8n matches even though DevHub is active; bot project is ignored.
   const preview = await userHandlers.openThreadImport('devhub');
   assert.ok(preview);
-  assert.deepEqual(preview.matchedProjectIds, [n8n.id]);
+  assert.deepEqual(preview.matchedWorkspaceIds, [n8n.id]);
   await userHandlers.discardThreadImport(preview.token);
 
   // Ambiguous match: adding a second local checkout of n8n returns both IDs.
   const n8nSecondDir = path.join(userHome, 'n8n-second');
   initGitRepo(n8nSecondDir, 'https://github.com/N8N-IO/n8n.git');
-  const n8nSecond = userStore.createProject({
+  const n8nSecond = userStore.createWorkspace({
     name: 'n8n (second)',
     sources: [{kind: 'folder', path: n8nSecondDir}],
   });
 
   const ambiguous = await userHandlers.openThreadImport('devhub');
   assert.ok(ambiguous);
-  assert.deepEqual(ambiguous.matchedProjectIds, [n8n.id, n8nSecond.id]);
+  assert.deepEqual(ambiguous.matchedWorkspaceIds, [n8n.id, n8nSecond.id]);
   await userHandlers.discardThreadImport(ambiguous.token);
 });
 
