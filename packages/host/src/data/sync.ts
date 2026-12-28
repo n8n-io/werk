@@ -6,6 +6,7 @@ import type {SecretCipher} from '../env';
 import {unwrapPlain} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import {recoverThread} from '../threads/thread-recovery';
 import type {BlobStore} from './blob-store';
 import {
   DEFAULT_BLOB_PREFIXES,
@@ -33,6 +34,7 @@ import {
   mergeWorkspaceRecord,
   preserveWorkspacePaths,
 } from './host-bindings';
+import {ThreadMovedError, type ThreadWriter} from './runs/thread-runs';
 import type {Storage} from './storage';
 
 /** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
@@ -87,6 +89,10 @@ export interface SyncThreadBatch {
   preferIncoming?: boolean;
   /** Event count each thread edit started from (threadId -> count), allowing intentional history rewrites without erasing concurrent newer events. */
   baseEventCounts?: Record<string, number>;
+  /** `turnsMark` of each thread at `baseEventCounts`: another edit can leave as many events. */
+  baseTurns?: Record<string, string>;
+  /** The app waits for the turn to end when a thread comes back in `busyIds`. */
+  knowsBusy?: boolean;
   threads: Record<string, ThreadData>;
 }
 
@@ -119,6 +125,29 @@ export interface SyncThreadBatchResult {
   skippedIds?: string[];
   unchangedIds?: string[];
   conflictedIds?: string[];
+  /** Left alone because a turn is open there. In `conflictedIds` too. */
+  busyIds?: string[];
+  /** The version there of each thread that is now the same on both sides. */
+  versions?: Record<string, number>;
+}
+
+/** Threads as `/api/sync/threads/fetch` returns them; an older server sends no versions. */
+export interface SyncFetchedThreads {
+  version: 1;
+  threads: Record<string, ThreadData>;
+  versions?: Record<string, number>;
+}
+
+/** What tells whether both sides have the same of a thread, without sending it. */
+interface SyncThreadMark {
+  events: number;
+  turns: string;
+  version: number;
+}
+
+export interface SyncThreadMarks {
+  version: 1;
+  marks: Record<string, SyncThreadMark>;
 }
 
 export const isSafeSyncBlobKey = isSafeBlobKey;
@@ -1611,6 +1640,7 @@ export async function exportSyncMeta(
     if (
       name === 'storage-gc.json' ||
       name === 'sync-pending-conflicts.json' ||
+      name === 'sync-synced-threads.json' ||
       name.startsWith('linear-cache/')
     )
       continue;
@@ -1817,6 +1847,7 @@ export async function importSyncMeta(
         if (
           name === DOC_SYNC_META ||
           name === 'sync-pending-conflicts.json' ||
+          name === 'sync-synced-threads.json' ||
           name.startsWith('linear-cache/')
         )
           continue;
@@ -1935,25 +1966,128 @@ export async function importSyncMeta(
   return result;
 }
 
+/**
+ * Puts a turn that an app from before logs left cut off into the conversation, which is all that syncs; false while that
+ * app may still be running it.
+ */
+export async function foldOlderTurn(
+  log: Storage['threadLog'],
+  id: string,
+): Promise<boolean> {
+  const journal = await log.journal(id);
+  if (journal.length === 0) return true;
+  if (await log.writtenElsewhere(id, journal)) return false;
+  const version = await log.version(id);
+  const {recovered, ...data} = recoverThread(await log.read(id), journal);
+
+  if (!recovered) {
+    await log.clearJournal(id);
+
+    return true;
+  }
+
+  try {
+    await log.write(id, data, {version, betweenTurns: true});
+
+    return true;
+  } catch (err) {
+    if (err instanceof ThreadMovedError) return false;
+    throw err;
+  }
+}
+
+const turnStarts = ({events}: ThreadData): string[] =>
+  (events ?? []).flatMap(e =>
+    e.type === 'turn.started' ? [`${e.at ?? ''} ${e.text}`] : [],
+  );
+
+/** Whether `copy` goes on from all of `other`'s turns. Two devices never start the same turn. */
+export function hasTurnsOf(copy: ThreadData, other: ThreadData): boolean {
+  const mine = turnStarts(copy);
+
+  return turnStarts(other).every((turn, i) => turn === mine[i]);
+}
+
+/** Tells copies of a thread with different turns apart. */
+export const turnsMark = (thread: ThreadData): string =>
+  sha256Hex(Buffer.from(JSON.stringify(turnStarts(thread))));
+
+/** Threads to send to the other side. The version is read first: a write in between makes it look changed, never unchanged. */
+export async function exportSyncThreads(
+  {threadLog}: Storage,
+  ids: readonly string[],
+): Promise<Required<SyncFetchedThreads>> {
+  const threads: Record<string, ThreadData> = {};
+  const versions: Record<string, number> = {};
+
+  for (const id of ids) {
+    const version = await threadLog.version(id);
+    if (version === 0) continue;
+    versions[id] = version;
+    threads[id] = await threadLog.read(id);
+  }
+
+  return {version: 1, threads, versions};
+}
+
+/** What `exportSyncThreads` would send of each thread, in short. */
+export async function syncThreadMarks(
+  {threadLog}: Storage,
+  ids: readonly string[],
+): Promise<SyncThreadMarks> {
+  const marks: Record<string, SyncThreadMark> = {};
+
+  for (const id of ids) {
+    const version = await threadLog.version(id);
+    if (version === 0) continue;
+    const thread = await threadLog.read(id);
+    marks[id] = {
+      events: thread.events?.length ?? 0,
+      turns: turnsMark(thread),
+      version,
+    };
+  }
+
+  return {version: 1, marks};
+}
+
 /** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
 export async function importSyncThreadBatch(
   target: Storage,
   batch: SyncThreadBatch,
-): Promise<SyncThreadBatchResult> {
-  const toWrite: {id: string; data: ThreadData}[] = [];
+): Promise<Required<SyncThreadBatchResult>> {
+  const toWrite: {id: string; data: ThreadData; writer: ThreadWriter}[] = [];
   const unchangedIds: string[] = [];
   const conflictedIds: string[] = [];
 
+  const busyIds: string[] = [];
+
   for (const [id, data] of Object.entries(batch.threads)) {
-    if (batch.mode === 'merge' && (await target.threadLog.version(id)) !== 0) {
+    if (!(await foldOlderTurn(target.threadLog, id))) {
+      busyIds.push(id);
+      continue;
+    }
+
+    const version = await target.threadLog.version(id);
+
+    if (batch.mode === 'merge' && version !== 0) {
       const existing = await target.threadLog.read(id);
       const existingLen = existing.events?.length ?? 0;
       const incomingLen = data.events?.length ?? 0;
 
-      const matchesBase =
-        batch.preferIncoming && batch.baseEventCounts?.[id] === existingLen;
+      const base = batch.preferIncoming
+        ? batch.baseEventCounts?.[id]
+        : undefined;
 
-      if (incomingLen < existingLen && !matchesBase) {
+      const baseTurns = batch.baseTurns?.[id];
+      const matchesBase =
+        base === existingLen &&
+        (baseTurns === undefined || baseTurns === turnsMark(existing));
+
+      if (
+        !matchesBase &&
+        (incomingLen < existingLen || !hasTurnsOf(data, existing))
+      ) {
         conflictedIds.push(id);
         continue;
       }
@@ -1964,28 +2098,54 @@ export async function importSyncThreadBatch(
       }
     }
 
-    toWrite.push({id, data});
+    toWrite.push({id, data, writer: {version, betweenTurns: true}});
   }
 
-  if (toWrite.length > 0) {
-    if (target.threadLog.writeBatch) {
+  const writtenIds: string[] = [];
+
+  const writeAll = async (): Promise<boolean> => {
+    if (!target.threadLog.writeBatch) return false;
+
+    try {
       await target.threadLog.writeBatch(toWrite);
-    } else {
-      for (const {id, data} of toWrite) {
-        await target.threadLog.write(id, data);
+
+      return true;
+    } catch (err) {
+      if (err instanceof ThreadMovedError) return false;
+      throw err;
+    }
+  };
+
+  if (toWrite.length > 0 && (await writeAll())) {
+    writtenIds.push(...toWrite.map(t => t.id));
+  } else {
+    for (const {id, data, writer} of toWrite) {
+      try {
+        await target.threadLog.write(id, data, writer);
+        writtenIds.push(id);
+      } catch (err) {
+        if (!(err instanceof ThreadMovedError)) throw err;
+        busyIds.push(id);
       }
     }
   }
 
+  // For an app that doesn't know of `busyIds`: it keeps both copies.
+  conflictedIds.push(...busyIds);
   const skippedIds = [...unchangedIds, ...conflictedIds];
+  const versions: Record<string, number> = {};
+  for (const id of [...writtenIds, ...unchangedIds])
+    versions[id] = await target.threadLog.version(id);
 
   return {
-    written: toWrite.length,
+    written: writtenIds.length,
     skipped: skippedIds.length,
-    writtenIds: toWrite.map(t => t.id),
+    writtenIds,
     skippedIds,
     unchangedIds,
     conflictedIds,
+    busyIds,
+    versions,
   };
 }
 

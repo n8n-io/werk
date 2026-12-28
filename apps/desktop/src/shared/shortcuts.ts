@@ -432,6 +432,13 @@ const SHORTCUT_DEFS = {
   },
 
   // Panels & Find
+  'toggle-sidebar': {
+    category: 'panels',
+    label: 'Toggle sidebar',
+    description: 'Show or hide the left sidebar.',
+    icon: 'panel',
+    keys: cmd(letter('b')),
+  },
   'toggle-panel': {
     category: 'panels',
     label: 'Toggle right panel',

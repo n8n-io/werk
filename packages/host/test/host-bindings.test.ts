@@ -141,18 +141,11 @@ test('only the host that owns a thread writes its conversation', async () => {
 
   const thread = laptop.context.store.createThread(project.id, 'Plan', 'm');
   assert.equal(thread.owner?.hostId, laptop.context.store.file.hostId);
-  const entry = {kind: 'step', events: []} as never;
-  await laptop.context.store.appendJournal(thread.id, entry);
   await laptop.dispose(1000);
 
   const desktop = await computer(rows);
   const store = desktop.context.store;
   assert.ok(store.thread(thread.id), 'the desktop sees the thread');
-  await assert.rejects(
-    () => store.appendJournal(thread.id, entry),
-    NotThreadOwner,
-  );
-
   await assert.rejects(
     () => store.saveThread(thread.id, {history: [], events: []}),
     NotThreadOwner,
@@ -165,7 +158,6 @@ test('only the host that owns a thread writes its conversation', async () => {
   }));
 
   assert.equal(fork.owner?.hostId, store.file.hostId);
-  await store.appendJournal(fork.id, entry);
   await desktop.dispose(1000);
 });
 

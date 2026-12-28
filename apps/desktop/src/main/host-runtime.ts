@@ -7,7 +7,6 @@ import {
   type Host,
   type HostEvents,
   type HostSocket,
-  keepForRestart,
   type Place,
   runningWork,
   serveHostSocket,
@@ -177,7 +176,7 @@ export class HostRuntime {
     ]);
   }
 
-  /** Has the next launch continue the turns that stopping the host now cuts off. */
+  /** Has the next launch go on with the turns that stopping the host now cuts off, which it doesn't after a quit. */
   async keepForRestart(): Promise<void> {
     if (this.remote) return;
 
@@ -186,7 +185,7 @@ export class HostRuntime {
         this.deps.server.call('keepForRestart'),
         new Promise(resolve => setTimeout(resolve, 1000)),
       ]);
-    } else if (this.host) keepForRestart(this.host.context);
+    } else if (this.host) this.host.context.threads.goOnAfterRestart();
   }
 
   /** The user's workspaces, once the local host has started; fails when it couldn't. */
@@ -282,7 +281,7 @@ export class HostRuntime {
       events: this.deps.events,
       // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
       startMcpAfterMs: 1_000,
-      resumeAfterRestart: true,
+      picksUpThreads: true,
     });
 
     this.deps.onRuntimeChanged();

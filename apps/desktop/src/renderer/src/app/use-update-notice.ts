@@ -61,15 +61,13 @@ export function useUpdateNotice(
               label: canWait ? 'Restart when done' : 'Restart',
               primary: true,
               // Waits too if an agent started a moment ago.
-              onClick: () =>
-                void local.updateInstall('idle', undefined, 'notice'),
+              onClick: () => void local.updateInstall('idle', 'notice'),
               menu: canWait
                 ? [
                     {
                       label: 'Restart now',
                       detail: nowDetail,
-                      onClick: () =>
-                        void local.updateInstall('now', work?.queued, 'notice'),
+                      onClick: () => void local.updateInstall('now', 'notice'),
                     },
                   ]
                 : undefined,
@@ -108,8 +106,7 @@ export function useUpdateNotice(
         actions: [
           {
             label: 'Restart now',
-            onClick: () =>
-              void local.updateInstall('now', restart.work?.queued, 'notice'),
+            onClick: () => void local.updateInstall('now', 'notice'),
           },
           phase === 'soon'
             ? {

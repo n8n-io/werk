@@ -25,15 +25,6 @@ test('says which thread holds the restart up', () => {
   );
 });
 
-test('says that restarting now loses queued messages', () => {
-  const p = restartProgress({
-    work: {agents: [agent('A')], commands: 0, queued: 2},
-  });
-
-  assert.equal(p.title, 'Restarting when the agent finishes');
-  assert.equal(p.detail, 'Restarting now loses 2 queued messages.');
-});
-
 test('offers to wait only while there is something to wait for', () => {
   const one = restartOffer({agents: [agent('A')], commands: 0, queued: 0});
   assert.equal(one.canWait, true);
@@ -46,7 +37,7 @@ test('offers to wait only while there is something to wait for', () => {
   });
 
   assert.equal(two.summary, '2 agents are still working.');
-  assert.match(two.nowDetail, /Loses 1 queued message\./);
+  assert.match(two.nowDetail, /The queued message stays queued\./);
 
   // Background commands may never end, so there's no waiting for them.
   for (const work of [null, {agents: [], commands: 2, queued: 0}])

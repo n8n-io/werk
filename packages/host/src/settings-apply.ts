@@ -134,7 +134,8 @@ export function applySettings(
         req.update.apiKey !== undefined ||
         req.update.baseURL !== undefined ||
         req.update.project !== undefined ||
-        req.update.location !== undefined
+        req.update.location !== undefined ||
+        req.update.headers !== undefined
       )
         checkSoon = req.credentialId;
       break;
@@ -259,13 +260,14 @@ function startOpenAICompatibleCredentialCheck(
 ): void {
   const {settings} = ctx;
   const fingerprint = probe?.fingerprint ?? target.fingerprint;
-  const keys =
-    probe?.keys ??
-    (target.apiKey
+  const keys = probe?.keys ?? {
+    ...(target.apiKey
       ? {model: target.apiKey}
       : isKeylessOpenAICompatible(target.providerId, target.adapter)
         ? {keyless: true}
-        : {});
+        : {}),
+    ...(target.headers ? {headers: target.headers} : {}),
+  };
 
   const usesLocalTimeout =
     isLocalProvider(target.providerId) || isLocalBaseURL(oaiBaseURL);
@@ -279,7 +281,7 @@ function startOpenAICompatibleCredentialCheck(
         target.apiKey,
         target.providerId,
         ctx.catalog,
-        {providerName: target.name},
+        {providerName: target.name, headers: target.headers},
       );
 
       // Before any model is selected for a custom endpoint, /models discovery validates
@@ -388,7 +390,9 @@ export function startCredentialCheck(
       target.apiKey
     ) {
       settings.setCredentialCheck(id, 'checking');
-      void discoverBifrostModels(target.baseURL, target.apiKey, ctx.catalog)
+      void discoverBifrostModels(target.baseURL, target.apiKey, ctx.catalog, {
+        headers: target.headers,
+      })
         .then(
           models => ({ok: true, models}),
           (err: unknown) => ({

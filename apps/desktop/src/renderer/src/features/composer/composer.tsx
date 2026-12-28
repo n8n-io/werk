@@ -24,7 +24,11 @@ import {
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import type {MentionScope} from '@/features/mentions';
-import {COMPOSER_INPUT, hasOpenModal} from '@/lib/focus';
+import {
+  COMPOSER_INPUT,
+  dismissFocusedPopup,
+  hasFocusProtectedOverlay,
+} from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -356,7 +360,7 @@ export function Composer({
   const focused = !disabled && focusKey === draftKey;
   const wasFocused = useRef(false);
   useEffect(() => {
-    if (wasFocused.current && !focused && !hasOpenModal()) {
+    if (wasFocused.current && !focused && !hasFocusProtectedOverlay()) {
       input.current?.focus();
     }
 
@@ -388,6 +392,7 @@ export function Composer({
         const target = e.target as HTMLElement | null;
         if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
         e.preventDefault();
+        dismissFocusedPopup();
         setFocused(v => !v);
       }
     };

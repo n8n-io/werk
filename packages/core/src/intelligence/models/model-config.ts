@@ -126,6 +126,8 @@ export interface ModelKeys {
   subscription?: ModelSubscription;
   /** Explicit opt-in for keyless custom OpenAI-compatible endpoints (e.g. local Ollama/LM Studio). */
   keyless?: boolean;
+  /** Custom HTTP headers from the model's credential, sent with every request. */
+  headers?: Record<string, string>;
 }
 
 export interface ResolvedModel {

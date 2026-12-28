@@ -206,10 +206,7 @@ export class AgentReviews {
   /** A saved review as it stands: a run marked running that nothing runs anymore was cut off. */
   settled(review: ReviewState): ReviewState {
     const run = review.agentReview;
-    if (
-      run?.status !== 'running' ||
-      this.ctx.threads.running(run.reviewThreadId)
-    )
+    if (run?.status !== 'running' || this.ctx.threads.busy(run.reviewThreadId))
       return review;
 
     return {...review, agentReview: orphaned(run)};
@@ -237,7 +234,7 @@ export class AgentReviews {
     // Throws, saying why, when the project has no folder, cloud isn't set up, or the model has no key.
     this.ctx.runtime(parent.workspaceId, parentId);
 
-    if (this.ctx.threads.running(parentId))
+    if (this.ctx.threads.busy(parentId))
       throw new Error(
         'The agent is still working. Review its changes once it’s done.',
       );
@@ -330,8 +327,8 @@ export class AgentReviews {
     const review = await readReview(this.dir(parentId));
     const run = review.agentReview;
     if (!run || run.status !== 'running') return;
-    if (this.ctx.threads.running(run.reviewThreadId))
-      await this.ctx.threads.liveSession(run.reviewThreadId)?.cancel();
+    if (this.ctx.threads.busy(run.reviewThreadId))
+      this.ctx.stop(run.reviewThreadId);
     else
       await this.update(parentId, prev =>
         prev.agentReview?.reviewThreadId === run.reviewThreadId

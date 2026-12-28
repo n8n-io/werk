@@ -60,7 +60,7 @@ function textStep(text: string) {
   return {stream: simulateReadableStream({chunks})};
 }
 
-test('ApprovalFlow waits for onApprovalResolved before resolving an approved request', async () => {
+test('ApprovalFlow waits for the save before resolving an approved request', async () => {
   const sandbox = new LocalSandbox({
     root: tempDir('werk-approval-flush-'),
     isolation: 'none',
@@ -75,7 +75,7 @@ test('ApprovalFlow waits for onApprovalResolved before resolving an approved req
     opts: {policy: 'ask', sandbox},
     emit: e => events.push(e),
     signal: () => turn.signal,
-    onApprovalResolved: () => {
+    saved: () => {
       flushCalls++;
 
       return new Promise<void>(resolve => {
@@ -114,7 +114,7 @@ test('ApprovalFlow waits for onApprovalResolved before resolving an approved req
   assert.equal(resolved.approved, true);
 });
 
-test('ApprovalFlow cancels cleanly if aborted while onApprovalResolved is still pending', async () => {
+test('ApprovalFlow cancels cleanly if aborted while the save is still pending', async () => {
   const sandbox = new LocalSandbox({
     root: tempDir('werk-approval-abort-'),
     isolation: 'none',
@@ -128,7 +128,7 @@ test('ApprovalFlow cancels cleanly if aborted while onApprovalResolved is still 
     opts: {policy: 'ask', sandbox},
     emit: e => events.push(e),
     signal: () => turn.signal,
-    onApprovalResolved: () =>
+    saved: () =>
       new Promise<void>(resolve => {
         releaseFlush = resolve;
       }),
@@ -148,7 +148,7 @@ test('ApprovalFlow cancels cleanly if aborted while onApprovalResolved is still 
   await settle();
 });
 
-test('ApprovalFlow still resolves if onApprovalResolved throws synchronously or rejects', async () => {
+test('an approval that could not be saved never lets the call run', async () => {
   const sandbox = new LocalSandbox({
     root: tempDir('werk-approval-errors-'),
     isolation: 'none',
@@ -161,7 +161,7 @@ test('ApprovalFlow still resolves if onApprovalResolved throws synchronously or 
       opts: {policy: 'ask', sandbox},
       emit: e => events.push(e),
       signal: () => turn.signal,
-      onApprovalResolved: () => {
+      saved: () => {
         if (mode === 'sync-throw') throw new Error('sync failure');
 
         return Promise.reject(new Error('async failure'));
@@ -173,15 +173,19 @@ test('ApprovalFlow still resolves if onApprovalResolved throws synchronously or 
     assert.ok(req);
 
     flow.respond(req.requestId, {approved: true});
-    const resolved = await pending;
-    assert.equal(resolved.approved, true);
+    await assert.rejects(pending, /failure/);
   }
 });
 
-test('Session does not execute an approved write_file tool until onApprovalResolved settles', async () => {
+test('Session does not execute an approved write_file tool until the save settles', async () => {
   const dir = tempDir('werk-session-approval-flush-');
   let releaseFlush!: () => void;
+  const flushed = new Promise<void>(resolve => {
+    releaseFlush = resolve;
+  });
+
   let flushStarted = false;
+  let answered = false;
   const events: CoreEvent[] = [];
 
   try {
@@ -202,6 +206,7 @@ test('Session does not execute an approved write_file tool until onApprovalResol
       sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
       onEvent: e => {
         events.push(e);
+        answered ||= e.type === 'approval.resolved';
 
         if (e.type === 'approval.request') {
           void session.handle({
@@ -211,12 +216,10 @@ test('Session does not execute an approved write_file tool until onApprovalResol
           });
         }
       },
-      onApprovalResolved: () => {
+      saved: async () => {
+        if (!answered) return;
         flushStarted = true;
-
-        return new Promise<void>(resolve => {
-          releaseFlush = resolve;
-        });
+        await flushed;
       },
     });
 
@@ -244,10 +247,15 @@ test('Session does not execute an approved write_file tool until onApprovalResol
   }
 });
 
-test('Session never executes an approved write_file tool if cancelled while onApprovalResolved is pending', async () => {
+test('Session never executes an approved write_file tool if cancelled while the save is pending', async () => {
   const dir = tempDir('werk-session-approval-cancel-');
   let releaseFlush!: () => void;
+  const flushed = new Promise<void>(resolve => {
+    releaseFlush = resolve;
+  });
+
   let flushStarted = false;
+  let answered = false;
 
   try {
     const model = new MockLanguageModelV4({
@@ -263,6 +271,8 @@ test('Session never executes an approved write_file tool if cancelled while onAp
       tools,
       sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
       onEvent: e => {
+        answered ||= e.type === 'approval.resolved';
+
         if (e.type === 'approval.request') {
           void session.handle({
             type: 'approval.respond',
@@ -271,12 +281,10 @@ test('Session never executes an approved write_file tool if cancelled while onAp
           });
         }
       },
-      onApprovalResolved: () => {
+      saved: async () => {
+        if (!answered) return;
         flushStarted = true;
-
-        return new Promise<void>(resolve => {
-          releaseFlush = resolve;
-        });
+        await flushed;
       },
     });
 
@@ -291,6 +299,38 @@ test('Session never executes an approved write_file tool if cancelled while onAp
     releaseFlush();
     await settle();
     assert.equal(existsSync(path.join(dir, 'never.txt')), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('ApprovalFlow.respond keeps the first answer for a parked question and ignores a later conflicting approval', () => {
+  const dir = tempDir('werk-approval-first-answer-');
+
+  try {
+    const flow = new ApprovalFlow({
+      opts: {
+        policy: 'ask',
+        sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      },
+      emit: () => {},
+      signal: () => undefined,
+    });
+
+    flow.restore([
+      {
+        requestId: 'req-1',
+        callId: 'call-1',
+        action: {kind: 'exec', command: 'rm -rf /tmp/demo'},
+      },
+    ]);
+
+    flow.respond('req-1', {approved: false, note: 'Denied on laptop'});
+    flow.respond('req-1', {approved: true, note: 'Late approval from phone'});
+
+    const [asked] = flow.questionsAsked;
+    assert.ok(asked);
+    assert.deepEqual(asked.answer, {approved: false, note: 'Denied on laptop'});
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

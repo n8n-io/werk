@@ -148,6 +148,15 @@ export {
 } from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
+  mergeHeaders,
+  validateCustomHeaders,
+} from './intelligence/models/headers.ts';
+export {
+  clearUnsupportedTemperatureCache,
+  isUnsupportedTemperatureError,
+  temperatureFallbackMiddleware,
+} from './intelligence/models/adapters/temperature-fallback.ts';
+export {
   cleanCommitMessage,
   generateCommitMessage,
 } from './intelligence/models/commit-message.ts';
@@ -295,10 +304,14 @@ export {
   formatAttributionLabel,
 } from './intelligence/context/commit-attribution.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
+export type {TurnOptions} from './control/loop/session-options.ts';
 export {REVIEW_PROFILE} from './control/review-profile.ts';
 export type {AgentRole} from './intelligence/context/system-prompt.ts';
-export type {AskApproval} from './control/policy/approval-flow.ts';
-export type {Checkpoint} from './control/loop/types.ts';
+export type {
+  AskApproval,
+  AskedQuestion,
+} from './control/policy/approval-flow.ts';
+export type {Checkpoint, OpenTurn} from './control/loop/types.ts';
 export {
   type ExtraTools,
   mergeProviders,

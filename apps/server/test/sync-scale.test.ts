@@ -29,6 +29,8 @@ import {
   type SyncManifest,
   type SyncMeta,
   type SyncThreadBatch,
+  syncThreadMarks,
+  type SyncThreadMarks,
   writeSyncBlob,
 } from '@n8n-werk/host';
 import {
@@ -378,6 +380,25 @@ test(
               threads: batch.threads,
             });
           }
+
+          // Both sides now say the same of each thread, without sending any.
+          const markIds = downDiff.threadIds.slice(0, 200);
+          const marksRes = await fetch(`${base}/api/sync/threads/fetch`, {
+            method: 'POST',
+            headers: {...auth, 'content-type': 'application/json'},
+            body: JSON.stringify({markIds}),
+          });
+
+          assert.equal(marksRes.status, 200);
+          const {marks} = (await marksRes.json()) as SyncThreadMarks;
+          const mine = (await syncThreadMarks(restored, markIds)).marks;
+          assert.equal(Object.keys(marks).length, markIds.length);
+
+          for (const id of markIds)
+            assert.deepEqual(
+              {...marks[id], version: 0},
+              {...mine[id], version: 0},
+            );
 
           // Fetch blobs.
           for (const key of downDiff.blobKeys) {

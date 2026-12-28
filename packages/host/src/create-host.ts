@@ -53,6 +53,8 @@ import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {ArchivePurger} from './threads/archive-purge';
+import {continueAfterOlderApp} from './threads/older-restart';
+import {ProcessSocket} from './threads/process-socket';
 import {reviewHandlers} from './threads/review';
 import {worktreeService} from './worktrees/worktree-service';
 
@@ -191,6 +193,11 @@ export interface HostOptions {
   catalogRefreshIntervalMs?: number;
   /** Where the host keeps what it saves; files in the data folder for whatever's absent. */
   storage?: Partial<Storage>;
+  /**
+   * Goes on by itself with turns that were cut off and messages that waited. For the app and the server: a command line
+   * on the same data shows nobody those turns, and cuts them off again as it closes.
+   */
+  picksUpThreads?: boolean;
 }
 
 export interface Host {
@@ -248,6 +255,7 @@ export function isExpectedRpcError(err: unknown): boolean {
 }
 
 const CATALOG_RETRY_MS = 5 * 60 * 1000;
+const PICKUP_EVERY_MS = 30_000;
 
 /**
  * Builds a host on `env`: stores, live threads, and handlers for every portable call of the host API. It needs nothing
@@ -259,6 +267,7 @@ export async function createHost({
   loadCatalog: fetchCatalog = true,
   catalogRefreshIntervalMs = CATALOG_REFRESH_INTERVAL_MS,
   storage,
+  picksUpThreads = false,
 }: HostOptions): Promise<Host> {
   const kept: Storage = {...fileStorage(env.dataDir), ...storage};
   const [settings, records, prefetchedJournalIds] = await Promise.all([
@@ -287,7 +296,20 @@ export async function createHost({
         ? 'background'
         : fetchCatalog;
 
-  const context = await AppContext.open(settings, store, env, events, kept);
+  // A server's folder isn't kept, and nobody else on its machine uses it.
+  const processSocket = env.cloudOnly
+    ? undefined
+    : await ProcessSocket.open(env.dataDir);
+
+  const context = await AppContext.open(
+    settings,
+    store,
+    env,
+    events,
+    kept,
+    processSocket,
+  );
+
   context.catalogPolicy = catalogPolicy;
   if (catalogPolicy === 'on-demand') await context.loadCachedCatalog();
   // Cloud may have been turned off since the app last ran with a thread open there.
@@ -416,6 +438,35 @@ export async function createHost({
     archivePurger.start();
   }
 
+  let pickupTimer: ReturnType<typeof setInterval> | undefined;
+
+  if (!env.ephemeral && !picksUpThreads)
+    await context
+      .releaseDead()
+      .catch(err =>
+        console.error("Couldn't free a crashed app's threads:", err),
+      );
+
+  if (!env.ephemeral && picksUpThreads) {
+    const pickUp = async () => {
+      if (disposed) return;
+      await context
+        .pickUp()
+        .catch(err => console.error("Couldn't pick up threads:", err));
+    };
+
+    void context
+      .restoreThreads()
+      .catch(err => console.error("Couldn't restore threads:", err))
+      .then(pickUp)
+      .then(() => continueAfterOlderApp(context))
+      .then(() => context.sendRestored())
+      .catch(err => console.error("Couldn't send queued messages:", err));
+
+    pickupTimer = setInterval(() => void pickUp(), PICKUP_EVERY_MS);
+    pickupTimer.unref?.();
+  }
+
   return {
     context,
     events,
@@ -456,6 +507,8 @@ export async function createHost({
           catalogTimer = null;
         }
 
+        if (pickupTimer) clearInterval(pickupTimer);
+
         archivePurger.stop();
         // Threads in the middle of a turn haven't been snapshotted since their files last changed.
         const busy = store.threads
@@ -466,8 +519,8 @@ export async function createHost({
         context.commitWatch.stop();
         context.bots.stop();
         context.threadRoutines.stop();
-        context.store.dispose();
         context.todos.dispose();
+        const queued = context.queue.flush();
         context.queue.dispose();
         context.fileWatch.stop();
         context.fileIndex.dispose();
@@ -480,7 +533,7 @@ export async function createHost({
             context.follows?.close(),
             context.botEvents?.close(),
             context.threads.shutdown(),
-            context.releaseAllTurnLeases(),
+            queued,
           ]),
           Math.min(1_000, snapshotMs),
         );
@@ -509,10 +562,12 @@ export async function createHost({
             store.flush(),
             context.bots.flush(),
             context.memoryCalls.flush(),
+            context.usage.close(),
           ]),
           1_000,
         );
       } finally {
+        await processSocket?.close();
         await kept.close();
       }
     },

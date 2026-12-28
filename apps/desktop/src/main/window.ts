@@ -165,6 +165,7 @@ export const hiddenWindow = process.env.WERK_HIDE_WINDOW === '1';
 export class MainWindow {
   private win: BrowserWindow | null = null;
   private overlayAppearance: TitleBarOverlayAppearance | null = null;
+  private readonly pageFocusListeners = new Set<() => void>();
 
   /** The user's presses in the frames the page embeds (mod panels). */
   readonly gestures = new FrameGestures();
@@ -248,6 +249,10 @@ export class MainWindow {
       else if (url.startsWith('file:')) openViewableFile(url);
 
       return {action: 'deny'};
+    });
+
+    win.webContents.on('focus', () => {
+      for (const listener of this.pageFocusListeners) listener();
     });
 
     win.webContents.on('will-navigate', e => e.preventDefault());
@@ -407,6 +412,15 @@ export class MainWindow {
     return Boolean(
       this.win && !this.win.isDestroyed() && this.win.webContents.isFocused(),
     );
+  }
+
+  /** Subscribes to the main renderer's WebContents regaining keyboard focus. */
+  onPageFocus(listener: () => void): () => void {
+    this.pageFocusListeners.add(listener);
+
+    return () => {
+      this.pageFocusListeners.delete(listener);
+    };
   }
 
   /** Gives the keyboard to the app's own page, from a browser tab's page drawn over it. */

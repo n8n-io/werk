@@ -104,6 +104,8 @@ export function WindowBar({
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
+  const sidebarTitle = sidebarOpen ? 'Hide sidebar' : 'Show sidebar';
+  const sidebarToggleShortcut = shortcutHint('toggle-sidebar');
   const panelToggleShortcut = panelShortcutLabel('toggle', IS_MAC);
   const side = panelDock === 'bottom' ? 'bottom' : 'right';
   const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${side} panel`;
@@ -121,14 +123,25 @@ export function WindowBar({
       {/* As wide as the rail and the sidebar together, so the breadcrumb lines up with the page and follows the
           sidebar as it's resized. With the sidebar hidden it shrinks to fit its buttons. */}
       <div className="flex h-full w-[calc(var(--rail-width)+var(--sidebar-width))] shrink-0 items-center gap-0.5 overflow-hidden pl-2 wco:pl-[max(8px,env(titlebar-area-x,0px))] group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
-        <BarButton
-          onClick={onToggleSidebar}
-          title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-          aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-          aria-pressed={sidebarOpen}
-        >
-          <SidebarIcon size={15} />
-        </BarButton>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <BarButton
+                onClick={onToggleSidebar}
+                aria-label={sidebarTitle}
+                aria-pressed={sidebarOpen}
+              />
+            }
+          >
+            <SidebarIcon size={15} />
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start">
+            <span>{sidebarTitle}</span>
+            {sidebarToggleShortcut && (
+              <TooltipShortcut>{sidebarToggleShortcut}</TooltipShortcut>
+            )}
+          </TooltipContent>
+        </Tooltip>
         <BarButton
           onClick={history?.back}
           disabled={!history?.canGoBack}

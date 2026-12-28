@@ -26,7 +26,6 @@ import {databaseInUse, openStorage} from './data/pg/open-storage';
 import type {Storage} from './data/storage';
 import {hostId} from './host-id';
 import {adoptLoginShellPath, appendBundledBinToPath} from './platform';
-import {resumeAfterRestart} from './threads/restart-resume';
 
 /**
  * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Tasks and Mods
@@ -40,9 +39,6 @@ export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   mods: true,
   projects: false,
 };
-
-/** How long after boot the turns an update's restart cut off are continued. */
-const RESUME_AFTER_MS = 1_500;
 
 /** The signed-in cloud account attached to a local-first desktop host. */
 export interface HostAccount {
@@ -69,8 +65,6 @@ export interface HostEdge extends Omit<HostOptions, 'storage'> {
   path?: {shellPathCache?: string};
   /** Connects MCP servers this long after boot, once a window's first calls are answered; absent, with the first session. */
   startMcpAfterMs?: number;
-  /** Continues the turns an update's restart cut off. For the app itself, not a command line host on the same data. */
-  resumeAfterRestart?: boolean;
 }
 
 /**
@@ -82,7 +76,6 @@ export async function bootHost({
   account,
   path,
   startMcpAfterMs,
-  resumeAfterRestart: resume,
   env,
   ...options
 }: HostEdge): Promise<Host> {
@@ -154,14 +147,14 @@ export async function bootHost({
         onLogsApplied: streams => built.context.usage.reload(streams),
         onRemoteApplied: async scope => {
           if (typeof scope === 'object' && 'threadId' in scope) {
-            if (!built.context.threads.running(scope.threadId)) {
-              built.context.threads.discard(scope.threadId);
+            const {threads, store} = built.context;
+            threads.savedElsewhere(scope.threadId);
 
-              if (built.context.store.activeThreadId === scope.threadId) {
-                void built.context.broadcastSession();
-              }
-            }
-
+            if (
+              !threads.running(scope.threadId) &&
+              store.activeThreadId === scope.threadId
+            )
+              void built.context.broadcastSession();
             built.context.broadcastWorkspace();
 
             return;
@@ -196,17 +189,11 @@ export async function bootHost({
           startMcpAfterMs,
         );
 
-  // After the shell has finished wiring the host up and the window had its first calls answered.
-  const resumeTimer = resume
-    ? setTimeout(() => void resumeAfterRestart(built.context), RESUME_AFTER_MS)
-    : undefined;
-
   return {
     ...built,
     setAccount,
     async dispose(snapshotMs) {
       clearTimeout(mcpTimer);
-      clearTimeout(resumeTimer);
       syncEngine?.stop();
       syncEngine = undefined;
       await built.dispose(snapshotMs);

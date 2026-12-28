@@ -667,6 +667,40 @@ test('month cache is not written after a failed append so phantom calls cannot p
   assert.equal((await restarted.spend('t1'))!.calls, 1);
 });
 
+test('a closed ledger has saved its calls, and writes nothing more', async () => {
+  const storage = memoryStorage();
+  const now = Date.now();
+  const ledger = new UsageLedger('', undefined, undefined, storage, () => now);
+  await ledger.close();
+  await ledger.load();
+  assert.deepEqual(await storage.documents.names?.(), []);
+});
+
+test('a reload that sync asks for while the ledger closes is over once it is closed', async () => {
+  const storage = memoryStorage();
+  const month = 'usage/2026-11.jsonl';
+  const ledger = new UsageLedger('', undefined, undefined, storage);
+  ledger.record(call());
+  await ledger.flush();
+  assert.equal(ledger.isLoaded, true);
+
+  const steps: string[] = [];
+  const read = storage.logs.read.bind(storage.logs);
+
+  storage.logs.read = async <T>(name: string) => {
+    const entries = await read<T>(name);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    steps.push('read');
+
+    return entries;
+  };
+
+  const closing = ledger.close().then(() => steps.push('closed'));
+  await Promise.all([closing, ledger.reload([month])]);
+  await ledger.reload([month]);
+  assert.deepEqual(steps, ['read', 'closed']);
+});
+
 test('calls another copy of the app wrote are counted once the month is reloaded, without a relaunch', async () => {
   const dir = dataDir();
   const ledger = new UsageLedger(dir);

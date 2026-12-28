@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {describe, it} from 'node:test';
+import {after, describe, it} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
 
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {
   createTelemetryClient,
   type TelemetryAdapter,
 } from '@n8n-werk/telemetry';
+import {MockLanguageModelV4} from 'ai/test';
 
-import {createHost} from '../src/index.ts';
+import {createHost, type Host} from '../src/index.ts';
 import {
   buildMessageSentEvent,
   resolveInputMethod,
@@ -256,22 +259,12 @@ describe('host message_sent & thread_created telemetry integration', () => {
         host.context.threads,
       );
 
-      const origLiveSession = host.context.threads.liveSession.bind(
-        host.context.threads,
-      );
-
       host.context.threads.running = (id: string) =>
         id === firstThreadId ? true : origRunning(id);
 
-      // Stub liveSession.steer returning true for the first steer, false for the fallback steer
-      let allowSteer = true;
-      host.context.threads.liveSession = (id: string) =>
-        id === firstThreadId
-          ? ({
-              steer: () => allowSteer,
-              cancel: async () => {},
-            } as never)
-          : origLiveSession(id);
+      // Nothing runs here to take in a steer or a stop.
+      (host.context as unknown as {send(): Promise<void>}).send =
+        async () => {};
 
       await host.handlers.queueMessage({
         text: 'Queued follow-up',
@@ -287,15 +280,6 @@ describe('host message_sent & thread_created telemetry integration', () => {
         typed: true,
       });
 
-      // When liveSession rejects steer, queue falls back to interrupt and reports delivery: 'interrupt'
-      allowSteer = false;
-      await host.handlers.queueMessage({
-        text: 'Failed steer falls back to interrupt',
-        attachments: [],
-        mode: 'steer',
-        typed: true,
-      });
-
       await host.handlers.queueMessage({
         text: 'Interrupt now',
         attachments: [],
@@ -303,7 +287,6 @@ describe('host message_sent & thread_created telemetry integration', () => {
       });
 
       host.context.threads.running = origRunning;
-      host.context.threads.liveSession = origLiveSession;
 
       // 4. Direct messageThread (e.g. from bot edit page or workspace action, not typed)
       await host.handlers.messageThread(firstThreadId, {
@@ -460,15 +443,6 @@ describe('host message_sent & thread_created telemetry integration', () => {
         {
           source: 'user',
           delivery: 'interrupt',
-          input_method: 'composer_typed',
-          thread_type: 'standard',
-          intent_kind: 'none',
-          is_new_thread: false,
-          has_attachments: false,
-        },
-        {
-          source: 'user',
-          delivery: 'interrupt',
           input_method: 'ui_action',
           thread_type: 'standard',
           intent_kind: 'none',
@@ -562,5 +536,149 @@ describe('host message_sent & thread_created telemetry integration', () => {
       await host.dispose(100);
       rmSync(base, {recursive: true, force: true});
     }
+  });
+});
+
+describe('message telemetry across a restart', () => {
+  const hosts: Host[] = [];
+  const dirs: string[] = [];
+
+  after(async () => {
+    await Promise.all(hosts.map(h => h.dispose(200)));
+    for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
+  });
+
+  const usage = {
+    inputTokens: {total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0},
+    outputTokens: {total: 1, text: 1, reasoning: 0},
+  };
+
+  const until = async (check: () => unknown, what: string) => {
+    const deadline = Date.now() + 20_000;
+
+    while (!(await check())) {
+      assert.ok(Date.now() < deadline, `Timed out: ${what}`);
+      await wait(10);
+    }
+  };
+
+  async function launch(dir: string, {answers}: {answers: boolean}) {
+    const {telemetry, captured} = createRecorder();
+    const host = await createHost({
+      env: {...testEnv(dir), telemetry},
+      loadCatalog: false,
+      picksUpThreads: true,
+    });
+
+    hosts.push(host);
+
+    const model = new MockLanguageModelV4({
+      doStream: async ({abortSignal}) => {
+        if (!answers)
+          await new Promise((_, reject) =>
+            abortSignal?.addEventListener('abort', () =>
+              reject(abortSignal.reason),
+            ),
+          );
+
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({type: 'text-start', id: 't'});
+              c.enqueue({type: 'text-delta', id: 't', delta: 'done'});
+              c.enqueue({type: 'text-end', id: 't'});
+              c.enqueue({
+                type: 'finish',
+                usage,
+                finishReason: {unified: 'stop', raw: 'stop'},
+              });
+
+              c.close();
+            },
+          }),
+        };
+      },
+    });
+
+    host.context.runtime = () =>
+      ({
+        model,
+        sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+        label: 'fake',
+      }) as never;
+
+    const sources = (event: string) =>
+      captured.filter(c => c.event === event).map(c => c.properties.source);
+
+    return {host, sources};
+  }
+
+  /** A launch whose turn, started from the CLI, is still going. */
+  async function working() {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-msg-telemetry-restart-'));
+    dirs.push(dir);
+    const app = await launch(dir, {answers: false});
+    const project = app.host.context.store.createWorkspace({
+      name: 'demo',
+      sources: [{kind: 'folder', path: dir}],
+    });
+
+    const id = await app.host.handlers.startThread({
+      workspaceId: project.id,
+      text: 'Started from CLI',
+      attachments: [],
+    });
+
+    await until(() => app.sources('turn_started').length, 'the turn started');
+
+    return {...app, dir, id};
+  }
+
+  it('a queued message keeps who sent it, and is counted once', async () => {
+    const {host, sources, dir, id} = await working();
+    assert.deepEqual(sources('message_sent'), ['cli']);
+    assert.deepEqual(sources('turn_started'), ['cli']);
+    host.context.queue.add(id, {
+      text: 'Next',
+      attachments: [],
+      telemetrySource: 'agent',
+    });
+
+    host.context.threads.goOnAfterRestart();
+    await host.dispose(5_000);
+
+    const next = await launch(dir, {answers: true});
+
+    await until(
+      () => next.sources('turn_completed').length === 1,
+      'the queued message was answered',
+    );
+
+    assert.deepEqual(next.sources('turn_started'), ['agent']);
+    assert.deepEqual(next.sources('message_sent'), []);
+  });
+
+  it('a turn that goes on after an older app updated itself counts as sent by the system', async () => {
+    const {host, dir, id} = await working();
+    await host.dispose(5_000);
+    writeFileSync(
+      join(dir, 'resume-after-restart.json'),
+      JSON.stringify({at: Date.now(), threadIds: [id]}),
+    );
+
+    const next = await launch(dir, {answers: true});
+
+    await until(
+      () => next.sources('message_sent').length,
+      'the turn was continued',
+    );
+
+    assert.deepEqual(next.sources('message_sent'), ['system']);
+    await until(
+      async () =>
+        (await next.host.context.threads.lastEnded(id)) === 'completed',
+      'the turn finished',
+    );
   });
 });

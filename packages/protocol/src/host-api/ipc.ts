@@ -20,6 +20,7 @@ import {
   ScratchpadAppendEntryInput,
   type ScratchpadChangedEvent,
   type ScratchpadEntry,
+  type ScratchpadLinkTarget,
   ScratchpadEntryKey,
   type ScratchpadPad,
   ScratchpadPadId,
@@ -1180,6 +1181,8 @@ export const invokes = {
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
   /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
   takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
+  /** Claims a pending `werk://scratchpad/<pad>/<key>` deep link held by main, if any. */
+  takePendingScratchpadLink: returns<ScratchpadLinkTarget | null>()(none),
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
@@ -1568,13 +1571,11 @@ export const invokes = {
   updateCheck: returns<UpdateState>()(none),
   /**
    * Restarts into a downloaded update: at once, or (`idle`) as soon as no agent is working. Agents cut off by a
-   * restart continue in the new version. The number is how many queued messages the clicked button said would be lost:
-   * with more than that, `now` waits as `idle` does, so the windows can say so first.
+   * restart continue in the new version, and queued messages stay queued.
    */
   updateInstall: returns()(
     z.tuple([
       z.enum(['now', 'idle']).optional(),
-      z.number().optional(),
       z.enum(['navbar', 'notice', 'settings']).optional(),
     ]),
   ),
@@ -2017,6 +2018,8 @@ export interface Pushes {
   threadImportRequested: null;
   /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */
   mcpInstallRequested: null;
+  /** Main has a `werk://scratchpad/<pad>/<key>` deep link waiting for the Scratchpad page. */
+  scratchpadLinkRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */
@@ -2097,7 +2100,7 @@ export interface RunningWork {
   agents: {threadId: string; title: string; waiting: boolean}[];
   /** Commands agents left running in the background. */
   commands: number;
-  /** Messages waiting for their turn; they're only in memory. */
+  /** Messages waiting for their turn. */
   queued: number;
 }
 

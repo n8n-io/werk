@@ -242,9 +242,7 @@ export function FileLink({
 
   const rawTrimmed = path.trim();
   const {name: rawName, loc} = splitFilePath(rawTrimmed);
-  const baseLabel = shortLabel ?? rawName;
-  const displayLabel =
-    found.dir && !baseLabel.endsWith('/') ? `${baseLabel}/` : baseLabel;
+  const displayLabel = shortLabel ?? rawName;
 
   const isChip = variant === 'chip';
   const menuOpen = dropdownOpen || contextOpen;

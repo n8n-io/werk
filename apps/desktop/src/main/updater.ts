@@ -141,8 +141,6 @@ export class Updater {
   private updater?: AppUpdater;
   /** The next look at whether agents are done, while a restart waits for them. */
   private idleTimer?: ReturnType<typeof setTimeout>;
-  /** Counts "restart now" clicks and cancels, so one still asking the host knows it was overtaken. */
-  private nowRequest = 0;
   /** Where the user triggered the pending restart, forwarded to `update_installed` telemetry. */
   private installSource?: UpdateInstallSource;
   /** Whether the pending restart was triggered as `'now'` or `'idle'`, forwarded to `update_installed` telemetry. */
@@ -335,35 +333,13 @@ export class Updater {
     await this.lookIfIdle(true);
   }
 
-  /**
-   * Restarts without waiting for agents. Queued messages are lost, so when there are more than the clicked button told
-   * of (one queued just before the click), it waits instead: the windows then say so, and the next click restarts.
-   */
-  private async restartNow(
-    toldQueued: number,
-    source?: UpdateInstallSource,
-  ): Promise<void> {
-    const request = ++this.nowRequest;
-    const work = await this.runningWork().catch(() => null);
-    // Called off, or clicked again, while the host answered.
-    if (request !== this.nowRequest || this.state.status !== 'ready') return;
+  private async restartNow(source?: UpdateInstallSource): Promise<void> {
     if (source) this.installSource = source;
     this.installMode = 'now';
-
-    // A host that can't tell mustn't keep the update from installing.
-    if (!work || work.queued <= toldQueued) {
-      await this.install();
-
-      return;
-    }
-
-    this.stopWaiting();
-    this.set({restart: {work}});
-    this.idleTimer = setTimeout(() => void this.lookIfIdle(), IDLE_POLL_MS);
+    await this.install();
   }
 
   private cancelRestart(): void {
-    this.nowRequest++;
     this.installSource = undefined;
     this.installMode = undefined;
     if (!this.state.restart) return;
@@ -498,10 +474,10 @@ export class Updater {
     return {
       updateState: () => this.state,
       updateCheck: () => this.check(),
-      updateInstall: (when, toldQueued = 0, source) =>
+      updateInstall: (when, source) =>
         when === 'idle'
           ? this.restartWhenIdle(source)
-          : this.restartNow(toldQueued, source),
+          : this.restartNow(source),
       updateCancelRestart: () => this.cancelRestart(),
       updateRunningWork: () => this.runningWork(),
     };

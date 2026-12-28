@@ -216,6 +216,8 @@ export interface HostEnv {
   mcpEvents?: boolean;
   /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
   mcp?: import('@n8n-werk/mcp').McpRuntime | 'disabled';
+  /** How often a run is renewed and how long its saves are tried again; tests shorten it. */
+  runTiming?: Partial<import('./threads/run-keeper').RunTiming>;
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
   appTools?: boolean;
   /** Private in-memory headless CLI host (omits desktop UI surfaces and shares prompt caches by prefix hash). */

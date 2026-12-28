@@ -1,3 +1,5 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+
 import {
   isSafeSyncBlobKey,
   JSON_ONLY_STORAGE_RPC_OPS,
@@ -48,6 +50,8 @@ import {
   sessionCookieHeader,
 } from './respond';
 import {type SignIn, SignInError} from './sign-in';
+
+const BUSY_WAIT_MS = 15_000;
 
 /** Caps concurrent bulk sync writes so background uploads never starve live chat RPCs on the shared pool. */
 function createSemaphore(limit: number) {
@@ -316,18 +320,27 @@ export function accountGate(
 
       if (method === 'POST' && path === API_ROUTES.syncThreadsFetch) {
         const found = await session(req);
-        const body = (await readJson(req, 1024 * 1024)) as {ids?: unknown};
+        const body = (await readJson(req, 1024 * 1024)) as {
+          ids?: unknown;
+          markIds?: unknown;
+        };
 
-        if (!Array.isArray(body?.ids) || body.ids.length > 500) {
+        const asked = body?.ids ?? body?.markIds;
+
+        if (!Array.isArray(asked) || asked.length > 500) {
           throw new HttpError(400, 'Expected ids array (max 500).');
         }
 
-        const ids = body.ids.filter(
-          (id): id is string => typeof id === 'string',
-        );
+        const ids = asked.filter((id): id is string => typeof id === 'string');
 
-        const threads = await hosts.exportSyncThreads(found.accountId, ids);
-        send(res, 200, {version: 1, threads}, req);
+        send(
+          res,
+          200,
+          body.ids
+            ? await hosts.exportSyncThreads(found.accountId, ids)
+            : await hosts.syncThreadMarks(found.accountId, ids),
+          req,
+        );
 
         return true;
       }
@@ -367,6 +380,8 @@ export function accountGate(
           ...(body.preferIncoming === true && {preferIncoming: true}),
           ...(baseEventCounts &&
             Object.keys(baseEventCounts).length > 0 && {baseEventCounts}),
+          ...(body.baseTurns &&
+            typeof body.baseTurns === 'object' && {baseTurns: body.baseTurns}),
           threads: body.threads,
         };
 
@@ -378,6 +393,10 @@ export function accountGate(
         const result = await withSyncWriteSlot(() =>
           hosts.importSyncThreads(found.accountId, batch, origin),
         );
+
+        // An older app sends a busy thread again as soon as it has the answer, for as long as the turn is open.
+        if (result.busyIds?.length && !body.knowsBusy)
+          await sleep(BUSY_WAIT_MS);
 
         send(res, 200, result, req);
 

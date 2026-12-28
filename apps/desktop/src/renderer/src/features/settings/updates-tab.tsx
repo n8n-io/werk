@@ -232,12 +232,8 @@ export function UpdatesTab({
                   className={cn(canWait && 'rounded-r-none')}
                   onClick={() =>
                     void (state.restart
-                      ? local?.updateInstall(
-                          'now',
-                          state.restart.work?.queued,
-                          source,
-                        )
-                      : local?.updateInstall('idle', undefined, source))
+                      ? local?.updateInstall('now', source)
+                      : local?.updateInstall('idle', source))
                   }
                 >
                   {state.restart
@@ -253,12 +249,7 @@ export function UpdatesTab({
                       {
                         label: 'Restart now',
                         detail: nowDetail,
-                        onClick: () =>
-                          void local?.updateInstall(
-                            'now',
-                            work?.queued,
-                            source,
-                          ),
+                        onClick: () => void local?.updateInstall('now', source),
                       },
                     ]}
                     trigger={

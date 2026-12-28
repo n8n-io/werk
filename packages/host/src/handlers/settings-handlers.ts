@@ -764,7 +764,7 @@ export function settingsHandlers(
               target.apiKey,
               target.providerId,
               ctx.catalog,
-              {providerName: target.name},
+              {providerName: target.name, headers: target.headers},
             )
           : null;
 
@@ -810,6 +810,7 @@ export function settingsHandlers(
         target.baseURL,
         target.apiKey,
         ctx.catalog,
+        {headers: target.headers},
       );
 
       settings.setCredentialCheck(credentialId, {
@@ -853,7 +854,16 @@ export function settingsHandlers(
       }
 
       await testModelConnection(
-        resolveModel(minimalReasoning(config), {model: apiKey}, {}),
+        resolveModel(
+          minimalReasoning(config),
+          {
+            model: apiKey,
+            ...(connection.keys.headers
+              ? {headers: connection.keys.headers}
+              : {}),
+          },
+          {},
+        ),
       );
 
       // Don't overwrite a connection changed in Settings (or another window) while the test was running.
