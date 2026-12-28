@@ -123,7 +123,7 @@ export interface SyncFetchedThreads {
 }
 
 /** What tells whether both sides have the same of a thread, without sending it. */
-export interface SyncThreadMark {
+interface SyncThreadMark {
   events: number;
   turns: string;
   version: number;

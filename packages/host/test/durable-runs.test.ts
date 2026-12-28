@@ -173,6 +173,18 @@ async function device(
 
 type Device = Awaited<ReturnType<typeof device>>;
 
+/** Closes the app on `d`. A new process sees that the old one is gone; here both are one, so it has to have let go. */
+async function turnOff(d: Device) {
+  await d.host.dispose(5_000);
+
+  for (const {id} of d.store.threads)
+    await until(
+      async () =>
+        !(await d.store.runs.run(id))?.owner?.startsWith(`${d.store.hostId}/`),
+      'it let go of its threads',
+    );
+}
+
 async function twoDevices(
   gate: () => Promise<unknown>,
   policy: ApprovalPolicy = 'yolo',
@@ -403,7 +415,7 @@ for (const quit of [false, true])
     first.context.queue.remove(id, first.context.queue.list(id)[1]!.id);
     assert.equal(runningWork(first.context).queued, 2);
     if (!quit) first.context.threads.goOnAfterRestart();
-    await first.host.dispose(500);
+    await turnOff(first);
     const again = await device(fileStorage(dir), undefined, {dir, own: true});
 
     if (quit) {
@@ -535,7 +547,7 @@ for (const yes of [true, false])
     await waiting(first, id);
     const [request] = await asked(first, id);
     assert.equal((await first.store.runs.run(id))?.owner, null);
-    await first.host.dispose(500);
+    await turnOff(first);
 
     const again = await start();
     await until(
@@ -559,7 +571,7 @@ test('a question answered on another device while its computer is off is acted o
   const {a, b, id} = await twoDevices(async () => {}, 'ask');
   await say(a, id, 'run touch here!');
   await waiting(a, id);
-  await a.host.dispose(500);
+  await turnOff(a);
   await b.context.pickUp();
   assert.equal(b.context.threads.status(id), 'waiting');
   await answer(b, id, (await asked(b, id))[0]!);
@@ -587,7 +599,7 @@ test('a stop ends a turn that waits for an answer, also after a restart', async 
   const {first, start, id, dir} = await computer();
   await say(first, id, 'run touch here!');
   await waiting(first, id);
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   await again.host.handlers.sendToThread(id, {type: 'session.cancel'});
   await idle(again, id);
@@ -620,7 +632,7 @@ test('a turn cut off long ago waits for the user, who can go on with it or move 
 
     await say(first, id, 'hello');
     await until(() => first.context.threads.running(id), 'the turn runs');
-    await first.host.dispose(500);
+    await turnOff(first);
     const now = Date.now;
     Date.now = () => now() + 2 * 60 * 60_000;
 
@@ -685,7 +697,7 @@ test('two commands that each need a yes: each answer counts for its own, before 
   await waiting(first, id);
   const [two] = await asked(first, id);
   assert.equal(existsSync(join(dir, 'one')), true);
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   assert.deepEqual(await asked(again, id), [two]);
   await answer(again, id, two!, false);
@@ -735,7 +747,7 @@ test('a message taken back before the agent said anything is gone after a restar
   await until(() => asks === 2, 'the model is asked');
   await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
   await idle(first, id);
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   const {history, events} = await again.store.loadThread(id);
   assert.deepEqual(texts(events), ['hello']);
@@ -765,7 +777,7 @@ test('going back to an earlier message in a thread that waits: the open turn goe
   await idle(first, id);
   await first.host.handlers.rewindThread(id, 1, 'something else');
   await idle(first, id);
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   const {events, history} = await again.store.loadThread(id);
   assert.deepEqual(texts(events)[0], 'hello');
@@ -958,12 +970,55 @@ for (const how of ['stop', 'send now'] as const)
       );
   });
 
-test('a message taken back and steered again reaches the turn', async () => {
-  const gate = latch();
-  const {first, id} = await computer('yolo', gate.wait);
+test('a message steered before the model is asked is part of what it reads', async () => {
+  let replies = 0;
+  const {first, id} = await computer('yolo', async () => {
+    replies++;
+  });
+
   const {queue, threads} = first.context;
+  const loaded = latch();
+  const {deps} = threads as unknown as {
+    deps: ConstructorParameters<typeof ThreadRegistry>[0];
+  };
+
+  const {extraTools} = deps;
+
+  deps.extraTools = async (...args) => {
+    await loaded.wait();
+
+    return extraTools(...args);
+  };
+
   await say(first, id, 'first');
   await until(() => threads.running(id), 'the turn runs');
+  queue.add(id, {text: 'and this', attachments: []});
+  queue.steer(id, queue.list(id)[0]!.id);
+  await until(
+    () => threads.liveSession(id)?.steersWaiting === 1,
+    'the turn has it',
+  );
+
+  loaded.open();
+  await idle(first, id);
+  assert.deepEqual(queue.list(id), []);
+  assert.ok((await threads.events(id)).some(e => e.type === 'turn.steered'));
+  assert.equal(replies, 1, 'one reply to both');
+});
+
+test('a message taken back and steered again reaches the turn', async () => {
+  const gate = latch();
+  let asked = false;
+  const {first, id} = await computer('yolo', () => {
+    asked = true;
+
+    return gate.wait();
+  });
+
+  const {queue, threads} = first.context;
+  await say(first, id, 'first');
+  // Before that, the turn takes a message in at once.
+  await until(() => asked, 'the model is asked');
   queue.add(id, {text: 'and this', attachments: []});
   const message = queue.list(id)[0]!.id;
   const handed = () =>
@@ -993,7 +1048,7 @@ test('a turn that cannot go on yet keeps Continue, and waits for no answer', asy
 
   await say(first, id, 'hello');
   await until(() => first.context.threads.running(id), 'the turn runs');
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
 
   again.context.runtime = () => {
@@ -1054,7 +1109,7 @@ test("a turn's own step limit outlives a question, and ends with the turn", asyn
     let d = first;
 
     if (restart) {
-      await first.host.dispose(500);
+      await turnOff(first);
       d = await start();
     }
 
@@ -1121,7 +1176,7 @@ test('a reply cut off halfway is replaced by the whole one', async () => {
   );
 
   first.context.threads.goOnAfterRestart();
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   await until(
     async () => (await again.context.threads.lastEnded(id)) === 'completed',
@@ -1192,7 +1247,7 @@ test('a reply cut off halfway goes as a whole, also when something else was show
   stream!.enqueue({type: 'text-delta', id: 't', delta: 'answer'});
   await shows('answer');
   first.context.threads.goOnAfterRestart();
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   await until(
     async () => (await again.context.threads.lastEnded(id)) === 'completed',
@@ -1243,7 +1298,7 @@ test('an answer is kept when a command that ended with the app was stopped befor
   go();
   await waiting(first, id);
   const [request] = await asked(first, id);
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   await until(
     () => again.context.threads.status(id) === 'waiting',
@@ -1292,7 +1347,7 @@ test('a background command that ended with the app is closed when its turn goes 
   });
 
   threads.goOnAfterRestart();
-  await first.host.dispose(500);
+  await turnOff(first);
   const again = await start();
   await until(
     async () => (await again.context.threads.lastEnded(id)) === 'completed',
@@ -1312,7 +1367,7 @@ test('a background command that ended with the app is closed when its turn goes 
 for (const age of [0, 60 * 60_000])
   test(`an update from an app without logs, ${age ? 'long ago' : 'just now'}: its turn ${age ? 'waits for the user' : 'goes on'}`, async () => {
     const {first, start, id, dir} = await computer('yolo');
-    await first.host.dispose(500);
+    await turnOff(first);
     const storage = fileStorage(dir);
     await storage.threadLog.appendJournal(id, {
       checkpoint: {
