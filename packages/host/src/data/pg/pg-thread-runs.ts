@@ -100,16 +100,38 @@ export interface SavedThreads {
 
 /** Runs in Postgres: each call locks the thread's row, applies the shared rules to it and saves, in one transaction. */
 export class PgThreadRuns implements ThreadRuns {
+  /** What was read of each run, while only this process writes them. A change drops it, also from a read under way. */
+  private readonly known = new Map<string, {run?: ThreadRun | null}>();
+
   constructor(
     private readonly sql: Sql,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     private readonly saved: SavedThreads,
+    private readonly sharedWriter = false,
   ) {}
+
+  /** A transaction that may change the runs of `ids`. */
+  async change<T>(
+    ids: readonly string[],
+    fn: (tx: Sql) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.sql.transaction(fn);
+    } finally {
+      for (const id of ids) this.forget(id);
+    }
+  }
+
+  /** Drops what it remembers of a thread, or of all, that was changed elsewhere than here. */
+  forget(id?: string): void {
+    if (id === undefined) this.known.clear();
+    else this.known.delete(id);
+  }
 
   async put(id: string, item: InboxItem, place: string): Promise<boolean> {
     await this.seed(id, place);
 
-    return this.sql.transaction(async tx => {
+    return this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       if (!locked) return false;
       const {run, now} = locked;
@@ -164,7 +186,7 @@ export class PgThreadRuns implements ThreadRuns {
   ): Promise<{seq: number; inbox: InboxItem[]} | null> {
     await this.seed(id, place, owner);
 
-    return this.sql.transaction(async tx => {
+    return this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       if (!locked) return null;
       const inbox = await this.items(tx, id);
@@ -178,7 +200,7 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   renew(id: string, owner: string): Promise<{waiting: boolean} | null> {
-    return this.sql.transaction(async tx => {
+    return this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       const next = locked && onRenew(locked.run, owner, locked.now);
       if (!next) return null;
@@ -198,7 +220,7 @@ export class PgThreadRuns implements ThreadRuns {
     const folded =
       release === 'finish' ? await this.folded(id, entries) : undefined;
 
-    const result = await this.sql.transaction(async tx => {
+    const result = await this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       if (!locked) return 'not-owner';
       const before = await tx.query<{owner: string}>(
@@ -253,7 +275,7 @@ export class PgThreadRuns implements ThreadRuns {
   ): Promise<boolean> {
     const folded = await this.folded(id, [entry]);
 
-    const done = await this.sql.transaction(async tx => {
+    const done = await this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       const next = locked && onIdleAppend(locked.run, 1, locked.now);
       if (!next || (await this.savedVersion(tx, id)) !== version) return false;
@@ -304,7 +326,7 @@ export class PgThreadRuns implements ThreadRuns {
       let dropped = false;
       let retry = false;
 
-      await this.sql.transaction(async tx => {
+      await this.change([id], async tx => {
         const fresh = newRun(place);
         await tx.query(
           `insert into thread_runs (account_id, thread_id, place, state) values ($1, $2, $3, $4)
@@ -376,7 +398,7 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   async quit(id: string, owner: string, leftFor: LeftFor): Promise<void> {
-    await this.sql.transaction(async tx => {
+    await this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       const next = locked && onQuit(locked.run, owner, leftFor);
       if (next) await this.save(tx, id, next);
@@ -388,7 +410,7 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   withdraw(id: string, messageId: string, owner?: string): Promise<boolean> {
-    return this.sql.transaction(async tx => {
+    return this.change([id], async tx => {
       const locked = await this.lock(tx, id);
       const item = (await this.items(tx, id)).find(
         i => i.messageId === messageId,
@@ -407,12 +429,17 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   async run(id: string): Promise<ThreadRun | null> {
+    const known = this.known.get(id) ?? {};
+    if (known.run !== undefined) return known.run;
+    if (!this.sharedWriter) this.known.set(id, known);
     const rows = await this.sql.query<RunRow>(
       `select ${COLUMNS} from thread_runs where account_id = $1 and thread_id = $2`,
       [this.accountId, id],
     );
 
-    return rows[0] ? toRun(rows[0]) : null;
+    known.run = rows[0] ? toRun(rows[0]) : null;
+
+    return known.run;
   }
 
   async work(place: string, maxAgeMs: number): Promise<string[]> {
@@ -470,6 +497,8 @@ export class PgThreadRuns implements ThreadRuns {
        where account_id = $1 and starts_with(owner, $2)`,
       [this.accountId, `${process}/`],
     );
+
+    this.known.clear();
   }
 
   /** Throws unless `writer` may replace the conversation, and keeps it so until `tx` ends. */

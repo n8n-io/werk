@@ -319,8 +319,12 @@ export function accountGate(
           (id): id is string => typeof id === 'string',
         );
 
-        const threads = await hosts.exportSyncThreads(found.accountId, ids);
-        send(res, 200, {version: 1, threads}, req);
+        send(
+          res,
+          200,
+          await hosts.exportSyncThreads(found.accountId, ids),
+          req,
+        );
 
         return true;
       }
@@ -360,6 +364,8 @@ export function accountGate(
           ...(body.preferIncoming === true && {preferIncoming: true}),
           ...(baseEventCounts &&
             Object.keys(baseEventCounts).length > 0 && {baseEventCounts}),
+          ...(body.baseTurns &&
+            typeof body.baseTurns === 'object' && {baseTurns: body.baseTurns}),
           threads: body.threads,
         };
 

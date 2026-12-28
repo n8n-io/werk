@@ -22,6 +22,8 @@ const ALLOWED: Record<string, string> = {
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
   'data/blob-store.ts': 'blobs: file-backed blob store',
+  'threads/older-restart.ts':
+    'this computer only: the note an older app left when it updated itself',
   'threads/process-socket.ts':
     "this computer only: a process's socket, which shows whether it is alive",
   'data/blob-sync.ts': 'blobs: syncing local data folder blobs',

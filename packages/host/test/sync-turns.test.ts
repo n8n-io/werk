@@ -5,7 +5,7 @@ import {createServer, type ServerResponse} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {after, test} from 'node:test';
+import {afterEach, test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 import {gunzipSync} from 'node:zlib';
 
@@ -24,6 +24,7 @@ import type {Storage} from '../src/data/storage.ts';
 import {
   buildSyncManifest,
   exportSyncMeta,
+  exportSyncThreads,
   importSyncMeta,
   importSyncThreadBatch,
 } from '../src/data/sync.ts';
@@ -33,8 +34,8 @@ import {WorkspaceRecords} from '../src/stores/workspace/workspace-records.ts';
 
 const closers: (() => unknown)[] = [];
 
-after(async () => {
-  for (const close of closers.toReversed()) await close();
+afterEach(async () => {
+  for (const close of closers.splice(0).toReversed()) await close();
 });
 
 async function until(check: () => unknown, what: string) {
@@ -96,10 +97,38 @@ async function startTurn(storage: Storage, id: string, text: string) {
 const turn = async (storage: Storage, id: string, text: string) =>
   (await startTurn(storage, id, text)).finish();
 
+/** Goes back to the thread's `n`th message, and says `text` instead. */
+async function edit(storage: Storage, id: string, n: number, text: string) {
+  const {history, events} = await storage.threadLog.read(id);
+  await storage.threadLog.write(id, {history, events: events.slice(0, n * 2)});
+  await turn(storage, id, text);
+}
+
+const copies = async (storage: Storage, id: string) =>
+  (await storage.threadLog.ids!()).filter(i => i.startsWith(id)).length;
+
 const said = async (storage: Storage, id: string) =>
   (await storage.threadLog.read(id)).events.flatMap(e =>
     e.type === 'turn.started' ? [e.text] : [],
   );
+
+/** A thread of two turns that this engine has synced. */
+async function syncedPair(open: () => Promise<Storage>) {
+  const sides = await pair(open, ['one']);
+  await turn(sides.local, sides.id, 'two');
+  await until(
+    async () => (await said(sides.remote, sides.id)).length === 2,
+    'it arrived',
+  );
+
+  await until(async () => {
+    const raw = await sides.local.documents.read('sync-synced-threads.json');
+
+    return raw && JSON.parse(raw).threads[sides.id]?.events === 4;
+  }, 'it is known to be synced');
+
+  return sides;
+}
 
 /** Everything said in the thread and in the copies kept of it. */
 const saidAnywhere = async (storage: Storage, id: string) => {
@@ -115,9 +144,11 @@ async function cloudServer(remote: Storage) {
   /** Runs before the answer to a request goes out. */
   const before: Record<string, (() => Promise<unknown>) | undefined> = {};
 
-  const tell = (threadId: string) => {
+  const tell = (threadId?: string) => {
     for (const res of feeds)
-      res.write(`data: ${JSON.stringify({scope: 'thread', threadId})}\n\n`);
+      res.write(
+        `data: ${JSON.stringify(threadId ? {scope: 'thread', threadId} : {scope: 'all'})}\n\n`,
+      );
   };
 
   const http = createServer((req, res) => {
@@ -155,12 +186,7 @@ async function cloudServer(remote: Storage) {
         }
 
         case 'POST /api/sync/threads/fetch': {
-          const threads: Record<string, unknown> = {};
-          for (const id of body.ids)
-            if (await remote.threadLog.version(id))
-              threads[id] = await remote.threadLog.read(id);
-
-          return send({version: 1, threads});
+          return send(await exportSyncThreads(remote, body.ids));
         }
 
         case 'GET /api/sync/events':
@@ -391,6 +417,93 @@ for (const [name, open] of Object.entries(stores)) {
         'both turns are kept on both sides',
       );
   });
+
+  for (const n of [1, 2])
+    for (const where of ['here', 'in the cloud'] as const)
+      test(`${name}: message ${n + 1} of 3 edited ${where}, in a thread both had before sync kept count`, async () => {
+        const {local, remote, server, id} = await pair(open, [
+          'one',
+          'two',
+          'three',
+        ]);
+
+        const to = [...['one', 'two'].slice(0, n), 'edited'];
+        await edit(where === 'here' ? local : remote, id, n, 'edited');
+        if (where !== 'here') server.tell(id);
+        for (const side of [local, remote])
+          await until(
+            async () => String(await said(side, id)) === String(to),
+            'the edit is on both sides',
+          );
+
+        await wait(300);
+        for (const side of [local, remote])
+          assert.equal(await copies(side, id), 1, 'no copy was made');
+      });
+
+  for (const n of [1, 2])
+    for (const how of ['reconnected', 'started again'] as const)
+      test(`${name}: message ${n + 1} of 3 edited in the cloud is fetched once the computer has ${how}`, async () => {
+        const {local, remote, server, id, start, stop} = await pair(open, [
+          'one',
+          'two',
+          'three',
+        ]);
+
+        if (how === 'started again') stop();
+        await edit(remote, id, n, 'edited');
+        if (how === 'started again') await start();
+        else server.tell();
+        await until(
+          async () => (await said(local, id)).at(-1) === 'edited',
+          'the edit arrived',
+        );
+
+        assert.equal((await said(local, id)).length, n + 1);
+        assert.equal(await copies(local, id), 1, 'no copy was made');
+      });
+
+  test(`${name}: an edit of the last message in the cloud that was missed is kept when the thread goes on here`, async () => {
+    const {local, remote, id} = await syncedPair(open);
+    await edit(remote, id, 1, 'edited');
+    await turn(local, id, 'three');
+    for (const side of [local, remote])
+      await until(
+        async () => (await saidAnywhere(side, id)).size === 4,
+        'the edit and the new turn are on both sides',
+      );
+  });
+
+  for (const goesOn of [false, true])
+    test(`${name}: an edit of the last message while the app was closed is not lost${goesOn ? ' when the cloud went on' : ''}`, async () => {
+      const {local, remote, id, start, stop} = await syncedPair(open);
+      stop();
+      await edit(local, id, 1, 'edited');
+      if (goesOn) await turn(remote, id, 'three');
+      await start();
+      for (const side of [local, remote])
+        await until(
+          async () =>
+            (await saidAnywhere(side, id)).has('edited') &&
+            (await saidAnywhere(side, id)).has(goesOn ? 'three' : 'edited'),
+          'it is on both sides',
+        );
+    });
+
+  test(`${name}: a thread that waits in the cloud is not uploaded again and again`, async () => {
+    const {local, remote, server, id} = await pair(open, ['one']);
+    const theirs = await startTurn(remote, id, 'theirs');
+    await theirs.ask();
+    await turn(local, id, 'mine');
+    await until(() => server.uploads() > 0, 'it was sent');
+    server.tell(id);
+    await wait(3_500);
+    server.tell(id);
+    await wait(3_500);
+    const after = server.uploads();
+    await wait(6_000);
+    assert.equal(server.uploads(), after);
+  });
 }
 
 test('what was synced with one account says nothing about another', async () => {
@@ -399,7 +512,7 @@ test('what was synced with one account says nothing about another', async () => 
   await until(async () => {
     const raw = await local.documents.read('sync-synced-threads.json');
 
-    return raw && JSON.parse(raw).threads[id] === 4;
+    return raw && JSON.parse(raw).threads[id]?.events === 4;
   }, 'it was sent');
 
   stop();

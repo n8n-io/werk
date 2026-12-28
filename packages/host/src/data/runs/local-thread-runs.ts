@@ -304,8 +304,13 @@ export class LocalThreadRuns implements ThreadRuns {
     const found: string[] = [];
 
     for (const id of await this.store.ids()) {
-      const kept = await this.store.load(id);
-      if (kept && match(kept)) found.push(id);
+      try {
+        const kept = await this.store.load(id);
+        if (kept && match(kept)) found.push(id);
+      } catch (err) {
+        // The others still go on; using this one says what is wrong with it.
+        console.error(`Couldn't read how thread ${id} was left:`, err);
+      }
     }
 
     return found;

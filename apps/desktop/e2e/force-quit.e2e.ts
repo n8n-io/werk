@@ -64,10 +64,21 @@ async function until(check: () => unknown, what: string, ms = 20_000) {
   }
 }
 
-const screen = async () =>
-  (await werkctl<{lines: string[]}>('snapshot', '--root', 'main')).lines.join(
-    '\n',
-  );
+/** What the window shows; nothing until it has drawn its page. */
+const screen = async () => {
+  try {
+    const {lines} = await werkctl<{lines: string[]}>(
+      'snapshot',
+      '--root',
+      'main',
+    );
+
+    return lines.join('\n');
+  } catch (err) {
+    if (String(err).includes('main: 0 matches')) return '';
+    throw err;
+  }
+};
 
 const shows = (text: string | RegExp) =>
   until(async () => {

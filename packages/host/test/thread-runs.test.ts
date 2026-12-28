@@ -795,3 +795,21 @@ test('switching where data is kept does not wake a turn cut off long ago', async
     Date.now = now;
   }
 });
+
+test(
+  'a run file that cannot be opened does not keep the other threads from going on',
+  {skip: process.platform === 'win32' || process.getuid?.() === 0},
+  async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'werk-unreadable-'));
+    t.after(() => rmSync(dir, {recursive: true, force: true}));
+    const {runs} = fileStorage(dir).threadLog;
+    for (const id of ['a', 'b'])
+      assert.ok(await runs.put(id, {messageId: id, body: null}, 'here'));
+    chmodSync(join(dir, 'threads', 'runs', 'a.json'), 0);
+
+    const again = fileStorage(dir).threadLog.runs;
+    assert.deepEqual(await again.work('here', 60_000), ['b']);
+    await again.disown('p');
+    await assert.rejects(again.run('a'), /EACCES/);
+  },
+);

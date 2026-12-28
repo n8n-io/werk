@@ -553,7 +553,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
   assert.equal(cloud.context.store.thread(thread.id)?.worktreeId, wtId);
 
   // 3. Once the desktop is done, the cloud-only host claims it: placement -> cloud, local worktreeId -> null.
-  await store.runs.withdraw(thread.id, waiting.messageId);
+  await store.runs.withdraw(thread.id, waiting.messageId, run.owner);
   await run.finish();
   await cloud.handlers.queueMessage({text: 'hello from web', attachments: []});
   await cloud.context.store.flush();

@@ -412,3 +412,103 @@ test('a turn that no longer fits its model keeps the results it had', async () =
   assert.doesNotMatch(t.resultOf('c2'), /Interrupted/);
   assert.equal(t.events.filter(e => e.type === 'approval.resolved').length, 1);
 });
+
+test('an approval stands when only the reason for asking is worded anew', async () => {
+  const t = thread();
+  const asks = (reason: string, command = 'deploy') => ({
+    loadTools: async () => ({
+      tools: {
+        ask: toolFromDef(
+          defineTool({
+            description: 'deploy',
+            schema: z.object({}),
+            approval: async () => ({
+              decision: 'ask' as const,
+              action: {kind: 'exec' as const, command, reason},
+            }),
+            async run() {
+              t.ran.push(command);
+
+              return ok('done', 'deploy');
+            },
+          }),
+        ),
+      },
+    }),
+  });
+
+  const approve = {type: 'approval.respond', decision: 'approve'} as const;
+  const first = t.open([callsStep(['ask', {}, 'c1'])], asks('It is public'));
+  await first.session.handle({type: 'session.message', text: 'go'});
+
+  const second = t.open([textStep('Done.')], {
+    ...asks('Everyone can see it'),
+    open: saved(first.session),
+  });
+
+  await second.session.handle({...approve, requestId: t.request()});
+  await second.session.resume();
+  assert.deepEqual(t.ran, ['deploy']);
+  assert.equal(t.events.filter(e => e.type === 'approval.request').length, 1);
+});
+
+test('an approval of something else than would run now is asked again, once', async () => {
+  const t = thread();
+  const asks = (command: string) => ({
+    loadTools: async () => ({
+      tools: {
+        ask: toolFromDef(
+          defineTool({
+            description: 'deploy',
+            schema: z.object({}),
+            approval: async () => ({
+              decision: 'ask' as const,
+              action: {kind: 'exec' as const, command},
+            }),
+            async run() {
+              t.ran.push(command);
+
+              return ok('done', 'deploy');
+            },
+          }),
+        ),
+      },
+    }),
+  });
+
+  const approve = {type: 'approval.respond', decision: 'approve'} as const;
+  const open = () =>
+    t.events.flatMap(e =>
+      e.type === 'approval.request' &&
+      !t.events.some(
+        r => r.type === 'approval.resolved' && r.requestId === e.requestId,
+      )
+        ? [e.requestId]
+        : [],
+    );
+
+  const first = t.open([callsStep(['ask', {}, 'c1'])], asks('deploy one'));
+  await first.session.handle({type: 'session.message', text: 'go'});
+  const old = t.request();
+
+  const second = t.open([], {
+    ...asks('deploy two'),
+    open: saved(first.session),
+  });
+
+  await second.session.handle({...approve, requestId: old});
+  await second.session.resume();
+  assert.deepEqual(t.ran, []);
+  assert.deepEqual(open(), [t.request()]);
+  assert.notEqual(t.request(), old);
+
+  const third = t.open([textStep('Done.')], {
+    ...asks('deploy two'),
+    open: saved(second.session),
+  });
+
+  await third.session.handle({...approve, requestId: t.request()});
+  await third.session.resume();
+  assert.deepEqual(t.ran, ['deploy two']);
+  assert.deepEqual(open(), []);
+});

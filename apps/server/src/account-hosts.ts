@@ -22,6 +22,7 @@ import {
   hydrateThreadBlobs,
   importStorageSnapshot,
   importSyncMeta,
+  exportSyncThreads,
   importSyncThreadBatch,
   KeyCipher,
   migrate,
@@ -41,6 +42,7 @@ import {
   type SyncMeta,
   type SyncMetaResult,
   type SyncThreadBatch,
+  type SyncFetchedThreads,
   type SyncThreadBatchResult,
   threadAttachmentsDir,
   transformAuthJson,
@@ -618,16 +620,10 @@ export class AccountHosts {
   async exportSyncThreads(
     accountId: string,
     ids: readonly string[],
-  ): Promise<Record<string, unknown>> {
+  ): Promise<SyncFetchedThreads> {
     const account = await this.get(accountId);
-    const threads: Record<string, unknown> = {};
 
-    for (const id of ids) {
-      if ((await account.storage.threadLog.version(id)) === 0) continue;
-      threads[id] = await account.storage.threadLog.read(id);
-    }
-
-    return threads;
+    return exportSyncThreads(account.storage, ids);
   }
 
   /** Imports one chunk of thread histories into the account's storage and refreshes any warm host in place. */

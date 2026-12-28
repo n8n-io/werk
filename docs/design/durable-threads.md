@@ -205,7 +205,7 @@ A signed-in computer keeps its own threads and works offline; background sync co
 
 - **What syncs is a finished turn.** Steps, questions and the inbox stay in the store where the turn runs. An answer, a message or a stop reaches a running turn from anywhere that uses the same store, so not from the phone to a turn on the computer.
 - **A copy only lands between turns.** Storage refuses it, in the same transaction that saves it, while a turn is running, waiting or cut off there. The copy isn't lost: a download is fetched again after the turn, and an upload is kept, also across a restart, until the cloud says its turn ended.
-- **Both sides worked on the thread:** when the other side has turns the copy never saw, both are kept, and the cloud's becomes a thread of its own marked as a conflict. The computer remembers, across restarts, how far each thread was synced with this sign-in, which tells the side that changed from the one that didn't.
+- **Both sides worked on the thread:** when the other side has turns the copy never saw, both are kept, and the cloud's becomes a thread of its own marked as a conflict. The computer remembers, across restarts, what of each thread was last the same on both sides with this sign-in: its number of events, a hash of its turns and its version on each side. That tells the side that changed from the one that didn't, also when a message was edited and the thread is as long as before.
 
 ## Losing the thread vs losing the connection
 

@@ -181,11 +181,13 @@ function rejection(
 }
 
 /** Compared as saved, where what is undefined is gone. */
-const isSameAction = (a: PendingAction, b: PendingAction): boolean =>
-  isDeepStrictEqual(
-    JSON.parse(JSON.stringify(a)),
-    JSON.parse(JSON.stringify(b)),
-  );
+/** Whether the user would answer to the same thing. Why it asks doesn't count: a model may word that anew each time. */
+const isSameAction = (a: PendingAction, b: PendingAction): boolean => {
+  const asked = (action: PendingAction) =>
+    JSON.parse(JSON.stringify({...action, reason: undefined}));
+
+  return isDeepStrictEqual(asked(a), asked(b));
+};
 
 function combineSignals(
   a: AbortSignal | undefined,
@@ -275,7 +277,7 @@ export class ApprovalFlow {
     // Deciding never touches the sandbox's write side.
     const asked = nested
       ? undefined
-      : this.asked.find(
+      : this.asked.findLast(
           a => a.callId === info.callId && a.action.kind !== 'external',
         );
 
@@ -396,7 +398,8 @@ export class ApprovalFlow {
       return {refused: rejection({...answer, approved: false})};
     }
 
-    if (asked && !(answer && same) && gate?.decision !== 'ask')
+    if (asked && !same && gate?.decision === 'ask') this.close(asked, false);
+    else if (asked && !(answer && same) && gate?.decision !== 'ask')
       this.close(asked, true);
 
     if (gate?.decision === 'ask' || (gate && answer && same)) {

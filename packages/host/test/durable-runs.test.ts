@@ -1139,6 +1139,130 @@ test('a reply cut off halfway is replaced by the whole one', async () => {
   assert.equal(new Set(seqs).size, seqs.length);
 });
 
+/** Shows a background command as started in the turn, by its session. */
+function startsJob(d: Device, id: string) {
+  const threads = d.context.threads as unknown as {
+    live: Map<string, {session: {reserveEventSeq(): number}}>;
+    onSessionEvent(id: string, t: unknown, e: unknown): void;
+  };
+
+  const t = threads.live.get(id)!;
+  threads.onSessionEvent(id, t, {
+    type: 'job.updated',
+    sessionId: id,
+    seq: t.session.reserveEventSeq(),
+    callId: 'c0',
+    jobId: 'job-1',
+    command: 'npm run dev',
+    state: 'running',
+    waiting: false,
+    startedAt: Date.now(),
+    logFile: '/tmp/job-1.log',
+  });
+}
+
+test('a reply cut off halfway goes as a whole, also when something else was shown in between', async () => {
+  const {first, start, id} = await computer('yolo');
+  let stream: ReadableStreamDefaultController | undefined;
+  runOn(
+    first,
+    new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(c) {
+            stream = c;
+            c.enqueue({type: 'text-start', id: 't'});
+            c.enqueue({type: 'text-delta', id: 't', delta: 'half an '});
+          },
+        }),
+      }),
+    }),
+  );
+
+  const shows = (text: string) =>
+    until(
+      () =>
+        JSON.stringify(first.context.threads.cachedEvents(id)).includes(text),
+      `${text} is shown`,
+    );
+
+  await say(first, id, 'hello');
+  await shows('half an');
+  startsJob(first, id);
+  stream!.enqueue({type: 'text-delta', id: 't', delta: 'answer'});
+  await shows('answer');
+  first.context.threads.goOnAfterRestart();
+  await first.host.dispose(500);
+  const again = await start();
+  await until(
+    async () => (await again.context.threads.lastEnded(id)) === 'completed',
+    'the turn went on',
+  );
+
+  await idle(again, id);
+  const {events} = await again.store.loadThread(id);
+  const reply = events.flatMap(e =>
+    e.type === 'assistant.delta' ? [e.text] : [],
+  );
+
+  assert.equal(reply.join(''), 'said');
+  const seqs = events.map(e => e.seq);
+  assert.deepEqual(
+    seqs,
+    [...new Set(seqs)].sort((x, y) => x - y),
+  );
+
+  const command = events.findLast(e => e.type === 'job.updated');
+  assert.equal(command?.type === 'job.updated' && command.state, 'ended');
+});
+
+test('an answer is kept when a command that ended with the app was stopped before it', async () => {
+  const {first, start, id, dir} = await computer();
+
+  let go = () => {};
+
+  const started = new Promise<void>(resolve => {
+    go = resolve;
+  });
+
+  const replies = model();
+  runOn(
+    first,
+    new MockLanguageModelV4({
+      doStream: async options => {
+        await started;
+
+        return replies.doStream(options);
+      },
+    }),
+  );
+
+  await say(first, id, 'run touch here!');
+  await until(() => first.context.threads.running(id), 'the turn runs');
+  startsJob(first, id);
+  go();
+  await waiting(first, id);
+  const [request] = await asked(first, id);
+  await first.host.dispose(500);
+  const again = await start();
+  await until(
+    () => again.context.threads.status(id) === 'waiting',
+    'it still waits',
+  );
+
+  await again.host.handlers.sendToThread(id, {
+    type: 'job.stop',
+    jobId: 'job-1',
+  });
+
+  await answer(again, id, request!);
+  await idle(again, id);
+  assert.equal(existsSync(join(dir, 'here')), true);
+  const {events} = await again.store.loadThread(id);
+  assert.ok(events.some(e => e.type === 'approval.resolved'));
+  assert.equal(new Set(events.map(e => e.seq)).size, events.length);
+});
+
 test('a background command that ended with the app is closed when its turn goes on', async () => {
   const {first, start, id} = await computer('yolo');
   runOn(

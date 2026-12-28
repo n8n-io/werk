@@ -75,6 +75,8 @@ export interface SyncThreadBatch {
   preferIncoming?: boolean;
   /** Event count each thread edit started from (threadId -> count), allowing intentional history rewrites without erasing concurrent newer events. */
   baseEventCounts?: Record<string, number>;
+  /** `turnsMark` of each thread at `baseEventCounts`: another edit can leave as many events. */
+  baseTurns?: Record<string, string>;
   /** The app waits for the turn to end when a thread comes back in `busyIds`. */
   knowsBusy?: boolean;
   threads: Record<string, ThreadData>;
@@ -109,6 +111,15 @@ export interface SyncThreadBatchResult {
   conflictedIds?: string[];
   /** Left alone because a turn is open there. In `conflictedIds` too. */
   busyIds?: string[];
+  /** The version there of each thread that is now the same on both sides. */
+  versions?: Record<string, number>;
+}
+
+/** Threads as `/api/sync/threads/fetch` returns them; an older server sends no versions. */
+export interface SyncFetchedThreads {
+  version: 1;
+  threads: Record<string, ThreadData>;
+  versions?: Record<string, number>;
 }
 export const isSafeSyncBlobKey = isSafeBlobKey;
 
@@ -1314,16 +1325,38 @@ export async function foldOlderTurn(
   }
 }
 
+const turnStarts = ({events}: ThreadData): string[] =>
+  (events ?? []).flatMap(e =>
+    e.type === 'turn.started' ? [`${e.at ?? ''} ${e.text}`] : [],
+  );
+
 /** Whether `copy` goes on from all of `other`'s turns. Two devices never start the same turn. */
 export function hasTurnsOf(copy: ThreadData, other: ThreadData): boolean {
-  const starts = ({events}: ThreadData) =>
-    (events ?? []).flatMap(e =>
-      e.type === 'turn.started' ? [`${e.at ?? ''} ${e.text}`] : [],
-    );
+  const mine = turnStarts(copy);
 
-  const mine = starts(copy);
+  return turnStarts(other).every((turn, i) => turn === mine[i]);
+}
 
-  return starts(other).every((turn, i) => turn === mine[i]);
+/** Tells copies of a thread with different turns apart. */
+export const turnsMark = (thread: ThreadData): string =>
+  sha256Hex(Buffer.from(JSON.stringify(turnStarts(thread))));
+
+/** Threads to send to the other side. The version is read first: a write in between makes it look changed, never unchanged. */
+export async function exportSyncThreads(
+  {threadLog}: Storage,
+  ids: readonly string[],
+): Promise<Required<SyncFetchedThreads>> {
+  const threads: Record<string, ThreadData> = {};
+  const versions: Record<string, number> = {};
+
+  for (const id of ids) {
+    const version = await threadLog.version(id);
+    if (version === 0) continue;
+    versions[id] = version;
+    threads[id] = await threadLog.read(id);
+  }
+
+  return {version: 1, threads, versions};
 }
 
 /** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
@@ -1354,7 +1387,10 @@ export async function importSyncThreadBatch(
         ? batch.baseEventCounts?.[id]
         : undefined;
 
-      const matchesBase = base === existingLen;
+      const baseTurns = batch.baseTurns?.[id];
+      const matchesBase =
+        base === existingLen &&
+        (baseTurns === undefined || baseTurns === turnsMark(existing));
 
       if (
         !matchesBase &&
@@ -1405,6 +1441,9 @@ export async function importSyncThreadBatch(
   // For an app that doesn't know of `busyIds`: it keeps both copies.
   conflictedIds.push(...busyIds);
   const skippedIds = [...unchangedIds, ...conflictedIds];
+  const versions: Record<string, number> = {};
+  for (const id of [...writtenIds, ...unchangedIds])
+    versions[id] = await target.threadLog.version(id);
 
   return {
     written: writtenIds.length,
@@ -1414,6 +1453,7 @@ export async function importSyncThreadBatch(
     unchangedIds,
     conflictedIds,
     busyIds,
+    versions,
   };
 }
 

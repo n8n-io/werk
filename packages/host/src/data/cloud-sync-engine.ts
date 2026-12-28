@@ -12,7 +12,6 @@ import {RemoteSyncWatcher, type RemoteSyncScope} from './remote-sync-watcher';
 import type {ThreadRuns} from './runs/thread-runs';
 import type {Storage} from './storage';
 import {
-  hasTurnsOf,
   blobExistsOnDisk,
   blobsMatch,
   type BlobStatCache,
@@ -20,6 +19,7 @@ import {
   diffSyncManifests,
   exportSyncMeta,
   findDirtyLocalBlobs,
+  hasTurnsOf,
   importSyncMeta,
   importSyncThreadBatch,
   readSyncBlob,
@@ -27,12 +27,25 @@ import {
   SYNC_SMALL_BLOB_BYTES,
   SYNC_THREAD_BATCH_BYTES,
   type SyncBlobBatch,
+  type SyncFetchedThreads,
   type SyncManifest,
   type SyncMeta,
+  type SyncThreadBatchResult,
+  turnsMark,
   writeSyncBlob,
 } from './sync';
 
 const gzipAsync = promisify(gzip);
+
+/** A thread as it was when both sides last had the same. */
+interface SyncedThread {
+  events: number;
+  /** Its `turnsMark`. */
+  turns?: string;
+  /** Its versions on this computer and in Cloud; a side without one is told by its events alone. */
+  here?: number;
+  there?: number;
+}
 
 /** Debounce window for coalescing bursty local writes before pushing incremental deltas to Cloud. */
 const FLUSH_DEBOUNCE_MS = 2_500;
@@ -299,8 +312,8 @@ export class CloudSyncEngine {
   /** Specific thread IDs whose single-thread remote fetch was deferred while local edits were active (drains even when event counts match). */
   private readonly pendingRefetchThreads = new Set<string>();
   private pendingRemoteResync = false;
-  /** Last synced event count per thread ID, kept across restarts, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
-  private readonly syncedThreadCounts = new Map<string, number>();
+  /** What was last synced of each thread, kept across restarts, so edits of earlier messages sync without erasing the other side's. */
+  private readonly synced = new Map<string, SyncedThread>();
   /** Tracks local SHA-256 hashes of blobs known to match Cloud so unchanged local files are never treated as conflicts. */
   private readonly syncedBlobHashes = new Map<string, string>();
   /** Stat cache (`mtimeMs` + `size`) populated during hashing so incremental sync never re-reads unchanged attachments. */
@@ -527,17 +540,15 @@ export class CloudSyncEngine {
       );
 
       // Event counts alone don't say which side changed since they last synced; what was synced then does.
-      for (const [id, local] of Object.entries(localManifest.threads)) {
-        const remote = remoteManifest.threads[id];
-        const synced = this.syncedThreadCounts.get(id);
-        if (!remote || synced === undefined) continue;
-        const here = local.events !== synced;
-        const there = remote.events !== synced;
-        if (here === there && local.events !== remote.events) continue;
-        toUpload.threadIds = toUpload.threadIds.filter(i => i !== id);
-        toDownload.threadIds = toDownload.threadIds.filter(i => i !== id);
-        if (here) toUpload.threadIds.push(id);
-        else if (there) toDownload.threadIds.push(id);
+      const moved = await this.changedSides(localManifest, remoteManifest);
+      if (this.stopped) return;
+      const undecided = (id: string) => !moved.has(id);
+      toUpload.threadIds = toUpload.threadIds.filter(undecided);
+      toDownload.threadIds = toDownload.threadIds.filter(undecided);
+
+      for (const [id, side] of moved) {
+        if (side === 'here') toUpload.threadIds.push(id);
+        else if (side === 'there') toDownload.threadIds.push(id);
       }
 
       // Record local SHA-256 hashes for blobs already matching Cloud (using blobsMatch so SHA-256 vs MD5 compares cleanly).
@@ -654,14 +665,14 @@ export class CloudSyncEngine {
             i + THREAD_FETCH_BATCH_SIZE,
           );
 
-          const res = await this.postJson<{
-            version: 1;
-            threads: Record<string, ThreadData>;
-          }>(API_ROUTES.syncThreadsFetch, {ids: batchIds});
+          const res = await this.postJson<SyncFetchedThreads>(
+            API_ROUTES.syncThreadsFetch,
+            {ids: batchIds},
+          );
 
           if (this.stopped) return;
 
-          const imported = await this.importThreads(res.threads ?? {});
+          const imported = await this.importThreads(res);
 
           for (const id of batchIds) syncingThreadIds.delete(id);
           for (const id of imported)
@@ -954,33 +965,113 @@ export class CloudSyncEngine {
   }
 
   /** Imports threads from Cloud, and returns those now as Cloud has them. One in the middle of a turn here is left alone, to be fetched again after it. */
-  private async importThreads(
-    threads: Record<string, ThreadData>,
-  ): Promise<string[]> {
-    const {writtenIds, unchangedIds, conflictedIds, busyIds} =
+  private async importThreads(fetched: SyncFetchedThreads): Promise<string[]> {
+    const threads = fetched.threads ?? {};
+    const {writtenIds, unchangedIds, conflictedIds, busyIds, versions} =
       await importSyncThreadBatch(this.opts.storage, {
         version: 1,
         mode: 'merge',
         preferIncoming: true,
-        baseEventCounts: Object.fromEntries(this.syncedThreadCounts),
+        ...this.bases(Object.keys(threads)),
         threads,
       });
 
     for (const id of busyIds) this.pendingRefetchThreads.add(id);
     const same = [...writtenIds, ...unchangedIds];
     for (const id of same)
-      this.syncedThreadCounts.set(id, threads[id]?.events?.length ?? 0);
+      this.markSynced(id, threads[id]!, versions[id], fetched.versions?.[id]);
     await this.saveSynced();
 
     // Both sides went on with the thread.
     const conflicts = conflictedIds.filter(id => !busyIds.includes(id));
 
     if (conflicts.length > 0) {
-      await this.keepBoth(conflicts, threads);
+      await this.keepBoth(conflicts, fetched);
       if (this.initialSyncDone) this.scheduleFlush();
     }
 
     return same;
+  }
+
+  private markSynced(
+    id: string,
+    thread: ThreadData,
+    here: number | undefined,
+    there: number | undefined,
+  ): void {
+    this.synced.set(id, {
+      events: thread.events?.length ?? 0,
+      turns: turnsMark(thread),
+      ...(here !== undefined && {here}),
+      ...(there !== undefined && {there}),
+    });
+  }
+
+  /** What the other side needs to know of `ids` to tell an edit from a copy that is behind. */
+  private bases(ids: readonly string[]) {
+    const baseEventCounts: Record<string, number> = {};
+    const baseTurns: Record<string, string> = {};
+
+    for (const id of ids) {
+      const synced = this.synced.get(id);
+      if (!synced) continue;
+      baseEventCounts[id] = synced.events;
+      if (synced.turns) baseTurns[id] = synced.turns;
+    }
+
+    return {baseEventCounts, baseTurns};
+  }
+
+  /**
+   * Which side changed each thread since they last had the same. Not in the result: a thread that was never synced, or
+   * that both went on with.
+   */
+  private async changedSides(
+    local: SyncManifest,
+    remote: SyncManifest,
+  ): Promise<Map<string, 'here' | 'there' | 'neither'>> {
+    const {threadLog} = this.opts.storage;
+    const sides = new Map<string, 'here' | 'there' | 'neither'>();
+    let learned = false;
+
+    for (const [id, mine] of Object.entries(local.threads)) {
+      const theirs = remote.threads[id];
+      if (!theirs || this.stopped) continue;
+      let synced = this.synced.get(id);
+
+      if (!synced) {
+        if (mine.events !== theirs.events) continue;
+        // An app from before this was kept, or a new sign-in: as many events are taken for the same.
+        const thread = await threadLog.read(id);
+        if ((thread.events?.length ?? 0) !== mine.events) continue;
+        this.markSynced(id, thread, mine.version, theirs.version);
+        learned = true;
+        synced = this.synced.get(id)!;
+      }
+
+      let here = mine.events !== synced.events;
+
+      if (!here && synced.turns && mine.version !== synced.here) {
+        here = turnsMark(await threadLog.read(id)) !== synced.turns;
+
+        if (!here) {
+          synced.here = mine.version;
+          learned = true;
+        }
+      }
+
+      const there =
+        theirs.events !== synced.events ||
+        (synced.there !== undefined && theirs.version !== synced.there);
+
+      // Both went on: the longer copy goes to the other side, which tells whether it has all of the other's turns.
+      if (here && there && mine.events !== theirs.events) continue;
+      sides.set(id, here ? 'here' : there ? 'there' : 'neither');
+    }
+
+    if (learned) await this.saveSynced();
+
+    return sides;
   }
 
   /** Cloud changed: uploads that waited for a turn there to end are tried again. */
@@ -1023,10 +1114,10 @@ export class CloudSyncEngine {
 
         const uploadGenBefore = this.threadUploadGen.get(scope.threadId) ?? 0;
 
-        const res = await this.postJson<{
-          version: 1;
-          threads: Record<string, ThreadData>;
-        }>(API_ROUTES.syncThreadsFetch, {ids: [scope.threadId]});
+        const res = await this.postJson<SyncFetchedThreads>(
+          API_ROUTES.syncThreadsFetch,
+          {ids: [scope.threadId]},
+        );
 
         if (this.stopped) return;
 
@@ -1057,7 +1148,7 @@ export class CloudSyncEngine {
           return;
         }
 
-        const imported = await this.importThreads(res.threads ?? {});
+        const imported = await this.importThreads(res);
         if (imported.length > 0) await this.opts.onRemoteApplied(scope);
 
         return;
@@ -1110,9 +1201,13 @@ export class CloudSyncEngine {
             'merge',
           );
 
+          const moved = await this.changedSides(localManifest, remoteManifest);
+          const pullIds = toPull.threadIds.filter(id => !moved.has(id));
+          for (const [id, side] of moved)
+            if (side === 'there') pullIds.push(id);
           const pullableThreadIds: string[] = [];
 
-          for (const id of toPull.threadIds) {
+          for (const id of pullIds) {
             if (this.conflictedThreads.has(id)) continue;
 
             if (
@@ -1142,10 +1237,10 @@ export class CloudSyncEngine {
               batchIds.map(id => [id, this.threadUploadGen.get(id) ?? 0]),
             );
 
-            const res = await this.postJson<{
-              version: 1;
-              threads: Record<string, ThreadData>;
-            }>(API_ROUTES.syncThreadsFetch, {ids: batchIds});
+            const res = await this.postJson<SyncFetchedThreads>(
+              API_ROUTES.syncThreadsFetch,
+              {ids: batchIds},
+            );
 
             if (this.stopped) break;
 
@@ -1181,7 +1276,10 @@ export class CloudSyncEngine {
             // Import clean threads in this batch FIRST before awaiting any individual re-fetches
             // so a local edit arriving during a re-fetch cannot be overwritten by an older batch entry.
             if (Object.keys(fetched).length > 0) {
-              for (const id of await this.importThreads(fetched))
+              for (const id of await this.importThreads({
+                ...res,
+                threads: fetched,
+              }))
                 await this.opts.onRemoteApplied({threadId: id});
             }
 
@@ -1239,6 +1337,7 @@ export class CloudSyncEngine {
     interface Chunk {
       ids: string[];
       threads: Record<string, ThreadData>;
+      versions: Record<string, number>;
     }
 
     const active = new Set<Promise<void>>();
@@ -1248,29 +1347,20 @@ export class CloudSyncEngine {
     const enqueue = async (chunk: Chunk) => {
       const p: Promise<void> = (async () => {
         if (this.stopped) return;
-        const baseEventCounts: Record<string, number> = {};
+        // Only a change that Cloud tells of from here on is newer than its answer.
+        for (const id of chunk.ids) this.pendingRefetchThreads.delete(id);
 
-        for (const id of chunk.ids) {
-          const base = this.syncedThreadCounts.get(id);
-          if (base !== undefined) baseEventCounts[id] = base;
-        }
-
-        const result = await this.postGzipJson<{
-          written?: number;
-          skipped?: number;
-          writtenIds?: string[];
-          skippedIds?: string[];
-          unchangedIds?: string[];
-          conflictedIds?: string[];
-          busyIds?: string[];
-        }>(API_ROUTES.syncThreads, {
-          version: 1 as const,
-          mode: 'merge',
-          preferIncoming: true,
-          knowsBusy: true,
-          ...(Object.keys(baseEventCounts).length > 0 && {baseEventCounts}),
-          threads: chunk.threads,
-        });
+        const result = await this.postGzipJson<Partial<SyncThreadBatchResult>>(
+          API_ROUTES.syncThreads,
+          {
+            version: 1 as const,
+            mode: 'merge',
+            preferIncoming: true,
+            knowsBusy: true,
+            ...this.bases(chunk.ids),
+            threads: chunk.threads,
+          },
+        );
 
         const acceptedIds =
           result?.writtenIds ?? ((result?.skipped ?? 0) === 0 ? chunk.ids : []);
@@ -1282,9 +1372,11 @@ export class CloudSyncEngine {
           this.threadUploadGen.set(id, (this.threadUploadGen.get(id) ?? 0) + 1);
 
           this.pendingConflictBases.delete(id);
-          this.syncedThreadCounts.set(
+          this.markSynced(
             id,
-            chunk.threads[id]?.events?.length ?? 0,
+            chunk.threads[id]!,
+            chunk.versions[id],
+            result?.versions?.[id],
           );
         }
 
@@ -1294,10 +1386,7 @@ export class CloudSyncEngine {
           // Cloud changed since it was asked, so the turn there may be over already.
           if (this.pendingRefetchThreads.has(id)) this.dirtyThreads.add(id);
           else this.busyInCloud.add(id);
-          this.pendingConflictBases.set(
-            id,
-            this.syncedThreadCounts.get(id) ?? 0,
-          );
+          this.pendingConflictBases.set(id, this.synced.get(id)?.events ?? 0);
         }
 
         await this.saveSynced();
@@ -1311,13 +1400,13 @@ export class CloudSyncEngine {
         ).filter(id => !busyIds.has(id));
 
         if (conflictedIds.length > 0 && !this.stopped) {
-          const res = await this.postJson<{
-            version: 1;
-            threads: Record<string, ThreadData>;
-          }>(API_ROUTES.syncThreadsFetch, {ids: conflictedIds});
+          const res = await this.postJson<SyncFetchedThreads>(
+            API_ROUTES.syncThreadsFetch,
+            {ids: conflictedIds},
+          );
 
           if (this.stopped) return;
-          await this.keepBoth(conflictedIds, res.threads ?? {});
+          await this.keepBoth(conflictedIds, res);
         }
 
         if (!this.stopped) onBatchDone(chunk.ids);
@@ -1339,12 +1428,14 @@ export class CloudSyncEngine {
 
     let currentIds: string[] = [];
     let currentThreads: Record<string, ThreadData> = {};
+    let currentVersions: Record<string, number> = {};
     let currentBytes = 0;
 
     try {
       for (const id of threadIds) {
         if (this.stopped || firstError) break;
-        if ((await this.opts.storage.threadLog.version(id)) === 0) continue;
+        const version = await this.opts.storage.threadLog.version(id);
+        if (version === 0) continue;
         const data = await this.opts.storage.threadLog.read(id);
         const est = Buffer.byteLength(JSON.stringify(data), 'utf8');
 
@@ -1352,26 +1443,43 @@ export class CloudSyncEngine {
           currentIds.length > 0 &&
           currentBytes + est > SYNC_THREAD_BATCH_BYTES
         ) {
-          await enqueue({ids: currentIds, threads: currentThreads});
+          await enqueue({
+            ids: currentIds,
+            threads: currentThreads,
+            versions: currentVersions,
+          });
+
           currentIds = [];
           currentThreads = {};
+          currentVersions = {};
           currentBytes = 0;
         }
 
         currentIds.push(id);
         currentThreads[id] = data;
+        currentVersions[id] = version;
         currentBytes += est;
 
         if (currentBytes >= SYNC_THREAD_BATCH_BYTES) {
-          await enqueue({ids: currentIds, threads: currentThreads});
+          await enqueue({
+            ids: currentIds,
+            threads: currentThreads,
+            versions: currentVersions,
+          });
+
           currentIds = [];
           currentThreads = {};
+          currentVersions = {};
           currentBytes = 0;
         }
       }
 
       if (currentIds.length > 0 && !this.stopped && !firstError) {
-        await enqueue({ids: currentIds, threads: currentThreads});
+        await enqueue({
+          ids: currentIds,
+          threads: currentThreads,
+          versions: currentVersions,
+        });
       }
     } finally {
       await Promise.all(allPromises);
@@ -1514,11 +1622,11 @@ export class CloudSyncEngine {
    * Durably preserves a competing Cloud revision when both sides went on with a thread:
    * saves Cloud's copy under a deterministic fork id (`<id>-cloud-<hash>`) without ever
    * overwriting the local thread (so concurrent local replies cannot be lost and retries never duplicate forks),
-   * then advances `syncedThreadCounts` to Cloud's event count so the next upload reconciles cleanly.
+   * then takes Cloud's copy as the one last synced, so the next upload reconciles cleanly.
    */
   private async keepBoth(
     ids: readonly string[],
-    remoteThreads: Record<string, ThreadData>,
+    fetched: SyncFetchedThreads,
   ): Promise<void> {
     const existingRecords = (await this.opts.storage.workspace.load(
       'threads',
@@ -1534,14 +1642,16 @@ export class CloudSyncEngine {
     for (const id of ids) {
       if (this.stopped) break;
 
-      const remoteData = remoteThreads[id];
+      const remoteData = fetched.threads?.[id];
 
       if (!remoteData) {
         this.conflictedThreads.add(id);
         continue;
       }
 
+      const version = await this.opts.storage.threadLog.version(id);
       const local = await this.opts.storage.threadLog.read(id);
+      const there = fetched.versions?.[id];
       const remoteEventsJson = JSON.stringify(remoteData.events ?? []);
       const localEventsJson = JSON.stringify(local.events ?? []);
       const remoteLen = remoteData.events?.length ?? 0;
@@ -1549,7 +1659,7 @@ export class CloudSyncEngine {
       // Exact same history: mark synced without creating a conflict fork.
       if (localEventsJson === remoteEventsJson) {
         this.conflictedThreads.delete(id);
-        this.syncedThreadCounts.set(id, remoteLen);
+        this.markSynced(id, remoteData, version, there);
         continue;
       }
 
@@ -1598,7 +1708,7 @@ export class CloudSyncEngine {
       // Local thread stays untouched; durably persist Cloud's current length as the base so even across a restart,
       // startup sync will not overwrite the local revision and the next upload of `id` succeeds.
       this.conflictedThreads.delete(id);
-      this.syncedThreadCounts.set(id, remoteLen);
+      this.markSynced(id, remoteData, undefined, there);
       this.pendingConflictBases.set(id, remoteLen);
       this.dirtyThreads.add(id);
     }
@@ -1618,31 +1728,29 @@ export class CloudSyncEngine {
   }
 
   private async loadSynced(): Promise<void> {
-    const load = async (doc: string): Promise<[string, number][]> => {
+    const load = async (doc: string): Promise<Record<string, unknown>> => {
       try {
         const raw = await this.opts.storage.documents.read(doc);
-        const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
-        const counts =
-          doc === SYNCED_THREADS_DOC
-            ? parsed.signIn === this.signIn()
-              ? parsed.threads
-              : {}
-            : parsed;
 
-        return Object.entries(counts ?? {}).filter(
-          (entry): entry is [string, number] => Number.isFinite(entry[1]),
-        );
+        return (JSON.parse(raw ?? '{}') ?? {}) as Record<string, unknown>;
       } catch {
-        return [];
+        return {};
       }
     };
 
-    for (const [id, count] of await load(SYNCED_THREADS_DOC))
-      this.syncedThreadCounts.set(id, count);
+    const {signIn, threads} = await load(SYNCED_THREADS_DOC);
 
-    for (const [id, base] of await load(PENDING_CONFLICTS_DOC)) {
+    if (signIn === this.signIn())
+      for (const [id, synced] of Object.entries(threads ?? {}))
+        this.synced.set(id, synced as SyncedThread);
+
+    for (const [id, base] of Object.entries(
+      await load(PENDING_CONFLICTS_DOC),
+    )) {
+      if (typeof base !== 'number') continue;
       this.pendingConflictBases.set(id, base);
-      this.syncedThreadCounts.set(id, base);
+      if (this.synced.get(id)?.events !== base)
+        this.synced.set(id, {events: base});
     }
   }
 
@@ -1658,7 +1766,7 @@ export class CloudSyncEngine {
       SYNCED_THREADS_DOC,
       JSON.stringify({
         signIn: this.signIn(),
-        threads: Object.fromEntries(this.syncedThreadCounts),
+        threads: Object.fromEntries(this.synced),
       }),
     );
   }

@@ -337,7 +337,7 @@ export class ThreadRegistry {
     }
 
     // What ran in an earlier start of the app, or on another computer, doesn't run here.
-    if (await this.jobsLost(threadId, t.events))
+    if (await this.jobsLost(threadId, t.events, () => this.nextSeq(t)))
       this.append(threadId, t, 'notice');
 
     return waiting;
@@ -665,18 +665,40 @@ export class ThreadRegistry {
     this.deps.onStatusChanged();
   }
 
+  /** A number no event of the thread has had, also one no longer shown. */
+  private nextSeq(t: LiveThread): number {
+    const seq =
+      t.session?.reserveEventSeq() ??
+      Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1;
+
+    if (!t.session) t.minNextSeq = seq;
+
+    return seq;
+  }
+
   /** A reply the app was closed in the middle of is asked for again, so what was shown of it goes. */
   private async dropHalfReply(threadId: string, t: LiveThread): Promise<void> {
-    const whole = t.events.findLastIndex(e => e.type !== 'assistant.delta');
-    if (whole === t.events.length - 1) return;
+    // Such as a background command that ended while the reply was being written.
+    const beside = (e: CoreEvent) =>
+      e.type === 'job.updated' || e.type === 'mcp.update';
+
+    const whole =
+      t.events.findLastIndex(e => e.type !== 'assistant.delta' && !beside(e)) +
+      1;
+
+    const half = t.events.slice(whole);
+    if (!half.some(e => e.type === 'assistant.delta')) return;
     const history =
       t.session?.history ?? (await this.ensureHistory(threadId, t));
 
     if (history.at(-1)?.role === 'assistant') return;
     t.minNextSeq = Math.max(t.minNextSeq ?? -1, t.events.at(-1)!.seq);
-    t.events.length = whole + 1;
-    t.saved = Math.min(t.saved, t.events.length);
-    this.append(threadId, t, 'notice', {toSeq: t.events.at(-1)!.seq});
+    t.events.length = whole;
+    t.saved = Math.min(t.saved, whole);
+    const toSeq = t.events.at(-1)?.seq ?? -1;
+    for (const e of half)
+      if (beside(e)) t.events.push({...e, seq: this.nextSeq(t)});
+    this.append(threadId, t, 'notice', {toSeq});
     this.deps.onThreadChanged(threadId);
   }
 
@@ -924,7 +946,8 @@ export class ThreadRegistry {
             };
 
             this.live.set(id, t);
-            if (await this.jobsLost(id, t.events)) this.append(id, t, 'notice');
+            if (await this.jobsLost(id, t.events, () => this.nextSeq(t)))
+              this.append(id, t, 'notice');
             void this.backfillContextBreakdown(id, t);
             this.evict(id);
           } else if (tail.version !== undefined) {
@@ -1334,9 +1357,7 @@ export class ThreadRegistry {
         sessionId: threadId,
         key,
         message,
-        seq:
-          t.session?.reserveEventSeq() ??
-          Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1,
+        seq: this.nextSeq(t),
       };
 
       const at = t.events.length;
@@ -1725,7 +1746,11 @@ export class ThreadRegistry {
   }
 
   /** Whether lost commands were ended in `events`. Another computer's aren't lost until its thread is taken over. */
-  private async jobsLost(id: string, events: CoreEvent[]): Promise<boolean> {
+  private async jobsLost(
+    id: string,
+    events: CoreEvent[],
+    nextSeq = () => (events.at(-1)?.seq ?? -1) + 1,
+  ): Promise<boolean> {
     if (!this.runs.owner(id)) {
       const place = this.deps.place ?? this.deps.store.hostId;
       const run = await this.deps.store.runs.run(id);
@@ -1733,7 +1758,7 @@ export class ThreadRegistry {
       if (await this.deps.store.runsElsewhere(id)) return false;
     }
 
-    return this.endLostJobs(id, events);
+    return this.endLostJobs(id, events, nextSeq);
   }
 
   /**
@@ -1741,7 +1766,11 @@ export class ThreadRegistry {
    * run of the app closed or crashed. Each gets an ending event, so its row stops showing it as running, and the agent
    * is told at its next turn.
    */
-  private endLostJobs(threadId: string, events: CoreEvent[]): boolean {
+  private endLostJobs(
+    threadId: string,
+    events: CoreEvent[],
+    nextSeq: () => number,
+  ): boolean {
     const open = new Map<string, Extract<CoreEvent, {type: 'job.updated'}>>();
 
     let files = this.outputFiles.get(threadId);
@@ -1763,7 +1792,6 @@ export class ThreadRegistry {
     }
 
     const jobs = this.jobsOf(threadId);
-    let seq = (events.at(-1)?.seq ?? -1) + 1;
     let changed = false;
 
     for (const e of open.values()) {
@@ -1771,7 +1799,7 @@ export class ThreadRegistry {
       jobs.markLost({id: e.jobId, command: e.command, logFile: e.logFile});
       events.push({
         ...e,
-        seq: seq++,
+        seq: nextSeq(),
         state: 'ended',
         waiting: false,
         endedAt: Date.now(),
@@ -2006,7 +2034,7 @@ export class ThreadRegistry {
       if (waiting) this.parked.add(id);
       this.tailCache.delete(id);
       this.live.set(id, t);
-      if (!open && (await this.jobsLost(id, t.events)))
+      if (!open && (await this.jobsLost(id, t.events, () => this.nextSeq(t))))
         this.append(id, t, 'notice');
       void this.backfillContextBreakdown(id, t);
       this.evict(id);

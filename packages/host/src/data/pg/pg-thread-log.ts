@@ -172,20 +172,25 @@ export class PgThreadLog implements ThreadLog {
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
     private readonly sharedWriter = false,
   ) {
-    this.runs = new PgThreadRuns(sql, accountId, {
-      read: id => this.read(id),
-      prepare: (id, data) => this.prepare(id, data),
-      journal: id => this.journal(id),
-      dropJournal: async (tx, id) => {
-        await this.dropJournal(tx, id);
-        await this.bumpJournal(tx, id);
+    this.runs = new PgThreadRuns(
+      sql,
+      accountId,
+      {
+        read: id => this.read(id),
+        prepare: (id, data) => this.prepare(id, data),
+        journal: id => this.journal(id),
+        dropJournal: async (tx, id) => {
+          await this.dropJournal(tx, id);
+          await this.bumpJournal(tx, id);
+        },
+        journalDropped: async id => {
+          this.emptyJournals.add(id);
+          this.metas = undefined;
+          this.metasLoading = undefined;
+        },
       },
-      journalDropped: async id => {
-        this.emptyJournals.add(id);
-        this.metas = undefined;
-        this.metasLoading = undefined;
-      },
-    });
+      sharedWriter,
+    );
   }
 
   async read(id: string): Promise<ThreadData> {
@@ -768,7 +773,7 @@ export class PgThreadLog implements ThreadLog {
     writer?: ThreadWriter,
   ): Promise<void> {
     const change = this.prepare(id, data);
-    await this.sql.transaction(async tx => {
+    await this.runs.change([id], async tx => {
       await this.runs.check(tx, id, writer);
       await change.save(tx);
     });
@@ -1092,7 +1097,7 @@ export class PgThreadLog implements ThreadLog {
     this.dropText(id);
 
     try {
-      await this.sql.transaction(async tx => {
+      await this.runs.change([id], async tx => {
         await this.runs.check(tx, id, writer);
 
         if (patch.baseVersion !== undefined) {
@@ -1371,8 +1376,8 @@ export class PgThreadLog implements ThreadLog {
     const versions = new Map<string, number>();
 
     try {
-      await this.sql.transaction(async tx => {
-        const ids = prepared.map(e => e.id);
+      const ids = prepared.map(e => e.id);
+      await this.runs.change(ids, async tx => {
         const writers = new Map(entries.map(e => [e.id, e.writer]));
         for (const id of [...ids].sort())
           await this.runs.check(tx, id, writers.get(id));
@@ -1593,7 +1598,7 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    const journal = await this.sql.transaction(async tx => {
+    const journal = await this.runs.change([id], async tx => {
       await this.runs.check(tx, id, undefined);
 
       return this.insertJournal(tx, id, entry);
@@ -1623,7 +1628,7 @@ export class PgThreadLog implements ThreadLog {
   async clearJournal(id: string): Promise<void> {
     let journal = 0;
 
-    await this.sql.transaction(async tx => {
+    await this.runs.change([id], async tx => {
       await this.runs.check(tx, id, undefined);
       await tx.query(
         'delete from thread_journal where account_id = $1 and thread_id = $2',
@@ -1725,6 +1730,7 @@ export class PgThreadLog implements ThreadLog {
         );
     });
 
+    this.runs.forget(id);
     this.kept.delete(id);
     this.written.delete(id);
     this.dropText(id);
@@ -1734,6 +1740,7 @@ export class PgThreadLog implements ThreadLog {
 
   /** Drops what it remembers, after the tables were changed behind its back. */
   forget(): void {
+    this.runs.forget();
     this.kept.clear();
     this.written.clear();
     this.texts.clear();
