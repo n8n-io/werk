@@ -1,4 +1,4 @@
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {
   type ReactNode,
@@ -18,7 +18,7 @@ import {
   useKeptDraftAt,
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
-import {ProjectGlyph} from '@/features/projects';
+import {ProjectGlyph} from '@/features/workspaces';
 import {
   clearDraftSent,
   closeRows,
@@ -50,7 +50,7 @@ import {threadPlace} from './thread-place';
  */
 /** A draft's page: its project, 'local', 'cloud' or the worktree's id, and the thread it's a sub-thread of, if any. */
 export interface DraftPlace {
-  project: Project;
+  project: Workspace;
   place: string;
   groupId?: string;
   parentId?: string | null;
@@ -82,7 +82,7 @@ export function DraftItem({
   onOpen,
   onGone,
 }: {
-  project: Project;
+  project: Workspace;
   groupId?: string;
   /** 'local', 'cloud' or the worktree's id. */
   place: string;
@@ -242,7 +242,7 @@ export function DraftItem({
             showProject
               ? undefined
               : t =>
-                  t.projectId === project.id &&
+                  t.workspaceId === project.id &&
                   (t.worktreeId ?? null) === wt &&
                   (!groupId || (t.workspaceGroupId ?? 'default') === groupId) &&
                   (t.placement ?? 'local') === placement,

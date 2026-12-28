@@ -82,12 +82,12 @@ test('a host on other storage keeps everything there and nothing in the data fol
     first.events,
   );
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const project = first.context.store.projects[0]!;
+  const project = first.context.store.workspaces[0]!;
 
   const finished = new Promise<void>(resolve =>
     client.on('event', e => {
@@ -107,7 +107,7 @@ test('a host on other storage keeps everything there and nothing in the data fol
     at: Date.now(),
     feature: 'agent',
     threadId,
-    projectId: project.id,
+    workspaceId: project.id,
     modelId: 'fake/fake',
     modelName: 'Fake',
     providerId: 'fake',
@@ -167,7 +167,7 @@ test('a host on other storage keeps everything there and nothing in the data fol
     storage,
   });
 
-  assert.equal(second.context.store.project(project.id)?.name, 'Demo');
+  assert.equal(second.context.store.workspace(project.id)?.name, 'Demo');
   assert.equal(second.context.settings.policy, 'ask');
   assert.equal(
     (await second.context.memory.get(entry!.id))?.text,
@@ -218,12 +218,12 @@ test('saved records hold no paths of this computer outside its host bindings', a
     host.events,
   );
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const project = host.context.store.projects[0]!;
+  const project = host.context.store.workspaces[0]!;
   const finished = new Promise<void>(resolve =>
     client.on('event', e => {
       if (e.type === 'turn.finished') resolve();
@@ -246,7 +246,7 @@ test('saved records hold no paths of this computer outside its host bindings', a
     .threadId!;
 
   await host.context.memory.apply(
-    {kind: 'project', projectId: project.id},
+    {kind: 'workspace', workspaceId: project.id},
     {
       kind: 'add',
       fields: {text: 'Tests run with pnpm.', confidence: 'observed'},

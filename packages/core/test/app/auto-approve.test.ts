@@ -38,20 +38,20 @@ const threadHost: ThreadStarterHost = {
     threadId: 't2',
     title,
     prompt,
-    projectId: 'p1',
+    workspaceId: 'p1',
     worktreeId: null,
     placement: 'local',
     places: [
       {
-        projectId: 'p1',
-        projectName: 'App',
+        workspaceId: 'p1',
+        workspaceName: 'App',
         worktreeId: null,
         placement: 'local',
         name: 'Local',
       },
       {
-        projectId: 'p1',
-        projectName: 'App',
+        workspaceId: 'p1',
+        workspaceName: 'App',
         worktreeId: 'w1',
         placement: 'local',
         name: 'spike',
@@ -70,13 +70,13 @@ const threadHost: ThreadStarterHost = {
     threadId,
     title: 'Notes',
     prompt,
-    projectId: 'p1',
+    workspaceId: 'p1',
     worktreeId: null,
     placement: 'local',
     places: [
       {
-        projectId: 'p1',
-        projectName: 'App',
+        workspaceId: 'p1',
+        workspaceName: 'App',
         worktreeId: null,
         placement: 'local',
         name: 'Local',
@@ -90,7 +90,7 @@ const threadHost: ThreadStarterHost = {
           threadId: 't1',
           title: 'Notes',
           prompt: 'Look again',
-          projectId: 'p1',
+          workspaceId: 'p1',
           worktreeId: null,
           placement: 'local',
           places: [],
@@ -269,8 +269,8 @@ test('on the card the user keeps the new worktree, or picks an existing place, w
 
 test('the project on the card stays with the place proposed and its main checkout, and goes with any other', async () => {
   const other = {
-    projectId: 'p2',
-    projectName: 'Docs',
+    workspaceId: 'p2',
+    workspaceName: 'Docs',
     worktreeId: null,
     placement: 'local' as const,
     name: 'Local',
@@ -301,7 +301,7 @@ test('the project on the card stays with the place proposed and its main checkou
   assert.equal(proposed.groupName, 'Release');
   const {newWorktree: _, ...existing} = proposed;
 
-  const revised = (place: {projectId: string; worktreeId: string | null}) => {
+  const revised = (place: {workspaceId: string; worktreeId: string | null}) => {
     const {proposal} = approval.revise!({
       kind: 'app',
       proposal: {...existing, ...place},
@@ -310,18 +310,18 @@ test('the project on the card stays with the place proposed and its main checkou
     return [proposal.groupId, proposal.groupName];
   };
 
-  assert.deepEqual(revised({projectId: 'p1', worktreeId: null}), [
+  assert.deepEqual(revised({workspaceId: 'p1', worktreeId: null}), [
     'release',
     'Release',
   ]);
 
   // An existing worktree keeps its own project, and another workspace has none of this one's.
-  assert.deepEqual(revised({projectId: 'p1', worktreeId: 'w1'}), [
+  assert.deepEqual(revised({workspaceId: 'p1', worktreeId: 'w1'}), [
     undefined,
     undefined,
   ]);
 
-  assert.deepEqual(revised({projectId: 'p2', worktreeId: null}), [
+  assert.deepEqual(revised({workspaceId: 'p2', worktreeId: null}), [
     undefined,
     undefined,
   ]);
@@ -440,7 +440,7 @@ test('a schedule approved on a card is saved as the card showed it, not counted 
       threadId: 't1',
       title: 'Notes',
       prompt: 'Look again',
-      projectId: 'p1',
+      workspaceId: 'p1',
       worktreeId: null,
       placement: 'local',
       places: [],

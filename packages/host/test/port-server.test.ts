@@ -90,7 +90,7 @@ test('a window served over a port runs a turn, with bytes intact and streamed ev
   port1.on('message', data => server.receive(data));
   const win = windowSide(port2);
 
-  await win.peer.call('createProject', [
+  await win.peer.call('createWorkspace', [
     {name: 'demo', sources: [{kind: 'folder', path: work}]},
   ]);
 
@@ -158,7 +158,7 @@ test('a window served over a port runs a turn, with bytes intact and streamed ev
   // Once the port is closed nothing more is pushed to it.
   server.close();
   const before = win.pushes.length;
-  host.events.push('workspaceChanged', undefined as never);
+  host.events.push('appStateChanged', undefined as never);
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(win.pushes.length, before);
 

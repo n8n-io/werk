@@ -1,4 +1,4 @@
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
@@ -44,7 +44,7 @@ export function ProjectMenu({
   onNewThread,
   extra,
 }: {
-  project: Project;
+  project: Workspace;
   /** The project's threads that aren't archived yet; omitted for git projects, whose threads live under their places. */
   threadIds?: string[];
   onEdit: () => void;
@@ -131,7 +131,7 @@ export function ProjectMenu({
                 `Delete "${project.name}" and all of its threads? Nothing on disk is touched.`,
               )
             ) {
-              void host.deleteProject(project.id);
+              void host.deleteWorkspace(project.id);
             }
           }}
         >

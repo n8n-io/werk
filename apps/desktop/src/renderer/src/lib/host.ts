@@ -3,22 +3,22 @@ import {
   LEGACY_PREVIEW_SCHEME,
   PREVIEW_SCHEME,
 } from '@n8n-werk/protocol/constants';
+import {
+  type AppStateUpdate,
+  appStateClient,
+} from '@n8n-werk/protocol/host-api/app-state-delta';
 import type {
   LocalApi,
   PortableApi,
   N8nWerkApi,
 } from '@n8n-werk/protocol/host-api/ipc';
 import {previewHttpUrl} from '@n8n-werk/protocol/host-api/preview';
-import type {Placement, Workspace} from '@n8n-werk/protocol/host-api/types';
-import {
-  type WorkspaceUpdate,
-  workspaceClient,
-} from '@n8n-werk/protocol/host-api/workspace-delta';
+import type {AppState, Placement} from '@n8n-werk/protocol/host-api/types';
 
 interface RendererWorkspaceBridge {
   api: N8nWerkApi;
-  client: ReturnType<typeof workspaceClient>;
-  listeners: Set<(ws: Workspace) => void>;
+  client: ReturnType<typeof appStateClient>;
+  listeners: Set<(ws: AppState) => void>;
   off: () => void;
 }
 
@@ -83,13 +83,13 @@ function bridgeApi(): N8nWerkApi {
 function getRendererWorkspace(): RendererWorkspaceBridge | null {
   const api = bridgeApi() as
     | (N8nWerkApi & {
-        onWorkspaceUpdate?: (
-          listener: (update: WorkspaceUpdate) => void,
+        onAppStateUpdate?: (
+          listener: (update: AppStateUpdate) => void,
         ) => () => void;
       })
     | undefined;
 
-  if (!api?.onWorkspaceUpdate || !api.getWorkspaceChanges) {
+  if (!api?.onAppStateUpdate || !api.getAppStateChanges) {
     rendererWorkspace?.off();
     rendererWorkspace = null;
 
@@ -99,9 +99,9 @@ function getRendererWorkspace(): RendererWorkspaceBridge | null {
   if (rendererWorkspace?.api === api) return rendererWorkspace;
   rendererWorkspace?.off();
 
-  const client = workspaceClient(cursor => api.getWorkspaceChanges(cursor));
-  const listeners = new Set<(ws: Workspace) => void>();
-  const off = api.onWorkspaceUpdate(update => {
+  const client = appStateClient(cursor => api.getAppStateChanges(cursor));
+  const listeners = new Set<(ws: AppState) => void>();
+  const off = api.onAppStateUpdate(update => {
     void client.received(update).then(ws => {
       for (const listener of Array.from(listeners)) {
         try {
@@ -133,16 +133,16 @@ export function installHost(api: N8nWerkApi): void {
  */
 export const host: PortableApi = new Proxy({} as PortableApi, {
   get: (_, key) => {
-    if (key === 'getWorkspace') {
+    if (key === 'getAppState') {
       const bridge = getRendererWorkspace();
       if (bridge) return () => bridge.client.get();
     }
 
-    if (key === 'onWorkspaceChanged') {
+    if (key === 'onAppStateChanged') {
       const bridge = getRendererWorkspace();
 
       if (bridge) {
-        return (listener: (ws: Workspace) => void) => {
+        return (listener: (ws: AppState) => void) => {
           bridge.listeners.add(listener);
 
           return () => {
@@ -184,15 +184,15 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
 
     // Let the app show the requested workspace page while the host saves the selection.
     if (key === 'openOverview' || key === 'openBoard')
-      return (projectId: string) => {
+      return (workspaceId: string) => {
         const request = Reflect.apply(value as PortableApi[typeof key], raw, [
-          projectId,
+          workspaceId,
         ]);
 
         window.dispatchEvent(
           new CustomEvent<ProjectPageRequest>(
             key === 'openOverview' ? OPEN_OVERVIEW_EVENT : OPEN_BOARD_EVENT,
-            {detail: {projectId, request}},
+            {detail: {workspaceId, request}},
           ),
         );
 
@@ -218,7 +218,7 @@ export const OPEN_THREAD_EVENT = 'n8n-werk:open-thread';
 
 /** The detail of the Overview and Board events, fired as each request starts. */
 export interface ProjectPageRequest {
-  projectId: string;
+  workspaceId: string;
   request: Promise<void>;
 }
 

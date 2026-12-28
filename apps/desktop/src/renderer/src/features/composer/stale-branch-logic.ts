@@ -103,7 +103,7 @@ export function deriveStaleBranchView(
 }
 
 export function shouldShowStaleBranchTab({
-  projectId,
+  workspaceId,
   key,
   branch,
   onDefault,
@@ -117,7 +117,7 @@ export function shouldShowStaleBranchTab({
   hasActiveFeedback,
   hasError,
 }: {
-  projectId: string | null;
+  workspaceId: string | null;
   key: string | null;
   branch: string | null;
   onDefault: boolean;
@@ -131,7 +131,7 @@ export function shouldShowStaleBranchTab({
   hasActiveFeedback: boolean;
   hasError: boolean;
 }): boolean {
-  if (!projectId || !key || !branch) return false;
+  if (!workspaceId || !key || !branch) return false;
   if (snoozed) return false;
   if (hasActiveFeedback) return true;
   // Once off the default branch or caught up, stale pull errors no longer apply.

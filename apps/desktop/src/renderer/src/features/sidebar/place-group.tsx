@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   type ReactNode,
   useEffect,
@@ -57,7 +57,7 @@ export function PlaceGroup({
   onOpenThread,
   header,
 }: {
-  project: Project;
+  project: Workspace;
   /** 'local', 'cloud' or the worktree's id. */
   place: string;
   /** The place's threads. */
@@ -350,7 +350,7 @@ function FoldedActivePeek({
   className,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   place: string;
   groupId?: string;
   draft: boolean;

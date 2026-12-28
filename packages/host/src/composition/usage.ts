@@ -301,14 +301,14 @@ export function livePrice(
  * user has taken over is theirs from then on; calls it made before keep the bot they were stamped with.
  */
 export function botOwner(
-  bots: readonly {id: string; projectId: string; threadId: string}[],
+  bots: readonly {id: string; workspaceId: string; threadId: string}[],
   thread: (id: string) => {privateTo?: string} | undefined,
 ): BotOf {
-  const byProject = new Map(bots.map(b => [b.projectId, b.id]));
+  const byProject = new Map(bots.map(b => [b.workspaceId, b.id]));
   const byThread = new Map(bots.map(b => [b.threadId, b.id]));
 
-  return ({threadId, projectId}) =>
-    (projectId && byProject.get(projectId)) ||
+  return ({threadId, workspaceId}) =>
+    (workspaceId && byProject.get(workspaceId)) ||
     (threadId && (byThread.get(threadId) ?? thread(threadId)?.privateTo)) ||
     undefined;
 }
@@ -375,7 +375,7 @@ async function legacyRecords(
             at: u.at,
             feature: u.memory ? 'memory.observer' : 'agent',
             threadId: u.threadId,
-            projectId: u.projectId,
+            workspaceId: u.workspaceId,
           },
           model,
           u.usage,

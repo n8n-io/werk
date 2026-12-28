@@ -156,7 +156,7 @@ Link that file in your report. Leave the instance running if you'll keep working
 - For a visible change, take the "before" on `main`: same path, same seed, in a separate worktree of `main`, with the
   matching name (`before-alpha-paused`, `after-alpha-paused`).
 - Check side effects where they land: the file in `repos/<name>`, `git -C <repo> status` and `log`, the stored
-  value through `call` (e.g. `getWorkspace`, `getSettings`), what the model was sent through `requests`.
+  value through `call` (e.g. `getAppState`, `getSettings`), what the model was sent through `requests`.
 - When a failure might be old, run the same path on `main` in a separate worktree (never `git stash`) and say so.
 
 ## Verdicts

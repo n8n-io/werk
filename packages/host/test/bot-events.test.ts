@@ -200,7 +200,7 @@ test('approved app trigger survives a full queue, offline replay and a crash aft
     /schema/,
   );
 
-  const project = ctx.store.createProject({
+  const project = ctx.store.createWorkspace({
     name: 'demo',
     sources: [{kind: 'folder', path: ctx.env.dataDir}],
   });

@@ -45,7 +45,7 @@ export interface TriggerFieldSpec {
     description?: string;
   }[];
   /** The values are the user's projects, by id. */
-  projects?: boolean;
+  workspaces?: boolean;
 }
 
 /**
@@ -79,11 +79,11 @@ export interface TriggerEventSpec {
   example: string;
 }
 
-const PROJECT_FIELD: TriggerFieldSpec = {
-  key: 'project',
-  label: 'Project',
-  any: 'Any project',
-  projects: true,
+const WORKSPACE_FIELD: TriggerFieldSpec = {
+  key: 'workspace',
+  label: 'Workspace',
+  any: 'Any workspace',
+  workspaces: true,
 };
 
 const STAGE_FIELD: TriggerFieldSpec = {
@@ -111,7 +111,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'starts',
     description:
       'You start a new thread in one of your projects: its first message is sent.',
-    fields: [PROJECT_FIELD],
+    fields: [WORKSPACE_FIELD],
     example: 'Make sure there is a Linear issue for it, and create one if not.',
   }),
   event({
@@ -157,7 +157,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
           },
         ],
       },
-      PROJECT_FIELD,
+      WORKSPACE_FIELD,
     ],
     example:
       'Read what went wrong and tell me in two lines whether it needs me.',
@@ -191,7 +191,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
           },
         ],
       },
-      PROJECT_FIELD,
+      WORKSPACE_FIELD,
     ],
     example: 'Remind me on Slack if nobody answers within the hour.',
   }),
@@ -224,7 +224,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
           },
         ],
       },
-      PROJECT_FIELD,
+      WORKSPACE_FIELD,
     ],
     example: 'If it failed, look at the conflict and suggest how to fix it.',
   }),
@@ -235,7 +235,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'is made',
     description:
       'A new commit is made on any branch in one of your local projects.',
-    fields: [PROJECT_FIELD],
+    fields: [WORKSPACE_FIELD],
     example:
       'Review the diff for bugs or missing tests and tell me if anything needs fixing.',
   }),
@@ -246,7 +246,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'is archived',
     description:
       'A thread in one of your projects is archived, by hand or with its worktree.',
-    fields: [PROJECT_FIELD],
+    fields: [WORKSPACE_FIELD],
     example: 'Move its Linear issue to Done if the work landed.',
   }),
   event({
@@ -256,7 +256,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'enters a stage',
     description:
       'A thread on a project board moves into a stage (Prepare, Build, or Proof).',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example:
       'Challenge the work in this stage and message the thread with concrete gaps or fixes.',
   }),
@@ -267,7 +267,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'finishes a turn in a stage',
     description:
       'A thread on a project board completes a turn in a stage (Prepare, Build, or Proof).',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example:
       'Review the completed work in this stage and message the thread only if concrete gaps remain.',
   }),
@@ -278,7 +278,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'leaves a stage',
     description:
       'A thread on a project board moves out of a stage into another stage.',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example: 'Post a quick update to Slack when work leaves Review.',
   }),
   event({
@@ -288,7 +288,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'is sent back',
     description:
       'A thread on a project board is sent back to an earlier stage with a reason.',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example: 'Summarize why it was sent back and help fix the issue.',
   }),
 ];
@@ -548,9 +548,17 @@ export function triggerMatches(
   return Object.entries(when.match ?? {}).every(
     ([key, values]) =>
       values.length === 0 ||
-      (Object.hasOwn(event.fields, key) &&
-        event.fields[key] !== undefined &&
-        values.includes(event.fields[key])),
+      (() => {
+        const fieldVal =
+          (Object.hasOwn(event.fields, key) ? event.fields[key] : undefined) ??
+          (key === 'project' && Object.hasOwn(event.fields, 'workspace')
+            ? event.fields.workspace
+            : key === 'workspace' && Object.hasOwn(event.fields, 'project')
+              ? event.fields.project
+              : undefined);
+
+        return fieldVal !== undefined && values.includes(fieldVal);
+      })(),
   );
 }
 
@@ -599,7 +607,7 @@ export interface ModTriggerDisplay {
  */
 export function describeTrigger(
   when: TriggerWhen,
-  project: (id: string) => string | undefined = id => id,
+  workspace: (id: string) => string | undefined = id => id,
   modEvent?: (modId: string, event: string) => ModTriggerDisplay | undefined,
 ): string {
   if (when.source === 'mcp') return appEventSummary(when);
@@ -615,7 +623,7 @@ export function describeTrigger(
         const spec = fieldSpecs.get(key);
         const words = values.map(v =>
           spec?.projects
-            ? (project(v) ?? 'a removed project')
+            ? (workspace(v) ?? 'a removed workspace')
             : (spec?.options?.find(o => o.value === v)?.label ?? v),
         );
 
@@ -633,11 +641,15 @@ export function describeTrigger(
   const lead = phrase ? leadField(spec) : undefined;
   const head = phrase ?? spec.label;
   const narrowed = spec.fields.flatMap(f => {
-    const values = when.match?.[f.key] ?? [];
+    const values =
+      when.match?.[f.key] ??
+      (f.key === 'workspace' ? when.match?.project : undefined) ??
+      [];
+
     if (!values.length || f === lead) return [];
     const words = values.map(v =>
-      f.projects
-        ? (project(v) ?? 'a removed project')
+      f.workspaces
+        ? (workspace(v) ?? 'a removed workspace')
         : (f.options?.find(o => o.value === v)?.label ?? v),
     );
 

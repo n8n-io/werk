@@ -29,7 +29,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip, TaskChip} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {
   isModEnabledForWorkspace,
   ModMenuItems,
@@ -143,7 +143,7 @@ export const ThreadListRow = memo(function ThreadListRow({
     onOpen?.();
     host
       .newThread(
-        thread.projectId,
+        thread.workspaceId,
         thread.worktreeId,
         thread.placement ?? 'local',
         thread.id,
@@ -153,13 +153,13 @@ export const ThreadListRow = memo(function ThreadListRow({
 
   // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
   // issue than its worktree's. Only in a project's tree, which knows the issues.
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const {snapshot: modUi} = useModUiContext();
   const modMenus = modUi.threadMenus.filter(m =>
-    isModEnabledForWorkspace(modUi, m.modId, thread.projectId),
+    isModEnabledForWorkspace(modUi, m.modId, thread.workspaceId),
   );
 
-  const groupBy = useThreadGroupBy(thread.projectId);
+  const groupBy = useThreadGroupBy(thread.workspaceId);
   const isSyncing = useIsThreadSyncing(thread.id);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
@@ -321,8 +321,8 @@ export const ThreadListRow = memo(function ThreadListRow({
               kind="thread-menu"
               context={{
                 threadId: thread.id,
-                workspaceId: thread.projectId,
-                projectId: thread.projectId,
+                workspaceId: thread.workspaceId,
+                projectId: thread.workspaceId,
               }}
               Item={Item}
             />
@@ -426,7 +426,7 @@ export const ThreadListRow = memo(function ThreadListRow({
       )}
       <ModThreadBadges
         threadId={thread.id}
-        workspaceId={thread.projectId}
+        workspaceId={thread.workspaceId}
         max={1}
         className="max-w-[45%] shrink"
       />

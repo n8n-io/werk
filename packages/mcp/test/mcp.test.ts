@@ -116,9 +116,12 @@ test('config and sign-in files are replaced whole, never rewritten in place', ()
     b: '2',
   });
 
-  // Tokens stay private; the config keeps the mode it had.
-  assert.equal(statSync(authFile).mode & 0o777, 0o600);
-  assert.equal(statSync(globalFile).mode & 0o777, 0o644);
+  // Tokens stay private; the config keeps the mode it had (POSIX modes are not enforced on Windows NTFS).
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(authFile).mode & 0o777, 0o600);
+    assert.equal(statSync(globalFile).mode & 0o777, 0o644);
+  }
+
   assert.deepEqual(
     readdirSync(path.join(base, 'home')).filter(f => f.endsWith('.tmp')),
     [],
@@ -691,7 +694,12 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   assert.deepEqual(deferred, []);
   assert.equal(sections?.[0]?.body, undefined);
   const body = sections?.[0]?.context ?? '';
-  assert.match(body, /- broken: couldn't start \(Command not found.*werk_mcp/);
+  assert.match(
+    body,
+    process.platform === 'win32'
+      ? /- broken: couldn't start \((?:Command not found|The command exited without starting an MCP server).*werk_mcp/
+      : /- broken: couldn't start \(Command not found.*werk_mcp/,
+  );
 });
 
 test('sign-in errors are surfaced in view() even before a server has connected', async () => {

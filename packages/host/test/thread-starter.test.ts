@@ -79,7 +79,7 @@ async function setup(
     'init',
   );
 
-  const app = store.createProject({
+  const app = store.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: repo}],
   });
@@ -95,14 +95,14 @@ async function setup(
     ]),
   );
 
-  const docs = store.createProject({
+  const docs = store.createWorkspace({
     name: 'Docs',
     sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'd-'))}],
   });
 
   // A bot lives in a place of its own, with its one conversation; another bot, Scout, in another.
   const place = (name: string) =>
-    store.createProject({
+    store.createWorkspace({
       name,
       sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'b-'))}],
     });
@@ -114,7 +114,7 @@ async function setup(
     name: 'Mira',
     policy: 'read-only',
     mcpServers: ['slack'],
-    projectId: miraPlace.id,
+    workspaceId: miraPlace.id,
     threadId: store.createThread(
       miraPlace.id,
       'Mira',
@@ -131,7 +131,7 @@ async function setup(
   const scout = {
     id: 'bot-scout',
     name: 'Scout',
-    projectId: scoutPlace.id,
+    workspaceId: scoutPlace.id,
     threadId: store.createThread(scoutPlace.id, 'Scout', 'model-1').id,
   };
 
@@ -215,7 +215,7 @@ async function setup(
     bots: {
       all: () => bots,
       ofThread: (id: string) => bots.find(b => b.threadId === id),
-      ofProject: (id: string) => bots.find(b => b.projectId === id),
+      ofWorkspace: (id: string) => bots.find(b => b.workspaceId === id),
     },
     broadcastWorkspace: () => {},
     threadRoutines,
@@ -261,16 +261,16 @@ test('a new thread runs where this one does by default, and can go to any projec
     prompt: 'Draft the notes.',
   });
 
-  assert.equal(plan.projectId, app.id);
+  assert.equal(plan.workspaceId, app.id);
   assert.equal(plan.worktreeId, null);
   assert.equal(plan.placement, 'local');
   assert.deepEqual(
-    plan.places.map(p => `${p.projectName}/${p.name}`),
+    plan.places.map(p => `${p.workspaceName}/${p.name}`),
     ['App/main', 'Docs/Project folder'],
   );
 
   const elsewhere = await host.plan({title: 't', prompt: 'p', project: 'docs'});
-  assert.equal(elsewhere.projectId, docs.id);
+  assert.equal(elsewhere.workspaceId, docs.id);
   await assert.rejects(
     async () => host.plan({title: 't', prompt: 'p', project: 'Nope'}),
     /no workspace called Nope/,
@@ -396,10 +396,10 @@ test('with a branch, the thread starts in a new worktree cut from the default br
   assert.deepEqual(plan.newWorktree, {branch: 'fix/login', base: 'main'});
   assert.equal(plan.worktreeId, null);
   // Nothing is made until the user approves.
-  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+  assert.equal(store.workspace(app.id)!.worktrees?.length ?? 0, 0);
 
   const text = await host.start({domain: 'thread', ...plan});
-  const [made] = store.project(app.id)!.worktrees!;
+  const [made] = store.workspace(app.id)!.worktrees!;
   assert.ok(made);
   assert.equal(made.repos[0]!.branch, 'fix/login');
   assert.ok(existsSync(made.repos[0]!.path));
@@ -464,7 +464,7 @@ test('with existing: true, the thread starts in a new worktree on an existing br
   assert.equal(plan.worktreeId, null);
 
   const text = await host.start({domain: 'thread', ...plan});
-  const [made] = store.project(app.id)!.worktrees!;
+  const [made] = store.workspace(app.id)!.worktrees!;
   assert.ok(made);
   assert.equal(made.repos[0]!.branch, 'stack/1-split');
   assert.ok(existsSync(made.repos[0]!.path));
@@ -499,7 +499,7 @@ test('a new worktree goes again when its thread cannot start', async () => {
     /No key/,
   );
 
-  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+  assert.equal(store.workspace(app.id)!.worktrees?.length ?? 0, 0);
   assert.equal(store.thread(plan.threadId), undefined);
   assert.equal(git(repo, 'branch', '--list', 'fix/c'), '');
 });
@@ -520,7 +520,7 @@ test('rolling back a failed start on an existing branch keeps the branch intact'
     /No key/,
   );
 
-  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+  assert.equal(store.workspace(app.id)!.worktrees?.length ?? 0, 0);
   assert.equal(store.thread(plan.threadId), undefined);
   assert.match(
     git(repo, 'branch', '--list', 'stack/keep-me'),
@@ -634,9 +634,9 @@ test("no thread starts in a bot's place: a bot names one of the user's projects"
   );
 
   const plan = await host.plan({title: 't', prompt: 'p', project: 'app'});
-  assert.equal(plan.projectId, app.id);
+  assert.equal(plan.workspaceId, app.id);
   assert.deepEqual(
-    plan.places.map(p => p.projectName),
+    plan.places.map(p => p.workspaceName),
     ['App', 'Docs'],
   );
 });
@@ -771,7 +771,7 @@ test('spawning a thread in another existing worktree or project leaves it detach
   });
 
   await host.start({domain: 'thread', ...otherProjPlan});
-  assert.equal(store.thread(otherProjPlan.threadId)!.projectId, docs.id);
+  assert.equal(store.thread(otherProjPlan.threadId)!.workspaceId, docs.id);
   assert.equal(store.thread(otherProjPlan.threadId)!.startedBy, undefined);
 
   // A bot lives in its own place, so threads it hands off into a project/worktree stay linked to it.
@@ -980,7 +980,7 @@ function projectOf(store: WorkspaceStore, threadId: string) {
   if (!t.worktreeId) return t.workspaceGroupId;
 
   return store
-    .project(t.projectId)!
+    .workspace(t.workspaceId)!
     .groups?.find(g => g.worktreeIds.includes(t.worktreeId!))?.id;
 }
 

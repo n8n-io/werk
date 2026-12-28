@@ -3,7 +3,7 @@ import type {
   BranchPr,
   GitJob,
   Placement,
-  Project,
+  Workspace,
   RepoBranchStatus,
   ThreadSummary,
   Worktree,
@@ -49,7 +49,7 @@ import {
 import {linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip, TaskChip} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -113,8 +113,8 @@ interface PlaceProps {
 /** What a project's places share, whichever machine they're on. */
 export interface PlaceShared {
   /** Git operations still need every checkout, even when only one group is drawn. */
-  project: Project;
-  visibleWorktrees: Project['worktrees'];
+  project: Workspace;
+  visibleWorktrees: Workspace['worktrees'];
   groupId: string;
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
@@ -251,7 +251,7 @@ export function PlaceTree({
   const ownsMain = isDefault && group !== 'status';
   const boardOn = useFeatureFlag('board');
   const projectsOn = useFeatureFlag('projects');
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const dragProject = useContext(ProjectDrag);
   const [swapId, setSwapId] = useState<string | null>(null);
   const [linkingWorktree, setLinkingWorktree] = useState<{
@@ -329,7 +329,7 @@ export function PlaceTree({
       key={repo?.name ?? ''}
       icon={icon}
       triggerTitle={repo ? repoLine(repo) : undefined}
-      projectId={project.id}
+      workspaceId={project.id}
       placement={pl}
       repo={repo?.name}
       current={repo ? repo.branch : localBranch}
@@ -745,7 +745,7 @@ export function PlaceTree({
                         (pl !== 'cloud' ||
                           Boolean(
                             latestThreadIn(threads, {
-                              projectId: project.id,
+                              workspaceId: project.id,
                               worktreeId: w.id,
                               placement: pl,
                             }),

@@ -21,13 +21,13 @@ import {chainParts} from '../../policy/approval-policy.ts';
 import {appActionTool} from '../tools/action-tool.ts';
 import {fail, ok} from '../tools/define-tool.ts';
 
-type Proposal = Extract<AppProposal, {domain: 'project'}>;
+type Proposal = Extract<AppProposal, {domain: 'workspace'}>;
 
 /** What a move or project creation would be, worked out by the host before the user is asked. */
-export type ProjectPlan = Omit<Proposal, 'domain' | 'reason'>;
+export type WorkspacePlan = Omit<Proposal, 'domain' | 'reason'>;
 
 /** What the agent asks `werk_workspace` to plan. */
-export type ProjectPlanInput =
+export type WorkspacePlanInput =
   | {action: 'move'; to: string}
   | {
       action: 'create';
@@ -70,7 +70,7 @@ export type ProjectPlanInput =
  * or another checkout (a worktree, or the main one) of this thread's own project.
  */
 export type OtherPlace =
-  | {kind: 'project'; path: string; name: string; here: string}
+  | {kind: 'workspace'; path: string; name: string; here: string}
   | {
       kind: 'worktree';
       path: string;
@@ -82,11 +82,11 @@ export type OtherPlace =
     };
 
 /** Where the host keeps projects; the tool reads, creates, and moves the thread only through it. */
-export interface ProjectHost {
+export interface WorkspaceHost {
   /** The project this thread is in and the user's other projects, as text for the agent. */
   show(): string;
   /** The move or project creation a call would make; throws, saying why, when it can't be made. */
-  plan(input: ProjectPlanInput): ProjectPlan | Promise<ProjectPlan>;
+  plan(input: WorkspacePlanInput): WorkspacePlan | Promise<WorkspacePlan>;
   /** Applies the move or project creation the user approved, mid-turn; returns what the agent should know after. */
   apply(proposal: Proposal): Promise<string>;
   /**
@@ -321,9 +321,9 @@ const DESCRIPTION = `Shows the user's workspaces and their settings, scripts, an
 - update: changes settings, scripts, or hooks of this thread's workspace (or another workspace named in \`workspace\`): name, icon, folders/repos (add_dirs, remove_dirs, add_repos, remove_repos), warn_shared_commits, memory, worktree_copy, default_placement, machine_size, cloud_secret_files, scripts, or hooks. Shown to the user as a card before saving.
 After a move (or create with move), the new workspace's folders are the working directory right away; its rules, memory and skills apply from the user's next message. Your access stays as it is: paths into the old workspace work as any folder outside the workspace does.`;
 
-export function projectAppTool(host: ProjectHost) {
+export function workspaceAppTool(host: WorkspaceHost) {
   return appActionTool({
-    domain: 'project',
+    domain: 'workspace',
     needs: {move: ['to']},
     description: DESCRIPTION,
     schema: Input,
@@ -379,7 +379,7 @@ export function projectAppTool(host: ProjectHost) {
             : await host.plan({action: 'move', to: input.to!});
 
       return {
-        domain: 'project',
+        domain: 'workspace',
         ...plan,
         ...(input.reason && {reason: input.reason}),
       };
@@ -418,14 +418,14 @@ export function projectAppTool(host: ProjectHost) {
   });
 }
 
-/** `cd <dir>` and `git -C <dir>` in a command: where it works, as far as the text says without running it. */
-const CD = /^cd\s+(\S+)/;
-const GIT_C = /^git\s+-C\s+(\S+)/;
+/** `cd <dir>` (including Windows `cd /d <dir>` and quoted paths) and `git -C <dir>` in a command. */
+const CD = /^cd\s+(?:\/[dD]\s+)?("[^"]+"|'[^']+'|\S+)/;
+const GIT_C = /^git\s+-C\s+("[^"]+"|'[^']+'|\S+)/;
 
 const unquote = (s: string) => s.replace(/^(['"])(.*)\1$/, '$2');
 
 /**
- * The paths a step's calls wrote to or ran commands in. Reads are left out: looking at another project's code is
+ * The paths a step's calls wrote to or ran commands in. Reads are left out: looking at another workspace's code is
  * common and says nothing about where the work belongs. Best effort for commands: `$(…)` and variables get past it.
  */
 export function placesWorked(calls: readonly NoteCall[]): string[] {
@@ -434,8 +434,9 @@ export function placesWorked(calls: readonly NoteCall[]): string[] {
   const addCommandPlaces = (command: string) => {
     for (const part of chainParts(command.slice(0, 2000))) {
       const dir = CD.exec(part)?.[1] ?? GIT_C.exec(part)?.[1];
-      // Relative ones are inside wherever the command already is.
-      if (dir && /^(['"]?)(\/|~\/|~$)/.test(dir)) out.push(unquote(dir));
+      // Relative ones are inside wherever the command already is. Match POSIX, ~, Windows drive, and UNC/WSL paths.
+      if (dir && /^(['"]?)(\/|~\/|~$|[A-Za-z]:[/\\]|\\\\)/.test(dir))
+        out.push(unquote(dir));
     }
   };
 
@@ -484,7 +485,7 @@ export function placesWorked(calls: readonly NoteCall[]): string[] {
  * the user the move. Once told, never again in the thread: the user decides once, and asks if they change their mind.
  */
 export function otherPlaceNotes(
-  host: Pick<ProjectHost, 'placeOf'>,
+  host: Pick<WorkspaceHost, 'placeOf'>,
 ): NoteSource {
   return {
     id: 'other-place',
@@ -500,19 +501,19 @@ export function otherPlaceNotes(
 
       if (!place) return undefined;
       const how =
-        place.kind === 'project'
-          ? `call ${APP_TOOLS.project} through call_tool (namespace werk) with action "move" and to "${place.name}"`
+        place.kind === 'workspace'
+          ? `call ${APP_TOOLS.workspace} through call_tool (namespace werk) with action "move" and to "${place.name}"`
           : `call ${APP_TOOLS.worktree} through call_tool (namespace werk) with action "switch" and to "${place.to}"`;
 
       // Moves often run without a card: worktree ones by default, and all of them with Full access.
       const ask =
-        place.kind === 'project'
+        place.kind === 'workspace'
           ? 'In a thread with Full access no card is shown, so ask the user first and make the call only if they agree; otherwise make the call and the user answers on a card.'
           : 'Ask the user first, and make the call only if they agree.';
 
       return {
         key: place.kind,
-        text: `You just worked in ${place.path}, which is in ${place.kind === 'project' ? `the user's ${place.name} workspace` : `${place.name} of this workspace`}, but this thread works in ${place.here}. Offer the user to move this thread there, once: ${how}, with a one-sentence reason. ${ask} If they move, carry on there. If they decline, carry on with the task here exactly as before, with the same access, and don't offer again; move later only if the user asks for it.`,
+        text: `You just worked in ${place.path}, which is in ${place.kind === 'workspace' ? `the user's ${place.name} workspace` : `${place.name} of this workspace`}, but this thread works in ${place.here}. Offer the user to move this thread there, once: ${how}, with a one-sentence reason. ${ask} If they move, carry on there. If they decline, carry on with the task here exactly as before, with the same access, and don't offer again; move later only if the user asks for it.`,
       };
     },
   };

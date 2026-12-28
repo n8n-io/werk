@@ -781,9 +781,9 @@ async function launchElectron(debugPort) {
         cdp = await Cdp.connect(target.webSocketDebuggerUrl);
         // Wait until window.n8nWerk is ready and workspace loads
         const ready = await cdp.evaluate(`(async () => {
-          if (!window.n8nWerk?.getWorkspace) return false;
-          const ws = await window.n8nWerk.getWorkspace();
-          return Array.isArray(ws?.projects) && ws.projects.length > 0;
+          if (!window.n8nWerk?.getAppState) return false;
+          const ws = await window.n8nWerk.getAppState();
+          return Array.isArray(ws?.workspaces) && ws.workspaces.length > 0;
         })()`);
 
         if (ready) {
@@ -1121,10 +1121,10 @@ async function runSuite() {
     // 6. Git & File Diffs (working tree 141 changed files + branch diffs on worktree)
     const gitDiffRes = await cdp.evaluate(`(async () => {
       const api = window.n8nWerk;
-      const ws = await api.getWorkspace();
-      const p0 = ws.projects.find(p => p.id === ${JSON.stringify(meta.ws0Id)});
-      const mainCheckout = {projectId: p0.id, worktreeId: null};
-      const wt0Checkout = {projectId: p0.id, worktreeId: p0.worktrees[0].id};
+      const ws = await api.getAppState();
+      const p0 = ws.workspaces.find(p => p.id === ${JSON.stringify(meta.ws0Id)});
+      const mainCheckout = {workspaceId: p0.id, worktreeId: null};
+      const wt0Checkout = {workspaceId: p0.id, worktreeId: p0.worktrees[0].id};
 
       const t0 = performance.now();
       const unstaged = await api.getUnstagedChanges(mainCheckout, []);

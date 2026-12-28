@@ -67,7 +67,7 @@ export class ThreadIndex {
   private indexedArray: readonly ThreadMeta[] | null = null;
   private indexedLength = -1;
   private byId = new Map<string, ThreadMeta>();
-  private byProject = new Map<string, ThreadMeta[]>();
+  private byWorkspace = new Map<string, ThreadMeta[]>();
 
   constructor(private readonly file: WorkspaceRecords) {}
 
@@ -76,16 +76,16 @@ export class ThreadIndex {
     if (this.indexedArray === threads && this.indexedLength === threads.length)
       return;
     this.byId.clear();
-    this.byProject.clear();
+    this.byWorkspace.clear();
 
     for (let i = 0; i < threads.length; i++) {
       const t = threads[i]!;
       this.byId.set(t.id, t);
-      let list = this.byProject.get(t.projectId);
+      let list = this.byWorkspace.get(t.workspaceId);
 
       if (!list) {
         list = [];
-        this.byProject.set(t.projectId, list);
+        this.byWorkspace.set(t.workspaceId, list);
       }
 
       list.push(t);
@@ -106,10 +106,10 @@ export class ThreadIndex {
     return this.byId.get(id);
   }
 
-  inProject(projectId: string): ThreadMeta[] {
+  inProject(workspaceId: string): ThreadMeta[] {
     this.ensureIndex();
 
-    return [...(this.byProject.get(projectId) ?? [])];
+    return [...(this.byWorkspace.get(workspaceId) ?? [])];
   }
 
   /** Where a thread runs; this computer for one that doesn't exist. */
@@ -118,7 +118,7 @@ export class ThreadIndex {
   }
 
   create(
-    projectId: string,
+    workspaceId: string,
     firstMessage: string,
     modelId?: string,
     worktreeId?: string,
@@ -129,7 +129,7 @@ export class ThreadIndex {
     const now = Date.now();
     const thread: ThreadMeta = {
       id: run?.id ?? randomUUID(),
-      projectId,
+      workspaceId,
       title: titleFrom(firstMessage) || NEW_THREAD_TITLE,
       createdAt: now,
       updatedAt: now,
@@ -170,7 +170,7 @@ export class ThreadIndex {
     const now = Date.now();
     const thread: ThreadMeta = {
       id,
-      projectId: source.projectId,
+      workspaceId: source.workspaceId,
       worktreeId: source.worktreeId,
       ...(source.workspaceGroupId && {
         workspaceGroupId: source.workspaceGroupId,
@@ -215,11 +215,15 @@ export class ThreadIndex {
   }
 
   /** An imported thread under `id`, in the project's Local checkout, owned by this host; listed and saved. */
-  addImported(projectId: string, id: string, input: ImportedMeta): ThreadMeta {
+  addImported(
+    workspaceId: string,
+    id: string,
+    input: ImportedMeta,
+  ): ThreadMeta {
     const now = Date.now();
     const thread: ThreadMeta = {
       id,
-      projectId,
+      workspaceId,
       worktreeId: null,
       placement: 'local',
       title: input.title.slice(0, MAX_TITLE) || 'Imported thread',
@@ -289,12 +293,12 @@ export class ThreadIndex {
   }
 
   /** Moves a thread to another project's main checkout. */
-  setProject(threadId: string, projectId: string): void {
+  setProject(threadId: string, workspaceId: string): void {
     this.file.refresh();
     const t = this.get(threadId);
     if (!t) return;
-    if (t.projectId !== projectId) delete t.workspaceGroupId;
-    t.projectId = projectId;
+    if (t.workspaceId !== workspaceId) delete t.workspaceGroupId;
+    t.workspaceId = workspaceId;
     t.worktreeId = null;
     delete t.board;
     this.indexedArray = null;

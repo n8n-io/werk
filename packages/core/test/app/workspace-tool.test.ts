@@ -5,9 +5,9 @@ import {
   otherPlaceNotes,
   type OtherPlace,
   placesWorked,
-  projectAppTool,
-  type ProjectHost,
-} from '../../src/control/capabilities/app/project-tool.ts';
+  workspaceAppTool,
+  type WorkspaceHost,
+} from '../../src/control/capabilities/app/workspace-tool.ts';
 
 test('writes, working folders and cd targets count; reads and relative cds do not', () => {
   assert.deepEqual(
@@ -30,7 +30,7 @@ test('writes, working folders and cd targets count; reads and relative cds do no
 });
 
 const rokura: OtherPlace = {
-  kind: 'project',
+  kind: 'workspace',
   path: '/Projects/rokura/a.ts',
   name: 'rokura',
   here: 'the Data project',
@@ -107,9 +107,9 @@ test('nothing when every path is where the thread works', async () => {
   );
 });
 
-test('projectAppTool proposes create, allows revising name and move, and applies it', async () => {
+test('workspaceAppTool proposes create, allows revising name and move, and applies it', async () => {
   const applied: unknown[] = [];
-  const host: ProjectHost = {
+  const host: WorkspaceHost = {
     show: () => 'Current: Data',
     plan(input) {
       if (input.action === 'create') {
@@ -126,7 +126,7 @@ test('projectAppTool proposes create, allows revising name and move, and applies
       if (input.action === 'update') {
         return {
           action: 'update',
-          projectId: 'p1',
+          workspaceId: 'w1',
           from: 'Data',
           to: input.name ?? 'Data',
           folders: ['/p1'],
@@ -153,7 +153,7 @@ test('projectAppTool proposes create, allows revising name and move, and applies
     placeOf: () => undefined,
   };
 
-  const tool = projectAppTool(host);
+  const tool = workspaceAppTool(host);
   const input = {
     action: 'create' as const,
     dirs: ['/tmp/app'],
@@ -162,8 +162,8 @@ test('projectAppTool proposes create, allows revising name and move, and applies
 
   const approval = await tool.policy.approval?.(input, {} as never);
   assert.ok(approval && approval.action.kind === 'app');
-  assert.equal(approval.action.proposal.domain, 'project');
-  if (approval.action.proposal.domain !== 'project') return;
+  assert.equal(approval.action.proposal.domain, 'workspace');
+  if (approval.action.proposal.domain !== 'workspace') return;
 
   assert.equal(approval.action.proposal.action, 'create');
   assert.equal(approval.action.proposal.to, 'app');
@@ -180,8 +180,8 @@ test('projectAppTool proposes create, allows revising name and move, and applies
   });
 
   assert.ok(revised && revised.kind === 'app');
-  assert.equal(revised.proposal.domain, 'project');
-  if (revised.proposal.domain !== 'project') return;
+  assert.equal(revised.proposal.domain, 'workspace');
+  if (revised.proposal.domain !== 'workspace') return;
   // Name and move can be edited; folders stay as planned.
   assert.equal(revised.proposal.to, 'My App');
   assert.equal(revised.proposal.move, true);
@@ -197,16 +197,16 @@ test('projectAppTool proposes create, allows revising name and move, and applies
   assert.equal(applied.length, 1);
 });
 
-test('projectAppTool forwards icon.image in update action', async () => {
+test('workspaceAppTool forwards icon.image in update action', async () => {
   const seen: unknown[] = [];
-  const host: ProjectHost = {
+  const host: WorkspaceHost = {
     show: () => '',
     async plan(input) {
       seen.push(input);
 
       return {
         action: 'update',
-        projectId: 'p1',
+        workspaceId: 'w1',
         from: 'Data',
         to: 'Data',
         folders: ['/p1'],
@@ -226,7 +226,7 @@ test('projectAppTool forwards icon.image in update action', async () => {
     placeOf: () => undefined,
   };
 
-  const tool = projectAppTool(host);
+  const tool = workspaceAppTool(host);
   const input = {
     action: 'update' as const,
     icon: {image: 'public/logo.svg'},
@@ -241,16 +241,16 @@ test('projectAppTool forwards icon.image in update action', async () => {
   });
 });
 
-test('projectAppTool forwards scripts and hooks in update action', async () => {
+test('workspaceAppTool forwards scripts and hooks in update action', async () => {
   const seen: unknown[] = [];
-  const host: ProjectHost = {
+  const host: WorkspaceHost = {
     show: () => '',
     async plan(input) {
       seen.push(input);
 
       return {
         action: 'update',
-        projectId: 'p1',
+        workspaceId: 'w1',
         from: 'rokura',
         to: 'rokura',
         folders: ['/p1'],
@@ -276,7 +276,7 @@ test('projectAppTool forwards scripts and hooks in update action', async () => {
     placeOf: () => undefined,
   };
 
-  const tool = projectAppTool(host);
+  const tool = workspaceAppTool(host);
   const input = {
     action: 'update' as const,
     scripts: [{name: 'Test', command: 'pnpm test'}],

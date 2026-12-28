@@ -4,7 +4,7 @@ import type {
   TodoSourceId,
   TodoUpdateInput,
 } from '@n8n-werk/protocol/host-api/todos';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -22,8 +22,8 @@ import {SettingsSelect} from '@/components/settings-select';
 import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {ProjectGlyph} from '@/features/projects';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
+import {ProjectGlyph} from '@/features/workspaces';
 import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
@@ -113,11 +113,11 @@ type TodoPatch = Omit<TodoUpdateInput, 'id'>;
 export interface TodoRightSidebarProps {
   task: TodoItem;
   capabilities?: TodoCapabilities;
-  projects: Project[];
+  projects: Workspace[];
   onUpdate: (patch: TodoPatch) => Promise<void>;
   onDelete: () => Promise<void>;
-  onRunInLoop: (projectId: string) => Promise<void>;
-  onMoveThread: (projectId: string) => Promise<void>;
+  onRunInLoop: (workspaceId: string) => Promise<void>;
+  onMoveThread: (workspaceId: string) => Promise<void>;
   onOpenThread: (threadId: string) => void;
 }
 
@@ -176,7 +176,7 @@ function TodoRightSidebarBody({
 
   const canDelete = task.source === 'local' || Boolean(capabilities?.canDelete);
   const sourceLabel = SOURCE_LABELS[task.source] ?? task.source;
-  const currentProjectId = task.thread?.projectId ?? task.projectId ?? '';
+  const currentProjectId = task.thread?.workspaceId ?? task.workspaceId ?? '';
   const selectedProject = useMemo(
     () => projects.find(p => p.id === currentProjectId) ?? null,
     [projects, currentProjectId],
@@ -248,7 +248,7 @@ function TodoRightSidebarBody({
 
   const handleWorkspaceChange = async (value: string) => {
     const nextProjectId = value === '__none__' ? null : value;
-    const projectName =
+    const workspaceName =
       projects.find(p => p.id === nextProjectId)?.name ?? 'No workspace';
 
     if (task.thread && nextProjectId) {
@@ -259,7 +259,7 @@ function TodoRightSidebarBody({
         showNotice({
           id: 'todo-workspace',
           tone: 'done',
-          title: `Moved thread to ${projectName}`,
+          title: `Moved thread to ${workspaceName}`,
           duration: 2000,
         });
       } catch (err) {
@@ -278,8 +278,8 @@ function TodoRightSidebarBody({
 
     await runUpdate(
       'workspace',
-      {projectId: nextProjectId},
-      nextProjectId ? `Workspace set to ${projectName}` : 'Workspace cleared',
+      {workspaceId: nextProjectId},
+      nextProjectId ? `Workspace set to ${workspaceName}` : 'Workspace cleared',
     );
   };
 

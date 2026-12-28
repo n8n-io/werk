@@ -1,4 +1,7 @@
-import type {Project, WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
+import type {
+  Workspace,
+  WorkspaceGroup,
+} from '@n8n-werk/protocol/host-api/types';
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -31,7 +34,7 @@ export function ProjectDropZone({
   onReveal,
   children,
 }: {
-  project: Project;
+  project: Workspace;
   /** The projects a thread outside a worktree can move between. */
   threadGroups: WorkspaceGroup[];
   onReveal: (id: string) => void;

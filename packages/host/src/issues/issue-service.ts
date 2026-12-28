@@ -8,7 +8,7 @@ import type {
   LinearStatus,
   LinkedTask,
   Placement,
-  ProjectIssues,
+  WorkspaceIssues,
   ProjectTicketPlan,
   ThreadTaskLink,
 } from '@n8n-werk/protocol/host-api/types';
@@ -148,11 +148,11 @@ export interface IssueService {
   groupLinearIssues(
     ...args: InvokeArgs<'groupLinearIssues'>
   ): Promise<InvokeResult<'groupLinearIssues'>>;
-  getProjectIssues(
-    projectId: string,
+  getWorkspaceIssues(
+    workspaceId: string,
     placement?: Placement,
     include?: readonly string[],
-  ): Promise<ProjectIssues>;
+  ): Promise<WorkspaceIssues>;
   setThreadIssue(threadId: string, issue: string | null): void;
   linkThreadTask(
     threadId: string,
@@ -203,7 +203,7 @@ class Expiring<T> {
 /**
  * Links threads to Linear issues and reads those issues, through the Linear MCP connection the Todos feature uses. It
  * only reads Linear. Links found automatically are saved when a project's issues are asked for (see
- * `getProjectIssues`); the renderer asks about once a minute while the window is focused.
+ * `getWorkspaceIssues`); the renderer asks about once a minute while the window is focused.
  */
 export function issueService(
   ctx: IssueContext,
@@ -631,18 +631,18 @@ export function issueService(
     return out;
   }
 
-  const getProjectIssues: IssueService['getProjectIssues'] = async (
-    projectId,
+  const getWorkspaceIssues: IssueService['getWorkspaceIssues'] = async (
+    workspaceId,
     placement = 'local',
     include = [],
   ) => {
-    const p = ctx.store.project(projectId);
+    const p = ctx.store.workspace(workspaceId);
     if (!p) throw new ProjectNotFoundError();
 
     const own = () =>
       ctx.store.threads.filter(
         t =>
-          t.projectId === projectId &&
+          t.workspaceId === workspaceId &&
           t.placement === placement &&
           !t.reviewOf &&
           !t.archivedAt,
@@ -678,7 +678,7 @@ export function issueService(
         .filter(
           (t): t is ThreadMeta =>
             Boolean(t) &&
-            t!.projectId === projectId &&
+            t!.workspaceId === workspaceId &&
             t!.placement === placement &&
             Boolean(t!.archivedAt),
         );
@@ -721,7 +721,7 @@ export function issueService(
       .filter(
         (t): t is ThreadMeta =>
           Boolean(t) &&
-          t!.projectId === projectId &&
+          t!.workspaceId === workspaceId &&
           t!.placement === placement &&
           Boolean(t!.archivedAt),
       );
@@ -922,10 +922,10 @@ export function issueService(
   };
 
   const groupLinearIssues: IssueService['groupLinearIssues'] = async (
-    projectId,
+    workspaceId,
     input,
   ) => {
-    if (!ctx.store.project(projectId)) throw new ProjectNotFoundError();
+    if (!ctx.store.workspace(workspaceId)) throw new ProjectNotFoundError();
     const mcp = linear();
     if (!mcp)
       throw new Error(
@@ -996,7 +996,7 @@ export function issueService(
   };
 
   return {
-    getProjectIssues,
+    getWorkspaceIssues,
     setThreadIssue,
     linkThreadTask,
     unlinkThreadTask,
@@ -1032,10 +1032,10 @@ export function snapshotComplete(snapshot: LinearSnapshot): boolean {
 
 function planGroup(
   ctx: Pick<PlanContext, 'store'>,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ) {
-  const workspace = ctx.store.project(projectId);
+  const workspace = ctx.store.workspace(workspaceId);
   if (!workspace) throw new ProjectNotFoundError();
   const group = workspace.groups?.find(g => g.id === groupId);
   if (!group && groupId !== 'default')
@@ -1047,30 +1047,30 @@ function planGroup(
 /** Deliberately bypass background caches and thread reconciliation on launch. */
 export async function ticketPlan(
   ctx: PlanContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   selectedIds?: string[],
 ): Promise<ProjectTicketPlan> {
   const snapshot = await fetchLinearSnapshot(
     ctx,
-    projectId,
+    workspaceId,
     groupId,
     selectedIds,
   );
 
-  return planFromSnapshot(ctx, projectId, groupId, snapshot);
+  return planFromSnapshot(ctx, workspaceId, groupId, snapshot);
 }
 
 export async function validateProjectTicket(
   ctx: PlanContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   id: string,
 ): Promise<LinearIssue> {
-  const snapshot = await fetchLinearSnapshot(ctx, projectId, groupId, [id]);
+  const snapshot = await fetchLinearSnapshot(ctx, workspaceId, groupId, [id]);
   const ticket = planFromSnapshot(
     ctx,
-    projectId,
+    workspaceId,
     groupId,
     snapshot,
   ).tickets.find(t => t.issue.id === id);
@@ -1087,11 +1087,11 @@ export async function validateProjectTicket(
 
 export async function fetchLinearSnapshot(
   ctx: PlanContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   selectedIds?: string[],
 ): Promise<LinearSnapshot> {
-  const group = planGroup(ctx, projectId, groupId);
+  const group = planGroup(ctx, workspaceId, groupId);
   const snapshot: LinearSnapshot = {
     projects: [],
     details: [],
@@ -1123,12 +1123,12 @@ export async function fetchLinearSnapshot(
     return snapshot;
   }
 
-  const projectIds = [...new Set(group.linearProjectIds)];
-  if (projectIds.length > MAX_PROJECTS)
+  const workspaceIds = [...new Set(group.linearProjectIds)];
+  if (workspaceIds.length > MAX_PROJECTS)
     warnings.push(
       `Only the first ${MAX_PROJECTS} Linear projects were checked.`,
     );
-  const linked = await mapLimit(projectIds, CONCURRENCY, async id => {
+  const linked = await mapLimit(workspaceIds, CONCURRENCY, async id => {
     const project = await call(mcp, 'get_project', {query: id})
       .then(raw => {
         const row = asRecord(raw);
@@ -1306,11 +1306,11 @@ export function linksFromSnapshot(
 
 export function planFromSnapshot(
   ctx: Pick<PlanContext, 'store'>,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   snapshot: LinearSnapshot,
 ): ProjectTicketPlan {
-  const group = planGroup(ctx, projectId, groupId);
+  const group = planGroup(ctx, workspaceId, groupId);
   if (!group) return {projects: [], tickets: [], warnings: []};
   const {details} = snapshot;
   const warnings = [...snapshot.warnings];
@@ -1320,7 +1320,7 @@ export function planFromSnapshot(
 
   // Revalidate the exact project context the launcher will include alongside the ticket.
   const scope = revisionJson({
-    projectId,
+    workspaceId,
     groupId,
     name: group.name,
     goal: group.description,

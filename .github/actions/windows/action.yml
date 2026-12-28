@@ -7,6 +7,9 @@ inputs:
   upload:
     description: Upload the built NSIS installer, blockmap and updater manifest as a workflow artifact.
     default: 'true'
+  run-tests:
+    description: Run native Windows unit tests before building the installer.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -20,6 +23,7 @@ runs:
         restore-keys: |
           electron-${{ runner.os }}-
     - name: Run native Windows unit tests (host platform/WSL/ports, sandbox, desktop)
+      if: inputs.run-tests == 'true'
       shell: bash
       run: |
         node --import tsx --test packages/host/test/platform.test.ts packages/host/test/wsl.test.ts packages/host/test/ports-handlers.test.ts packages/sandbox/test/windows-compat.test.ts

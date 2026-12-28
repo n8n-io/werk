@@ -138,7 +138,7 @@ import type {
   ModOpenFileOptions,
   ModPanelDef,
   ModPickInput,
-  ModProjectInfo,
+  ModWorkspaceInfo,
   ModPromptInput,
   ModRailPageDef,
   ModSaveAttachmentInput,
@@ -207,8 +207,8 @@ export interface ModManagerDeps {
       pinKey?: string;
     },
   ): string;
-  projects?(): ModProjectInfo[];
-  threads?(projectId?: string): ModThreadInfo[];
+  workspaces?(): ModWorkspaceInfo[];
+  threads?(workspaceId?: string): ModThreadInfo[];
   allBots(): ModBotInfo[];
   getBot(id: string): ModBotInfo | undefined;
   botOfThread(threadId: string): ModBotInfo | undefined;
@@ -232,7 +232,7 @@ export interface ModManagerDeps {
     | {
         id: string;
         title: string;
-        projectId: string;
+        workspaceId: string;
         updatedAt: number;
       }
     | undefined;
@@ -727,11 +727,14 @@ function parseDraftInput(input: unknown): ModDraftThreadInput {
     throw new Error('threads.draft: expected an object with a prompt.');
   const raw = input as Record<string, unknown>;
 
-  for (const key of ['prompt', 'projectId', 'threadId'])
+  for (const key of ['prompt', 'workspaceId', 'projectId', 'threadId'])
     if (raw[key] !== undefined && typeof raw[key] !== 'string')
       throw new Error(`threads.draft: ${key} must be a string.`);
 
-  const {prompt, projectId, threadId} = raw as Partial<ModDraftThreadInput>;
+  const {prompt, workspaceId, projectId, threadId} =
+    raw as Partial<ModDraftThreadInput> & {projectId?: string};
+
+  const resolvedWorkspaceId = workspaceId ?? projectId;
   const text = prompt?.trim();
   if (!text) throw new Error('threads.draft: prompt is required.');
   if (text.length > MAX_DRAFT)
@@ -741,7 +744,7 @@ function parseDraftInput(input: unknown): ModDraftThreadInput {
 
   return {
     prompt: text,
-    ...(projectId && {projectId}),
+    ...(resolvedWorkspaceId && {workspaceId: resolvedWorkspaceId}),
     ...(threadId && {threadId}),
   };
 }
@@ -933,12 +936,25 @@ function safeResolveEntry(folderPath: string, rel: string): string {
 /**
  * Discovers, persists, loads, isolates, and dispatches hooks to host mods.
  */
+function normalizeModRenderContext(
+  context?: ModRenderContext,
+): ModRenderContext {
+  const base = context ?? {};
+  const workspaceId = base.workspaceId ?? base.projectId;
+
+  return workspaceId ? {...base, workspaceId, projectId: workspaceId} : base;
+}
+
 function wrapModSlotHtml(
   rawHtml: string,
   context: ModRenderContext,
   canOpenBrowserTab: boolean,
 ): string {
-  const safeCtx = JSON.stringify(context).replace(/</g, '\\u003c');
+  const safeCtx = JSON.stringify(normalizeModRenderContext(context)).replace(
+    /</g,
+    '\\u003c',
+  );
+
   const uiKitScript = buildModUiKitScript();
   const injected = `<style id="n8n-werk-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}${MOD_UI_KIT_CSS}</style>
 <script>
@@ -1442,16 +1458,17 @@ export class ModManager {
     const seenWorkspaces = new Set<string>();
     const workspaces: ModWorkspaceOption[] = [];
 
-    for (const w of this.deps.projects?.() ?? []) {
+    for (const w of this.deps.workspaces?.() ?? []) {
       if (seenWorkspaces.has(w.id)) continue;
       seenWorkspaces.add(w.id);
       workspaces.push({id: w.id, name: w.name});
     }
 
     for (const b of this.deps.allBots()) {
-      if (!b.projectId || seenWorkspaces.has(b.projectId)) continue;
-      seenWorkspaces.add(b.projectId);
-      workspaces.push({id: b.projectId, name: b.name, isBot: true});
+      const botWsId = b.workspaceId ?? b.projectId;
+      if (!botWsId || seenWorkspaces.has(botWsId)) continue;
+      seenWorkspaces.add(botWsId);
+      workspaces.push({id: botWsId, name: b.name, isBot: true});
     }
 
     return {
@@ -1520,12 +1537,12 @@ export class ModManager {
   /** Whether an active mod is allowed to interact with the given bot based on workspace restrictions. */
   isEnabledForBot(
     modId: string,
-    bot: Pick<Bot, 'projectId' | 'workspaces'>,
+    bot: Pick<Bot, 'workspaceId' | 'workspaces'>,
   ): boolean {
     if (this.store.paused || !this.active.has(modId)) return false;
     const scoped = this.store.record(modId)?.enabledWorkspaces;
     if (scoped === undefined) return true;
-    if (this.isEnabledForWorkspace(modId, bot.projectId)) return true;
+    if (this.isEnabledForWorkspace(modId, bot.workspaceId)) return true;
 
     return Boolean(
       bot.workspaces?.some(ws => this.isEnabledForWorkspace(modId, ws)),
@@ -1777,7 +1794,7 @@ export class ModManager {
   /** Lists all trigger events currently registered by active mods for bots to discover. */
   listTriggerEvents(scope?: {
     workspaceId?: string;
-    bot?: Pick<Bot, 'projectId' | 'workspaces'>;
+    bot?: Pick<Bot, 'workspaceId' | 'workspaces'>;
   }): BotModTriggerEvent[] {
     if (this.store.paused) return [];
     const events: BotModTriggerEvent[] = [];
@@ -1845,7 +1862,7 @@ export class ModManager {
   describeModTriggerHealth(
     modId: string,
     eventId: string,
-    bot?: Pick<Bot, 'projectId' | 'workspaces'>,
+    bot?: Pick<Bot, 'workspaceId' | 'workspaces'>,
   ): string | undefined {
     const item = this.discovered.get(modId);
     if (!item) return 'Mod not installed';
@@ -1867,7 +1884,7 @@ export class ModManager {
 
   /** Annotates `health` on mod-sourced triggers for bot views. */
   describeTriggers(
-    bots: readonly Pick<Bot, 'projectId' | 'workspaces' | 'triggers'>[],
+    bots: readonly Pick<Bot, 'workspaceId' | 'workspaces' | 'triggers'>[],
   ): void {
     for (const bot of bots) {
       for (const trigger of bot.triggers ?? []) {
@@ -1894,12 +1911,13 @@ export class ModManager {
   toolNamespaces(context: {
     threadId: string;
     workspaceId?: string;
-    projectId: string;
+    /** @deprecated Use workspaceId */
+    projectId?: string;
     isBot: boolean;
   }): ToolNamespace[] {
     if (this.store.paused) return [];
 
-    const workspaceId = context.workspaceId ?? context.projectId;
+    const workspaceId = context.workspaceId ?? context.projectId ?? '';
     const namespaces: ToolNamespace[] = [];
 
     for (const [modId, active] of this.active) {
@@ -2013,7 +2031,7 @@ export class ModManager {
                     def.run(input as Record<string, unknown>, {
                       threadId: context.threadId,
                       workspaceId,
-                      projectId: context.projectId,
+                      projectId: workspaceId,
                       workspaceDirs: this.deps.workspaceDirs(context.threadId),
                       isBot: context.isBot,
                       signal: controller.signal,
@@ -2082,11 +2100,7 @@ export class ModManager {
   ): string[] {
     if (this.store.paused) return [];
 
-    const workspaceId = context.workspaceId ?? context.projectId;
-    const normalized: ModThreadPromptContext = {
-      ...context,
-      workspaceId,
-    };
+    const workspaceId = context.workspaceId ?? context.projectId ?? '';
 
     const sections: string[] = [];
 
@@ -2124,9 +2138,15 @@ export class ModManager {
 
       if (active.threadPromptExtenders.size === 0) continue;
 
+      const promptCtx: ModThreadPromptContext = {
+        ...context,
+        workspaceId,
+        projectId: workspaceId,
+      };
+
       for (const fn of active.threadPromptExtenders) {
         try {
-          const result = fn(normalized);
+          const result = fn(promptCtx);
 
           if (!result || typeof result !== 'string') {
             this.recordSuccess(modId, active, fn);
@@ -2743,7 +2763,7 @@ export class ModManager {
       }
 
       for (const [threadId, byId] of active.threadBadges) {
-        const threadWorkspaceId = this.deps.threadMeta?.(threadId)?.projectId;
+        const threadWorkspaceId = this.deps.threadMeta?.(threadId)?.workspaceId;
         if (!this.isEnabledForWorkspace(modId, threadWorkspaceId)) continue;
 
         for (const [badgeId, badge] of byId) {
@@ -2807,7 +2827,7 @@ export class ModManager {
         }
 
         if (banner.threadId) {
-          const threadWs = this.deps.threadMeta?.(banner.threadId)?.projectId;
+          const threadWs = this.deps.threadMeta?.(banner.threadId)?.workspaceId;
 
           if (threadWs && !this.isEnabledForWorkspace(modId, threadWs)) {
             continue;
@@ -2942,15 +2962,7 @@ export class ModManager {
     diagnostic = false,
     htmlTransform?: (html: string) => string,
   ): Promise<ModUiRenderResult> {
-    const rawCtx = input.context ?? {};
-    const resolvedWorkspaceId = rawCtx.workspaceId ?? rawCtx.projectId;
-    const context: ModRenderContext = resolvedWorkspaceId
-      ? {
-          ...rawCtx,
-          workspaceId: resolvedWorkspaceId,
-          projectId: resolvedWorkspaceId,
-        }
-      : rawCtx;
+    const context: ModRenderContext = normalizeModRenderContext(input.context);
 
     let hostExclude: string[] | undefined;
 
@@ -2988,7 +3000,7 @@ export class ModManager {
 
           const pinKey = diagnostic
             ? undefined
-            : `mod:${input.modId}:${input.kind}:${input.slotId}:${resolvedWorkspaceId ?? ''}:${input.context?.threadId ?? ''}`;
+            : `mod:${input.modId}:${input.kind}:${input.slotId}:${context.workspaceId ?? ''}:${input.context?.threadId ?? ''}`;
 
           return {
             kind: 'html',
@@ -3038,7 +3050,7 @@ export class ModManager {
 
       const pinKey = diagnostic
         ? undefined
-        : `mod:${input.modId}:${input.kind}:${input.slotId}:${resolvedWorkspaceId ?? ''}:${input.context?.threadId ?? ''}`;
+        : `mod:${input.modId}:${input.kind}:${input.slotId}:${context.workspaceId ?? ''}:${input.context?.threadId ?? ''}`;
 
       return {
         kind: 'html',
@@ -3065,7 +3077,7 @@ export class ModManager {
 
       const pinKey = diagnostic
         ? undefined
-        : `mod:${input.modId}:${input.kind}:${input.slotId}:${resolvedWorkspaceId ?? ''}:${input.context?.threadId ?? ''}`;
+        : `mod:${input.modId}:${input.kind}:${input.slotId}:${context.workspaceId ?? ''}:${input.context?.threadId ?? ''}`;
 
       return {
         kind: 'html',
@@ -3092,20 +3104,11 @@ export class ModManager {
       throw new Error(`Mod "${input.modId}" is not active.`);
     }
 
-    const rawCtx = input.context ?? {};
-    const resolvedWorkspaceId = rawCtx.workspaceId ?? rawCtx.projectId;
+    const context: ModRenderContext = normalizeModRenderContext(input.context);
 
-    if (!this.isEnabledForWorkspace(input.modId, resolvedWorkspaceId)) {
+    if (!this.isEnabledForWorkspace(input.modId, context.workspaceId)) {
       throw new Error(`Mod "${input.modId}" is not enabled in this workspace.`);
     }
-
-    const context: ModRenderContext = resolvedWorkspaceId
-      ? {
-          ...rawCtx,
-          workspaceId: resolvedWorkspaceId,
-          projectId: resolvedWorkspaceId,
-        }
-      : rawCtx;
 
     const target = {
       command: active.commands,
@@ -3278,7 +3281,7 @@ export class ModManager {
   onThreadEvent(threadId: string, event: CoreEvent): void {
     if (this.store.paused) return;
 
-    const workspaceId = this.deps.threadMeta?.(threadId)?.projectId;
+    const workspaceId = this.deps.threadMeta?.(threadId)?.workspaceId;
 
     for (const [modId, active] of this.active) {
       if (!this.isEnabledForWorkspace(modId, workspaceId)) continue;
@@ -3293,7 +3296,7 @@ export class ModManager {
   onTurnFinished(threadId: string): void {
     if (this.store.paused) return;
 
-    const workspaceId = this.deps.threadMeta?.(threadId)?.projectId;
+    const workspaceId = this.deps.threadMeta?.(threadId)?.workspaceId;
 
     for (const [modId, active] of this.active) {
       if (!this.isEnabledForWorkspace(modId, workspaceId)) continue;
@@ -3310,14 +3313,16 @@ export class ModManager {
 
     const workspaceId =
       event.type === 'created' || event.type === 'updated'
-        ? event.bot.projectId
+        ? (event.bot.workspaceId ?? event.bot.projectId)
         : event.type === 'removed'
-          ? event.projectId
+          ? (event.workspaceId ?? event.projectId)
           : event.type === 'bot-delegated'
-            ? (this.deps.getBot(event.toBotId)?.projectId ??
+            ? (this.deps.getBot(event.toBotId)?.workspaceId ??
+              this.deps.getBot(event.toBotId)?.projectId ??
+              this.deps.getBot(event.fromBotId)?.workspaceId ??
               this.deps.getBot(event.fromBotId)?.projectId)
             : event.type === 'thread-delegated'
-              ? this.deps.threadMeta?.(event.threadId)?.projectId
+              ? this.deps.threadMeta?.(event.threadId)?.workspaceId
               : undefined;
 
     for (const [modId, active] of this.active) {
@@ -3377,7 +3382,8 @@ export class ModManager {
     let hasExternalChannel = false;
 
     for (const [modId, active] of this.active) {
-      if (!this.isEnabledForWorkspace(modId, bot.projectId)) continue;
+      if (!this.isEnabledForWorkspace(modId, bot.workspaceId ?? bot.projectId))
+        continue;
 
       for (const fn of active.botPromptExtenders) {
         try {
@@ -4941,15 +4947,20 @@ export class ModManager {
         },
       },
       workspace: {
+        workspaces: () => {
+          requirePerm('workspace.read');
+
+          return this.deps.workspaces?.() ?? [];
+        },
         list: () => {
           requirePerm('workspace.read');
 
-          return this.deps.projects?.() ?? [];
+          return this.deps.workspaces?.() ?? [];
         },
         projects: () => {
           requirePerm('workspace.read');
 
-          return this.deps.projects?.() ?? [];
+          return this.deps.workspaces?.() ?? [];
         },
         threads: workspaceId => {
           requirePerm('workspace.read');
@@ -5009,11 +5020,26 @@ export class ModManager {
         },
       }),
       tasks: (() => {
-        const sanitizeTask = (item: TodoItem): TodoItem => {
-          const cloned = structuredClone(item);
+        const sanitizeTask = (
+          item: TodoItem,
+        ): TodoItem & {projectId?: string | null} => {
+          const cloned = structuredClone(item) as TodoItem & {
+            projectId?: string | null;
+            thread?: TodoItem['thread'] & {projectId?: string};
+          };
 
-          if (cloned.thread && !perms.has('threads.events')) {
-            delete cloned.thread.summary;
+          if (cloned.workspaceId !== undefined) {
+            cloned.projectId = cloned.workspaceId;
+          }
+
+          if (cloned.thread) {
+            if (cloned.thread.workspaceId !== undefined) {
+              cloned.thread.projectId = cloned.thread.workspaceId;
+            }
+
+            if (!perms.has('threads.events')) {
+              delete cloned.thread.summary;
+            }
           }
 
           return cloned;
@@ -5049,7 +5075,7 @@ export class ModManager {
               sanitizeTask,
             );
           },
-          create: async (input: TodoCreateInput) => {
+          create: async (input: TodoCreateInput & {projectId?: string}) => {
             requirePerm('tasks.write');
             requirePerm('tasks.read');
 
@@ -5059,7 +5085,15 @@ export class ModManager {
               );
             }
 
-            const parsed = TodoCreateInput.parse(input);
+            const normalized =
+              input &&
+              typeof input === 'object' &&
+              input.workspaceId === undefined &&
+              input.projectId !== undefined
+                ? {...input, workspaceId: input.projectId}
+                : input;
+
+            const parsed = TodoCreateInput.parse(normalized);
 
             if (parsed.runInLoop) {
               throw new Error(
@@ -5069,7 +5103,10 @@ export class ModManager {
 
             return sanitizeTask(await this.deps.tasks.create(parsed));
           },
-          update: async (id: string, patch: Omit<TodoUpdateInput, 'id'>) => {
+          update: async (
+            id: string,
+            patch: Omit<TodoUpdateInput, 'id'> & {projectId?: string | null},
+          ) => {
             requirePerm('tasks.write');
             requirePerm('tasks.read');
 
@@ -5083,7 +5120,18 @@ export class ModManager {
               throw new Error('tasks.update: id must be a non-empty string.');
             }
 
-            const parsed = TodoUpdateInput.parse({...patch, id: id.trim()});
+            const normalizedPatch =
+              patch &&
+              typeof patch === 'object' &&
+              patch.workspaceId === undefined &&
+              patch.projectId !== undefined
+                ? {...patch, workspaceId: patch.projectId}
+                : patch;
+
+            const parsed = TodoUpdateInput.parse({
+              ...normalizedPatch,
+              id: id.trim(),
+            });
 
             return sanitizeTask(await this.deps.tasks.update(parsed));
           },

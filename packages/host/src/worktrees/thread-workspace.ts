@@ -11,23 +11,23 @@ import {
   resolve,
 } from 'node:path';
 
-import type {OtherPlace, ProjectHost} from '@n8n-werk/core';
+import type {OtherPlace, WorkspaceHost} from '@n8n-werk/core';
 import type {
   HookTrigger,
-  ProjectUpdatePatch,
+  WorkspaceUpdatePatch,
   ProposalChange,
 } from '@n8n-werk/protocol';
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {isProjectGlyph} from '@n8n-werk/protocol/host-api/project-icons';
 import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import {
-  MAX_PROJECT_IMAGE_CHARS,
-  PROJECT_COLORS,
-  PROJECT_ICON_RASTER_SIZE,
-  PROJECT_IMAGE_DATA_URL_RE,
-  type ProjectColor,
-  type ProjectIcon,
+  MAX_WORKSPACE_IMAGE_CHARS,
+  WORKSPACE_COLORS,
+  WORKSPACE_ICON_RASTER_SIZE,
+  WORKSPACE_IMAGE_DATA_URL_RE,
+  type WorkspaceColor,
+  type WorkspaceIcon,
 } from '@n8n-werk/protocol/host-api/types';
+import {isWorkspaceGlyph} from '@n8n-werk/protocol/host-api/workspace-icons';
 
 import type {AppContext} from '../app-context';
 import {assertInsideFoldersRoot} from '../folders-root';
@@ -58,7 +58,7 @@ const inside = (dir: string, p: string) => {
 
 /** One checkout of a project on this computer: its main one (worktree null) or a local worktree. */
 interface Place {
-  projectId: string;
+  workspaceId: string;
   worktree: StoredWorktree | null;
   dirs: string[];
 }
@@ -186,16 +186,16 @@ function defaultRepoName(url: string): string {
  * folders at once). The session is rebuilt after the turn, so the project's rules, memory and skills apply from the
  * next message.
  */
-export function threadProjectHost(
+export function threadWorkspaceHost(
   ctx: AppContext,
   threadId: string,
-): ProjectHost {
+): WorkspaceHost {
   const {store} = ctx;
 
   function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
-    const p = store.project(t.projectId);
+    const p = store.workspace(t.workspaceId);
     if (!p) throw new Error("This thread's workspace is gone.");
 
     return {t, p};
@@ -203,16 +203,16 @@ export function threadProjectHost(
 
   /** Every checkout of every project on this computer, each with its folders symlink-resolved. */
   function places(): Place[] {
-    return store.projects.flatMap(p => [
+    return store.workspaces.flatMap(p => [
       {
-        projectId: p.id,
+        workspaceId: p.id,
         worktree: null,
         dirs: sandboxMounts(p.sources).map(m => real(m.path)),
       },
       ...(p.worktrees ?? [])
         .filter(w => placementOf(w) === 'local')
         .map(w => ({
-          projectId: p.id,
+          workspaceId: p.id,
           worktree: w,
           dirs: sandboxMounts(p.sources, w).map(m => real(m.path)),
         })),
@@ -220,10 +220,10 @@ export function threadProjectHost(
   }
 
   const folders = (
-    projectId: string,
+    workspaceId: string,
     placement: 'local' | 'cloud' = 'local',
   ) => {
-    const p = store.project(projectId);
+    const p = store.workspace(workspaceId);
     if (!p) return [];
 
     if (placement === 'cloud') {
@@ -239,8 +239,8 @@ export function threadProjectHost(
     return sandboxMounts(p.sources).map(m => m.path);
   };
 
-  const sourceList = (projectId: string) => {
-    const sources = store.project(projectId)?.sources ?? [];
+  const sourceList = (workspaceId: string) => {
+    const sources = store.workspace(workspaceId)?.sources ?? [];
     const list = sources.map(s => (s.kind === 'folder' ? s.path : s.url));
 
     return list.join(', ') || 'no folders';
@@ -256,7 +256,7 @@ export function threadProjectHost(
     beforeWorktreeId: string | null,
     placement: 'local' | 'cloud' = 'local',
   ): string {
-    store.setThreadProject(threadId, target.id);
+    store.setThreadWorkspace(threadId, target.id);
 
     if (placement === 'cloud') {
       // Each project has its own cloud machine, so rebuild the session on the new project's box for the next turn.
@@ -281,7 +281,7 @@ export function threadProjectHost(
     try {
       ctx.threads.retarget(threadId, mounts, {unrelated: true});
     } catch (err) {
-      store.setThreadProject(threadId, from.id);
+      store.setThreadWorkspace(threadId, from.id);
       store.setThreadsWorktree([threadId], beforeWorktreeId);
       throw new Error(`Couldn't move this thread: ${(err as Error).message}`);
     }
@@ -340,11 +340,11 @@ export function threadProjectHost(
       );
 
     if (trimmed.startsWith('data:')) {
-      if (trimmed.length > MAX_PROJECT_IMAGE_CHARS)
+      if (trimmed.length > MAX_WORKSPACE_IMAGE_CHARS)
         throw new Error(
           'That image is too large to save as a workspace icon; keep it under 150 KB.',
         );
-      if (!PROJECT_IMAGE_DATA_URL_RE.test(trimmed))
+      if (!WORKSPACE_IMAGE_DATA_URL_RE.test(trimmed))
         throw new Error(
           'Unsupported image data URL. Use a base64 PNG, JPEG, WebP, GIF, or SVG data URL.',
         );
@@ -365,15 +365,15 @@ export function threadProjectHost(
       const targetMounts = store
         .mounts(
           targetProjectId,
-          current?.projectId === targetProjectId ? threadId : null,
+          current?.workspaceId === targetProjectId ? threadId : null,
         )
         .map(m => m.path);
 
       candidates.push(...targetMounts);
 
-      if (current && current.projectId !== targetProjectId) {
+      if (current && current.workspaceId !== targetProjectId) {
         candidates.push(
-          ...store.mounts(current.projectId, threadId).map(m => m.path),
+          ...store.mounts(current.workspaceId, threadId).map(m => m.path),
         );
       }
 
@@ -430,23 +430,23 @@ export function threadProjectHost(
 
     if (mime === 'image/svg+xml') {
       dataUrl = `data:image/svg+xml;base64,${bytes.toString('base64')}`;
-      if (dataUrl.length > MAX_PROJECT_IMAGE_CHARS)
+      if (dataUrl.length > MAX_WORKSPACE_IMAGE_CHARS)
         throw new Error(
           `That SVG is too large to save as a workspace icon; keep it under 150 KB ("${basename(resolvedPath)}").`,
         );
     } else {
-      // Scale raster images down to PROJECT_ICON_RASTER_SIZE (128px) via the host's image codec when available
+      // Scale raster images down to WORKSPACE_ICON_RASTER_SIZE (128px) via the host's image codec when available
       // (Electron nativeImage on desktop), falling back to the raw bytes in headless/test hosts.
       const scaled = await ctx.env?.images
-        ?.dataUrl(resolvedPath, PROJECT_ICON_RASTER_SIZE)
+        ?.dataUrl(resolvedPath, WORKSPACE_ICON_RASTER_SIZE)
         .catch(() => null);
 
       dataUrl =
-        scaled && PROJECT_IMAGE_DATA_URL_RE.test(scaled)
+        scaled && WORKSPACE_IMAGE_DATA_URL_RE.test(scaled)
           ? scaled
           : `data:${mime};base64,${bytes.toString('base64')}`;
 
-      if (dataUrl.length > MAX_PROJECT_IMAGE_CHARS)
+      if (dataUrl.length > MAX_WORKSPACE_IMAGE_CHARS)
         throw new Error(
           `That image is too large to save as a workspace icon; keep it under 150 KB ("${basename(resolvedPath)}").`,
         );
@@ -456,7 +456,7 @@ export function threadProjectHost(
   }
 
   const describeSettings = (
-    proj: NonNullable<ReturnType<typeof store.project>>,
+    proj: NonNullable<ReturnType<typeof store.workspace>>,
   ) => {
     const lines = [
       `- Icon: ${formatIcon(proj.icon)}`,
@@ -502,7 +502,7 @@ export function threadProjectHost(
   return {
     show() {
       const {t, p} = here();
-      const others = store.projects.filter(x => x.id !== p.id);
+      const others = store.workspaces.filter(x => x.id !== p.id);
       const describe = (id: string) =>
         t.placement === 'cloud'
           ? folders(id, 'cloud').join(', ') || sourceList(id)
@@ -523,12 +523,12 @@ export function threadProjectHost(
       if (input.action === 'move') {
         const q = input.to.trim().toLowerCase();
         const target =
-          store.projects.find(x => x.id === input.to) ??
-          store.projects.find(x => x.name.toLowerCase() === q);
+          store.workspaces.find(x => x.id === input.to) ??
+          store.workspaces.find(x => x.name.toLowerCase() === q);
 
         if (!target)
           throw new Error(
-            `No workspace is called "${input.to}". There are: ${store.projects.map(x => x.name).join(', ')}.`,
+            `No workspace is called "${input.to}". There are: ${store.workspaces.map(x => x.name).join(', ')}.`,
           );
 
         if (target.id === p.id)
@@ -544,7 +544,7 @@ export function threadProjectHost(
 
         return {
           action: 'move',
-          projectId: target.id,
+          workspaceId: target.id,
           from: p.name,
           to: target.name,
           folders: dirs,
@@ -554,18 +554,20 @@ export function threadProjectHost(
       if (input.action === 'update') {
         const q = input.workspace?.trim();
         const target = q
-          ? (store.projects.find(x => x.id === q) ??
-            store.projects.find(x => x.name.toLowerCase() === q.toLowerCase()))
+          ? (store.workspaces.find(x => x.id === q) ??
+            store.workspaces.find(
+              x => x.name.toLowerCase() === q.toLowerCase(),
+            ))
           : p;
 
         if (!target)
           throw new Error(
-            `No workspace is called "${q}". There are: ${store.projects.map(x => x.name).join(', ')}.`,
+            `No workspace is called "${q}". There are: ${store.workspaces.map(x => x.name).join(', ')}.`,
           );
 
         const cloudOnly = Boolean(ctx.env?.cloudOnly);
         const changes: ProposalChange[] = [];
-        const update: ProjectUpdatePatch = {};
+        const update: WorkspaceUpdatePatch = {};
 
         let nextName = target.name;
 
@@ -607,18 +609,18 @@ export function threadProjectHost(
 
             // Emoji are kept as typed; icon names are matched case-insensitively.
             const normalGlyph = (g: string) =>
-              isProjectGlyph(g) ? g : g.toLowerCase();
+              isWorkspaceGlyph(g) ? g : g.toLowerCase();
 
             // A saved glyph Lucide no longer has is drawn as the stack, so a color-only change keeps that.
             const saved = target.icon?.glyph && normalGlyph(target.icon.glyph);
             const savedGlyph =
-              saved && isProjectGlyph(saved) ? saved : undefined;
+              saved && isWorkspaceGlyph(saved) ? saved : undefined;
 
             const glyph = normalGlyph(
               input.icon.glyph?.trim() || savedGlyph || 'stack',
             );
 
-            if (!isProjectGlyph(glyph))
+            if (!isWorkspaceGlyph(glyph))
               throw new Error(
                 `Unknown icon glyph "${glyph}". Use a Lucide icon name in kebab-case (e.g. rocket, git-branch, chart-line; see lucide.dev/icons) or a single emoji.`,
               );
@@ -628,9 +630,9 @@ export function threadProjectHost(
               'gray'
             ).toLowerCase();
 
-            if (!(PROJECT_COLORS as readonly string[]).includes(color))
+            if (!(WORKSPACE_COLORS as readonly string[]).includes(color))
               throw new Error(
-                `Unknown icon color "${color}". Pick one of: ${PROJECT_COLORS.join(', ')}.`,
+                `Unknown icon color "${color}". Pick one of: ${WORKSPACE_COLORS.join(', ')}.`,
               );
 
             let nextImage: string | undefined;
@@ -649,9 +651,9 @@ export function threadProjectHost(
               ? undefined
               : (input.icon.background ?? target.icon?.background ?? true);
 
-            const nextIcon: ProjectIcon = {
+            const nextIcon: WorkspaceIcon = {
               glyph,
-              color: color as ProjectColor,
+              color: color as WorkspaceColor,
               ...(nextImage ? {image: nextImage} : {}),
               ...(background !== undefined ? {background} : {}),
             };
@@ -692,7 +694,7 @@ export function threadProjectHost(
               'This host runs every thread in the cloud, so workspaces use git repositories (add_repos), not local folders (add_dirs).',
             );
 
-          let nextSources: NonNullable<ProjectUpdatePatch['sources']> =
+          let nextSources: NonNullable<WorkspaceUpdatePatch['sources']> =
             target.sources.map(s =>
               s.kind === 'folder'
                 ? {kind: 'folder', path: s.path}
@@ -1028,7 +1030,7 @@ export function threadProjectHost(
 
         return {
           action: 'update',
-          projectId: target.id,
+          workspaceId: target.id,
           from: target.name,
           to: nextName,
           folders: folders(target.id, t.placement),
@@ -1109,7 +1111,7 @@ export function threadProjectHost(
       // Check if a project with the exact same local folder already exists (single-folder common case).
       if (resolvedDirs.length === 1 && validatedRepos.length === 0) {
         const canonical = real(resolvedDirs[0]!);
-        const existing = store.projects.find(
+        const existing = store.workspaces.find(
           proj =>
             proj.sources.length === 1 &&
             proj.sources[0]?.kind === 'folder' &&
@@ -1149,8 +1151,8 @@ export function threadProjectHost(
       const {t, p: from} = here();
 
       if (proposal.action === 'update') {
-        const target = proposal.projectId
-          ? store.project(proposal.projectId)
+        const target = proposal.workspaceId
+          ? store.workspace(proposal.workspaceId)
           : undefined;
 
         if (!target) throw new Error(`The ${proposal.from} workspace is gone.`);
@@ -1195,7 +1197,7 @@ export function threadProjectHost(
                 ? null
                 : {
                     glyph: patch.icon.glyph,
-                    color: patch.icon.color as ProjectColor,
+                    color: patch.icon.color as WorkspaceColor,
                     ...(patch.icon.image !== undefined && {
                       image: patch.icon.image,
                     }),
@@ -1204,7 +1206,7 @@ export function threadProjectHost(
                     }),
                   };
 
-          const sourcesChanged = store.updateProject(target.id, {
+          const sourcesChanged = store.updateWorkspace(target.id, {
             name: patch.name ?? target.name,
             sources,
             ...(icon !== undefined && {icon}),
@@ -1224,13 +1226,13 @@ export function threadProjectHost(
           });
 
           if (sourcesChanged) {
-            void ctx.mcp?.closeProject?.(target.id);
+            void ctx.mcp?.closeWorkspace?.(target.id);
             ctx.threads.invalidateAll?.(target.id);
             void refreshRepoIdentities(store, target.id).catch(err =>
               console.error('Repo identity refresh failed:', err),
             );
           } else if (
-            Boolean(store.project(target.id)?.memoryOff) !== memoryWas
+            Boolean(store.workspace(target.id)?.memoryOff) !== memoryWas
           ) {
             ctx.threads.invalidateAll?.(target.id);
           }
@@ -1241,7 +1243,7 @@ export function threadProjectHost(
             throw new Error(
               'Secret files are only copied from a desktop computer.',
             );
-          if (!store.project(target.id)?.cloud)
+          if (!store.workspace(target.id)?.cloud)
             throw new Error(`Cloud isn't set up for ${target.name} yet.`);
           store.updateCloud(target.id, {secretFiles: patch.cloudSecretFiles});
         }
@@ -1250,7 +1252,7 @@ export function threadProjectHost(
         let hooksChanged = false;
 
         if (patch.scripts !== undefined) {
-          const {removedIds} = store.setProjectScripts(
+          const {removedIds} = store.setWorkspaceScripts(
             target.id,
             patch.scripts,
           );
@@ -1260,18 +1262,18 @@ export function threadProjectHost(
         }
 
         if (patch.hooks !== undefined) {
-          const {removedIds} = store.setProjectHooks(target.id, patch.hooks);
+          const {removedIds} = store.setWorkspaceHooks(target.id, patch.hooks);
           for (const id of removedIds) ctx.scripts?.removeItem(target.id, id);
           scriptsChanged = true;
           hooksChanged = true;
         }
 
         if (scriptsChanged)
-          ctx.events?.push('scriptsChanged', {projectId: target.id});
+          ctx.events?.push('scriptsChanged', {workspaceId: target.id});
         if (hooksChanged) void ctx.commitWatch?.refresh();
 
         ctx.broadcastWorkspace();
-        if (store.activeProjectId === target.id) ctx.broadcastSession(false);
+        if (store.activeWorkspaceId === target.id) ctx.broadcastSession(false);
 
         const changed = (proposal.changes ?? [])
           .map(c => `${c.label}: ${c.after}`)
@@ -1308,7 +1310,7 @@ export function threadProjectHost(
             assertInsideFoldersRoot(ctx.env?.foldersRoot, s.path);
 
         // If the single folder is a checkout of an unbound account project, bind it instead of duplicating.
-        let project = undefined as ReturnType<typeof store.project>;
+        let project = undefined as ReturnType<typeof store.workspace>;
 
         if (sources.length === 1 && sources[0]?.kind === 'folder') {
           const remote = (
@@ -1319,18 +1321,18 @@ export function threadProjectHost(
 
           if (unbound) {
             store.bindFolder(
-              unbound.projectId,
+              unbound.workspaceId,
               unbound.sourceId,
               sources[0].path,
             );
 
-            ctx.threads.invalidateAll?.(unbound.projectId);
-            project = store.project(unbound.projectId);
+            ctx.threads.invalidateAll?.(unbound.workspaceId);
+            project = store.workspace(unbound.workspaceId);
           }
         }
 
         if (!project) {
-          project = store.createProject({
+          project = store.createWorkspace({
             name: proposal.to,
             sources,
           });
@@ -1360,8 +1362,8 @@ export function threadProjectHost(
         return `Added the ${project.name} workspace (${locs}). This thread stays in ${from.name}.`;
       }
 
-      const target = proposal.projectId
-        ? store.project(proposal.projectId)
+      const target = proposal.workspaceId
+        ? store.workspace(proposal.workspaceId)
         : undefined;
 
       if (!target) throw new Error(`The ${proposal.to} workspace is gone.`);
@@ -1381,7 +1383,7 @@ export function threadProjectHost(
       const all = places();
       const mine = all.find(
         x =>
-          x.projectId === t.projectId &&
+          x.workspaceId === t.workspaceId &&
           (x.worktree?.id ?? null) === (t.worktreeId ?? null),
       );
 
@@ -1398,7 +1400,7 @@ export function threadProjectHost(
         ? nameOf(mine?.worktree ?? {repos: []})
         : 'your main checkout';
 
-      if (best.place.projectId === t.projectId) {
+      if (best.place.workspaceId === t.workspaceId) {
         const w = best.place.worktree;
 
         return {
@@ -1412,12 +1414,12 @@ export function threadProjectHost(
 
       // A project nested inside this thread's own folders is still this thread's work.
       if (mine?.dirs.some(d => inside(d, path))) return undefined;
-      const p = store.project(best.place.projectId);
-      const current = store.project(t.projectId);
+      const p = store.workspace(best.place.workspaceId);
+      const current = store.workspace(t.workspaceId);
       if (!p || !current) return undefined;
 
       return {
-        kind: 'project',
+        kind: 'workspace',
         path: raw,
         name: p.name,
         here: `the ${current.name} workspace`,

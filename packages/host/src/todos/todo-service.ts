@@ -30,7 +30,7 @@ interface LocalTodoRecord {
   notes?: string;
   completed: boolean;
   plannedFor: string | null;
-  projectId?: string | null;
+  workspaceId?: string | null;
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;
   createdAt: number;
@@ -39,7 +39,7 @@ interface LocalTodoRecord {
 
 interface TodoOverlay {
   plannedFor?: string | null;
-  projectId?: string | null;
+  workspaceId?: string | null;
   checklist?: TodoChecklistItem[];
   linkedThreadId?: string | null;
   dismissed?: boolean;
@@ -125,6 +125,39 @@ export class TodoService {
     this.data.remoteCache ??= {};
     this.data.overlays ??= {};
     this.data.sources ??= {};
+
+    // Migrate legacy `projectId` keys to `workspaceId` and strip `projectId` so clearing `workspaceId` cannot resurrect it.
+    let migrated = false;
+
+    for (const rec of this.data.localTasks) {
+      const legacy = rec as LocalTodoRecord & {projectId?: string | null};
+
+      if ('projectId' in legacy) {
+        if (rec.workspaceId === undefined) {
+          rec.workspaceId = legacy.projectId ?? null;
+        }
+
+        delete legacy.projectId;
+        migrated = true;
+      }
+    }
+
+    for (const overlay of Object.values(this.data.overlays)) {
+      const legacy = overlay as TodoOverlay & {projectId?: string | null};
+
+      if ('projectId' in legacy) {
+        if (overlay.workspaceId === undefined) {
+          overlay.workspaceId = legacy.projectId ?? null;
+        }
+
+        delete legacy.projectId;
+        migrated = true;
+      }
+    }
+
+    if (migrated) {
+      await this.save().catch(() => {});
+    }
   }
 
   start(): void {
@@ -524,7 +557,7 @@ export class TodoService {
 
     return {
       id: meta.id,
-      projectId: meta.projectId,
+      workspaceId: meta.workspaceId,
       title: meta.title,
       status,
       state,
@@ -544,7 +577,11 @@ export class TodoService {
       notes: rec.notes,
       completed: rec.completed,
       plannedFor: rec.plannedFor,
-      projectId: thread ? thread.projectId : (rec.projectId ?? null),
+      workspaceId: thread
+        ? thread.workspaceId
+        : (rec.workspaceId ??
+          (rec as LocalTodoRecord & {projectId?: string | null}).projectId ??
+          null),
       checklist: rec.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
@@ -594,7 +631,11 @@ export class TodoService {
       priority: rec.priority ?? null,
       team: rec.team ?? null,
       ...(rec.labels?.length ? {labels: rec.labels} : {}),
-      projectId: thread ? thread.projectId : (overlay.projectId ?? null),
+      workspaceId: thread
+        ? thread.workspaceId
+        : (overlay.workspaceId ??
+          (overlay as TodoOverlay & {projectId?: string | null}).projectId ??
+          null),
       checklist: overlay.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
@@ -828,7 +869,7 @@ export class TodoService {
         ...(input.notes ? {notes: input.notes} : {}),
         completed: false,
         plannedFor: input.plannedFor ?? null,
-        projectId: input.projectId ?? null,
+        workspaceId: input.workspaceId ?? null,
         checklist: [],
         createdAt: now,
         updatedAt: now,
@@ -855,10 +896,10 @@ export class TodoService {
       this.data.remoteCache[source] = [remoteRec, ...cache];
       const id = remoteTaskId(source, remoteRec.externalId);
 
-      if (input.projectId || input.plannedFor) {
+      if (input.workspaceId || input.plannedFor) {
         this.data.overlays[id] = {
           ...this.data.overlays[id],
-          ...(input.projectId ? {projectId: input.projectId} : {}),
+          ...(input.workspaceId ? {workspaceId: input.workspaceId} : {}),
           ...(input.plannedFor !== undefined
             ? {plannedFor: input.plannedFor}
             : {}),
@@ -872,7 +913,7 @@ export class TodoService {
     this.emitChanged();
 
     if (input.runInLoop) {
-      return this.runInLoop(created.id, input.projectId ?? undefined);
+      return this.runInLoop(created.id, input.workspaceId ?? undefined);
     }
 
     return created;
@@ -885,7 +926,7 @@ export class TodoService {
       const rec = this.data.localTasks[localIdx]!;
       const hasActiveThread = Boolean(this.hydrateThread(rec.linkedThreadId));
 
-      if (input.projectId !== undefined && hasActiveThread) {
+      if (input.workspaceId !== undefined && hasActiveThread) {
         throw new Error(
           'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
         );
@@ -894,7 +935,12 @@ export class TodoService {
       if (input.title !== undefined) rec.title = input.title;
       if (input.notes !== undefined) rec.notes = input.notes;
       if (input.plannedFor !== undefined) rec.plannedFor = input.plannedFor;
-      if (input.projectId !== undefined) rec.projectId = input.projectId;
+
+      if (input.workspaceId !== undefined) {
+        rec.workspaceId = input.workspaceId;
+        delete (rec as LocalTodoRecord & {projectId?: string | null}).projectId;
+      }
+
       if (input.completed !== undefined) rec.completed = input.completed;
       if (input.checklist !== undefined) rec.checklist = input.checklist;
       rec.updatedAt = Date.now();
@@ -928,7 +974,7 @@ export class TodoService {
       );
     }
 
-    if (input.projectId !== undefined && hasActiveThread) {
+    if (input.workspaceId !== undefined && hasActiveThread) {
       throw new Error(
         'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
       );
@@ -973,7 +1019,12 @@ export class TodoService {
 
     // Local overlay mutations
     if (input.plannedFor !== undefined) overlay.plannedFor = input.plannedFor;
-    if (input.projectId !== undefined) overlay.projectId = input.projectId;
+
+    if (input.workspaceId !== undefined) {
+      overlay.workspaceId = input.workspaceId;
+      delete (overlay as TodoOverlay & {projectId?: string | null}).projectId;
+    }
+
     if (input.checklist !== undefined) overlay.checklist = input.checklist;
     if (input.dismissed !== undefined) overlay.dismissed = input.dismissed;
 
@@ -1081,14 +1132,14 @@ export class TodoService {
     };
   }
 
-  private resolveTargetProject(requestedId?: string | null): string {
-    const projects = this.ctx.store.projects;
+  private resolveTargetWorkspace(requestedId?: string | null): string {
+    const projects = this.ctx.store.workspaces;
 
     if (requestedId && projects.some(p => p.id === requestedId)) {
       return requestedId;
     }
 
-    const active = this.ctx.store.activeProjectId;
+    const active = this.ctx.store.activeWorkspaceId;
 
     if (active && projects.some(p => p.id === active)) {
       return active;
@@ -1135,7 +1186,7 @@ export class TodoService {
 
   async runInLoop(
     id: string,
-    requestedProjectId?: string,
+    requestedWorkspaceId?: string,
     forceNew = false,
   ): Promise<TodoItem> {
     const item = this.findItem(id);
@@ -1144,14 +1195,14 @@ export class TodoService {
       return item;
     }
 
-    const projectId = this.resolveTargetProject(
-      requestedProjectId ?? item.projectId,
+    const workspaceId = this.resolveTargetWorkspace(
+      requestedWorkspaceId ?? item.workspaceId,
     );
 
     const modelId = this.ctx.settings.modelFor(null)?.id;
     const threadTitle = item.key ? `${item.key}: ${item.title}` : item.title;
     const thread = this.ctx.store.createThread(
-      projectId,
+      workspaceId,
       threadTitle.slice(0, 120),
       modelId,
       undefined,
@@ -1248,15 +1299,15 @@ export class TodoService {
       );
     }
 
-    if (meta.projectId === targetProjectId) {
+    if (meta.workspaceId === targetProjectId) {
       return item;
     }
 
-    const from = this.ctx.store.project(meta.projectId);
-    const target = this.ctx.store.project(targetProjectId);
+    const from = this.ctx.store.workspace(meta.workspaceId);
+    const target = this.ctx.store.workspace(targetProjectId);
     if (!target) throw new Error('Target workspace not found.');
 
-    this.ctx.store.setThreadProject(threadId, target.id);
+    this.ctx.store.setThreadWorkspace(threadId, target.id);
 
     if (meta.placement === 'local') {
       const mounts = sandboxMounts(target.sources);
@@ -1264,7 +1315,7 @@ export class TodoService {
       try {
         this.ctx.threads.retarget(threadId, mounts, {unrelated: true});
       } catch (err) {
-        if (from) this.ctx.store.setThreadProject(threadId, from.id);
+        if (from) this.ctx.store.setThreadWorkspace(threadId, from.id);
         throw new Error(
           `Couldn't move thread: ${err instanceof Error ? err.message : String(err)}`,
         );

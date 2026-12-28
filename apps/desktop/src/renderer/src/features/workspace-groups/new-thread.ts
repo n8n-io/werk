@@ -1,6 +1,6 @@
 import type {
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
@@ -28,7 +28,7 @@ import {lastThreadKey} from './state';
  * checkout belongs to Default; with none, it says to make one first and returns false.
  */
 export function newGroupThread(
-  project: Project,
+  project: Workspace,
   group: WorkspaceGroup,
   threads: readonly ThreadSummary[],
   placement: Placement,

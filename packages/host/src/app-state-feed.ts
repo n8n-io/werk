@@ -1,14 +1,14 @@
 import {randomUUID} from 'node:crypto';
 
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
-  applyWorkspaceDelta,
-  diffWorkspace,
-  type WorkspaceChanges,
-  type WorkspaceCursor,
-  type WorkspaceDelta,
-  type WorkspaceUpdate,
-} from '@n8n-werk/protocol/host-api/workspace-delta';
+  applyAppStateDelta,
+  diffAppState,
+  type AppStateChanges,
+  type AppStateCursor,
+  type AppStateDelta,
+  type AppStateUpdate,
+} from '@n8n-werk/protocol/host-api/app-state-delta';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 
 /** How many changes are kept for windows that fell behind; one further back gets the whole workspace. */
 const KEPT = 200;
@@ -17,21 +17,21 @@ const KEPT = 200;
  * The workspace as windows were last told it, and the changes since: each `changed` pushes only what's different from
  * the push before, and nothing when nothing is.
  */
-export class WorkspaceFeed {
+export class AppStateFeed {
   readonly epoch: string;
   private seq = 0;
-  private last: Workspace | null = null;
-  private kept: WorkspaceDelta[] = [];
+  private last: AppState | null = null;
+  private kept: AppStateDelta[] = [];
 
   constructor(
-    private readonly view: () => Workspace,
-    private readonly push: (update: WorkspaceUpdate) => void,
+    private readonly view: () => AppState,
+    private readonly push: (update: AppStateUpdate) => void,
     epoch: string = randomUUID(),
   ) {
     this.epoch = epoch;
   }
 
-  private get cursor(): WorkspaceCursor {
+  private get cursor(): AppStateCursor {
     return {epoch: this.epoch, seq: this.seq};
   }
 
@@ -42,9 +42,9 @@ export class WorkspaceFeed {
   }
 
   /** The way from a window's cursor to the workspace as it is now. */
-  since(cursor: WorkspaceCursor | null): WorkspaceChanges {
+  since(cursor: AppStateCursor | null): AppStateChanges {
     this.changed();
-    const last = this.last as Workspace;
+    const last = this.last as AppState;
 
     if (cursor?.epoch === this.epoch) {
       if (cursor.seq === this.seq) return [];
@@ -52,10 +52,10 @@ export class WorkspaceFeed {
       if (from >= 0) return this.kept.slice(from);
     }
 
-    return [{kind: 'full', cursor: this.cursor, workspace: last}];
+    return [{kind: 'full', cursor: this.cursor, state: last}];
   }
 
-  private advance(): WorkspaceUpdate | null {
+  private advance(): AppStateUpdate | null {
     const raw = this.view();
 
     if (!this.last) {
@@ -64,19 +64,19 @@ export class WorkspaceFeed {
       this.last = next;
       this.seq = 1;
 
-      return {kind: 'full', cursor: this.cursor, workspace: next};
+      return {kind: 'full', cursor: this.cursor, state: next};
     }
 
     // `this.last` is already isolated from the stores, so diffing against `raw` catches in-place mutations
     // without cloning unchanged projects and threads.
-    const rawDiff = diffWorkspace(this.last, raw);
+    const rawDiff = diffAppState(this.last, raw);
     if (!rawDiff) return null;
 
-    const diff: Omit<WorkspaceDelta, 'kind' | 'base' | 'cursor'> = {
-      ...(rawDiff.projects && {
-        projects: {
-          ...rawDiff.projects,
-          put: rawDiff.projects.put.map(p => structuredClone(p)),
+    const diff: Omit<AppStateDelta, 'kind' | 'base' | 'cursor'> = {
+      ...(rawDiff.workspaces && {
+        workspaces: {
+          ...rawDiff.workspaces,
+          put: rawDiff.workspaces.put.map(p => structuredClone(p)),
         },
       }),
       ...(rawDiff.threads && {
@@ -90,7 +90,7 @@ export class WorkspaceFeed {
 
     const base = this.cursor;
     this.seq += 1;
-    const delta: WorkspaceDelta = {
+    const delta: AppStateDelta = {
       kind: 'delta',
       base,
       cursor: this.cursor,
@@ -99,7 +99,7 @@ export class WorkspaceFeed {
 
     this.kept.push(delta);
     if (this.kept.length > KEPT) this.kept.splice(0, this.kept.length - KEPT);
-    this.last = applyWorkspaceDelta(this.last, diff);
+    this.last = applyAppStateDelta(this.last, diff);
 
     return delta;
   }

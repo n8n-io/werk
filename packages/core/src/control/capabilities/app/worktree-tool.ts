@@ -110,7 +110,7 @@ const InputWithoutProjects = Input.omit({
 }) as unknown as typeof Input;
 
 const DESCRIPTION = `Moves this thread into a git worktree, so its work happens on its own branch in its own folder and the user's checkout stays as it is. Never run git worktree add yourself: the app doesn't know about worktrees made that way, and the sandbox blocks them.
-- show: where this thread works now, its branch, and the project's worktrees. Runs right away.
+- show: where this thread works now, its branch, and the workspace's worktrees. Runs right away.
 - create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
 - switch: moves this thread to another worktree, or back to the main checkout with to: 'main'.
 create and switch are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. A card asks whether to bring uncommitted changes; without one they stay where they are, so tell the user. Only if they ask you to bring them, git stash them (with -u for new files) before the move and apply the stash after.

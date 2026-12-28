@@ -15,7 +15,7 @@ import type {Bot} from '../src/host-api/bots.ts';
 function sampleBot(extra: Record<string, unknown> = {}): Bot {
   return {
     id: 'bot-123',
-    projectId: 'proj-bot-123',
+    workspaceId: 'ws-bot-123',
     threadId: 'thread-456',
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_500_000,
@@ -59,7 +59,7 @@ function sampleBot(extra: Record<string, unknown> = {}): Bot {
           event: 'thread.finished',
           match: {
             status: ['failed'],
-            project: ['local-proj-id-999'],
+            workspace: ['local-ws-id-999'],
           },
         },
         prompt: 'Summarize why the thread failed.',
@@ -87,7 +87,7 @@ function sampleBot(extra: Record<string, unknown> = {}): Bot {
         when: {
           source: 'loop',
           event: 'thread.created',
-          match: {project: ['local-proj-id-999']},
+          match: {workspace: ['local-ws-id-999']},
         },
         prompt: 'Check Linear for an issue.',
         enabled: false,
@@ -114,7 +114,7 @@ test('exportBotShare strips machine-local, runtime, sensitive, and extra fields'
 
   for (const forbidden of [
     'id',
-    'projectId',
+    'workspaceId',
     'threadId',
     'createdAt',
     'updatedAt',
@@ -239,7 +239,7 @@ test('parseBotShare tolerates future/dev extra fields, unknown face/shape, and u
           when: {
             source: 'loop',
             event: 'thread.finished',
-            match: {status: ['failed'], project: ['proj-other-machine']},
+            match: {status: ['failed'], workspace: ['ws-other-machine']},
           },
           prompt: 'Inspect failure',
           enabled: true,
@@ -276,7 +276,7 @@ test('parseBotShare tolerates future/dev extra fields, unknown face/shape, and u
   assert.ok(parsed.warnings.some(w => w.includes('ultraviolet-future')));
   assert.ok(parsed.warnings.some(w => w.includes('hexagon-future')));
   assert.ok(parsed.warnings.some(w => w.includes('github.pr.opened')));
-  assert.ok(parsed.warnings.some(w => w.includes('project filters')));
+  assert.ok(parsed.warnings.some(w => w.includes('workspace filters')));
 });
 
 test('parseBotShare rejects malformed JSON, wrong format, unsupported version, and invalid schema', () => {

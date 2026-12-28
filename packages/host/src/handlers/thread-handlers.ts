@@ -107,7 +107,7 @@ type ThreadHandlers = Pick<
   | 'getThreadContext'
   | 'getAgentTranscript'
   | 'getCodeGuide'
-  | 'listProjectArtifacts'
+  | 'listWorkspaceArtifacts'
   | 'getFileDiff'
   | 'getFileDiffs'
   | 'getGitState'
@@ -175,7 +175,7 @@ export function threadHandlers(
 
     if (ctx.env.cloudOnly) {
       const worktree = thread.worktreeId
-        ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
+        ? store.workspaceRepo.worktree(thread.workspaceId, thread.worktreeId)
         : undefined;
 
       const dropLocalWorktree =
@@ -234,25 +234,25 @@ export function threadHandlers(
   const atKey = (
     at:
       | string
-      | {projectId: string; worktreeId: string | null; placement?: string},
+      | {workspaceId: string; worktreeId: string | null; placement?: string},
   ) =>
     typeof at === 'string'
       ? `t:${at}`
-      : `c:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+      : `c:${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
   return {
-    newThread(projectId, worktreeId, placement, parentId, groupId) {
+    newThread(workspaceId, worktreeId, placement, parentId, groupId) {
       if (groupId !== undefined) {
         requireProjects(ctx);
         if (worktreeId)
           throw new Error('A worktree already determines the project.');
-        store.threadGroup(projectId, groupId);
+        store.threadGroup(workspaceId, groupId);
       }
 
       // A sub-thread works where its parent does, and starts linked to it once its first message is sent.
       if (parentId) {
         const parent = store.thread(parentId);
-        if (!parent || parent.projectId !== projectId)
+        if (!parent || parent.workspaceId !== workspaceId)
           throw new Error('Thread not found.');
         if (parent.archivedAt)
           throw new Error('Restore the thread to start a sub-thread of it.');
@@ -264,10 +264,10 @@ export function threadHandlers(
           throw new Error('A sub-thread inherits its parent’s project.');
         if (parent.startedBy) throw new Error('Sub-threads go one level deep.');
         if (ctx.cloudHidden(parent)) throw new CloudOffError();
-        if (ctx.bots.ofProject(projectId))
+        if (ctx.bots.ofWorkspace(workspaceId))
           throw new Error('A bot has just the one conversation.');
         ctx.activate(
-          projectId,
+          workspaceId,
           null,
           parent.worktreeId ?? null,
           parent.placement ?? 'local',
@@ -278,10 +278,10 @@ export function threadHandlers(
         return;
       }
 
-      const project = store.project(projectId);
+      const project = store.workspace(workspaceId);
       if (!project) throw new Error('Project not found.');
       // A bot's place keeps its one conversation.
-      if (ctx.bots.ofProject(projectId))
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       const rawWorktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
@@ -309,13 +309,20 @@ export function threadHandlers(
                 'Cloud threads need a cloud sandbox. Set one up in Settings.')
             : 'Threads on this host run in the cloud.',
         );
-      ctx.activate(projectId, null, effectiveWorktreeId, where, null, groupId);
+      ctx.activate(
+        workspaceId,
+        null,
+        effectiveWorktreeId,
+        where,
+        null,
+        groupId,
+      );
     },
 
-    createReviewThread(projectId, worktreeId, title) {
-      const project = store.project(projectId);
+    createReviewThread(workspaceId, worktreeId, title) {
+      const project = store.workspace(workspaceId);
       if (!project) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       const rawWorktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
@@ -330,7 +337,7 @@ export function threadHandlers(
       const where = worktree
         ? (worktree.placement ?? 'local')
         : ctx.defaultPlacementFor
-          ? ctx.defaultPlacementFor(projectId)
+          ? ctx.defaultPlacementFor(workspaceId)
           : ctx.env.cloudOnly
             ? 'cloud'
             : 'local';
@@ -338,7 +345,7 @@ export function threadHandlers(
       if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
       const modelId = settings.modelFor(null)?.id;
       const thread = store.createThread(
-        projectId,
+        workspaceId,
         title?.trim() || 'Code review',
         modelId,
         worktree?.id,
@@ -347,7 +354,7 @@ export function threadHandlers(
       );
 
       ctx.broadcastWorkspace();
-      ctx.activate(projectId, thread.id);
+      ctx.activate(workspaceId, thread.id);
 
       return thread.id;
     },
@@ -356,24 +363,24 @@ export function threadHandlers(
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
-      ctx.activate(meta.projectId, id);
+      ctx.activate(meta.workspaceId, id);
       scheduleTopicBackfill(id);
     },
 
-    openOverview(projectId) {
-      if (!store.project(projectId)) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+    openOverview(workspaceId) {
+      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
-      ctx.store.batch(() => store.setOverview(projectId));
+      ctx.store.batch(() => store.setOverview(workspaceId));
       ctx.broadcastWorkspace();
       void ctx.broadcastSession();
     },
 
-    openBoard(projectId) {
-      if (!store.project(projectId)) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+    openBoard(workspaceId) {
+      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
-      ctx.store.batch(() => store.setBoard(projectId));
+      ctx.store.batch(() => store.setBoard(workspaceId));
       ctx.broadcastWorkspace();
       void ctx.broadcastSession();
     },
@@ -417,14 +424,14 @@ export function threadHandlers(
       btwRuns.delete(id);
       run(destroyThread(ctx, id).then(() => undefined));
       if (wasActive)
-        ctx.activate(meta.projectId, null, meta.worktreeId, meta.placement);
+        ctx.activate(meta.workspaceId, null, meta.worktreeId, meta.placement);
       else ctx.broadcastWorkspace();
     },
 
     async forkThread(id, turns) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      if (ctx.bots.ofProject(meta.projectId))
+      if (ctx.bots.ofWorkspace(meta.workspaceId))
         throw new Error('A bot has just the one conversation.');
       const source = await ctx.threads.data(id);
       const {
@@ -436,7 +443,7 @@ export function threadHandlers(
       );
 
       ctx.threads.seedFork(fork.id, data, persist);
-      ctx.activate(fork.projectId, fork.id);
+      ctx.activate(fork.workspaceId, fork.id);
     },
 
     async rewindThread(id, turns, text) {
@@ -532,10 +539,10 @@ export function threadHandlers(
                 leftActive,
               );
 
-        if (open) ctx.activate(open.projectId, open.id);
+        if (open) ctx.activate(open.workspaceId, open.id);
         else
           ctx.activate(
-            leftActive.projectId,
+            leftActive.workspaceId,
             null,
             leftActive.worktreeId,
             leftActive.placement,
@@ -613,7 +620,7 @@ export function threadHandlers(
       let threadId = store.activeThreadId;
       // The guess at this message is used up (or wasn't it); one still coming back is stale.
       if (threadId) ctx.promptSuggestions.clear(threadId);
-      const projectId = store.activeProjectId;
+      const workspaceId = store.activeWorkspaceId;
       const draftWorktreeId = store.draftWorktreeId;
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
       const draftParentId = store.draftParentId;
@@ -625,19 +632,19 @@ export function threadHandlers(
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
-        if (!projectId) throw new Error('Create a project to start.');
-        ctx.runtime(projectId, null);
+        if (!workspaceId) throw new Error('Create a project to start.');
+        ctx.runtime(workspaceId, null);
         let worktreeId = draftWorktreeId ?? undefined;
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
         if (!worktreeId && freshWorktree && !intent && !draftParentId) {
           worktreeId =
             (await worktrees.createForNewThread(
-              projectId,
+              workspaceId,
               placement,
               text,
               async () => {
-                const names = await suggestNames(text, projectId);
+                const names = await suggestNames(text, workspaceId);
                 modelTitle = names.title;
 
                 return names.slug ?? names.title;
@@ -647,9 +654,13 @@ export function threadHandlers(
           // Drafted in a named project, which its worktree joins, unless the project was deleted meanwhile.
           if (
             worktreeId &&
-            store.project(projectId)?.groups?.some(g => g.id === draftGroupId)
+            store
+              .workspace(workspaceId)
+              ?.groups?.some(g => g.id === draftGroupId)
           )
-            store.moveWorktreesToGroup(projectId, draftGroupId!, [worktreeId]);
+            store.moveWorktreesToGroup(workspaceId, draftGroupId!, [
+              worktreeId,
+            ]);
         }
 
         const title =
@@ -662,7 +673,7 @@ export function threadHandlers(
         const modelId = settings.modelFor(null)?.id;
         // It keeps the settings it starts with, so changing them later in Settings only reaches new threads.
         threadId = store.createThread(
-          projectId,
+          workspaceId,
           title,
           modelId,
           worktreeId,
@@ -699,13 +710,13 @@ export function threadHandlers(
       if (created) {
         // Only switch to the new thread if the user is still on the blank draft they sent from; don't yank them back if they navigated away while a worktree was being created.
         const stillOnDraft =
-          store.activeProjectId === projectId &&
+          store.activeWorkspaceId === workspaceId &&
           !store.activeThreadId &&
           store.draftWorktreeId === draftWorktreeId &&
           store.draftParentId === draftParentId &&
           store.draftGroupId === draftGroupId;
 
-        if (stillOnDraft) ctx.activate(projectId, threadId);
+        if (stillOnDraft) ctx.activate(workspaceId, threadId);
         else ctx.broadcastWorkspace();
       } else {
         await claim(threadId);
@@ -875,7 +886,7 @@ export function threadHandlers(
         {
           feature: 'btw',
           threadId,
-          projectId: meta.projectId,
+          workspaceId: meta.workspaceId,
           ...(bot ? {botId: bot.id} : {}),
         },
       );
@@ -1000,7 +1011,7 @@ export function threadHandlers(
     },
 
     async startThread({
-      projectId,
+      workspaceId,
       id,
       text,
       attachments,
@@ -1013,19 +1024,19 @@ export function threadHandlers(
       autoTitle,
       observeOnFinish,
     }) {
-      if (!store.project(projectId)) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       if (id && store.thread(id))
         throw new Error('That thread already exists.');
       const prepared = await prepareAttachments(attachments);
       const placement = ctx.defaultPlacementFor
-        ? ctx.defaultPlacementFor(projectId)
+        ? ctx.defaultPlacementFor(workspaceId)
         : ctx.env.cloudOnly
           ? 'cloud'
           : 'local';
 
-      ctx.runtime(projectId, null, [], undefined, placement);
+      ctx.runtime(workspaceId, null, [], undefined, placement);
       // The app's model, effort and context window unless asked for others, checked as a thread the agent starts is.
       const choice =
         model || effort || contextLimit !== undefined
@@ -1039,7 +1050,7 @@ export function threadHandlers(
 
       const modelId = choice?.model.id ?? settings.modelFor(null)?.id;
       const threadId = store.createThread(
-        projectId,
+        workspaceId,
         text,
         modelId,
         undefined,
@@ -1124,10 +1135,11 @@ export function threadHandlers(
       return readCodeGuide(store.attachmentsDir(threadId), callId);
     },
 
-    async listProjectArtifacts(projectId, except) {
+    async listWorkspaceArtifacts(workspaceId, except) {
       const threads = store.threads
         .filter(
-          t => t.projectId === projectId && !t.archivedAt && t.id !== except,
+          t =>
+            t.workspaceId === workspaceId && !t.archivedAt && t.id !== except,
         )
         .toSorted((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, RECENT_THREADS);
@@ -1230,14 +1242,14 @@ export function threadHandlers(
       let folders: {name: string; path: string}[] = [];
 
       if (typeof at !== 'string') {
-        const project = store.project(at.projectId);
+        const project = store.workspace(at.workspaceId);
         const hasWorktree =
           !at.worktreeId ||
           Boolean(project?.worktrees?.some(w => w.id === at.worktreeId));
 
         if (project && hasWorktree) folders = store.checkoutMounts(at);
       } else if (meta) {
-        folders = store.mounts(meta.projectId, at);
+        folders = store.mounts(meta.workspaceId, at);
       }
 
       await ctx.checkoutWatch.start(
@@ -1253,7 +1265,7 @@ export function threadHandlers(
       const key =
         typeof at === 'string'
           ? at
-          : `${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+          : `${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
       const pr = await shareGitRead(`branchPr:${key}`, () =>
         threadGit(at).branchPr(),
@@ -1362,13 +1374,13 @@ export function threadHandlers(
    */
   async function suggestNames(
     message: string,
-    projectId: string,
+    workspaceId: string,
   ): Promise<{title: string | null; slug: string | null}> {
     const none = {title: null, slug: null};
     if (!message.trim()) return none;
 
     try {
-      const small = smallThreadModel(ctx, undefined, projectId);
+      const small = smallThreadModel(ctx, undefined, workspaceId);
       if (!small) return none;
 
       return await generateThreadNames({
@@ -1445,7 +1457,7 @@ export function threadHandlers(
     const sameCheckout = (t: ThreadMeta) =>
       t.id !== at &&
       !t.archivedAt &&
-      t.projectId === here.projectId &&
+      t.workspaceId === here.workspaceId &&
       t.worktreeId === here.worktreeId;
 
     return Promise.all(
@@ -1465,10 +1477,10 @@ export function threadHandlers(
     if (typeof at !== 'string') {
       if (ctx.env.cloudOnly || at.placement === 'cloud')
         return new CloudThreadGit(
-          ctx.cloud.sandbox(at.projectId, null),
+          ctx.cloud.sandbox(at.workspaceId, null),
           {
             locks: ctx.gitLocks,
-            projectId: at.projectId,
+            workspaceId: at.workspaceId,
           },
           () => ctx.cloud.gitToken,
         );
@@ -1483,20 +1495,20 @@ export function threadHandlers(
 
     const threadId = at;
     const meta = store.thread(threadId);
-    if (!meta || !store.project(meta.projectId))
+    if (!meta || !store.workspace(meta.workspaceId))
       throw new Error('Thread not found.');
     if (ctx.isCloudThread(threadId))
       return new CloudThreadGit(
-        ctx.cloud.sandbox(meta.projectId, threadId),
+        ctx.cloud.sandbox(meta.workspaceId, threadId),
         {
           locks: ctx.gitLocks,
-          projectId: meta.projectId,
+          workspaceId: meta.workspaceId,
         },
         () => ctx.cloud.gitToken,
       );
 
     return new LocalThreadGit({
-      folders: store.mounts(meta.projectId, threadId),
+      folders: store.mounts(meta.workspaceId, threadId),
       events: () => ctx.threads.peekEvents(threadId),
       others: () => otherThreads(threadId),
       locks: ctx.gitLocks,

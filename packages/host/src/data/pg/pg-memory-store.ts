@@ -14,6 +14,7 @@ import {
   type MemoryRevision,
   type MemoryScope,
   memoryScopeKey,
+  normalizeMemoryScope,
   MemorySecretError,
   type MemoryStore,
   memoryWriter,
@@ -75,6 +76,21 @@ function memorySearchText(entry: MemoryEntry): string {
  * search. On first access for an account, idempotently migrates any existing entries/proposals from
  * `documents['memory/memory.json']` into the tables.
  */
+function normalizeRevision(r: MemoryRevision): MemoryRevision {
+  const before = r.before
+    ? {
+        ...r.before,
+        scope: normalizeMemoryScope(r.before.scope) ?? r.before.scope,
+      }
+    : null;
+
+  const after = r.after
+    ? {...r.after, scope: normalizeMemoryScope(r.after.scope) ?? r.after.scope}
+    : null;
+
+  return before === r.before && after === r.after ? r : {...r, before, after};
+}
+
 export class PgMemoryStore implements MemoryStore {
   private readonly listeners = new Set<() => void>();
   private migrated: Promise<void> | null = null;
@@ -124,6 +140,10 @@ export class PgMemoryStore implements MemoryStore {
     await this.sql.transaction(async tx => {
       for (const entry of entries) {
         if (!entry?.id || !entry.scope) continue;
+        const normScope = normalizeMemoryScope(entry.scope) ?? entry.scope;
+        const normEntry =
+          normScope === entry.scope ? entry : {...entry, scope: normScope};
+
         await tx.query(
           `insert into memories (
              account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text
@@ -131,21 +151,29 @@ export class PgMemoryStore implements MemoryStore {
            on conflict (account_id, id) do nothing`,
           [
             this.accountId,
-            entry.id,
-            memoryScopeKey(entry.scope),
-            entry.topic ?? 'general',
-            entry.status ?? 'active',
-            Boolean(entry.pinned),
-            entry.expires ?? null,
-            entry.updatedAt ?? entry.createdAt ?? Date.now(),
-            bodyJson(entry),
-            memorySearchText(entry),
+            normEntry.id,
+            memoryScopeKey(normEntry.scope),
+            normEntry.topic ?? 'general',
+            normEntry.status ?? 'active',
+            Boolean(normEntry.pinned),
+            normEntry.expires ?? null,
+            normEntry.updatedAt ?? normEntry.createdAt ?? Date.now(),
+            bodyJson(normEntry),
+            memorySearchText(normEntry),
           ],
         );
       }
 
       for (const proposal of proposals) {
         if (!proposal?.id || !proposal.scope) continue;
+        const normScope =
+          normalizeMemoryScope(proposal.scope) ?? proposal.scope;
+
+        const normProposal =
+          normScope === proposal.scope
+            ? proposal
+            : {...proposal, scope: normScope};
+
         await tx.query(
           `insert into memory_proposals (
              account_id, id, scope_key, status, created_at, decided_at, data
@@ -153,12 +181,12 @@ export class PgMemoryStore implements MemoryStore {
            on conflict (account_id, id) do nothing`,
           [
             this.accountId,
-            proposal.id,
-            memoryScopeKey(proposal.scope),
-            proposal.status ?? 'pending',
-            proposal.createdAt ?? Date.now(),
-            proposal.decidedAt ?? null,
-            bodyJson(proposal),
+            normProposal.id,
+            memoryScopeKey(normProposal.scope),
+            normProposal.status ?? 'pending',
+            normProposal.createdAt ?? Date.now(),
+            normProposal.decidedAt ?? null,
+            bodyJson(normProposal),
           ],
         );
       }
@@ -480,10 +508,18 @@ export class PgMemoryStore implements MemoryStore {
       );
 
       // The scope changes() goes by; a removal only has a before snapshot.
+      // Match both canonical workspaceId scopes and pre-rename projectId scopes so deleted
+      // legacy history rows cannot be restored via undo().
+      const legacyScope = {
+        kind: 'group',
+        projectId: scope.workspaceId,
+        groupId: scope.groupId,
+      };
+
       await tx.query(
         `delete from log_entries where account_id = $1 and stream = $2
-           and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb = $3::jsonb`,
-        [this.accountId, HISTORY_LOG, bodyJson(scope)],
+           and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb in ($3::jsonb, $4::jsonb)`,
+        [this.accountId, HISTORY_LOG, bodyJson(scope), bodyJson(legacyScope)],
       );
 
       return entries.length;
@@ -495,9 +531,9 @@ export class PgMemoryStore implements MemoryStore {
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {
-    return (await this.logs.read<MemoryRevision>(HISTORY_LOG)).filter(
-      r => r.entryId === entryId,
-    );
+    return (await this.logs.read<MemoryRevision>(HISTORY_LOG))
+      .filter(r => r.entryId === entryId)
+      .map(normalizeRevision);
   }
 
   async changes(query: MemoryChangesQuery = {}): Promise<MemoryRevision[]> {
@@ -507,6 +543,7 @@ export class PgMemoryStore implements MemoryStore {
     return (await this.logs.read<MemoryRevision>(HISTORY_LOG))
       .filter(r => r.at >= since)
       .filter(r => !query.actor || r.actor === query.actor)
+      .map(normalizeRevision)
       .filter(r => {
         const e = r.after ?? r.before;
 
@@ -563,6 +600,7 @@ export class PgMemoryStore implements MemoryStore {
     const latest = Math.max(...revisions.map(r => r.version));
     const entry: MemoryEntry = {
       ...target,
+      scope: normalizeMemoryScope(target.scope) ?? target.scope,
       version: latest + 1,
       updatedAt: Date.now(),
     };

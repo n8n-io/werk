@@ -359,7 +359,7 @@ const server = useServer
         ),
         images: electronImages,
         closePlace: place => tabs?.closePlace(place as Place),
-        closeProject: projectId => tabs?.closeProject(projectId),
+        closeWorkspace: workspaceId => tabs?.closeWorkspace(workspaceId),
         onAccountUnauthorized,
         onAccountSyncProgress,
         onAccountSyncState,

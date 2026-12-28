@@ -106,9 +106,9 @@ function threadsOf(
   bots: readonly Bot[],
   threads: readonly ThreadSummary[],
 ): ThreadSummary[] {
-  const places = new Set(bots.map(bot => bot.projectId));
+  const places = new Set(bots.map(bot => bot.workspaceId));
 
-  return threads.filter(thread => places.has(thread.projectId));
+  return threads.filter(thread => places.has(thread.workspaceId));
 }
 
 function dropProps(target: BotDropTarget | null, dragging: boolean) {

@@ -1,6 +1,6 @@
 import type {
   BranchPr,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -21,7 +21,6 @@ import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {usePage} from '@/components/use-page';
 import {PixelDither} from '@/features/home/home';
-import {ProjectGlyph} from '@/features/projects/project-icon';
 import {isPlainProject} from '@/features/sidebar/project-places';
 import {hasMark} from '@/features/sidebar/thread-needs';
 import {threadPlace} from '@/features/sidebar/thread-place';
@@ -32,6 +31,7 @@ import {
   useThreadPrs,
 } from '@/features/sidebar/use-worktree-status';
 import {importedSourceLabel} from '@/features/thread-bundle/compare';
+import {ProjectGlyph} from '@/features/workspaces/project-icon';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -99,7 +99,7 @@ function ThreadListRow({
 }: {
   thread: ThreadSummary;
   pr?: BranchPr | null;
-  project: Project;
+  project: Workspace;
   /** The list spans workspaces: the row names the thread's. */
   showProject?: boolean;
   onOpen: (threadId: string) => void;
@@ -271,11 +271,11 @@ export function OverviewPage({
   onThreadDeleted,
 }: {
   /** The workspace the page is for; absent, the page spans every workspace. */
-  project?: Project;
+  project?: Workspace;
   /** The workspaces the threads belong to, when the page spans them. */
-  projects?: readonly Project[];
+  projects?: readonly Workspace[];
   /** Where New thread starts one; none hides it. */
-  newThreadIn?: Project;
+  newThreadIn?: Workspace;
   /** The threads, most recently updated first. */
   threads: ThreadSummary[];
   onEditProject?: () => void;
@@ -295,7 +295,7 @@ export function OverviewPage({
 
   // A thread whose workspace is gone has nowhere to show its place.
   const all = useMemo(
-    () => everyThread.filter(t => projectById.has(t.projectId)),
+    () => everyThread.filter(t => projectById.has(t.workspaceId)),
     [everyThread, projectById],
   );
 
@@ -322,7 +322,7 @@ export function OverviewPage({
         !t.title.toLowerCase().includes(needle) &&
         // Across workspaces, a workspace's name finds its threads too.
         (project ||
-          !projectById.get(t.projectId)?.name.toLowerCase().includes(needle))
+          !projectById.get(t.workspaceId)?.name.toLowerCase().includes(needle))
       )
         return false;
 
@@ -527,7 +527,7 @@ export function OverviewPage({
           <>
             <ul className="-mx-2.5 mt-2 flex flex-col gap-px">
               {visible.map(t => {
-                const owner = projectById.get(t.projectId);
+                const owner = projectById.get(t.workspaceId);
 
                 return (
                   owner && (
@@ -625,7 +625,7 @@ export function AllThreadsOverview({
   projects,
   ...rest
 }: Parameters<typeof OverviewPage>[0] & {
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** The snapshot left threads out. */
   truncated: boolean;
 }) {
@@ -649,7 +649,7 @@ export function AllThreadsOverview({
   }
 
   useEffect(() => {
-    if (!truncated || typeof host.listProjectThreads !== 'function') return;
+    if (!truncated || typeof host.listWorkspaceThreads !== 'function') return;
     let live = true;
 
     void (async () => {
@@ -657,7 +657,11 @@ export function AllThreadsOverview({
 
       for (const id of projectIds.split(',').filter(Boolean)) {
         for (let offset = 0; ;) {
-          const page = await host.listProjectThreads(id, {limit: 1000, offset});
+          const page = await host.listWorkspaceThreads(id, {
+            limit: 1000,
+            offset,
+          });
+
           all.push(...page.threads);
           if (!page.hasMore || page.threads.length === 0) break;
           offset += page.threads.length;

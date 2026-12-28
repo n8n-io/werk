@@ -510,7 +510,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
   [APP_TOOLS.worktree]: 'checked worktrees',
-  [APP_TOOLS.project]: 'checked workspaces',
+  [APP_TOOLS.workspace]: 'checked workspaces',
   [APP_TOOLS.thread]: 'checked threads',
   // Their names before the renames, so older threads still read the same.
   loop_mcp: 'checked MCP servers',

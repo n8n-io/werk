@@ -1,4 +1,4 @@
-import type {ThreadSummary, Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {useEffect} from 'react';
 
 import {reducedMotion} from '@/lib/accessibility';
@@ -8,10 +8,10 @@ import type {ShortcutId} from '@/lib/shortcuts';
 import {remeasureGlide} from '@/lib/use-glide';
 
 /** The workspace as the app last showed it: the archived threads' titles, and which one was open. */
-let shown: Workspace | null = null;
+let shown: AppState | null = null;
 
 /** Keeps the workspace the app shows, so an archive's notice can name the threads and undo can reopen the open one. */
-export function useArchiveWorkspace(workspace: Workspace | null): void {
+export function useArchiveWorkspace(workspace: AppState | null): void {
   useEffect(() => {
     shown = workspace;
   }, [workspace]);
@@ -256,7 +256,7 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
  * notice with Undo, which brings them back and reopens the one that was open.
  */
 const sameThreadPlace = (a: ThreadSummary, b: ThreadSummary) =>
-  a.projectId === b.projectId &&
+  a.workspaceId === b.workspaceId &&
   (a.worktreeId ?? null) === (b.worktreeId ?? null) &&
   (a.placement ?? 'local') === (b.placement ?? 'local');
 
@@ -331,7 +331,7 @@ export async function archiveThreads(
 const UNDO_DURATION = 6000;
 const UNDO_SHORTCUT: ShortcutId = 'undo-archive';
 
-function showUndo(ids: readonly string[], before: Workspace | null): void {
+function showUndo(ids: readonly string[], before: AppState | null): void {
   const open = before?.activeThreadId;
   const reopen = open && ids.includes(open) ? open : null;
   const title =

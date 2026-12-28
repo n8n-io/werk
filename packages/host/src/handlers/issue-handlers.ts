@@ -5,7 +5,7 @@ import {requireProjects} from '../issues/projects-flag';
 
 type IssueHandlers = Pick<
   Handlers,
-  | 'getProjectIssues'
+  | 'getWorkspaceIssues'
   | 'setThreadIssue'
   | 'linkThreadTask'
   | 'unlinkThreadTask'
@@ -20,7 +20,7 @@ export function issueHandlers(
 ): IssueHandlers {
   return {
     // Polled in the background every 65s by use-project-issues.ts; don't spam telemetry.
-    getProjectIssues: s.getProjectIssues,
+    getWorkspaceIssues: s.getWorkspaceIssues,
     setThreadIssue: (threadId, issue) => {
       const res = s.setThreadIssue(threadId, issue);
       ctx.telemetry?.track('linear_issue_used', {

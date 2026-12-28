@@ -1,6 +1,6 @@
 import type {
   Placement,
-  ProjectIssues,
+  WorkspaceIssues,
   ThreadSummary,
   ThreadTaskLink,
 } from '@n8n-werk/protocol/host-api/types';
@@ -28,7 +28,7 @@ const FRESH_MS = 5_000;
  * for once however many read them.
  */
 interface Entry {
-  data: ProjectIssues | null;
+  data: WorkspaceIssues | null;
   listeners: Set<() => void>;
   readers: number;
   loading: Promise<void> | null;
@@ -43,29 +43,32 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 
-const cacheKeyOf = (projectId: string, placement: Placement) =>
+const cacheKeyOf = (workspaceId: string, placement: Placement) =>
   placement === 'cloud'
-    ? `rokura.projectIssues.cloud.${projectId}`
-    : `rokura.projectIssues.${projectId}`;
+    ? `rokura.projectIssues.cloud.${workspaceId}`
+    : `rokura.projectIssues.${workspaceId}`;
 
-function cached(projectId: string, placement: Placement): ProjectIssues | null {
+function cached(
+  workspaceId: string,
+  placement: Placement,
+): WorkspaceIssues | null {
   try {
-    const saved = localStorage.getItem(cacheKeyOf(projectId, placement));
+    const saved = localStorage.getItem(cacheKeyOf(workspaceId, placement));
 
-    return saved ? (JSON.parse(saved) as ProjectIssues) : null;
+    return saved ? (JSON.parse(saved) as WorkspaceIssues) : null;
   } catch {
     return null;
   }
 }
 
-function entryOf(projectId: string, placement: Placement): Entry {
-  const key = `${placement}:${projectId}`;
+function entryOf(workspaceId: string, placement: Placement): Entry {
+  const key = `${placement}:${workspaceId}`;
   let entry = entries.get(key);
 
   if (!entry) {
     entry = {
       // Starts from the last answer, so after a reload the sidebar keeps its issue titles while Linear is asked again.
-      data: cached(projectId, placement),
+      data: cached(workspaceId, placement),
       listeners: new Set(),
       readers: 0,
       loading: null,
@@ -82,8 +85,8 @@ function entryOf(projectId: string, placement: Placement): Entry {
   return entry;
 }
 
-function load(projectId: string, placement: Placement): Promise<void> {
-  const entry = entryOf(projectId, placement);
+function load(workspaceId: string, placement: Placement): Promise<void> {
+  const entry = entryOf(workspaceId, placement);
 
   if (entry.loading) {
     entry.again = true;
@@ -94,13 +97,13 @@ function load(projectId: string, placement: Placement): Promise<void> {
   entry.loadedAt = Date.now();
 
   entry.loading = host
-    .getProjectIssues(projectId, placement, [...entry.extras])
+    .getWorkspaceIssues(workspaceId, placement, [...entry.extras])
     .then(next => {
       entry.data = next;
 
       try {
         // Keep the sidebar reload cache small: omit full markdown descriptions and skip writes when unchanged.
-        const slim: ProjectIssues = {
+        const slim: WorkspaceIssues = {
           ...next,
           issues: Object.fromEntries(
             Object.entries(next.issues).map(([id, item]) => [
@@ -136,7 +139,7 @@ function load(projectId: string, placement: Placement): Promise<void> {
 
         if (serialized !== entry.savedJson) {
           entry.savedJson = serialized;
-          localStorage.setItem(cacheKeyOf(projectId, placement), serialized);
+          localStorage.setItem(cacheKeyOf(workspaceId, placement), serialized);
         }
       } catch {
         // A full or unavailable storage only costs the head start on the next reload.
@@ -151,7 +154,7 @@ function load(projectId: string, placement: Placement): Promise<void> {
 
       if (entry.again) {
         entry.again = false;
-        void load(projectId, placement);
+        void load(workspaceId, placement);
       }
     });
 
@@ -159,15 +162,15 @@ function load(projectId: string, placement: Placement): Promise<void> {
 }
 
 /** Polls while the window is focused, and reads again when it regains focus, as long as anyone reads the entry. */
-function watch(projectId: string, placement: Placement): () => void {
-  const entry = entryOf(projectId, placement);
+function watch(workspaceId: string, placement: Placement): () => void {
+  const entry = entryOf(workspaceId, placement);
   entry.readers += 1;
 
   if (entry.readers === 1) {
-    const onFocus = () => void load(projectId, placement);
+    const onFocus = () => void load(workspaceId, placement);
     window.addEventListener('focus', onFocus);
     const interval = setInterval(() => {
-      if (document.hasFocus()) void load(projectId, placement);
+      if (document.hasFocus()) void load(workspaceId, placement);
     }, POLL_MS);
 
     entry.stop = () => {
@@ -192,18 +195,18 @@ function watch(projectId: string, placement: Placement): () => void {
  * project and machine share one read. `extra` is an issue no live thread may link to, like an archived thread's, read
  * along with the rest from then on.
  */
-export function useProjectIssues(
-  projectId: string | null,
+export function useWorkspaceIssues(
+  workspaceId: string | null,
   placement: Placement,
   threads: readonly ThreadSummary[],
   enabled = true,
   extra: string | null = null,
-): ProjectIssues | null {
+): WorkspaceIssues | null {
   /** The project read, or null while off. */
-  const pid = enabled ? projectId : null;
+  const pid = enabled ? workspaceId : null;
   const linked = pid
     ? linkedIssueIds(
-        threads.filter(t => t.projectId === pid && t.placement === placement),
+        threads.filter(t => t.workspaceId === pid && t.placement === placement),
       )
     : '';
 
@@ -259,8 +262,8 @@ export function useProjectIssues(
 
 /** What a project's sidebar tree knows of its issues: each machine's, and the issue/tasks each worktree shows. */
 export interface SidebarIssues {
-  local: ProjectIssues | null;
-  cloud: ProjectIssues | null;
+  local: WorkspaceIssues | null;
+  cloud: WorkspaceIssues | null;
   /** By worktree id: the issue of its oldest linked thread. */
   worktrees: Record<string, string | null>;
   /** By worktree id: deduped non-Linear linked tasks (Plain, GitHub, Notion, etc.) shown inline beside Linear. */
@@ -268,4 +271,4 @@ export interface SidebarIssues {
 }
 
 /** Given by a project's sidebar tree to its rows; null outside it, where rows show no issue. */
-export const ProjectIssuesContext = createContext<SidebarIssues | null>(null);
+export const WorkspaceIssuesContext = createContext<SidebarIssues | null>(null);

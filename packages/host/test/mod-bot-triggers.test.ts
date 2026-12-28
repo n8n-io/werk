@@ -86,7 +86,7 @@ async function createPipeline() {
       placeCounter++;
 
       return {
-        projectId: `proj-bot-${placeCounter}`,
+        workspaceId: `proj-bot-${placeCounter}`,
         threadId: `thread-bot-${placeCounter}`,
       };
     },
@@ -127,7 +127,7 @@ async function createPipeline() {
       size: 1,
     }),
     workspaceDirs: () => [],
-    projects: () => [],
+    workspaces: () => [],
     threads: () => [],
     emitTrigger: event => modTriggers.emit(event),
   });

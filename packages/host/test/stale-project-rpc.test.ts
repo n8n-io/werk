@@ -30,24 +30,24 @@ test('stale project focus-burst RPCs reject without reporting telemetry errors',
     const dispatcher = host.dispatcher(() => ({}) as never);
 
     // Create and then delete a project so the id is stale (as happens across windows or sync).
-    await dispatcher.call('createProject', [
+    await dispatcher.call('createWorkspace', [
       {name: 'demo', sources: [{kind: 'folder', path: projectDir}]},
     ]);
 
-    const workspace = (await dispatcher.call('getWorkspace', [])) as {
-      projects: Array<{id: string; name: string}>;
+    const workspace = (await dispatcher.call('getAppState', [])) as {
+      workspaces: Array<{id: string; name: string}>;
     };
 
-    const created = workspace.projects.find(p => p.name === 'Demo');
+    const created = workspace.workspaces.find(p => p.name === 'Demo');
     assert.ok(created);
 
-    await dispatcher.call('deleteProject', [created.id]);
+    await dispatcher.call('deleteWorkspace', [created.id]);
 
-    const stalePlace = {projectId: created.id, worktreeId: null};
+    const stalePlace = {workspaceId: created.id, worktreeId: null};
     const burst: Array<[string, unknown[]]> = [
       ['getWorktreeStatus', [created.id, 'local']],
       ['getConflicts', [stalePlace]],
-      ['skills', [{projectId: created.id}]],
+      ['skills', [{workspaceId: created.id}]],
       ['getBranchLog', [stalePlace]],
       ['getStagedChanges', [stalePlace, []]],
       ['getUnstagedChanges', [stalePlace, []]],
@@ -160,18 +160,18 @@ test('stale worktree focus-burst RPCs reject without reporting telemetry errors'
   try {
     const dispatcher = host.dispatcher(() => ({}) as never);
 
-    await dispatcher.call('createProject', [
+    await dispatcher.call('createWorkspace', [
       {name: 'demo', sources: [{kind: 'folder', path: projectDir}]},
     ]);
 
-    const workspace = (await dispatcher.call('getWorkspace', [])) as {
-      projects: Array<{id: string; name: string}>;
+    const workspace = (await dispatcher.call('getAppState', [])) as {
+      workspaces: Array<{id: string; name: string}>;
     };
 
-    const created = workspace.projects.find(p => p.name === 'Demo');
+    const created = workspace.workspaces.find(p => p.name === 'Demo');
     assert.ok(created);
 
-    const stalePlace = {projectId: created.id, worktreeId: 'wt-deleted'};
+    const stalePlace = {workspaceId: created.id, worktreeId: 'wt-deleted'};
     const burst: Array<[string, unknown[]]> = [
       ['getConflicts', [stalePlace]],
       ['getBranchLog', [stalePlace]],

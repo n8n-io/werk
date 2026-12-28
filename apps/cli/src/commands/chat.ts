@@ -8,8 +8,8 @@ import type {CliOptions} from '../args.ts';
 import {askCard} from '../host/cards.ts';
 import type {Note} from '../host/notify.ts';
 import {remoteSignInHint} from '../host/oauth.ts';
-import {ensureProject} from '../host/project.ts';
 import {type CardEvent, cancelTurn, followTurn} from '../host/turn.ts';
+import {ensureWorkspace} from '../host/workspace.ts';
 import {createRenderer, lastTurns} from '../render.ts';
 
 export interface ChatIo {
@@ -57,23 +57,23 @@ export async function chat(
   });
 
   let threadId = io.threadId;
-  let projectId: string;
+  let workspaceId: string;
 
   if (threadId) {
     const id = threadId;
-    const thread = (await client.invoke('getWorkspace')).threads.find(
+    const thread = (await client.invoke('getAppState')).threads.find(
       t => t.id === id,
     );
 
     if (!thread) throw new Error(`No thread ${id}.`);
-    projectId = thread.projectId;
+    workspaceId = thread.workspaceId;
     write(`Resuming "${thread.title}"\n`);
     const {events} = await client.invoke('threadEventsSince', id, -1);
     for (const event of lastTurns(events, HISTORY_TURNS)) render.event(event);
     render.breakLine();
   } else {
-    const project = await ensureProject(client, options.cwd);
-    projectId = project.id;
+    const project = await ensureWorkspace(client, options.cwd);
+    workspaceId = project.id;
     write(`n8n Werk in ${project.name}. /help for help.\n`);
   }
 
@@ -207,7 +207,7 @@ export async function chat(
         });
       else {
         await client.invoke('startThread', {
-          projectId,
+          workspaceId,
           id,
           text,
           attachments: [],

@@ -37,7 +37,7 @@ The conversation is what you get by reading the log in order:
 - **Reading fast:** UI pages backward by `(account_id, thread_id, seq DESC)`; the model reads forward from the latest active `summary` (ignoring any inside a rewound range), keeping long threads `O(recent turns)`.
 - **Streaming:** Text deltas and live tool output stream ephemerally while a step runs, and the completed step is appended to `thread_log_entries`. Catching up after a disconnect is just `seq > last_seen`.
 
-### Schema (Migration 20 — purely additive)
+### Schema (Migration 21 — purely additive)
 
 ```sql
 create table thread_runs (
@@ -229,7 +229,7 @@ Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error co
 
 Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolling deploys keep working without downtime or destructive migrations:
 
-- **Purely additive Migration 20:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) keep their columns and data, so upgrades and Cloud Run rollbacks never break existing schemas or data.
+- **Purely additive Migration 21:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) keep their columns and data, so upgrades and Cloud Run rollbacks never break existing schemas or data.
 - **Desktop local storage:** the desktop app keeps its data in files, where one process holds the data folder; embedded Postgres is an option. The same rules (`run-rules.ts`) decide for both.
 - **Lazy per-thread cutover (no startup migration stall):** Existing threads are **not** bulk-rewritten at boot. They stay readable as-is; the first `put` or `take` on a legacy thread folds any leftover `thread_journal` once and seeds its `thread_runs` row with a `seed` entry (`next_seq = last_seq + 1`).
 - **Keep existing read/search features working during transition:** On `append(..., finish)` (and `summary`/`rewind`), project the newly appended messages/events into `thread_messages`, `thread_events`, and `thread_logs` inside the same transaction. That keeps `memory_api` Postgres FTS (`search_tsv`, `turn_num`, `occurred_at`), `readTurnWindow`, `listTurnSummaries`, `manifestSummary()` cloud sync, and thread bundle export/import working with **zero** breakage until legacy tables are retired in a later cleanup.
@@ -240,12 +240,13 @@ Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolli
 - **Update the server before the app.** It puts a turn an older app left cut off into the conversation before that syncs; an older server doesn't.
 - **The update that installs this version:** the app before it told the user their agents go on, and left a note of which. That note is read once.
 - **An older app that syncs with the cloud** sends a thread again as soon as it is refused. While a turn is open in the cloud, the server takes 15 seconds to answer it.
+- **Apps and servers from before host API 3** (when projects became workspaces) don't work with newer ones: each refuses the other until both are updated. What an app did meanwhile stays on the computer and syncs afterwards.
 - **An older app on the same data:** it reads everything that finished. A turn cut off in this app is unknown to it; if the user goes on with that thread there, what it saves becomes the conversation and the open turn's steps are set aside, not mixed in.
 
 ## Implementation order
 
 1. **Model retries & `claude-cli` alignment** (`packages/core/src/control/loop/model-retry.ts`, `model-step.ts`, `errors.ts`, `claude-cli.ts`): independent quick vs silence/stall retry budgets, ±25% jitter, slow 503/529, 240s `startTimeoutMs`, queue-wait exclusion, `modelId` on all timeout/stall errors.
-2. **Migration 20 + `DurableThreadStore`** (`packages/host/src/data/pg/migrations.ts`, `pg-durable-threads.ts`, `memory-durable-threads.ts`, `remote-storage.ts`): the 3 RLS tables, the 5 atomic SQL transactions + `read`/`idleAppend`/`work`, typed `NOT_OWNER`/`INBOX_NOT_EMPTY` RPC errors, and the kill-at-every-`append` test suite.
+2. **Migration 21 + `DurableThreadStore`** (`packages/host/src/data/pg/migrations.ts`, `pg-durable-threads.ts`, `memory-durable-threads.ts`, `remote-storage.ts`): the 3 RLS tables, the 5 atomic SQL transactions + `read`/`idleAppend`/`work`, typed `NOT_OWNER`/`INBOX_NOT_EMPTY` RPC errors, and the kill-at-every-`append` test suite.
 3. **Runner loop, projection, local socket, & sweeper** (`packages/host/src/threads/thread-registry.ts`, `packages/core/src/control/loop/session.ts`, `packages/host/src/app-context.ts`, `boot.ts`): drive turns through `inbox` + `log` + atomic `append(..., finish|wait)`, project to `thread_messages`/`thread_events` on commit, add `<dataDir>/procs/<process>.sock` + startup/30s sweeper, SSE instant fencing, and remove duplicate lease code from `app-context.ts` and `thread-handlers.ts`.
 4. **Cloud sweeper & later cleanup** (`apps/server`): cross-account cloud sweeper; once all desktop clients have upgraded, move `memory_api` FTS onto `thread_log_entries` and retire `thread_journal` / `thread_leases`.
 
@@ -307,16 +308,16 @@ All on embedded Postgres, real Postgres, and over RemoteStorage HTTP RPC.
 
 All of these run in CI on every change. Take any one rule out, such as checking who owns the thread on a save, and at least one of them fails.
 
-| Guards                                                        | Test                                                                          | Run it                                              |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- |
-| The design: every order of crashes, sleeps and repeats        | [`DurableThreads.tla`](durable-threads/DurableThreads.tla)                    | `node scripts/check-durable-threads.mjs`            |
-| The rules that ship, in every order                           | `packages/host/test/run-rules-exhaustive.test.ts`                             | `pnpm --filter @n8n-werk/host test`                 |
-| Every storage type giving the same answers                    | `packages/host/test/thread-runs.test.ts`                                      | the same, with `LOOP_TEST_PG_URL` for real Postgres |
-| The computer and the cloud each running turns on one thread   | `packages/host/test/sync-turns.test.ts`, `apps/server/test/devices.test.ts`   | the same                                            |
-| No step lost or run twice, killed at every save               | `packages/host/test/crash.test.ts`                                            | the same                                            |
-| Questions, steering, stops and takeovers between devices      | `packages/host/test/durable-runs.test.ts`, `apps/server/test/devices.test.ts` | the same, and `pnpm --filter @n8n-werk/server test` |
-| Existing installs: release 0.1.104 and this app, taking turns | `apps/server/compat/older-app.test.ts`                                        | `pnpm --filter @n8n-werk/server test:older-app`     |
-| The real desktop app, force-quit in the middle of its work    | `apps/desktop/e2e/force-quit.e2e.ts`                                          | `pnpm --filter @n8n-werk/desktop test:e2e`          |
+| Guards                                                          | Test                                                                          | Run it                                              |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- |
+| The design: every order of crashes, sleeps and repeats          | [`DurableThreads.tla`](durable-threads/DurableThreads.tla)                    | `node scripts/check-durable-threads.mjs`            |
+| The rules that ship, in every order                             | `packages/host/test/run-rules-exhaustive.test.ts`                             | `pnpm --filter @n8n-werk/host test`                 |
+| Every storage type giving the same answers                      | `packages/host/test/thread-runs.test.ts`                                      | the same, with `LOOP_TEST_PG_URL` for real Postgres |
+| The computer and the cloud each running turns on one thread     | `packages/host/test/sync-turns.test.ts`, `apps/server/test/devices.test.ts`   | the same                                            |
+| No step lost or run twice, killed at every save                 | `packages/host/test/crash.test.ts`                                            | the same                                            |
+| Questions, steering, stops and takeovers between devices        | `packages/host/test/durable-runs.test.ts`, `apps/server/test/devices.test.ts` | the same, and `pnpm --filter @n8n-werk/server test` |
+| Existing installs: apps from before logs and this one, in turns | `apps/server/compat/older-app.test.ts`                                        | `pnpm --filter @n8n-werk/server test:older-app`     |
+| The real desktop app, force-quit in the middle of its work      | `apps/desktop/e2e/force-quit.e2e.ts`                                          | `pnpm --filter @n8n-werk/desktop test:e2e`          |
 
 The Postgres tests run as a user that isn't a superuser, so a query that reaches into another account fails there too.
 

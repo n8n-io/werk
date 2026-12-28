@@ -148,23 +148,26 @@ export async function verifyMetadata(version, hashes, read) {
 
 export async function stagedHashes(dir, version) {
   const names = filenames(version);
-  // Avoid storing duplicate desktop installers in Actions.
-  const image = join(dir, names.linux);
-  assert(lstatSync(image).isFile(), 'Expected a regular AppImage.');
-  if (!readdirSync(dir).includes(names.appImage))
-    copyFileSync(image, join(dir, names.appImage), constants.COPYFILE_EXCL);
-  const winSetup = join(dir, names.win);
-  assert(
-    lstatSync(winSetup).isFile(),
-    'Expected a regular Windows NSIS installer.',
-  );
+  // Avoid storing duplicate desktop installers and CLI tarballs in Actions.
+  const existing = new Set(readdirSync(dir));
 
-  if (!readdirSync(dir).includes(names.winInstaller))
-    copyFileSync(
-      winSetup,
-      join(dir, names.winInstaller),
-      constants.COPYFILE_EXCL,
-    );
+  for (const [source, aliases, label] of [
+    [names.dmg, [names.installer, names.loop], 'macOS DMG'],
+    [names.cli, [names.loopCli], 'CLI tarball'],
+    [names.linux, [names.appImage], 'AppImage'],
+    [names.win, [names.winInstaller], 'Windows NSIS installer'],
+  ]) {
+    const srcPath = join(dir, source);
+    assert(lstatSync(srcPath).isFile(), `Expected a regular ${label}.`);
+
+    for (const alias of aliases) {
+      if (!existing.has(alias)) {
+        copyFileSync(srcPath, join(dir, alias), constants.COPYFILE_EXCL);
+        existing.add(alias);
+      }
+    }
+  }
+
   assert.deepEqual(
     readdirSync(dir).sort(),
     Object.values(names).sort(),

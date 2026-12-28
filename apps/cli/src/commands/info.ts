@@ -10,7 +10,7 @@ import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {remoteSignInHint} from '../host/oauth.ts';
-import {projectFor} from '../host/project.ts';
+import {projectFor} from '../host/workspace.ts';
 
 type Write = (text: string) => void;
 
@@ -26,7 +26,7 @@ const when = (ms: number) =>
 /** The threads a user sees in the app's lists, newest first. */
 function listedThreads(
   threads: readonly ThreadSummary[],
-  projectId?: string,
+  workspaceId?: string,
 ): ThreadSummary[] {
   return threads
     .filter(
@@ -35,7 +35,7 @@ function listedThreads(
         !t.reviewOf &&
         !t.automationId &&
         !t.privateTo &&
-        (!projectId || t.projectId === projectId),
+        (!workspaceId || t.workspaceId === workspaceId),
     )
     .toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -46,14 +46,14 @@ export async function threads(
   options: CliOptions,
   write: Write,
 ): Promise<number> {
-  const workspace = await client.invoke('getWorkspace');
+  const workspace = await client.invoke('getAppState');
   const project = options.all
     ? undefined
-    : projectFor(workspace.projects, options.cwd);
+    : projectFor(workspace.workspaces, options.cwd);
 
   if (!options.all && !project) {
     write(
-      `No project has ${options.cwd} yet; run werk there to start one, or werk threads --all.\n`,
+      `No workspace has ${options.cwd} yet; run werk there to start one, or werk threads --all.\n`,
     );
 
     return 0;
@@ -70,11 +70,11 @@ export async function threads(
     return 0;
   }
 
-  const names = new Map(workspace.projects.map(p => [p.id, p.name]));
+  const names = new Map(workspace.workspaces.map(p => [p.id, p.name]));
 
   for (const t of list)
     write(
-      `${t.id}  ${when(t.updatedAt)}  ${t.status === 'idle' ? '      ' : t.status.padEnd(6)}  ${options.all ? `[${names.get(t.projectId) ?? '?'}] ` : ''}${t.title}\n`,
+      `${t.id}  ${when(t.updatedAt)}  ${t.status === 'idle' ? '      ' : t.status.padEnd(6)}  ${options.all ? `[${names.get(t.workspaceId) ?? '?'}] ` : ''}${t.title}\n`,
     );
 
   if (!list.length) write('No threads yet.\n');

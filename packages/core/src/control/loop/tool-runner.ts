@@ -63,6 +63,7 @@ export interface ToolRunnerHost {
   tools(): Tools;
   jobs(): Jobs | undefined;
   history?(): HistoryAccess | undefined;
+  scriptState?(): Record<string, unknown> | undefined;
   /** Whether the user steered the turn with a message the agent hasn't read yet. */
   steered(): boolean;
   emit(event: CoreEventInput): void;
@@ -417,6 +418,7 @@ export class ToolRunner {
     const {input} = parsed;
     const jobs = this.host.jobs();
     const history = this.host.history?.();
+    const scriptState = this.host.scriptState?.();
 
     // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
     // sees the policy.
@@ -427,6 +429,7 @@ export class ToolRunner {
       callId: toolCallId,
       ...(jobs && {jobs}),
       ...(history && {history}),
+      ...(scriptState && {scriptState}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
       askApproval: async (gate, opts) => {
         const decision = await this.host.approvals.request(

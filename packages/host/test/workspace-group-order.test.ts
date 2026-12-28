@@ -25,12 +25,12 @@ test("reordering a workspace's projects stores the order, with unknown ids ignor
   });
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: dir}],
   });
 
-  const id = ctx.store.activeProjectId;
+  const id = ctx.store.activeWorkspaceId;
   assert.ok(id);
   // Default is stored too once it has notes; it is not one of the projects that move.
   ctx.store.saveWorkspaceGroup(id, {
@@ -41,7 +41,7 @@ test("reordering a workspace's projects stores the order, with unknown ids ignor
   for (const g of ['a', 'b', 'c'])
     await handlers.saveWorkspaceGroup(id, group(g, g.toUpperCase()), 'create');
 
-  const ids = () => ctx.store.project(id)!.groups!.map(g => g.id);
+  const ids = () => ctx.store.workspace(id)!.groups!.map(g => g.id);
   assert.deepEqual(ids(), ['default', 'a', 'b', 'c']);
 
   await handlers.reorderWorkspaceGroups(id, ['c', 'a', 'b']);
@@ -49,8 +49,8 @@ test("reordering a workspace's projects stores the order, with unknown ids ignor
   // Clients get the projects in the new order.
   assert.deepEqual(
     ctx
-      .workspace()
-      .projects.find(p => p.id === id)
+      .appState()
+      .workspaces.find(p => p.id === id)
       ?.groups?.map(g => g.id),
     ['default', 'c', 'a', 'b'],
   );

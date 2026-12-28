@@ -62,7 +62,7 @@ export type TodoThreadState =
 
 export interface TodoLinkedThread {
   id: string;
-  projectId: string;
+  workspaceId: string;
   title: string;
   status: 'idle' | 'running' | 'waiting';
   state: TodoThreadState;
@@ -105,7 +105,7 @@ export interface TodoItem {
   priority?: string | null;
   team?: string | null;
   labels?: string[];
-  projectId?: string | null;
+  workspaceId?: string | null;
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;
   thread?: TodoLinkedThread | null;
@@ -158,7 +158,7 @@ export const TodoCreateInput = z.object({
   notes: z.string().max(20_000).optional(),
   source: TodoSourceId.optional(),
   plannedFor: z.string().max(40).nullable().optional(),
-  projectId: Id.nullable().optional(),
+  workspaceId: Id.nullable().optional(),
   runInLoop: z.boolean().optional(),
 });
 export type TodoCreateInput = z.infer<typeof TodoCreateInput>;
@@ -168,7 +168,7 @@ export const TodoUpdateInput = z.object({
   title: z.string().trim().min(1).max(1000).optional(),
   notes: z.string().max(20_000).optional(),
   plannedFor: z.string().max(40).nullable().optional(),
-  projectId: Id.nullable().optional(),
+  workspaceId: Id.nullable().optional(),
   completed: z.boolean().optional(),
   statusId: z.string().min(1).max(200).optional(),
   dismissed: z.boolean().optional(),

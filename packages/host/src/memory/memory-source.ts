@@ -20,14 +20,14 @@ function projectsOf(store: WorkspaceStore, scope: MemoryScope) {
   if (scope.kind === 'user' || scope.kind === 'system') return [];
 
   if (scope.kind === 'group') {
-    const project = store.project(scope.projectId);
+    const project = store.workspace(scope.workspaceId);
 
     return project?.groups?.some(g => g.id === scope.groupId) ? [project] : [];
   }
 
   const key = memoryScopeKey(scope);
 
-  return store.projects.filter(project => {
+  return store.workspaces.filter(project => {
     const s = projectMemoryScopes(store, project.id);
 
     return [s.project, ...s.alsoRead].some(x => memoryScopeKey(x) === key);
@@ -52,7 +52,7 @@ export function memorySourceThread(
   if (scope.kind !== 'group') return threadId;
   const group = threadMemoryScopes(
     store,
-    scope.projectId,
+    scope.workspaceId,
     threadId,
     projectsOn,
   ).group;

@@ -205,6 +205,8 @@ export class Session {
   /** The running step's tool results before they join `messages`, so context-window notes include them live. */
   private pendingResults: readonly ToolResultPart[] = [];
   private open: OpenTurn | undefined;
+  /** Persistent `run_script` heap (`state`) owned by the session so `reloadTools()` never wipes it. */
+  private readonly scriptState: Record<string, unknown> = Object.create(null);
 
   constructor({
     id,
@@ -218,7 +220,10 @@ export class Session {
     this.learnedLimits = opts.learnedLimits ?? new Map();
 
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
-    this.tools = opts.tools ?? {run_script: runScriptTool()};
+    this.tools = opts.tools ?? {
+      run_script: runScriptTool({state: this.scriptState}),
+    };
+
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
@@ -281,6 +286,7 @@ export class Session {
       tools: () => this.tools,
       jobs: () => this.jobs,
       history: () => this.historyAccess(),
+      scriptState: () => this.scriptState,
       steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
@@ -1545,6 +1551,7 @@ export class Session {
               ...(this.extra.liveDeferred && {
                 liveNamespaces: this.extra.liveDeferred,
               }),
+              state: this.scriptState,
             }),
           };
 

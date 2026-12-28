@@ -37,8 +37,8 @@ const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
 const ADVANCE_MS = 300;
 
 const keyOf = (
-  p: Pick<ThreadPlace, 'projectId' | 'worktreeId' | 'placement'>,
-) => `${p.placement}:${p.projectId}:${p.worktreeId ?? ''}`;
+  p: Pick<ThreadPlace, 'workspaceId' | 'worktreeId' | 'placement'>,
+) => `${p.placement}:${p.workspaceId}:${p.worktreeId ?? ''}`;
 
 /** The place-step row for the new worktree the agent proposed. */
 const NEW = 'new';
@@ -393,11 +393,11 @@ function Pending({
 }: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'>) {
   const liveProjects = useContext(ProjectsContext);
   const {places, newWorktree} = proposal;
-  const projects = [...new Map(places.map(p => [p.projectId, p])).values()];
+  const projects = [...new Map(places.map(p => [p.workspaceId, p])).values()];
   /** Where the agent suggested: its new worktree, or one of the places. */
   const suggested = newWorktree ? NEW : keyOf(proposal);
   const [step, setStep] = useState<Step>('start');
-  const [projectId, setProjectId] = useState(proposal.projectId);
+  const [workspaceId, setProjectId] = useState(proposal.workspaceId);
   const [place, setPlace] = useState(suggested);
   const [cursor, setCursor] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
@@ -409,15 +409,15 @@ function Pending({
     focusArrived(card.current);
   }, [step]);
 
-  const inProject = (id: string) => places.filter(p => p.projectId === id);
+  const inProject = (id: string) => places.filter(p => p.workspaceId === id);
   /** How many places a project offers, the new worktree among them in the suggested project. */
   const choices = (id: string) =>
-    inProject(id).length + (newWorktree && id === proposal.projectId ? 1 : 0);
+    inProject(id).length + (newWorktree && id === proposal.workspaceId ? 1 : 0);
 
   const steps: Step[] = [
     'start',
     ...(projects.length > 1 ? (['project'] as const) : []),
-    ...(choices(projectId) > 1 ? (['place'] as const) : []),
+    ...(choices(workspaceId) > 1 ? (['place'] as const) : []),
   ];
 
   const index = steps.indexOf(step);
@@ -441,7 +441,7 @@ function Pending({
       moved
         ? {
             ...existing,
-            projectId: target.projectId,
+            workspaceId: target.workspaceId,
             worktreeId: target.worktreeId,
             placement: target.placement,
           }
@@ -456,7 +456,7 @@ function Pending({
     timer.current = setTimeout(then, ADVANCE_MS);
   };
 
-  const after = (from: Step, project = projectId): Step | null => {
+  const after = (from: Step, project = workspaceId): Step | null => {
     const order: Step[] = [
       'start',
       ...(projects.length > 1 ? (['project'] as const) : []),
@@ -490,23 +490,24 @@ function Pending({
 
     if (s === 'project')
       return projects.map(p => ({
-        key: p.projectId,
+        key: p.workspaceId,
         label:
-          liveProjects?.find(x => x.id === p.projectId)?.name ?? p.projectName,
-        meta: p.projectId === proposal.projectId ? 'Suggested' : undefined,
-        selected: p.projectId === projectId,
+          liveProjects?.find(x => x.id === p.workspaceId)?.name ??
+          p.workspaceName,
+        meta: p.workspaceId === proposal.workspaceId ? 'Suggested' : undefined,
+        selected: p.workspaceId === workspaceId,
         pick: () => {
-          const options = inProject(p.projectId);
+          const options = inProject(p.workspaceId);
           // Keep the suggested place in its own project; elsewhere, start from the project's main checkout.
           const key =
-            p.projectId === proposal.projectId
+            p.workspaceId === proposal.workspaceId
               ? suggested
               : keyOf(options.find(o => !o.worktreeId) ?? options[0]!);
 
-          setProjectId(p.projectId);
+          setProjectId(p.workspaceId);
           setPlace(key);
-          advance(p.projectId, () => {
-            const next = after('project', p.projectId);
+          advance(p.workspaceId, () => {
+            const next = after('project', p.workspaceId);
             if (next) go(next);
             else void send(true, key);
           });
@@ -514,7 +515,7 @@ function Pending({
       }));
 
     const fresh: Row[] =
-      newWorktree && projectId === proposal.projectId
+      newWorktree && workspaceId === proposal.workspaceId
         ? [
             {
               key: NEW,
@@ -534,7 +535,7 @@ function Pending({
 
     return [
       ...fresh,
-      ...inProject(projectId).map(p => ({
+      ...inProject(workspaceId).map(p => ({
         key: keyOf(p),
         label: p.name,
         meta: placeMeta(p, places),
@@ -550,7 +551,7 @@ function Pending({
   // The project it would be in holds for the place suggested and that workspace's main checkout, as the host keeps it.
   const chosen = places.find(p => keyOf(p) === place);
   const groupName =
-    projectId === proposal.projectId &&
+    workspaceId === proposal.workspaceId &&
     (place === suggested || (chosen && !chosen.worktreeId))
       ? proposal.groupName
       : undefined;
@@ -710,7 +711,7 @@ function placeMeta(p: ThreadPlace, places: readonly ThreadPlace[]): string {
   const kind = p.worktreeId ? 'Worktree' : 'Default branch';
   const both =
     new Set(
-      places.filter(x => x.projectId === p.projectId).map(x => x.placement),
+      places.filter(x => x.workspaceId === p.workspaceId).map(x => x.placement),
     ).size > 1;
 
   return both

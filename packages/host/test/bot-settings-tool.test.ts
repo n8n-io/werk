@@ -25,7 +25,7 @@ function bot(
     access: {},
     policy: 'ask',
     routines: [],
-    projectId: `p-${id}`,
+    workspaceId: `p-${id}`,
     threadId: `t-${id}`,
     createdAt: 0,
     updatedAt: 0,

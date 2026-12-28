@@ -7,8 +7,8 @@ export {
   globalMcpFile,
   loopHome,
   parseMcpFile,
-  PROJECT_MCP_FILE,
-  projectMcpFiles,
+  WORKSPACE_MCP_FILE,
+  workspaceMcpFiles,
 } from './config.ts';
 export {
   DocumentMcpConfig,
@@ -41,7 +41,7 @@ export {
 } from './run.ts';
 export {readRunConfig} from './run-config.ts';
 export {
-  type McpProject,
+  type McpWorkspace,
   type McpServerStatus,
   type McpTrustRequest,
   type McpUntrustedFile,

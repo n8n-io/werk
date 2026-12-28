@@ -38,7 +38,7 @@ function recordCommand(s: FailPassState, cmd: string, ok: boolean) {
 
   return {
     source: 'fail-pass' as const,
-    scope: 'project' as const,
+    scope: 'workspace' as const,
     text: `Use \`${cmd}\` rather than \`${before}\`, which fails here.`,
     confidence: 'inferred' as const,
     reason: `\`${before}\` failed, then \`${cmd}\` worked.`,

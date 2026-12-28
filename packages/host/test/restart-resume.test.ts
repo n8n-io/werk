@@ -104,7 +104,7 @@ async function working() {
   const dataDir = mkdtempSync(join(tmpdir(), 'loop-restart-resume-'));
   mkdirSync(join(dataDir, 'project'));
   const first = await launch(dataDir);
-  await first.client.invoke('createProject', {
+  await first.client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: join(dataDir, 'project')}],
   });

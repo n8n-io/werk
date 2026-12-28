@@ -31,17 +31,17 @@ function parseStore(value: unknown): Record<string, ReadonlySet<string>> {
 
   const out: Record<string, ReadonlySet<string>> = {};
 
-  for (const [projectId, raw] of Object.entries(
+  for (const [workspaceId, raw] of Object.entries(
     value as Record<string, unknown>,
   )) {
-    if (!projectId || !Array.isArray(raw)) continue;
+    if (!workspaceId || !Array.isArray(raw)) continue;
     const ids = new Set<string>();
 
     for (const item of raw) {
       if (typeof item === 'string' && item.length > 0) ids.add(item);
     }
 
-    if (ids.size > 0) out[projectId] = ids;
+    if (ids.size > 0) out[workspaceId] = ids;
   }
 
   return out;
@@ -58,8 +58,8 @@ function persist(next: Record<string, ReadonlySet<string>>): void {
   cache = next;
   const serialized: Record<string, string[]> = {};
 
-  for (const [projectId, ids] of Object.entries(next)) {
-    if (ids.size > 0) serialized[projectId] = [...ids];
+  for (const [workspaceId, ids] of Object.entries(next)) {
+    if (ids.size > 0) serialized[workspaceId] = [...ids];
   }
 
   viewState.set(
@@ -75,17 +75,17 @@ viewState.subscribe(KEY, () => {
   emit();
 });
 
-export function getHiddenWorktrees(projectId: string): ReadonlySet<string> {
-  return readAll()[projectId] ?? EMPTY_SET;
+export function getHiddenWorktrees(workspaceId: string): ReadonlySet<string> {
+  return readAll()[workspaceId] ?? EMPTY_SET;
 }
 
 export function hideWorktrees(
-  projectId: string,
+  workspaceId: string,
   ids: readonly string[],
 ): string[] {
   if (!ids.length) return [];
   const all = readAll();
-  const prev = all[projectId] ?? EMPTY_SET;
+  const prev = all[workspaceId] ?? EMPTY_SET;
   const added: string[] = [];
 
   for (const id of ids) {
@@ -95,18 +95,18 @@ export function hideWorktrees(
   if (!added.length) return [];
   const nextSet = new Set(prev);
   for (const id of added) nextSet.add(id);
-  persist({...all, [projectId]: nextSet});
+  persist({...all, [workspaceId]: nextSet});
 
   return added;
 }
 
 export function unhideWorktrees(
-  projectId: string,
+  workspaceId: string,
   ids: readonly string[],
 ): string[] {
   if (!ids.length) return [];
   const all = readAll();
-  const prev = all[projectId];
+  const prev = all[workspaceId];
   if (!prev || prev.size === 0) return [];
   const removed: string[] = [];
 
@@ -117,29 +117,29 @@ export function unhideWorktrees(
   if (!removed.length) return [];
   const nextSet = new Set(prev);
   for (const id of removed) nextSet.delete(id);
-  const {[projectId]: _, ...rest} = all;
-  persist(nextSet.size > 0 ? {...rest, [projectId]: nextSet} : rest);
+  const {[workspaceId]: _, ...rest} = all;
+  persist(nextSet.size > 0 ? {...rest, [workspaceId]: nextSet} : rest);
 
   return removed;
 }
 
-export function useHiddenWorktrees(projectId: string): {
+export function useHiddenWorktrees(workspaceId: string): {
   hiddenIds: ReadonlySet<string>;
   hide: (ids: readonly string[]) => string[];
   unhide: (ids: readonly string[]) => string[];
 } {
   const hiddenIds = useSyncExternalStore(subscribe, () =>
-    getHiddenWorktrees(projectId),
+    getHiddenWorktrees(workspaceId),
   );
 
   const hide = useCallback(
-    (ids: readonly string[]) => hideWorktrees(projectId, ids),
-    [projectId],
+    (ids: readonly string[]) => hideWorktrees(workspaceId, ids),
+    [workspaceId],
   );
 
   const unhide = useCallback(
-    (ids: readonly string[]) => unhideWorktrees(projectId, ids),
-    [projectId],
+    (ids: readonly string[]) => unhideWorktrees(workspaceId, ids),
+    [workspaceId],
   );
 
   return {hiddenIds, hide, unhide};

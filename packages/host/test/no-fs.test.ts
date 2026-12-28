@@ -75,7 +75,7 @@ const ALLOWED: Record<string, string> = {
   'triggers/git-commit-watch.ts':
     'git: watches local .git refs for commit triggers',
   'worktrees/place-machine.ts': 'worktrees',
-  'worktrees/thread-project.ts': 'worktrees',
+  'worktrees/thread-workspace.ts': 'worktrees',
   'worktrees/worktree-service.ts': 'worktrees',
   'stores/workspace-store.ts':
     "the project's folders: a deleted thread's pages and snapshots",
@@ -90,7 +90,7 @@ const ALLOWED: Record<string, string> = {
     "the project's folders: the thread that does the watching",
   'handlers/ports-handlers.ts':
     "the project's folders: matching a server's working folder to a checkout",
-  'handlers/project-handlers.ts': 'the Personal folder',
+  'handlers/workspace-handlers.ts': 'the Personal folder',
   'cloud/cloud.ts': "the project's secret files, sent to its cloud machine",
   'cloud/cloud-move.ts': 'worktrees',
   'handlers/cloud-handlers.ts': 'worktrees',

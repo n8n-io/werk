@@ -2,7 +2,7 @@ import type {DataBackend} from '../../data/backend';
 import {type CommitHint, DataStore} from '../../data/data-store';
 import {hostId} from '../../host-id';
 import {WORKSPACE_VERSION} from './migrations';
-import type {StoredProject, ThreadMeta, WorkspaceData} from './types';
+import type {StoredWorkspace, ThreadMeta, WorkspaceData} from './types';
 import {
   SELECTION_ID,
   type SelectionRecord,
@@ -10,7 +10,7 @@ import {
 } from './workspace-file';
 
 /** Projects saved before Linear links existed have neither list, whichever backend kept them. */
-function withLinearLinks(project: StoredProject): void {
+function withLinearLinks(project: StoredWorkspace): void {
   for (const group of project.groups ?? []) {
     group.issueIds ??= [];
     group.linearProjectIds ??= [];
@@ -18,10 +18,37 @@ function withLinearLinks(project: StoredProject): void {
 }
 
 /** The workspace's collections: projects and threads follow the account, what's open stays on this host. */
+function normalizeThreadWorkspaceId(
+  t: ThreadMeta & {projectId?: string},
+): void {
+  if (!t.workspaceId && t.projectId) t.workspaceId = t.projectId;
+  delete t.projectId;
+}
+
+function normalizeSelectionWorkspaceId(
+  s: SelectionRecord & {activeProjectId?: string | null},
+): void {
+  if (s.activeWorkspaceId == null && s.activeProjectId != null) {
+    s.activeWorkspaceId = s.activeProjectId;
+  } else if (
+    s.activeWorkspaceId === undefined &&
+    s.activeProjectId !== undefined
+  ) {
+    s.activeWorkspaceId = s.activeProjectId;
+  }
+
+  delete s.activeProjectId;
+}
+
 export const WORKSPACE_COLLECTIONS = [
-  {kind: 'projects', scope: 'account', ordered: true, upgrade: withLinearLinks},
-  {kind: 'threads', scope: 'account'},
-  {kind: 'selection', scope: 'host'},
+  {
+    kind: 'workspaces',
+    scope: 'account',
+    ordered: true,
+    upgrade: withLinearLinks,
+  },
+  {kind: 'threads', scope: 'account', upgrade: normalizeThreadWorkspaceId},
+  {kind: 'selection', scope: 'host', upgrade: normalizeSelectionWorkspaceId},
 ] as const;
 
 /**
@@ -64,7 +91,7 @@ export class WorkspaceRecords {
   get exists(): boolean {
     return this.backend instanceof WorkspaceFile
       ? this.backend.exists
-      : this.store.records('projects').length > 0;
+      : this.store.records('workspaces').length > 0;
   }
 
   /**
@@ -83,14 +110,14 @@ export class WorkspaceRecords {
       // Always re-read projects and threads from the file: an earlier write() may have merged disk changes into
       // backend.stored already (updating backend.version) without updating store's in-memory collections.
       this.backend.changedOnDisk();
-      await this.store.reload('projects');
+      await this.store.reload('workspaces');
       await this.store.reload('threads');
       this.onReload();
 
       return;
     }
 
-    const changes = await this.store.ensureFresh(['projects', 'threads']);
+    const changes = await this.store.ensureFresh(['workspaces', 'threads']);
     if (changes.length > 0) this.onReload();
   }
 
@@ -114,7 +141,7 @@ export class WorkspaceRecords {
     if (!rows[0])
       rows.push({
         id: SELECTION_ID,
-        activeProjectId: null,
+        activeWorkspaceId: null,
         activeThreadId: null,
       });
 
@@ -128,11 +155,11 @@ export class WorkspaceRecords {
 
     return {
       version: WORKSPACE_VERSION,
-      get projects() {
-        return store.records<StoredProject>('projects');
+      get workspaces() {
+        return store.records<StoredWorkspace>('workspaces');
       },
-      set projects(rows) {
-        store.replace('projects', rows);
+      set workspaces(rows) {
+        store.replace('workspaces', rows);
       },
       get threads() {
         return store.records<ThreadMeta>('threads');
@@ -140,11 +167,11 @@ export class WorkspaceRecords {
       set threads(rows) {
         store.replace('threads', rows);
       },
-      get activeProjectId() {
-        return selection().activeProjectId;
+      get activeWorkspaceId() {
+        return selection().activeWorkspaceId;
       },
-      set activeProjectId(id) {
-        selection().activeProjectId = id;
+      set activeWorkspaceId(id) {
+        selection().activeWorkspaceId = id;
       },
       get activeThreadId() {
         return selection().activeThreadId;

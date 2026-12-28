@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useMemo} from 'react';
 
 import {ChevronDownIcon, SpinnerIcon} from '@/components/icons';
@@ -44,7 +44,7 @@ function ThreadGroupItem({
   subDrafts,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   group: ThreadGroup;
   activeThreadId: string | null;
   /** The thread whose sub-thread draft is the page open now, if one is. */
@@ -170,7 +170,7 @@ export function ThreadGroupItems({
   draftParentId = null,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   groups: readonly ThreadGroup[];
   activeThreadId: string | null;
   /** The thread whose sub-thread draft is the page open now, if one is. */
@@ -184,7 +184,7 @@ export function ThreadGroupItems({
         draftKeys.flatMap(k => {
           const parsed = parseNewThreadKey(k);
 
-          return parsed?.parentId && parsed.projectId === project.id
+          return parsed?.parentId && parsed.workspaceId === project.id
             ? [parsed.parentId]
             : [];
         }),

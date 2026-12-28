@@ -19,7 +19,7 @@ const pr: BranchPr = {
 function setup(success = true, projectsOn = true) {
   const thread: ThreadMeta = {
     id: 't',
-    projectId: 'p',
+    workspaceId: 'p',
     title: 'Work',
     placement: 'local',
     worktreeId: 'w',
@@ -43,7 +43,7 @@ function setup(success = true, projectsOn = true) {
     store: {
       threads,
       thread: () => thread,
-      project: () => ({groups}),
+      workspace: () => ({groups}),
       updateThread: (_: string, patch: Partial<ThreadMeta>) =>
         Object.assign(thread, patch),
     },
@@ -52,8 +52,8 @@ function setup(success = true, projectsOn = true) {
   const start = () =>
     createLinearTriggers(
       ctx,
-      (_, projectId) => {
-        calls.push('refresh ' + projectId);
+      (_, workspaceId) => {
+        calls.push('refresh ' + workspaceId);
       },
       async (_, id, target) => {
         calls.push(target + ' ' + id);
@@ -132,7 +132,7 @@ test('main-checkout threads sharing one PR are ambiguous; a lone one moves', asy
   // A worktree thread and another workspace's thread do not share this checkout.
   threads.push(
     {...thread, id: 'tree', worktreeId: 'w'},
-    {...thread, id: 'elsewhere', projectId: 'q'},
+    {...thread, id: 'elsewhere', workspaceId: 'q'},
     {...thread, id: 'other', issue: {source: 'start', id: 'APP-2'}},
   );
 

@@ -293,9 +293,9 @@ test('sessionView tags thread load failures with errorSource "thread" instead of
       modelFor: () => undefined,
     } as never,
     store: {
-      activeProjectId: 'p1',
+      activeWorkspaceId: 'p1',
       activeThreadId: 't1',
-      thread: () => ({id: 't1', projectId: 'p1'}),
+      thread: () => ({id: 't1', workspaceId: 'p1'}),
     } as never,
     threads: {
       eventTail: async () => {

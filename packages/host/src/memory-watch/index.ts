@@ -273,7 +273,7 @@ export class MemoryWatch {
 
   /** The Observer's durable facts, found while it condensed a thread. */
   observed(
-    projectId: string,
+    workspaceId: string,
     threadId: string,
     candidates: readonly DurableCandidate[],
   ): void {
@@ -281,7 +281,7 @@ export class MemoryWatch {
       candidates.map(c => ({
         ...fromDurable(c, 'Noticed while condensing the thread.'),
         source: 'observer',
-        projectId,
+        workspaceId,
         threadId,
       })),
     );
@@ -337,10 +337,10 @@ export class MemoryWatch {
 
       if (out.kind === 'review') t.requests.push(out.request);
       else {
-        const projectId = this.deps.projectOf(threadId);
-        if (projectId)
+        const workspaceId = this.deps.projectOf(threadId);
+        if (workspaceId)
           void this.submit(
-            out.candidates.map(c => ({...c, projectId, threadId})),
+            out.candidates.map(c => ({...c, workspaceId, threadId})),
           );
       }
     }
@@ -494,17 +494,17 @@ export class MemoryWatch {
   /** One model call over the thread, focused on any redirections; its suggestions go through the guardrails. */
   async reviewThread(threadId: string): Promise<void> {
     const t = this.threads.get(threadId);
-    const projectId = this.deps.projectOf(threadId);
+    const workspaceId = this.deps.projectOf(threadId);
     if (
       !t ||
-      !projectId ||
+      !workspaceId ||
       this.stopped ||
       !t.transcript.length ||
       !t.requests.length
     )
       return;
-    if (this.deps.mode() === 'off' || !this.deps.memoryOn(projectId)) return;
-    const model = this.deps.model(projectId, threadId);
+    if (this.deps.mode() === 'off' || !this.deps.memoryOn(workspaceId)) return;
+    const model = this.deps.model(workspaceId, threadId);
     if (!model) return;
 
     const requests = t.requests;
@@ -534,7 +534,7 @@ export class MemoryWatch {
     }
 
     try {
-      const existing = await this.memoryFor(projectId);
+      const existing = await this.memoryFor(workspaceId);
       const turn = t.turn;
       const result = await (this.deps.review ?? reviewThread)({
         model,
@@ -557,7 +557,7 @@ export class MemoryWatch {
           return {
             ...base,
             source,
-            projectId,
+            workspaceId,
             threadId,
             ...(turn && {turn}),
             // A redirection is the user's doing, even when the fact wasn't read anywhere.
@@ -578,21 +578,21 @@ export class MemoryWatch {
     );
   }
 
-  private scopesFor(projectId: string): MemoryScope[] {
-    const s = this.deps.scopes(projectId);
+  private scopesFor(workspaceId: string): MemoryScope[] {
+    const s = this.deps.scopes(workspaceId);
 
     return [{kind: 'user'}, s.project, ...s.alsoRead];
   }
 
-  private projectName(projectId: string): string {
-    const s = this.deps.scopes(projectId).project;
+  private projectName(workspaceId: string): string {
+    const s = this.deps.scopes(workspaceId).project;
 
-    return s.kind === 'repo' ? s.remote : `project ${projectId}`;
+    return s.kind === 'repo' ? s.remote : `project ${workspaceId}`;
   }
 
-  private memoryFor(projectId: string) {
+  private memoryFor(workspaceId: string) {
     return this.deps.memory.find({
-      scopes: this.scopesFor(projectId),
+      scopes: this.scopesFor(workspaceId),
       limit: WATCH_LIMITS.memoryForModel,
     });
   }
@@ -617,12 +617,12 @@ export class MemoryWatch {
     const system: MemoryScope[] = name ? [{kind: 'system', name}] : [];
     const [entries, pending] = await Promise.all([
       this.deps.memory.find({
-        scopes: [...this.scopesFor(c.projectId), ...system],
+        scopes: [...this.scopesFor(c.workspaceId), ...system],
         all: true,
         limit: 500,
       }),
       // Only this project's: another project's queue, or the user's own memory waiting, shouldn't stop saves here.
-      this.deps.memory.proposals([...this.scopesFor(c.projectId), ...system]),
+      this.deps.memory.proposals([...this.scopesFor(c.workspaceId), ...system]),
     ]);
 
     // Too long to keep as it is: the classifier's shorter version, which keeps every value, is what's checked and saved.
@@ -634,7 +634,7 @@ export class MemoryWatch {
       candidate: c,
       text,
       mode: this.deps.mode(),
-      memoryOn: this.deps.memoryOn(c.projectId),
+      memoryOn: this.deps.memoryOn(c.workspaceId),
       entries,
       pending,
       ledger: this.ledger,
@@ -801,19 +801,19 @@ export class MemoryWatch {
     const groups = new Map<string, number[]>();
 
     for (const [i, c] of cs.entries()) {
-      const key = `${c.projectId}\0${c.threadId}`;
+      const key = `${c.workspaceId}\0${c.threadId}`;
       groups.set(key, [...(groups.get(key) ?? []), i]);
     }
 
     for (const idx of groups.values()) {
-      const {projectId, threadId} = cs[idx[0]!]!;
-      const model = this.deps.model(projectId, threadId);
+      const {workspaceId, threadId} = cs[idx[0]!]!;
+      const model = this.deps.model(workspaceId, threadId);
       if (!model) continue;
 
       try {
         const memory = nearestTo(
           idx.map(i => cs[i]!.text),
-          await this.memoryFor(projectId),
+          await this.memoryFor(workspaceId),
         );
 
         const result = await (this.deps.classify ?? classifyCandidates)({
@@ -830,7 +830,7 @@ export class MemoryWatch {
               : []),
           ],
           topics: memory.map(e => e.topic),
-          project: this.projectName(projectId),
+          project: this.projectName(workspaceId),
         });
 
         this.ledger.used(result.usage);
@@ -900,7 +900,7 @@ export class MemoryWatch {
 
     const p = plan({
       ctx,
-      scopes: this.deps.scopes(c.projectId),
+      scopes: this.deps.scopes(c.workspaceId),
       rules: this.deps.rules(),
       agentSavesFreely: this.deps.agentSavesFreely?.() ?? false,
     });
@@ -998,9 +998,9 @@ export class MemoryWatch {
    * moving what fails them. Only proposes: every change waits in the inbox for the user. Pinned entries, and ones
    * with a change waiting, are left alone.
    */
-  async cleanup(projectId: string): Promise<CleanupReport> {
+  async cleanup(workspaceId: string): Promise<CleanupReport> {
     const report: CleanupReport = {checked: 0, proposed: 0, skipped: 0};
-    const s = this.deps.scopes(projectId);
+    const s = this.deps.scopes(workspaceId);
     // And every outside system's shared memory: nothing else looks over those but dreaming.
     const systems = await Promise.resolve()
       .then(() => this.deps.memory.scopes())
@@ -1022,7 +1022,7 @@ export class MemoryWatch {
     report.checked = entries.length;
     if (!entries.length) return report;
 
-    const model = this.deps.model(projectId, null);
+    const model = this.deps.model(workspaceId, null);
     let labels: (MemoryLabel | undefined)[] = [];
 
     if (model)
@@ -1036,12 +1036,12 @@ export class MemoryWatch {
                 ? 'user'
                 : e.scope.kind === 'system'
                   ? 'system'
-                  : 'project',
+                  : 'workspace',
             ...(e.evidence?.from && {from: e.evidence.from}),
           })),
           memory: entries.map(e => ({id: e.id, text: e.text})),
           topics: entries.map(e => e.topic),
-          project: this.projectName(projectId),
+          project: this.projectName(workspaceId),
         });
 
         this.ledger.used(result.usage);

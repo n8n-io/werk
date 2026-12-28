@@ -43,15 +43,15 @@ export interface MemoryDeps {
   events: HostEvents;
   /** The model memory runs on for a thread; throws when the project can't run. */
   memoryModel(
-    projectId: string,
+    workspaceId: string,
     threadId: string | null,
   ): ReturnType<AppContext['runtime']>['memoryModel'];
   /** The project's folders, where its skills folders live. */
-  skillDirs(projectId: string): readonly string[];
+  skillDirs(workspaceId: string): readonly string[];
   /** Extra global skill roots from configured skill sources. */
   extraSkillRoots?(): Promise<readonly SkillRoot[]>;
   /** The project's learned skills; none while its memory is off. */
-  learnedFor(projectId: string): ReturnType<AppContext['learnedFor']>;
+  learnedFor(workspaceId: string): ReturnType<AppContext['learnedFor']>;
   /** Optional telemetry client for metadata-only memory metrics. */
   telemetry?: TelemetryClient;
 }
@@ -112,9 +112,9 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
 
   const skillWatch = new SkillWatch({
     storeFor: threadId => {
-      const projectId = store.thread(threadId)?.projectId;
+      const workspaceId = store.thread(threadId)?.workspaceId;
 
-      return projectId ? deps.learnedFor(projectId) : undefined;
+      return workspaceId ? deps.learnedFor(workspaceId) : undefined;
     },
   });
 
@@ -125,15 +125,15 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     storage: deps.storage,
     memory,
     mode: () => 'off',
-    memoryOn: projectId => memoryOn(store, projectId),
-    scopes: projectId => projectMemoryScopes(store, projectId),
+    memoryOn: workspaceId => memoryOn(store, workspaceId),
+    scopes: workspaceId => projectMemoryScopes(store, workspaceId),
     rules: () => settings.rules,
     secrets: () => settings.secretValues(),
-    projectOf: threadId => store.thread(threadId)?.projectId,
+    projectOf: threadId => store.thread(threadId)?.workspaceId,
     agentSavesFreely: () => !settings.memoryAskFirst,
-    model: (projectId, threadId) => {
+    model: (workspaceId, threadId) => {
       try {
-        return deps.memoryModel(projectId, threadId);
+        return deps.memoryModel(workspaceId, threadId);
       } catch {
         return undefined;
       }
@@ -158,7 +158,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     memory,
     scopes: async () => [
       {kind: 'user'},
-      ...store.projects.flatMap(p => {
+      ...store.workspaces.flatMap(p => {
         if (!memoryOn(store, p.id)) return [];
         const s = projectMemoryScopes(store, p.id);
 
@@ -170,7 +170,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     ],
     readSource: async (scope, from) => readMemorySource(store, scope, from),
     skills: async scope => {
-      const project = store.projects.find(
+      const project = store.workspaces.find(
         p =>
           memoryOn(store, p.id) &&
           memoryScopeKey(projectMemoryScopes(store, p.id).project) ===
@@ -198,7 +198,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     gone: (scope, entries) => goneFromCode(store, scope, entries),
     seen: () => memoryWatch.seen(),
     model: () => {
-      for (const p of store.projects) {
+      for (const p of store.workspaces) {
         try {
           const m = deps.memoryModel(p.id, null);
           if (m) return m;
@@ -291,7 +291,7 @@ function importLegacy(
         storage,
         memory,
         watch,
-        remotes: store.projects.flatMap(p =>
+        remotes: store.workspaces.flatMap(p =>
           p.sources.flatMap(s =>
             s.kind === 'folder' && s.repo?.remote
               ? [{path: s.path, remote: s.repo.remote}]

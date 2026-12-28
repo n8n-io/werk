@@ -86,8 +86,8 @@ test('durable lines become tagged candidates', () => {
     ),
     [
       {scope: 'user', text: 'Prefers pnpm'},
-      {scope: 'project', text: 'Tests run with node --test'},
-      {scope: 'project', text: 'untagged fact'},
+      {scope: 'workspace', text: 'Tests run with node --test'},
+      {scope: 'workspace', text: 'untagged fact'},
     ],
   );
 });
@@ -105,7 +105,7 @@ test('durable lines carry who said it, where it was read and its details', () =>
     [
       {scope: 'user', text: 'Prefers small commits', userSaid: true},
       {
-        scope: 'project',
+        scope: 'workspace',
         text: 'Hooks lint staged files',
         from: 'file:package.json',
         details: [
@@ -114,12 +114,12 @@ test('durable lines carry who said it, where it was read and its details', () =>
         ],
       },
       {
-        scope: 'project',
+        scope: 'workspace',
         text: 'Builds with turbo',
         from: 'command:pnpm build',
         details: [{key: 'command', value: 'pnpm build'}],
       },
-      {scope: 'project', text: 'Ignores odd sources'},
+      {scope: 'workspace', text: 'Ignores odd sources'},
     ],
   );
 });
@@ -288,7 +288,7 @@ test('dreaming only accepts checks for entries whose source it was shown, and se
   const out = parseDream(
     'CONFIRM a | pnpm install ran in turn 2\nWRONG b | never said\nCORE a',
     entries,
-    {kind: 'project', projectId: 'p'},
+    {kind: 'workspace', workspaceId: 'p'},
     'dream:x',
     {checking: new Set(['a']), now: 5},
   );
@@ -407,7 +407,7 @@ test('a user correction updates one entry through approval and replaces the rule
   assert.match(before.text, /Commit everything/);
   const input = {
     action: 'update',
-    scope: 'project',
+    scope: 'workspace',
     entry_id: rule.id,
     text: 'Only commit staged files',
     from: 'user',
@@ -473,7 +473,7 @@ test('a correction targets a writable id in the requested scope, not a similar g
       ),
     get: async id => ({
       ...entry(id, 'Private project rule'),
-      scope: {kind: 'project', projectId: 'foreign'},
+      scope: {kind: 'workspace', workspaceId: 'foreign'},
     }),
     noteReads: async () => {},
   };
@@ -488,13 +488,13 @@ test('a correction targets a writable id in the requested scope, not a similar g
   const tool = provider.tools.memory;
   assert.ok(tool?.policy.approval);
   const found = await tool.run({action: 'search', query: 'pnpm'}, {} as never);
-  assert.match(found.output, /scope: project.*id: local/);
+  assert.match(found.output, /scope: workspace.*id: local/);
   assert.match(found.output, /scope: user.*id: global/);
   assert.match(found.output, /scope: read-only.*id: other/);
   assert.doesNotMatch(found.output, /Private project rule/);
   const input = {
     action: 'update',
-    scope: 'project',
+    scope: 'workspace',
     text: 'Use bun',
     from: 'user',
   };
@@ -535,7 +535,7 @@ test('a gated correction and a subsequent undo invalidate cached system rules', 
 
   const provider = await memoryTools({
     store: store as MemoryStore,
-    project: {kind: 'project', projectId: 'p'},
+    project: {kind: 'workspace', workspaceId: 'p'},
     threadId: 't2',
     gate: async write => {
       assert.equal(write.entryId, original.id);
@@ -647,7 +647,7 @@ test('writes saved without a card go through the gate; the store is left to it',
 });
 
 test("a change to the named project's memory is proposed without holding the turn, and not twice or after a dismissal", async () => {
-  const group = {kind: 'group', projectId: 'p', groupId: 'g'} as const;
+  const group = {kind: 'group', workspaceId: 'p', groupId: 'g'} as const;
   const held: MemoryProposal[] = [];
   const store = {
     find: async () => [],
@@ -676,7 +676,7 @@ test("a change to the named project's memory is proposed without holding the tur
     await memoryTools({
       store,
       threadId: 't1',
-      project: {kind: 'project', projectId: 'p'},
+      project: {kind: 'workspace', workspaceId: 'p'},
       group: () => group,
       // Even with "ask first" on.
       askFirst: () => true,
@@ -794,8 +794,8 @@ test('proposals match on normalized text and on the entry they change', () => {
 });
 
 test('recall reloads when a thread moves to another project before context refreshes', async () => {
-  const groupA: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
-  const groupB: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'b'};
+  const groupA: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'a'};
+  const groupB: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'b'};
   let current: MemoryScope | undefined = groupA;
   const make = (id: string, scope: MemoryScope, text: string): MemoryEntry => ({
     id,
@@ -827,7 +827,7 @@ test('recall reloads when a thread moves to another project before context refre
   const provider = await memoryTools({
     store,
     threadId: 't1',
-    project: {kind: 'project', projectId: 'p'},
+    project: {kind: 'workspace', workspaceId: 'p'},
     group: () => current,
   });
 
@@ -841,8 +841,8 @@ test('recall reloads when a thread moves to another project before context refre
 });
 
 test('recall and context reload when a thread moves during session setup', async () => {
-  const groupA: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
-  const groupB: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'b'};
+  const groupA: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'a'};
+  const groupB: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'b'};
   let current: MemoryScope | undefined = groupA;
   const make = (id: string, scope: MemoryScope, text: string): MemoryEntry => ({
     id,
@@ -886,7 +886,7 @@ test('recall and context reload when a thread moves during session setup', async
   const provider = await memoryTools({
     store,
     threadId: 't1',
-    project: {kind: 'project', projectId: 'p'},
+    project: {kind: 'workspace', workspaceId: 'p'},
     group: () => current,
   });
 
@@ -902,7 +902,7 @@ test('recall and context reload when a thread moves during session setup', async
 });
 
 test('stale pending proposals are excluded from duplicate checks', async () => {
-  const group: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
+  const group: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'a'};
   const held: MemoryProposal[] = [
     {
       id: 'mp_stale',
@@ -940,7 +940,7 @@ test('stale pending proposals are excluded from duplicate checks', async () => {
   const provider = await memoryTools({
     store,
     threadId: 't2',
-    project: {kind: 'project', projectId: 'p'},
+    project: {kind: 'workspace', workspaceId: 'p'},
     group: () => group,
     isProposalStale: p => p.source === 'thread:left',
   });

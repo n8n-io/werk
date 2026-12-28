@@ -343,7 +343,7 @@ describe('Multi-task linking & backward compatibility', () => {
     // Legacy thread created before thread.links existed
     const {svc, getThread} = makeHarness({
       id: 't1',
-      projectId: 'p1',
+      workspaceId: 'p1',
       title: 'Legacy thread',
       createdAt: 1,
       updatedAt: 1,
@@ -374,7 +374,7 @@ describe('Multi-task linking & backward compatibility', () => {
   it('unlinks Plain tasks with tombstones without touching Linear, and unlinks Linear without touching Plain', async () => {
     const {svc, getThread} = makeHarness({
       id: 't2',
-      projectId: 'p1',
+      workspaceId: 'p1',
       title: 'Multi-linked thread',
       createdAt: 1,
       updatedAt: 1,
@@ -420,7 +420,7 @@ describe('Multi-task linking & backward compatibility', () => {
     const threads: ThreadMeta[] = [
       {
         id: 't1',
-        projectId: 'p1',
+        workspaceId: 'p1',
         worktreeId: null,
         placement: 'local',
         title: 'Linear swap',
@@ -433,8 +433,10 @@ describe('Multi-task linking & backward compatibility', () => {
 
     const svc = issueService({
       store: {
-        projects: [{id: 'p1', name: 'Demo', path: '/tmp/demo', worktrees: []}],
-        project: () => ({
+        workspaces: [
+          {id: 'p1', name: 'Demo', path: '/tmp/demo', worktrees: []},
+        ],
+        workspace: () => ({
           id: 'p1',
           name: 'Demo',
           path: '/tmp/demo',
@@ -477,7 +479,7 @@ describe('Multi-task linking & backward compatibility', () => {
     const threads: ThreadMeta[] = [
       {
         id: 't_arch',
-        projectId: 'p1',
+        workspaceId: 'p1',
         worktreeId: null,
         placement: 'local',
         title: 'Archived thread',
@@ -490,8 +492,10 @@ describe('Multi-task linking & backward compatibility', () => {
 
     const svc = issueService({
       store: {
-        projects: [{id: 'p1', name: 'Demo', path: '/tmp/demo', worktrees: []}],
-        project: () => ({
+        workspaces: [
+          {id: 'p1', name: 'Demo', path: '/tmp/demo', worktrees: []},
+        ],
+        workspace: () => ({
           id: 'p1',
           name: 'Demo',
           path: '/tmp/demo',
@@ -537,7 +541,7 @@ describe('Multi-task linking & backward compatibility', () => {
       broadcastWorkspace: () => {},
     });
 
-    const res = await svc.getProjectIssues('p1', 'local', ['thread:t_arch']);
+    const res = await svc.getWorkspaceIssues('p1', 'local', ['thread:t_arch']);
     assert.equal(
       res.linkedTasks?.['local:local_1']?.title,
       'Archived local task',

@@ -13,11 +13,12 @@ import {
 import os, {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
+import {pathToFileURL} from 'node:url';
 
 import {readMcpFile} from '../src/config.ts';
 import {
   FileTrustStore,
-  type McpProject,
+  type McpWorkspace,
   McpService,
   type McpTrustRequest,
   type SecretStore,
@@ -55,7 +56,7 @@ function setup(
     autoStart: opts.autoStart,
   });
 
-  const project: McpProject = {
+  const project: McpWorkspace = {
     id: 'project',
     worktreeId: 'worktree',
     dirs,
@@ -79,10 +80,10 @@ function trustFile(trust: FileTrustStore, file: string) {
   trust.trust(current.file, current.hash);
 }
 
-async function trustCurrent(service: McpService, project: McpProject) {
+async function trustCurrent(service: McpService, project: McpWorkspace) {
   const request: McpTrustRequest = {
     type: 'mcp.trust',
-    projectId: project.id,
+    workspaceId: project.id,
     ...(project.worktreeId ? {worktreeId: project.worktreeId} : {}),
     files: service.view(project).untrustedFiles,
   };
@@ -117,7 +118,7 @@ test('trusted repository files are discovered automatically, while start remains
   ]);
 
   assert.deepEqual(service.view(project).untrustedFiles, []);
-  assert.equal(service.server('local', project)?.scope, 'project');
+  assert.equal(service.server('local', project)?.scope, 'workspace');
   assert.equal(service.server('local', project)?.file, projectFile());
 });
 
@@ -174,7 +175,7 @@ test('trust approval requires current matching hashes and rejects stale, missing
   const requested = service.view(project).untrustedFiles[0]!;
   const stale: McpTrustRequest = {
     type: 'mcp.trust',
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: project.worktreeId,
     files: [requested],
   };
@@ -194,12 +195,12 @@ test('trust approval requires current matching hashes and rejects stale, missing
     service.handle(
       {
         type: 'mcp.trust',
-        projectId: project.id,
+        workspaceId: project.id,
         files: [{...foreign, file: path.join(project.dirs[0]!, 'other.json')}],
       },
       project,
     ),
-    /outside this project/,
+    /outside this workspace/,
   );
 
   await assert.rejects(
@@ -220,7 +221,7 @@ test('trust approval requires current matching hashes and rejects stale, missing
     service.handle(
       {
         type: 'mcp.trust',
-        projectId: project.id,
+        workspaceId: project.id,
         files: [{file: projectFile(), hash: approved}],
       },
       project,
@@ -250,7 +251,7 @@ test('global entries win collisions and the first project directory wins duplica
   assert.equal(byName.same?.scope, 'global');
   assert.equal(byName.same?.config.command, 'global');
   assert.equal(byName.same?.file, globalFile);
-  assert.equal(byName.duplicate?.scope, 'project');
+  assert.equal(byName.duplicate?.scope, 'workspace');
   assert.equal(byName.duplicate?.config.command, 'first');
   assert.equal(byName.duplicate?.file, projectFile(0));
   assert.deepEqual(
@@ -288,7 +289,7 @@ test('connections and liveDeferred isolate worktrees with the same project id an
   const {service, trust, project, projectFile} = setup();
   const otherDir = path.join(project.dirs[0]!, 'other-checkout');
   mkdirSync(otherDir);
-  const other: McpProject = {
+  const other: McpWorkspace = {
     id: project.id,
     worktreeId: 'other-worktree',
     dirs: [otherDir],
@@ -334,7 +335,7 @@ test('connections and liveDeferred isolate worktrees with the same project id an
     ['shared'],
   );
 
-  await service.closeProject(project.id);
+  await service.closeWorkspace(project.id);
   assert.equal(service.server('shared', project)?.state, 'idle');
   assert.equal(service.server('shared', other)?.state, 'idle');
 });
@@ -369,7 +370,7 @@ test('closing one worktree leaves another worktree connected', async () => {
   const {service, trust, project, projectFile} = setup();
   const otherDir = path.join(project.dirs[0]!, 'other-checkout');
   mkdirSync(otherDir);
-  const other: McpProject = {
+  const other: McpWorkspace = {
     id: project.id,
     worktreeId: 'other-worktree',
     dirs: [otherDir],
@@ -402,7 +403,7 @@ test('draft folder approval trusts config without launching before the workspace
         command: process.execPath,
         args: [
           '-e',
-          `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); import(${JSON.stringify(fixture)})`,
+          `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); import(${JSON.stringify(pathToFileURL(fixture).href)})`,
         ],
       },
     },
@@ -475,7 +476,11 @@ test('trust files use SHA256 content hashes and private atomic replacement', () 
   const inode = statSync(store).ino;
   trust.trust(file.file, file.hash);
   assert.notEqual(statSync(store).ino, inode);
-  assert.equal(statSync(store).mode & 0o777, 0o600);
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(store).mode & 0o777, 0o600);
+  }
+
   assert.deepEqual(JSON.parse(readFileSync(store, 'utf8')), {
     [file.file]: file.hash,
   });
@@ -496,7 +501,7 @@ test('shadowed or invalid-only repository configs do not request trust until the
   // Once the global server is removed, the repository definition becomes active and requires approval.
   await service.handle({type: 'mcp.remove', name: 'same'}, project);
   const exposed = service.view(project);
-  assert.equal(exposed.servers[0]?.scope, 'project');
+  assert.equal(exposed.servers[0]?.scope, 'workspace');
   assert.equal(exposed.servers[0]?.state, 'untrusted');
   assert.deepEqual(
     exposed.untrustedFiles.map(f => f.file),
@@ -626,7 +631,7 @@ test('manager automatic re-sign-in preserves repository checkout projectId and w
     {
       config: {url: 'https://example.com/mcp'},
       cwd: tmpdir(),
-      projectId: 'proj-1',
+      workspaceId: 'proj-1',
       worktreeId: 'wt-1',
     },
     'hash-1',
@@ -647,7 +652,7 @@ test('manager automatic re-sign-in preserves repository checkout projectId and w
     {
       type: 'mcp.signIn',
       name: 'repo-http',
-      projectId: 'proj-1',
+      workspaceId: 'proj-1',
       worktreeId: 'wt-1',
     },
   );

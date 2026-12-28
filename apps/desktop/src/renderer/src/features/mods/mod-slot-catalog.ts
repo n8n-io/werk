@@ -377,7 +377,7 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     description:
       'Read open workspaces, folder paths, and git context from host.ts.',
     locationHint: 'host.ts',
-    apiBadge: 'ctx.workspace.projects() · ctx.workspace.threads()',
+    apiBadge: 'ctx.workspace.workspaces() · ctx.workspace.threads()',
     meta: 'Permission: workspace.read',
     promptHint: 'Inspect my workspaces and branches to…',
   },

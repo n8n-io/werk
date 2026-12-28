@@ -4,10 +4,21 @@ import {gzip} from 'node:zlib';
 
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  refuseHostVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {plainCipher} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {EAGER_BLOB_PREFIXES} from './blob-sync';
+import {
+  DOC_SYNC_META,
+  filterDocSyncMeta,
+  parseDocSyncMeta,
+  serializeDocSyncMeta,
+} from './doc-sync-meta';
 import {RemoteSyncWatcher, type RemoteSyncScope} from './remote-sync-watcher';
 import {ThreadMovedError, type ThreadRuns} from './runs/thread-runs';
 import type {Storage} from './storage';
@@ -201,19 +212,27 @@ export function observeStorage(
         return typeof value === 'function' ? value.bind(target) : value;
       },
     }),
-    documents: {
-      ...storage.documents,
-      read: name => storage.documents.read(name),
-      version: name => storage.documents.version(name),
-      setAside: (name, reason) => storage.documents.setAside(name, reason),
-      async write(name, text) {
-        await storage.documents.write(name, text);
+    documents: new Proxy(storage.documents, {
+      get(target, prop) {
+        if (prop === 'write') {
+          return async (name: string, text: string) => {
+            await target.write(name, text);
 
-        if (name !== 'storage-gc.json' && !name.startsWith('linear-cache/')) {
-          notify({kind: 'meta', doc: name});
+            if (
+              name !== DOC_SYNC_META &&
+              name !== 'storage-gc.json' &&
+              !name.startsWith('linear-cache/')
+            ) {
+              notify({kind: 'meta', doc: name});
+            }
+          };
         }
+
+        const value = Reflect.get(target, prop, target);
+
+        return typeof value === 'function' ? value.bind(target) : value;
       },
-    },
+    }),
     threadLog: new Proxy(storage.threadLog, {
       get(target, prop, receiver) {
         if (prop === 'runs') return runs;
@@ -318,6 +337,7 @@ export class CloudSyncEngine {
   /** Specific thread IDs whose single-thread remote fetch was deferred while local edits were active (drains even when event counts match). */
   private readonly pendingRefetchThreads = new Set<string>();
   private pendingRemoteResync = false;
+  private remoteChangeErrored = false;
   /** What was last synced of each thread, kept across restarts, so edits of earlier messages sync without erasing the other side's. */
   private readonly synced = new Map<string, SyncedThread>();
   /** Tracks local SHA-256 hashes of blobs known to match Cloud so unchanged local files are never treated as conflicts. */
@@ -327,8 +347,10 @@ export class CloudSyncEngine {
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private flushRunning = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private remoteRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private watcherRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private retryDelayMs = RETRY_BASE_MS;
+  private remoteRetryDelayMs = RETRY_BASE_MS;
 
   constructor(private readonly opts: CloudSyncEngineOptions) {
     this.base = opts.account.serverUrl.replace(/\/+$/, '');
@@ -355,6 +377,11 @@ export class CloudSyncEngine {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = undefined;
+    }
+
+    if (this.remoteRetryTimer) {
+      clearTimeout(this.remoteRetryTimer);
+      this.remoteRetryTimer = undefined;
     }
 
     if (this.watcherRetryTimer) {
@@ -435,6 +462,61 @@ export class CloudSyncEngine {
     }
   }
 
+  private scheduleRemoteRetry(): void {
+    if (this.stopped || this.remoteRetryTimer) return;
+    const delay = this.remoteRetryDelayMs;
+    this.remoteRetryDelayMs = Math.min(
+      this.remoteRetryDelayMs * 2,
+      RETRY_MAX_MS,
+    );
+
+    this.remoteRetryTimer = setTimeout(() => {
+      this.remoteRetryTimer = undefined;
+      if (this.stopped) return;
+
+      if (this.pendingRemoteResync) {
+        this.pendingRemoteResync = false;
+        void this.handleRemoteChange('all');
+      }
+    }, delay);
+
+    this.remoteRetryTimer.unref?.();
+  }
+
+  private resetRemoteRetry(): void {
+    this.remoteRetryDelayMs = RETRY_BASE_MS;
+
+    if (this.remoteRetryTimer) {
+      clearTimeout(this.remoteRetryTimer);
+      this.remoteRetryTimer = undefined;
+    }
+  }
+
+  private scheduleWatcherRetry(): void {
+    if (this.stopped || this.watcherRetryTimer) return;
+
+    this.watcherRetryTimer = setTimeout(() => {
+      this.watcherRetryTimer = undefined;
+      if (this.stopped) return;
+      this.startWatcher();
+
+      if (!this.initialSyncDone && !this.initialSyncRunning) {
+        void this.runInitialSync();
+      } else if (this.initialSyncDone) {
+        // Start the catch-up pull before flushing local edits so `flushDirty()` awaits it via
+        // `waitForActiveRemoteChanges()`, ensuring missed remote changes are fetched and
+        // `remoteChangeErrored` clears without racing a freshly uploaded setting.
+        void this.handleRemoteChange('all');
+
+        if (this.dirtyMeta || this.dirtyThreads.size > 0) {
+          void this.flushDirty();
+        }
+      }
+    }, RETRY_BASE_MS);
+
+    this.watcherRetryTimer.unref?.();
+  }
+
   private startWatcher(): void {
     if (this.stopped || this.watcher) return;
 
@@ -448,29 +530,19 @@ export class CloudSyncEngine {
         // timer so it cannot start a duplicate initial sync or be cancelled by initialSync finishing.
         this.watcher?.stop();
         this.watcher = undefined;
+        this.remoteChangeErrored = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-
-        if (!this.stopped && !this.watcherRetryTimer) {
-          this.watcherRetryTimer = setTimeout(() => {
-            this.watcherRetryTimer = undefined;
-            if (this.stopped) return;
-            this.startWatcher();
-
-            if (!this.initialSyncDone && !this.initialSyncRunning) {
-              void this.runInitialSync();
-            } else if (
-              this.initialSyncDone &&
-              (this.dirtyMeta || this.dirtyThreads.size > 0)
-            ) {
-              void this.flushDirty();
-            } else if (this.initialSyncDone) {
-              this.opts.onState('idle');
-            }
-          }, RETRY_BASE_MS);
-
-          this.watcherRetryTimer.unref?.();
-        }
+        this.scheduleWatcherRetry();
+      },
+      onVersionMismatch: message => {
+        // RemoteSyncWatcher stops itself on 426 / version skew; surface the error and retry on a timer
+        // so live sync recovers automatically once a rolling server deploy completes.
+        this.watcher?.stop();
+        this.watcher = undefined;
+        this.remoteChangeErrored = true;
+        this.opts.onState('error', message);
+        this.scheduleWatcherRetry();
       },
       onChange: scope => {
         void this.handleRemoteChange(scope);
@@ -493,19 +565,64 @@ export class CloudSyncEngine {
       const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
       if (this.stopped) return;
 
+      const remoteDocMeta = remoteMeta.documents[DOC_SYNC_META];
+      const cleanInitialDocs: Record<string, string> = {};
+      const dirtyInitialDocs: Record<string, string> = {};
+
+      for (const [name, text] of Object.entries(remoteMeta.documents)) {
+        if (name === DOC_SYNC_META) continue;
+
+        if (this.dirtyDocs.has(name) || this.inflightDocs.has(name)) {
+          dirtyInitialDocs[name] = text;
+        } else {
+          cleanInitialDocs[name] = text;
+        }
+      }
+
+      const cleanInitialNames = new Set(Object.keys(cleanInitialDocs));
+      const dirtyInitialNames = new Set(Object.keys(dirtyInitialDocs));
+
+      if (remoteDocMeta !== undefined) {
+        const parsedRemoteDocMeta = parseDocSyncMeta(remoteDocMeta);
+        cleanInitialDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+          filterDocSyncMeta(parsedRemoteDocMeta, cleanInitialNames),
+        );
+
+        if (dirtyInitialNames.size > 0) {
+          dirtyInitialDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+            filterDocSyncMeta(parsedRemoteDocMeta, dirtyInitialNames),
+          );
+        }
+      }
+
       const imported = await importSyncMeta(
         this.opts.storage,
-        remoteMeta,
+        {...remoteMeta, documents: cleanInitialDocs},
         'merge',
         plainCipher,
       );
 
       await this.logsApplied(imported.logStreams);
 
+      let dirtyImportedDocuments = 0;
+
+      if (dirtyInitialNames.size > 0 && !this.stopped) {
+        const dirtyImported = await importSyncMeta(
+          this.opts.storage,
+          {version: 1, collections: {}, documents: dirtyInitialDocs, logs: {}},
+          'merge',
+          plainCipher,
+          {preferIncoming: false},
+        );
+
+        dirtyImportedDocuments = dirtyImported.documents;
+      }
+
       if (
         imported.records > 0 ||
         imported.documents > 0 ||
-        imported.logEntries > 0
+        imported.logEntries > 0 ||
+        dirtyImportedDocuments > 0
       ) {
         await this.opts.onRemoteApplied('all');
       }
@@ -869,6 +986,19 @@ export class CloudSyncEngine {
           }
         }
 
+        const rawDocMeta = localMeta.documents[DOC_SYNC_META];
+
+        if (rawDocMeta !== undefined && dirtyDocSet.size > 0) {
+          const filtered = filterDocSyncMeta(
+            parseDocSyncMeta(rawDocMeta),
+            dirtyDocSet,
+          );
+
+          if (Object.keys(filtered.docs).length > 0) {
+            scopedDocs[DOC_SYNC_META] = serializeDocSyncMeta(filtered);
+          }
+        }
+
         await this.postGzipJson(API_ROUTES.syncMeta, {
           ...localMeta,
           documents: scopedDocs,
@@ -881,7 +1011,15 @@ export class CloudSyncEngine {
       if (!this.stopped) {
         if (!this.watcher) this.startWatcher();
         this.resetRetry();
-        this.opts.onState('idle');
+
+        if (
+          !this.remoteRetryTimer &&
+          !this.watcherRetryTimer &&
+          !this.remoteChangeErrored
+        ) {
+          this.opts.onState('idle');
+        }
+
         succeeded = true;
       }
     } catch (err) {
@@ -1220,14 +1358,33 @@ export class CloudSyncEngine {
       if (this.stopped) return;
 
       // Protect any document with unsent local edits from being overwritten before flush.
+      const remoteDocMeta = remoteMeta.documents[DOC_SYNC_META];
       const cleanRemoteDocs: Record<string, string> = {};
       const dirtyRemoteDocs: Record<string, string> = {};
 
       for (const [name, text] of Object.entries(remoteMeta.documents)) {
+        if (name === DOC_SYNC_META) continue;
+
         if (this.dirtyDocs.has(name) || this.inflightDocs.has(name)) {
           dirtyRemoteDocs[name] = text;
         } else {
           cleanRemoteDocs[name] = text;
+        }
+      }
+
+      const cleanRemoteNames = new Set(Object.keys(cleanRemoteDocs));
+      const dirtyRemoteNames = new Set(Object.keys(dirtyRemoteDocs));
+
+      if (remoteDocMeta !== undefined) {
+        const parsedRemoteDocMeta = parseDocSyncMeta(remoteDocMeta);
+        cleanRemoteDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+          filterDocSyncMeta(parsedRemoteDocMeta, cleanRemoteNames),
+        );
+
+        if (dirtyRemoteNames.size > 0) {
+          dirtyRemoteDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+            filterDocSyncMeta(parsedRemoteDocMeta, dirtyRemoteNames),
+          );
         }
       }
 
@@ -1241,7 +1398,7 @@ export class CloudSyncEngine {
 
       await this.logsApplied(imported.logStreams);
 
-      if (Object.keys(dirtyRemoteDocs).length > 0 && !this.stopped) {
+      if (dirtyRemoteNames.size > 0 && !this.stopped) {
         await importSyncMeta(
           this.opts.storage,
           {version: 1, collections: {}, documents: dirtyRemoteDocs, logs: {}},
@@ -1382,16 +1539,37 @@ export class CloudSyncEngine {
       }
 
       await this.opts.onRemoteApplied(scope);
+
+      if (this.remoteChangeErrored && !this.stopped) {
+        this.remoteChangeErrored = false;
+        this.resetRemoteRetry();
+        if (!this.watcher) this.startWatcher();
+
+        if (
+          !this.flushRunning &&
+          !this.initialSyncRunning &&
+          !this.retryTimer &&
+          !this.watcherRetryTimer
+        ) {
+          this.opts.onState('idle');
+        }
+      }
     } catch (err) {
       if (this.stopped || isAbortError(err)) return;
       this.pendingRemoteResync = true;
 
       if (err instanceof HttpStatusError && err.status === 401) {
+        this.remoteChangeErrored = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
+        this.scheduleRemoteRetry();
+      } else if (err instanceof HttpStatusError && err.status === 426) {
+        this.remoteChangeErrored = true;
+        this.opts.onState('error', err.message);
+        this.scheduleRemoteRetry();
+      } else {
+        this.scheduleRetry();
       }
-
-      this.scheduleRetry();
     }
   }
 
@@ -1576,11 +1754,18 @@ export class CloudSyncEngine {
               authorization: `Bearer ${this.opts.account.token}`,
               'content-type': 'application/octet-stream',
               'x-werk-origin': this.origin,
+              [API_VERSION_HEADER]: String(HOST_API_VERSION),
             },
             body: Buffer.from(bytes),
             signal: this.ac.signal,
           },
         );
+
+        const hostRefusal = refuseHostVersion(
+          res.headers?.get?.(API_VERSION_HEADER),
+        );
+
+        if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
         if (!res.ok) {
           const text = await res.text().catch(() => '');
@@ -1940,10 +2125,17 @@ export class CloudSyncEngine {
             {
               headers: {
                 authorization: `Bearer ${this.opts.account.token}`,
+                [API_VERSION_HEADER]: String(HOST_API_VERSION),
               },
               signal: this.ac.signal,
             },
           );
+
+          const hostRefusal = refuseHostVersion(
+            res.headers?.get?.(API_VERSION_HEADER),
+          );
+
+          if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
           if (res.status === 404) return undefined;
 
@@ -1994,11 +2186,18 @@ export class CloudSyncEngine {
       const res = await this.fetchImpl(`${this.base}${path}`, {
         headers: {
           authorization: `Bearer ${this.opts.account.token}`,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
           // Lets the server answer with this computer's own folder and worktree paths.
           'x-werk-host-id': this.opts.hostId,
         },
         signal: this.ac.signal,
       });
+
+      const hostRefusal = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');
@@ -2020,10 +2219,17 @@ export class CloudSyncEngine {
           authorization: `Bearer ${this.opts.account.token}`,
           'content-type': 'application/json',
           'x-werk-origin': this.origin,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         },
         body: JSON.stringify(body),
         signal: this.ac.signal,
       });
+
+      const hostRefusal = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');
@@ -2051,10 +2257,17 @@ export class CloudSyncEngine {
           'content-type': 'application/json',
           'content-encoding': 'gzip',
           'x-werk-origin': this.origin,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         },
         body: gz,
         signal: this.ac.signal,
       });
+
+      const hostRefusal = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostRefusal) throw new HttpStatusError(426, hostRefusal);
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');

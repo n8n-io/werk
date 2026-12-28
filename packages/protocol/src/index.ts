@@ -221,7 +221,7 @@ export const UsageRecord = z.object({
   finishedAt: z.number().int().nonnegative().optional(),
   feature: UsageFeature,
   threadId: z.string().optional(),
-  projectId: z.string().optional(),
+  workspaceId: z.string().optional(),
   /** The subagent that made it, when one did. */
   agentId: z.string().optional(),
   /**

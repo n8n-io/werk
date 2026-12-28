@@ -4,7 +4,10 @@ import {
   type MemoryScope,
   memoryScopeKey,
 } from '@n8n-werk/protocol';
-import type {Project, WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
+import type {
+  Workspace,
+  WorkspaceGroup,
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 
 import {host} from '@/lib/host';
@@ -20,19 +23,19 @@ export interface MemoryPlace {
   /** "You", the workspace's name, or "<project> · <workspace>" for a named project. */
   name: string;
   /** The workspace it's named after or sits in; absent for yours. */
-  project?: Project;
+  project?: Workspace;
   /** The named project it belongs to, for a `group` scope. */
   group?: Pick<WorkspaceGroup, 'id' | 'name'>;
 }
 
 /** The memory of one named project: read only by the threads that belong to it. */
 export function groupPlace(
-  project: Project,
+  project: Workspace,
   group: Pick<WorkspaceGroup, 'id' | 'name'>,
 ): MemoryPlace {
   const scope: MemoryScope = {
     kind: 'group',
-    projectId: project.id,
+    workspaceId: project.id,
     groupId: group.id,
   };
 
@@ -55,7 +58,7 @@ export const placeView = (key: string): MemoryView => `scope:${key}`;
  * shared memory. Workspaces with memory off have none, and neither does "No project" (the group `default`).
  */
 export function placesOf(
-  projects: Project[],
+  projects: Workspace[],
   systems: readonly string[] = [],
 ): MemoryPlace[] {
   const out = new Map<string, MemoryPlace>([
@@ -64,7 +67,7 @@ export function placesOf(
 
   for (const p of projects) {
     if (p.memoryOff) continue;
-    const scope: MemoryScope = {kind: 'project', projectId: p.id};
+    const scope: MemoryScope = {kind: 'workspace', workspaceId: p.id};
     const key = memoryScopeKey(scope);
     out.set(key, {key, scope, name: p.name, project: p});
 
@@ -90,11 +93,11 @@ export function placesOf(
  * full entry counts until the Memory page is actually opened so it doesn't compete with initial thread boot.
  */
 export function useMemory(options: {
-  projects: Project[];
-  projectId: string | null;
+  projects: Workspace[];
+  workspaceId: string | null;
   active: boolean;
 }) {
-  const {projects, projectId, active} = options;
+  const {projects, workspaceId, active} = options;
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [pending, setPending] = useState<MemoryProposal[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +173,7 @@ export function useMemory(options: {
     };
   }, [active, refreshAll, refreshPending]);
 
-  const threadProject = projects.find(p => p.id === projectId);
+  const threadProject = projects.find(p => p.id === workspaceId);
 
   return {
     projects,

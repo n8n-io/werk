@@ -38,9 +38,9 @@ function setup() {
   const browserOpened: string[] = [];
   const defaultOpened: string[] = [];
   const store = {
-    activeProjectId: 'p1',
+    activeWorkspaceId: 'p1',
     activeThreadId: 't1',
-    project: () => ({id: 'p1'}),
+    workspace: () => ({id: 'p1'}),
     placement: () => 'local',
     mounts: () => [{name: 'app', path: root}],
     thread: () => ({placement: 'local'}),

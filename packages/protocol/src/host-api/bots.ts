@@ -7,11 +7,11 @@ import {
   MAX_BOT_TEAM_MAX_DEPTH,
   MIN_BOT_TEAM_MAX_DEPTH,
 } from '../settings.ts';
-import {Id, ProjectIconInput} from './inputs.ts';
-import {leastUsed} from './project-icons.ts';
+import {Id, WorkspaceIconInput} from './inputs.ts';
 import {Schedule} from './schedule.ts';
 import {type BotTrigger, BotTriggerInput} from './triggers.ts';
-import type {ProjectIcon} from './types.ts';
+import type {WorkspaceIcon} from './types.ts';
+import {leastUsed} from './workspace-icons.ts';
 
 /**
  * Something a bot does on its own, on a schedule: its prompt goes into the bot's conversation as a message from the
@@ -178,7 +178,7 @@ export const BotInput = z.object({
       'Who the bot is and what it is for, addressed to it: its role, the goals it keeps working towards, what it owns and what it leaves to others, and when to check with the user before acting. E.g. "You look after my money: prices, discounts and tax. Keep my numbers right and say what each one assumes. Ask Scout what the shop code does rather than guessing." It is read before every turn for as long as the bot exists, so never a one-off task ("Review the cart code for the promo"): send that as a message, or make it a routine when it recurs.',
     ),
   /** Absent keeps the current icon, or picks one for a new bot. */
-  icon: ProjectIconInput.optional(),
+  icon: WorkspaceIconInput.optional(),
   /** The colour of its face. Absent keeps the current one, or picks one for a new bot. */
   face: BotFace.optional(),
   /** The shape of its face. Absent keeps the current one; a bot that never had one is an orb. */
@@ -240,10 +240,10 @@ export interface Bot extends Omit<
 > {
   id: string;
   /** Its own place: a project on a folder of its own, hidden from the project lists. */
-  projectId: string;
+  workspaceId: string;
   /** Its one ongoing conversation, made with the bot. */
   threadId: string;
-  icon?: ProjectIcon;
+  icon?: WorkspaceIcon;
   /** Absent only on a bot made before faces, until the host gives it one. */
   face?: BotFace;
   routines: BotRoutine[];

@@ -1,3 +1,7 @@
+import {
+  type AppStateUpdate,
+  appStateClient,
+} from '@n8n-werk/protocol/host-api/app-state-delta';
 import {hostTerminalCall} from '@n8n-werk/protocol/host-api/capabilities';
 import {
   encodeHostError,
@@ -9,10 +13,6 @@ import {
   pushChannels,
 } from '@n8n-werk/protocol/host-api/ipc-channels';
 import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
-import {
-  type WorkspaceUpdate,
-  workspaceClient,
-} from '@n8n-werk/protocol/host-api/workspace-delta';
 import {
   contextBridge,
   type IpcRendererEvent,
@@ -56,11 +56,11 @@ type Listener = (payload: unknown) => void;
 
 /**
  * Hands a push to its listeners; session events come batched into arrays (packages/host/src/event-batcher.ts), and the
- * workspace as changes, which listeners get applied (packages/protocol/src/host-api/workspace-delta.ts).
+ * workspace as changes, which listeners get applied (packages/protocol/src/host-api/app-state-delta.ts).
  */
 function deliver(name: string, payload: unknown, listener: Listener): void {
-  if (name === 'workspaceChanged')
-    void workspace.received(payload as WorkspaceUpdate).then(listener);
+  if (name === 'appStateChanged')
+    void appState.received(payload as AppStateUpdate).then(listener);
   else if (name === 'event' && Array.isArray(payload))
     for (const p of payload) listener(p);
   else listener(payload);
@@ -131,7 +131,7 @@ if (server) {
             }
           }
 
-          if (name === 'workspaceChanged') {
+          if (name === 'appStateChanged') {
             for (const listener of Array.from(
               serverListeners.get('workspaceUpdate') ?? [],
             )) {
@@ -215,16 +215,16 @@ for (const [name, channel] of Object.entries(invokeChannels)) {
             : ipcRenderer.invoke(channel, ...args);
 }
 
-const workspace = workspaceClient(cursor =>
-  (api.getWorkspaceChanges as (c: unknown) => Promise<never>)(cursor),
+const appState = appStateClient(cursor =>
+  (api.getAppStateChanges as (c: unknown) => Promise<never>)(cursor),
 );
 
-api.getWorkspace = () => workspace.get();
+api.getAppState = () => appState.get();
 
-// Forward raw WorkspaceUpdate deltas across contextBridge so the renderer can apply them in its own V8 world
+// Forward raw AppStateUpdate deltas across contextBridge so the renderer can apply them in its own V8 world
 // without structured-cloning the full Workspace on every push.
-api.onWorkspaceUpdate = (listener: Listener) => {
-  const channel = pushChannels.workspaceChanged;
+api.onAppStateUpdate = (listener: Listener) => {
+  const channel = pushChannels.appStateChanged;
   const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
   ipcRenderer.on(channel, handler);
   let fromServer = serverListeners.get('workspaceUpdate');

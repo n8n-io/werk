@@ -32,23 +32,23 @@ test('scriptsHandlers creates, updates, runs, stops, and deletes scripts and hoo
   const changed: string[] = [];
   events.subscribe((name, payload) => {
     if (name === 'scriptsChanged') {
-      changed.push((payload as {projectId: string}).projectId);
+      changed.push((payload as {workspaceId: string}).workspaceId);
     }
   });
 
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'Test Project',
     sources: [{kind: 'folder', path: workDir}],
   });
 
   const place: Place = {
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: null,
     placement: 'local',
   };
 
-  const runner = new ScriptRunner(store, projectId =>
-    events.push('scriptsChanged', {projectId}),
+  const runner = new ScriptRunner(store, workspaceId =>
+    events.push('scriptsChanged', {workspaceId}),
   );
 
   const ctx = {store, scripts: runner, events} as unknown as AppContext;
@@ -204,19 +204,19 @@ test('runHooksForTrigger queues burst events FIFO without killing in-flight hook
   const store = await WorkspaceStore.open(null, dir);
   const events = new HostEvents();
 
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'Burst Project',
     sources: [{kind: 'folder', path: workDir}],
   });
 
   const place: Place = {
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: null,
     placement: 'local',
   };
 
-  const runner = new ScriptRunner(store, projectId =>
-    events.push('scriptsChanged', {projectId}),
+  const runner = new ScriptRunner(store, workspaceId =>
+    events.push('scriptsChanged', {workspaceId}),
   );
 
   const ctx = {store, scripts: runner, events} as unknown as AppContext;

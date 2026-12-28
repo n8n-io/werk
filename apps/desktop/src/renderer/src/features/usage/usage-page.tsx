@@ -2,7 +2,7 @@ import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
   AppSettings,
   UsageHourlyEntry,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
@@ -20,8 +20,8 @@ import {Page, PageHeader, PageTitle} from '@/components/page';
 import {Pager} from '@/components/pager';
 import {usePage} from '@/components/use-page';
 import {BotFace} from '@/features/bots/bot-face';
-import {ProjectGlyph} from '@/features/projects';
 import {isSubscriptionCredential} from '@/features/settings/credential-state';
+import {ProjectGlyph} from '@/features/workspaces';
 import {subscriptionCostNote, usd, usdCents} from '@/lib/cost';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
@@ -142,7 +142,7 @@ interface UsageProps {
   hourlyEntries?: readonly UsageHourlyEntry[] | null;
   error: string | null;
   hourlyError?: string | null;
-  workspace: Workspace;
+  workspace: AppState;
   bots: readonly Bot[];
   settings?: AppSettings | null;
   onClose?: () => void;
@@ -231,7 +231,7 @@ function Explorer({
   }, [settings]);
 
   const [range, setRange] = useState<Range>('30');
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const [workspaceId, setProjectId] = useState<string | null>(null);
   const [botId, setBotId] = useState<string | null>(null);
   const [modelName, setModelName] = useState<string | null>(null);
   const [kind, setKind] = useState<UsageKind | null>(null);
@@ -246,14 +246,16 @@ function Explorer({
   const hourly = isHourlyRange(range);
 
   const userProjects = useMemo(() => {
-    const botProjectIds = new Set(bots.map(b => b.projectId));
+    const botProjectIds = new Set(bots.map(b => b.workspaceId));
 
-    return workspace.projects.filter(p => !p.botId && !botProjectIds.has(p.id));
-  }, [workspace.projects, bots]);
+    return workspace.workspaces.filter(
+      p => !p.botId && !botProjectIds.has(p.id),
+    );
+  }, [workspace.workspaces, bots]);
 
   const lookup = useMemo(() => {
     const byId = new Map(bots.map(b => [b.id, b]));
-    const projects = new Map(workspace.projects.map(p => [p.id, p]));
+    const projects = new Map(workspace.workspaces.map(p => [p.id, p]));
     const threads = new Map(workspace.threads.map(t => [t.id, t]));
     const models = new Map<string, string>();
     for (const e of entries)
@@ -293,7 +295,7 @@ function Explorer({
     buckets,
   } = useMemo(() => {
     const recent = hourlyEntries ?? [];
-    const baseFilters: UsageFilters = {projectId, botId, modelName};
+    const baseFilters: UsageFilters = {workspaceId, botId, modelName};
     const scopedDaily = filterUsageEntries(entries, baseFilters);
     const pickedDaily = kind
       ? filterUsageEntries(scopedDaily, {kind})
@@ -353,7 +355,7 @@ function Explorer({
     selected,
     entries,
     hourlyEntries,
-    projectId,
+    workspaceId,
     botId,
     modelName,
     kind,
@@ -377,7 +379,7 @@ function Explorer({
 
   const {visible, pager, reset} = usePage(filteredThreads, 8);
 
-  const filters: UsageFilters = {projectId, botId, modelName, kind};
+  const filters: UsageFilters = {workspaceId, botId, modelName, kind};
   const anyFilters = hasActiveFilters(filters);
 
   const clearFilters = () => {
@@ -389,7 +391,7 @@ function Explorer({
     reset();
   };
 
-  const selectProject = (nextId: string | null) => {
+  const selectWorkspace = (nextId: string | null) => {
     setProjectId(nextId);
     setBotId(null);
     setSelected(null);
@@ -476,13 +478,13 @@ function Explorer({
     const tabs: {id: BreakdownDimension; label: string; count: number}[] = [];
     if (!modelName && b.models.length > 0)
       tabs.push({id: 'models', label: 'Models', count: b.models.length});
-    if (!projectId && !botId && b.projects.length > 0)
+    if (!workspaceId && !botId && b.projects.length > 0)
       tabs.push({
         id: 'projects',
         label: 'Workspaces',
         count: b.projects.length,
       });
-    if (!botId && !projectId && b.bots.length > 0)
+    if (!botId && !workspaceId && b.bots.length > 0)
       tabs.push({id: 'bots', label: 'Bots', count: activeBots.length});
     if (kindSlices.length > 0)
       tabs.push({id: 'kinds', label: 'Call kinds', count: kindSlices.length});
@@ -490,7 +492,7 @@ function Explorer({
     return tabs;
   }, [
     modelName,
-    projectId,
+    workspaceId,
     botId,
     b.models.length,
     b.projects.length,
@@ -563,7 +565,7 @@ function Explorer({
   const k = kind ? kindInfo(kind) : null;
   const scopeParts: string[] = [];
   if (botId) scopeParts.push(lookup.names.bot(botId));
-  else if (projectId) scopeParts.push(lookup.names.project(projectId));
+  else if (workspaceId) scopeParts.push(lookup.names.project(workspaceId));
   if (modelName) scopeParts.push(modelName);
   if (k) scopeParts.push(k.label);
 
@@ -664,16 +666,16 @@ function Explorer({
             kinds={navAll.kinds}
             workspaceProjects={userProjects}
             workspaceBots={bots}
-            projectId={projectId}
+            workspaceId={workspaceId}
             botId={botId}
             modelName={modelName}
             kind={kind}
             projectIcon={id => lookup.project(id)?.icon}
-            projectName={lookup.names.project}
+            workspaceName={lookup.names.project}
             botName={lookup.names.bot}
             renderBotFace={botFace}
             hasReset={anyFilters || selected !== null}
-            onProjectChange={selectProject}
+            onProjectChange={selectWorkspace}
             onBotChange={selectBot}
             onModelChange={selectModel}
             onKindChange={selectKind}
@@ -923,7 +925,7 @@ function Explorer({
                       onClick={() => {
                         if (activeTab.id === 'models') selectModel(row.id);
                         else if (activeTab.id === 'projects')
-                          selectProject(row.id);
+                          selectWorkspace(row.id);
                         else selectBot(row.id);
                       }}
                     />
@@ -1075,7 +1077,7 @@ function Explorer({
             ) : (
               <div className="divide-y divide-hairline-soft">
                 {visible.map(t => {
-                  const p = lookup.project(t.projectId);
+                  const p = lookup.project(t.workspaceId);
                   const isDeleted = t.id !== NO_THREAD && !lookup.thread(t.id);
                   const dreaming = t.id === NO_THREAD;
                   const model = dreaming

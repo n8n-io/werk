@@ -190,7 +190,7 @@ export interface BotsDeps {
   documents: DocumentStore;
   /** Makes the bot's place (a project on a folder of its own) and its conversation; returns their ids. */
   makePlace(bot: {id: string; name: string; input: BotInput}): {
-    projectId: string;
+    workspaceId: string;
     threadId: string;
     /** The icon its place got, picked for it when the input had none. */
     icon?: Bot['icon'];
@@ -303,12 +303,68 @@ export class Bots {
       }),
     };
 
-    // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
-    if (file.bots.some(b => !b.face)) {
-      for (const bot of file.bots) {
-        bot.face ??= randomBotFace(file.bots.map(b => b.face));
+    // Migrate legacy bots: face assignment, workspaceId -> workspaceId, and trigger match.project -> match.workspace.
+    let migrated = false;
+
+    for (const bot of file.bots) {
+      if (!bot.face) {
+        bot.face = randomBotFace(file.bots.map(b => b.face));
+        migrated = true;
       }
 
+      if (!Array.isArray(bot.mcpServers)) {
+        bot.mcpServers = [];
+        migrated = true;
+      }
+
+      const legacy = bot as StoredBot & {projectId?: string};
+
+      if (legacy.projectId !== undefined) {
+        if (!bot.workspaceId) bot.workspaceId = legacy.projectId;
+        delete (legacy as {projectId?: string}).projectId;
+        migrated = true;
+      }
+
+      if (Array.isArray(bot.triggers)) {
+        for (const t of bot.triggers) {
+          const match = (
+            t.when && typeof t.when === 'object' && 'match' in t.when
+              ? t.when.match
+              : undefined
+          ) as Record<string, unknown> | undefined;
+
+          if (match && 'project' in match) {
+            if (!('workspace' in match)) match.workspace = match.project;
+            delete match.project;
+            migrated = true;
+          }
+        }
+      }
+
+      if (Array.isArray(bot.rules)) {
+        for (const rule of bot.rules) {
+          const m = (rule as unknown as {match?: Record<string, unknown>})
+            ?.match;
+
+          if (!m || typeof m !== 'object') continue;
+
+          if (m.kind === 'external' && 'project' in m && !('workspace' in m)) {
+            m.workspace = m.project;
+            delete m.project;
+            migrated = true;
+          } else if (
+            m.kind === 'app' &&
+            (m.scope === 'project' || m.domain === 'project')
+          ) {
+            if (m.scope === 'project') m.scope = 'workspace';
+            if (m.domain === 'project') m.domain = 'workspace';
+            migrated = true;
+          }
+        }
+      }
+    }
+
+    if (migrated) {
       await this.doc.write(file, 2);
     }
 
@@ -637,8 +693,8 @@ export class Bots {
   }
 
   /** The bot that lives in this project, if any. */
-  ofProject(projectId: string): StoredBot | undefined {
-    return this.find(b => b.projectId === projectId);
+  ofWorkspace(workspaceId: string): StoredBot | undefined {
+    return this.find(b => b.workspaceId === workspaceId);
   }
 
   save(id: string | null, input: BotInput): Bot {
@@ -734,7 +790,7 @@ export class Bots {
       // None listed means every workspace, so an empty list isn't kept.
       ...(workspaces?.length && {workspaces: [...new Set(workspaces)]}),
       id: botId,
-      projectId: place.projectId,
+      workspaceId: place.workspaceId,
       threadId: place.threadId,
       routines,
       ...(triggers.length > 0 && {triggers}),

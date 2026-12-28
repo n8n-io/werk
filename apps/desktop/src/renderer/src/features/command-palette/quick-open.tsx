@@ -49,7 +49,7 @@ export function QuickOpen({
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
-  onSwitchProject?: (projectId: string) => void;
+  onSwitchProject?: (workspaceId: string) => void;
   /** The current project's local checkouts (main branch + local worktrees), when it has worktrees to switch between. */
   places?: readonly QuickOpenPlace[];
   /** The active checkout's worktree id, or null for the project's main local checkout. */

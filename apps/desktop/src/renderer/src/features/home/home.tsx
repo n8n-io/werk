@@ -5,7 +5,7 @@ import type {
 } from '@n8n-werk/protocol';
 import type {
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -41,9 +41,9 @@ import {N8nOnlyBadge} from '@/features/mcp/n8n-only';
 import {isN8nOnlyClient} from '@/features/mcp/sign-in-clients';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
-import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {ProjectGlyph} from '@/features/workspaces';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {subscribeTheme} from '@/lib/theme';
@@ -66,7 +66,7 @@ export function StartError({
   card?: ReactNode;
   /** The card says it all and has the only way out, e.g. deleting a broken worktree: no heading, no settings or project button. */
   standalone?: boolean;
-  source: 'project' | 'settings' | 'cloud' | 'thread' | null;
+  source: 'workspace' | 'settings' | 'cloud' | 'thread' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
   onRetry?: () => void;
@@ -98,7 +98,7 @@ export function StartError({
           {card && <div className="w-full max-w-[560px] text-left">{card}</div>}
         </>
       )}
-      {standalone ? null : source === 'project' ? (
+      {standalone ? null : source === 'workspace' ? (
         <Button
           onClick={onEditProject}
           className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
@@ -563,7 +563,7 @@ function PlacePicker({
   onPlace,
   onNewWorktree,
 }: {
-  project: Project;
+  project: Workspace;
   worktreeId: string | null;
   placement: Placement;
   groupId?: string;
@@ -701,7 +701,7 @@ export function NewThread({
   onPlace,
   onNewWorktree,
 }: {
-  project: Project;
+  project: Workspace;
   /** The workspace's project the thread is started in with no worktree: named in place of the place picker. */
   groupName?: string;
   /** The worktree the new thread starts in, or null for the main checkout. */
@@ -720,8 +720,8 @@ export function NewThread({
   /** Opens Settings on the MCP tab. */
   onOpenMcpSettings: () => void;
   /** Projects the thread could start in instead; picking one starts it there. */
-  projects: Project[];
-  onProject: (projectId: string) => void;
+  projects: Workspace[];
+  onProject: (workspaceId: string) => void;
   /** Opens the form for a new project. */
   onNewProject: () => void;
   /** The composer, with the line saying where the thread works under it. */
@@ -806,7 +806,7 @@ export function NewThread({
             {...(() => {
               const own = threads.filter(
                 t =>
-                  t.projectId === project.id &&
+                  t.workspaceId === project.id &&
                   t.archivedAt === null &&
                   !t.automationId &&
                   !t.reviewOf &&

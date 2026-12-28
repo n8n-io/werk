@@ -5,11 +5,11 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
-import {MAX_PROJECT_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
+import {MAX_WORKSPACE_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
-import {threadProjectHost} from '../src/worktrees/thread-project.ts';
+import {threadWorkspaceHost} from '../src/worktrees/thread-workspace.ts';
 
 async function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-project-'));
@@ -26,12 +26,12 @@ async function setup() {
   const fixDir = path.join(rokuraDir, '.worktrees', 'fix');
   mkdirSync(fixDir, {recursive: true});
 
-  const data = store.createProject({
+  const data = store.createWorkspace({
     name: 'Data Exploration',
     sources: [{kind: 'folder', path: dataDir}],
   });
 
-  const rokura = store.createProject({
+  const rokura = store.createWorkspace({
     name: 'rokura',
     sources: [{kind: 'folder', path: rokuraDir}],
   });
@@ -59,9 +59,9 @@ async function setup() {
       },
       invalidate: (id: string) => calls.push(`invalidate ${id}`),
     },
-    activate: (projectId: string, threadId: string) => {
-      store.setActive(projectId, threadId);
-      calls.push(`activate ${projectId} ${threadId}`);
+    activate: (workspaceId: string, threadId: string) => {
+      store.setActive(workspaceId, threadId);
+      calls.push(`activate ${workspaceId} ${threadId}`);
     },
     broadcastWorkspace: () => calls.push('workspace'),
     broadcastSession: () => calls.push('session'),
@@ -72,10 +72,10 @@ async function setup() {
 
 test("a path in another project names it; the thread's own and unknown ones don't", async () => {
   const {ctx, thread, dataDir, rokuraDir} = await setup();
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   assert.deepEqual(host.placeOf(path.join(rokuraDir, 'src/new-file.ts')), {
-    kind: 'project',
+    kind: 'workspace',
     path: path.join(rokuraDir, 'src/new-file.ts'),
     name: 'Rokura',
     here: 'the Data Exploration workspace',
@@ -89,7 +89,7 @@ test("a path in another project names it; the thread's own and unknown ones don'
 test('the deepest folder wins: a worktree inside its repository is that worktree', async () => {
   const {store, ctx, rokura, fixDir, rokuraDir} = await setup();
   const t = store.createThread(rokura.id, 'Fix login', 'model-1');
-  const host = threadProjectHost(ctx, t.id);
+  const host = threadWorkspaceHost(ctx, t.id);
 
   assert.deepEqual(host.placeOf(path.join(fixDir, 'a.ts')), {
     kind: 'worktree',
@@ -104,13 +104,13 @@ test('the deepest folder wins: a worktree inside its repository is that worktree
 
 test('plan names both projects and refuses the one the thread is in', async () => {
   const {ctx, thread, rokuraDir} = await setup();
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   assert.deepEqual(
-    {...(await host.plan({action: 'move', to: 'ROKURA'})), projectId: '…'},
+    {...(await host.plan({action: 'move', to: 'ROKURA'})), workspaceId: '…'},
     {
       action: 'move',
-      projectId: '…',
+      workspaceId: '…',
       from: 'Data Exploration',
       to: 'Rokura',
       folders: [rokuraDir],
@@ -130,14 +130,14 @@ test('plan names both projects and refuses the one the thread is in', async () =
 
 test('moving points the thread, its sandbox and the open view at the new project', async () => {
   const {store, ctx, thread, rokura, rokuraDir, calls} = await setup();
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   const text = await host.apply({
-    domain: 'project',
+    domain: 'workspace',
     ...(await host.plan({action: 'move', to: 'rokura'})),
   });
 
-  assert.equal(store.thread(thread.id)?.projectId, rokura.id);
+  assert.equal(store.thread(thread.id)?.workspaceId, rokura.id);
   assert.equal(store.thread(thread.id)?.worktreeId, null);
   assert.equal(store.activeThreadId, thread.id);
   assert.deepEqual(calls, [
@@ -155,10 +155,10 @@ test("a thread that isn't open moves without opening it", async () => {
   const {store, ctx, data, thread, calls} = await setup();
   const other = store.createThread(data.id, 'Other', 'model-1');
   store.setActive(data.id, other.id);
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   await host.apply({
-    domain: 'project',
+    domain: 'workspace',
     ...(await host.plan({action: 'move', to: 'rokura'})),
   });
 
@@ -173,23 +173,23 @@ test('a failed sandbox move leaves the thread where it was', async () => {
     throw new Error('bad folder');
   };
 
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   await assert.rejects(
     host.apply({
-      domain: 'project',
+      domain: 'workspace',
       ...(await host.plan({action: 'move', to: 'rokura'})),
     }),
     /Couldn't move this thread: bad folder/,
   );
 
-  assert.equal(store.thread(thread.id)?.projectId, data.id);
+  assert.equal(store.thread(thread.id)?.workspaceId, data.id);
 });
 
 test('create plans a new local project, validates paths, and defaults the name', async () => {
   const {ctx, thread, rokuraDir} = await setup();
   const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'new-proj-')));
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   assert.deepEqual(await host.plan({action: 'create', dirs: [newDir]}), {
     action: 'create',
@@ -243,22 +243,22 @@ test('create registers a project without moving, or with moving when requested',
   const {store, ctx, data, thread, calls} = await setup();
   const dirA = realpathSync(mkdtempSync(path.join(tmpdir(), 'alpha-')));
   const dirB = realpathSync(mkdtempSync(path.join(tmpdir(), 'beta-')));
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   const stayText = await host.apply({
-    domain: 'project',
+    domain: 'workspace',
     ...(await host.plan({action: 'create', name: 'Alpha', dirs: [dirA]})),
   });
 
-  const alpha = store.projects.find(p => p.name === 'Alpha');
+  const alpha = store.workspaces.find(p => p.name === 'Alpha');
   assert.ok(alpha);
-  assert.equal(store.thread(thread.id)?.projectId, data.id);
+  assert.equal(store.thread(thread.id)?.workspaceId, data.id);
   assert.match(stayText, /Added the Alpha workspace/);
   assert.match(stayText, /stays in Data Exploration/);
   assert.ok(calls.includes('workspace'));
 
   const moveText = await host.apply({
-    domain: 'project',
+    domain: 'workspace',
     ...(await host.plan({
       action: 'create',
       name: 'Beta',
@@ -267,9 +267,9 @@ test('create registers a project without moving, or with moving when requested',
     })),
   });
 
-  const beta = store.projects.find(p => p.name === 'Beta');
+  const beta = store.workspaces.find(p => p.name === 'Beta');
   assert.ok(beta);
-  assert.equal(store.thread(thread.id)?.projectId, beta.id);
+  assert.equal(store.thread(thread.id)?.workspaceId, beta.id);
   assert.match(moveText, /Added the Beta workspace/);
   assert.match(moveText, /now in the Beta workspace/);
 });
@@ -278,7 +278,7 @@ test('create respects cloud-only mode and supports git repos', async () => {
   const {store, ctx, thread} = await setup();
   (ctx as {env?: {cloudOnly?: boolean}}).env = {cloudOnly: true};
   const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cloud-deny-')));
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   await assert.rejects(
     async () => host.plan({action: 'create', dirs: [newDir]}),
@@ -306,8 +306,8 @@ test('create respects cloud-only mode and supports git repos', async () => {
     canMove: false,
   });
 
-  const text = await host.apply({domain: 'project', ...plan});
-  const created = store.projects.find(p => p.name === 'N8n');
+  const text = await host.apply({domain: 'workspace', ...plan});
+  const created = store.workspaces.find(p => p.name === 'N8n');
   assert.ok(created);
   assert.equal(created.sources[0]?.kind, 'repo');
   assert.match(text, /Added the N8n workspace/);
@@ -316,7 +316,7 @@ test('create respects cloud-only mode and supports git repos', async () => {
 test('show includes current workspace settings and update applies changes', async () => {
   const {store, ctx, data, thread} = await setup();
   const extraDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'extra-')));
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   const shown = host.show();
   assert.match(shown, /Data Exploration workspace/);
@@ -340,10 +340,10 @@ test('show includes current workspace settings and update applies changes', asyn
   assert.equal(plan.to, 'Analytics');
   assert.equal(plan.changes?.length, 8);
 
-  const result = await host.apply({domain: 'project', ...plan});
+  const result = await host.apply({domain: 'workspace', ...plan});
   assert.match(result, /Updated Analytics's settings/);
 
-  const updated = store.project(data.id)!;
+  const updated = store.workspace(data.id)!;
   assert.equal(updated.name, 'Analytics');
   assert.deepEqual(updated.icon, {
     glyph: 'rocket',
@@ -393,8 +393,8 @@ test('show includes current workspace settings and update applies changes', asyn
   // An older Lucide name works, and a saved name Lucide dropped becomes the stack on a color-only change.
   const aliasPlan = await host.plan({action: 'update', icon: {glyph: 'home'}});
   assert.equal(aliasPlan.update?.icon?.glyph, 'home');
-  const current = store.project(data.id)!;
-  store.updateProject(data.id, {
+  const current = store.workspace(data.id)!;
+  store.updateWorkspace(data.id, {
     name: current.name,
     sources: current.sources,
     icon: {glyph: 'dropped-icon', color: 'blue'},
@@ -408,7 +408,7 @@ test('show includes current workspace settings and update applies changes', asyn
   assert.equal(droppedPlan.update?.icon?.glyph, 'stack');
 
   // A saved name in another case is the same icon, so a color-only change keeps it.
-  store.updateProject(data.id, {
+  store.updateWorkspace(data.id, {
     name: current.name,
     sources: current.sources,
     icon: {glyph: 'Rocket', color: 'blue'},
@@ -470,7 +470,7 @@ test('update supports custom image icons from relative/absolute paths and data U
     },
   };
 
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
 
   // 1. Relative SVG path inside workspace.
   const svgPlan = await host.plan({action: 'update', icon: {image: svgRel}});
@@ -484,9 +484,9 @@ test('update supports custom image icons from relative/absolute paths and data U
 
   assert.equal(svgPlan.update?.icon?.background, undefined);
 
-  await host.apply({domain: 'project', ...svgPlan});
+  await host.apply({domain: 'workspace', ...svgPlan});
   assert.match(
-    store.project(data.id)?.icon?.image ?? '',
+    store.workspace(data.id)?.icon?.image ?? '',
     /^data:image\/svg\+xml;base64,/,
   );
 
@@ -506,9 +506,9 @@ test('update supports custom image icons from relative/absolute paths and data U
   assert.equal(pngPlan.changes?.[0]?.after, 'Custom image (icon.png)');
   assert.match(pngPlan.update?.icon?.image ?? '', /^data:image\/png;base64,/);
 
-  await host.apply({domain: 'project', ...pngPlan});
+  await host.apply({domain: 'workspace', ...pngPlan});
   assert.match(
-    store.project(data.id)?.icon?.image ?? '',
+    store.workspace(data.id)?.icon?.image ?? '',
     /^data:image\/png;base64,/,
   );
 
@@ -517,8 +517,8 @@ test('update supports custom image icons from relative/absolute paths and data U
   const urlPlan = await host.plan({action: 'update', icon: {image: dataUrl}});
   assert.equal(urlPlan.changes?.[0]?.after, 'Custom image (data URL)');
   assert.equal(urlPlan.update?.icon?.image, dataUrl);
-  await host.apply({domain: 'project', ...urlPlan});
-  assert.equal(store.project(data.id)?.icon?.image, dataUrl);
+  await host.apply({domain: 'workspace', ...urlPlan});
+  assert.equal(store.workspace(data.id)?.icon?.image, dataUrl);
 
   // 4. Switching back to a glyph clears the stale image field cleanly.
   const glyphPlan = await host.plan({
@@ -531,17 +531,17 @@ test('update supports custom image icons from relative/absolute paths and data U
   assert.equal(glyphPlan.update?.icon?.color, 'teal');
   assert.equal(glyphPlan.changes?.[0]?.before, 'Custom image');
   assert.equal(glyphPlan.changes?.[0]?.after, 'rocket (teal)');
-  await host.apply({domain: 'project', ...glyphPlan});
-  assert.equal(store.project(data.id)?.icon?.image, undefined);
-  assert.equal(store.project(data.id)?.icon?.glyph, 'rocket');
+  await host.apply({domain: 'workspace', ...glyphPlan});
+  assert.equal(store.workspace(data.id)?.icon?.image, undefined);
+  assert.equal(store.workspace(data.id)?.icon?.glyph, 'rocket');
 
   // 5. Explicitly removing image with image: null restores glyph/color.
   await host.apply({
-    domain: 'project',
+    domain: 'workspace',
     ...(await host.plan({action: 'update', icon: {image: pngAbs}})),
   });
 
-  assert.ok(store.project(data.id)?.icon?.image);
+  assert.ok(store.workspace(data.id)?.icon?.image);
   const removeImgPlan = await host.plan({
     action: 'update',
     icon: {image: null},
@@ -549,14 +549,14 @@ test('update supports custom image icons from relative/absolute paths and data U
 
   assert.equal(removeImgPlan.update?.icon?.image, undefined);
   assert.equal(removeImgPlan.update?.icon?.glyph, 'rocket');
-  await host.apply({domain: 'project', ...removeImgPlan});
-  assert.equal(store.project(data.id)?.icon?.image, undefined);
+  await host.apply({domain: 'workspace', ...removeImgPlan});
+  assert.equal(store.workspace(data.id)?.icon?.image, undefined);
 
   // 6. Resetting to null clears icon completely.
   const resetPlan = await host.plan({action: 'update', icon: null});
   assert.equal(resetPlan.update?.icon, null);
-  await host.apply({domain: 'project', ...resetPlan});
-  assert.equal(store.project(data.id)?.icon, undefined);
+  await host.apply({domain: 'workspace', ...resetPlan});
+  assert.equal(store.workspace(data.id)?.icon, undefined);
 
   // 7. Validation errors: missing file, unsupported format, bad data URL, oversized SVG.
   await assert.rejects(
@@ -581,7 +581,7 @@ test('update supports custom image icons from relative/absolute paths and data U
     /Unsupported image data URL/,
   );
 
-  const hugeSvg = `<svg xmlns="http://www.w3.org/2000/svg">${'a'.repeat(MAX_PROJECT_IMAGE_CHARS)}</svg>`;
+  const hugeSvg = `<svg xmlns="http://www.w3.org/2000/svg">${'a'.repeat(MAX_WORKSPACE_IMAGE_CHARS)}</svg>`;
   const hugeSvgPath = path.join(dataDir, 'huge.svg');
   writeFileSync(hugeSvgPath, hugeSvg);
   await assert.rejects(
@@ -592,13 +592,13 @@ test('update supports custom image icons from relative/absolute paths and data U
 
 test('update adds, updates, removes, and validates workspace scripts and hooks', async () => {
   const {store, ctx, data, thread} = await setup();
-  const removedItems: Array<{projectId: string; id: string}> = [];
+  const removedItems: Array<{workspaceId: string; id: string}> = [];
   const pushedEvents: Array<{type: string; payload: unknown}> = [];
   let commitRefreshes = 0;
 
   (ctx as unknown as Record<string, unknown>).scripts = {
-    removeItem: (projectId: string, id: string) =>
-      removedItems.push({projectId, id}),
+    removeItem: (workspaceId: string, id: string) =>
+      removedItems.push({workspaceId, id}),
   };
 
   (ctx as unknown as Record<string, unknown>).events = {
@@ -612,7 +612,7 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
     },
   };
 
-  const host = threadProjectHost(ctx, thread.id);
+  const host = threadWorkspaceHost(ctx, thread.id);
   assert.match(host.show(), /- Scripts: \(none\)/);
   assert.match(host.show(), /- Hooks: \(none\)/);
 
@@ -632,15 +632,15 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
     {label: 'Hooks', after: 'On worktree create: pnpm install'},
   ]);
 
-  await host.apply({domain: 'project', ...addPlan});
-  const savedScripts = store.project(data.id)?.scripts ?? [];
-  const savedHooks = store.project(data.id)?.hooks ?? [];
+  await host.apply({domain: 'workspace', ...addPlan});
+  const savedScripts = store.workspace(data.id)?.scripts ?? [];
+  const savedHooks = store.workspace(data.id)?.hooks ?? [];
   assert.equal(savedScripts.length, 2);
   assert.equal(savedHooks.length, 1);
   assert.equal(savedHooks[0]?.enabled, true);
   assert.equal(commitRefreshes, 1);
   assert.deepEqual(pushedEvents, [
-    {type: 'scriptsChanged', payload: {projectId: data.id}},
+    {type: 'scriptsChanged', payload: {workspaceId: data.id}},
   ]);
 
   const shown = host.show();
@@ -701,15 +701,15 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
     'On worktree create: pnpm install (disabled)',
   );
 
-  await host.apply({domain: 'project', ...editPlan});
-  const afterEditScripts = store.project(data.id)?.scripts ?? [];
-  const afterEditHooks = store.project(data.id)?.hooks ?? [];
+  await host.apply({domain: 'workspace', ...editPlan});
+  const afterEditScripts = store.workspace(data.id)?.scripts ?? [];
+  const afterEditHooks = store.workspace(data.id)?.hooks ?? [];
   assert.equal(afterEditScripts.length, 1);
   assert.equal(afterEditScripts[0]?.id, devId);
   assert.equal(afterEditScripts[0]?.command, 'pnpm desktop');
   assert.equal(afterEditHooks[0]?.id, hookId);
   assert.equal(afterEditHooks[0]?.enabled, false);
-  assert.deepEqual(removedItems, [{projectId: data.id, id: testId}]);
+  assert.deepEqual(removedItems, [{workspaceId: data.id, id: testId}]);
   assert.equal(commitRefreshes, 2);
 
   // 4. Validation errors.
@@ -754,12 +754,12 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
 
   // 5. Clearing both lists removes scripts and hooks cleanly.
   const clearPlan = await host.plan({action: 'update', scripts: [], hooks: []});
-  await host.apply({domain: 'project', ...clearPlan});
-  assert.equal(store.project(data.id)?.scripts, undefined);
-  assert.equal(store.project(data.id)?.hooks, undefined);
+  await host.apply({domain: 'workspace', ...clearPlan});
+  assert.equal(store.workspace(data.id)?.scripts, undefined);
+  assert.equal(store.workspace(data.id)?.hooks, undefined);
   assert.deepEqual(removedItems, [
-    {projectId: data.id, id: testId},
-    {projectId: data.id, id: devId},
-    {projectId: data.id, id: hookId},
+    {workspaceId: data.id, id: testId},
+    {workspaceId: data.id, id: devId},
+    {workspaceId: data.id, id: hookId},
   ]);
 });

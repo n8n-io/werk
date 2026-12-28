@@ -5,7 +5,7 @@ mock.module('@/features/hub', {
   exports: {isHubView: () => true},
 });
 
-mock.module('@/features/projects', {
+mock.module('@/features/workspaces', {
   exports: {PROJECT_TABS: [{id: 'general'}]},
 });
 

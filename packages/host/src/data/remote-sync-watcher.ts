@@ -1,4 +1,9 @@
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  refuseHostVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 export type RemoteSyncScope =
   | 'all'
@@ -15,6 +20,8 @@ export interface RemoteSyncWatcherOptions {
   onChange: (scope: RemoteSyncScope) => void;
   /** Called if the cloud server rejects the session with HTTP 401. */
   onUnauthorized?: () => void;
+  /** Called if the cloud server rejects the client with HTTP 426 or an incompatible API version. */
+  onVersionMismatch?: (message: string) => void;
   /** Client origin id (matching `RemoteStorage.origin`); frames from this origin are ignored. */
   origin?: string;
   /** Debounce window (ms) for coalescing bursty SSE pushes (default: 200). */
@@ -159,8 +166,8 @@ export class RemoteSyncWatcher {
           return;
         }
 
-        // Format 2: legacy `/api/events` frame `{name: 'workspace' | 'settings' | 'session', ...}`
-        if (parsed.name === 'workspace') {
+        // Format 2: legacy `/api/events` frame `{name: 'appStateChanged' | 'workspace' | 'settings' | 'session', ...}`
+        if (parsed.name === 'appStateChanged' || parsed.name === 'workspace') {
           this.scheduleChange('workspace');
 
           return;
@@ -186,7 +193,7 @@ export class RemoteSyncWatcher {
     }
 
     // Legacy SSE `event:` header fallback.
-    if (eventName === 'workspace') {
+    if (eventName === 'appStateChanged' || eventName === 'workspace') {
       this.scheduleChange('workspace');
     } else if (eventName === 'settings') {
       this.scheduleChange('documents');
@@ -210,14 +217,44 @@ export class RemoteSyncWatcher {
           headers: {
             authorization: `Bearer ${this.options.token}`,
             accept: 'text/event-stream',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
             ...(this.options.origin && {'x-loop-origin': this.options.origin}),
           },
           signal: ac.signal,
         });
 
         if (res.status === 401) {
+          void res.body?.cancel();
+          ac.abort();
           this.stopped = true;
           this.options.onUnauthorized?.();
+
+          return;
+        }
+
+        const versionError = refuseHostVersion(
+          res.headers?.get?.(API_VERSION_HEADER),
+        );
+
+        if (res.status === 426 || versionError) {
+          let message = versionError ?? undefined;
+
+          if (!message) {
+            const payload = (await res.json().catch(() => null)) as {
+              error?: unknown;
+            } | null;
+
+            message =
+              typeof payload?.error === 'string' && payload.error.trim()
+                ? payload.error
+                : 'Client or server version mismatch (HTTP 426). Update n8n Werk to continue syncing.';
+          } else {
+            void res.body?.cancel();
+          }
+
+          ac.abort();
+          this.stopped = true;
+          this.options.onVersionMismatch?.(message);
 
           return;
         }

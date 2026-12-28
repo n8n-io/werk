@@ -49,7 +49,7 @@ function visible(l: NavLocation): string {
   if (front?.kind === 'usage') return JSON.stringify({...where, usage: true});
 
   // A project page stays where it is while settings is open over it.
-  const editor = coverOf(l.view, 'project')?.editor;
+  const editor = coverOf(l.view, 'workspace')?.editor;
 
   const page = editor
     ? {editor}

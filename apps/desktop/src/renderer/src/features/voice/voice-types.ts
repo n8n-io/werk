@@ -103,7 +103,7 @@ export interface VoiceActionLog {
 export interface VoiceThreadInfo {
   id: string;
   title: string;
-  projectId: string;
+  workspaceId: string;
   projectName: string;
   status: 'idle' | 'running' | 'waiting';
   unread: boolean;
@@ -207,7 +207,7 @@ export interface VoiceSessionTurn {
 }
 
 export interface VoiceAppSnapshot {
-  activeProjectId: string | null;
+  activeWorkspaceId: string | null;
   activeProjectName: string | null;
   /** Stable identifier for the active checkout/worktree folder when local. */
   activeCheckoutKey?: string | null;
@@ -261,7 +261,7 @@ export interface VoiceAppBridge {
   openThread: (threadId: string) => Promise<void> | void;
   searchThreads?: (query: string) => Promise<VoiceThreadInfo[]>;
   newThread: (opts: {
-    projectId?: string;
+    workspaceId?: string;
     freshWorktree?: boolean;
     prompt?: string;
   }) => Promise<void> | void;
@@ -270,9 +270,9 @@ export interface VoiceAppBridge {
     threadId?: string;
     title?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
-  newWorktree: (projectId?: string) => Promise<void> | void;
-  manageWorktrees?: (projectId?: string) => Promise<void> | void;
-  switchProject: (projectId: string) => Promise<void> | void;
+  newWorktree: (workspaceId?: string) => Promise<void> | void;
+  manageWorktrees?: (workspaceId?: string) => Promise<void> | void;
+  switchProject: (workspaceId: string) => Promise<void> | void;
   sendMessage: (opts: {
     text: string;
     threadId?: string;
@@ -285,7 +285,7 @@ export interface VoiceAppBridge {
     submit: boolean;
     tab?: string;
     newTab?: boolean;
-    projectId?: string;
+    workspaceId?: string;
     threadId?: string;
     checkoutKey?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
@@ -339,7 +339,7 @@ export interface VoiceAppBridge {
     settingsTab?: VoiceSettingsTab;
     provider?: string;
     section?: string;
-    projectId?: string;
+    workspaceId?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   controlUi: (opts: {
     action: VoiceUiAction;

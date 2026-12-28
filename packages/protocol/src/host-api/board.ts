@@ -41,7 +41,7 @@ export const BoardStage = z.object({
 export type BoardStage = z.infer<typeof BoardStage>;
 
 /** A project's board configuration: its ordered stages and optional default model/effort. */
-export const ProjectBoard = z
+export const WorkspaceBoard = z
   .object({
     stages: z.array(BoardStage).min(1).max(12),
     /** Model id used for new board threads (falls back to thread defaults when unset or unavailable). */
@@ -57,7 +57,7 @@ export const ProjectBoard = z
       message: 'Board stage IDs must be unique.',
     },
   );
-export type ProjectBoard = z.infer<typeof ProjectBoard>;
+export type WorkspaceBoard = z.infer<typeof WorkspaceBoard>;
 
 /** Where a thread stands inside its current board stage. */
 export const BoardCardStatus = z.enum([
@@ -196,8 +196,8 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
 ];
 
 /** Returns a project's configured board stages, falling back to the defaults. The final stage is never gated. */
-export function projectBoardStages(
-  board?: ProjectBoard | null,
+export function workspaceBoardStages(
+  board?: WorkspaceBoard | null,
 ): readonly BoardStage[] {
   const stages = board?.stages?.length ? board.stages : DEFAULT_BOARD_STAGES;
   const last = stages.at(-1);
@@ -215,7 +215,7 @@ export const SendToBoardInput = z.union([
   }),
   z.object({
     /** Create a new worktree + thread in this project and place it on the board. */
-    projectId: Id,
+    workspaceId: Id,
     title: z.string().trim().min(1).max(400),
     prompt: z.string().max(20_000).optional(),
     stageId: z.string().trim().min(1).max(60).optional(),
@@ -244,20 +244,20 @@ export const RemoveFromBoardInput = z.object({
 export type RemoveFromBoardInput = z.infer<typeof RemoveFromBoardInput>;
 
 export const UpdateBoardConfigInput = z.object({
-  projectId: Id,
-  board: ProjectBoard,
+  workspaceId: Id,
+  board: WorkspaceBoard,
   /** When true, also update this project's board bots to match `board.model` and `board.effort`. */
   applyModelToBots: z.boolean().optional(),
 });
 export type UpdateBoardConfigInput = z.infer<typeof UpdateBoardConfigInput>;
 
 export const EnableBoardInput = z.object({
-  projectId: Id,
+  workspaceId: Id,
 });
 export type EnableBoardInput = z.infer<typeof EnableBoardInput>;
 
 export interface EnableBoardResult {
-  board: ProjectBoard;
+  board: WorkspaceBoard;
   createdBotIds: string[];
   usedRecommendedModel: boolean;
   modelId: string | null;
@@ -265,7 +265,7 @@ export interface EnableBoardResult {
 }
 
 export const DeleteBoardInput = z.object({
-  projectId: Id,
+  workspaceId: Id,
 });
 export type DeleteBoardInput = z.infer<typeof DeleteBoardInput>;
 

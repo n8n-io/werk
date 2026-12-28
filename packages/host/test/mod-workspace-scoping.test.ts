@@ -34,7 +34,8 @@ async function createHarness(
     name: string;
     job: string;
     threadId: string;
-    projectId: string;
+    workspaceId: string;
+    projectId?: string;
   }> = [],
 ) {
   const dataDir = makeTempDir();
@@ -62,14 +63,14 @@ async function createHarness(
     uiChanged: () => {
       uiChanges++;
     },
-    projects: () => workspaces,
+    workspaces: () => workspaces,
     threads: wsId =>
       Object.entries(threadWorkspaces)
         .filter(([, w]) => !wsId || w === wsId)
         .map(([id, w]) => ({
           id,
           title: id,
-          projectId: w,
+          workspaceId: w,
           running: false,
           updatedAt: 1,
         })),
@@ -77,7 +78,7 @@ async function createHarness(
       const ws = threadWorkspaces[threadId];
       if (!ws) return undefined;
 
-      return {id: threadId, title: threadId, projectId: ws, updatedAt: 1};
+      return {id: threadId, title: threadId, workspaceId: ws, updatedAt: 1};
     },
     allBots: () => bots,
     getBot: id => bots.find(b => b.id === id),
@@ -785,6 +786,7 @@ test('bot projects are selectable in view().workspaces and werk_mods enable, ena
     name: 'Release Bot',
     job: 'Manage releases',
     threadId: 'thread-bot-1',
+    workspaceId: 'proj-bot-1',
     projectId: 'proj-bot-1',
   };
 
@@ -850,8 +852,8 @@ test('bot projects are selectable in view().workspaces and werk_mods enable, ena
 
   const botNs = h.manager.toolNamespaces({
     threadId: 'thread-bot-1',
-    projectId: 'proj-bot-1',
     workspaceId: 'proj-bot-1',
+    projectId: 'proj-bot-1',
     isBot: true,
   });
 

@@ -8,7 +8,7 @@ import {cardAsks} from '../bots/bot-handoff';
 import type {TriggerSource} from './trigger-hub';
 
 export interface CommittedInfo {
-  projectId: string;
+  workspaceId: string;
   folderPath: string;
   branch: string;
   hash: string;
@@ -22,14 +22,14 @@ export interface LoopSourceDeps {
   thread(threadId: string):
     | {
         title: string;
-        projectId: string;
+        workspaceId: string;
         reviewOf?: string;
         board?: {stageId: string; status: string};
       }
     | undefined;
-  projectName(projectId: string): string | undefined;
+  workspaceName(workspaceId: string): string | undefined;
   /** Human-readable name for a project's board stage id. */
-  stageName?(projectId: string, stageId: string): string | undefined;
+  stageName?(workspaceId: string, stageId: string): string | undefined;
   /** Whether the thread is a bot's conversation, or in a bot's place: bots talk to each other by handoffs, not triggers. */
   ofBot(threadId: string): boolean;
   events(threadId: string): readonly CoreEvent[];
@@ -72,7 +72,7 @@ export class LoopTriggerSource implements TriggerSource {
   private place(threadId: string) {
     const t = this.deps.thread(threadId);
     if (!t || t.reviewOf || this.deps.ofBot(threadId)) return undefined;
-    const project = this.deps.projectName(t.projectId);
+    const project = this.deps.workspaceName(t.workspaceId);
 
     return {
       ...t,
@@ -100,7 +100,7 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'thread.finished',
       at: this.now(),
-      fields: {status: digest.status, project: p.projectId},
+      fields: {status: digest.status, workspace: p.workspaceId},
       summary: `"${p.title}" ${words}`,
       details: [
         ...p.lines,
@@ -122,13 +122,13 @@ export class LoopTriggerSource implements TriggerSource {
 
     const answer = answerSummary(digest.answer, 300);
     const stageName =
-      this.deps.stageName?.(p.projectId, p.board.stageId) ?? p.board.stageId;
+      this.deps.stageName?.(p.workspaceId, p.board.stageId) ?? p.board.stageId;
 
     this.emit({
       source: 'loop',
       type: 'board.stage.finished',
       at: this.now(),
-      fields: {stage: p.board.stageId, project: p.projectId},
+      fields: {stage: p.board.stageId, workspace: p.workspaceId},
       summary: `"${p.title}" finished a turn in ${stageName}`,
       details: [
         ...p.lines,
@@ -152,7 +152,10 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'thread.needs-you',
       at: this.now(),
-      fields: {kind: question ? 'question' : 'approval', project: p.projectId},
+      fields: {
+        kind: question ? 'question' : 'approval',
+        workspace: p.workspaceId,
+      },
       summary: `"${p.title}" ${question ? 'has a question' : 'needs your OK'}`,
       details: [
         ...p.lines,
@@ -183,7 +186,7 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'thread.created',
       at: this.now(),
-      fields: {project: p.projectId},
+      fields: {workspace: p.workspaceId},
       summary: `"${p.title}" was started`,
       details: [
         ...p.lines,
@@ -204,7 +207,7 @@ export class LoopTriggerSource implements TriggerSource {
         source: 'loop',
         type: 'thread.archived',
         at: this.now(),
-        fields: {project: p.projectId},
+        fields: {workspace: p.workspaceId},
         summary: `"${p.title}" was archived`,
         details: p.lines,
         threadId,
@@ -215,13 +218,13 @@ export class LoopTriggerSource implements TriggerSource {
   gitFinished(outcome: GitJobOutcome): void {
     if (!this.emit) return;
     const {job, error} = outcome;
-    const project = this.deps.projectName(job.projectId);
+    const project = this.deps.workspaceName(job.workspaceId);
 
     this.emit({
       source: 'loop',
       type: 'git.finished',
       at: this.now(),
-      fields: {outcome: error ? 'failed' : 'ok', project: job.projectId},
+      fields: {outcome: error ? 'failed' : 'ok', workspace: job.workspaceId},
       summary: `${job.label} on ${job.place} ${error ? 'failed' : 'worked'}`,
       details: [
         ...(project ? [{label: 'Project', value: project}] : []),
@@ -234,7 +237,7 @@ export class LoopTriggerSource implements TriggerSource {
   committed(info: CommittedInfo): void {
     if (!this.emit) return;
     const thread = info.threadId ? this.place(info.threadId) : undefined;
-    const project = this.deps.projectName(info.projectId);
+    const project = this.deps.workspaceName(info.workspaceId);
     const shortHash = info.hash.slice(0, 7);
     const subject = info.subject.trim() || '(no message)';
     const clipped =
@@ -247,7 +250,7 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'git.committed',
       at: this.now(),
-      fields: {project: info.projectId},
+      fields: {workspace: info.workspaceId},
       summary: `Committed "${clipped}" on ${info.branch}`,
       details: [
         ...header,
@@ -275,7 +278,7 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'board.stage.entered',
       at: this.now(),
-      fields: {stage: info.stageId, project: p.projectId},
+      fields: {stage: info.stageId, workspace: p.workspaceId},
       summary: `"${p.title}" entered ${info.stageName}`,
       details: [
         ...p.lines,
@@ -304,7 +307,7 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'board.stage.left',
       at: this.now(),
-      fields: {stage: info.stageId, project: p.projectId},
+      fields: {stage: info.stageId, workspace: p.workspaceId},
       summary: `"${p.title}" left ${info.stageName} for ${info.toStageName}`,
       details: [
         ...p.lines,
@@ -332,7 +335,7 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'board.sent_back',
       at: this.now(),
-      fields: {stage: info.stageId, project: p.projectId},
+      fields: {stage: info.stageId, workspace: p.workspaceId},
       summary: `"${p.title}" was sent back from ${info.fromStageName} to ${info.stageName}`,
       details: [
         ...p.lines,

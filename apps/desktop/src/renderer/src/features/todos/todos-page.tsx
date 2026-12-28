@@ -5,7 +5,7 @@ import type {
   TodoSourceStatus,
   TodoStatusType,
 } from '@n8n-werk/protocol/host-api/todos';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -283,9 +283,9 @@ function TaskRow({
             type="button"
             size="xs"
             variant="ghost"
-            disabled={running || !task.projectId}
+            disabled={running || !task.workspaceId}
             title={
-              task.projectId
+              task.workspaceId
                 ? 'Start a draft thread'
                 : 'Choose a workspace first'
             }
@@ -610,7 +610,7 @@ export function TodosPage({
   onOpenMcpSettings,
 }: {
   todos: TodosState;
-  projects: Project[];
+  projects: Workspace[];
   defaultProjectId?: string | null;
   onStartDraftThread?: (
     task: TodoItem,
@@ -844,14 +844,14 @@ export function TodosPage({
   };
 
   const handleRunInLoop = async (task: TodoItem) => {
-    if (runningId || !task.projectId) return;
+    if (runningId || !task.workspaceId) return;
     setRunningId(task.id);
 
     try {
       if (onStartDraftThread) {
-        await onStartDraftThread(task, task.projectId);
+        await onStartDraftThread(task, task.workspaceId);
       } else {
-        const updated = await todos.runInLoop(task.id, task.projectId);
+        const updated = await todos.runInLoop(task.id, task.workspaceId);
 
         selectTask(updated.id, true);
 

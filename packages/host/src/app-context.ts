@@ -21,13 +21,13 @@ import {
   globalMcpFile,
   type McpConfigStore,
   type McpDocument,
-  type McpProject,
+  type McpWorkspace,
   McpRegistry,
   type McpRuntime,
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   PaneCommand,
   PaneCommandAck,
@@ -38,7 +38,7 @@ import type {
   ModelPricing,
   Placement,
   SessionInfo,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   classifyApprovalTarget,
@@ -48,6 +48,7 @@ import {
   type TelemetryClient,
 } from '@n8n-werk/telemetry';
 
+import {AppStateFeed} from './app-state-feed';
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
 import type {BotEvents} from './bots/bot-events';
@@ -164,12 +165,11 @@ import {
   threadsWaiting,
   workspaceView,
 } from './views/workspace';
-import {WorkspaceFeed} from './workspace-feed';
 import {WorkspaceFileIndex} from './workspace/file-index';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   /** This computer's checkout (absent or `local`) or the project's cloud machine. */
   placement?: Placement;
@@ -181,7 +181,7 @@ export interface Place {
  */
 export interface LocalPlaces {
   closePlace(place: Place): void;
-  closeProject(projectId: string): void;
+  closeWorkspace(workspaceId: string): void;
 }
 
 /** Everything host handlers work with: the stores, live threads, and the views pushed to clients. */
@@ -375,7 +375,7 @@ export class AppContext {
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
-  readonly workspaceFeed: WorkspaceFeed;
+  readonly appStateFeed: AppStateFeed;
   /** Monotonic sequence for `broadcastSession` so a slower earlier read never overwrites a newer switch. */
   private sessionPushSeq = 0;
   /** Files the user saved in a file tab, which each thread's agent is told about. */
@@ -499,23 +499,23 @@ export class AppContext {
 
     this.loopEvents = new LoopTriggerSource({
       thread: id => store.thread(id),
-      projectName: id => store.project(id)?.name,
-      stageName: (projectId, stageId) =>
-        projectBoardStages(store.project(projectId)?.board).find(
+      workspaceName: id => store.workspace(id)?.name,
+      stageName: (workspaceId, stageId) =>
+        workspaceBoardStages(store.workspace(workspaceId)?.board).find(
           s => s.id === stageId,
         )?.name,
       ofBot: id => {
         const t = store.thread(id);
 
-        return !!t && !!this.bots.ofProject(t.projectId);
+        return !!t && !!this.bots.ofWorkspace(t.workspaceId);
       },
       events: id => this.threads.cachedEvents(id),
       boardEnabled: () => settings.featureFlag('board'),
     });
 
-    this.workspaceFeed = new WorkspaceFeed(
-      () => this.workspace(),
-      update => this.events.push('workspaceChanged', update),
+    this.appStateFeed = new AppStateFeed(
+      () => this.appState(),
+      update => this.events.push('appStateChanged', update),
       store.epoch,
     );
 
@@ -552,10 +552,10 @@ export class AppContext {
           meta &&
           !meta.reviewOf &&
           meta.placement === 'local' &&
-          !this.bots.ofProject(meta.projectId)
+          !this.bots.ofWorkspace(meta.workspaceId)
         ) {
           const place = {
-            projectId: meta.projectId,
+            workspaceId: meta.workspaceId,
             worktreeId: meta.worktreeId,
             placement: 'local' as const,
           };
@@ -593,9 +593,9 @@ export class AppContext {
         )
           return true;
 
-        const botProjects = new Set(bots.map(b => b.projectId));
+        const botProjects = new Set(bots.map(b => b.workspaceId));
 
-        return store.projects.some(
+        return store.workspaces.some(
           p =>
             !botProjects.has(p.id) &&
             p.hooks?.some(h => h.enabled && h.trigger === 'git:commit'),
@@ -603,20 +603,20 @@ export class AppContext {
       },
       listRepos: () => {
         if (env.cloudOnly) return [];
-        const botProjects = new Set(this.bots.all().map(b => b.projectId));
+        const botProjects = new Set(this.bots.all().map(b => b.workspaceId));
 
-        return store.projects.flatMap(p =>
+        return store.workspaces.flatMap(p =>
           botProjects.has(p.id)
             ? []
             : p.sources.flatMap(s =>
                 s.kind === 'folder'
-                  ? [{projectId: p.id, folderPath: s.path}]
+                  ? [{workspaceId: p.id, folderPath: s.path}]
                   : [],
               ),
         );
       },
       onCommit: info => {
-        const project = store.project(info.projectId);
+        const project = store.workspace(info.workspaceId);
         const threadId = attributeCommitThread({
           branch: info.branch,
           worktrees: (project?.worktrees ?? []).map(w => ({
@@ -624,14 +624,16 @@ export class AppContext {
             placement: w.placement,
             branches: w.repos.map(r => r.branch),
           })),
-          threads: store.threads.filter(t => t.projectId === info.projectId),
+          threads: store.threads.filter(
+            t => t.workspaceId === info.workspaceId,
+          ),
           running: id => this.threads.busy(id),
           activeThreadId: store.activeThreadId,
         });
 
         this.loopEvents.committed({...info, ...(threadId && {threadId})});
 
-        if (project && !this.bots.ofProject(info.projectId)) {
+        if (project && !this.bots.ofWorkspace(info.workspaceId)) {
           const matchingWorktree = (project.worktrees ?? []).find(
             w =>
               w.placement !== 'cloud' &&
@@ -640,7 +642,7 @@ export class AppContext {
 
           void this.scripts.runHooksForTrigger(
             {
-              projectId: info.projectId,
+              workspaceId: info.workspaceId,
               worktreeId: matchingWorktree?.id ?? null,
               placement: 'local',
             },
@@ -672,8 +674,8 @@ export class AppContext {
       onTabs: tabs => push('tabsChanged', tabs),
     });
 
-    this.scripts = new ScriptRunner(store, projectId =>
-      push('scriptsChanged', {projectId}),
+    this.scripts = new ScriptRunner(store, workspaceId =>
+      push('scriptsChanged', {workspaceId}),
     );
 
     if (mcpStore) {
@@ -739,8 +741,8 @@ export class AppContext {
             queuedAt: Date.now(),
           })),
         ),
-      runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
-        this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
+      runtime: (workspaceId, threadId, skillDirs, toolOutputFiles) =>
+        this.runtime(workspaceId, threadId, skillDirs, toolOutputFiles),
       globalSkillDirs: linuxSkills
         ? threadId =>
             this.settings.sandbox && !this.isCloudThread(threadId)
@@ -749,21 +751,22 @@ export class AppContext {
         : undefined,
       images: this.env.images,
       longTerm: {
-        render: async (projectId, threadId) =>
-          !memoryOn(store, projectId)
+        render: async (workspaceId, threadId) =>
+          !memoryOn(store, workspaceId)
             ? ''
             : longTermForObserver(
                 this.memory,
                 threadMemoryScopes(
                   store,
-                  projectId,
+                  workspaceId,
                   threadId,
                   projectsEnabled(this),
                 ),
               ),
         durable: () => {},
-        sessionSummary: (projectId, threadId, title, observations) => {
-          if (!memoryOn(store, projectId) || !isPgStorage(this.storage)) return;
+        sessionSummary: (workspaceId, threadId, title, observations) => {
+          if (!memoryOn(store, workspaceId) || !isPgStorage(this.storage))
+            return;
           const summaryBody = observations.trim();
           if (!summaryBody) return;
           const eventStore = new PgOrgEventStore(
@@ -780,7 +783,7 @@ export class AppContext {
               body: summaryBody,
               visibility: 'private',
               occurredAt: Date.now(),
-              metadata: {projectId},
+              metadata: {workspaceId},
             })
             .catch(err => {
               console.warn(
@@ -791,8 +794,8 @@ export class AppContext {
         },
       },
       extraTools: sessionTools(this),
-      ownRules: (projectId, threadId) => {
-        const bot = botForThread(this, projectId, threadId);
+      ownRules: (workspaceId, threadId) => {
+        const bot = botForThread(this, workspaceId, threadId);
         if (!bot) return null;
 
         return {
@@ -800,10 +803,10 @@ export class AppContext {
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
-      middleware: (projectId, threadId) => {
-        const owner = () => botForThread(this, projectId, threadId);
+      middleware: (workspaceId, threadId) => {
+        const owner = () => botForThread(this, workspaceId, threadId);
         const list = [
-          autoGate(this, projectId, threadId),
+          autoGate(this, workspaceId, threadId),
           fullAccessGate(this, threadId),
           createGithubWriteGate({
             isBot: () => Boolean(owner()),
@@ -813,7 +816,7 @@ export class AppContext {
                 server,
                 this.isCloudThread(threadId)
                   ? null
-                  : (this.mcpProject(projectId, threadId) ?? null),
+                  : (this.mcpProject(workspaceId, threadId) ?? null),
               ) === 'github',
           }),
         ];
@@ -1184,7 +1187,10 @@ export class AppContext {
           this.promptSuggestions.clear(threadId);
           void this.linearTriggers.turnStarted(threadId);
           const meta = store.thread(threadId);
-          const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
+          const isBot = Boolean(
+            meta && this.bots.ofWorkspace(meta.workspaceId),
+          );
+
           const modelCfg = settings.modelFor(meta?.modelId);
           const turnToken =
             this.pendingTurnTokens.get(threadId) ?? ++this.nextTurnToken;
@@ -1230,10 +1236,10 @@ export class AppContext {
             meta &&
             !meta.reviewOf &&
             meta.placement === 'local' &&
-            !this.bots.ofProject(meta.projectId)
+            !this.bots.ofWorkspace(meta.workspaceId)
           ) {
             const place = {
-              projectId: meta.projectId,
+              workspaceId: meta.workspaceId,
               worktreeId: meta.worktreeId,
               placement: 'local' as const,
             };
@@ -1260,13 +1266,13 @@ export class AppContext {
         const meta = store.thread(threadId);
         if (meta) void this.snapshots?.request(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
-        const cloud = meta && store.project(meta.projectId)?.cloud;
+        const cloud = meta && store.workspace(meta.workspaceId)?.cloud;
         if (
           meta &&
           cloud?.state === 'setting-up' &&
           cloud.setupThreadId === threadId
         )
-          store.updateCloud(meta.projectId, {state: 'ready'});
+          store.updateCloud(meta.workspaceId, {state: 'ready'});
         // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
         if (!meta?.reviewOf)
           this.attention.markUnread(
@@ -1293,11 +1299,11 @@ export class AppContext {
           meta &&
           !meta.reviewOf &&
           meta.placement === 'local' &&
-          !this.bots.ofProject(meta.projectId)
+          !this.bots.ofWorkspace(meta.workspaceId)
         ) {
           void this.scripts.runHooksForTrigger(
             {
-              projectId: meta.projectId,
+              workspaceId: meta.workspaceId,
               worktreeId: meta.worktreeId,
               placement: 'local',
             },
@@ -1336,17 +1342,17 @@ export class AppContext {
           this.threads.discard(threadId);
           this.queue.clear(threadId);
           // If the withdrawn thread was this project's cloud setup thread, don't leave cloud stuck in 'setting-up'.
-          const cloud = store.project(meta.projectId)?.cloud;
+          const cloud = store.workspace(meta.workspaceId)?.cloud;
           if (cloud?.state === 'setting-up' && cloud.setupThreadId === threadId)
             store.updateCloud(
-              meta.projectId,
+              meta.workspaceId,
               cloud.boxId ? {state: 'ready', setupThreadId: undefined} : null,
             );
           void store.deleteThread(threadId);
           // Back to a blank thread in the same place, cloud included.
           if (wasActive)
             this.activate(
-              meta.projectId,
+              meta.workspaceId,
               null,
               meta.worktreeId,
               meta.placement,
@@ -1363,10 +1369,10 @@ export class AppContext {
         const t = store.thread(threadId);
         if (!t) return undefined;
         const {worktreeId} = t;
-        const w = store.projectRepo.worktree(t.projectId, worktreeId);
+        const w = store.workspaceRepo.worktree(t.workspaceId, worktreeId);
 
         return {
-          projectId: t.projectId,
+          workspaceId: t.workspaceId,
           worktreeId,
           placement: w ? (w.placement ?? 'local') : t.placement,
         };
@@ -1494,11 +1500,11 @@ export class AppContext {
         settings,
         store,
         events,
-        memoryModel: (projectId, threadId) =>
-          ctx.runtime(projectId, threadId).memoryModel,
-        skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
+        memoryModel: (workspaceId, threadId) =>
+          ctx.runtime(workspaceId, threadId).memoryModel,
+        skillDirs: workspaceId => ctx.mcpProject(workspaceId)?.dirs ?? [],
         extraSkillRoots: () => ctx.skillSources.extraRoots(),
-        learnedFor: projectId => ctx.learnedFor(projectId),
+        learnedFor: workspaceId => ctx.learnedFor(workspaceId),
         telemetry: ctx.telemetry,
       }),
       composeBots(ctx),
@@ -1560,7 +1566,7 @@ export class AppContext {
     return this.store.threads
       .filter(
         t =>
-          t.projectId === place.projectId &&
+          t.workspaceId === place.workspaceId &&
           t.worktreeId === place.worktreeId &&
           (place.worktreeId !== null || t.placement === place.placement),
       )
@@ -1584,7 +1590,7 @@ export class AppContext {
     const meta = this.store.thread(threadId);
     if (!meta) return Promise.resolve([]);
     if (this.isCloudThread(threadId))
-      return this.cloud.repos(meta.projectId, threadId).catch(() => []);
+      return this.cloud.repos(meta.workspaceId, threadId).catch(() => []);
 
     return localThreadRepos(this.store, threadId);
   }
@@ -1609,7 +1615,7 @@ export class AppContext {
     },
   ): void {
     const meta = this.store.thread(threadId);
-    const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
+    const isBot = Boolean(meta && this.bots.ofWorkspace(meta.workspaceId));
 
     this.telemetry.track(
       'message_sent',
@@ -1882,7 +1888,7 @@ export class AppContext {
     if (active) return active.isBot;
     const meta = this.store.thread(threadId);
 
-    return Boolean(meta && botForThread(this, meta.projectId, threadId));
+    return Boolean(meta && botForThread(this, meta.workspaceId, threadId));
   }
 
   private cleanupTurnToolCalls(turnToken: number): void {
@@ -1911,13 +1917,13 @@ export class AppContext {
   }
 
   runtime(
-    projectId: string,
+    workspaceId: string,
     threadId: string | null,
     skillDirs: readonly string[] = [],
     toolOutputFiles?: Set<string>,
     placementOverride?: 'local' | 'cloud',
   ) {
-    const learned = this.learnedFor(projectId);
+    const learned = this.learnedFor(workspaceId);
     let writable: string[] = [];
     const readOnly = [...skillDirs];
 
@@ -1937,7 +1943,7 @@ export class AppContext {
       }
     }
 
-    const bot = this.bots.ofProject(projectId);
+    const bot = this.bots.ofWorkspace(workspaceId);
     const botRules = bot?.rules ?? [];
     let botDir: string | undefined;
 
@@ -1955,7 +1961,7 @@ export class AppContext {
       this.store,
       this.catalog,
       request => this.env.sandboxes({...request, toolOutputFiles}),
-      projectId,
+      workspaceId,
       threadId,
       this.cloud,
       writable,
@@ -1973,37 +1979,43 @@ export class AppContext {
   }
 
   /** The project's learned skills; none while its memory is off. */
-  learnedFor(projectId: string) {
-    if (!this.store.project(projectId) || !memoryOn(this.store, projectId))
+  learnedFor(workspaceId: string) {
+    if (
+      !this.store.workspace(workspaceId) ||
+      !memoryOn(this.store, workspaceId)
+    )
       return undefined;
 
     return this.learnedSkills.for(
-      projectMemoryScopes(this.store, projectId).project,
+      projectMemoryScopes(this.store, workspaceId).project,
     );
   }
 
   /** The project's folders, where skills and `.mcp.json` live; in a thread's worktree when given one. */
-  mcpProject(projectId: string, threadId?: string): McpProject | undefined {
+  mcpProject(workspaceId: string, threadId?: string): McpWorkspace | undefined {
     const worktree = threadId
-      ? this.store.worktreeOf(projectId, threadId)
+      ? this.store.worktreeOf(workspaceId, threadId)
       : undefined;
 
-    return this.projectIn(projectId, worktree);
+    return this.projectIn(workspaceId, worktree);
   }
 
   /** The project's folders as seen from one of its worktrees, by id; its main checkout without one. */
-  projectAt(projectId: string, worktreeId?: string): McpProject | undefined {
+  projectAt(
+    workspaceId: string,
+    worktreeId?: string,
+  ): McpWorkspace | undefined {
     return this.projectIn(
-      projectId,
-      this.store.projectRepo.worktree(projectId, worktreeId ?? null),
+      workspaceId,
+      this.store.workspaceRepo.worktree(workspaceId, worktreeId ?? null),
     );
   }
 
   private projectIn(
-    projectId: string,
+    workspaceId: string,
     worktree: StoredWorktree | undefined,
-  ): McpProject | undefined {
-    const project = this.store.project(projectId);
+  ): McpWorkspace | undefined {
+    const project = this.store.workspace(workspaceId);
 
     return (
       project && {
@@ -2104,7 +2116,7 @@ export class AppContext {
     return tracked;
   }
 
-  workspace(): Workspace {
+  appState(): AppState {
     return workspaceView(this);
   }
 
@@ -2129,7 +2141,7 @@ export class AppContext {
   }
 
   broadcastWorkspace(): void {
-    this.workspaceFeed.changed();
+    this.appStateFeed.changed();
     void this.commitWatch.refresh();
   }
 
@@ -2168,7 +2180,7 @@ export class AppContext {
       projectId &&
       this.placements().includes('cloud')
     ) {
-      const p = this.store.project(projectId);
+      const p = this.store.workspace(projectId);
       if (
         p &&
         p.sources.length > 0 &&
@@ -2185,15 +2197,15 @@ export class AppContext {
    * sub-thread of `parentId` when given.
    */
   activate(
-    projectId: string | null,
+    workspaceId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
     parentId: string | null = null,
     groupId?: string,
   ): void {
-    if (placement === 'local' && !worktreeId && projectId) {
-      placement = this.defaultPlacementFor(projectId);
+    if (placement === 'local' && !worktreeId && workspaceId) {
+      placement = this.defaultPlacementFor(workspaceId);
     }
 
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
@@ -2205,7 +2217,7 @@ export class AppContext {
     this.store.batch(
       () => {
         this.store.setActive(
-          projectId,
+          workspaceId,
           threadId,
           worktreeId,
           placement,
@@ -2257,7 +2269,7 @@ export class AppContext {
 
       if (open && this.cloudHidden(open)) {
         store.setActive(
-          open.projectId,
+          open.workspaceId,
           null,
           null,
           this.env.cloudOnly ? 'cloud' : 'local',
@@ -2275,7 +2287,7 @@ export class AppContext {
         store.draftPlacement !== 'cloud'
       ) {
         store.setActive(
-          store.activeProjectId,
+          store.activeWorkspaceId,
           null,
           store.draftWorktreeId,
           'cloud',
@@ -2292,13 +2304,13 @@ export class AppContext {
     if (store.activeThreadId || this.placements().includes('cloud'))
       return moved;
     const worktree = store
-      .project(store.activeProjectId)
+      .workspace(store.activeWorkspaceId)
       ?.worktrees?.find(w => w.id === store.draftWorktreeId);
 
     if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
       return moved;
     store.setActive(
-      store.activeProjectId,
+      store.activeWorkspaceId,
       null,
       null,
       'local',
@@ -2531,19 +2543,20 @@ export class AppContext {
   notificationClicked(threadId: string): void {
     const meta = this.store.thread(threadId);
     if (!meta) return;
-    this.activate(meta.projectId, threadId);
+    this.activate(meta.workspaceId, threadId);
     // In front of any page, e.g. a bot's card the user was told about while in settings.
     this.events.push('showThread', {threadId});
   }
 
   /** How many workspaces the user has; a bot's own folder isn't one. */
   projectCount(): number {
-    return this.store.projects.filter(p => !this.bots.ofProject(p.id)).length;
+    return this.store.workspaces.filter(p => !this.bots.ofWorkspace(p.id))
+      .length;
   }
 
   /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */
   placeFolders(place: Place): {name: string; path: string}[] {
-    const project = this.store.project(place.projectId);
+    const project = this.store.workspace(place.workspaceId);
     if (!project) throw new Error('Project not found.');
     const worktree = place.worktreeId
       ? project.worktrees?.find(w => w.id === place.worktreeId)

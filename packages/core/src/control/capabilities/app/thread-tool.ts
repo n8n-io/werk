@@ -415,7 +415,7 @@ export function threadAppTool(
       const {newWorktree: _, ...rest}: Proposal = proposed;
       const place = proposed.places.find(
         p =>
-          p.projectId === revised.projectId &&
+          p.workspaceId === revised.workspaceId &&
           p.worktreeId === revised.worktreeId &&
           p.placement === revised.placement,
       );
@@ -425,7 +425,7 @@ export function threadAppTool(
       // The project on the card holds for the place proposed and its workspace's main checkout. Elsewhere it goes,
       // with its name, so the card never names a project the child won't be in.
       if (
-        place.projectId !== proposed.projectId ||
+        place.workspaceId !== proposed.workspaceId ||
         (place.worktreeId !== null && place.worktreeId !== proposed.worktreeId)
       ) {
         delete rest.groupId;
@@ -434,7 +434,7 @@ export function threadAppTool(
 
       return {
         ...rest,
-        projectId: place.projectId,
+        workspaceId: place.workspaceId,
         worktreeId: place.worktreeId,
         placement: place.placement,
         title,

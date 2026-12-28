@@ -182,3 +182,17 @@ test('a local GKE dry run only checks prerequisites', t => {
     /^docker buildx version\ngcloud auth print-access-token\ngcloud container clusters describe [^\n]+\n$/,
   );
 });
+
+test('release-cloud rejects --build-only with gke or a positional version', t => {
+  const run = fixture(t);
+
+  for (const args of [
+    ['--target=gke', '--build-only'],
+    ['--target=cloud-run', '--build-only', 'patch'],
+    ['--target=cloud-run', '--build-only', '--no-infra-pr'],
+  ]) {
+    const result = run('release-cloud', args);
+    assert.equal(result.status, 1);
+    assert.equal(result.commands, '');
+  }
+});

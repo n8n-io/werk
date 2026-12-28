@@ -175,7 +175,7 @@ async function main() {
       meta: {
         id,
         title: `Local Thread ${i}`,
-        projectId: workspaces[i % workspaces.length]!.id,
+        workspaceId: workspaces[i % workspaces.length]!.id,
         createdAt: updatedAt - 10_000,
         updatedAt,
       },
@@ -260,7 +260,7 @@ async function main() {
       meta: {
         id,
         title: `Cloud Thread ${i}`,
-        projectId: 'ws-0',
+        workspaceId: 'ws-0',
         createdAt: updatedAt - 5_000,
         updatedAt,
       },
@@ -459,7 +459,7 @@ async function main() {
           meta: {
             id: 'live-edit-during-sync',
             title: 'Created While Importing',
-            projectId: 'ws-0',
+            workspaceId: 'ws-0',
             createdAt: Date.now(),
             updatedAt: Date.now(),
           },

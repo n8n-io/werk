@@ -3,9 +3,9 @@ import type {
   BranchPr,
   OutsideWorktree,
   Placement,
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
   WorkspaceGroup,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -16,9 +16,9 @@ import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import {worktreeIssueId, worktreeTaskLinks} from '@/features/issues/issue-link';
 import {
-  ProjectIssuesContext,
+  WorkspaceIssuesContext,
   type SidebarIssues,
-  useProjectIssues,
+  useWorkspaceIssues,
 } from '@/features/issues/use-project-issues';
 import {
   assignWorktree,
@@ -103,8 +103,8 @@ export function ProjectThreads({
   onOpenPr,
   onOpenCloudSettings,
 }: {
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   threads: ThreadSummary[];
   sections: FolderSection[];
   group: WorkspaceGroup;
@@ -129,7 +129,7 @@ export function ProjectThreads({
   const openConflicts = onOpenConflicts
     ? (worktreeId: string | null, placement?: Placement) =>
         onOpenConflicts({
-          projectId: project.id,
+          workspaceId: project.id,
           worktreeId,
           ...(placement === 'cloud' && {placement}),
         })
@@ -145,7 +145,7 @@ export function ProjectThreads({
       ) =>
         onOpenPr({
           place: {
-            projectId: project.id,
+            workspaceId: project.id,
             worktreeId,
             ...(placement === 'cloud' && {placement}),
           },
@@ -154,7 +154,7 @@ export function ProjectThreads({
         })
     : undefined;
 
-  const active = workspace.activeProjectId === project.id;
+  const active = workspace.activeWorkspaceId === project.id;
 
   // The place a new thread is being started in: 'local', 'cloud' or a worktree's id. While a thread is open, its own
   // row is the lit one, so no place is.
@@ -215,14 +215,14 @@ export function ProjectThreads({
   );
 
   // The Linear issues the threads link to, read on the machines whose places show, like their pull requests.
-  const localIssues = useProjectIssues(
+  const localIssues = useWorkspaceIssues(
     project.id,
     'local',
     threads,
     !cloudHome,
   );
 
-  const cloudIssues = useProjectIssues(
+  const cloudIssues = useWorkspaceIssues(
     project.id,
     'cloud',
     threads,
@@ -570,7 +570,7 @@ export function ProjectThreads({
 
   const newWorktree = naming && (
     <NewWorktreeDialog
-      projectId={project.id}
+      workspaceId={project.id}
       placement={naming.placement}
       current={
         (naming.placement === 'cloud' ? cloudStatus : localStatus)?.branch ??
@@ -642,7 +642,7 @@ export function ProjectThreads({
   /** The project's first bound folder: Local's path, where its terminal opens. */
   const folder =
     project.sources.find(
-      (a): a is Extract<Project['sources'][number], {kind: 'folder'}> =>
+      (a): a is Extract<Workspace['sources'][number], {kind: 'folder'}> =>
         a.kind === 'folder' && Boolean(a.path),
     )?.path ?? null;
 
@@ -683,7 +683,7 @@ export function ProjectThreads({
         activity: git.activity?.at === key ? git.activity : null,
         jobs: workspace.gitJobs.filter(
           j =>
-            j.projectId === project.id &&
+            j.workspaceId === project.id &&
             (key === 'local' || key === 'cloud'
               ? j.placement === key &&
                 (j.worktreeId === null || Boolean(j.also?.includes(null)))
@@ -792,7 +792,7 @@ export function ProjectThreads({
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
-      <ProjectIssuesContext.Provider value={issues}>
+      <WorkspaceIssuesContext.Provider value={issues}>
         <div aria-busy={busy}>
           {projectsOn ? (
             <ProjectFolders
@@ -809,7 +809,7 @@ export function ProjectThreads({
             sections[0] && renderTree(sections[0])
           )}
         </div>
-      </ProjectIssuesContext.Provider>
+      </WorkspaceIssuesContext.Provider>
 
       {editingSecrets && (
         <CloudSecretsDialog
@@ -900,7 +900,7 @@ function FallbackThreads({
   onOpenThread,
 }: {
   threads: ThreadSummary[];
-  project: Project;
+  project: Workspace;
   cloudReady: boolean;
   activeThreadId: string | null;
   onOpenThread?: () => void;

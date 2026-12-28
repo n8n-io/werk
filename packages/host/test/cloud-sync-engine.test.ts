@@ -7,6 +7,11 @@ import {afterEach, describe, it} from 'node:test';
 import {gunzipSync} from 'node:zlib';
 
 import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+  refuseClientVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {
   CloudSyncEngine,
@@ -14,6 +19,7 @@ import {
   observeStorage,
 } from '../src/data/cloud-sync-engine';
 import {fileStorage} from '../src/data/file-storage';
+import {RemoteSyncWatcher} from '../src/data/remote-sync-watcher';
 import {
   buildSyncManifest,
   exportSyncMeta,
@@ -131,10 +137,25 @@ describe('CloudSyncEngine', () => {
       {v: 1, n: 2},
     ]);
 
-    // Fake cloud sync server backed by `remote` storage
+    // Fake cloud sync server backed by `remote` storage (enforcing API version header like apps/server/src/http.ts)
     const metaHostIds: unknown[] = [];
     const server = createServer(async (req, res) => {
       try {
+        const versionError = refuseClientVersion(
+          req.headers[API_VERSION_HEADER],
+        );
+
+        if (versionError) {
+          res.writeHead(426, {
+            'content-type': 'application/json',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
+          });
+
+          res.end(JSON.stringify({error: versionError}));
+
+          return;
+        }
+
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk as Buffer);
         const raw = Buffer.concat(chunks);
@@ -260,6 +281,207 @@ describe('CloudSyncEngine', () => {
       server.close();
       await observed.close();
       await remote.close();
+    }
+  });
+
+  it('refuses sync cleanly when the remote cloud server responds with an older v2 API version', async () => {
+    const localDir = makeDir();
+    const rawLocal = fileStorage(localDir);
+
+    const server = createServer((_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        [API_VERSION_HEADER]: '2',
+      });
+
+      res.end(JSON.stringify({threads: {}, blobs: {}, collections: {}}));
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+    const serverUrl = `http://127.0.0.1:${addr.port}`;
+
+    const states: CloudSyncState[] = [];
+    const errors: (string | undefined)[] = [];
+    const engine = new CloudSyncEngine({
+      storage: rawLocal,
+      dataDir: localDir,
+      hostId: 'test-host',
+      account: {serverUrl, token: 'test-token'},
+      onProgress: () => {},
+      onRemoteApplied: async () => {},
+      onState: (s, err) => {
+        states.push(s);
+        errors.push(err);
+      },
+    });
+
+    try {
+      engine.start();
+
+      const deadline = Date.now() + 5_000;
+
+      while (states.at(-1) !== 'error' && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+
+      assert.equal(states.at(-1), 'error');
+      assert.match(errors.at(-1) ?? '', /older version/i);
+    } finally {
+      engine.stop();
+      server.closeAllConnections?.();
+      server.close();
+      await rawLocal.close();
+    }
+  });
+
+  it('RemoteSyncWatcher invokes onVersionMismatch with server error message on HTTP 426', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(426, {'content-type': 'application/json'});
+      res.end(
+        JSON.stringify({error: 'Please update n8n Werk to sync with Cloud.'}),
+      );
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+
+    let mismatchMessage: string | undefined;
+    const watcher = new RemoteSyncWatcher({
+      serverUrl: `http://127.0.0.1:${addr.port}`,
+      token: 'test-token',
+      onChange: () => {},
+      onVersionMismatch: msg => {
+        mismatchMessage = msg;
+      },
+    });
+
+    try {
+      watcher.start();
+      const deadline = Date.now() + 3_000;
+
+      while (!mismatchMessage && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 20));
+      }
+
+      assert.equal(
+        mismatchMessage,
+        'Please update n8n Werk to sync with Cloud.',
+      );
+    } finally {
+      watcher.stop();
+      server.closeAllConnections?.();
+      server.close();
+    }
+  });
+
+  it('keeps pending upload retry active when a remote pull recovers after HTTP 426', async () => {
+    const localDir = makeDir();
+    const rawLocal = fileStorage(localDir);
+
+    let failMetaPull = true;
+    const states: CloudSyncState[] = [];
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+      if (url.pathname === '/api/sync/meta' && req.method === 'GET') {
+        if (failMetaPull) {
+          res.writeHead(426, {'content-type': 'application/json'});
+          res.end(JSON.stringify({error: 'Version mismatch'}));
+
+          return;
+        }
+
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
+        });
+
+        res.end(
+          JSON.stringify({
+            collections: {},
+            documents: {},
+            logs: {},
+            tombstones: {},
+          }),
+        );
+
+        return;
+      }
+
+      if (url.pathname === '/api/sync/meta' && req.method === 'POST') {
+        res.writeHead(500, {'content-type': 'application/json'});
+        res.end(JSON.stringify({error: 'Upload failed'}));
+
+        return;
+      }
+
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
+      });
+
+      res.end(
+        JSON.stringify({version: 1, threads: {}, blobs: {}, recordCounts: {}}),
+      );
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+
+    const engine = new CloudSyncEngine({
+      storage: rawLocal,
+      dataDir: localDir,
+      hostId: 'test-host',
+      account: {
+        serverUrl: `http://127.0.0.1:${addr.port}`,
+        token: 'test-token',
+      },
+      onProgress: () => {},
+      onRemoteApplied: async () => {},
+      onState: s => states.push(s),
+    });
+
+    try {
+      const internal = engine as unknown as {
+        initialSyncDone: boolean;
+        dirtyMeta: boolean;
+        retryTimer: unknown;
+        remoteRetryTimer: unknown;
+        handleRemoteChange: (scope: 'meta' | 'all') => Promise<void>;
+        flushDirty: () => Promise<void>;
+      };
+
+      internal.initialSyncDone = true;
+
+      // 1. Remote pull fails with 426 -> schedules remoteRetryTimer.
+      await internal.handleRemoteChange('meta');
+      assert.ok(internal.remoteRetryTimer, 'remoteRetryTimer should be armed');
+
+      // 2. Local upload fails -> schedules upload retryTimer.
+      internal.dirtyMeta = true;
+      await internal.flushDirty();
+      assert.ok(internal.retryTimer, 'upload retryTimer should be armed');
+
+      // 3. Another remote pull succeeds -> clears remoteRetryTimer only, keeps upload retryTimer and does not report idle.
+      failMetaPull = false;
+      states.length = 0;
+      await internal.handleRemoteChange('meta');
+      assert.equal(internal.remoteRetryTimer, undefined);
+      assert.ok(internal.retryTimer, 'upload retryTimer must remain active');
+      assert.equal(
+        states.includes('idle'),
+        false,
+        'must not report idle while upload retry is still pending',
+      );
+    } finally {
+      engine.stop();
+      server.closeAllConnections?.();
+      server.close();
+      await rawLocal.close();
     }
   });
 });

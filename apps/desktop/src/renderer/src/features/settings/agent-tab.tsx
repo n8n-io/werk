@@ -260,8 +260,8 @@ export function AgentTab({
     const verdict =
       rule.decision === 'allow' ? 'Always allowed' : 'Always denied';
 
-    if (rule.match.kind !== 'external' || !rule.match.project) return verdict;
-    const id = rule.match.project;
+    if (rule.match.kind !== 'external' || !rule.match.workspace) return verdict;
+    const id = rule.match.workspace;
 
     return `${verdict} in ${projects.find(p => p.id === id)?.name ?? 'a removed workspace'}`;
   };

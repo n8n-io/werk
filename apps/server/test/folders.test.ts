@@ -91,14 +91,14 @@ test('capabilities name the folder root', async () => {
 test('workspaces can be folders under the root, as in the desktop app', async () => {
   const token = await pair();
 
-  const outside = await call(token, 'createProject', [
+  const outside = await call(token, 'createWorkspace', [
     {name: 'Out', sources: [{kind: 'folder', path: join(dir, 'outside')}]},
   ]);
 
   assert.equal(outside.ok, false);
   assert.match(outside.error ?? '', /must be inside/);
 
-  const escape = await call(token, 'createProject', [
+  const escape = await call(token, 'createWorkspace', [
     {
       name: 'Esc',
       sources: [{kind: 'folder', path: join(folders, '..', 'outside')}],
@@ -108,24 +108,24 @@ test('workspaces can be folders under the root, as in the desktop app', async ()
   assert.equal(escape.ok, false);
 
   // A new name makes the folder, as the Mac's folder dialog would.
-  const fresh = await call(token, 'createProject', [
+  const fresh = await call(token, 'createWorkspace', [
     {name: 'Fresh', sources: [{kind: 'folder', path: join(folders, 'fresh')}]},
   ]);
 
   assert.equal(fresh.ok, true, fresh.error);
   assert.ok(existsSync(join(folders, 'fresh')));
 
-  const made = await call(token, 'createProject', [
+  const made = await call(token, 'createWorkspace', [
     {name: 'Notes', sources: [{kind: 'folder', path: join(folders, 'notes')}]},
   ]);
 
   assert.equal(made.ok, true, made.error);
 
-  const ws = (await call(token, 'getWorkspace')).value as {
+  const ws = (await call(token, 'getAppState')).value as {
     local: boolean;
     placements: string[];
     activePlacement: string;
-    projects: {
+    workspaces: {
       name: string;
       sources: {path?: string; problem: string | null}[];
     }[];
@@ -134,7 +134,7 @@ test('workspaces can be folders under the root, as in the desktop app', async ()
   assert.equal(ws.local, true);
   assert.deepEqual(ws.placements, ['local']);
   assert.equal(ws.activePlacement, 'local');
-  const notes = ws.projects.find(p => p.name === 'Notes');
+  const notes = ws.workspaces.find(p => p.name === 'Notes');
   assert.ok(notes);
   assert.equal(notes.sources[0]?.problem, null);
 
@@ -149,23 +149,23 @@ test('a repository workspace still runs its threads in the cloud checkout', asyn
     {gitToken: 'ghp_test', featureFlags: {projects: true}},
   ]);
 
-  const made = await call(token, 'createProject', [
+  const made = await call(token, 'createWorkspace', [
     {name: 'Repo', sources: [{kind: 'repo', url: 'https://github.com/o/r'}]},
   ]);
 
   assert.equal(made.ok, true, made.error);
 
-  const ws = (await call(token, 'getWorkspace')).value as {
+  const ws = (await call(token, 'getAppState')).value as {
     placements: string[];
     activePlacement: string;
-    projects: {id: string; name: string}[];
+    workspaces: {id: string; name: string}[];
   };
 
   assert.deepEqual(ws.placements, ['local', 'cloud']);
   assert.equal(ws.activePlacement, 'cloud');
 
   // Review threads and new named groups in a repo-only workspace also default to cloud placement.
-  const repoProject = ws.projects.find(p => p.name === 'Repo');
+  const repoProject = ws.workspaces.find(p => p.name === 'Repo');
   assert.ok(repoProject);
   const reviewId = await call(token, 'createReviewThread', [
     repoProject.id,
@@ -191,16 +191,16 @@ test('a repository workspace still runs its threads in the cloud checkout', asyn
 
   assert.equal(groupRes.ok, true, groupRes.error);
 
-  const wsAfter = (await call(token, 'getWorkspace')).value as {
+  const wsAfter = (await call(token, 'getAppState')).value as {
     threads: {
       id: string;
-      projectId: string;
+      workspaceId: string;
       placement?: string;
       workspaceGroupId?: string;
     }[];
   };
 
-  const threads = wsAfter.threads.filter(t => t.projectId === repoProject.id);
+  const threads = wsAfter.threads.filter(t => t.workspaceId === repoProject.id);
   const reviewThread = threads.find(t => t.id === reviewId.value);
   assert.equal(reviewThread?.placement, 'cloud');
   const groupThread = threads.find(t => t.workspaceGroupId === 'grp-1');
@@ -209,7 +209,7 @@ test('a repository workspace still runs its threads in the cloud checkout', asyn
 
 test('createPersonalProject is refused on a server with a folder root', async () => {
   const token = await pair();
-  const res = await call(token, 'createPersonalProject');
+  const res = await call(token, 'createPersonalWorkspace');
 
   assert.equal(res.ok, false);
   assert.match(res.error ?? '', /inside/);

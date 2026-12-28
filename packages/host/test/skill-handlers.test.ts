@@ -94,7 +94,7 @@ describe('skillHandlers with MCP skills', () => {
       }),
     );
 
-    const view = await handlers.skills({projectId: 'p1'});
+    const view = await handlers.skills({workspaceId: 'p1'});
     assert.deepEqual(
       view.skills.map(s => ({
         name: s.name,
@@ -105,7 +105,7 @@ describe('skillHandlers with MCP skills', () => {
       [
         {
           name: 'local-skill',
-          scope: 'project',
+          scope: 'workspace',
           location: path.join('.agents', 'skills'),
           file: path.join(
             project,
@@ -164,14 +164,14 @@ describe('skillHandlers with MCP skills', () => {
     );
 
     const view = await handlers.skills({
-      projectId: 'p1',
+      workspaceId: 'p1',
       threadId: 'bot-thread',
     });
 
     assert.deepEqual(
       view.skills.map(s => [s.name, s.scope]),
       [
-        ['clash', 'project'],
+        ['clash', 'workspace'],
         ['alpha:one', 'mcp'],
       ],
     );

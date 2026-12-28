@@ -38,7 +38,7 @@ import {notify} from '@/lib/notify';
 import {activeThreadLinks, linkedTaskKey, sourceLabel} from './issue-link';
 import {IssueLinkDialog} from './issue-link-dialog';
 import {StatusIcon} from './linear';
-import {useProjectIssues} from './use-project-issues';
+import {useWorkspaceIssues} from './use-project-issues';
 
 /**
  * The right panel's Linked items tab: every issue or task linked to the open thread, rendered with one consistent
@@ -49,8 +49,8 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
   const taskLinks = activeThreadLinks(thread);
   const totalCount = (id ? 1 : 0) + taskLinks.length;
   const hasAny = totalCount > 0;
-  const issues = useProjectIssues(
-    thread.projectId,
+  const issues = useWorkspaceIssues(
+    thread.workspaceId,
     thread.placement,
     [thread],
     hasAny,
@@ -65,7 +65,7 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
 
   // Read when shown, not watched: the sidebar keeps it fresh, and the panel draws again as the issue's data lands.
   const pr = thread.worktreeId
-    ? cachedWorktreePrs(thread.projectId, thread.placement)[thread.worktreeId]
+    ? cachedWorktreePrs(thread.workspaceId, thread.placement)[thread.worktreeId]
     : null;
 
   const unlinkLinear = () =>

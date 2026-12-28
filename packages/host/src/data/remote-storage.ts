@@ -11,7 +11,14 @@ import {
   ScratchpadUpsertPadInput,
 } from '@n8n-werk/protocol';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
+import {
+  API_VERSION_HEADER,
+  decodeWire,
+  encodeWire,
+  HOST_API_VERSION,
+  OUTDATED_CLIENT_MESSAGE,
+  refuseHostVersion,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {packHistory} from '../stores/thread-packing';
 import {
@@ -718,6 +725,7 @@ export function createRemoteStorage(
       authorization: `Bearer ${options.token}`,
       'content-type': 'application/json',
       'x-loop-origin': origin,
+      [API_VERSION_HEADER]: String(HOST_API_VERSION),
     };
 
     if (useGzip) headers['content-encoding'] = 'gzip';
@@ -735,6 +743,20 @@ export function createRemoteStorage(
       if (res.status === 401) {
         options.onUnauthorized?.();
         throw new Error('Account session expired. Please sign in again.');
+      }
+
+      if (res.status === 426) {
+        void res.body?.cancel();
+        throw new Error(OUTDATED_CLIENT_MESSAGE);
+      }
+
+      const hostOutdated = refuseHostVersion(
+        res.headers?.get?.(API_VERSION_HEADER),
+      );
+
+      if (hostOutdated) {
+        void res.body?.cancel();
+        throw new Error(hostOutdated);
       }
 
       if (!res.ok) {

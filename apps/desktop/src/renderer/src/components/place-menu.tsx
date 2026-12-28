@@ -1,4 +1,4 @@
-import type {Placement, Project} from '@n8n-werk/protocol/host-api/types';
+import type {Placement, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {GitBranchIcon, GitForkIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
@@ -45,7 +45,7 @@ export function PlaceMenu({
   triggerClassName,
   children,
 }: {
-  project: Project;
+  project: Workspace;
   worktreeId: string | null;
   placement: Placement;
   /** Label for the main checkout row: its branch name, or Local/Cloud when unknown. */

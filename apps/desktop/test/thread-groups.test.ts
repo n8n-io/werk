@@ -12,7 +12,7 @@ import {
 const thread = (
   overrides: Partial<ThreadSummary> & {id: string},
 ): ThreadSummary => ({
-  projectId: 'p1',
+  workspaceId: 'p1',
   worktreeId: null,
   placement: 'local',
   title: overrides.id,

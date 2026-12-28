@@ -49,12 +49,12 @@ const storageFor = (rows: MemoryBackend, host: string) => ({
 async function setup(localPath = '/Users/me/rokura') {
   const cloud = new MemoryBackend();
   await new BindingBackend(cloud, DESKTOP).write({
-    projects: {put: [project(true)], delete: []},
+    workspaces: {put: [project(true)], delete: []},
   });
 
   const local = new MemoryBackend();
   await new BindingBackend(local, DESKTOP).write({
-    projects: {put: [project(false, localPath)], delete: []},
+    workspaces: {put: [project(false, localPath)], delete: []},
   });
 
   return {cloud, local};
@@ -63,7 +63,7 @@ async function setup(localPath = '/Users/me/rokura') {
 test('server-side export joined with its own binding sends blank paths for desktop worktrees', async () => {
   const {cloud} = await setup();
   const meta = await exportSyncMeta(storageFor(cloud, SERVER));
-  const [sent] = meta.collections.projects as {
+  const [sent] = meta.collections.workspaces as {
     worktrees?: {repos: unknown[]}[];
   }[];
 
@@ -116,7 +116,7 @@ test('another computer syncing does not overwrite this desktop paths on the serv
   const {cloud} = await setup();
   const other = new MemoryBackend();
   await new BindingBackend(other, 'host_other').write({
-    projects: {put: [project(true, '/home/other/rokura')], delete: []},
+    workspaces: {put: [project(true, '/home/other/rokura')], delete: []},
   });
 
   // The other computer has never seen this worktree on disk: its copy has blank worktree paths.
@@ -140,7 +140,7 @@ test('another computer syncing does not overwrite this desktop paths on the serv
 
 const loadProject = async (rows: MemoryBackend, host: string) =>
   (
-    (await new BindingBackend(rows, host).load('projects')) as {
+    (await new BindingBackend(rows, host).load('workspaces')) as {
       sources: {id: string; path?: string}[];
       worktrees?: {id: string}[];
     }[]
@@ -177,12 +177,12 @@ test('a folder removed on this computer stays removed after it syncs', async () 
 
   for (const rows of [cloud, local]) {
     await new BindingBackend(rows, DESKTOP).write({
-      projects: {put: [twoFolders], delete: []},
+      workspaces: {put: [twoFolders], delete: []},
     });
   }
 
   await new BindingBackend(local, DESKTOP).write({
-    projects: {put: [project(false)], delete: []},
+    workspaces: {put: [project(false)], delete: []},
   });
 
   await roundTrip(cloud, local);
@@ -206,12 +206,12 @@ test('a worktree removed on this computer stays removed after it syncs', async (
 
   for (const rows of [cloud, local]) {
     await new BindingBackend(rows, DESKTOP).write({
-      projects: {put: [project(true)], delete: []},
+      workspaces: {put: [project(true)], delete: []},
     });
   }
 
   await new BindingBackend(local, DESKTOP).write({
-    projects: {put: [{...project(false), worktrees: []}], delete: []},
+    workspaces: {put: [{...project(false), worktrees: []}], delete: []},
   });
 
   await roundTrip(cloud, local);
@@ -223,7 +223,7 @@ test('a worktree removed on this computer stays removed after it syncs', async (
 test('a folder moved on this computer syncs its new path to the server', async () => {
   const {cloud, local} = await setup();
   await new BindingBackend(local, DESKTOP).write({
-    projects: {put: [project(true, '/Users/me/code/rokura')], delete: []},
+    workspaces: {put: [project(true, '/Users/me/code/rokura')], delete: []},
   });
 
   await roundTrip(cloud, local);
@@ -238,7 +238,7 @@ test("a folder or worktree this computer never had a path for isn't removed by i
   const {cloud} = await setup();
   // Another computer added a folder this desktop hasn't pulled yet.
   await new BindingBackend(cloud, 'host_other').write({
-    projects: {
+    workspaces: {
       put: [
         {
           ...project(true, '/home/other/rokura'),
@@ -265,7 +265,7 @@ test("a folder or worktree this computer never had a path for isn't removed by i
 
   const local = new MemoryBackend();
   await new BindingBackend(local, DESKTOP).write({
-    projects: {put: [project(true)], delete: []},
+    workspaces: {put: [project(true)], delete: []},
   });
 
   await importSyncMeta(
@@ -299,7 +299,7 @@ test("a computer whose paths were blanked doesn't wipe its paths on the server",
   };
 
   await new BindingBackend(local, DESKTOP).write({
-    projects: {put: [blank], delete: []},
+    workspaces: {put: [blank], delete: []},
   });
 
   await roundTrip(cloud, local);

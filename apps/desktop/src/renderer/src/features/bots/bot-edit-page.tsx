@@ -561,16 +561,16 @@ function FieldPicker({
   projects: readonly TriggerProject[];
   onChange: (values: string[]) => void;
 }) {
-  const options = field.projects
+  const options = field.workspaces
     ? projects.map(p => ({value: p.id, label: p.name}))
     : (field.options ?? []);
 
   const name = (v: string) =>
     options.find(o => o.value === v)?.label ??
-    (field.projects ? 'a removed workspace' : v);
+    (field.workspaces ? 'a removed workspace' : v);
 
   const picked = values.length ? values.map(name).join(' or ') : undefined;
-  const label = field.projects
+  const label = field.workspaces
     ? `in ${picked ?? field.any.toLowerCase()}`
     : (picked ?? field.any);
 
@@ -1252,14 +1252,19 @@ export function BotEditPage({
   const model = missingModel ? null : d.model;
   // A workspace removed since it was picked is left out; with none left, it shows in every workspace again.
   // Before the workspaces have loaded, what's picked is kept as it is.
+  const botWorkspaces = d.workspaces ?? [];
   const shownIn = projects.length
-    ? d.workspaces.filter(id => projects.some(p => p.id === id))
-    : d.workspaces;
+    ? botWorkspaces.filter(id => projects.some(p => p.id === id))
+    : botWorkspaces;
 
-  const keptServers = d.mcpServers.filter(n => servers.some(s => s.name === n));
+  const botMcpServers = d.mcpServers ?? [];
+  const keptServers = botMcpServers.filter(n =>
+    servers.some(s => s.name === n),
+  );
+
   const missingApps =
     importWarnings && mcp
-      ? d.mcpServers.filter(n => !keptServers.includes(n))
+      ? botMcpServers.filter(n => !keptServers.includes(n))
       : [];
 
   // Before one is picked, the model a new bot would start on: the subagent one, else the default.

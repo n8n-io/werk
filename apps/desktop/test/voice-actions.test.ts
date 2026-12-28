@@ -36,7 +36,7 @@ function makeSnapshot(
   overrides: Partial<VoiceAppSnapshot> = {},
 ): VoiceAppSnapshot {
   return {
-    activeProjectId: 'p1',
+    activeWorkspaceId: 'p1',
     activeProjectName: 'rokura',
     activeThreadId: 't1',
     activeThreadTitle: 'Voice memo',
@@ -76,7 +76,7 @@ function makeSnapshot(
       {
         id: 't1',
         title: 'Voice memo',
-        projectId: 'p1',
+        workspaceId: 'p1',
         projectName: 'rokura',
         status: 'idle',
         unread: false,
@@ -86,7 +86,7 @@ function makeSnapshot(
       {
         id: 't2',
         title: 'Fix auth middleware',
-        projectId: 'p2',
+        workspaceId: 'p2',
         projectName: 'n8n-cloud',
         status: 'waiting',
         unread: true,
@@ -96,7 +96,7 @@ function makeSnapshot(
       {
         id: 't3',
         title: 'Deploy staging pipeline',
-        projectId: 'p2',
+        workspaceId: 'p2',
         projectName: 'n8n-cloud',
         status: 'idle',
         unread: false,
@@ -128,7 +128,7 @@ function makeBridge(snapshot: VoiceAppSnapshot) {
             {
               id: 't99',
               title: 'Billing webhooks cleanup',
-              projectId: 'p2',
+              workspaceId: 'p2',
               projectName: 'n8n-cloud',
               status: 'idle',
               unread: false,
@@ -358,7 +358,7 @@ test('new_thread creates worktree thread with prompt in named project', async ()
   assert.deepEqual(calls[0], {
     fn: 'newThread',
     args: {
-      projectId: 'p2',
+      workspaceId: 'p2',
       freshWorktree: true,
       prompt: 'Run the test suite',
     },
@@ -524,7 +524,7 @@ test('navigate_view validates capabilities and resolves settings aliases', async
       settingsTab: 'editor',
       provider: undefined,
       section: undefined,
-      projectId: undefined,
+      workspaceId: undefined,
     },
   });
 
@@ -542,7 +542,7 @@ test('navigate_view validates capabilities and resolves settings aliases', async
       settingsTab: 'mods',
       provider: undefined,
       section: undefined,
-      projectId: undefined,
+      workspaceId: undefined,
     },
   });
 
@@ -591,7 +591,7 @@ test('navigate_view validates capabilities and resolves settings aliases', async
       settingsTab: 'models',
       provider: undefined,
       section: 'Voice control',
-      projectId: undefined,
+      workspaceId: undefined,
     },
   });
 
@@ -785,7 +785,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     settingsTab: 'models',
     provider: 'openai',
     section: 'Voice control',
-    projectId: undefined,
+    workspaceId: undefined,
   });
 
   assert.deepEqual(calls[1]?.args, {
@@ -793,7 +793,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     settingsTab: undefined,
     provider: undefined,
     section: 'pending',
-    projectId: undefined,
+    workspaceId: undefined,
   });
 
   assert.deepEqual(calls[2]?.args, {
@@ -801,7 +801,7 @@ test('runVoiceAppScript supports settings provider/section, project, memory scop
     settingsTab: undefined,
     provider: undefined,
     section: undefined,
-    projectId: undefined,
+    workspaceId: undefined,
   });
 
   assert.deepEqual(calls[3]?.args, {
@@ -948,7 +948,7 @@ test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke
         settingsTab: 'models',
         provider: undefined,
         section: undefined,
-        projectId: undefined,
+        workspaceId: undefined,
       },
     },
     {
@@ -1430,7 +1430,7 @@ test('active editor selection store updates, clips, deduplicates, and notifies s
 
 test('utterance turn anchor routes implicit voice actions to the thread/project where speech started', async () => {
   const startedOnA = makeSnapshot({
-    activeProjectId: 'p1',
+    activeWorkspaceId: 'p1',
     activeProjectName: 'rokura',
     activeThreadId: 't1',
     activeThreadTitle: 'Voice memo',
@@ -1443,7 +1443,7 @@ test('utterance turn anchor routes implicit voice actions to the thread/project 
   });
 
   const movedToB = makeSnapshot({
-    activeProjectId: 'p2',
+    activeWorkspaceId: 'p2',
     activeProjectName: 'n8n-cloud',
     activeThreadId: 't2',
     activeThreadTitle: 'Fix auth middleware',
@@ -1529,8 +1529,8 @@ test('utterance turn anchor routes implicit voice actions to the thread/project 
   // new_thread and new_worktree default to p1 (where user started speaking)
   await executeVoiceTool('new_thread', {}, bridge);
   assert.equal(
-    (calls.find(c => c.fn === 'newThread')?.args as {projectId?: string})
-      ?.projectId,
+    (calls.find(c => c.fn === 'newThread')?.args as {workspaceId?: string})
+      ?.workspaceId,
     'p1',
   );
 
@@ -1561,7 +1561,7 @@ test('run_terminal_command executes or types directly in terminal and guards una
     submit: true,
     tab: undefined,
     newTab: false,
-    projectId: 'p1',
+    workspaceId: 'p1',
     threadId: 't1',
     checkoutKey: undefined,
   });
@@ -1580,7 +1580,7 @@ test('run_terminal_command executes or types directly in terminal and guards una
     submit: false,
     tab: 'Terminal 2',
     newTab: true,
-    projectId: 'p1',
+    workspaceId: 'p1',
     threadId: 't1',
     checkoutKey: undefined,
   });
@@ -1885,7 +1885,7 @@ test('run_app_script interpreter is isolated from renderer globals and prototype
 test('run_terminal_command rejects embedded line breaks when submit is false and passes anchored checkout ids', async () => {
   const received: Array<Record<string, unknown>> = [];
   const base = makeBridge(
-    makeSnapshot({activeProjectId: 'p1', activeThreadId: 't1'}),
+    makeSnapshot({activeWorkspaceId: 'p1', activeThreadId: 't1'}),
   );
 
   const bridge: VoiceAppBridge = {
@@ -1914,7 +1914,7 @@ test('run_terminal_command rejects embedded line breaks when submit is false and
   );
 
   assert.equal(single.ok, true);
-  assert.equal(received[0]?.projectId, 'p1');
+  assert.equal(received[0]?.workspaceId, 'p1');
   assert.equal(received[0]?.threadId, 't1');
 });
 
@@ -2063,7 +2063,7 @@ test('Settings tab aliases include advanced and navigate_view gates unavailable 
       settingsTab: 'models',
       provider: undefined,
       section: 'Voice control',
-      projectId: undefined,
+      workspaceId: undefined,
     },
   });
 
@@ -2082,7 +2082,7 @@ test('Settings tab aliases include advanced and navigate_view gates unavailable 
       settingsTab: 'models',
       provider: 'OpenAI',
       section: undefined,
-      projectId: undefined,
+      workspaceId: undefined,
     },
   });
 });

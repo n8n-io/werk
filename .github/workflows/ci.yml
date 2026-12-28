@@ -233,7 +233,7 @@ jobs:
           node-version: 24.23.0
       - run: node scripts/check-durable-threads.mjs
 
-  # Existing installs: the last release from before threads had a log, and this app, taking turns on the same data.
+  # Existing installs: apps from before threads had a log, and this one, taking turns on the same data.
   older-app:
     runs-on: ubuntu-24.04
     services:
@@ -260,13 +260,23 @@ jobs:
           ref: v0.1.104
           path: older-app
           persist-credentials: false
+      # The last commit without logs. Unlike the release, it speaks the host API this app does.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 79e6f0893d265c35c4b078e6447a39aaff107b4e
+          path: app-before-logs
+          persist-credentials: false
       - name: Install the older app
         working-directory: older-app
+        run: pnpm install --frozen-lockfile --filter '@n8n-werk/server...'
+      - name: Install the app from before logs
+        working-directory: app-before-logs
         run: pnpm install --frozen-lockfile --filter '@n8n-werk/server...'
       - name: Take turns on the same data
         env:
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
           WERK_OLDER_APP: ${{ github.workspace }}/older-app
+          WERK_APP_BEFORE_LOGS: ${{ github.workspace }}/app-before-logs
         run: pnpm --filter @n8n-werk/server test:older-app
 
   # The real app, killed in the middle of its work and started again.

@@ -169,7 +169,7 @@ const {store} = context;
 let thread = store.threads.find(t => t.title === 'crash');
 
 if (!thread) {
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: dir}],
   });

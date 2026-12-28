@@ -1,10 +1,10 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {ChevronLeftIcon, PlusIcon, SettingsIcon} from 'lucide-react';
 import {memo, useMemo} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
-import {ProjectTile} from '@/features/projects';
 import {sideNeed} from '@/features/sidebar/thread-needs';
+import {ProjectTile} from '@/features/workspaces';
 
 import {SectionHeader, ThreadOriginFilter} from './mobile-primitives';
 import {MobileThreadRow} from './mobile-rows';
@@ -28,7 +28,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
   onOpenThread,
   onThreadActions,
 }: {
-  project: Project;
+  project: Workspace;
   threads: ThreadSummary[];
   worktreeNameById: Map<string, string>;
   isCloudOnly: boolean;

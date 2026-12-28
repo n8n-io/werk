@@ -230,7 +230,7 @@ describe('host message_sent & thread_created telemetry integration', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({
+      const project = store.createWorkspace({
         name: 'demo',
         sources: [{kind: 'folder', path: repo}],
       });
@@ -296,7 +296,7 @@ describe('host message_sent & thread_created telemetry integration', () => {
 
       // 5. CLI startThread and CLI follow-up messageThread
       const cliThreadId = await host.handlers.startThread({
-        projectId: project.id,
+        workspaceId: project.id,
         text: 'Started from CLI',
         attachments: [],
       });
@@ -364,7 +364,7 @@ describe('host message_sent & thread_created telemetry integration', () => {
       });
 
       await host.handlers.sendToBoard({
-        projectId: project.id,
+        workspaceId: project.id,
         title: 'Board card',
         prompt: 'Do the board task',
       });
@@ -619,13 +619,13 @@ describe('message telemetry across a restart', () => {
     const dir = mkdtempSync(join(tmpdir(), 'loop-msg-telemetry-restart-'));
     dirs.push(dir);
     const app = await launch(dir, {answers: false});
-    const project = app.host.context.store.createProject({
+    const project = app.host.context.store.createWorkspace({
       name: 'demo',
       sources: [{kind: 'folder', path: dir}],
     });
 
     const id = await app.host.handlers.startThread({
-      projectId: project.id,
+      workspaceId: project.id,
       text: 'Started from CLI',
       attachments: [],
     });

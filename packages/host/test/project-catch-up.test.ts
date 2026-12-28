@@ -35,7 +35,7 @@ function setup(cards: Record<string, unknown[]>) {
   const members = Object.keys(cards).map(id => ({
     id,
     worktreeId: 'linked',
-    projectId: 'p',
+    workspaceId: 'p',
     privateTo: '',
     updatedAt,
     unread: true,
@@ -55,7 +55,7 @@ function setup(cards: Record<string, unknown[]>) {
   const ctx = {
     settings: {featureFlag: (id: string) => id === 'projects'},
     store: {
-      project: () => ({
+      workspace: () => ({
         groups: [{id: 'g', worktreeIds: ['linked']}],
         worktrees: [{id: 'linked'}],
       }),
@@ -170,7 +170,7 @@ it('discards superseded results and persists only the current sanitized outcome,
   const dir = await mkdtemp(join(tmpdir(), 'loop-outcomes-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const store = await WorkspaceStore.open(dir, dir);
-  const project = store.projects[0];
+  const project = store.workspaces[0];
   assert.ok(project);
   const {id} = store.createThread(project.id, 'Fix retries');
   const turn = (seq: number) =>
@@ -191,7 +191,7 @@ it('discards superseded results and persists only the current sanitized outcome,
     env: {},
     mcp: {},
     cloudHidden: () => false,
-    bots: {ofThread: () => false, ofProject: () => false},
+    bots: {ofThread: () => false, ofWorkspace: () => false},
     settings: {
       featureFlag: (id: string) => id === 'projects',
       secretValues: () => ['keep-secret'],
@@ -253,7 +253,7 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
   const {ThreadRegistry} = await import('../src/threads/thread-registry');
   const {testEnv} = await import('./host-env');
   const store = await WorkspaceStore.open(dir, dir);
-  const project = store.projects[0];
+  const project = store.workspaces[0];
   assert.ok(project);
   const {id} = store.createThread(project.id, 'Fix retries');
   const before = {
@@ -305,7 +305,7 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
 
 it('records outcomes for the threads the user started, not for the ones a thread started', async () => {
   const ran: string[] = [];
-  const base = {projectId: 'p', placement: 'local', worktreeId: null};
+  const base = {workspaceId: 'p', placement: 'local', worktreeId: null};
   const threads = [
     {...base, id: 'parent', title: 'Payments', updatedAt: 1},
     {
@@ -333,11 +333,11 @@ it('records outcomes for the threads the user started, not for the ones a thread
       hostId: 'h',
       threads,
       thread: (id: string) => threads.find(t => t.id === id),
-      project: () => ({id: 'p'}),
+      workspace: () => ({id: 'p'}),
       refresh: () => {},
       updateThread: () => {},
     },
-    bots: {ofThread: () => undefined, ofProject: () => undefined},
+    bots: {ofThread: () => undefined, ofWorkspace: () => undefined},
     broadcastWorkspace: () => {},
     threads: {
       status: () => 'idle',
@@ -367,7 +367,7 @@ it('records Catch Up outcomes for thread-started opening turns, not follow-up th
   const dir = await mkdtemp(join(tmpdir(), 'loop-outcomes-started-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const store = await WorkspaceStore.open(dir, dir);
-  const project = store.projects[0];
+  const project = store.workspaces[0];
   assert.ok(project);
   const detached = store.createThread(project.id, 'Detached worktree task');
   const followUp = store.createThread(project.id, 'Follow-up message');
@@ -405,7 +405,7 @@ it('records Catch Up outcomes for thread-started opening turns, not follow-up th
     env: {},
     mcp: {},
     cloudHidden: () => false,
-    bots: {ofThread: () => false, ofProject: () => false},
+    bots: {ofThread: () => false, ofWorkspace: () => false},
     settings: {
       featureFlag: (id: string) => id === 'projects',
       secretValues: () => [],

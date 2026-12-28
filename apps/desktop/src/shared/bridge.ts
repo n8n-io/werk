@@ -55,7 +55,7 @@ export type ServerPush =
   | 'notify'
   | 'agentsWorking'
   | 'closePlace'
-  | 'closeProject'
+  | 'closeWorkspace'
   | 'accountUnauthorized'
   | 'accountSyncProgress'
   | 'accountSyncState'

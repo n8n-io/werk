@@ -370,7 +370,7 @@ export class AccountHosts {
 
     // Forward warm web/mobile host mutations to lightweight `/api/sync/events` subscribers (e.g. desktop).
     host.events.subscribe(name => {
-      if (name === 'workspaceChanged') {
+      if (name === 'appStateChanged') {
         this.publishChange(accountId, {scope: 'workspace'});
       } else if (name === 'settingsChanged') {
         this.publishChange(accountId, {scope: 'documents'});
@@ -1005,7 +1005,10 @@ export class AccountHosts {
     // Cold-instance fallback: check whether this account's workspace references `boxId`.
     await this.prepare();
     const {raw} = this.getLightStorage(accountId);
-    const [projects, threads] = await Promise.all([
+    const [workspaces, legacyProjects, threads] = await Promise.all([
+      raw.records.load('workspaces') as Promise<
+        Array<{cloud?: {boxId?: string}}>
+      >,
       raw.records.load('projects') as Promise<
         Array<{cloud?: {boxId?: string}}>
       >,
@@ -1013,7 +1016,8 @@ export class AccountHosts {
     ]);
 
     const owned =
-      projects.some(p => p.cloud?.boxId === boxId) ||
+      workspaces.some(p => p.cloud?.boxId === boxId) ||
+      legacyProjects.some(p => p.cloud?.boxId === boxId) ||
       threads.some(t => t.cloudBoxId === boxId);
 
     if (!owned) {

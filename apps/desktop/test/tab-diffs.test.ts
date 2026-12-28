@@ -30,12 +30,12 @@ test("a diff tab gets back the diff it showed last, and never another thread's",
 test('a checkout with no thread yet keeps its tabs apart from another worktree', () => {
   const cache = tabDiffCache();
   const main = tabDiffKey(
-    {projectId: 'p', worktreeId: null},
+    {workspaceId: 'p', worktreeId: null},
     'file:staged:a.ts',
   );
 
   const feature = tabDiffKey(
-    {projectId: 'p', worktreeId: 'w'},
+    {workspaceId: 'p', worktreeId: 'w'},
     'file:staged:a.ts',
   );
 

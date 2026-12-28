@@ -129,16 +129,22 @@ const said = async (id: string) =>
 
 const does: Record<string, (text: string) => Promise<unknown>> = {
   async create() {
-    const project = ctx.store.createProject({
+    const {store} = ctx;
+    const input = {
       name: 'p',
       sources: [{kind: 'folder', path: `${dir}/work`}],
-    });
+    };
 
-    ctx.store.createThread(project.id, 't', undefined, undefined, 'local', {
+    // A workspace was called a project in older apps.
+    const workspace = store.createWorkspace
+      ? store.createWorkspace(input)
+      : store.createProject(input);
+
+    store.createThread(workspace.id, 't', undefined, undefined, 'local', {
       policy: 'yolo',
     });
 
-    await ctx.store.flush();
+    await store.flush();
   },
   async say(text) {
     // An app that keeps its own copy gets the thread and what was said in it first.

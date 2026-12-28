@@ -1,4 +1,5 @@
 import type {DataBackend} from '../backend';
+import {withDocSyncTracking} from '../doc-sync-meta';
 import type {DocumentStore, Storage} from '../storage';
 import {LOCAL_ACCOUNT_ID} from './pg-helpers';
 import {PgMemoryStore} from './pg-memory-store';
@@ -47,11 +48,8 @@ export function pgStorage(
   const accountId = options.accountId ?? LOCAL_ACCOUNT_ID;
   const sharedWriter = options.sharedWriter ?? false;
   const records = new PgRecords(sql, accountId);
-  const documents = new PgDocuments(
-    sql,
-    options.mirror,
-    accountId,
-    sharedWriter,
+  const documents = withDocSyncTracking(
+    new PgDocuments(sql, options.mirror, accountId, sharedWriter),
   );
 
   const logs = new PgEntryLog(sql, accountId);

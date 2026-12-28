@@ -53,12 +53,12 @@ test('a non-streamed event of the open thread, or another push, flushes what wai
   events.push('event', delta('a', 1));
   events.push('event', started('a', 2));
   events.push('event', delta('a', 3));
-  events.push('workspaceChanged', null as never);
+  events.push('appStateChanged', null as never);
   // A shell's output doesn't cut the frame short.
   events.push('event', delta('a', 4));
   events.push('terminalData', {id: 't', data: 'x', end: false} as never);
 
-  assert.deepEqual(c.got, [[1, 2], [3], 'workspaceChanged', 'terminalData']);
+  assert.deepEqual(c.got, [[1, 2], [3], 'appStateChanged', 'terminalData']);
 });
 
 test('unsubscribing drops what was waiting', async () => {

@@ -626,16 +626,16 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     assert.equal(secrets.get('MY_TRACER_TOKEN'), 'tracer-secret-value');
     assert.equal(secrets.get('SHARED_API_KEY'), 'claude-secret-value');
 
-    const workspace = await client.invoke('getWorkspace');
-    const project = workspace.projects.find(p => p.name === 'App');
+    const workspace = await client.invoke('getAppState');
+    const project = workspace.workspaces.find(p => p.name === 'App');
     assert.equal(project?.sources[0]?.kind, 'folder');
     // An imported project gets an icon of its own rather than the default.
     assert.ok(project?.icon && project.icon.glyph !== 'stack');
 
     // Setup makes the Personal project after the import; it still comes first.
-    await client.invoke('createPersonalProject');
+    await client.invoke('createPersonalWorkspace');
     assert.deepEqual(
-      (await client.invoke('getWorkspace')).projects.map(p => p.name),
+      (await client.invoke('getAppState')).workspaces.map(p => p.name),
       ['Personal', 'App'],
     );
 

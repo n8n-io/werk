@@ -125,7 +125,7 @@ async function app(
   };
 
   const newThread = async () => {
-    const project = context.store.createProject({
+    const project = context.store.createWorkspace({
       name: 'p',
       sources: [{kind: 'folder', path: work}],
     });

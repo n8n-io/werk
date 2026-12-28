@@ -15,7 +15,12 @@ import {
   type SyncThreadBatch,
 } from '@n8n-werk/host';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
+import {
+  API_VERSION_HEADER,
+  decodeWire,
+  encodeWire,
+  HOST_API_VERSION,
+} from '@n8n-werk/protocol/host-api/wire';
 import {
   type BoxExecOptions,
   CLOUD_PROVIDER_EXEC_STREAM_PATH,
@@ -417,6 +422,7 @@ export function accountGate(
             'content-type': 'application/octet-stream',
             'content-length': String(bytes.byteLength),
             'cache-control': 'no-store',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
           });
 
           res.end(bytes);
@@ -499,6 +505,7 @@ export function accountGate(
           'cache-control': 'no-store',
           connection: 'keep-alive',
           'x-accel-buffering': 'no',
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         });
 
         res.write(': connected\n\n');

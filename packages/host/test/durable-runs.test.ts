@@ -192,7 +192,7 @@ async function twoDevices(
 ) {
   const shared = memoryStorage();
   const a = await device(shared, gate);
-  const project = a.store.createProject({
+  const project = a.store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: a.dir}],
   });
@@ -209,7 +209,7 @@ async function twoDevices(
   await a.store.flush();
   const b = await device(shared);
   await b.context.syncFromDisk();
-  b.store.updateProject(project.id, {
+  b.store.updateWorkspace(project.id, {
     name: 'p',
     sources: [{kind: 'folder', path: b.dir}],
   });
@@ -402,7 +402,7 @@ for (const quit of [false, true])
       own: true,
     });
 
-    const project = first.store.createProject({
+    const project = first.store.createWorkspace({
       name: 'p',
       sources: [{kind: 'folder', path: dir}],
     });
@@ -509,7 +509,7 @@ async function computer(
   const start = () => device(fileStorage(dir), gate, {dir, own: true});
 
   const first = await start();
-  const project = first.store.createProject({
+  const project = first.store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: dir}],
   });
@@ -1159,11 +1159,11 @@ test('"Run now" on a git change ends the turn that waits for an answer in its wa
   const {first, id} = await computer();
   await say(first, id, 'run touch here!');
   await waiting(first, id);
-  const {projectId} = first.store.thread(id)!;
+  const {workspaceId} = first.store.thread(id)!;
   let ran = false;
   const job = first.context.gitQueue.add(
     {
-      projectId,
+      workspaceId,
       worktreeId: null,
       placement: 'local',
       kind: 'pull',

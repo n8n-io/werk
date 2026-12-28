@@ -21,6 +21,7 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {openKeymapFile, useUserKeymap} from '@/features/vim/user-keymap';
+import {setFinishChime, useFinishChime} from '@/lib/finish-chime';
 import {local} from '@/lib/host';
 import {
   BUILT_IN_ICON_THEME,
@@ -510,6 +511,7 @@ export function EditorTab({
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
   const showScratchpad = useRailScratchpad();
+  const finishChime = useFinishChime();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
@@ -670,6 +672,24 @@ export function EditorTab({
           </SettingsCard>
         </SettingsSection>
       )}
+
+      <SettingsSection
+        title="Notifications"
+        hint="How n8n Werk gets your attention while you're away."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Play sound when a turn finishes"
+            description="Play a chime when a thread or bot finishes or fails while you're not looking at it."
+          >
+            <Switch
+              aria-label="Play sound when a turn finishes"
+              checked={finishChime}
+              onCheckedChange={setFinishChime}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection
         title="Privacy"

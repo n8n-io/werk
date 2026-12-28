@@ -123,7 +123,7 @@ export function ScriptsPanel({
   const outputRef = useRef<HTMLPreElement | null>(null);
 
   const placeKey = place
-    ? `${place.projectId}:${place.worktreeId ?? 'local'}:${place.placement}`
+    ? `${place.workspaceId}:${place.worktreeId ?? 'local'}:${place.placement}`
     : '';
 
   const [prevPlaceKey, setPrevPlaceKey] = useState(placeKey);

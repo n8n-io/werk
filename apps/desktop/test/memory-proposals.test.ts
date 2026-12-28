@@ -73,15 +73,15 @@ test("what a turn saved in a project's memory is one line per project, with the 
   const learned = (scope: MemoryLearned['scope'], projectName?: string) =>
     ({scope, projectName}) as MemoryLearned;
 
-  const a = {kind: 'group', projectId: 'p', groupId: 'a'} as const;
-  const b = {kind: 'group', projectId: 'p', groupId: 'b'} as const;
+  const a = {kind: 'group', workspaceId: 'p', groupId: 'a'} as const;
+  const b = {kind: 'group', workspaceId: 'p', groupId: 'b'} as const;
 
   assert.deepEqual(
     projectMemorySaves([
       learned(a, 'Launch'),
       learned({kind: 'user'}),
       learned(a, 'Launch'),
-      learned({kind: 'project', projectId: 'p'}),
+      learned({kind: 'workspace', workspaceId: 'p'}),
       learned(b),
       learned(a, 'Launch'),
     ]),

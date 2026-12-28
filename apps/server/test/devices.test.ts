@@ -242,7 +242,7 @@ after(async () => {
 type Context = Host['context'];
 
 async function newThread(on: Context): Promise<string> {
-  const project = on.store.createProject({
+  const project = on.store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: join(dir, 'work')}],
   });

@@ -76,7 +76,7 @@ export function skillRoots(
         ? path.posix.join(m.name, '.agents', 'skills')
         : '.agents/skills';
 
-      roots.push({dir, scope: 'project', label, sandbox});
+      roots.push({dir, scope: 'workspace', label, sandbox});
     }
 
     return roots;
@@ -92,7 +92,7 @@ export function skillRoots(
         ? path.join(path.basename(project), SKILL_FOLDER)
         : SKILL_FOLDER;
 
-    roots.push({dir, scope: 'project', label});
+    roots.push({dir, scope: 'workspace', label});
   }
 
   return roots;
@@ -103,7 +103,7 @@ export function skillRoots(
  * e.g. by a symlink from one project's `.agents/skills` to another's, is listed once.
  */
 export async function listSkills(
-  projectId: string | null,
+  workspaceId: string | null,
   roots: readonly SkillRoot[],
 ): Promise<SkillsView> {
   const skills: SkillInfo[] = [];
@@ -166,11 +166,11 @@ export async function listSkills(
     roots.filter(r => r.scope === scope).map(r => r.label);
 
   return {
-    projectId,
+    workspaceId,
     skills,
     problems,
     globalFolders: folders('global'),
-    projectFolders: folders('project'),
+    workspaceFolders: folders('workspace'),
   };
 }
 

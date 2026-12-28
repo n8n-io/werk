@@ -13,28 +13,28 @@ export interface NamedProject {
  * rename or thread move since would leave the card naming the old one. Falls back to that saved name without the
  * workspace's projects, or once the project is gone.
  */
-export function projectNameOf(
+export function workspaceNameOf(
   p: ThreadProposal,
   projects: readonly NamedProject[] | null,
   currentProjectId?: string,
 ): string | undefined {
-  const projectId = currentProjectId ?? p.projectId;
+  const workspaceId = currentProjectId ?? p.workspaceId;
 
   return (
-    projects?.find(x => x.id === projectId)?.name ??
+    projects?.find(x => x.id === workspaceId)?.name ??
     p.places.find(
       x =>
-        x.projectId === projectId &&
+        x.workspaceId === workspaceId &&
         x.worktreeId === p.worktreeId &&
         x.placement === p.placement,
-    )?.projectName ??
-    p.places.find(x => x.projectId === projectId)?.projectName ??
+    )?.workspaceName ??
+    p.places.find(x => x.workspaceId === workspaceId)?.workspaceName ??
     p.places.find(
       x =>
-        x.projectId === p.projectId &&
+        x.workspaceId === p.workspaceId &&
         x.worktreeId === p.worktreeId &&
         x.placement === p.placement,
-    )?.projectName ??
-    p.places.find(x => x.projectId === p.projectId)?.projectName
+    )?.workspaceName ??
+    p.places.find(x => x.workspaceId === p.workspaceId)?.workspaceName
   );
 }

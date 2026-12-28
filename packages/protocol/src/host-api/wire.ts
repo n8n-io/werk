@@ -9,10 +9,10 @@
  * (a call removed or renamed, an argument or result reshaped), and raise {@link MIN_CLIENT_API_VERSION} with it when
  * the host can no longer serve older clients.
  */
-export const HOST_API_VERSION = 2;
+export const HOST_API_VERSION = 3;
 
-/** The oldest client contract the host still serves. 2: the workspace push carries changes, not the whole workspace. */
-export const MIN_CLIENT_API_VERSION = 2;
+/** The oldest client contract the host still serves. 3: Project renamed to Workspace and Workspace snapshot renamed to AppState. */
+export const MIN_CLIENT_API_VERSION = 3;
 
 /** The header a client sends its contract version in, and the host answers with its own. */
 export const API_VERSION_HEADER = 'x-n8n-loop-api';
@@ -20,6 +20,10 @@ export const API_VERSION_HEADER = 'x-n8n-loop-api';
 /** What the host answers a client that is too old (HTTP 426 Upgrade Required). */
 export const OUTDATED_CLIENT_MESSAGE =
   'This version of n8n Werk is too old for the host. Update the app to keep going.';
+
+/** What a client reports when a remote host is running an older contract version than this client supports. */
+export const OUTDATED_HOST_MESSAGE =
+  'The remote host is running an older version of n8n Werk. Update the host to keep going.';
 
 /** Why the host refuses a client's contract version, or null when it serves it. */
 export function refuseClientVersion(
@@ -30,6 +34,21 @@ export function refuseClientVersion(
   return Number.isInteger(version) && version >= MIN_CLIENT_API_VERSION
     ? null
     : OUTDATED_CLIENT_MESSAGE;
+}
+
+/**
+ * Why a client refuses a remote host's contract version, or null when it is compatible (or absent in unit mocks).
+ */
+export function refuseHostVersion(
+  header: string | string[] | null | undefined,
+): string | null {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (raw == null || raw === '') return null;
+  const version = Number(raw);
+
+  return Number.isInteger(version) && version >= MIN_CLIENT_API_VERSION
+    ? null
+    : OUTDATED_HOST_MESSAGE;
 }
 
 /** The tag a byte array is written under; no other value the host sends has this key. */

@@ -16,7 +16,7 @@ export interface LoggedUsage {
   /** When the first of the calls' turns started, or the best guess at it. */
   at: number;
   threadId: string;
-  projectId: string;
+  workspaceId: string;
   usage: StepUsage;
   calls: number;
   /** Observational memory's calls, which may run on a model other than the thread's. */
@@ -36,7 +36,7 @@ export interface LoggedUsage {
 export function threadUsage(
   meta: Pick<
     ThreadMeta,
-    'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
+    'id' | 'workspaceId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
   >,
   events: readonly CoreEvent[],
 ): LoggedUsage[] {
@@ -72,7 +72,7 @@ export function threadUsage(
         day,
         at: when,
         threadId: meta.id,
-        projectId: meta.projectId,
+        workspaceId: meta.workspaceId,
         usage: emptyUsage(),
         calls: 0,
         approximate: false,
@@ -100,11 +100,15 @@ export function emptyUsage(): StepUsage {
   };
 }
 
+function finite(n: number | undefined): number {
+  return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+}
+
 export function addUsage(into: StepUsage, u: StepUsage): void {
-  into.inputTokens += u.inputTokens;
-  into.outputTokens += u.outputTokens;
-  into.cacheReadTokens += u.cacheReadTokens;
-  into.cacheWriteTokens += u.cacheWriteTokens;
-  const reasoning = (into.reasoningTokens ?? 0) + (u.reasoningTokens ?? 0);
+  into.inputTokens += finite(u.inputTokens);
+  into.outputTokens += finite(u.outputTokens);
+  into.cacheReadTokens += finite(u.cacheReadTokens);
+  into.cacheWriteTokens += finite(u.cacheWriteTokens);
+  const reasoning = finite(into.reasoningTokens) + finite(u.reasoningTokens);
   if (reasoning) into.reasoningTokens = reasoning;
 }

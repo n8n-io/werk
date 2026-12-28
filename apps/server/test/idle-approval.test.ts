@@ -102,7 +102,7 @@ async function asking(t: TestContext) {
   });
 
   const {context} = (await hosts.get(ACCOUNT)).host;
-  const project = context.store.createProject({
+  const project = context.store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: dataDir}],
   });

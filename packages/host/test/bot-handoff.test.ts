@@ -35,7 +35,7 @@ function bot(id: string, name: string): StoredBot {
     rules: [],
     policy: 'ask',
     routines: [],
-    projectId: `p-${id}`,
+    workspaceId: `p-${id}`,
     threadId: `t-${id}`,
     createdAt: 0,
     updatedAt: 0,

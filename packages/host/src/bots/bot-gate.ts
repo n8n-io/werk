@@ -79,7 +79,7 @@ export function botGate(
         small &&
         (await withUsage(
           // The bot's own upkeep, in its conversation: the only thread its place has.
-          {botId: b.id, projectId: b.projectId, threadId: b.threadId},
+          {botId: b.id, workspaceId: b.workspaceId, threadId: b.threadId},
           () =>
             summarizeAction({
               model: small.model,

@@ -33,13 +33,13 @@ test('bootHost serves the portable contract through the memory transport, with n
   const settings = await client.invoke('getSettings');
   assert.ok(settings);
 
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: project}],
   });
 
-  const workspace = await client.invoke('getWorkspace');
-  assert.ok(workspace.projects.some(p => p.name === 'Demo'));
+  const workspace = await client.invoke('getAppState');
+  assert.ok(workspace.workspaces.some(p => p.name === 'Demo'));
 
   client.close();
   await host.dispose(100);

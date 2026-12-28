@@ -6,9 +6,9 @@ import type {ThreadSpend} from '@n8n-werk/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {unattendedAnswer} from '../host/cards.ts';
-import {ensureProject} from '../host/project.ts';
 import {modelForRun} from '../host/run-model.ts';
 import {cancelTurn, followTurn} from '../host/turn.ts';
+import {ensureWorkspace} from '../host/workspace.ts';
 import {type CliResult, createOutputWriter} from '../output.ts';
 import {writeArtifacts} from '../run-artifacts.ts';
 
@@ -29,7 +29,7 @@ export async function runPrint(
   prompt: string,
   io: PrintIo,
 ): Promise<CliResult> {
-  const project = await ensureProject(client, options.cwd, {
+  const project = await ensureWorkspace(client, options.cwd, {
     memoryOff: options.ephemeral,
   });
 
@@ -63,7 +63,7 @@ export async function runPrint(
 
   try {
     await client.invoke('startThread', {
-      projectId: project.id,
+      workspaceId: project.id,
       id: threadId,
       text: prompt,
       attachments: [],

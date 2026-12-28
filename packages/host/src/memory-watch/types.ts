@@ -25,10 +25,10 @@ export type WatchSource =
 
 export interface WatchCandidate {
   source: WatchSource;
-  projectId: string;
+  workspaceId: string;
   threadId: string;
   /** `system` with `system` naming it: an outside system's shared memory. */
-  scope: 'user' | 'project' | 'system';
+  scope: 'user' | 'workspace' | 'system';
   system?: string;
   /** Where it was read: `file:<path>`, `command:<cmd>`, `mcp:<server>[/<tool>]`, `web:<url>`, `user`. */
   from?: string;
@@ -127,7 +127,7 @@ export interface ReviewRequest {
 type DetectorOutput =
   | {
       kind: 'candidates';
-      candidates: Omit<WatchCandidate, 'projectId' | 'threadId'>[];
+      candidates: Omit<WatchCandidate, 'workspaceId' | 'threadId'>[];
     }
   | {kind: 'review'; request: ReviewRequest};
 
@@ -149,13 +149,13 @@ export interface MemoryWatchDeps {
   storage?: DocumentStorage;
   memory: MemoryStore;
   mode(): WatchMode;
-  memoryOn(projectId: string): boolean;
-  scopes(projectId: string): ProjectMemoryScopes;
+  memoryOn(workspaceId: string): boolean;
+  scopes(workspaceId: string): ProjectMemoryScopes;
   rules(): readonly PermissionRule[];
   /** Values the host keeps secret, so they're never remembered. */
   secrets(): Iterable<string>;
   /** The memory model for reviews and labels, or undefined when none can be called. */
-  model(projectId: string, threadId: string | null): MemoryModel | undefined;
+  model(workspaceId: string, threadId: string | null): MemoryModel | undefined;
   projectOf(threadId: string): string | undefined;
   /** The user lets the agent's memory writes save without asking (the memory tool's setting). */
   agentSavesFreely?(): boolean;

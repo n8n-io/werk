@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import {serverFolderInput} from '../src/renderer/src/features/projects/sources';
+import {serverFolderInput} from '../src/renderer/src/features/workspaces/sources';
 
 const g = globalThis as {window?: {n8nWerk?: unknown}};
 const origWindow = g.window;

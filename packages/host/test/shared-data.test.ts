@@ -28,7 +28,7 @@ const message = (text: string, seq: number) =>
 test("each copy sees the other's threads after a refresh and keeps its own open thread", async () => {
   const {WorkspaceStore} = await load();
   const stable = await WorkspaceStore.open(null, dir);
-  const project = stable.createProject({
+  const project = stable.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: dir}],
   });
@@ -54,7 +54,7 @@ test("a save doesn't drop what the other copy saved since this one last read", a
   const {WorkspaceStore} = await load();
   const stable = await WorkspaceStore.open(null, dir);
   const dev = await WorkspaceStore.open(null, dir);
-  const project = stable.projects[0]!;
+  const project = stable.workspaces[0]!;
   const added = stable.createThread(project.id, 'added in stable');
   await stable.flush();
   dev.updateThread(stable.threads[0]!.id, {title: 'renamed in dev'});
@@ -86,7 +86,11 @@ test('an idle thread shows messages the other copy saved', async () => {
 
   const stableStore = await WorkspaceStore.open(null, dir);
   const devStore = await WorkspaceStore.open(null, dir);
-  const thread = stableStore.createThread(stableStore.projects[0]!.id, 'chat');
+  const thread = stableStore.createThread(
+    stableStore.workspaces[0]!.id,
+    'chat',
+  );
+
   await stableStore.flush();
   await devStore.refresh();
   const dev = await registry(devStore);

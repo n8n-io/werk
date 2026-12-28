@@ -31,6 +31,8 @@ import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 /** Filter passed to `ctx.tasks.list(filter?)`. */
 export interface ModTaskFilter {
   source?: TodoSourceId;
+  workspaceId?: string;
+  /** @deprecated Use workspaceId */
   projectId?: string;
   threadId?: string;
   completed?: boolean;
@@ -43,14 +45,16 @@ export interface ModBotInfo {
   name: string;
   job: string;
   threadId: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
 }
 
 /** Bot lifecycle and delegation events emitted to host mods. */
 export type BotModEvent =
   | {type: 'created'; bot: ModBotInfo}
   | {type: 'updated'; bot: ModBotInfo; previousName?: string}
-  | {type: 'removed'; botId: string; projectId?: string}
+  | {type: 'removed'; botId: string; workspaceId?: string; projectId?: string}
   | {type: 'bot-delegated'; fromBotId: string; toBotId: string}
   | {type: 'thread-delegated'; botId: string; threadId: string};
 
@@ -65,7 +69,8 @@ export interface BotPromptAddition {
 export interface ModThreadPromptContext {
   threadId: string;
   workspaceId: string;
-  projectId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   branch?: string;
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
@@ -75,7 +80,8 @@ export interface ModThreadPromptContext {
 interface ModToolRunContext {
   threadId: string;
   workspaceId: string;
-  projectId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   workspaceDirs: ModWorkspaceDir[];
   isBot: boolean;
   signal: AbortSignal;
@@ -161,6 +167,8 @@ export interface ModCreateThreadInput {
   /** Initial title for the thread. */
   title?: string;
   /** Workspace to create the thread in; defaults to the most recently active non-bot workspace. */
+  workspaceId?: string;
+  /** @deprecated Use workspaceId */
   projectId?: string;
   /** Optional grouping key used by the mod to organize its threads (e.g. an agent or MCP slug). */
   groupKey?: string;
@@ -175,7 +183,9 @@ export interface ModCreateThreadInput {
 export interface ModCreatedThreadInfo {
   id: string;
   title: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   groupKey?: string;
   updatedAt: number;
 }
@@ -184,6 +194,8 @@ export interface ModDraftThreadInput {
   /** The text put in the box, for the user to edit and send. */
   prompt: string;
   /** Workspace to open it in; defaults to the most recently active non-bot workspace when omitted. */
+  workspaceId?: string;
+  /** @deprecated Use workspaceId */
   projectId?: string;
   /** A command or menu context's threadId: the new thread opens where that one works. */
   threadId?: string;
@@ -205,7 +217,7 @@ export interface ModWorkspaceDir {
   path: string;
 }
 
-interface ModWorkspaceInfo {
+export interface ModWorkspaceInfo {
   id: string;
   name: string;
   dirs: string[];
@@ -228,7 +240,9 @@ interface ModWorkspaceSettingsView {
 export interface ModThreadInfo {
   id: string;
   title: string;
-  projectId: string;
+  workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   branch?: string;
   running: boolean;
   updatedAt: number;
@@ -541,9 +555,11 @@ export interface HostModContext {
   /** Read-only workspace metadata, enablement state, and thread listing. */
   readonly workspace: {
     /** Lists available workspaces. Needs `workspace.read`. */
+    workspaces(): ModWorkspaceInfo[];
+    /** Lists available workspaces. Needs `workspace.read`. */
     list(): ModWorkspaceInfo[];
-    /** Alias for `list()`, kept for existing mods. Needs `workspace.read`. */
-    projects(): ModProjectInfo[];
+    /** @deprecated Use workspaces() or list() */
+    projects(): ModWorkspaceInfo[];
     threads(workspaceId?: string): ModThreadInfo[];
     /** Workspace IDs this mod is enabled for, or `null` when enabled for all workspaces. */
     enabledIds(): string[] | null;
@@ -579,13 +595,45 @@ export interface HostModContext {
   };
   /** Read, create, update, and link Werk tasks across connected sources. Read needs `tasks.read`; writes need `tasks.write`. */
   readonly tasks: {
-    list(filter?: ModTaskFilter): TodoItem[];
-    get(id: string): TodoItem | undefined;
-    forThread(threadId: string): TodoItem[];
-    create(input: TodoCreateInput): Promise<TodoItem>;
-    update(id: string, patch: Omit<TodoUpdateInput, 'id'>): Promise<TodoItem>;
-    linkThread(taskId: string, threadId: string): Promise<TodoItem>;
-    unlinkThread(taskId: string): Promise<TodoItem>;
+    list(filter?: ModTaskFilter): (TodoItem & {
+      /** @deprecated Use workspaceId */ projectId?: string | null;
+    })[];
+    get(id: string):
+      | (TodoItem & {
+          /** @deprecated Use workspaceId */ projectId?: string | null;
+        })
+      | undefined;
+    forThread(threadId: string): (TodoItem & {
+      /** @deprecated Use workspaceId */ projectId?: string | null;
+    })[];
+    create(
+      input: TodoCreateInput & {
+        /** @deprecated Use workspaceId */
+        projectId?: string;
+      },
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
+    update(
+      id: string,
+      patch: Omit<TodoUpdateInput, 'id'> & {
+        /** @deprecated Use workspaceId */
+        projectId?: string | null;
+      },
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
+    linkThread(
+      taskId: string,
+      threadId: string,
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
+    unlinkThread(
+      taskId: string,
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
     onChange(fn: () => void | Promise<void>): () => void;
   };
   readonly log: {

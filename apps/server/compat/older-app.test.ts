@@ -4,14 +4,15 @@ import {randomBytes} from 'node:crypto';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {after, describe, test} from 'node:test';
+import {after, before, describe, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 import {ServerSql} from '@n8n-werk/host';
 
 /**
- * The last release from before threads had a log, and this app, taking turns on the same data: whoever comes next reads
- * and goes on with all the other finished, also after a crash. WERK_OLDER_APP is a checkout of that release, installed.
+ * Apps from before threads had a log, and this one, taking turns on the same data: whoever comes next reads and goes on
+ * with all the other finished, also after a crash. Both older apps are checkouts, installed: WERK_OLDER_APP speaks host
+ * API 2, which this app and server refuse, and WERK_APP_BEFORE_LOGS the current one.
  */
 const NEW = fileURLToPath(new URL('../../../', import.meta.url)).replace(
   /\/$/,
@@ -20,6 +21,8 @@ const NEW = fileURLToPath(new URL('../../../', import.meta.url)).replace(
 
 const OLD = process.env.WERK_OLDER_APP!;
 assert.ok(OLD, 'WERK_OLDER_APP says where the older app is');
+const BEFORE_LOGS = process.env.WERK_APP_BEFORE_LOGS!;
+assert.ok(BEFORE_LOGS, 'WERK_APP_BEFORE_LOGS says where the app is');
 const PG_URL = process.env.LOOP_TEST_PG_URL;
 const dirs: string[] = [];
 const servers = new Set<ChildProcess>();
@@ -206,12 +209,18 @@ describe(
       return {dir, serve};
     }
 
+    // The first server on a cluster makes roles that all its databases share.
+    before(async () => {
+      const {serve} = await account();
+      await (await serve(NEW)).stop();
+    });
+
     test('an older server and apps of both versions', async () => {
       const {dir, serve} = await account();
-      const {where} = await serve(OLD);
-      await app(OLD, where, dir, [['create'], ['say', 'one']]);
+      const {where} = await serve(BEFORE_LOGS);
+      await app(BEFORE_LOGS, where, dir, [['create'], ['say', 'one']]);
       holds(await app(NEW, where, dir, [['say', 'two']], 1), ['one', 'two']);
-      holds(await app(OLD, where, dir, [['say', 'three']]), [
+      holds(await app(BEFORE_LOGS, where, dir, [['say', 'three']]), [
         'one',
         'two',
         'three',
@@ -221,7 +230,12 @@ describe(
     test('this server and apps of both versions', async () => {
       const {dir, serve} = await account();
       const {where} = await serve(NEW);
-      await app(OLD, where, dir, [['create'], ['say', 'one'], ['die', CUT]]);
+      await app(BEFORE_LOGS, where, dir, [
+        ['create'],
+        ['say', 'one'],
+        ['die', CUT],
+      ]);
+
       // An older app holds its thread for a minute, in which it may still be running the turn.
       await new Promise(r => setTimeout(r, 61_000));
       holds(
@@ -231,7 +245,7 @@ describe(
       );
 
       holds(
-        await app(OLD, where, dir, [['say', 'three']]),
+        await app(BEFORE_LOGS, where, dir, [['say', 'three']]),
         ['one', CUT, 'two', 'three'],
         [CUT],
       );
@@ -242,22 +256,25 @@ describe(
       const {where} = await serve(NEW);
       await app(NEW, where, dir, [['create'], ['say', 'one']]);
       await app(NEW, where, dir, [['die', CUT]]);
-      holds(await app(OLD, where, dir, [['say', 'two']]), ['one', 'two']);
+      holds(await app(BEFORE_LOGS, where, dir, [['say', 'two']]), [
+        'one',
+        'two',
+      ]);
     });
 
     test('the server is updated first, then the app', async () => {
       const {dir, serve} = await account();
-      const before = await serve(OLD);
-      await app(OLD, before.where, dir, [
+      const older = await serve(BEFORE_LOGS);
+      await app(BEFORE_LOGS, older.where, dir, [
         ['create'],
         ['say', 'one'],
         ['die', CUT],
       ]);
 
-      await before.stop();
+      await older.stop();
       const {where} = await serve(NEW);
       holds(
-        await app(OLD, where, dir, [['say', 'two']]),
+        await app(BEFORE_LOGS, where, dir, [['say', 'two']]),
         ['one', CUT, 'two'],
         [CUT],
       );
@@ -267,6 +284,49 @@ describe(
         ['one', CUT, 'two', 'three'],
         [CUT],
       );
+    });
+
+    test('an older app is refused by an updated server, and its thread goes on once it is updated', async () => {
+      const {dir, serve} = await account();
+      const older = await serve(OLD);
+      await app(OLD, older.where, dir, [
+        ['create'],
+        ['say', 'one'],
+        ['die', CUT],
+      ]);
+
+      const diedAt = Date.now();
+      await older.stop();
+      const {where} = await serve(NEW);
+      await assert.rejects(
+        app(OLD, where, dir, [['say', 'refused']]),
+        /too old for the host/,
+      );
+
+      // An older app holds its thread for a minute, in which it may still be running the turn.
+      await new Promise(r => setTimeout(r, diedAt + 61_000 - Date.now()));
+      holds(
+        await app(NEW, where, dir, [['say', 'two']], 2),
+        ['one', CUT, 'two'],
+        [CUT],
+      );
+    });
+
+    test('an app updated before its server keeps its turns, and sends them once the server is updated', async () => {
+      const {dir, serve} = await account();
+      const older = await serve(OLD);
+      holds(await app(NEW, older.where, dir, [['create'], ['say', 'one']]), [
+        'one',
+      ]);
+
+      await older.stop();
+      const {where} = await serve(NEW);
+      holds(await app(NEW, where, dir, [['say', 'two']], 1), ['one', 'two']);
+      holds(await app(NEW, where, folder(), [['say', 'three']], 2), [
+        'one',
+        'two',
+        'three',
+      ]);
     });
   },
 );

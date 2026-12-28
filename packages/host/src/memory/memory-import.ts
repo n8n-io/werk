@@ -7,6 +7,7 @@ import {
   MemoryScope,
   type MemoryStore,
   memoryScopeKey,
+  normalizeMemoryScope,
 } from '@n8n-werk/protocol';
 
 import {documentStorage} from '../data/file-documents';
@@ -42,7 +43,12 @@ const readJson = (file: string): unknown => readJsonFile(file, undefined);
 
 /** Each folder of a saved workspace that is a checkout of a repository, with the remote it had. */
 function legacyRemotes(workspace: unknown): FolderRemote[] {
-  const projects = (workspace as {projects?: unknown} | undefined)?.projects;
+  const raw = workspace as
+    | {workspaces?: unknown; projects?: unknown}
+    | undefined;
+
+  const projects = raw?.workspaces ?? raw?.projects;
+
   if (!Array.isArray(projects)) return [];
 
   return projects.flatMap(p => {
@@ -65,7 +71,7 @@ function legacyRemotes(workspace: unknown): FolderRemote[] {
 /** An entry of a saved store, when it still has the shape entries have today. */
 function legacyEntry(raw: unknown): MemoryEntry | undefined {
   const e = raw as Partial<MemoryEntry> | undefined;
-  const scope = MemoryScope.safeParse(e?.scope);
+  const scope = MemoryScope.safeParse(normalizeMemoryScope(e?.scope));
   const fields = MemoryFields.safeParse(e);
 
   if (

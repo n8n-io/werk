@@ -28,7 +28,7 @@ export interface ServerBridge {
   shell: DesktopShell;
   images: ImageCodec;
   closePlace(place: unknown): void;
-  closeProject(projectId: string): void;
+  closeWorkspace(workspaceId: string): void;
   onAccountUnauthorized?: () => void;
   onAccountSyncProgress?: (
     progress:
@@ -282,8 +282,8 @@ export class ServerProcess {
         this.bridge.closePlace(payload);
 
         return;
-      case 'closeProject':
-        this.bridge.closeProject(payload as string);
+      case 'closeWorkspace':
+        this.bridge.closeWorkspace(payload as string);
 
         return;
       case 'accountUnauthorized':

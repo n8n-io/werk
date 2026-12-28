@@ -7,11 +7,11 @@ import {
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
-import {ProjectTile} from '@/features/projects/project-icon';
+import {ProjectTile} from '@/features/workspaces/project-icon';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
-type ProjectProposal = Extract<AppProposal, {domain: 'project'}>;
+type ProjectProposal = Extract<AppProposal, {domain: 'workspace'}>;
 
 /** The row the keyboard is on, or the pointer is over; the same tint the question card uses. */
 const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';

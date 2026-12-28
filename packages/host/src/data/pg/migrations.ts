@@ -2054,6 +2054,288 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     id: 20,
+    name: 'rename_projects_to_workspaces',
+    sql: `
+      -- Temporarily relax FORCE RLS within this migration transaction so non-superuser table owners
+      -- (e.g. Cloud SQL's app role running migrate() without app.account_id) migrate all tenants.
+      alter table records no force row level security;
+      alter table sync_tombstones no force row level security;
+      alter table collection_versions no force row level security;
+      alter table memories no force row level security;
+      alter table memory_proposals no force row level security;
+
+      -- Move record kind 'projects' -> 'workspaces' without colliding with any already-migrated row.
+      update records p
+      set kind = 'workspaces'
+      where p.kind = 'projects'
+        and not exists (
+          select 1 from records w
+          where w.account_id = p.account_id
+            and w.kind = 'workspaces'
+            and w.id = p.id
+        );
+      delete from records where kind = 'projects';
+
+      -- Keep the newest tombstone timestamp on collision before removing legacy 'projects' rows.
+      update sync_tombstones w
+      set deleted_at = greatest(w.deleted_at, p.deleted_at)
+      from sync_tombstones p
+      where w.kind = 'workspaces'
+        and p.kind = 'projects'
+        and w.account_id = p.account_id
+        and w.id = p.id;
+      update sync_tombstones p
+      set kind = 'workspaces'
+      where p.kind = 'projects'
+        and not exists (
+          select 1 from sync_tombstones w
+          where w.account_id = p.account_id
+            and w.kind = 'workspaces'
+            and w.id = p.id
+        );
+      delete from sync_tombstones where kind = 'projects';
+
+      -- Keep the highest collection version on collision before removing legacy 'projects' rows.
+      update collection_versions w
+      set version = greatest(w.version, p.version)
+      from collection_versions p
+      where w.kind = 'workspaces'
+        and p.kind = 'projects'
+        and w.account_id = p.account_id;
+      update collection_versions p
+      set kind = 'workspaces'
+      where p.kind = 'projects'
+        and not exists (
+          select 1 from collection_versions w
+          where w.account_id = p.account_id
+            and w.kind = 'workspaces'
+        );
+      delete from collection_versions where kind = 'projects';
+
+      -- Migrate thread records' projectId -> workspaceId (preserve real projectId if workspaceId is null/empty).
+      update records
+      set data = (case
+        when nullif(data->>'workspaceId', '') is not null then data::jsonb - 'projectId'
+        else jsonb_set(data::jsonb - 'projectId', '{workspaceId}', data::jsonb->'projectId')
+      end)::json
+      where kind = 'threads' and data::jsonb ? 'projectId';
+
+      -- Migrate selection records' activeProjectId -> activeWorkspaceId.
+      update records
+      set data = (case
+        when nullif(data->>'activeWorkspaceId', '') is not null then data::jsonb - 'activeProjectId'
+        else jsonb_set(data::jsonb - 'activeProjectId', '{activeWorkspaceId}', data::jsonb->'activeProjectId')
+      end)::json
+      where kind = 'selection' and data::jsonb ? 'activeProjectId';
+
+      -- Migrate hostBindings projectId -> workspaceId.
+      update records
+      set data = (case
+        when nullif(data->>'workspaceId', '') is not null then data::jsonb - 'projectId'
+        else jsonb_set(data::jsonb - 'projectId', '{workspaceId}', data::jsonb->'projectId')
+      end)::json
+      where kind = 'hostBindings' and data::jsonb ? 'projectId';
+
+      -- Migrate memories and memory_proposals scope_key 'project:<id>' -> 'workspace:<id>' and JSON scope.
+      update memories
+      set scope_key = 'workspace:' || substring(scope_key from 9)
+      where scope_key like 'project:%';
+
+      update memory_proposals
+      set scope_key = 'workspace:' || substring(scope_key from 9)
+      where scope_key like 'project:%';
+
+      update memories
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        jsonb_build_object('kind', 'workspace', 'workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'project' and (data::jsonb->'scope') ? 'projectId';
+
+      update memories
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        ((data::jsonb->'scope') - 'projectId') || jsonb_build_object('workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'group' and (data::jsonb->'scope') ? 'projectId';
+
+      update memory_proposals
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        jsonb_build_object('kind', 'workspace', 'workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'project' and (data::jsonb->'scope') ? 'projectId';
+
+      update memory_proposals
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        ((data::jsonb->'scope') - 'projectId') || jsonb_build_object('workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'group' and (data::jsonb->'scope') ? 'projectId';
+
+      alter table records force row level security;
+      alter table sync_tombstones force row level security;
+      alter table collection_versions force row level security;
+      alter table memories force row level security;
+      alter table memory_proposals force row level security;
+
+      -- Update permanent views to read workspaceId (with legacy projectId fallback).
+      create or replace view memory_events_view
+      with (security_invoker = true) as
+      select
+        (m.thread_id || ':' || m.idx::text) as id,
+        'thread'::text as source_type,
+        m.thread_id as container_id,
+        m.turn_num,
+        m.idx as seq,
+        coalesce(m.body->>'role', '') as role,
+        coalesce(r.data->>'title', '') as title,
+        coalesce(m.search_text, '') as body,
+        null::text as author_id,
+        coalesce(r.data->>'workspaceId', r.data->>'projectId', '') as project_id,
+        null::text as team,
+        coalesce(r.data->>'visibility', 'private') as visibility,
+        null::text as source_url,
+        coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) as occurred_at,
+        to_char(
+          to_timestamp(coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        m.search_tsv
+      from thread_messages m
+      join records r
+        on r.account_id = m.account_id
+       and r.kind = 'threads'
+       and r.id = m.thread_id
+      where m.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+        )
+      union all
+      select
+        e.id,
+        e.source_type,
+        coalesce(e.external_id, e.id) as container_id,
+        null::integer as turn_num,
+        0::integer as seq,
+        null::text as role,
+        e.title,
+        e.body,
+        e.author_id,
+        null::text as project_id,
+        e.team,
+        e.visibility,
+        e.source_url,
+        e.occurred_at,
+        to_char(
+          to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        e.search_tsv
+      from org_events e
+      where e.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+        );
+
+      create or replace view memory_api.events
+      with (security_barrier = true) as
+      select * from (
+        select
+          (m.thread_id || ':' || m.idx::text) as id,
+          'thread'::text as source_type,
+          m.thread_id as container_id,
+          m.turn_num,
+          m.idx as seq,
+          coalesce(m.body->>'role', '') as role,
+          coalesce(r.data->>'title', '') as title,
+          coalesce(m.search_text, '') as body,
+          null::text as author_id,
+          coalesce(r.data->>'workspaceId', r.data->>'projectId', '') as project_id,
+          null::text as team,
+          coalesce(r.data->>'visibility', 'private') as visibility,
+          null::text as source_url,
+          coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) as occurred_at,
+          to_char(
+            to_timestamp(coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+            'YYYY-MM-DD'
+          ) as occurred_iso,
+          m.search_tsv
+        from thread_messages m
+        join records r
+          on r.account_id = m.account_id
+         and r.kind = 'threads'
+         and r.id = m.thread_id
+        where m.account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+        union all
+        select
+          e.id,
+          e.source_type,
+          coalesce(e.external_id, e.id) as container_id,
+          null::integer as turn_num,
+          0::integer as seq,
+          null::text as role,
+          e.title,
+          e.body,
+          e.author_id,
+          null::text as project_id,
+          e.team,
+          e.visibility,
+          e.source_url,
+          e.occurred_at,
+          to_char(
+            to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+            'YYYY-MM-DD'
+          ) as occurred_iso,
+          e.search_tsv
+        from org_events e
+        where e.account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+      ) events;
+
+      -- Update memory_api search functions to read workspaceId (with legacy projectId fallback).
+      do $$
+      declare
+        v_def text;
+        v_fn regprocedure;
+      begin
+        for v_fn in
+          select oid::regprocedure
+          from pg_proc
+          where pronamespace = 'memory_api'::regnamespace
+            and proname in ('_search_thread_events_recent', 'search_events')
+        loop
+          v_def := pg_get_functiondef(v_fn);
+          v_def := replace(
+            v_def,
+            'coalesce(r.data->>''projectId'', '''') as project_id',
+            'coalesce(r.data->>''workspaceId'', r.data->>''projectId'', '''') as project_id'
+          );
+          v_def := replace(
+            v_def,
+            'coalesce(m.data->>''projectId'', '''') as project_id',
+            'coalesce(m.data->>''workspaceId'', m.data->>''projectId'', '''') as project_id'
+          );
+          execute v_def;
+        end loop;
+      end $$;
+    `,
+  },
+  {
+    id: 21,
     name: 'durable_threads',
     sql: `
       create table if not exists thread_runs (
