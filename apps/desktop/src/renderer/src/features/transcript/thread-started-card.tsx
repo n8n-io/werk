@@ -98,8 +98,6 @@ export function ThreadStartedCard({
       {hasBody && (
         <div
           id={`${id}-brief`}
-          data-quote="message"
-          data-quote-item={itemId}
           className="mx-2 mb-2 rounded-[12px] border border-hairline-soft bg-surface px-3.5 py-2.5 type-small wrap-break-word text-ink"
         >
           <div className="relative flex flex-col gap-2">
@@ -137,7 +135,11 @@ export function ThreadStartedCard({
               className={cn('order-1', collapsed && 'overflow-hidden')}
               style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
             >
-              <div ref={contentRef}>
+              <div
+                ref={contentRef}
+                data-quote="message"
+                data-quote-item={itemId}
+              >
                 <Markdown text={text} />
               </div>
             </div>
