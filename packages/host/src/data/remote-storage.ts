@@ -1151,8 +1151,7 @@ export function createRemoteStorage(
         await call('threadLog.clearJournal', id);
       },
       writtenElsewhere: async id =>
-        (await call<string | null>('threadLog.leaseOwner', id, Date.now())) !==
-        null,
+        (await call<string | null>('threadLog.leaseOwner', id)) !== null,
       version: id => readCall<number>('threadLog.version', true, id),
       eventsVersion: id =>
         readCall<string>('threadLog.eventsVersion', true, id),

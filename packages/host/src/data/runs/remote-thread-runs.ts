@@ -100,7 +100,7 @@ function olderServerRuns(call: Call): ThreadRuns {
       if (step?.fold) {
         const {history, events} = foldThread(await read(id), entries);
         await call<null>('threadLog.write', id, {history, events});
-      } else
+      } else if (!step?.seed)
         for (const {checkpoint, events = []} of step?.entries ?? [])
           if (checkpoint || events.length > 0)
             await call<null>('threadLog.appendJournal', id, {

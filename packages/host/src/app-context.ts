@@ -731,7 +731,7 @@ export class AppContext {
       ...(this.env.runTiming && {timing: this.env.runTiming}),
       onWaiting: threadId => this.goOn(threadId),
       onTaken: (threadId, messageId) => this.queue.taken(threadId, messageId),
-      onUntaken: (threadId, messages) =>
+      onUntaken: (threadId, messages) => {
         this.queue.putBack(
           threadId,
           messages.map(({id, message: {firstTurn: _, ...message}}) => ({
@@ -740,7 +740,10 @@ export class AppContext {
             steering: false,
             queuedAt: Date.now(),
           })),
-        ),
+        );
+
+        return this.queue.flush(threadId);
+      },
       runtime: (workspaceId, threadId, skillDirs, toolOutputFiles) =>
         this.runtime(workspaceId, threadId, skillDirs, toolOutputFiles),
       globalSkillDirs: linuxSkills

@@ -185,7 +185,7 @@ export interface ThreadRegistryDeps {
   onUntaken?(
     threadId: string,
     messages: {id: string; message: OutgoingMessage}[],
-  ): void;
+  ): void | Promise<void>;
   timing?: Partial<RunTiming>;
   runtime(
     workspaceId: string,
@@ -316,31 +316,37 @@ export class ThreadRegistry {
 
     if (item) await this.runs.patiently(() => this.runs.put(threadId, item));
     if (!(await this.runs.take(threadId))) return null;
-    const waiting = await this.deps.store.runs.inbox(threadId);
-    if (had) return waiting;
 
-    if (known && !(await this.current(threadId, known, before)))
-      this.outdated(threadId, known);
-    this.setParked(threadId, false);
-    const t = await this.get(threadId);
+    try {
+      const waiting = await this.deps.store.runs.inbox(threadId);
+      if (had) return waiting;
 
-    if (openTurn(t)) {
-      const next = waiting.find(i => !i.held && messageOf(i));
-      const other = next && messageOf(next)!.intent?.kind !== 'resume';
+      if (known && !(await this.current(threadId, known, before)))
+        this.outdated(threadId, known);
+      this.setParked(threadId, false);
+      const t = await this.get(threadId);
 
-      // The user moved on from a turn they were shown as interrupted, so that's how it ended.
-      if (other && this.left(before)) await this.closeOpenTurn(threadId, t);
-      else {
-        this.reopen(threadId, t);
-        await this.dropHalfReply(threadId, t);
+      if (openTurn(t)) {
+        const next = waiting.find(i => !i.held && messageOf(i));
+        const other = next && messageOf(next)!.intent?.kind !== 'resume';
+
+        // The user moved on from a turn they were shown as interrupted, so that's how it ended.
+        if (other && this.left(before)) await this.closeOpenTurn(threadId, t);
+        else {
+          this.reopen(threadId, t);
+          await this.dropHalfReply(threadId, t);
+        }
       }
+
+      // What ran in an earlier start of the app, or on another computer, doesn't run here.
+      if (await this.jobsLost(threadId, t.events, () => this.nextSeq(t)))
+        this.append(threadId, t, 'notice');
+
+      return waiting;
+    } catch (err) {
+      if (!had) await this.abandon(threadId, item?.messageId);
+      throw err;
     }
-
-    // What ran in an earlier start of the app, or on another computer, doesn't run here.
-    if (await this.jobsLost(threadId, t.events, () => this.nextSeq(t)))
-      this.append(threadId, t, 'notice');
-
-    return waiting;
   }
 
   /** The turn to go on with in a thread this host runs, if its last one is still open. */
@@ -2295,7 +2301,7 @@ export class ThreadRegistry {
             ),
           );
 
-        this.deps.onUntaken?.(
+        await this.deps.onUntaken?.(
           threadId,
           untaken.map(i => ({id: i.messageId, message: messageOf(i)!})),
         );
@@ -2332,7 +2338,9 @@ export class ThreadRegistry {
 
     if (run === null && same) {
       // The log starts with the first thing put in it.
-      await this.changeOpen(threadId, t, entry);
+      await this.changeOpen(threadId, t, entry, 'finish');
+    } else if (run?.state === 'waiting' && same && !isLive(run, Date.now())) {
+      await this.changeOpen(threadId, t, entry, 'wait');
     } else if (run?.state !== 'idle' && same) t.deferred.push(entry);
     else {
       this.outdated(threadId, t);
@@ -2345,6 +2353,7 @@ export class ThreadRegistry {
     threadId: string,
     t: LiveThread,
     entry: LogEntry,
+    release: 'finish' | 'wait' = 'finish',
   ): Promise<void> {
     const messageId = randomUUID();
     await this.runs.put(threadId, {messageId, body: null});
@@ -2355,7 +2364,6 @@ export class ThreadRegistry {
     }
 
     const entries = [{kind: 'message' as const, messageId}, entry];
-    const release = 'finish' as const;
     const seq = await this.runs.append(threadId, {entries, release});
     if (seq !== null) return this.released(threadId, t, seq);
     await this.runs.append(threadId, {entries});

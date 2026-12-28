@@ -28,6 +28,7 @@ interface HeldRun {
 export class RunKeeper {
   private readonly process: string;
   private readonly held = new Map<string, HeldRun>();
+  private readonly taking = new Map<string, Promise<boolean>>();
   private readonly timing: RunTiming;
 
   constructor(
@@ -67,26 +68,37 @@ export class RunKeeper {
   }
 
   /** Takes the thread unless this process has it already; false when somebody else has it or there's nothing to do. */
-  async take(id: string): Promise<boolean> {
-    if (this.held.has(id)) return true;
-    const {runs, host, place} = this.deps;
-    const owner = `${host}/${this.process}/${randomUUID()}`;
+  take(id: string): Promise<boolean> {
+    if (this.held.has(id)) return Promise.resolve(true);
+    const inFlight = this.taking.get(id);
+    if (inFlight) return inFlight;
 
-    const seq = await this.patiently(async () => {
-      const taken = await runs.take(id, owner, place);
-      if (taken) return taken.seq;
-      // It's ours after all when an earlier try took it and only the answer got lost.
-      const run = await runs.run(id);
+    const p = (async () => {
+      const {runs, host, place} = this.deps;
+      const owner = `${host}/${this.process}/${randomUUID()}`;
 
-      return run?.owner === owner ? run.nextSeq : null;
+      const seq = await this.patiently(async () => {
+        const taken = await runs.take(id, owner, place);
+        if (taken) return taken.seq;
+        // It's ours after all when an earlier try took it and only the answer got lost.
+        const run = await runs.run(id);
+
+        return run?.owner === owner ? run.nextSeq : null;
+      });
+
+      if (seq === null) return false;
+      const timer = setInterval(() => void this.check(id), this.timing.renewMs);
+      timer.unref?.();
+      this.held.set(id, {owner, seq, timer, last: Promise.resolve()});
+
+      return true;
+    })().finally(() => {
+      this.taking.delete(id);
     });
 
-    if (seq === null) return false;
-    const timer = setInterval(() => void this.check(id), this.timing.renewMs);
-    timer.unref?.();
-    this.held.set(id, {owner, seq, timer, last: Promise.resolve()});
+    this.taking.set(id, p);
 
-    return true;
+    return p;
   }
 
   /**
@@ -107,7 +119,7 @@ export class RunKeeper {
         );
       } catch (err) {
         // Left alone, its time runs out and whoever can reach storage picks it up.
-        this.drop(id);
+        this.lose(id, run);
         throw err;
       }
 
@@ -119,7 +131,7 @@ export class RunKeeper {
       }
 
       run.seq += step.entries.length;
-      if (step.release) this.drop(id);
+      if (step.release) this.drop(id, run);
 
       return run.seq;
     };
@@ -152,9 +164,9 @@ export class RunKeeper {
   }
 
   /** Stops keeping the thread, without a word to storage. */
-  drop(id: string): void {
+  drop(id: string, expected?: HeldRun): void {
     const run = this.held.get(id);
-    if (!run) return;
+    if (!run || (expected && run !== expected)) return;
     clearInterval(run.timer);
     this.held.delete(id);
   }
@@ -170,7 +182,8 @@ export class RunKeeper {
     const run = this.held.get(id);
     if (!run) return;
     await run.last;
-    this.drop(id);
+    if (this.held.get(id) !== run) return;
+    this.drop(id, run);
     await this.deps.runs.quit(id, run.owner, leftFor);
   }
 
@@ -191,7 +204,7 @@ export class RunKeeper {
 
   private lose(id: string, run: HeldRun): void {
     if (this.held.get(id) !== run) return;
-    this.drop(id);
+    this.drop(id, run);
     this.deps.onLost(id);
   }
 }

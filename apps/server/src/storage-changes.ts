@@ -29,6 +29,8 @@ export function changedBy(
       return result === 'saved' && (args[3] as RunStep).release ? thread : null;
     case 'durable.idleAppend':
       return result === true ? thread : null;
+    case 'durable.release':
+      return args[2] !== 'user' ? thread : null;
     case 'threadLog.writePatch':
       return (result as {applied?: boolean} | null)?.applied ? thread : null;
     case 'threadLog.recover':
@@ -59,7 +61,10 @@ export function announced(
     return result;
   };
 
-  const telling: Pick<ThreadRuns, 'put' | 'take' | 'append' | 'appendIdle'> = {
+  const telling: Pick<
+    ThreadRuns,
+    'put' | 'take' | 'append' | 'appendIdle' | 'quit'
+  > = {
     put: async (...args) => told('durable.put', args, await runs.put(...args)),
     take: async (...args) =>
       told('durable.take', args, await runs.take(...args)),
@@ -67,6 +72,10 @@ export function announced(
       told('durable.append', args, await runs.append(...args)),
     appendIdle: async (...args) =>
       told('durable.idleAppend', args, await runs.appendIdle(...args)),
+    quit: async (...args) => {
+      await runs.quit(...args);
+      told('durable.release', args, undefined);
+    },
   };
 
   const over = <T extends object>(base: T, changes: Partial<T>): T =>

@@ -1,5 +1,11 @@
 import {randomBytes} from 'node:crypto';
-import {mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {connect, createServer} from 'node:net';
 import {join} from 'node:path';
 
@@ -32,7 +38,7 @@ export class ProcessSocket {
       });
 
       server.unref();
-      if (marker !== path) writeFileSync(marker, '');
+      if (marker !== path) writeFileSync(marker, path);
     } catch (err) {
       // Its threads are then taken over once their time runs out.
       console.error("Couldn't show that this process runs:", err);
@@ -66,7 +72,18 @@ export class ProcessSocket {
     for (const name of names) {
       const id = /^([0-9a-f]{12})\.sock$/.exec(name)?.[1];
       if (!id || id === this.id) continue;
-      const {path, marker} = osPlatform.ipc.process(this.dir, id);
+      const {path: fallbackPath, marker} = osPlatform.ipc.process(this.dir, id);
+      let path = fallbackPath;
+
+      if (marker !== fallbackPath) {
+        try {
+          const saved = readFileSync(marker, 'utf8').trim();
+          if (saved) path = saved;
+        } catch {
+          // Fall back to the computed socket path if the marker cannot be read.
+        }
+      }
+
       if (!(await isDead(path))) continue;
       await release(id);
       if (path !== marker && process.platform !== 'win32')

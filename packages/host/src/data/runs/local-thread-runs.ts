@@ -46,7 +46,7 @@ export interface LocalRunStore {
   save(
     id: string,
     kept: LocalRun,
-    step?: {entries: readonly LogEntry[]; fold: boolean},
+    step?: {entries: readonly LogEntry[]; fold: boolean; seed?: true},
   ): Promise<void>;
   /** The entries the saved conversation doesn't hold yet. */
   entries(id: string, kept: LocalRun): Promise<LogEntry[]>;
@@ -294,7 +294,7 @@ export class LocalThreadRuns implements ThreadRuns {
       run,
     };
 
-    await this.store.save(id, next, {entries, fold: !open});
+    await this.store.save(id, next, {entries, fold: !open, seed: true});
     await this.store.seeded(id);
 
     return next;

@@ -4,6 +4,7 @@ import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
 
@@ -11,7 +12,7 @@ import {migrate} from '../src/data/pg/migrations.ts';
 import {ServerSql} from '../src/data/pg/server-sql.ts';
 
 /** Kills the app before and after every save of a turn, starts it again, and checks what is left. */
-const here = new URL('.', import.meta.url).pathname;
+const here = fileURLToPath(new URL('.', import.meta.url));
 const AT_ONCE = 5;
 
 function start(args: string[]): Promise<string | number | null> {
@@ -21,7 +22,7 @@ function start(args: string[]): Promise<string | number | null> {
       '--import',
       'tsx',
       '--import',
-      join(here, '../raw-loader.mjs'),
+      new URL('../raw-loader.mjs', import.meta.url).href,
       join(here, 'crash-child.ts'),
       ...args,
     ],

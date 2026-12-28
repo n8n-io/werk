@@ -568,31 +568,41 @@ export class MessageQueue {
   private save(threadId: string, q: ThreadQueue): void {
     const {keep, drop} = this.deps;
     if (!keep || !drop) return;
-    const work: (() => Promise<void>)[] = [];
-    const now = new Set(q.messages.map(m => m.id));
 
-    for (const m of q.messages) {
-      const form = savedForm(m);
-      if (q.kept.get(m.id) === form) continue;
-      q.kept.set(m.id, form);
-      const copy = JSON.parse(form) as QueuedMessage;
-      work.push(() => keep(threadId, copy));
-    }
+    q.saving = q.saving
+      .then(async () => {
+        const current = q.messages;
+        const now = new Set(current.map(m => m.id));
 
-    for (const id of q.kept.keys()) {
-      if (now.has(id)) continue;
-      q.kept.delete(id);
-      work.push(() => drop(threadId, id));
-    }
+        for (const m of current) {
+          const form = savedForm(m);
+          if (q.kept.get(m.id) === form) continue;
+          const copy = JSON.parse(form) as QueuedMessage;
+          await keep(threadId, copy);
+          q.kept.set(m.id, form);
+        }
 
-    for (const w of work)
-      q.saving = q.saving
-        .then(w)
-        .catch(err => console.error("Couldn't save the message queue:", err));
+        for (const id of q.kept.keys()) {
+          if (now.has(id)) continue;
+          await drop(threadId, id);
+          q.kept.delete(id);
+        }
+      })
+      .catch(err => console.error("Couldn't save the message queue:", err));
   }
 
   /** Resolves once the queues are saved as they are now. */
-  async flush(): Promise<void> {
+  async flush(threadId?: string): Promise<void> {
+    if (threadId !== undefined) {
+      const q = this.threads.get(threadId);
+      if (!q) return;
+      this.save(threadId, q);
+      await q.saving;
+
+      return;
+    }
+
+    for (const [id, q] of this.threads) this.save(id, q);
     await Promise.all([...this.threads.values()].map(q => q.saving));
   }
 

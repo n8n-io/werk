@@ -146,6 +146,10 @@ export class AccountHosts {
   private readonly cipher: KeyCipher;
   private sweepTimer?: ReturnType<typeof setInterval>;
   private wakeTimer?: ReturnType<typeof setInterval>;
+  private readonly wakeBackoff = new Map<
+    string,
+    {failures: number; until: number}
+  >();
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly pool: SharedPgPool;
@@ -255,15 +259,30 @@ export class AccountHosts {
       CLOUD_PICKUP_MS,
     );
 
+    const now = this.now();
     const cold = waiting
-      .filter(id => !this.hosts.has(id))
+      .filter(
+        id =>
+          !this.hosts.has(id) && (this.wakeBackoff.get(id)?.until ?? 0) <= now,
+      )
       .slice(0, WAKE_AT_ONCE);
 
     await Promise.all(
       cold.map(id =>
-        this.get(id).catch(err =>
-          console.error(`Couldn't wake account ${id}:`, err),
-        ),
+        this.get(id)
+          .then(() => {
+            this.wakeBackoff.delete(id);
+          })
+          .catch(err => {
+            const failures = (this.wakeBackoff.get(id)?.failures ?? 0) + 1;
+            const delayMs = Math.min(
+              WAKE_EVERY_MS * 2 ** (failures - 1),
+              15 * 60_000,
+            );
+
+            this.wakeBackoff.set(id, {failures, until: this.now() + delayMs});
+            console.error(`Couldn't wake account ${id}:`, err);
+          }),
       ),
     );
 
@@ -294,6 +313,7 @@ export class AccountHosts {
 
     const p = this.open(accountId)
       .then(made => {
+        this.wakeBackoff.delete(accountId);
         this.hosts.set(accountId, {
           account: made,
           lastUsedAt: this.now(),

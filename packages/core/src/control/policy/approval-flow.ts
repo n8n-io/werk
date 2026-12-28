@@ -246,7 +246,7 @@ export class ApprovalFlow {
     this.questions.delete(requestId);
     if (answer) return answer(decision);
     const asked = this.asked.find(a => a.requestId === requestId);
-    if (asked) asked.answer = decision;
+    if (asked && !asked.answer) asked.answer = decision;
   }
 
   /**
