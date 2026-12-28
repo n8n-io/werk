@@ -70,22 +70,25 @@ function chipNode(url: string): HTMLElement {
   const label = document.createElement('span');
   label.className = linkChipClass.label;
   label.textContent = linkLabel(url);
+  // The ↗ keeps its place on hover and the × is drawn over it, out of the text flow. Swapping one for the other would
+  // change where the line can break, moving the chip out from under the pointer and back, over and over.
   const arrow = document.createElement('span');
-  arrow.className = cn(
-    linkChipClass.arrow,
-    'group-hover/chip:hidden [@media(hover:none)]:hidden',
-  );
+  arrow.className = cn(linkChipClass.arrow, 'relative');
+  const glyph = document.createElement('span');
 
-  arrow.textContent = '↗';
+  glyph.className = 'group-hover/chip:invisible [@media(hover:none)]:invisible';
+
+  glyph.textContent = '↗';
   const remove = document.createElement('span');
   remove.dataset.chipRemove = '';
   remove.title = 'Remove link';
   remove.textContent = '×';
-  // Takes the ↗'s place inside the chip on hover, so it's never clipped by the box's scroll edge or drawn over the caret.
-  remove.className =
-    'hidden size-[1.1em] shrink-0 items-center justify-center self-center rounded-full bg-info-soft text-[12px] leading-none hover:bg-info-ink/25 group-hover/chip:inline-flex [@media(hover:none)]:inline-flex';
 
-  chip.append(icon, label, arrow, remove);
+  remove.className =
+    'absolute top-1/2 left-1/2 hidden size-[1.1em] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-info-soft text-[12px] leading-none hover:bg-info-ink/25 group-hover/chip:flex [@media(hover:none)]:flex';
+
+  arrow.append(glyph, remove);
+  chip.append(icon, label, arrow);
 
   return chip;
 }
