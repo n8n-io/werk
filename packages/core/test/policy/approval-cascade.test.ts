@@ -25,7 +25,15 @@ function makeFlow(initialRules: PermissionRule[] = []) {
       sandbox,
       permissions: {
         rules: () => rules,
-        remember: next => rules.push(...next),
+        // Match production stores: saving a rule replaces any existing rule with the identical match.
+        remember: next => {
+          for (const rule of next) {
+            const key = JSON.stringify(rule.match);
+            const idx = rules.findIndex(r => JSON.stringify(r.match) === key);
+            if (idx >= 0) rules[idx] = rule;
+            else rules.push(rule);
+          }
+        },
       },
     },
     emit: e => events.push(e),
@@ -186,7 +194,7 @@ test('Always allow cascade respects noRemember gates and deny rules', async () =
         },
         {
           decision: 'allow',
-          match: {kind: 'mcp', server: 'github', tool: 'delete_file'},
+          match: {kind: 'mcp', server: 'github'},
         },
       ],
     });

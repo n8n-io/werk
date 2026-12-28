@@ -4,7 +4,7 @@ import {
   type PermissionRule,
 } from '@n8n-werk/protocol';
 import {ClockIcon} from 'lucide-react';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
 import {
@@ -17,7 +17,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {type ArtifactFix, useArtifacts} from '@/features/artifacts/context';
 import {FollowReplyCard, McpLogo} from '@/features/mcp';
-import {focusAfterAnswer} from '@/features/vim/cards';
+import {CARD_ARM_MS, focusAfterAnswer} from '@/features/vim/cards';
 import {CARD_TARGET, cardAnswerTarget} from '@/features/vim/nav-targets';
 import {VimKeyHint} from '@/features/vim/vim-key-hint';
 import {focusArrived} from '@/lib/focus';
@@ -30,6 +30,25 @@ import {
   initialPicks,
 } from './approval-answers';
 import type {Answer, Item} from './transcript-reducer';
+
+/**
+ * Draft rejection notes keyed by approval item id so typing in a single card is preserved if a
+ * second concurrent approval arrives and transitions the view to ApprovalBatchCard.
+ */
+const draftNotes = new Map<string, string>();
+
+function readDraftNote(ids: readonly string[]): string {
+  for (const id of ids) {
+    const saved = draftNotes.get(id);
+    if (saved) return saved;
+  }
+
+  return '';
+}
+
+function clearDraftNotes(ids: readonly string[]): void {
+  for (const id of ids) draftNotes.delete(id);
+}
 
 function reasonLine(action: PendingAction): string | null {
   if (action.kind === 'exec') {
@@ -54,7 +73,14 @@ export function ApprovalCard({
   item: Extract<Item, {kind: 'approval'}>;
   onAnswer: Answer;
 }) {
-  const [note, setNote] = useState('');
+  const [note, setNoteState] = useState(() => readDraftNote([item.id]));
+
+  const setNote = (value: string) => {
+    setNoteState(value);
+    if (value) draftNotes.set(item.id, value);
+    else draftNotes.delete(item.id);
+  };
+
   // Suggested rules, and which ones Always allow saves: all, unless the user unticks some of several.
   const rules: PermissionRule[] = item.suggest ?? [];
   const [picked, setPicked] = useState<boolean[]>(() => initialPicks(rules));
@@ -83,6 +109,7 @@ export function ApprovalCard({
     const reply = approvalReply(choice, {rules, picked, note});
     const card = cardRef.current;
 
+    clearDraftNotes([item.id]);
     // Answered from the keyboard in Vim mode, it goes on to the next card waiting, or the composer, not the page.
     if (vim && card?.contains(document.activeElement)) focusAfterAnswer(card);
     onAnswer(item.id, reply.approved, reply.note, undefined, reply.remember);
@@ -368,7 +395,7 @@ function commonBatchRule(
 function batchRowLabel(action: PendingAction): string {
   switch (action.kind) {
     case 'mcp':
-      return action.summary ?? `${action.tool} from ${action.server}`;
+      return `${action.tool} (${action.server})`;
     case 'exec':
       return action.summary ?? action.command;
     case 'write':
@@ -414,23 +441,23 @@ export function ApprovalBatchCard({
   items: Extract<Item, {kind: 'approval'}>[];
   onAnswer: Answer;
 }) {
-  const [note, setNote] = useState('');
+  const [note, setNoteState] = useState(() =>
+    readDraftNote(items.map(i => i.id)),
+  );
+
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
 
+  // Disarm batch buttons briefly whenever new pending requests join an already-visible batch so a
+  // focused Enter/Space press cannot accidentally approve an action the user has not seen yet.
+  const [batchArmed, setBatchArmed] = useState(true);
+  const seenPendingIdsRef = useRef<Set<string>>(
+    new Set(items.filter(i => i.status === 'pending').map(i => i.id)),
+  );
+
   const cardRef = useRef<HTMLDivElement>(null);
   const vim = useVimMode();
-
-  const toggleRow = (id: string) => {
-    setExpanded(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
-  };
 
   const allMcp = items.every(i => i.action.kind === 'mcp');
   const firstServer =
@@ -452,6 +479,45 @@ export function ApprovalBatchCard({
   const allExec = items.every(i => i.action.kind === 'exec');
 
   const pendingItems = items.filter(i => i.status === 'pending');
+  const pendingKey = pendingItems.map(i => i.id).join(',');
+
+  useEffect(() => {
+    const seen = seenPendingIdsRef.current;
+    let added = false;
+
+    for (const item of pendingItems) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        added = true;
+      }
+    }
+
+    if (!added) return;
+    setBatchArmed(false);
+    const timer = window.setTimeout(() => setBatchArmed(true), CARD_ARM_MS);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pendingKey captures pending id membership changes
+  }, [pendingKey]);
+
+  const setNote = (value: string) => {
+    setNoteState(value);
+    const anchor = items[0]?.id;
+    if (!anchor) return;
+    if (value) draftNotes.set(anchor, value);
+    else clearDraftNotes(items.map(i => i.id));
+  };
+
+  const toggleRow = (id: string) => {
+    setExpanded(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+
+      return next;
+    });
+  };
+
   const resolvedCount = items.length - pendingItems.length;
   const reasons = items.map(i => reasonLine(i.action));
   const sharedWhy =
@@ -472,20 +538,47 @@ export function ApprovalBatchCard({
     if (vim && card?.contains(document.activeElement)) focusAfterAnswer(card);
   };
 
+  const answerRow = (id: string, approved: boolean) => {
+    const card = cardRef.current;
+    const hadFocus = Boolean(card?.contains(document.activeElement));
+    const remaining = pendingItems.filter(i => i.id !== id);
+
+    if (remaining.length === 0) {
+      clearDraftNotes(items.map(i => i.id));
+      if (hadFocus && card) focusAfterAnswer(card);
+    } else if (hadFocus && card) {
+      // Move keyboard focus to the next pending row's action button before this row's buttons unmount.
+      const nextId = remaining[0]!.id;
+      const nextBtn = card.querySelector<HTMLButtonElement>(
+        `button[data-row-allow="${CSS.escape(nextId)}"]`,
+      );
+
+      nextBtn?.focus();
+    }
+
+    onAnswer(id, approved);
+  };
+
   const allowAll = () => {
+    if (!batchArmed) return;
+    clearDraftNotes(items.map(i => i.id));
     moveFocusIfVim();
     for (const item of pendingItems) onAnswer(item.id, true);
   };
 
   const alwaysAllowAll = () => {
+    if (!batchArmed) return;
     const firstPending = pendingItems[0];
     if (!commonRule || !firstPending) return;
+    clearDraftNotes(items.map(i => i.id));
     moveFocusIfVim();
     // Saving the shared rule on the first pending item cascades to all matching waiting siblings in ApprovalFlow.
     onAnswer(firstPending.id, true, undefined, undefined, [commonRule]);
   };
 
   const rejectAll = () => {
+    if (!batchArmed) return;
+    clearDraftNotes(items.map(i => i.id));
     moveFocusIfVim();
     const text = note.trim() || undefined;
     for (const item of pendingItems) onAnswer(item.id, false, text);
@@ -549,12 +642,28 @@ export function ApprovalBatchCard({
           const mcpPreview =
             action.kind === 'mcp' ? compactMcpArgs(action.input) : null;
 
+          // Always keep the actual MCP tool (and server in mixed-server batches) visible so
+          // untrusted or bot-authored summaries can never hide what will actually run.
           const primaryLabel =
             sameTool && action.kind === 'mcp'
               ? (action.summary ?? `#${idx + 1}`)
               : sameServer && action.kind === 'mcp'
-                ? (action.summary ?? action.tool)
+                ? action.tool
                 : batchRowLabel(action);
+
+          const secondaryDetail =
+            action.kind === 'mcp'
+              ? !sameTool && action.summary
+                ? mcpPreview
+                  ? `${action.summary} · ${mcpPreview}`
+                  : action.summary
+                : mcpPreview
+              : null;
+
+          const showSandboxWarning =
+            !sharedWhy &&
+            action.kind === 'exec' &&
+            Boolean(action.outsideSandbox);
 
           const actionAriaSuffix =
             sameTool && firstTool
@@ -584,14 +693,14 @@ export function ApprovalBatchCard({
                     className={cn(
                       'shrink-0 text-ink',
                       action.kind === 'exec' && !action.summary && 'font-mono',
-                      !mcpPreview && 'min-w-0 shrink truncate',
+                      !secondaryDetail && 'min-w-0 shrink truncate',
                     )}
                   >
                     {primaryLabel}
                   </span>
-                  {mcpPreview && (
+                  {secondaryDetail && (
                     <span className="min-w-0 flex-1 truncate text-muted-ink">
-                      {mcpPreview}
+                      {secondaryDetail}
                     </span>
                   )}
                 </button>
@@ -603,17 +712,18 @@ export function ApprovalBatchCard({
                       className="h-6 w-6 px-0 text-muted-ink hover:text-ink"
                       title="Reject this action"
                       aria-label={`Reject ${actionAriaSuffix}`}
-                      onClick={() => onAnswer(item.id, false)}
+                      onClick={() => answerRow(item.id, false)}
                     >
                       <XIcon size={12} />
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
+                      data-row-allow={item.id}
                       className="h-6 w-6 px-0 text-muted-ink hover:text-ink"
                       title="Allow this action"
                       aria-label={`Allow ${actionAriaSuffix}`}
-                      onClick={() => onAnswer(item.id, true)}
+                      onClick={() => answerRow(item.id, true)}
                     >
                       <CheckIcon size={12} />
                     </Button>
@@ -628,9 +738,14 @@ export function ApprovalBatchCard({
                   </div>
                 )}
               </div>
+              {showSandboxWarning && rowWhy && (
+                <div className="px-7 pb-2 type-caption text-warning">
+                  {rowWhy}
+                </div>
+              )}
               {open && (
                 <>
-                  {rowWhy && (
+                  {rowWhy && !showSandboxWarning && (
                     <div className="border-t border-hairline-soft px-3 py-1.5 type-caption text-muted-ink">
                       {rowWhy}
                     </div>
@@ -671,6 +786,7 @@ export function ApprovalBatchCard({
         <Button
           variant="ghost"
           size="sm"
+          disabled={!batchArmed}
           {...cardAnswerTarget('reject')}
           onClick={rejectAll}
         >
@@ -681,6 +797,7 @@ export function ApprovalBatchCard({
           <Button
             variant="outline"
             size="sm"
+            disabled={!batchArmed}
             title={`Don't ask again: ${describeRule(commonRule)}`}
             {...cardAnswerTarget('always')}
             onClick={alwaysAllowAll}
@@ -691,6 +808,7 @@ export function ApprovalBatchCard({
         )}
         <Button
           size="sm"
+          disabled={!batchArmed}
           {...cardAnswerTarget('allow')}
           onClick={allowAll}
           ref={focusArrived}

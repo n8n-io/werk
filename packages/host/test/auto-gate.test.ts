@@ -337,4 +337,47 @@ describe('decisionThreadModel', () => {
       'low',
     );
   });
+
+  test('hashes complete MCP input so payloads sharing a >500-char prefix do not collide in cache', async () => {
+    let calls = 0;
+    const mw = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async ({action}) => {
+        calls++;
+        const body =
+          action.kind === 'mcp'
+            ? String((action.input as {body?: string}).body ?? '')
+            : '';
+
+        return body.endsWith('safe')
+          ? {decision: 'allow', reason: 'safe body'}
+          : {decision: 'ask', reason: 'needs review'};
+      },
+    });
+
+    const prefix = 'x'.repeat(600);
+    const first = await mw.gate!(makeCall(), {
+      decision: 'ask',
+      action: {
+        kind: 'mcp',
+        server: 'github',
+        tool: 'pull_request_review_write',
+        input: {owner: 'n8n-io', repo: 'werk', body: `${prefix}-safe`},
+      },
+    });
+
+    const second = await mw.gate!(makeCall(), {
+      decision: 'ask',
+      action: {
+        kind: 'mcp',
+        server: 'github',
+        tool: 'pull_request_review_write',
+        input: {owner: 'n8n-io', repo: 'werk', body: `${prefix}-dangerous`},
+      },
+    });
+
+    assert.equal(calls, 2);
+    assert.equal(first?.decision, 'allow');
+    assert.equal(second?.decision, 'ask');
+  });
 });
