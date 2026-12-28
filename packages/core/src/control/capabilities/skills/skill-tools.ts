@@ -266,9 +266,12 @@ export async function skillsForSession(
 
         if (!isApproved(ctx, loaded.approvalKey)) {
           if (!ctx.askApproval) {
-            return fail(
-              `Loading remote skill "${loaded.name}" from ${loaded.server} requires user approval.`,
-            );
+            return {
+              ...fail(
+                `Loading remote skill "${loaded.name}" from ${loaded.server} requires user approval.`,
+              ),
+              meta: {denied: true},
+            };
           }
 
           const decision = await ctx.askApproval({
@@ -290,11 +293,14 @@ export async function skillsForSession(
           });
 
           if (!decision.approved) {
-            return fail(
-              decision.note
-                ? `User declined loading skill "${loaded.name}": ${decision.note}`
-                : `User declined loading skill "${loaded.name}".`,
-            );
+            return {
+              ...fail(
+                decision.note
+                  ? `User declined loading skill "${loaded.name}": ${decision.note}`
+                  : `User declined loading skill "${loaded.name}".`,
+              ),
+              meta: {denied: true},
+            };
           }
         }
 
