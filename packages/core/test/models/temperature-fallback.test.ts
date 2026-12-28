@@ -91,6 +91,21 @@ describe('isUnsupportedTemperatureError', () => {
     assert.equal(isUnsupportedTemperatureError(err), true);
   });
 
+  it('detects temperature rejection messages containing decimal values', () => {
+    const afterDecimal = apiError(
+      400,
+      'temperature 0.3 is not supported for this model',
+    );
+
+    const beforeDecimal = apiError(
+      400,
+      'Unsupported value 0.3 for temperature',
+    );
+
+    assert.equal(isUnsupportedTemperatureError(afterDecimal), true);
+    assert.equal(isUnsupportedTemperatureError(beforeDecimal), true);
+  });
+
   it('detects OpenAI reasoning model unsupported temperature', () => {
     const err = apiError(
       400,

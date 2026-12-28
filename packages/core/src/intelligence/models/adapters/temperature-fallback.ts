@@ -20,10 +20,10 @@ function rememberUnsupportedTemperature(cacheKey: string): void {
 }
 
 const TEMPERATURE_AFTER_RE =
-  /\btemperature\b[^.\n{};]{0,80}(?:unsupported|not supported|does not support|doesn't support|not allowed|cannot be set|may only be set|must be|only the default|only supports|not accepted|is not valid|invalid value|forbidden|unexpected|unknown)/i;
+  /\btemperature\b(?:[^.\n{};]|\.(?=\d)){0,80}(?:unsupported|not supported|does not support|doesn't support|not allowed|cannot be set|may only be set|must be|only the default|only supports|not accepted|is not valid|invalid value|forbidden|unexpected|unknown)/i;
 
 const TEMPERATURE_BEFORE_RE =
-  /(?:unsupported(?:\s+(?:parameter|param|field|value))?|not supported|does not support|doesn't support|unknown parameter|invalid parameter|invalid value for|extra_forbidden|drop_params|UnsupportedParamsError|cannot set|disallowed)[^.\n;]{0,80}\btemperature\b/i;
+  /(?:unsupported(?:\s+(?:parameter|param|field|value))?|not supported|does not support|doesn't support|unknown parameter|invalid parameter|invalid value for|extra_forbidden|drop_params|UnsupportedParamsError|cannot set|disallowed)(?:[^.\n;]|\.(?=\d)){0,80}\btemperature\b/i;
 
 const TEMPERATURE_STRUCTURED_RE =
   /"param"\s*:\s*"temperature"|"loc"\s*:\s*\[[^\]]*"temperature"[^\]]*\]/i;
