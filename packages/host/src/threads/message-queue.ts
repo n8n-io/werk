@@ -229,7 +229,7 @@ export class MessageQueue {
       !q.messages.some(m => !m.botQueue) &&
       q.messages[0]?.id === id
     ) {
-      this.send(threadId, id);
+      this.send(threadId, id, {fromQueue: false});
 
       return null;
     }
@@ -691,7 +691,11 @@ export class MessageQueue {
     }
   }
 
-  private send(threadId: string, id: string): void {
+  private send(
+    threadId: string,
+    id: string,
+    opts?: {fromQueue?: boolean},
+  ): void {
     const q = this.queue(threadId);
     const message = q.messages.find(m => m.id === id);
     if (!message) return;
@@ -707,7 +711,7 @@ export class MessageQueue {
 
     try {
       q.drainingBot = Boolean(message.botQueue);
-      this.deps.start(threadId, message);
+      this.deps.start(threadId, message, opts);
     } catch (err) {
       q.drainingBot = false;
       // It stays first in line, for the user to try again.

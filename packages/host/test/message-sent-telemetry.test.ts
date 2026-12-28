@@ -386,6 +386,22 @@ describe('host message_sent & thread_created telemetry integration', () => {
         prompt: 'Do the board task',
       });
 
+      // 8b. Bot message to an idle thread via addBotMessage dispatches immediately and emits message_sent
+      const idleThread = host.context.store.createThread(
+        project.id,
+        'Idle thread',
+        host.context.settings.defaultModelId ?? undefined,
+        undefined,
+        undefined,
+        {source: 'user'},
+      );
+
+      host.context.queue.addBotMessage(idleThread.id, {
+        text: 'Bot update to idle thread',
+        attachments: [],
+        intent: {kind: 'task', fromId: bot.id, fromName: bot.name},
+      });
+
       await new Promise(r => setImmediate(r));
 
       // 9. Named project creation creates pinned empty thread with source='system'
@@ -522,6 +538,15 @@ describe('host message_sent & thread_created telemetry integration', () => {
           is_new_thread: true,
           has_attachments: false,
         },
+        {
+          source: 'bot',
+          delivery: 'send',
+          input_method: 'automated',
+          thread_type: 'standard',
+          intent_kind: 'task',
+          is_new_thread: false,
+          has_attachments: false,
+        },
       ]);
 
       const threadSources = eventsOf('thread_created').map(p => p.source);
@@ -530,6 +555,7 @@ describe('host message_sent & thread_created telemetry integration', () => {
         'cli',
         'bot',
         'board',
+        'user',
         'system',
       ]);
     } finally {
