@@ -250,7 +250,7 @@ export function parseBoardStageMessage(
   if (intent?.kind === 'board') {
     const userPrompt = intent.userPrompt?.trim() || undefined;
 
-    if (userPrompt) {
+    if (userPrompt && !intent.sentBack) {
       const stripped = stripExactHeader(trimmed, userPrompt);
       const {rest, parsedState} = stripBoardStateBlock((stripped ?? '').trim());
       const boardState = intent.boardState ?? parsedState;
@@ -265,7 +265,10 @@ export function parseBoardStageMessage(
       };
     }
 
-    let rest = trimmed;
+    let rest = userPrompt
+      ? (stripExactHeader(trimmed, userPrompt) ?? trimmed)
+      : trimmed;
+
     let parsedFromStageName: string | undefined;
     let parsedSentBack = false;
     let parsedCheckIn = false;
@@ -345,6 +348,7 @@ export function parseBoardStageMessage(
       ...(checkIn && {checkIn: true}),
       ...(boardState && {boardState}),
       reason: intent.reason ?? parsedReason,
+      ...(userPrompt && {userPrompt}),
       prompt: withoutState.trim(),
     };
   }
