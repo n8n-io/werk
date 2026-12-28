@@ -712,7 +712,7 @@ export class WorkspaceFileIndex {
     this.notifyLocalChange(newAbs);
   }
 
-  /** Invalidates cached cloud listings matching `prefix` (e.g. `cloud:<projectId>:<threadId>`). */
+  /** Invalidates cached cloud listings matching `prefix` (e.g. `cloud:<workspaceId>:<threadId>`). */
   invalidateCloud(prefix: string): void {
     for (const key of this.cloud.keys()) {
       if (key === prefix || key.startsWith(`${prefix}:`)) this.evictCloud(key);

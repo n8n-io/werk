@@ -17,6 +17,7 @@ import {
   shell,
 } from 'electron';
 
+import {FrameGestures} from './frame-gestures';
 import {rememberWindowBounds, savedWindowBounds} from './window-bounds';
 import {syncTitleBarOverlay, windowChromeOptions} from './window-chrome';
 import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
@@ -70,6 +71,9 @@ function normalizeLocalPath(p: string): string {
   return process.platform === 'win32' ? real.toLowerCase() : real;
 }
 
+let cachedRendererRoot: string | undefined;
+const rendererUrlCache = new Map<string, boolean>();
+
 /** Whether a URL is one of the renderer's own pages. */
 export function isRendererUrl(url: string): boolean {
   if (process.env.ELECTRON_RENDERER_URL)
@@ -77,14 +81,29 @@ export function isRendererUrl(url: string): boolean {
 
   if (!url.startsWith('file:')) return false;
 
+  const cached = rendererUrlCache.get(url);
+  if (cached !== undefined) return cached;
+
+  let ok = false;
+
   try {
     const target = normalizeLocalPath(fileURLToPath(url));
-    const root = normalizeLocalPath(join(__dirname, '../renderer'));
+    cachedRendererRoot ??= normalizeLocalPath(join(__dirname, '../renderer'));
+    const root = cachedRendererRoot;
 
-    return target === root || target.startsWith(root + sep);
+    ok = target === root || target.startsWith(root + sep);
   } catch {
-    return false;
+    ok = false;
   }
+
+  if (rendererUrlCache.size >= 64) {
+    const oldest = rendererUrlCache.keys().next().value;
+    if (oldest !== undefined) rendererUrlCache.delete(oldest);
+  }
+
+  rendererUrlCache.set(url, ok);
+
+  return ok;
 }
 
 /** Permissions Loop's own renderer pages may request. Everything else (and any other origin) is denied. */
@@ -146,6 +165,10 @@ export const hiddenWindow = process.env.WERK_HIDE_WINDOW === '1';
 export class MainWindow {
   private win: BrowserWindow | null = null;
   private overlayAppearance: TitleBarOverlayAppearance | null = null;
+  private readonly pageFocusListeners = new Set<() => void>();
+
+  /** The user's presses in the frames the page embeds (mod panels). */
+  readonly gestures = new FrameGestures();
 
   /** `preloadArgs` reach the page's preload as `process.argv`, e.g. that the host runs in the local server. */
   constructor(private readonly preloadArgs: string[] = []) {}
@@ -228,6 +251,10 @@ export class MainWindow {
       return {action: 'deny'};
     });
 
+    win.webContents.on('focus', () => {
+      for (const listener of this.pageFocusListeners) listener();
+    });
+
     win.webContents.on('will-navigate', e => e.preventDefault());
     // Component previews run agent-written code in frames; they may only show their own page (or a PDF's viewer).
     win.webContents.on('will-frame-navigate', e => {
@@ -239,6 +266,8 @@ export class MainWindow {
       )
         e.preventDefault();
     });
+
+    this.gestures.watch(win.webContents);
 
     // A focused PDF keeps its keys and runs none of our script, so its Escape never reaches the app; pass it on.
     win.webContents.on('before-input-event', (e, input) => {
@@ -371,6 +400,27 @@ export class MainWindow {
   setTitleBarOverlay(appearance: TitleBarOverlayAppearance): void {
     this.overlayAppearance = appearance;
     syncTitleBarOverlay(this.win, appearance);
+  }
+
+  /** True when the Electron BrowserWindow itself is the active OS window. */
+  isWindowFocused(): boolean {
+    return Boolean(this.win && !this.win.isDestroyed() && this.win.isFocused());
+  }
+
+  /** True when the app's own renderer (not a child WebContentsView) currently holds keyboard focus. */
+  isPageFocused(): boolean {
+    return Boolean(
+      this.win && !this.win.isDestroyed() && this.win.webContents.isFocused(),
+    );
+  }
+
+  /** Subscribes to the main renderer's WebContents regaining keyboard focus. */
+  onPageFocus(listener: () => void): () => void {
+    this.pageFocusListeners.add(listener);
+
+    return () => {
+      this.pageFocusListeners.delete(listener);
+    };
   }
 
   /** Gives the keyboard to the app's own page, from a browser tab's page drawn over it. */

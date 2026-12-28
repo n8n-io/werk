@@ -1,4 +1,5 @@
 export {API_ROUTES} from './api-routes.ts';
+export {RESUME_MESSAGE} from './messages.ts';
 export {WERK_PRIVACY_URL, WERK_TERMS_URL} from './legal.ts';
 export {
   CLOUD_OAUTH_ORIGINS,
@@ -12,6 +13,7 @@ export {
 } from './mcp-oauth.ts';
 export {APP_DATA_DIR, APP_STATE_MARKERS, LEGACY_APP_DATA_DIR} from './paths.ts';
 export {
+  LEGACY_PREVIEW_SCHEME,
   LOOP_SCHEME_PREFIX,
   LOOP_THREAD_PREFIX,
   PREVIEW_SCHEME,

@@ -145,11 +145,26 @@ export class AppFind {
     if (!this.open) return;
     const page = this.contents();
     const editor = this.editor;
+    const target = this.target;
+    const barHadFocus = Boolean(
+      this.bar?.webContents &&
+      !this.bar.webContents.isDestroyed() &&
+      this.bar.webContents.isFocused(),
+    );
+
     if (!editor) this.stop('keepSelection');
     this.open = false;
     this.editor = false;
     this.bar?.setVisible(false);
-    page?.focus();
+
+    if (barHadFocus && this.window.isWindowFocused()) {
+      if (target && !this.browser.boundsOf(target)) {
+        this.window.focusPage();
+      } else {
+        page?.focus();
+      }
+    }
+
     // After the window has the focus, so the editor can take it back inside it; it keeps the match selected.
     if (editor) this.window.push('findEditor', {type: 'close', focus: true});
   }

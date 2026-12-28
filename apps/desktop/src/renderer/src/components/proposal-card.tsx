@@ -1,7 +1,5 @@
 import type {AppProposal} from '@n8n-werk/protocol';
-import type {ComponentProps, ReactNode} from 'react';
-
-import {cn} from '@/lib/utils';
+import type {ReactNode} from 'react';
 
 /** What every domain's card for an app proposal gets. */
 export interface ProposalCardProps<P extends AppProposal = AppProposal> {
@@ -15,18 +13,7 @@ export interface ProposalCardProps<P extends AppProposal = AppProposal> {
   onAnswer: (approved: boolean, revised?: P, note?: string) => Promise<void>;
 }
 
-/** A keyboard key, for shortcut hints. */
-export function Kbd({className, ...props}: ComponentProps<'kbd'>) {
-  return (
-    <kbd
-      className={cn(
-        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] border border-hairline bg-surface px-1 font-sans text-[10.5px] font-medium text-muted-ink tabular-nums',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export {Kbd} from '@/components/ui/kbd';
 
 /** One quiet line for a proposal that's done with, e.g. declined. */
 export function ProposalNote({

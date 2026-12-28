@@ -28,13 +28,16 @@ import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
 /** The folder under the data folder that holds every project's learned skills. */
 const SKILLS_DIR = 'skills';
 
-/** A scope's folder name: readable, and unique even when two keys read the same once cleaned. */
-export function scopeFolder(scope: MemoryScope): string {
-  const key = memoryScopeKey(scope);
+function keyFolder(key: string): string {
   const slug = key.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60);
   const hash = createHash('sha256').update(key).digest('hex').slice(0, 8);
 
   return `${slug}-${hash}`;
+}
+
+/** A scope's folder name: readable, and unique even when two keys read the same once cleaned. */
+export function scopeFolder(scope: MemoryScope): string {
+  return keyFolder(memoryScopeKey(scope));
 }
 
 const SKILL_FILE = 'SKILL.md';
@@ -77,7 +80,37 @@ export class SkillStores {
     return join(this.dataDir, SKILLS_DIR);
   }
 
+  /** Migrates legacy `project:<id>` learned-skill folders into `workspace:<id>` on first access. */
+  private migrateLegacy(scope: MemoryScope): void {
+    if (scope.kind !== 'workspace') return;
+    const legacySrc = join(
+      this.root,
+      keyFolder(`project:${scope.workspaceId}`),
+    );
+
+    if (!existsSync(legacySrc)) return;
+    const dest = join(this.root, scopeFolder(scope));
+    mergeInto(legacySrc, dest);
+
+    // Move any conflicting legacy entries out of `project:<id>` into a backup folder so later
+    // deletions of workspace skills can never resurrect stale legacy copies.
+    if (existsSync(legacySrc)) {
+      const backupRoot = join(this.root, '.legacy-conflicts');
+      mkdirSync(backupRoot, {recursive: true});
+      const backupDest = join(
+        backupRoot,
+        `${keyFolder(`project:${scope.workspaceId}`)}-${Date.now()}-${randomUUID().slice(0, 8)}`,
+      );
+
+      renameSync(legacySrc, backupDest);
+      console.warn(
+        `[skills] conflicting legacy skills moved from ${legacySrc} to ${backupDest}.`,
+      );
+    }
+  }
+
   for(scope: MemoryScope): SkillStore {
+    this.migrateLegacy(scope);
     const folder = scopeFolder(scope);
     let store = this.stores.get(folder);
 
@@ -94,6 +127,8 @@ export class SkillStores {
    * stays as it is, and the copy it would have replaced is left behind in the old folder.
    */
   move(from: MemoryScope, to: MemoryScope): boolean {
+    this.migrateLegacy(from);
+    this.migrateLegacy(to);
     const src = join(this.root, scopeFolder(from));
     const dest = join(this.root, scopeFolder(to));
     if (src === dest || !existsSync(src)) return false;

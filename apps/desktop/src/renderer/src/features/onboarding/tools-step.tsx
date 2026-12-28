@@ -682,6 +682,7 @@ export function ToolsStep({
         <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
           <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
           <input
+            dir="auto"
             type="text"
             value={query}
             spellCheck={false}
@@ -777,14 +778,6 @@ export function ToolsStep({
               ? 'Open n8n Werk'
               : 'Continue to n8n Werk'
             : 'Continue'}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onContinue}
-          className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-        >
-          Skip this step
         </button>
       </div>
     </div>

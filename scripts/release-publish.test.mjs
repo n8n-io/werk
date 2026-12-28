@@ -439,6 +439,18 @@ test('staging rejects stale feeds, mismatched aliases, empty files and unexpecte
   await assert.rejects(stagedHashes(dir, version), /Unexpected/);
 });
 
+test('stagedHashes materializes missing macOS DMG and CLI aliases from verified primaries', async t => {
+  const {dir, read} = await fixture(t);
+  rmSync(join(dir, names.installer));
+  rmSync(join(dir, names.loop));
+  rmSync(join(dir, names.loopCli));
+  const hashes = await stagedHashes(dir, version);
+  await verifyMetadata(version, hashes, read);
+  assert.deepEqual(hashes[names.installer], hashes[names.dmg]);
+  assert.deepEqual(hashes[names.loop], hashes[names.dmg]);
+  assert.deepEqual(hashes[names.loopCli], hashes[names.cli]);
+});
+
 test('a supplied Linux alias must already match, and can never redirect a write', async t => {
   const {read, write, dir} = await fixture(t);
   write(names.appImage, 'other');

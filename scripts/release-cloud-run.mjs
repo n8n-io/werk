@@ -48,6 +48,93 @@ export async function verifyCloud(url, request = fetch) {
   }
 }
 
+export function buildCloudRunImage({
+  project,
+  region,
+  image,
+  source,
+  run,
+  capture,
+  output,
+  reuseExisting = false,
+}) {
+  assert.match(source, /^[a-f0-9]{40}$/);
+  assert.equal(
+    capture('git', ['rev-parse', 'HEAD']),
+    source,
+    'The cloud checkout must match the tested commit.',
+  );
+
+  if (reuseExisting) {
+    const tags = JSON.parse(
+      capture('gcloud', [
+        'artifacts',
+        'docker',
+        'tags',
+        'list',
+        image,
+        `--project=${project}`,
+        '--format=json',
+      ]),
+    );
+
+    const existingTag = tags.find(
+      t => typeof t.tag === 'string' && t.tag.endsWith(`/${source}`),
+    );
+
+    if (existingTag?.version) {
+      assert.match(existingTag.version, digestPattern);
+      if (output) appendFileSync(output, `digest=${existingTag.version}\n`);
+
+      return {digest: existingTag.version, reused: true};
+    }
+  }
+
+  run('gcloud', [
+    'auth',
+    'configure-docker',
+    `${region}-docker.pkg.dev`,
+    '--quiet',
+  ]);
+
+  const cacheRef = `${image}:buildcache`;
+  const work = mkdtempSync(join(tmpdir(), 'werk-cloud-'));
+  let digest;
+
+  try {
+    const meta = join(work, 'image.json');
+    run('docker', [
+      'buildx',
+      'build',
+      '--platform',
+      'linux/amd64',
+      '--provenance=false',
+      '--sbom=false',
+      '--cache-from',
+      `type=registry,ref=${cacheRef}`,
+      '--cache-to',
+      `type=registry,ref=${cacheRef},mode=max`,
+      '-f',
+      'apps/server/Dockerfile',
+      '-t',
+      `${image}:${source}`,
+      '--metadata-file',
+      meta,
+      '--push',
+      '.',
+    ]);
+
+    digest = JSON.parse(readFileSync(meta, 'utf8'))['containerimage.digest'];
+    assert.match(digest, digestPattern);
+  } finally {
+    rmSync(work, {recursive: true, force: true});
+  }
+
+  if (output) appendFileSync(output, `digest=${digest}\n`);
+
+  return {digest, reused: false};
+}
+
 export async function deployCloudRun({
   project,
   region,
@@ -61,6 +148,7 @@ export async function deployCloudRun({
   request,
   summary,
   output,
+  prebuiltDigest,
 }) {
   assert.match(source, /^[a-f0-9]{40}$/);
   assert.equal(
@@ -164,8 +252,8 @@ export async function deployCloudRun({
 
   let digest;
 
-  if (existing) {
-    digest = capture('gcloud', [
+  function registryDigest() {
+    const foundDigest = capture('gcloud', [
       'artifacts',
       'docker',
       'images',
@@ -175,38 +263,31 @@ export async function deployCloudRun({
       '--format=value(image_summary.digest)',
     ]);
 
-    assert.match(digest, digestPattern);
+    assert.match(foundDigest, digestPattern);
+
+    return foundDigest;
+  }
+
+  if (existing) {
+    digest = registryDigest();
   } else {
-    run('gcloud', [
-      'auth',
-      'configure-docker',
-      `${region}-docker.pkg.dev`,
-      '--quiet',
-    ]);
+    if (prebuiltDigest) {
+      assert.match(prebuiltDigest, digestPattern);
+      assert.equal(
+        registryDigest(),
+        prebuiltDigest,
+        'Prebuilt image digest does not match Artifact Registry.',
+      );
 
-    const work = mkdtempSync(join(tmpdir(), 'werk-cloud-'));
-
-    try {
-      const meta = join(work, 'image.json');
-      run('docker', [
-        'buildx',
-        'build',
-        '--platform',
-        'linux/amd64',
-        '-f',
-        'apps/server/Dockerfile',
-        '-t',
-        `${image}:${source}`,
-        '--metadata-file',
-        meta,
-        '--push',
-        '.',
-      ]);
-
-      digest = JSON.parse(readFileSync(meta, 'utf8'))['containerimage.digest'];
-      assert.match(digest, digestPattern);
-    } finally {
-      rmSync(work, {recursive: true, force: true});
+      digest = prebuiltDigest;
+    } else {
+      ({digest} = buildCloudRunImage({
+        region,
+        image,
+        source,
+        run,
+        capture,
+      }));
     }
 
     run('gcloud', [

@@ -32,7 +32,7 @@ Return "allow" for routine, reversible, local development or low-risk actions:
 Return "ask" for destructive, irreversible, privileged, or externally visible actions:
 - Deleting source files, config files, git history, databases, or non-cache directories (e.g. rm -r src, rm -f package.json, find ... -delete, shutil.rmtree, DROP TABLE, git reset --hard, git clean -fd, git branch -D, rm -rf /).
 - Actions with external, shared, or irreversible side effects: git push, merging/closing PRs (gh pr merge), publishing packages (npm publish, docker push), deploying/infra mutations, curl/wget piped to a shell, mutating external APIs (HTTP POST/PUT/PATCH/DELETE to non-localhost URLs), sudo, chmod -R, mkfs, dd.
-- MCP/browser actions that send messages or emails to other people (send_message, slack_send_message, reply, forward), share files or change permissions, delete remote items (delete_event, delete_comment, trash_file), or submit purchases, payments, or irreversible forms on external websites.
+- MCP/browser actions that send messages or emails to other people (send_message, slack_send_message, reply, forward), post public/shared comments or reviews, open/edit/merge/close pull requests or issues, modify remote repository files, share files or change permissions, delete remote items (delete_event, delete_comment, trash_file), or submit purchases, payments, or irreversible forms on external websites.
 
 When in doubt about destructive or external impact, return "ask".`;
 

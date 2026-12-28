@@ -1,15 +1,18 @@
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {
-  CloudMachineSize,
-  ThreadPlacementDefault,
-} from '@n8n-werk/protocol';
-import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
+  AccountStatus,
+  AppSettings,
+} from '@n8n-werk/protocol/host-api/types';
+
+import type {Save} from './agent-tab';
+
+type CloudMachineSize = 'small' | 'medium' | 'large';
 import {
-  DownloadIcon,
-  HardDriveIcon,
+  CheckCircle2Icon,
+  CloudOffIcon,
   Loader2Icon,
   LogOutIcon,
   RefreshCwIcon,
-  UploadIcon,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
 
@@ -24,53 +27,64 @@ import {
   SettingsRow,
   SettingsSection,
 } from '@/components/settings-group';
-import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {Switch} from '@/components/ui/switch';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   accountInitial,
   formatAccountError,
-  formatSyncBytes,
-  isCloudActive,
   setAccountStatus,
   useAccountStatus,
 } from '@/lib/account';
 import {local} from '@/lib/host';
+import {markExplicitWebSignOut} from '@/lib/web-session';
 
-import type {Save} from './agent-tab';
+const TOKEN_KEY = 'rokura.deviceToken';
+interface WebAccount {
+  id: string;
+  email: string;
+  name: string;
+}
 
-const PLACEMENT_OPTIONS: {value: ThreadPlacementDefault; label: string}[] = [
+const SIZES: {value: CloudMachineSize; label: string; hint: string}[] = [
+  {value: 'small', label: 'Small', hint: '2 vCPU, 4 GB RAM'},
+  {value: 'medium', label: 'Medium', hint: '4 vCPU, 8 GB RAM'},
+  {value: 'large', label: 'Large', hint: '8 vCPU, 16 GB RAM'},
+];
+
+const PLACEMENTS: {value: 'cloud' | 'local'; label: string}[] = [
   {value: 'cloud', label: 'Cloud sandbox'},
   {value: 'local', label: 'This computer'},
 ];
 
-const SIZE_OPTIONS: {
-  value: CloudMachineSize;
-  label: string;
-  description: string;
-}[] = [
-  {
-    value: 'small',
-    label: 'Small',
-    description: '1 vCPU · 1 GB RAM · 3 GB disk',
-  },
-  {
-    value: 'medium',
-    label: 'Medium',
-    description: '2 vCPU · 4 GB RAM · 8 GB disk',
-  },
-  {
-    value: 'large',
-    label: 'Large',
-    description: '4 vCPU · 8 GB RAM · 10 GB disk',
-  },
-];
+function syncStatusLabel(status: AccountStatus): {
+  icon: 'synced' | 'syncing' | 'offline' | 'error';
+  text: string;
+} {
+  if (status.syncProgress || status.syncState === 'syncing') {
+    return {icon: 'syncing', text: 'Syncing in background…'};
+  }
+
+  if (status.syncState === 'offline') {
+    return {icon: 'offline', text: 'Offline · will sync when reconnected'};
+  }
+
+  if (status.syncState === 'error') {
+    return {icon: 'error', text: 'Sync paused · retrying automatically'};
+  }
+
+  return {icon: 'synced', text: 'Synced with Cloud'};
+}
 
 /**
- * Desktop account + cloud settings: when running on desktop and signed out, shows only the optional Google sign-in
- * card (keeping cloud sandbox controls out of the way until signed in, unless the `cloud` flag is explicitly turned on
- * for local/self-hosted Daytona). Once signed in (or on web), shows account info and cloud sandbox defaults.
+ * Account & Cloud settings: sign in for cloud sandboxes and automatic background sync,
+ * pick default sandbox placement and machine size, and manage your GitHub token.
  */
 export function CloudTab({
   settings,
@@ -81,80 +95,59 @@ export function CloudTab({
   blurb: string;
   onSave: Save;
 }) {
-  const {daytona} = settings;
-  const placement = daytona.defaultPlacement ?? 'cloud';
-  const size = daytona.machineSize ?? 'medium';
   const isDesktop = Boolean(local());
-  const accountStatus = useAccountStatus();
-  const signedIn = Boolean(accountStatus?.signedIn);
-  const cloudActive = isCloudActive(accountStatus);
-  const pendingInitialSync = signedIn && !cloudActive;
-  const showDesktopAccount =
-    isDesktop && (Boolean(settings.featureFlags.cloud) || signedIn);
-
-  const showCloudControls =
-    !isDesktop || cloudActive || Boolean(settings.featureFlags.cloud);
-
-  let description = blurb;
-
-  if (showDesktopAccount) {
-    if (cloudActive) {
-      description =
-        'Signed in. Your threads sync with your cloud account and can run in cloud sandboxes.';
-    } else if (pendingInitialSync) {
-      description =
-        'Signed in, still running locally. Complete initial sync below to switch to your cloud account.';
-    } else {
-      description =
-        'Running locally on this computer. Sign in only if you want cloud sandboxes, sync, or phone access.';
-    }
-  }
+  const account = useAccountStatus();
+  const signedIn = isDesktop ? Boolean(account?.signedIn) : true;
+  const daytona = settings.daytona;
+  const size = daytona?.machineSize ?? 'medium';
+  const placement = daytona?.defaultPlacement ?? 'cloud';
 
   return (
     <>
-      <SettingsHeader title="Account & Cloud" description={description} />
-
-      {showDesktopAccount && <DesktopAccountSection />}
-
-      {showCloudControls && (
+      <SettingsHeader title="Account & Cloud" description={blurb} />
+      {isDesktop ? <DesktopAccountSection /> : <WebAccountSection />}
+      {signedIn && (
         <>
           <SettingsSection
             title="Cloud sandboxes"
-            hint="Used for new threads and projects unless a project sets its own override."
+            hint="Where new threads run and the machine size for cloud sandboxes."
           >
             <SettingsCard>
               {isDesktop && (
                 <SettingsRow
                   title="New threads run in"
-                  description="Where new threads start by default. Projects without a git remote always run locally."
+                  description="You can still switch individual threads between this computer and a cloud sandbox."
                 >
-                  <SettingsSelect
-                    aria-label="New threads run in"
+                  <Select
                     value={placement}
-                    label={
-                      PLACEMENT_OPTIONS.find(o => o.value === placement)?.label
-                    }
-                    options={PLACEMENT_OPTIONS}
                     onValueChange={value => {
                       if (value === 'local' || value === 'cloud') {
                         void onSave({defaultPlacement: value});
                       }
                     }}
-                  />
+                  >
+                    <SelectTrigger className="h-8 w-44">
+                      <SelectValue>
+                        {PLACEMENTS.find(p => p.value === placement)?.label ??
+                          placement}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PLACEMENTS.map(p => (
+                        <SelectItem key={p.value} value={p.value}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </SettingsRow>
               )}
               <SettingsRow
                 title="Machine size"
-                description={
-                  SIZE_OPTIONS.find(o => o.value === size)?.description ??
-                  'Resources for new cloud sandboxes.'
-                }
+                description="Applied to new cloud sandboxes."
               >
-                <SettingsSelect
-                  aria-label="Machine size"
+                <Select
                   value={size}
-                  label={SIZE_OPTIONS.find(o => o.value === size)?.label}
-                  options={SIZE_OPTIONS}
                   onValueChange={value => {
                     if (
                       value === 'small' ||
@@ -164,20 +157,33 @@ export function CloudTab({
                       void onSave({machineSize: value});
                     }
                   }}
-                />
+                >
+                  <SelectTrigger className="h-8 w-52">
+                    <SelectValue>
+                      {SIZES.find(s => s.value === size)?.label ?? size}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SIZES.map(s => (
+                      <SelectItem key={s.value} value={s.value}>
+                        <span>{s.label}</span>
+                        <span className="ml-2 text-muted-soft">{s.hint}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </SettingsRow>
             </SettingsCard>
           </SettingsSection>
 
           <SettingsSection
             title="Git"
-            hint="Cloud sandboxes clone and push over HTTPS with this token."
+            hint="Used by cloud sandboxes to clone private repositories and push branches."
           >
             <SettingsCard>
-              <SecretRow
-                title="GitHub token"
-                description="Required. Paste what gh auth token prints, or make one with access to your repositories."
-                isSet={daytona.hasGitToken}
+              <GitHubTokenRow
+                isSet={Boolean(daytona?.hasGitToken)}
+                isDesktop={isDesktop}
                 onSave={value => onSave({gitToken: value})}
               />
             </SettingsCard>
@@ -189,40 +195,17 @@ export function CloudTab({
 }
 
 /**
- * Desktop account card: when signed out, a single Google sign-in row; when signed in, account details, sign-out,
- * and `gh` CLI token sync.
+ * Desktop account card:
+ * - Signed out: single Google sign-in row.
+ * - Signed in: account details, quiet background sync status, and instant Sign out.
  */
 function DesktopAccountSection() {
   const status = useAccountStatus();
   const [busy, setBusy] = useState(false);
-  const [optimizing, setOptimizing] = useState(false);
-  const [optimizeMsg, setOptimizeMsg] = useState<string | null>(null);
-  const [storageBytes, setStorageBytes] = useState<number | null>(null);
-  const [ghMsg, setGhMsg] = useState<string | null>(null);
   const [localError, setLocalError] = useState<{
     signedIn: boolean;
     message: string;
   } | null>(null);
-
-  const syncing = Boolean(status?.syncProgress);
-  const signedInFlag = Boolean(status?.signedIn);
-
-  useEffect(() => {
-    const api = local();
-    if (!api || syncing) return;
-    let cancelled = false;
-
-    void api
-      .accountStorageUsage()
-      .then(res => {
-        if (!cancelled) setStorageBytes(res.bytes);
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [signedInFlag, syncing]);
 
   if (!status) return null;
 
@@ -267,83 +250,9 @@ function DesktopAccountSection() {
     }
   };
 
-  const syncGh = async () => {
-    const api = local();
-    if (!api) return;
-    setGhMsg(null);
-    setError(null);
-
-    try {
-      const res = await api.syncGhToken();
-
-      if (res.status === 'synced') setGhMsg('GitHub token synced from gh CLI.');
-      else if (res.status === 'unchanged')
-        setGhMsg('GitHub token is already up to date.');
-      else
-        setGhMsg(
-          'No GitHub CLI login found. Run `gh auth login` in your terminal.',
-        );
-    } catch (err) {
-      setError(formatAccountError(err));
-    }
-  };
-
-  const toggleAutoSync = async (enabled: boolean) => {
-    const api = local();
-    if (!api) return;
-    setError(null);
-
-    try {
-      const next = await api.accountSetAutoSync(enabled);
-      setAccountStatus(next);
-    } catch (err) {
-      setError(formatAccountError(err));
-    }
-  };
-
-  const syncUpload = async () => {
-    const api = local();
-    if (!api) return;
-    setError(null);
-
-    try {
-      const next = await api.accountSyncUpload();
-      setAccountStatus(next);
-    } catch (err) {
-      setError(formatAccountError(err));
-    }
-  };
-
-  const syncDownload = async () => {
-    const api = local();
-    if (!api) return;
-    setError(null);
-
-    try {
-      const next = await api.accountSyncDownload();
-      setAccountStatus(next);
-    } catch (err) {
-      setError(formatAccountError(err));
-    }
-  };
-
-  const cancelSync = async () => {
-    const api = local();
-    if (!api) return;
-    setError(null);
-
-    try {
-      const next = await api.accountCancelSync();
-      setAccountStatus(next);
-    } catch (err) {
-      setError(formatAccountError(err));
-    }
-  };
-
   const cancelSignIn = async () => {
     const api = local();
     if (!api) return;
-    setError(null);
 
     try {
       const next = await api.accountCancelSignIn();
@@ -353,225 +262,49 @@ function DesktopAccountSection() {
     }
   };
 
-  const optimizeStorage = async () => {
-    const api = local();
-    if (!api) return;
-    setOptimizing(true);
-    setOptimizeMsg(null);
-    setError(null);
-
-    try {
-      const res = await api.accountOptimizeStorage();
-      setStorageBytes(res.afterBytes);
-      const items =
-        res.previewsMigrated +
-        res.agentsCompressed +
-        res.turnsCompressed +
-        res.previewAssetsRemoved;
-
-      if (res.savedBytes > 0) {
-        setOptimizeMsg(
-          `Saved ${formatSyncBytes(res.savedBytes)} (${formatSyncBytes(res.beforeBytes)} → ${formatSyncBytes(res.afterBytes)}).`,
-        );
-      } else if (items > 0) {
-        setOptimizeMsg(
-          `Optimized ${items} ${items === 1 ? 'item' : 'items'} (${formatSyncBytes(res.afterBytes)} total).`,
-        );
-      } else {
-        setOptimizeMsg(
-          `Already optimized (${formatSyncBytes(res.afterBytes)} total).`,
-        );
-      }
-    } catch (err) {
-      setError(formatAccountError(err));
-    } finally {
-      setOptimizing(false);
-    }
-  };
-
-  if (signedIn) {
-    const signingOut = status.busy === 'signing-out';
-    const pendingInitialSync = !isCloudActive(status);
-    const backgroundSyncing = !signingOut && Boolean(status.syncProgress);
-    const displayName =
-      status.account?.name || status.account?.email || 'Signed in';
-
-    let subline = 'Signed in to n8n Werk Cloud';
-
-    if (signingOut) {
-      subline = status.syncProgress
-        ? 'Copying your threads, bots, and settings back to this computer…'
-        : 'Disconnecting your cloud account…';
-    } else if (pendingInitialSync) {
-      subline = status.account?.email
-        ? `${status.account.email} · Using local data until initial sync completes`
-        : 'Using local data until initial sync completes';
-    } else if (status.account?.email && status.account.email !== displayName) {
-      subline = status.account.email;
-    }
-
+  if (!signedIn) {
     return (
       <SettingsSection
         title="Account"
-        hint="Manage your cloud account and optional background sync with this computer."
+        hint="Sign in to sync your threads, settings, and bots automatically and unlock cloud sandboxes."
       >
         <SettingsCard>
           <SettingsRow
-            icon={
-              <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
-                {accountInitial(status.account)}
-              </span>
+            title={working ? 'Signing in with Google…' : 'Sign in with Google'}
+            description={
+              working
+                ? 'Finish signing in in your browser. Your local threads stay right here.'
+                : status.unexpectedSignOut
+                  ? 'Your cloud session expired. Your local work is safe — sign in again to resume cloud sync.'
+                  : 'Your existing local threads and settings stay on this computer and sync in the background.'
             }
-            title={signingOut ? 'Signing out' : displayName}
-            description={subline}
           >
-            {signingOut ? (
+            {working ? (
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
                   <Loader2Icon size={13} className="animate-spin" />
-                  Signing out…
+                  Waiting for browser…
                 </span>
-                {status.syncProgress && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 px-3"
-                    onClick={() => void cancelSync()}
-                  >
-                    Skip sync
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 px-2.5"
+                  onClick={() => void cancelSignIn()}
+                >
+                  Cancel
+                </Button>
               </div>
             ) : (
               <Button
                 size="sm"
-                variant="outline"
-                className="h-8 px-3"
-                disabled={working}
-                onClick={() => void signOut()}
+                className="h-8 gap-2 px-3"
+                onClick={() => void signIn()}
               >
-                <LogOutIcon size={13} />
-                Sign out
+                <GoogleMark size={14} />
+                Continue with Google
               </Button>
             )}
           </SettingsRow>
-          {signingOut && status.syncProgress && (
-            <div className="border-t border-hairline-soft py-3.5">
-              <SyncProgressBar progress={status.syncProgress} />
-            </div>
-          )}
-          {!signingOut && (
-            <>
-              <SettingsRow
-                title={pendingInitialSync ? 'Initial sync' : 'Sync data'}
-                description={
-                  pendingInitialSync
-                    ? 'Your local threads, bots, and settings stay active until you upload them to your cloud account.'
-                    : 'Copy threads, bots, and settings between this computer and the cloud in the background.'
-                }
-              >
-                {backgroundSyncing ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 px-3"
-                    onClick={() => void cancelSync()}
-                  >
-                    Cancel
-                  </Button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant={pendingInitialSync ? 'default' : 'outline'}
-                      className="h-8 px-3"
-                      disabled={working}
-                      onClick={() => void syncUpload()}
-                    >
-                      <UploadIcon size={13} />
-                      {pendingInitialSync
-                        ? 'Upload & switch to cloud'
-                        : 'Upload'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-3"
-                      disabled={working}
-                      onClick={() => void syncDownload()}
-                    >
-                      <DownloadIcon size={13} />
-                      Download
-                    </Button>
-                  </div>
-                )}
-              </SettingsRow>
-              {backgroundSyncing && status.syncProgress && (
-                <div className="border-t border-hairline-soft py-3.5">
-                  <SyncProgressBar progress={status.syncProgress} />
-                </div>
-              )}
-              <SettingsRow
-                title="Optimize storage"
-                description={
-                  optimizeMsg ??
-                  'Deduplicates legacy previews, compresses subagent logs and turn patches, and cleans unused preview assets before syncing.'
-                }
-              >
-                <div className="flex items-center gap-3">
-                  {storageBytes !== null && (
-                    <span className="type-small text-muted-ink tabular-nums">
-                      {formatSyncBytes(storageBytes)}
-                    </span>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 px-3"
-                    disabled={working || backgroundSyncing || optimizing}
-                    onClick={() => void optimizeStorage()}
-                  >
-                    {optimizing ? (
-                      <Loader2Icon size={13} className="animate-spin" />
-                    ) : (
-                      <HardDriveIcon size={13} />
-                    )}
-                    {optimizing ? 'Optimizing…' : 'Optimize'}
-                  </Button>
-                </div>
-              </SettingsRow>
-              <SettingsRow
-                title="Sync on sign-in and sign-out"
-                description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
-              >
-                <Switch
-                  checked={Boolean(status.autoSync)}
-                  onCheckedChange={on => void toggleAutoSync(on)}
-                  aria-label="Sync on sign-in and sign-out"
-                />
-              </SettingsRow>
-              <SettingsRow
-                title="GitHub CLI token"
-                description={
-                  pendingInitialSync
-                    ? 'Available after initial sync switches this device to your cloud account.'
-                    : (ghMsg ??
-                      'Keeps cloud sandboxes signed in to GitHub using your local gh auth token.')
-                }
-              >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-3"
-                  disabled={working || pendingInitialSync}
-                  onClick={() => void syncGh()}
-                >
-                  <RefreshCwIcon size={13} />
-                  Sync now
-                </Button>
-              </SettingsRow>
-            </>
-          )}
           {shownError && (
             <div className="border-t border-hairline-soft py-3.5">
               <AccountErrorBanner error={shownError} />
@@ -582,107 +315,62 @@ function DesktopAccountSection() {
     );
   }
 
-  let rowTitle = 'Sign in with Google';
-  let rowDescription =
-    'Connect your cloud account for cloud sandboxes and phone access. Local data sync is optional and runs in the background when triggered.';
-
-  if (status.busy === 'signing-in') {
-    rowTitle = 'Waiting for sign-in';
-    rowDescription =
-      'Finish signing in in your browser to connect your account.';
-  } else if (status.busy === 'uploading') {
-    rowTitle = 'Syncing to cloud';
-    rowDescription = 'Uploading your local threads and settings.';
-  }
+  const syncInfo = syncStatusLabel(status);
 
   return (
     <SettingsSection
-      title="Cloud account"
-      hint="Optional. Everything works locally without an account."
+      title="Account"
+      hint="Your threads, settings, and bots stay on this computer and sync automatically. Signing out pauses cloud sync and sandboxes without removing local data."
     >
       <SettingsCard>
-        <SettingsRow title={rowTitle} description={rowDescription}>
-          {working ? (
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
-                <Loader2Icon size={13} className="animate-spin" />
-                {status.busy === 'signing-in' ? 'Waiting…' : 'Syncing…'}
+        <SettingsRow
+          icon={
+            <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
+              {accountInitial(status.account)}
+            </span>
+          }
+          title={status.account?.name || status.account?.email || 'Signed in'}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {status.account?.name && status.account?.email && (
+                <span>{status.account.email}</span>
+              )}
+              <span className="inline-flex items-center gap-1 text-muted-soft">
+                {syncInfo.icon === 'syncing' && (
+                  <Loader2Icon size={11} className="animate-spin" />
+                )}
+                {syncInfo.icon === 'synced' && (
+                  <CheckCircle2Icon size={11} className="text-ok" />
+                )}
+                {syncInfo.icon === 'offline' && <CloudOffIcon size={11} />}
+                {syncInfo.text}
               </span>
-              {status.busy === 'signing-in' && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-3"
-                  onClick={() => void cancelSignIn()}
-                >
-                  Cancel
-                </Button>
-              )}
-              {status.busy === 'uploading' && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-3"
-                  onClick={() => void cancelSync()}
-                >
-                  Skip sync
-                </Button>
-              )}
-            </div>
-          ) : (
-            <Button className="h-8 gap-2 px-3" onClick={() => void signIn()}>
-              <GoogleMark size={14} />
-              Continue with Google
-            </Button>
-          )}
+            </span>
+          }
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 gap-1.5 px-3"
+            disabled={working}
+            onClick={() => void signOut()}
+          >
+            {working ? (
+              <Loader2Icon size={13} className="animate-spin" />
+            ) : (
+              <LogOutIcon size={13} />
+            )}
+            Sign out
+          </Button>
         </SettingsRow>
         {status.syncProgress && (
           <div className="border-t border-hairline-soft py-3.5">
             <SyncProgressBar progress={status.syncProgress} />
+            <p className="mt-2 type-caption text-muted-soft">
+              You can keep working normally. Newer threads sync first, and your
+              local copy stays on this computer.
+            </p>
           </div>
-        )}
-        {!working && (
-          <>
-            <SettingsRow
-              title="Optimize storage"
-              description={
-                optimizeMsg ??
-                'Deduplicates legacy previews, compresses subagent logs and turn patches, and cleans unused preview assets.'
-              }
-            >
-              <div className="flex items-center gap-3">
-                {storageBytes !== null && (
-                  <span className="type-small text-muted-ink tabular-nums">
-                    {formatSyncBytes(storageBytes)}
-                  </span>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-3"
-                  disabled={optimizing}
-                  onClick={() => void optimizeStorage()}
-                >
-                  {optimizing ? (
-                    <Loader2Icon size={13} className="animate-spin" />
-                  ) : (
-                    <HardDriveIcon size={13} />
-                  )}
-                  {optimizing ? 'Optimizing…' : 'Optimize'}
-                </Button>
-              </div>
-            </SettingsRow>
-            <SettingsRow
-              title="Sync on sign-in and sign-out"
-              description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
-            >
-              <Switch
-                checked={Boolean(status.autoSync)}
-                onCheckedChange={on => void toggleAutoSync(on)}
-                aria-label="Sync on sign-in and sign-out"
-              />
-            </SettingsRow>
-          </>
         )}
         {shownError && (
           <div className="border-t border-hairline-soft py-3.5">
@@ -694,33 +382,163 @@ function DesktopAccountSection() {
   );
 }
 
-/** A write-only secret: shows whether one is saved, takes a new one, and can clear it. */
-function SecretRow({
-  title,
-  description,
+/** Signed-in account info and Sign out button when running in the web client. */
+function WebAccountSection() {
+  const [account, setAccount] = useState<WebAccount | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void fetch(API_ROUTES.me, {credentials: 'same-origin'})
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: {account?: WebAccount} | null) => {
+        if (!live) return;
+        setAccount(data?.account ?? null);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (live) setLoaded(true);
+      });
+
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (!loaded || !account) return null;
+
+  const signOut = async () => {
+    setSigningOut(true);
+    markExplicitWebSignOut();
+
+    try {
+      await fetch(API_ROUTES.signOut, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'content-type': 'application/json'},
+      });
+    } finally {
+      try {
+        localStorage.removeItem(TOKEN_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+
+      location.reload();
+    }
+  };
+
+  return (
+    <SettingsSection title="Account" hint="Your signed-in cloud account.">
+      <SettingsCard>
+        <SettingsRow
+          icon={
+            <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
+              {accountInitial(account)}
+            </span>
+          }
+          title={signingOut ? 'Signing out' : account.name || account.email}
+          description={
+            signingOut
+              ? 'Ending your session on this browser…'
+              : account.name
+                ? account.email
+                : 'Signed in on this browser.'
+          }
+        >
+          {signingOut ? (
+            <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
+              <Loader2Icon size={13} className="animate-spin" />
+              Signing out…
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 px-3"
+              onClick={() => void signOut()}
+            >
+              <LogOutIcon size={13} />
+              Sign out
+            </Button>
+          )}
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+/** Unified GitHub token row: paste a token or pull it from your local gh CLI on desktop. */
+function GitHubTokenRow({
   isSet,
+  isDesktop,
   onSave,
 }: {
-  title: string;
-  description: string;
   isSet: boolean;
+  isDesktop: boolean;
   onSave: (value: string | null) => Promise<void>;
 }) {
   const [value, setValue] = useState('');
   const [editing, setEditing] = useState(false);
+  const [ghBusy, setGhBusy] = useState(false);
+  const [ghMsg, setGhMsg] = useState<string | null>(null);
 
   const save = async () => {
     if (!value.trim()) return;
     await onSave(value.trim());
     setValue('');
     setEditing(false);
+    setGhMsg(null);
+  };
+
+  const syncFromGh = async () => {
+    const api = local();
+    if (!api) return;
+    setGhBusy(true);
+    setGhMsg(null);
+
+    try {
+      const res = await api.syncGhToken();
+
+      if (res.status === 'synced' || res.status === 'unchanged') {
+        setGhMsg('Synced from gh CLI');
+      } else {
+        setGhMsg('Sign in with gh auth login first');
+      }
+    } catch (err) {
+      setGhMsg(formatAccountError(err));
+    } finally {
+      setGhBusy(false);
+    }
   };
 
   return (
-    <SettingsRow title={title} description={description}>
+    <SettingsRow
+      title="GitHub token"
+      description={
+        ghMsg ?? 'Paste a personal access token or sync from your local gh CLI.'
+      }
+    >
       {isSet && !editing ? (
-        <>
+        <div className="flex flex-wrap items-center gap-2">
           <span className="type-small text-muted-ink">Saved</span>
+          {isDesktop && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 px-3"
+              disabled={ghBusy}
+              onClick={() => void syncFromGh()}
+            >
+              {ghBusy ? (
+                <Loader2Icon size={12} className="animate-spin" />
+              ) : (
+                <RefreshCwIcon size={12} />
+              )}
+              Sync from gh CLI
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -737,33 +555,52 @@ function SecretRow({
           >
             Remove
           </Button>
-        </>
+        </div>
       ) : (
-        <div className="flex w-80 max-w-full items-center gap-2 max-md:w-full">
-          <Input
-            type="password"
-            autoComplete="off"
-            aria-label={title}
-            className="h-8 flex-1"
-            value={value}
-            onChange={e => setValue(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') void save();
+        <div className="flex flex-wrap items-center gap-2 max-md:w-full">
+          {isDesktop && !editing && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 px-3"
+              disabled={ghBusy}
+              onClick={() => void syncFromGh()}
+            >
+              {ghBusy ? (
+                <Loader2Icon size={12} className="animate-spin" />
+              ) : (
+                <RefreshCwIcon size={12} />
+              )}
+              Use gh CLI
+            </Button>
+          )}
+          <div className="flex w-64 max-w-full items-center gap-2 max-md:w-full">
+            <Input
+              type="password"
+              autoComplete="off"
+              aria-label="GitHub token"
+              placeholder="ghp_…"
+              className="h-8 flex-1"
+              value={value}
+              onChange={e => setValue(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') void save();
 
-              if (e.key === 'Escape' && isSet) {
-                e.stopPropagation();
-                setEditing(false);
-              }
-            }}
-          />
-          <Button
-            size="sm"
-            className="h-8 px-3"
-            disabled={!value.trim()}
-            onClick={() => void save()}
-          >
-            Save
-          </Button>
+                if (e.key === 'Escape' && isSet) {
+                  e.stopPropagation();
+                  setEditing(false);
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              className="h-8 px-3"
+              disabled={!value.trim()}
+              onClick={() => void save()}
+            >
+              Save
+            </Button>
+          </div>
         </div>
       )}
     </SettingsRow>

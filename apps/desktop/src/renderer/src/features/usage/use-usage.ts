@@ -2,7 +2,7 @@ import type {
   UsageHourlyEntry,
   UsageHourlyReport,
   UsageReport,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
@@ -20,7 +20,7 @@ const BACKGROUND_REFRESH_MS = 15_000;
  * When `active` is false (only the sidebar summary card is visible), daily refetches are throttled so rapid workspace
  * updates don't repeatedly pull the full report over a remote connection, and hourly buckets are skipped altogether.
  */
-export function useUsage(workspace: Workspace | null, active = false) {
+export function useUsage(workspace: AppState | null, active = false) {
   const [report, setReport] = useState<UsageReport | null>(null);
   const [hourlyReport, setHourlyReport] = useState<UsageHourlyReport | null>(
     null,

@@ -1,3 +1,4 @@
+import type {ScratchpadLinkTarget} from '@n8n-werk/protocol';
 import {createContext, useContext} from 'react';
 
 import type {Edge} from '@/features/panes';
@@ -41,6 +42,8 @@ export interface ArtifactsContextValue {
   openCommand?: (callId: string, command: string, split?: Edge) => void;
   /** Opens a web page in a browser tab of the thread (or in a new split pane); absent hides Open in browser. */
   openUrl?: (url: string, split?: Edge) => void;
+  /** Opens Scratchpad at a specific pad and optional entry key (`werk://scratchpad/<pad>/<key>`). */
+  openScratchpad?: (target: ScratchpadLinkTarget) => void;
 }
 
 export const ArtifactsContext = createContext<ArtifactsContextValue>({

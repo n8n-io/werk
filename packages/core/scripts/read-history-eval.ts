@@ -1,5 +1,5 @@
 /**
- * Live LLM A/B Benchmark for thread history recall (`read_history` vs script-mode `history.*`).
+ * Live LLM Benchmark for thread history recall via script-mode `history.*`.
  *
  * Builds 8 realistic compacted-thread scenarios (single-turn 45-step coding runs, large 45k-char
  * tool outputs, multi-turn reversal chains, tail-before-compaction, tool-input recovery,
@@ -10,7 +10,7 @@
  *   - Wall-clock latency (ms)
  *
  * Usage:
- *   pnpm --filter @n8n-werk/core exec node --import tsx scripts/read-history-eval.ts --arm baseline --save /tmp/rh-baseline.json
+ *   pnpm --filter @n8n-werk/core exec node --import tsx scripts/read-history-eval.ts --label run --save /tmp/rh-run.json
  */
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -23,11 +23,7 @@ import type {CoreEvent} from '@n8n-werk/protocol';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 import type {LanguageModel, ModelMessage} from 'ai';
 
-import {
-  scriptModeProvider,
-  Session,
-  type ThreadHistoryReader,
-} from '../src/index.ts';
+import {Session, type ThreadHistoryReader} from '../src/index.ts';
 import {withObservation, withTime} from '../src/intelligence/memory/marks.ts';
 
 function loadDotEnvLocal(): Record<string, string> {
@@ -820,7 +816,6 @@ interface CaseResult {
   failures: string[];
   steps: number;
   toolCalls: number;
-  historyCalls: number;
   scriptCalls: number;
   inputTokens: number;
   outputTokens: number;
@@ -833,7 +828,6 @@ async function runCase(c: EvalCase, model: LanguageModel): Promise<CaseResult> {
   const sandbox = new LocalSandbox({root: dir});
   let steps = 0;
   let toolCalls = 0;
-  let historyCalls = 0;
   let scriptCalls = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -852,7 +846,6 @@ async function runCase(c: EvalCase, model: LanguageModel): Promise<CaseResult> {
     contextWindow: 200_000,
     history: c.history,
     loadThreadHistory: reader,
-    loadTools: async () => scriptModeProvider(),
     memory: {
       model: {model},
       cacheTtlMs: -1,
@@ -865,7 +858,6 @@ async function runCase(c: EvalCase, model: LanguageModel): Promise<CaseResult> {
       if (ev.type === 'tool.finished') {
         toolCalls++;
         const toolName = (ev as {tool?: string}).tool;
-        if (toolName === 'read_history') historyCalls++;
         if (toolName === 'run_script') scriptCalls++;
         if (process.argv.includes('--verbose'))
           console.log(
@@ -924,7 +916,6 @@ async function runCase(c: EvalCase, model: LanguageModel): Promise<CaseResult> {
     failures,
     steps,
     toolCalls,
-    historyCalls,
     scriptCalls,
     inputTokens,
     outputTokens,
@@ -966,7 +957,7 @@ async function main() {
       results[i] = res;
       const mark = res.passed ? 'PASS' : 'FAIL';
       console.log(
-        `[${mark}] ${res.id.padEnd(32)} steps=${res.steps} tools=${res.toolCalls}(rh=${res.historyCalls},rs=${res.scriptCalls}) in=${res.inputTokens} out=${res.outputTokens} ${res.latencyMs}ms${res.failures.length ? ' | ' + res.failures.join('; ') : ''}`,
+        `[${mark}] ${res.id.padEnd(32)} steps=${res.steps} tools=${res.toolCalls}(rs=${res.scriptCalls}) in=${res.inputTokens} out=${res.outputTokens} ${res.latencyMs}ms${res.failures.length ? ' | ' + res.failures.join('; ') : ''}`,
       );
     }
   }

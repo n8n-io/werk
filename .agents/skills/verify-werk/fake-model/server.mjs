@@ -2,8 +2,8 @@
 // `fake-small` answers background calls (titles, summaries, memory) with fixed text or schema-shaped JSON;
 // every other model id plays the loaded script, one turn per request. Control endpoints live under /__fake/.
 //
-//   node server.mjs --port 9400 [--log <requests.jsonl>]
-import {appendFileSync} from 'node:fs';
+//   node server.mjs --port 9400 [--log <requests.jsonl>] [--script <script.json>]
+import {appendFileSync, readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 
@@ -45,9 +45,9 @@ export const BACKGROUND_JSON = {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export function createFakeModel({log, models = []} = {}) {
+export function createFakeModel({log, models = [], script} = {}) {
   const listedModels = [...new Set([MAIN_MODEL, SMALL_MODEL, ...models])];
-  let turns = [];
+  let turns = script ? [...script.turns] : [];
   let cursor = 0;
   let seq = 0;
   const requests = [];
@@ -430,7 +430,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
   const port = Number(arg('port') ?? 9400);
 
-  createFakeModel({log: arg('log')}).listen(port, '127.0.0.1', () =>
+  const script = arg('script')
+    ? JSON.parse(readFileSync(arg('script'), 'utf8'))
+    : undefined;
+
+  const problems = script ? validateScript(script) : [];
+  if (problems.length) throw new Error(problems.join('; '));
+
+  createFakeModel({log: arg('log'), script}).listen(port, '127.0.0.1', () =>
     console.log(`fake model on http://127.0.0.1:${port}/v1`),
   );
 }

@@ -98,19 +98,19 @@ async function setup() {
   });
 
   const {store} = host.context;
-  const projectId = store.createProject({
+  const workspaceId = store.createWorkspace({
     name: 'app',
     sources: [{kind: 'folder', path: app}],
   }).id;
 
   const worktreeId = (
-    await host.handlers.createWorktree(projectId, {
+    await host.handlers.createWorktree(workspaceId, {
       branch: 'feat',
     })
   ).worktreeId!;
 
   const worktree = store
-    .project(projectId)!
+    .workspace(workspaceId)!
     .worktrees!.find(w => w.id === worktreeId)!.repos[0]!.path;
 
   calls();
@@ -119,8 +119,8 @@ async function setup() {
     host,
     app,
     worktree,
-    main: {projectId, worktreeId: null},
-    feat: {projectId, worktreeId},
+    main: {workspaceId, worktreeId: null},
+    feat: {workspaceId, worktreeId},
   };
 }
 

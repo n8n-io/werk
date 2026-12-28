@@ -1,8 +1,7 @@
-import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
 import {type Place, returnToProject} from '@/lib/places';
-import {getRailBots} from '@/lib/rail-bots';
 
 const SECTION_KEY = 'rokura.sidebarSection';
 const BOTS_COLUMN_KEY = 'rokura.sidebarBots';
@@ -18,8 +17,33 @@ function loadLastPage(): ProjectsPage | null {
     if (typeof page !== 'object' || page === null) return null;
     if ('threadId' in page && typeof page.threadId === 'string')
       return {threadId: page.threadId};
-    if ('draft' in page && typeof page.draft === 'object' && page.draft)
-      return {draft: page.draft as Place};
+
+    if ('draft' in page && typeof page.draft === 'object' && page.draft) {
+      const rawDraft = page.draft as Record<string, unknown>;
+      const workspaceId =
+        typeof rawDraft.workspaceId === 'string'
+          ? rawDraft.workspaceId
+          : typeof rawDraft.projectId === 'string'
+            ? rawDraft.projectId
+            : null;
+
+      if (!workspaceId) return null;
+      const worktreeId =
+        typeof rawDraft.worktreeId === 'string' ? rawDraft.worktreeId : null;
+
+      const placement =
+        rawDraft.placement === 'local' || rawDraft.placement === 'cloud'
+          ? rawDraft.placement
+          : undefined;
+
+      return {
+        draft: {
+          workspaceId,
+          worktreeId,
+          ...(placement ? {placement} : {}),
+        },
+      };
+    }
 
     return null;
   } catch {
@@ -41,14 +65,14 @@ function useLastProjectsPage(
   draft: Place | null,
 ): ProjectsPage | null {
   const [stored, setStored] = useState(loadLastPage);
-  const projectId = draft?.projectId ?? null;
+  const workspaceId = draft?.workspaceId ?? null;
   const worktreeId = draft?.worktreeId ?? null;
   const placement = draft?.placement;
 
   const current: ProjectsPage | null = threadId
     ? {threadId}
-    : projectId
-      ? {draft: {projectId, worktreeId, placement}}
+    : workspaceId
+      ? {draft: {workspaceId, worktreeId, placement}}
       : null;
 
   if (current && JSON.stringify(current) !== JSON.stringify(stored)) {
@@ -57,9 +81,9 @@ function useLastProjectsPage(
 
   useEffect(() => {
     if (threadId) saveLastPage({threadId});
-    else if (projectId)
-      saveLastPage({draft: {projectId, worktreeId, placement}});
-  }, [threadId, projectId, worktreeId, placement]);
+    else if (workspaceId)
+      saveLastPage({draft: {workspaceId, worktreeId, placement}});
+  }, [threadId, workspaceId, worktreeId, placement]);
 
   return current ?? stored;
 }
@@ -67,7 +91,7 @@ function useLastProjectsPage(
 /** What the project column shows: Home (recent threads everywhere) or one project's threads. */
 export type ColumnSection =
   | {kind: 'home'}
-  | {kind: 'project'; projectId: string};
+  | {kind: 'workspace'; workspaceId: string};
 
 function loadHome(): boolean {
   try {
@@ -78,8 +102,6 @@ function loadHome(): boolean {
 }
 
 function loadBotsColumn(): boolean {
-  if (!getRailBots()) return false;
-
   try {
     return localStorage.getItem(BOTS_COLUMN_KEY) === '1';
   } catch {
@@ -107,7 +129,7 @@ function saveBotsColumn(on: boolean): void {
  * is any thread in one of `botProjectIds`.
  */
 export function useSidebarSection(
-  workspace: Workspace | null,
+  workspace: AppState | null,
   botProjectIds: ReadonlySet<string> = new Set(),
   /** The new thread page open now, if one is: Projects goes back to it from Bots. */
   draftOpen: Place | null = null,
@@ -115,8 +137,11 @@ export function useSidebarSection(
   botsLoaded = true,
 ) {
   const [home, setHome] = useState(loadHome);
-  const activeProjectId = workspace?.activeProjectId ?? null;
-  const [projectId, setProjectId] = useState<string | null>(activeProjectId);
+  const activeWorkspaceId = workspace?.activeWorkspaceId ?? null;
+  const [workspaceId, setProjectId] = useState<string | null>(
+    activeWorkspaceId,
+  );
+
   const [bots, setBotsState] = useState(loadBotsColumn);
   const setBots = useCallback((next: boolean) => {
     setBotsState(next);
@@ -129,7 +154,7 @@ export function useSidebarSection(
     : undefined;
 
   const activeIsBot = Boolean(
-    activeThread && botProjectIds.has(activeThread.projectId),
+    activeThread && botProjectIds.has(activeThread.workspaceId),
   );
 
   // Opening any non-bot thread gives the column back from Bots; clicking a bot from a workspace sidebar stays put.
@@ -139,24 +164,24 @@ export function useSidebarSection(
 
   const lastPage = useLastProjectsPage(
     activeIsBot ? null : activeThreadId,
-    draftOpen && !botProjectIds.has(draftOpen.projectId) ? draftOpen : null,
+    draftOpen && !botProjectIds.has(draftOpen.workspaceId) ? draftOpen : null,
   );
 
   // The column follows the open project. A page over the thread (Bots, Settings) clears it for a moment; the column
   // keeps the last one rather than going blank. A bot's place isn't a project the column lists, so it doesn't follow.
   useEffect(() => {
-    if (activeProjectId && !botProjectIds.has(activeProjectId))
-      setProjectId(activeProjectId);
+    if (activeWorkspaceId && !botProjectIds.has(activeWorkspaceId))
+      setProjectId(activeWorkspaceId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProjectId]);
+  }, [activeWorkspaceId]);
 
   // A deleted project falls back to the first one left.
-  const projects = workspace?.projects;
+  const projects = workspace?.workspaces;
   const shownId =
-    projectId &&
-    !botProjectIds.has(projectId) &&
-    projects?.some(p => p.id === projectId)
-      ? projectId
+    workspaceId &&
+    !botProjectIds.has(workspaceId) &&
+    projects?.some(p => p.id === workspaceId)
+      ? workspaceId
       : (projects?.find(p => !botProjectIds.has(p.id))?.id ?? null);
 
   const save = (next: boolean) => {
@@ -198,7 +223,9 @@ export function useSidebarSection(
 
   // With no project yet, Home is all there is.
   const section: ColumnSection =
-    home || !shownId ? {kind: 'home'} : {kind: 'project', projectId: shownId};
+    home || !shownId
+      ? {kind: 'home'}
+      : {kind: 'workspace', workspaceId: shownId};
 
   return {
     section,

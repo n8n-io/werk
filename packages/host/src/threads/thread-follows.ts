@@ -8,7 +8,7 @@ import {
   type ToolProvider,
 } from '@n8n-werk/core';
 import type {BeforeCall, McpAppToolOptions, McpService} from '@n8n-werk/mcp';
-import {followSubject, McpFollow, rulesForProject} from '@n8n-werk/protocol';
+import {followSubject, McpFollow, rulesForWorkspace} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -93,10 +93,11 @@ export class ThreadFollows {
   static async open(
     ctx: AppContext,
     service: McpService,
+    opts?: {sync?: boolean},
   ): Promise<ThreadFollows> {
     const self = new ThreadFollows(ctx, service);
     await self.inbox.load();
-    self.sync();
+    if (opts?.sync !== false) self.sync();
 
     return self;
   }
@@ -122,7 +123,7 @@ export class ThreadFollows {
       !t.privateTo &&
       !t.reviewOf &&
       !t.automationId &&
-      !this.ctx.bots.ofProject(t.projectId) &&
+      !this.ctx.bots.ofWorkspace(t.workspaceId) &&
       (!t.owner || t.owner.hostId === this.ctx.store.hostId) &&
       (!name || !t.mcpServers || t.mcpServers.includes(name))
     );
@@ -133,7 +134,7 @@ export class ThreadFollows {
     const hint = conn.tools.find(info => info.name === tool)?.annotations;
     if (!t || !hint?.readOnlyHint || hint.destructiveHint) return false;
     const rule = checkRules(
-      rulesForProject(this.ctx.settings.rules, t.projectId),
+      rulesForWorkspace(this.ctx.settings.rules, t.workspaceId),
       {kind: 'mcp', server: f.name, tool, input: {}},
     );
 
@@ -699,7 +700,7 @@ export class ThreadFollows {
     while (
       f.pending.length &&
       this.current(f, live) &&
-      !threads.running(f.threadId)
+      !threads.busy(f.threadId)
     ) {
       const [item, ...pending] = f.pending;
       if (!item) return;
@@ -746,7 +747,7 @@ export class ThreadFollows {
             card,
           ))
         ) {
-          if (!threads.running(f.threadId) && this.current(f, live))
+          if (!threads.busy(f.threadId) && this.current(f, live))
             this.retry(f, live);
 
           return;

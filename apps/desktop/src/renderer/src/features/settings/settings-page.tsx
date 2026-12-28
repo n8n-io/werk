@@ -1,4 +1,6 @@
+import type {UpdateInstallSource} from '@n8n-werk/protocol/host-api/ipc';
 import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
+import {useEffect, useRef} from 'react';
 
 import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';
@@ -26,6 +28,9 @@ export function SettingsPage({
   settings,
   tab,
   provider,
+  section,
+  updatesSource,
+  onSectionScrolled,
   onProvider,
   onClose,
   onSave,
@@ -38,6 +43,11 @@ export function SettingsPage({
   tab: SettingsTabId;
   /** The provider page open under Models, by credential id. */
   provider: string | null;
+  /** Optional section title to scroll into view after the tab renders. */
+  section?: string | null;
+  /** Where the user came from when opening the Updates tab. */
+  updatesSource?: UpdateInstallSource;
+  onSectionScrolled?: () => void;
   onProvider: (id: string | null) => void;
   onClose: () => void;
   onSave: Save;
@@ -47,14 +57,50 @@ export function SettingsPage({
   onAskLoopMod: (prompt: string) => void;
 }) {
   const current = SETTINGS_TABS.find(t => t.id === tab)!;
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!section) return;
+    const query = section.trim().toLowerCase();
+
+    if (!query) {
+      onSectionScrolled?.();
+
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      const root = pageRef.current;
+      if (!root) return;
+      const sections = Array.from(
+        root.querySelectorAll<HTMLElement>('[data-settings-section]'),
+      );
+
+      const match =
+        sections.find(
+          el => el.dataset.settingsSection?.trim().toLowerCase() === query,
+        ) ??
+        sections.find(el =>
+          el.dataset.settingsSection?.trim().toLowerCase().includes(query),
+        );
+
+      if (match) {
+        match.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+
+      onSectionScrolled?.();
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab, provider, section, onSectionScrolled]);
 
   return (
-    // Catches Escape bubbling from any control on the page.
     // Wider than other pages: each section puts its title in a rail beside its controls.
     <Page
+      ref={pageRef}
       wide
       className="@container/settings max-w-[1040px] px-10 max-md:px-4"
-      onKeyDown={e => e.key === 'Escape' && onClose()}
+      onEscape={onClose}
     >
       <PageBody key={tab} className="gap-0">
         {/* Models and Agent draw their own header: Models swaps it for a provider's page. */}
@@ -94,7 +140,9 @@ export function SettingsPage({
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
-        {tab === 'updates' && <UpdatesTab blurb={current.blurb} />}
+        {tab === 'updates' && (
+          <UpdatesTab blurb={current.blurb} source={updatesSource} />
+        )}
         {tab === 'flags' && <FeatureFlagsTab blurb={current.blurb} />}
         {tab === 'advanced' && <AdvancedTab blurb={current.blurb} />}
       </PageBody>

@@ -51,7 +51,7 @@ const threads = (await time('list threads', () =>
   id: string;
 }[];
 
-await time('list projects', () => storage.workspace.load('projects'));
+await time('list workspaces', () => storage.workspace.load('workspaces'));
 results.threads = String(threads.length);
 
 const sizes = (

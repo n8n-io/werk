@@ -26,13 +26,13 @@ export const RuleMatch = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('external'),
     directory: z.string().trim().min(1).max(1000),
-    project: z.string().min(1).max(200).optional(),
+    workspace: z.string().min(1).max(200).optional(),
   }),
   z.object({
     kind: z.literal('app'),
     domain: z.string().min(1).max(100),
     scope: z
-      .enum(['user', 'repo', 'project', 'system', 'team', 'org'])
+      .enum(['user', 'repo', 'workspace', 'system', 'team', 'org'])
       .optional(),
   }),
 ]);
@@ -79,23 +79,23 @@ export function describeRule(rule: PermissionRule): string {
 }
 
 /** The rules that apply in a project: all but the folder rules saved for other projects. */
-export const rulesForProject = (
+export const rulesForWorkspace = (
   rules: readonly PermissionRule[],
-  projectId: string,
+  workspaceId: string,
 ): PermissionRule[] =>
   rules.filter(
     r =>
       r.match.kind !== 'external' ||
-      !r.match.project ||
-      r.match.project === projectId,
+      !r.match.workspace ||
+      r.match.workspace === workspaceId,
   );
 
 /** The folders outside the workspace a project's threads may always use. */
 export const allowedFolders = (
   rules: readonly PermissionRule[],
-  projectId: string,
+  workspaceId: string,
 ): string[] =>
-  rulesForProject(rules, projectId).flatMap(r =>
+  rulesForWorkspace(rules, workspaceId).flatMap(r =>
     r.decision === 'allow' && r.match.kind === 'external'
       ? [r.match.directory]
       : [],

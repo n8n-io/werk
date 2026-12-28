@@ -63,8 +63,8 @@ export function checkRules(
     return covered && parts.some(part => !isSafeOne(part)) ? 'allow' : null;
   }
 
-  if (deny.some(m => matches(m, action))) return 'deny';
-  if (allow.some(m => matches(m, action))) return 'allow';
+  if (deny.some(m => matches(m, action, 'deny'))) return 'deny';
+  if (allow.some(m => matches(m, action, 'allow'))) return 'allow';
 
   return null;
 }
@@ -144,7 +144,11 @@ function commandPrefix(cmd: string): string {
   return `${keep.join(' ')} *`;
 }
 
-function matches(m: RuleMatch, action: PendingAction): boolean {
+function matches(
+  m: RuleMatch,
+  action: PendingAction,
+  decision: 'allow' | 'deny' = 'allow',
+): boolean {
   switch (m.kind) {
     case 'exec':
       return false;
@@ -153,14 +157,30 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
         action.kind === 'write' &&
         globRegExp(normalizePath(m.path)).test(normalizePath(action.path))
       );
-    case 'external':
+
+    case 'external': {
+      if (action.kind !== 'external') return false;
+      const win =
+        /^[a-zA-Z]:[\\/]|^\\\\/.test(m.directory) &&
+        /^[a-zA-Z]:[\\/]|^\\\\/.test(action.directory);
+
+      const normWin = (p: string) => {
+        const normalized = p
+          .replaceAll('\\', '/')
+          .replace(/(?<!^[a-zA-Z]:)\/+$/, '');
+
+        return decision === 'deny' ? normalized.toLowerCase() : normalized;
+      };
+
+      const dir = win ? normWin(action.directory) : action.directory;
+      const ruleDir = win ? normWin(m.directory) : m.directory;
+
       return (
-        action.kind === 'external' &&
-        (action.directory === m.directory ||
-          action.directory.startsWith(
-            m.directory.endsWith('/') ? m.directory : `${m.directory}/`,
-          ))
+        dir === ruleDir ||
+        dir.startsWith(ruleDir.endsWith('/') ? ruleDir : `${ruleDir}/`)
       );
+    }
+
     case 'mcp':
       return (
         action.kind === 'mcp' &&

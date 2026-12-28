@@ -37,6 +37,7 @@ const SOON: {key: string; icon: ReactNode; title: string}[] = [];
 
 const NEW_THREAD_KEY = shortcutHint('new-thread');
 const TERMINAL_KEY = shortcutHint('toggle-terminal');
+const BROWSER_KEY = shortcutHint('new-browser');
 const EXPLORER_KEY = shortcutHint('panel-files');
 
 const ROW =
@@ -58,6 +59,8 @@ export function NewArtifactPage({
   onOpenExplorer,
   modPanels = [],
   onOpenModPanel,
+  modArtifacts = [],
+  onOpenModArtifact,
 }: {
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
@@ -72,7 +75,10 @@ export function NewArtifactPage({
   onOpenArtifact: (group: string) => void;
   /** Absent where the project's files aren't at hand, as in the cloud. */
   onOpenExplorer?: () => void;
-  /** Mods can't open tabs, so theirs open in the side panel. */
+  /** Thread-scoped mod artefact tabs (open in the tab strip, splittable with chat). */
+  modArtifacts?: ModPanelChoice[];
+  onOpenModArtifact?: (id: string) => void;
+  /** Mod right/bottom sidebar panels. */
   modPanels?: ModPanelChoice[];
   onOpenModPanel?: (id: string) => void;
 }) {
@@ -114,6 +120,7 @@ export function NewArtifactPage({
       icon: <ArtifactIcon kind="browser" size={16} />,
       title: 'New browser',
       note: '',
+      shortcut: BROWSER_KEY,
       run: onNewBrowser,
     });
   if (onOpenExplorer)
@@ -146,15 +153,26 @@ export function NewArtifactPage({
     run: () => onOpenArtifact(a.group),
   }));
 
-  const mods: Item[] = onOpenModPanel
-    ? modPanels.map(p => ({
-        key: `mod:${p.id}`,
-        icon: p.icon,
-        title: p.title,
-        note: `${p.modName} · side panel`,
-        run: () => onOpenModPanel(p.id),
-      }))
-    : [];
+  const mods: Item[] = [
+    ...(onOpenModArtifact
+      ? modArtifacts.map(a => ({
+          key: `mod-artifact:${a.id}`,
+          icon: a.icon,
+          title: a.title,
+          note: `${a.modName} · tab`,
+          run: () => onOpenModArtifact(a.id),
+        }))
+      : []),
+    ...(onOpenModPanel
+      ? modPanels.map(p => ({
+          key: `mod:${p.id}`,
+          icon: p.icon,
+          title: p.title,
+          note: `${p.modName} · side panel`,
+          run: () => onOpenModPanel(p.id),
+        }))
+      : []),
+  ];
 
   const found = (i: Item) => matches(i.title) || matches(i.note);
 
@@ -191,6 +209,7 @@ export function NewArtifactPage({
       <div className="mb-4 flex items-center gap-2 border-b border-hairline px-3 pb-3">
         <SearchIcon size={16} className="shrink-0 text-muted-soft" />
         <input
+          dir="auto"
           autoFocus
           value={query}
           onChange={e => {

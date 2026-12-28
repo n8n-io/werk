@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {FolderIcon, PlusIcon} from 'lucide-react';
 import {memo, useMemo} from 'react';
 
@@ -20,15 +20,15 @@ export const MobileWorkspacesView = memo(function MobileWorkspacesView({
   onNewThreadInProject,
   onNewProject,
 }: {
-  projects: Project[];
+  projects: Workspace[];
   threadsByProject: Map<string, ThreadSummary[]>;
   isCloudOnly: boolean;
   cloudThreads: ThreadSummary[];
   localThreads: ThreadSummary[];
   origin: ThreadOrigin;
   onOriginChange: (origin: ThreadOrigin) => void;
-  onOpenProject: (projectId: string) => void;
-  onNewThreadInProject: (projectId: string) => void;
+  onOpenProject: (workspaceId: string) => void;
+  onNewThreadInProject: (workspaceId: string) => void;
   onNewProject: () => void;
 }) {
   const cloudNeed = useMemo(() => sideNeed(cloudThreads), [cloudThreads]);

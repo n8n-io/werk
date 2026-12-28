@@ -8,7 +8,7 @@ import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../src/app-context.ts';
 import {composeBots} from '../src/composition/bots.ts';
-import {mergeProjectRecord} from '../src/data/host-bindings.ts';
+import {mergeWorkspaceRecord} from '../src/data/host-bindings.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {SettingsStore} from '../src/stores/settings-store.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
@@ -85,12 +85,12 @@ test('ProjectRepo persists botId on creation, preserves it on update, and idempo
   const {dataDir, repoDir} = makeTempWorkspace();
   const store = await WorkspaceStore.open(null, dataDir);
 
-  const userProject = store.createProject({
+  const userProject = store.createWorkspace({
     name: 'User App',
     sources: [{kind: 'folder', path: repoDir}],
   });
 
-  const botProject = store.createProject(
+  const botProject = store.createWorkspace(
     {
       name: 'Ops Bot',
       sources: [{kind: 'folder', path: repoDir}],
@@ -100,41 +100,52 @@ test('ProjectRepo persists botId on creation, preserves it on update, and idempo
 
   assert.equal(userProject.botId, undefined);
   assert.equal(botProject.botId, 'bot-1');
-  assert.equal(store.toPublicProject(botProject).botId, 'bot-1');
+  assert.equal(store.toPublicWorkspace(botProject).botId, 'bot-1');
 
   // Updating name/sources must preserve botId.
-  store.updateProject(botProject.id, {
+  store.updateWorkspace(botProject.id, {
     name: 'Ops Bot Renamed',
     sources: [{kind: 'folder', path: repoDir}],
   });
 
-  assert.equal(store.project(botProject.id)?.botId, 'bot-1');
+  assert.equal(store.workspace(botProject.id)?.botId, 'bot-1');
 
   // Backfilling an existing project without botId.
-  const legacyBotProject = store.createProject({
+  const legacyBotProject = store.createWorkspace({
     name: 'Legacy Bot',
     sources: [{kind: 'folder', path: repoDir}],
   });
 
   assert.equal(legacyBotProject.botId, undefined);
-  assert.equal(store.setProjectBotId(legacyBotProject.id, 'bot-legacy'), true);
-  assert.equal(store.setProjectBotId(legacyBotProject.id, 'bot-legacy'), false);
-  assert.equal(store.project(legacyBotProject.id)?.botId, 'bot-legacy');
+  assert.equal(
+    store.setWorkspaceBotId(legacyBotProject.id, 'bot-legacy'),
+    true,
+  );
+
+  assert.equal(
+    store.setWorkspaceBotId(legacyBotProject.id, 'bot-legacy'),
+    false,
+  );
+
+  assert.equal(store.workspace(legacyBotProject.id)?.botId, 'bot-legacy');
 
   await store.file.flush();
   const raw = JSON.parse(
     readFileSync(join(dataDir, 'workspace.json'), 'utf8'),
-  ) as {projects: Array<{id: string; botId?: string}>};
+  ) as {workspaces: Array<{id: string; botId?: string}>};
 
   assert.equal(
-    raw.projects.find(p => p.id === userProject.id)?.botId,
+    raw.workspaces.find(p => p.id === userProject.id)?.botId,
     undefined,
   );
 
-  assert.equal(raw.projects.find(p => p.id === botProject.id)?.botId, 'bot-1');
+  assert.equal(
+    raw.workspaces.find(p => p.id === botProject.id)?.botId,
+    'bot-1',
+  );
 
   assert.equal(
-    raw.projects.find(p => p.id === legacyBotProject.id)?.botId,
+    raw.workspaces.find(p => p.id === legacyBotProject.id)?.botId,
     'bot-legacy',
   );
 });
@@ -147,13 +158,13 @@ test('composeBots stamps botId on new bots and safely backfills legacy bot proje
     const settings = await SettingsStore.open(env);
     const documents = new MemoryDocuments();
 
-    const userProject = store.createProject({
+    const userProject = store.createWorkspace({
       name: 'User Workspace',
       sources: [{kind: 'folder', path: repoDir}],
     });
 
     // Simulate a pre-upgrade bot whose backing project has no botId yet.
-    const legacyProject = store.createProject({
+    const legacyProject = store.createWorkspace({
       name: 'Pre-Upgrade Bot',
       sources: [{kind: 'folder', path: repoDir}],
     });
@@ -171,7 +182,7 @@ test('composeBots stamps botId on new bots and safely backfills legacy bot proje
             id: 'bot-pre-upgrade',
             name: 'Pre-Upgrade Bot',
             job: 'Monitor things.',
-            projectId: legacyProject.id,
+            workspaceId: legacyProject.id,
             threadId: legacyThread.id,
             mcpServers: [],
             access: {},
@@ -183,37 +194,37 @@ test('composeBots stamps botId on new bots and safely backfills legacy bot proje
       }),
     );
 
-    assert.equal(store.project(legacyProject.id)?.botId, undefined);
+    assert.equal(store.workspace(legacyProject.id)?.botId, undefined);
 
     const ctx = makeBotCtx(dataDir, store, settings, documents, cloudOnly);
     const bots = await composeBots(ctx);
 
     // Startup migration backfilled the legacy bot project without touching the user workspace.
-    assert.equal(store.project(legacyProject.id)?.botId, 'bot-pre-upgrade');
-    assert.equal(store.project(userProject.id)?.botId, undefined);
+    assert.equal(store.workspace(legacyProject.id)?.botId, 'bot-pre-upgrade');
+    assert.equal(store.workspace(userProject.id)?.botId, undefined);
 
     // Creating a new bot stamps botId immediately.
     const created = bots.save(null, sampleBotInput);
-    assert.equal(store.project(created.projectId)?.botId, created.id);
+    assert.equal(store.workspace(created.workspaceId)?.botId, created.id);
 
     // Persisted to workspace.json cleanly.
     await store.file.flush();
     const persisted = JSON.parse(
       readFileSync(join(dataDir, 'workspace.json'), 'utf8'),
-    ) as {projects: Array<{id: string; botId?: string}>};
+    ) as {workspaces: Array<{id: string; botId?: string}>};
 
     assert.equal(
-      persisted.projects.find(p => p.id === legacyProject.id)?.botId,
+      persisted.workspaces.find(p => p.id === legacyProject.id)?.botId,
       'bot-pre-upgrade',
     );
 
     assert.equal(
-      persisted.projects.find(p => p.id === created.projectId)?.botId,
+      persisted.workspaces.find(p => p.id === created.workspaceId)?.botId,
       created.id,
     );
 
     assert.equal(
-      persisted.projects.find(p => p.id === userProject.id)?.botId,
+      persisted.workspaces.find(p => p.id === userProject.id)?.botId,
       undefined,
     );
   }
@@ -223,17 +234,17 @@ test('workspaceView falls back to ctx.bots when a bot project has not been stamp
   const {dataDir, repoDir} = makeTempWorkspace();
   const store = await WorkspaceStore.open(null, dataDir);
 
-  const userProject = store.createProject({
+  const userProject = store.createWorkspace({
     name: 'User Project',
     sources: [{kind: 'folder', path: repoDir}],
   });
 
-  const unstampedBotProject = store.createProject({
+  const unstampedBotProject = store.createWorkspace({
     name: 'Unstamped Bot',
     sources: [{kind: 'folder', path: repoDir}],
   });
 
-  const stampedBotProject = store.createProject(
+  const stampedBotProject = store.createWorkspace(
     {
       name: 'Stamped Bot',
       sources: [{kind: 'folder', path: repoDir}],
@@ -254,19 +265,19 @@ test('workspaceView falls back to ctx.bots when a bot project has not been stamp
     queue: {list: () => []} as unknown as AppContext['queue'],
     bots: {
       all: () => [
-        {id: 'bot-unstamped', projectId: unstampedBotProject.id} as never,
+        {id: 'bot-unstamped', workspaceId: unstampedBotProject.id} as never,
       ],
     },
   });
 
-  const byId = new Map(view.projects.map(p => [p.id, p]));
+  const byId = new Map(view.workspaces.map(p => [p.id, p]));
   assert.equal(byId.get(userProject.id)?.botId, undefined);
   assert.equal(byId.get(unstampedBotProject.id)?.botId, 'bot-unstamped');
   assert.equal(byId.get(stampedBotProject.id)?.botId, 'bot-stamped');
   await store.file.flush();
 });
 
-test('mergeProjectRecord preserves and backfills botId during multi-host sync', () => {
+test('mergeWorkspaceRecord preserves and backfills botId during multi-host sync', () => {
   const base: {
     id: string;
     sources: {id: string; kind: string; name: string; path: string}[];
@@ -277,11 +288,11 @@ test('mergeProjectRecord preserves and backfills botId during multi-host sync', 
   };
 
   // Incoming has botId, existing does not -> backfills botId.
-  const backfilled = mergeProjectRecord({...base, botId: 'bot-1'}, base);
+  const backfilled = mergeWorkspaceRecord({...base, botId: 'bot-1'}, base);
   assert.ok(backfilled);
   assert.equal(backfilled.botId, 'bot-1');
 
   // Existing already has botId, incoming does not -> preserves existing, no change needed.
-  const preserved = mergeProjectRecord(base, {...base, botId: 'bot-1'});
+  const preserved = mergeWorkspaceRecord(base, {...base, botId: 'bot-1'});
   assert.equal(preserved, null);
 });

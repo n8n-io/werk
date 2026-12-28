@@ -21,7 +21,7 @@ function fixture(projects = true) {
   };
 
   const thread = {
-    projectId: 'ws',
+    workspaceId: 'ws',
     worktreeId: 'one' as string | null,
   };
 
@@ -33,7 +33,7 @@ function fixture(projects = true) {
       threads: {retarget: (id: string) => retargets.push(id)},
       store: {
         thread: () => thread,
-        project: () => project,
+        workspace: () => project,
         refresh: async () => {},
         moveWorktreesToGroup: (...args: unknown[]) => writes.push(args),
       },

@@ -1,7 +1,8 @@
 import type {ComponentProps, ReactNode} from 'react';
 
-import {ChevronDownIcon} from '@/components/icons';
+import {ChevronDownIcon, ChevronLeftIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {Kbd} from '@/components/ui/kbd';
 import {ROW_TARGET} from '@/features/vim/nav-targets';
 import {cn} from '@/lib/utils';
 
@@ -55,6 +56,71 @@ function SidebarTop({
   );
 }
 
+/** The header's icon for a page with no icon of its own (Recent, Bots): the rail button's icon, bare, in the rows' 16px icon slot. */
+function SidebarTopGlyph({children}: {children: ReactNode}) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-4 shrink-0 items-center justify-center text-body-strong"
+    >
+      {children}
+    </span>
+  );
+}
+
+/** The row of a column's own pages (Overview, Board) under its header, above the scrolling list. */
+function SidebarPages({className, ...props}: ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn(
+        'grid shrink-0 gap-1 border-b border-hairline-soft px-2 pb-2',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** One of a column's own pages in `SidebarPages`: icon and name, centred, lit while it's open. */
+function SidebarPageButton({
+  active,
+  className,
+  ...props
+}: ComponentProps<'button'> & {active?: boolean}) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) px-2 text-[12px] font-medium transition-colors duration-(--duration-fast) [&_svg]:shrink-0',
+        active
+          ? 'bg-selected text-ink'
+          : 'bg-hairline-soft/40 text-muted-ink hover:bg-floor-hover hover:text-ink',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** The caption a column's list opens with (THREADS, BOTS), with its actions at the end. */
+function SidebarCaption({
+  children,
+  actions,
+}: {
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex h-7 items-center justify-between pr-1">
+      <span className="pl-2 type-caption font-medium uppercase tracking-wide text-muted-soft">
+        {children}
+      </span>
+      {actions && <span className="flex items-center gap-0.5">{actions}</span>}
+    </div>
+  );
+}
+
 /**
  * A full-width row for an app-level action: new project, settings, a settings tab. In Vim-style navigation, under the
  * keyboard it looks as a thread's row does (`SidebarRow`): the pointer's fill, and the focus ring inside its edge.
@@ -90,7 +156,7 @@ function SidebarAction({className, ...props}: ComponentProps<typeof Button>) {
       variant="ghost"
       size="icon-xs"
       className={cn(
-        'cursor-pointer rounded-(--radius-xs) border-0 text-muted-ink hover:bg-hairline-soft hover:text-ink aria-expanded:bg-transparent aria-expanded:text-muted-ink',
+        'cursor-pointer rounded-(--radius-xs) border-0 text-muted-ink hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-muted-ink',
         className,
       )}
       {...props}
@@ -336,18 +402,56 @@ function SidebarMeta({className, ...props}: ComponentProps<'span'>) {
   );
 }
 
+/**
+ * Return bar docked at the foot of a takeover sidebar (Settings, Tasks, Memory, Scratchpad, Workspace settings,
+ * Review, Context, and artifact/code-guide sidebars). Sits level with the Settings button at the bottom of the app rail
+ * and advertises the Escape shortcut.
+ */
+function SidebarBackFooter({
+  label,
+  onClick,
+  shortcut = 'Esc',
+  className,
+}: {
+  label: string;
+  onClick: () => void;
+  shortcut?: string | null;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn('shrink-0 border-t border-hairline-soft p-2', className)}
+    >
+      <SidebarNav
+        onClick={onClick}
+        title={label}
+        className="h-8 text-muted-ink hover:text-ink"
+      >
+        <ChevronLeftIcon size={14} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {shortcut && <Kbd className="shrink-0 opacity-75">{shortcut}</Kbd>}
+      </SidebarNav>
+    </div>
+  );
+}
+
 export {
   SidebarAction,
+  SidebarBackFooter,
+  SidebarCaption,
   SidebarFold,
   SidebarFoldRow,
   SidebarFrame,
   SidebarLabel,
   SidebarMeta,
   SidebarNav,
+  SidebarPageButton,
+  SidebarPages,
   SidebarRow,
   SidebarRowActions,
   SidebarRowMain,
   SidebarScroll,
   SidebarSection,
   SidebarTop,
+  SidebarTopGlyph,
 };

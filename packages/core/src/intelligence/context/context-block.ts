@@ -49,21 +49,13 @@ export interface ContextInputs {
   sections?: readonly PromptSection[];
   /** The tool catalog's namespaces; without them (e.g. for subagents) there's no catalog. */
   namespaces?: readonly CatalogEntry[];
-  hasRunScript?: boolean;
   /** The thread's commands running in the background; listed so the agent always has their ids. */
   jobs?: readonly Job[];
 }
 
 /** The context as it stands. Snapshots are only gathered when asked for, since they take a moment (git). */
 export async function buildContext(
-  {
-    sandbox,
-    policy,
-    sections = [],
-    namespaces,
-    hasRunScript,
-    jobs = [],
-  }: ContextInputs,
+  {sandbox, policy, sections = [], namespaces, jobs = []}: ContextInputs,
   {snapshots}: {snapshots: boolean},
 ): Promise<ContextSection[]> {
   const mounts = sandbox.mounts;
@@ -145,7 +137,7 @@ export async function buildContext(
   if (namespaces)
     out.push({
       title: TITLES.catalog,
-      body: catalogContext(namespaces, hasRunScript),
+      body: catalogContext(namespaces),
       kind: 'mcp',
     });
   const instructions = folders
@@ -165,11 +157,7 @@ export async function buildContext(
   if (jobs.length)
     out.push({
       title: TITLES.jobs,
-      body: `${
-        hasRunScript
-          ? 'Started by you and still running; wait with bg.wait(id), stop with bg.stop(id).'
-          : 'Started by you and still running; wait with command_output, stop with command_stop.'
-      }\n${describeJobs(jobs)}`,
+      body: `Started by you and still running; wait with bg.wait(id), stop with bg.stop(id).\n${describeJobs(jobs)}`,
     });
 
   return out;

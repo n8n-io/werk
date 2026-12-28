@@ -36,10 +36,17 @@ const ORDER: readonly {
   {key: 'closed', label: 'Closed', defaultFolded: true},
 ];
 
-function bucketOf(pr: BranchPr | null | undefined): PrGroupKey {
+function bucketOf(
+  pr: BranchPr | null | undefined,
+  createdAt?: number,
+): PrGroupKey {
   if (!pr) return 'none';
-  if (pr.state === 'merged') return 'merged';
-  if (pr.state === 'closed') return 'closed';
+  // A PR that ended before the worktree was created belongs to earlier work on a reused branch.
+  const prEndedHere =
+    createdAt == null || pr.closedAt == null || pr.closedAt >= createdAt;
+
+  if (pr.state === 'merged') return prEndedHere ? 'merged' : 'none';
+  if (pr.state === 'closed') return prEndedHere ? 'closed' : 'none';
 
   const {dot, approved, changes} = prSignals(pr);
   if (changes) return 'changes';
@@ -62,7 +69,7 @@ export function groupByPr({
   prs,
   emptyFallback = true,
 }: {
-  worktrees: readonly {id: string}[];
+  worktrees: readonly {id: string; createdAt?: number}[];
   mainThreads: readonly {id: string}[];
   prs: Record<string, BranchPr | null | undefined>;
   emptyFallback?: boolean;
@@ -81,7 +88,7 @@ export function groupByPr({
   );
 
   for (const w of worktrees) {
-    map.get(bucketOf(prs[w.id]))!.worktreeIds.push(w.id);
+    map.get(bucketOf(prs[w.id], w.createdAt))!.worktreeIds.push(w.id);
   }
 
   for (const t of mainThreads) {

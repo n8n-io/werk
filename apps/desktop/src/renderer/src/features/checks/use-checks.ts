@@ -17,7 +17,7 @@ const cleanError = (err: unknown) =>
 const POLL_MS = 15_000;
 
 const checkoutOf = (place: Place) =>
-  `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`;
+  `${place.workspaceId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`;
 
 export interface ChecksApi {
   view: ChecksView | null;

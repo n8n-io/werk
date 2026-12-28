@@ -83,7 +83,7 @@ async function open(
   rig.evaluate = judge.evaluate;
   if (opts.evaluator)
     await rig.ctx.flows.configure({
-      projectId: 'p1',
+      workspaceId: 'p1',
       evaluator: {enabled: true, dailyLimit: opts.dailyLimit ?? 20},
     });
 
@@ -442,7 +442,7 @@ test('turning the evaluator off stops it at once, and the work carries on', asyn
   const id = await atGate(ctx);
   await until(() => judge.asked.length === 1);
   await rig.ctx.flows.configure({
-    projectId: 'p1',
+    workspaceId: 'p1',
     evaluator: {enabled: false, dailyLimit: 20},
   });
 
@@ -533,7 +533,7 @@ test('comparisons count by flow, model and instructions, and name the risky miss
   await play('B', SEND_BACK, MOVE_ON);
   await play('C', MOVE_ON, MORE);
   boardService(rig.ctx).updateBoardConfig({
-    projectId: 'p1',
+    workspaceId: 'p1',
     board: {
       stages: rig.project.board.stages.map((s: any) => ({
         ...s,
@@ -662,7 +662,7 @@ test('turned off while an evaluation is being set up, no model is asked', async 
     await append(stream, entries);
     if ((entries[0] as any).evaluation?.status === 'running')
       await rig.ctx.flows.configure({
-        projectId: 'p1',
+        workspaceId: 'p1',
         evaluator: {enabled: false, dailyLimit: 20},
       });
   };

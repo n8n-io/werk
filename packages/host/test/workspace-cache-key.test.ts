@@ -82,8 +82,8 @@ test("a project's threads and forks send one cache key and the same tools, syste
 
   const roots = new Map<string, string>();
 
-  const rootOf = (projectId: string) => {
-    const root = roots.get(projectId);
+  const rootOf = (workspaceId: string) => {
+    const root = roots.get(workspaceId);
     assert.ok(root);
 
     return root;
@@ -92,7 +92,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
   let modelId = 'gpt-6';
   const {model, sent} = recordingModel();
 
-  host.context.runtime = projectId =>
+  host.context.runtime = workspaceId =>
     ({
       model,
       modelHarness: modelHarnessFor({
@@ -100,7 +100,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
         providerId: 'openai',
         modelId,
       }),
-      sandbox: new LocalSandbox({root: rootOf(projectId), isolation: 'none'}),
+      sandbox: new LocalSandbox({root: rootOf(workspaceId), isolation: 'none'}),
       inputs: {image: true, pdf: false},
       label: 'fake',
     }) as never;
@@ -113,14 +113,14 @@ test("a project's threads and forks send one cache key and the same tools, syste
   try {
     const project = async (name: string) => {
       const root = folder(`${name}.ts`);
-      const before = new Set(host.context.store.projects.map(p => p.id));
+      const before = new Set(host.context.store.workspaces.map(p => p.id));
 
-      await client.invoke('createProject', {
+      await client.invoke('createWorkspace', {
         name,
         sources: [{kind: 'folder', path: root}],
       });
 
-      const made = host.context.store.projects.find(p => !before.has(p.id));
+      const made = host.context.store.workspaces.find(p => !before.has(p.id));
       assert.ok(made);
       roots.set(made.id, root);
 
@@ -168,12 +168,12 @@ test("a project's threads and forks send one cache key and the same tools, syste
       };
     };
 
-    const start = (projectId: string, text: string) => {
+    const start = (workspaceId: string, text: string) => {
       const id = randomUUID();
 
       return turn(id, text, () =>
         client.invoke('startThread', {
-          projectId,
+          workspaceId,
           id,
           text,
           attachments: [],
@@ -260,7 +260,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
       routines: [],
     });
 
-    roots.set(savedBot.projectId, rootOf(one));
+    roots.set(savedBot.workspaceId, rootOf(one));
 
     const botTurn = await turn(savedBot.threadId, 'bot check', () =>
       client.invoke('messageThread', savedBot.threadId, {
@@ -269,7 +269,7 @@ test("a project's threads and forks send one cache key and the same tools, syste
       }),
     );
 
-    assert.equal(botTurn.key, savedBot.projectId);
+    assert.equal(botTurn.key, savedBot.workspaceId);
     assert.ok(!titles(botTurn.parts[0]).includes('Bots'));
     assert.ok(titles(botTurn.parts[1]).includes('Bots'));
 

@@ -25,6 +25,7 @@ import {
 } from '../.agents/skills/verify-werk/lib/cdp.mjs';
 import {call, seedFake} from '../.agents/skills/verify-werk/lib/seed.mjs';
 import {freePort} from '../.agents/skills/verify-werk/lib/state.mjs';
+import {checkSignatures, codeFiles} from './win-signatures.mjs';
 
 assert.equal(process.platform, 'win32');
 assert.equal(process.argv.length, 3);
@@ -65,6 +66,12 @@ execFileSync(
 
 const exe = join(installDir, 'n8n Werk.exe');
 assert.ok(existsSync(exe), `Expected installed executable at ${exe}`);
+const uninstaller = join(installDir, 'Uninstall n8n Werk.exe');
+
+checkSignatures([installer, ...codeFiles(installDir)], {
+  signed: process.env.WERK_SIGNED === '1',
+  ours: [installer, exe, uninstaller],
+});
 
 async function launch(restart) {
   const debug = await freePort(9370);
@@ -116,10 +123,10 @@ async function launch(restart) {
 
     cdp = await Cdp.connect(page.webSocketDebuggerUrl);
     await until('preload', () => cdp.evaluate('!!window.n8nWerk'));
-    const workspace = await call(cdp, 'getWorkspace');
+    const workspace = await call(cdp, 'getAppState');
 
     if (restart) {
-      const proj = workspace.projects.find(p => p.name === 'Smoke');
+      const proj = workspace.workspaces.find(p => p.name === 'Smoke');
       assert(proj, 'Expected Smoke project after restart');
       assert(
         proj.worktrees.some(
@@ -139,16 +146,20 @@ async function launch(restart) {
 
     console.log('Renderer and local server ready on Windows');
     await seedFake(cdp, port);
-    await call(cdp, 'createProject', [
+    await call(cdp, 'createWorkspace', [
       {name: 'Smoke', sources: [{kind: 'folder', path: folder}]},
     ]);
 
-    const {id: projectId} = (await call(cdp, 'getWorkspace')).projects.find(
+    const {id: workspaceId} = (await call(cdp, 'getAppState')).workspaces.find(
       p => p.name === 'Smoke',
     );
 
-    const place = {projectId, worktreeId: null};
-    const tab = await call(cdp, 'openTerminalTab', [place, `new:${projectId}`]);
+    const place = {workspaceId, worktreeId: null};
+    const tab = await call(cdp, 'openTerminalTab', [
+      place,
+      `new:${workspaceId}`,
+    ]);
+
     await call(cdp, 'terminalResize', [tab.terminalId, 100, 30]);
     await call(cdp, 'terminalWrite', [
       tab.terminalId,
@@ -162,7 +173,7 @@ async function launch(restart) {
 
     // Exercise a real git worktree creation on Windows (core.longpaths + path handling).
     const wtResult = await call(cdp, 'createWorktree', [
-      projectId,
+      workspaceId,
       {branch: 'feat/win-smoke'},
     ]);
 
@@ -171,9 +182,9 @@ async function launch(restart) {
       `Expected worktreeId from createWorktree: ${JSON.stringify(wtResult)}`,
     );
 
-    const afterWt = await call(cdp, 'getWorkspace');
-    const createdWt = afterWt.projects
-      .find(p => p.id === projectId)
+    const afterWt = await call(cdp, 'getAppState');
+    const createdWt = afterWt.workspaces
+      .find(p => p.id === workspaceId)
       ?.worktrees.find(w => w.id === wtResult.worktreeId);
 
     assert(createdWt, 'Expected feat/win-smoke worktree to be created');
@@ -218,7 +229,7 @@ async function launch(restart) {
 
     await call(cdp, 'startThread', [
       {
-        projectId,
+        workspaceId,
         text: 'create windows agent proof',
         attachments: [],
         policy: 'yolo',
@@ -262,7 +273,6 @@ try {
   await launch(true);
 } finally {
   fake.close();
-  const uninstaller = join(installDir, 'Uninstall n8n Werk.exe');
 
   if (existsSync(uninstaller)) {
     try {

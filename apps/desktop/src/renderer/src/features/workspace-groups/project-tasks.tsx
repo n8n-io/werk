@@ -2,7 +2,7 @@ import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
   LinearIssue,
   ProjectTicket,
-  Project,
+  Workspace,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -53,7 +53,7 @@ import type {LinearView} from './use-project-linear';
 interface ProjectTasksProps {
   todos: TodosState;
   view: LinearView;
-  project: Project;
+  project: Workspace;
   group: WorkspaceGroup;
   compact: boolean;
   linkedThreads: Map<string, string>;
@@ -175,7 +175,7 @@ export function ProjectTasks(props: ProjectTasksProps): ReactNode {
       />
       {drawer && (
         <LinkDrawer
-          projectId={project.id}
+          workspaceId={project.id}
           group={group}
           linked={data}
           initial={drawer}
@@ -567,7 +567,7 @@ function TaskContent(
   const actions = (
     <div className="flex items-center gap-2">
       <TaskActions
-        projectId={project.id}
+        workspaceId={project.id}
         group={group}
         todos={props.todos}
         data={data}

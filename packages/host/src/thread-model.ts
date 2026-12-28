@@ -122,7 +122,7 @@ export function threadModel(
     connection.keys,
     connection.env,
     {},
-    {threadId, projectId: store.thread(threadId)?.projectId},
+    {threadId, workspaceId: store.thread(threadId)?.workspaceId},
   );
 }
 
@@ -141,7 +141,7 @@ export function modelById(
     connection.keys,
     connection.env,
     {},
-    {threadId, projectId: ctx.store.thread(threadId)?.projectId},
+    {threadId, workspaceId: ctx.store.thread(threadId)?.workspaceId},
   );
 }
 
@@ -150,7 +150,7 @@ export function smallThreadModel(
   ctx: AppContext,
   threadId?: string,
   /** Where usage counts when the thread doesn't exist yet. */
-  projectId?: string,
+  workspaceId?: string,
 ): ResolvedModel | null {
   const {store, settings} = ctx;
   const thread = threadId ? store.thread(threadId) : undefined;
@@ -168,7 +168,7 @@ export function smallThreadModel(
     connection.keys,
     connection.env,
     {},
-    {threadId, projectId: thread?.projectId ?? projectId},
+    {threadId, workspaceId: thread?.workspaceId ?? workspaceId},
   );
 }
 
@@ -190,6 +190,6 @@ export function decisionThreadModel(
     connection.keys,
     connection.env,
     {},
-    {threadId, projectId: thread?.projectId},
+    {threadId, workspaceId: thread?.workspaceId},
   );
 }

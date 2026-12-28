@@ -129,7 +129,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       const bundle = readThreadBundle(bytes, source);
       await refreshRepoIdentities(ctx.store).catch(() => {});
       const matchedProjectIds = matchImportProjects(
-        ctx.store.projects,
+        ctx.store.workspaces,
         bundle.manifest.repos,
       );
 
@@ -141,12 +141,12 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       );
     },
 
-    async importThread(token, projectId) {
+    async importThread(token, workspaceId) {
       const {bundle, source} = imports.get(token);
       const meta = await importThreadBundle(
         {store: ctx.store, settings: ctx.settings, homeDir: ctx.env.homeDir},
         bundle,
-        projectId,
+        workspaceId,
       );
 
       imports.drop(token);
@@ -155,7 +155,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
         source,
       });
 
-      ctx.activate(meta.projectId, meta.id);
+      ctx.activate(meta.workspaceId, meta.id);
     },
 
     discardThreadImport(token) {

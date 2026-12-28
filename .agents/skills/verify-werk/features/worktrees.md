@@ -33,7 +33,7 @@ End state: sidebar `button "feature-x"` with `button "Fold feature-x" (expanded)
 
 ## Moving a thread into a worktree (agent tool `werk_worktree`)
 
-Script: `.n8n-loop/verify/worktree-move.json` (write_file, then create `feat/move-test`; then "go back" switches to main) and `.n8n-loop/verify/worktree-stay.json` (create, user picks Stay here).
+Script: `.n8n-loop/verify/worktree-move.json` (`run_script` writing a file, then create `feat/move-test`; then "go back" switches to main) and `.n8n-loop/verify/worktree-stay.json` (create, user picks Stay here).
 
 ```sh
 pnpm werkctl model .n8n-loop/verify/worktree-move.json --task t
@@ -53,7 +53,7 @@ End state: a "Moved this thread" card (target, "1 uncommitted file came along" o
 Workspace settings (Actions for <project> → Workspace settings) has "New worktrees go in": App data (default), Inside the repo (`<repo>/.worktrees/<branch>`, added to `.git/info/exclude`), or a picked folder (`<folder>/<repo>/<branch>`). Worktrees git knows about that n8n Werk doesn't track show in the New worktree dialog under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Werk…", which keeps folder and branch.
 
 - Menu items carry their hint in the accessible name: use `click menuitemradio "/^Inside the repo/"`.
-- The folder picker is native and `window.n8nWerk` is read-only, so set a custom folder with `call updateProject '[<id>, {"name":…, "sources":[{"kind":"folder","path":…}], "worktreeLocation":{"kind":"folder","path":…}}]'`.
+- The folder picker is native and `window.n8nWerk` is read-only, so set a custom folder with `call updateWorkspace '[<id>, {"name":…, "sources":[{"kind":"folder","path":…}], "worktreeLocation":{"kind":"folder","path":…}}]'`.
 - Remove asks with `window.confirm`: stub it first with `eval "window.confirm=()=>true"`.
 - Make outside worktrees with `git -C repos/demo worktree add <path> -b <branch>`.
 - The sidebar shows "N more worktrees found · Import" under this computer's places when git has worktrees the sidebar lacks; it opens a multi-select (options are `option "/<branch>/"`, click or space ticks, `press Meta+a` ticks all, Enter adds). `wait-for text` doesn't see the dialog's "N of M selected" header; read it with `snapshot --root dialog`. A fresh launch keeps folders outside `repos/`, so `rm -rf` old outside worktrees first.

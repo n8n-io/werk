@@ -1,5 +1,8 @@
 import path from 'node:path';
 
+import {CURATED_MCP_SERVERS} from '@n8n-werk/mcp';
+import {classifyMcpServerId} from '@n8n-werk/telemetry';
+
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 
@@ -26,10 +29,11 @@ export function mcpHandlers(
     async mcp(req) {
       const mcp = service();
       const draft =
-        (req.type === 'mcp.list' || req.type === 'mcp.trust') && req.projectDirs
+        (req.type === 'mcp.list' || req.type === 'mcp.trust') &&
+        req.workspaceDirs
           ? {
-              id: req.projectId ?? 'draft',
-              dirs: req.projectDirs.map(dir => path.resolve(dir)),
+              id: req.workspaceId ?? 'draft',
+              dirs: req.workspaceDirs.map(dir => path.resolve(dir)),
               preview: true as const,
             }
           : undefined;
@@ -38,13 +42,13 @@ export function mcpHandlers(
         throw new Error('Draft folders do not belong to a worktree.');
 
       const saved =
-        !draft && req.projectId
-          ? ctx.projectAt(req.projectId, req.worktreeId)
+        !draft && req.workspaceId
+          ? ctx.projectAt(req.workspaceId, req.worktreeId)
           : undefined;
 
       // Never turn a stale worktree request into an operation on the main checkout.
       if (
-        req.projectId &&
+        req.workspaceId &&
         !draft &&
         (!saved || (req.worktreeId && saved.worktreeId !== req.worktreeId))
       )
@@ -61,7 +65,7 @@ export function mcpHandlers(
           () => {
             invalidate();
             ctx.telemetry.track('mcp_server_connected', {
-              server_id: req.name,
+              server_id: classifyMcpServerId(req.name, CURATED_MCP_SERVERS),
               auth_type: 'oauth',
               source: 'user',
             });
@@ -76,13 +80,13 @@ export function mcpHandlers(
 
         if (req.type === 'mcp.save') {
           ctx.telemetry.track('mcp_server_connected', {
-            server_id: req.name,
+            server_id: classifyMcpServerId(req.name, CURATED_MCP_SERVERS),
             auth_type: 'url' in req.config ? 'http' : 'stdio',
             source: 'user',
           });
         } else if (req.type === 'mcp.remove') {
           ctx.telemetry.track('mcp_server_removed', {
-            server_id: req.name,
+            server_id: classifyMcpServerId(req.name, CURATED_MCP_SERVERS),
             source: 'user',
           });
         }

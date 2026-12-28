@@ -54,7 +54,7 @@
   font-size: 13px;
   line-height: 1.4;
   font-weight: 600;
-  color: var(--color-muted-ink);
+  color: var(--color-muted);
 }
 
 .loop-doc-editor .ProseMirror strong {
@@ -70,6 +70,8 @@
 }
 
 .loop-doc-editor .ProseMirror code {
+  direction: ltr;
+  unicode-bidi: isolate;
   font-family: var(--font-mono);
   font-size: 0.86em;
   background: color-mix(in srgb, var(--color-ink) 8%, transparent);
@@ -80,6 +82,8 @@
 }
 
 .loop-doc-editor .ProseMirror pre {
+  direction: ltr;
+  unicode-bidi: isolate;
   position: relative;
   margin: 0.9em 0;
   padding: 0.75rem 0.95rem;
@@ -119,10 +123,23 @@
 .loop-doc-editor .ProseMirror blockquote {
   margin: 0.9em 0;
   padding: 0.45rem 0.9rem;
-  border-left: 2px solid var(--color-hairline-strong);
-  border-radius: 0 6px 6px 0;
+  border-inline-start: 2px solid var(--color-hairline-strong);
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
   background: color-mix(in srgb, var(--color-surface-card) 45%, transparent);
-  color: var(--color-muted-ink);
+  color: var(--color-muted);
+}
+
+.loop-doc-editor .ProseMirror blockquote:has(> p:first-child:dir(rtl)),
+.loop-doc-editor
+  .ProseMirror
+  ul:not([data-type='taskList']):has(> li:first-child > p:dir(rtl)),
+.loop-doc-editor .ProseMirror ol:has(> li:first-child > p:dir(rtl)),
+.loop-doc-editor
+  .ProseMirror
+  ul[data-type='taskList']
+  li:has(> div > p:dir(rtl)) {
+  direction: rtl;
 }
 
 .loop-doc-editor .ProseMirror blockquote p {
@@ -131,13 +148,13 @@
 
 .loop-doc-editor .ProseMirror ul {
   margin: 0.5em 0;
-  padding-left: 1.35rem;
+  padding-inline-start: 1.35rem;
   list-style-type: disc;
 }
 
 .loop-doc-editor .ProseMirror ol {
   margin: 0.5em 0;
-  padding-left: 1.45rem;
+  padding-inline-start: 1.45rem;
   list-style-type: decimal;
 }
 
@@ -158,12 +175,12 @@
 
 .loop-doc-editor .ProseMirror ul[data-type='taskList'] {
   list-style: none;
-  padding-left: 0.15rem;
+  padding-inline-start: 0.15rem;
 }
 
 .loop-doc-editor .ProseMirror li ul[data-type='taskList'] {
   margin: 0;
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 
 .loop-doc-editor .ProseMirror ul[data-type='taskList'] li {
@@ -212,7 +229,7 @@
 }
 
 .loop-doc-editor .ProseMirror hr.ProseMirror-selectednode {
-  border-top: 2px solid var(--color-accent);
+  border-top: 2px solid var(--color-primary);
 }
 
 .loop-doc-editor .ProseMirror table {
@@ -226,7 +243,7 @@
 .loop-doc-editor .ProseMirror td {
   border: 1px solid var(--color-hairline-soft);
   padding: 0.4rem 0.65rem;
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 
@@ -276,7 +293,7 @@
 .loop-doc-editor .ProseMirror p.is-editor-empty:first-child::before,
 .loop-doc-editor .ProseMirror p.is-empty::before {
   content: attr(data-placeholder);
-  float: left;
+  float: inline-start;
   height: 0;
   pointer-events: none;
   color: color-mix(in srgb, var(--color-muted-soft) 65%, transparent);

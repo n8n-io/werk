@@ -19,7 +19,7 @@ import type {Sandbox, SandboxFactory} from '@n8n-werk/sandbox';
 import {CloudSetupError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
-import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
+import type {StoredWorkspace, WorkspaceStore} from './stores/workspace-store';
 import type {ThreadMeta} from './stores/workspace/types';
 import {autoSmallModelConfig} from './thread-model';
 import {chooseModel, type ModelRequest} from './threads/thread-defaults';
@@ -36,7 +36,7 @@ export function resolveRuntime(
   store: WorkspaceStore,
   catalog: Catalog,
   sandboxes: SandboxFactory,
-  projectId: string,
+  workspaceId: string,
   threadId: string | null,
   cloud?: CloudThreads,
   /** Folders outside the project a local sandbox may write, e.g. where learned skills' scripts keep state. */
@@ -47,16 +47,18 @@ export function resolveRuntime(
   botDir?: string,
   /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
   readOnly: readonly string[] = [],
+  /** Placement chosen for a thread being created (when `threadId` is null). */
+  placementOverride?: 'local' | 'cloud',
 ) {
-  const project = store.project(projectId);
-  if (!project) throw new ProjectError('Project not found.');
+  const project = store.workspace(workspaceId);
+  if (!project) throw new ProjectError('Workspace not found.');
   // A cloud-only host has nowhere else to run, so a draft left at the store's default 'local' is still a cloud thread.
   // Bots' own places are scratch folders without git repos, so they run locally in their bot folder.
   const placement = botDir
     ? 'local'
     : cloud?.only
       ? 'cloud'
-      : store.placement(threadId);
+      : (placementOverride ?? store.placement(threadId));
 
   const thread = threadId ? store.thread(threadId) : undefined;
   let sandbox: Sandbox;
@@ -69,7 +71,7 @@ export function resolveRuntime(
     if (problem) throw new CloudSetupError(problem);
 
     try {
-      sandbox = cloud.sandbox(projectId, threadId);
+      sandbox = cloud.sandbox(workspaceId, threadId);
     } catch (err) {
       throw new ProjectError((err as Error).message);
     }
@@ -85,6 +87,7 @@ export function resolveRuntime(
       botDir,
       Boolean(cloud?.only),
       readOnly,
+      Boolean(placementOverride && !threadId),
     );
 
   const config = settings.modelFor(thread?.modelId);
@@ -101,7 +104,7 @@ export function resolveRuntime(
   const effort = threadEffort(connected, thread?.effort);
   const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
-  const tags = threadId ? {threadId, projectId} : {projectId};
+  const tags = threadId ? {threadId, workspaceId} : {workspaceId};
   const resolved = resolveModel(
     {...connected, effort, fast},
     keys,
@@ -156,13 +159,14 @@ function localSandbox(
   settings: SettingsStore,
   store: WorkspaceStore,
   sandboxes: SandboxFactory,
-  project: StoredProject,
+  project: StoredWorkspace,
   threadId: string | null,
   writable: readonly string[] = [],
   extraRules: readonly PermissionRule[] = [],
   botDir?: string,
   cloudOnly = false,
   readOnly: readonly string[] = [],
+  ignoreDraft = false,
 ): Sandbox {
   let mounts: {name: string; path: string}[];
 
@@ -187,11 +191,13 @@ function localSandbox(
     const problem = project.sources.map(sourceProblem).find(Boolean);
     if (problem)
       throw new ProjectError(
-        `${problem}. Edit the project to remove or replace it.`,
+        `${problem}. Edit the workspace to remove or replace it.`,
       );
     const worktreeId = threadId
       ? store.thread(threadId)?.worktreeId
-      : store.draftWorktreeId;
+      : ignoreDraft
+        ? undefined
+        : store.draftWorktreeId;
 
     if (worktreeId) {
       const worktree = project.worktrees?.find(w => w.id === worktreeId);
@@ -204,7 +210,9 @@ function localSandbox(
         );
     }
 
-    mounts = store.mounts(project.id, threadId);
+    mounts = ignoreDraft
+      ? store.checkoutMounts({workspaceId: project.id, worktreeId: null})
+      : store.mounts(project.id, threadId);
 
     if (mounts.length === 0) {
       const hasUnboundFolder = project.sources.some(
@@ -213,10 +221,10 @@ function localSandbox(
 
       throw new ProjectError(
         hasUnboundFolder
-          ? 'This project has no local folder linked on this computer. Switch to Cloud or edit the project to choose a local folder.'
+          ? 'This workspace has no local folder linked on this computer. Switch to Cloud or edit the workspace to choose a local folder.'
           : project.sources.length
-            ? "This project's repositories can only be worked on in cloud threads."
-            : 'This project has no folders. Edit it to add one.',
+            ? "This workspace's repositories can only be worked on in cloud threads."
+            : 'This workspace has no folders. Edit it to add one.',
       );
     }
   }
@@ -303,7 +311,7 @@ export function resolveSubagentModel(
   thread?: Pick<
     ThreadMeta,
     | 'id'
-    | 'projectId'
+    | 'workspaceId'
     | 'modelId'
     | 'contextLimit'
     | 'subagentModelId'
@@ -336,7 +344,9 @@ export function resolveSubagentModel(
       {},
       {
         feature: 'subagent',
-        ...(thread ? {threadId: thread.id, projectId: thread.projectId} : {}),
+        ...(thread
+          ? {threadId: thread.id, workspaceId: thread.workspaceId}
+          : {}),
       },
     );
 
@@ -369,7 +379,7 @@ export function resolveRequestedSubagentModel(
   thread: Pick<
     ThreadMeta,
     | 'id'
-    | 'projectId'
+    | 'workspaceId'
     | 'modelId'
     | 'effort'
     | 'contextLimit'
@@ -403,7 +413,7 @@ export function resolveRequestedSubagentModel(
     keys,
     env,
     {},
-    {feature: 'subagent', threadId: thread.id, projectId: thread.projectId},
+    {feature: 'subagent', threadId: thread.id, workspaceId: thread.workspaceId},
   );
 
   return {

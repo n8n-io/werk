@@ -1,6 +1,10 @@
 import {dirname, extname, join, normalize, relative, sep} from 'node:path';
 
-import {kitUrl} from '@n8n-werk/protocol/host-api/preview';
+import {
+  KIT_HOST,
+  LEGACY_PREVIEW_SCHEME,
+  PREVIEW_SCHEME,
+} from '@n8n-werk/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
 import {readPreviewFileBytes} from './preview-cas';
@@ -17,8 +21,13 @@ const defaultKitDir = (): string | undefined => {
 /** A reference that points off the page's own folder: the web, inline data, an anchor, a mail link. */
 const EXTERNAL = /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i;
 
+const KIT_PREFIXES = [
+  `${PREVIEW_SCHEME}://${KIT_HOST}/`,
+  `${LEGACY_PREVIEW_SCHEME}://${KIT_HOST}/`,
+];
+
 const KIT_REF = new RegExp(
-  `${kitUrl('').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}([\\w.-]+)`,
+  `(?:${KIT_PREFIXES.map(p => p.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})([\\w.-]+)`,
   'g',
 );
 
@@ -63,7 +72,7 @@ async function inlineKit(html: string, kitDir?: string): Promise<string> {
   const own = html
     .replaceAll(/<style\b[\s\S]*?<\/style>/gi, '')
     .replaceAll(/<script>[\s\S]*?<\/script>/g, s =>
-      s.includes(kitUrl('')) ? '' : s,
+      KIT_PREFIXES.some(p => s.includes(p)) ? '' : s,
     );
 
   const wanted = (name: string) => {

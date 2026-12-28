@@ -142,7 +142,7 @@ export function resolveAndMigrateUserData(appData: string): UserDataResolution {
 }
 
 /**
- * Scans `<dataDir>/worktrees/<projectId>/<worktreeId>/<repo>/.git` files and runs `git worktree repair` on each
+ * Scans `<dataDir>/worktrees/<workspaceId>/<worktreeId>/<repo>/.git` files and runs `git worktree repair` on each
  * repository so `<repo>/.git/worktrees/<name>/gitdir` points at the new `n8n Werk` path rather than relying solely
  * on the `n8n Loop` backward symlink.
  */

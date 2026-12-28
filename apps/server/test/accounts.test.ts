@@ -173,7 +173,7 @@ test(
 
     // Ada's GitHub token is hers: Bob's account still has none, so his host won't take a project.
     await call(ada.token, 'updateSettings', [{gitToken: 'ghp_ada'}]);
-    const refused = await call(bob.token, 'createProject', [
+    const refused = await call(bob.token, 'createWorkspace', [
       {
         name: 'Bob repo',
         sources: [{kind: 'repo', url: 'https://github.com/b/r'}],
@@ -183,7 +183,7 @@ test(
     assert.equal(refused.ok, false);
     assert.match(refused.error!, /need a GitHub token/);
 
-    const made = await call(ada.token, 'createProject', [
+    const made = await call(ada.token, 'createWorkspace', [
       {
         name: 'Ada repo',
         sources: [{kind: 'repo', url: 'https://github.com/a/r'}],
@@ -193,10 +193,10 @@ test(
     assert.equal(made.ok, true, made.error);
     const names = async (token: string) =>
       (
-        (await call(token, 'getWorkspace')).value as {
-          projects: {name: string}[];
+        (await call(token, 'getAppState')).value as {
+          workspaces: {name: string}[];
         }
-      ).projects.map(p => p.name);
+      ).workspaces.map(p => p.name);
 
     assert.ok((await names(ada.token)).includes('Ada repo'));
     assert.ok(!(await names(bob.token)).includes('Ada repo'));
@@ -217,13 +217,13 @@ test('signing out ends that device only', {skip: !url}, async () => {
       await fetch(`${base}/api/call`, {
         method: 'POST',
         headers: {...version, authorization: `Bearer ${phone.token}`},
-        body: JSON.stringify({name: 'getWorkspace', args: []}),
+        body: JSON.stringify({name: 'getAppState', args: []}),
       })
     ).status,
     401,
   );
 
-  assert.equal((await call(laptop.token, 'getWorkspace')).ok, true);
+  assert.equal((await call(laptop.token, 'getAppState')).ok, true);
 });
 
 test(
@@ -272,6 +272,7 @@ test(
       headers: {
         authorization: `Bearer ${user.token}`,
         'content-type': 'application/json',
+        ...version,
       },
       body: JSON.stringify(snapshot),
     });
@@ -289,11 +290,11 @@ test(
     assert.equal(upBody.threads, 1);
 
     // Host reloads and sees the uploaded project and git token.
-    const ws = (await call(user.token, 'getWorkspace')).value as {
-      projects: {id: string; name: string}[];
+    const ws = (await call(user.token, 'getAppState')).value as {
+      workspaces: {id: string; name: string}[];
     };
 
-    assert.ok(ws.projects.some(p => p.id === 'proj-local-1'));
+    assert.ok(ws.workspaces.some(p => p.id === 'proj-local-1'));
 
     const settings = (await call(user.token, 'getSettings')).value as {
       daytona: {hasGitToken: boolean};
@@ -303,20 +304,20 @@ test(
 
     // Downloading the snapshot (sign-out copy-down) returns the project, thread, and decrypted git token.
     const down = await fetch(`${base}/api/snapshot`, {
-      headers: {authorization: `Bearer ${user.token}`},
+      headers: {authorization: `Bearer ${user.token}`, ...version},
     });
 
     assert.equal(down.status, 200);
     const downloaded = (await down.json()) as {
       version: number;
-      collections: {projects: {id: string}[]};
+      collections: {workspaces: {id: string}[]};
       documents: Record<string, string>;
       threads: Record<string, string>;
     };
 
     assert.equal(downloaded.version, 1);
     assert.ok(
-      downloaded.collections.projects.some(p => p.id === 'proj-local-1'),
+      downloaded.collections.workspaces.some(p => p.id === 'proj-local-1'),
     );
 
     assert.ok(downloaded.threads['thread-local-1']);
@@ -329,6 +330,7 @@ test(
       headers: {
         authorization: `Bearer ${user.token}`,
         'content-type': 'application/json',
+        ...version,
       },
       body: JSON.stringify({op: 'documents.read', args: ['auth.json']}),
     });
@@ -346,6 +348,7 @@ test(
       headers: {
         authorization: `Bearer ${user.token}`,
         'content-type': 'application/json',
+        ...version,
       },
       body: JSON.stringify({
         op: 'documents.write',
@@ -366,6 +369,7 @@ test(
       headers: {
         authorization: `Bearer ${user.token}`,
         'content-type': 'application/json',
+        ...version,
       },
       body: JSON.stringify({op: 'documents.read', args: ['auth.json']}),
     });

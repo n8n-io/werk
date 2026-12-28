@@ -19,22 +19,25 @@ type SkillDeps = Pick<
 /** The skills a project's threads see; in a worktree, its folders' skills come from the worktree's copies. */
 async function skillsFor(
   ctx: SkillDeps,
-  projectId: string | undefined,
+  workspaceId: string | undefined,
   worktreeId: string | undefined,
   threadId?: string,
 ) {
-  const project = projectId ? ctx.projectAt(projectId, worktreeId) : undefined;
-  if (projectId && !project) throw new ProjectNotFoundError();
+  const project = workspaceId
+    ? ctx.projectAt(workspaceId, worktreeId)
+    : undefined;
+
+  if (workspaceId && !project) throw new ProjectNotFoundError();
   let sandbox: Awaited<ReturnType<SkillDeps['cloud']['place']>> | undefined;
 
   if (
-    projectId &&
+    workspaceId &&
     project &&
     project.dirs.length === 0 &&
     ctx.cloud.available
   ) {
     try {
-      sandbox = await ctx.cloud.place(projectId, worktreeId ?? null);
+      sandbox = await ctx.cloud.place(workspaceId, worktreeId ?? null);
     } catch {
       sandbox = undefined;
     }
@@ -48,7 +51,7 @@ async function skillsFor(
       project?.dirs ?? [],
       ctx.env.homeDir,
       ctx.env.appSkillsDir,
-      projectId ? ctx.learnedFor(projectId)?.dir : undefined,
+      workspaceId ? ctx.learnedFor(workspaceId)?.dir : undefined,
       sandbox,
       extraRoots,
     ),
@@ -100,11 +103,11 @@ export function skillHandlers(
   | 'dismissDetectedSkillSource'
 > {
   return {
-    async skills({projectId, worktreeId, threadId}) {
-      return skillsFor(ctx, projectId, worktreeId, threadId);
+    async skills({workspaceId, worktreeId, threadId}) {
+      return skillsFor(ctx, workspaceId, worktreeId, threadId);
     },
-    async openSkill({projectId, worktreeId, file, action}) {
-      const view = await skillsFor(ctx, projectId, worktreeId);
+    async openSkill({workspaceId, worktreeId, file, action}) {
+      const view = await skillsFor(ctx, workspaceId, worktreeId);
       // Only files the listing shows, so the renderer can't open arbitrary paths.
       const match = [...view.skills, ...view.problems].find(
         s => s.file === file,

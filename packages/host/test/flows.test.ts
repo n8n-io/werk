@@ -165,7 +165,7 @@ test('projects that did not opt in, and cards already on the board, stay on the 
   const rig = await open(t, {flow: false});
   const old = await rig.card('Old');
   assert.equal(rig.board(old).flow, undefined);
-  await rig.ctx.flows.configure({projectId: 'p1', enabled: true});
+  await rig.ctx.flows.configure({workspaceId: 'p1', enabled: true});
   const fresh = await rig.card('New');
   assert.ok(rig.board(fresh).flow);
   await rig.tool(old, {action: 'move'});
@@ -173,7 +173,7 @@ test('projects that did not opt in, and cards already on the board, stay on the 
   assert.equal(rig.board(old).flow, undefined);
 
   // Turned off again, what's tracked stays tracked and new cards don't.
-  await rig.ctx.flows.configure({projectId: 'p1', enabled: false});
+  await rig.ctx.flows.configure({workspaceId: 'p1', enabled: false});
   assert.ok(rig.board(fresh).flow);
   assert.equal(rig.board(await rig.card('Later')).flow, undefined);
   assert.deepEqual(await rig.storage.logs.streams('flows/'), [
@@ -509,7 +509,7 @@ test('editing the board mid-run keeps the version work started with, but a new g
   const id = await rig.card();
   const edit = (change: (s: any) => any) =>
     svc.updateBoardConfig({
-      projectId: 'p1',
+      workspaceId: 'p1',
       board: {stages: rig.project.board.stages.map(change)},
     });
 
@@ -547,7 +547,7 @@ for (const scope of ['item', 'project'] as const)
     const pause = (paused: boolean) =>
       scope === 'item'
         ? rig.ctx.flows.pause({itemId: rig.item(id).id, paused})
-        : rig.ctx.flows.configure({projectId: 'p1', paused});
+        : rig.ctx.flows.configure({workspaceId: 'p1', paused});
 
     await pause(true);
     // The turn under way carries on and its result counts; what it leads to waits.
@@ -635,8 +635,8 @@ test('taking a card off the board, or deleting the board or the thread, closes t
   await boardService(rig.ctx).removeFromBoard({threadId: a});
   rig.threads.delete(b);
   rig.ctx.flows.threadDeleted(b);
-  boardService(rig.ctx).deleteBoard({projectId: 'p1'});
-  await rig.ctx.flows.cancelProject('p1');
+  boardService(rig.ctx).deleteBoard({workspaceId: 'p1'});
+  await rig.ctx.flows.cancelWorkspace('p1');
   await settle();
   await rig.restart();
 
@@ -665,7 +665,7 @@ test('an item another computer runs is shown but never acted on', async t => {
   assert.equal(rig.board(id).stageId, 'prepare');
   assert.equal(rig.turns.length, 0);
   await assert.rejects(rig.move(id, 'build'), /runs on another computer/);
-  await rig.ctx.flows.cancelProject('p1');
+  await rig.ctx.flows.cancelWorkspace('p1');
   assert.equal(rig.item(id).status, 'working');
 });
 
@@ -675,7 +675,7 @@ test('a log cut short by a crash loses only the cut line, and what is saved next
   const clock: EngineClock = {id: () => `id-${++n}`, now: () => ++n};
   const change = startItem(
     {
-      projectId: 'p1',
+      workspaceId: 'p1',
       threadId: 't1',
       hostId: 'h1',
       title: 'Fix',
@@ -784,7 +784,7 @@ for (const scope of ['item', 'project'] as const)
     const pause = (paused: boolean) =>
       scope === 'item'
         ? rig.ctx.flows.pause({itemId: rig.item(id).id, paused})
-        : rig.ctx.flows.configure({projectId: 'p1', paused});
+        : rig.ctx.flows.configure({workspaceId: 'p1', paused});
 
     await rig.tool(id, {action: 'move'});
     rig.say(id, 'And a question of mine.');
@@ -970,4 +970,72 @@ test('one turn about two attempts at a card gives its feedback to the one under 
   );
 
   assert.match(rig.turnsOf(id).at(-1)!.text, /Handle the empty list/);
+});
+
+test('a message saved just before the app stopped is not sent a second time', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  rig.dieBeforeStart = true;
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(id).length, 1);
+  await rig.restart();
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
+});
+
+test('a review question saved just before the app stopped is not asked a second time', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  rig.dieBeforeStart = true;
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(bot.threadId).length, 0);
+  await rig.restart();
+  assert.equal(rig.turnsOf(bot.threadId).length, 1);
+  await rig.finish(bot.threadId);
+  assert.equal(rig.board(id).botReview.phase, 'checked');
+});
+
+test('a step waiting behind a running turn is still waiting, once, after a restart', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.restart();
+  assert.equal(rig.ctx.queue.list(id).length, 1);
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
+});
+
+test('a reviewer cut off in the middle of a turn goes on with it, and is not asked again', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const first = await rig.card();
+  await rig.finish(first);
+  await rig.finish(bot.threadId);
+  const second = await rig.card();
+  await rig.finish(second);
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  await rig.restart();
+  assert.equal(rig.ctx.queue.list(bot.threadId).length, 0);
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  await rig.finish(bot.threadId);
+  assert.equal(rig.board(second).botReview.phase, 'checked');
+});
+
+test('a step that waited and then could not start goes out once on retry', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  rig.startError = 'No key for this model.';
+  await rig.finish(id);
+  assert.match(rig.board(id).flow.problem, /Couldn't start Build/);
+  assert.equal(rig.turnsOf(id).length, 1);
+  rig.startError = undefined;
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.board(id).flow.problem, undefined);
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.equal(rig.ctx.queue.list(id).length, 0);
 });

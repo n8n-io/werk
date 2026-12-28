@@ -22,7 +22,7 @@ const MAX_DIFF_BYTES = 2 * 1024 * 1024;
 /** The host's git locks and the project whose cloud machine the box is on. */
 export interface CloudLock {
   locks: Pick<GitLocks, 'run'>;
-  projectId: string;
+  workspaceId: string;
 }
 
 /**
@@ -40,10 +40,10 @@ export class CloudGit {
   /** Runs work holding the box's repository folders. */
   private held<T>(work: () => Promise<T>): Promise<T> {
     if (!this.lock) return work();
-    const {locks, projectId} = this.lock;
+    const {locks, workspaceId} = this.lock;
 
     return locks.run(
-      this.box.mounts.map(m => GitLocks.cloudRepo(projectId, m.path)),
+      this.box.mounts.map(m => GitLocks.cloudRepo(workspaceId, m.path)),
       work,
     );
   }

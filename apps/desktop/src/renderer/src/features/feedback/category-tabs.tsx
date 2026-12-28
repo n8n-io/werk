@@ -43,8 +43,8 @@ export function CategoryTabs({
           className={cn(
             'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 type-small font-medium transition-[background-color,border-color,color] duration-(--duration-fast)',
             id === selected
-              ? 'border-cta/40 bg-cta/10 text-cta'
-              : 'border-hairline bg-surface text-muted-ink hover:border-line hover:text-ink',
+              ? 'border-cta/40 bg-cta/10 text-attention-ink'
+              : 'border-hairline bg-surface text-muted-ink hover:border-hairline hover:text-ink',
           )}
         >
           <Icon size={14} />

@@ -5,7 +5,7 @@ export const NEED_DOT = {
   waiting:
     'size-1.5 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]',
   running:
-    'size-1.5 rounded-full bg-muted-ink shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-muted-ink)_45%,transparent)]',
+    'size-1.5 rounded-full bg-muted-ink shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-muted)_45%,transparent)]',
   interrupted:
     'size-1.5 rounded-full bg-danger shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-danger)_45%,transparent)]',
   failed:

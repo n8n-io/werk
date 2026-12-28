@@ -37,20 +37,20 @@ export type CheckoutGit = Pick<
 };
 
 export function useCheckoutGit(
-  projectId: string | null,
+  workspaceId: string | null,
   placement: Placement,
   enabled: boolean,
   signature: string,
 ): CheckoutGit | null {
-  const key = `${placement}:${projectId}`;
+  const key = `${placement}:${workspaceId}`;
 
   const start = useMemo(
     () =>
-      projectId
+      workspaceId
         ? (checkoutGitCache.get(key) ??
-          cachedWorktreeStatus(projectId, placement))
+          cachedWorktreeStatus(workspaceId, placement))
         : null,
-    [key, projectId, placement],
+    [key, workspaceId, placement],
   );
 
   const [read, setRead] = useState<{
@@ -64,12 +64,12 @@ export function useCheckoutGit(
   const lastReloads = useRef(0);
 
   useEffect(() => {
-    if (!projectId || !enabled) return;
+    if (!workspaceId || !enabled) return;
     let live = true;
 
     const load = () =>
       void host
-        .getWorktreeStatus(projectId, placement)
+        .getWorktreeStatus(workspaceId, placement)
         .then(status => {
           if (!status) return;
           setCheckoutGitCache(key, status);
@@ -102,7 +102,7 @@ export function useCheckoutGit(
       offWatch?.();
       window.removeEventListener('focus', load);
     };
-  }, [key, projectId, placement, enabled, signature, reloads]);
+  }, [key, workspaceId, placement, enabled, signature, reloads]);
 
   // Never another project's (or machine's) answer while this one's is on its way.
   const status = read?.key === key ? read.status : start;

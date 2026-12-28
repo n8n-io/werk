@@ -381,13 +381,8 @@ test('bot server filter (only) scopes visible MCP skills', async () => {
   assert.doesNotMatch(ctxText, /other:code-review/);
 });
 
-for (const [scriptMode, autoApprove] of [
-  [false, false],
-  [false, true],
-  [true, false],
-  [true, true],
-] as const) {
-  test(`full Session ${autoApprove ? 'skips' : 'shows'} the approval card for MCP skills with autoApproveRemote=${autoApprove} (scriptMode=${scriptMode})`, async () => {
+for (const autoApprove of [false, true] as const) {
+  test(`full Session ${autoApprove ? 'skips' : 'shows'} the approval card for MCP skills with autoApproveRemote=${autoApprove}`, async () => {
     const {service, projectDir, homeDir} = setupService({
       n8n: {command: process.execPath, args: [skillsFixture]},
     });
@@ -405,7 +400,6 @@ for (const [scriptMode, autoApprove] of [
         namespaces: mcp.deferred ?? [],
         live: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
       },
-      scriptMode,
     });
 
     let step = 0;

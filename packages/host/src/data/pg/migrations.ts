@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import {scrubNulJson} from './pg-helpers';
+import {sanitizePgJson} from './pg-helpers';
 import type {Sql} from './sql';
 
 interface Migration {
@@ -10,14 +10,14 @@ interface Migration {
   before?: (tx: Sql) => Promise<void>;
 }
 
-interface NulScrubTarget {
+interface JsonScrubTarget {
   name: string;
-  jsonCol: 'body' | 'data';
+  jsonCol: 'body' | 'data' | 'entry' | 'metadata';
   pkCols: readonly string[];
   hasHash: boolean;
 }
 
-const THREAD_EVENTS_TARGET: NulScrubTarget = {
+const THREAD_EVENTS_TARGET: JsonScrubTarget = {
   name: 'thread_events',
   jsonCol: 'body',
   pkCols: ['account_id', 'thread_id', 'idx'],
@@ -28,7 +28,7 @@ const THREAD_EVENTS_TARGET: NulScrubTarget = {
  * Tables scrubbed in migration 17. `thread_events` is already scrubbed by migration 15 before its partial indexes
  * are built (which reject new `\u0000` inserts thereafter), so it does not need a second scan here.
  */
-const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
+const REMAINING_NUL_TARGETS: readonly JsonScrubTarget[] = [
   {
     name: 'thread_messages',
     jsonCol: 'body',
@@ -55,16 +55,46 @@ const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
   },
 ];
 
+const SURROGATE_SCRUB_TARGETS: readonly JsonScrubTarget[] = [
+  ...REMAINING_NUL_TARGETS,
+  {
+    name: 'memory_proposals',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'log_entries',
+    jsonCol: 'entry',
+    pkCols: ['account_id', 'stream', 'seq'],
+    hasHash: false,
+  },
+  {
+    name: 'org_events',
+    jsonCol: 'metadata',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'scratchpad_entries',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+];
+
 const SCRUB_BATCH = 500;
 
 /**
- * Scrubs legacy `\u0000` escapes from JSON columns in bounded batches before Postgres evaluates `->>`
- * (e.g. partial index builds or `memory_api` views). Runs inside the caller's migration transaction so
- * temporarily relaxing FORCE RLS is invisible to other sessions and rolls back automatically on error.
+ * Scrubs legacy `\u0000` and/or unpaired UTF-16 surrogate escapes from JSON columns in bounded batches before
+ * Postgres evaluates `->>`, `#>`, or `::jsonb` (e.g. partial index builds, thread recovery, or `memory_api` views).
+ * Runs inside the caller's migration transaction so temporarily relaxing FORCE RLS is invisible to other sessions
+ * and rolls back automatically on error.
  */
-async function scrubNulBodies(
+async function scrubJsonBodies(
   tx: Sql,
-  targets: readonly NulScrubTarget[],
+  targets: readonly JsonScrubTarget[],
+  mode: 'nul' | 'unsafe' = 'nul',
 ): Promise<void> {
   for (const {name} of targets) {
     await tx.exec(`alter table ${name} no force row level security`);
@@ -75,7 +105,14 @@ async function scrubNulBodies(
     let cursor: (string | number)[] | null = null;
 
     for (;;) {
-      const params: (string | number)[] = ['\\u0000'];
+      const params: (string | number)[] =
+        mode === 'unsafe' ? ['\\u0000', '\\ud', '\\uD'] : ['\\u0000'];
+
+      const matchClause =
+        mode === 'unsafe'
+          ? `(strpos(${jsonCol}::text, $1) > 0 or strpos(${jsonCol}::text, $2) > 0 or strpos(${jsonCol}::text, $3) > 0)`
+          : `strpos(${jsonCol}::text, $1) > 0`;
+
       let cursorClause = '';
 
       if (cursor) {
@@ -91,7 +128,7 @@ async function scrubNulBodies(
       const rows = await tx.query<Record<string, string | number>>(
         `select ${pkList}, ${jsonCol}::text as raw_json
          from ${name}
-         where strpos(${jsonCol}::text, $1) > 0
+         where ${matchClause}
            ${cursorClause}
          order by ${pkList}
          limit ${SCRUB_BATCH}`,
@@ -102,7 +139,7 @@ async function scrubNulBodies(
 
       for (const row of rows) {
         const raw = String(row.raw_json);
-        const cleaned = scrubNulJson(raw);
+        const cleaned = sanitizePgJson(raw);
         if (cleaned === raw) continue;
 
         const pkValues = pkCols.map(c => row[c]!);
@@ -1951,7 +1988,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 15,
     name: 'thread_events_turn_finished_idx',
-    before: tx => scrubNulBodies(tx, [THREAD_EVENTS_TARGET]),
+    before: tx => scrubJsonBodies(tx, [THREAD_EVENTS_TARGET], 'unsafe'),
     sql: `
       -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
       -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
@@ -1974,7 +2011,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 17,
     name: 'scrub_nul_in_thread_bodies',
-    before: tx => scrubNulBodies(tx, REMAINING_NUL_TARGETS),
+    before: tx => scrubJsonBodies(tx, REMAINING_NUL_TARGETS, 'nul'),
   },
   {
     id: 18,
@@ -2008,6 +2045,396 @@ const MIGRATIONS: readonly Migration[] = [
           coalesce(current_setting('app.visibilities', true), '') = ''
           or visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
         );
+    `,
+  },
+  {
+    id: 19,
+    name: 'scrub_lone_surrogates_in_json_bodies',
+    before: tx => scrubJsonBodies(tx, SURROGATE_SCRUB_TARGETS, 'unsafe'),
+  },
+  {
+    id: 20,
+    name: 'rename_projects_to_workspaces',
+    sql: `
+      -- Temporarily relax FORCE RLS within this migration transaction so non-superuser table owners
+      -- (e.g. Cloud SQL's app role running migrate() without app.account_id) migrate all tenants.
+      alter table records no force row level security;
+      alter table sync_tombstones no force row level security;
+      alter table collection_versions no force row level security;
+      alter table memories no force row level security;
+      alter table memory_proposals no force row level security;
+
+      -- Move record kind 'projects' -> 'workspaces' without colliding with any already-migrated row.
+      update records p
+      set kind = 'workspaces'
+      where p.kind = 'projects'
+        and not exists (
+          select 1 from records w
+          where w.account_id = p.account_id
+            and w.kind = 'workspaces'
+            and w.id = p.id
+        );
+      delete from records where kind = 'projects';
+
+      -- Keep the newest tombstone timestamp on collision before removing legacy 'projects' rows.
+      update sync_tombstones w
+      set deleted_at = greatest(w.deleted_at, p.deleted_at)
+      from sync_tombstones p
+      where w.kind = 'workspaces'
+        and p.kind = 'projects'
+        and w.account_id = p.account_id
+        and w.id = p.id;
+      update sync_tombstones p
+      set kind = 'workspaces'
+      where p.kind = 'projects'
+        and not exists (
+          select 1 from sync_tombstones w
+          where w.account_id = p.account_id
+            and w.kind = 'workspaces'
+            and w.id = p.id
+        );
+      delete from sync_tombstones where kind = 'projects';
+
+      -- Keep the highest collection version on collision before removing legacy 'projects' rows.
+      update collection_versions w
+      set version = greatest(w.version, p.version)
+      from collection_versions p
+      where w.kind = 'workspaces'
+        and p.kind = 'projects'
+        and w.account_id = p.account_id;
+      update collection_versions p
+      set kind = 'workspaces'
+      where p.kind = 'projects'
+        and not exists (
+          select 1 from collection_versions w
+          where w.account_id = p.account_id
+            and w.kind = 'workspaces'
+        );
+      delete from collection_versions where kind = 'projects';
+
+      -- Migrate thread records' projectId -> workspaceId (preserve real projectId if workspaceId is null/empty).
+      update records
+      set data = (case
+        when nullif(data->>'workspaceId', '') is not null then data::jsonb - 'projectId'
+        else jsonb_set(data::jsonb - 'projectId', '{workspaceId}', data::jsonb->'projectId')
+      end)::json
+      where kind = 'threads' and data::jsonb ? 'projectId';
+
+      -- Migrate selection records' activeProjectId -> activeWorkspaceId.
+      update records
+      set data = (case
+        when nullif(data->>'activeWorkspaceId', '') is not null then data::jsonb - 'activeProjectId'
+        else jsonb_set(data::jsonb - 'activeProjectId', '{activeWorkspaceId}', data::jsonb->'activeProjectId')
+      end)::json
+      where kind = 'selection' and data::jsonb ? 'activeProjectId';
+
+      -- Migrate hostBindings projectId -> workspaceId.
+      update records
+      set data = (case
+        when nullif(data->>'workspaceId', '') is not null then data::jsonb - 'projectId'
+        else jsonb_set(data::jsonb - 'projectId', '{workspaceId}', data::jsonb->'projectId')
+      end)::json
+      where kind = 'hostBindings' and data::jsonb ? 'projectId';
+
+      -- Migrate memories and memory_proposals scope_key 'project:<id>' -> 'workspace:<id>' and JSON scope.
+      update memories
+      set scope_key = 'workspace:' || substring(scope_key from 9)
+      where scope_key like 'project:%';
+
+      update memory_proposals
+      set scope_key = 'workspace:' || substring(scope_key from 9)
+      where scope_key like 'project:%';
+
+      update memories
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        jsonb_build_object('kind', 'workspace', 'workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'project' and (data::jsonb->'scope') ? 'projectId';
+
+      update memories
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        ((data::jsonb->'scope') - 'projectId') || jsonb_build_object('workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'group' and (data::jsonb->'scope') ? 'projectId';
+
+      update memory_proposals
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        jsonb_build_object('kind', 'workspace', 'workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'project' and (data::jsonb->'scope') ? 'projectId';
+
+      update memory_proposals
+      set data = jsonb_set(
+        data::jsonb,
+        '{scope}',
+        ((data::jsonb->'scope') - 'projectId') || jsonb_build_object('workspaceId', data::jsonb->'scope'->'projectId')
+      )::json
+      where data::jsonb->'scope'->>'kind' = 'group' and (data::jsonb->'scope') ? 'projectId';
+
+      alter table records force row level security;
+      alter table sync_tombstones force row level security;
+      alter table collection_versions force row level security;
+      alter table memories force row level security;
+      alter table memory_proposals force row level security;
+
+      -- Update permanent views to read workspaceId (with legacy projectId fallback).
+      create or replace view memory_events_view
+      with (security_invoker = true) as
+      select
+        (m.thread_id || ':' || m.idx::text) as id,
+        'thread'::text as source_type,
+        m.thread_id as container_id,
+        m.turn_num,
+        m.idx as seq,
+        coalesce(m.body->>'role', '') as role,
+        coalesce(r.data->>'title', '') as title,
+        coalesce(m.search_text, '') as body,
+        null::text as author_id,
+        coalesce(r.data->>'workspaceId', r.data->>'projectId', '') as project_id,
+        null::text as team,
+        coalesce(r.data->>'visibility', 'private') as visibility,
+        null::text as source_url,
+        coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) as occurred_at,
+        to_char(
+          to_timestamp(coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        m.search_tsv
+      from thread_messages m
+      join records r
+        on r.account_id = m.account_id
+       and r.kind = 'threads'
+       and r.id = m.thread_id
+      where m.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+        )
+      union all
+      select
+        e.id,
+        e.source_type,
+        coalesce(e.external_id, e.id) as container_id,
+        null::integer as turn_num,
+        0::integer as seq,
+        null::text as role,
+        e.title,
+        e.body,
+        e.author_id,
+        null::text as project_id,
+        e.team,
+        e.visibility,
+        e.source_url,
+        e.occurred_at,
+        to_char(
+          to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        e.search_tsv
+      from org_events e
+      where e.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+        );
+
+      create or replace view memory_api.events
+      with (security_barrier = true) as
+      select * from (
+        select
+          (m.thread_id || ':' || m.idx::text) as id,
+          'thread'::text as source_type,
+          m.thread_id as container_id,
+          m.turn_num,
+          m.idx as seq,
+          coalesce(m.body->>'role', '') as role,
+          coalesce(r.data->>'title', '') as title,
+          coalesce(m.search_text, '') as body,
+          null::text as author_id,
+          coalesce(r.data->>'workspaceId', r.data->>'projectId', '') as project_id,
+          null::text as team,
+          coalesce(r.data->>'visibility', 'private') as visibility,
+          null::text as source_url,
+          coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) as occurred_at,
+          to_char(
+            to_timestamp(coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+            'YYYY-MM-DD'
+          ) as occurred_iso,
+          m.search_tsv
+        from thread_messages m
+        join records r
+          on r.account_id = m.account_id
+         and r.kind = 'threads'
+         and r.id = m.thread_id
+        where m.account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+        union all
+        select
+          e.id,
+          e.source_type,
+          coalesce(e.external_id, e.id) as container_id,
+          null::integer as turn_num,
+          0::integer as seq,
+          null::text as role,
+          e.title,
+          e.body,
+          e.author_id,
+          null::text as project_id,
+          e.team,
+          e.visibility,
+          e.source_url,
+          e.occurred_at,
+          to_char(
+            to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+            'YYYY-MM-DD'
+          ) as occurred_iso,
+          e.search_tsv
+        from org_events e
+        where e.account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+      ) events;
+
+      -- Update memory_api search functions to read workspaceId (with legacy projectId fallback).
+      do $$
+      declare
+        v_def text;
+        v_fn regprocedure;
+      begin
+        for v_fn in
+          select oid::regprocedure
+          from pg_proc
+          where pronamespace = 'memory_api'::regnamespace
+            and proname in ('_search_thread_events_recent', 'search_events')
+        loop
+          v_def := pg_get_functiondef(v_fn);
+          v_def := replace(
+            v_def,
+            'coalesce(r.data->>''projectId'', '''') as project_id',
+            'coalesce(r.data->>''workspaceId'', r.data->>''projectId'', '''') as project_id'
+          );
+          v_def := replace(
+            v_def,
+            'coalesce(m.data->>''projectId'', '''') as project_id',
+            'coalesce(m.data->>''workspaceId'', m.data->>''projectId'', '''') as project_id'
+          );
+          execute v_def;
+        end loop;
+      end $$;
+    `,
+  },
+  {
+    id: 21,
+    name: 'durable_threads',
+    sql: `
+      create table if not exists thread_runs (
+        account_id text not null default 'local',
+        thread_id text not null,
+        owner text,
+        owner_until bigint not null default 0,
+        state text not null default 'idle' check (state in ('idle', 'running', 'waiting')),
+        tries int not null default 0,
+        place text not null,
+        next_seq bigint not null default 0,
+        folded_seq bigint not null default 0,
+        last_at bigint not null default 0,
+        primary key (account_id, thread_id)
+      );
+
+      create index if not exists thread_runs_cut_off_idx on thread_runs (place, account_id) where state = 'running';
+
+      create table if not exists thread_log_entries (
+        account_id text not null default 'local',
+        thread_id text not null,
+        seq bigint not null,
+        owner text not null,
+        message_id text,
+        entry json not null,
+        created_at bigint not null,
+        primary key (account_id, thread_id, seq)
+      );
+
+      create unique index if not exists thread_log_entries_msg_idx on thread_log_entries (account_id, thread_id, message_id) where message_id is not null;
+
+      create table if not exists thread_inbox (
+        account_id text not null default 'local',
+        thread_id text not null,
+        pos bigserial not null,
+        message_id text not null,
+        message json not null,
+        held boolean not null default false,
+        stops boolean not null default false,
+        created_at bigint not null,
+        primary key (account_id, thread_id, message_id)
+      );
+
+      create index if not exists thread_inbox_waiting_idx on thread_inbox (account_id, thread_id, pos);
+
+      alter table thread_runs enable row level security;
+      alter table thread_runs force row level security;
+      drop policy if exists tenant_isolation on thread_runs;
+      create policy tenant_isolation on thread_runs
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_log_entries enable row level security;
+      alter table thread_log_entries force row level security;
+      drop policy if exists tenant_isolation on thread_log_entries;
+      create policy tenant_isolation on thread_log_entries
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_inbox enable row level security;
+      alter table thread_inbox force row level security;
+      drop policy if exists tenant_isolation on thread_inbox;
+      create policy tenant_isolation on thread_inbox
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      -- The server looks across accounts for runs that were cut off; it sets this only for that one query.
+      drop policy if exists find_work on thread_runs;
+      create policy find_work on thread_runs for select using (current_setting('app.find_work', true) = 'on');
+      drop policy if exists find_work on thread_inbox;
+      create policy find_work on thread_inbox for select using (current_setting('app.find_work', true) = 'on');
+
+      -- An app or server from before logs saves the conversation without asking who runs the thread. While somebody does,
+      -- it is refused; otherwise what it saved is the conversation from then on, and a turn left open in the log is over.
+      -- On a computer one app at a time has the database, so there an owner still on record is one that died.
+      create or replace function thread_saved_without_log() returns trigger language plpgsql as $fn$
+      begin
+        if current_setting('app.thread_writer', true) = 'log' then return null; end if;
+        if new.account_id <> 'local' and exists (
+          select 1 from thread_runs
+          where account_id = new.account_id and thread_id = new.thread_id
+            and owner_until > floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+        ) then
+          raise exception 'This thread was continued somewhere else.';
+        end if;
+        update thread_runs set state = 'idle', owner = null, owner_until = 0, folded_seq = next_seq
+          where account_id = new.account_id and thread_id = new.thread_id and state <> 'idle';
+        return null;
+      end $fn$;
+
+      drop trigger if exists saved_without_log on thread_logs;
+      create trigger saved_without_log after update of version on thread_logs
+        for each row when (new.version is distinct from old.version) execute function thread_saved_without_log();
+      drop trigger if exists first_saved_without_log on thread_logs;
+      create trigger first_saved_without_log after insert on thread_logs
+        for each row when (new.version > 0) execute function thread_saved_without_log();
+      drop trigger if exists saved_without_log on thread_journal;
+      create trigger saved_without_log after insert on thread_journal
+        for each row execute function thread_saved_without_log();
     `,
   },
 ];

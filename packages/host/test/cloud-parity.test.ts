@@ -66,21 +66,21 @@ test('cloud file handlers list, search, read text and images from the cloud sand
       gitToken: 'ghp_testtoken',
     });
 
-    await host.handlers.createProject({
+    await host.handlers.createWorkspace({
       name: 'demo',
       sources: [{kind: 'repo', url: `file://${origin}`}],
     });
 
-    const projectId = host.context.store.activeProjectId!;
+    const workspaceId = host.context.store.activeWorkspaceId!;
     const thread = host.context.store.createThread(
-      projectId,
+      workspaceId,
       'Cloud files',
       undefined,
       undefined,
       'cloud',
     );
 
-    host.context.activate(projectId, thread.id);
+    host.context.activate(workspaceId, thread.id);
 
     // Root listing returns the mounted repo name.
     const roots = await host.handlers.listDir('');
@@ -240,28 +240,28 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
       gitToken: 'ghp_testtoken',
     });
 
-    await host.handlers.createProject({
+    await host.handlers.createWorkspace({
       name: 'demo',
       sources: [{kind: 'repo', url: `file://${origin}`}],
     });
 
-    const projectId = host.context.store.activeProjectId!;
+    const workspaceId = host.context.store.activeWorkspaceId!;
     // Worktree handlers default to cloud on cloud-only hosts even before p.cloud is populated.
-    const created = await host.handlers.createWorktree(projectId, {
+    const created = await host.handlers.createWorktree(workspaceId, {
       branch: 'feat/cloud-wt',
     });
 
     assert.ok(created.worktreeId);
-    const project = host.context.store.project(projectId)!;
+    const project = host.context.store.workspace(workspaceId)!;
     const wt = project.worktrees?.find(w => w.id === created.worktreeId);
     assert.equal(wt?.placement, 'cloud');
 
     // Cloud worktree branch sync updates the worktree's branch label when checked out externally.
-    const m = host.context.cloud.git(projectId);
+    const m = host.context.cloud.git(workspaceId);
     await m.g.git(wt!.repos[0]!.path, ['checkout', '-b', 'feat/renamed']);
-    await host.handlers.getWorktreeStatus(projectId);
+    await host.handlers.getWorktreeStatus(workspaceId);
     const updatedWt = host.context.store
-      .project(projectId)!
+      .workspace(workspaceId)!
       .worktrees?.find(w => w.id === created.worktreeId);
 
     assert.equal(updatedWt?.repos[0]?.branch, 'feat/renamed');
@@ -273,7 +273,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
     });
 
     host.context.terminals.openTerminal(
-      {projectId, worktreeId: created.worktreeId},
+      {workspaceId, worktreeId: created.worktreeId},
       {
         folder: {name: 'origin', path: wt!.repos[0]!.path},
         open: () => {
@@ -285,7 +285,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
     );
 
     host.context.terminals.closePlace({
-      projectId,
+      workspaceId,
       worktreeId: created.worktreeId,
     });
 
@@ -327,7 +327,7 @@ test('cloud-only host defaults to cloud placement, isolates imports/themes, and 
       routines: [],
     });
 
-    const rt = host.context.runtime(bot.projectId, bot.threadId);
+    const rt = host.context.runtime(bot.workspaceId, bot.threadId);
     assert.equal(rt.placement, 'local');
   } finally {
     await host.dispose();

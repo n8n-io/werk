@@ -44,6 +44,7 @@ export {
   threadPagesRoot,
 } from './canvas/preview-files.ts';
 export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
+export {insideFoldersRoot} from './folders-root.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {
@@ -51,6 +52,7 @@ export {
   type DispatchOptions,
   type Handlers,
   ProjectNotFoundError,
+  WorktreeNotFoundError,
 } from './dispatcher.ts';
 export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
 export {
@@ -151,6 +153,9 @@ export {
   diffSyncManifests,
   exportSyncMeta,
   importSyncMeta,
+  foldOlderTurn,
+  exportSyncThreads,
+  syncThreadMarks,
   importSyncThreadBatch,
   isSafeSyncBlobKey,
   listBlobManifest,
@@ -169,6 +174,8 @@ export {
   type SyncMeta,
   type SyncMetaResult,
   type SyncThreadBatch,
+  type SyncFetchedThreads,
+  type SyncThreadMarks,
   type SyncThreadBatchResult,
   transformAuthJson,
   transformModSecretsJson,
@@ -203,9 +210,13 @@ export {
   BINDINGS,
   BindingBackend,
   type HostBinding,
-  splitProject,
+  splitWorkspace,
 } from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
+export {accountsWithWork} from './data/pg/pg-thread-runs.ts';
+export type {InboxItem, RunStep, ThreadRuns} from './data/runs/thread-runs.ts';
+export type {ThreadLog} from './stores/workspace/thread-log.ts';
+export {CLOUD_PICKUP_MS} from './data/runs/run-rules.ts';
 export {
   LOCAL_ACCOUNT_ID,
   type PgStorage,

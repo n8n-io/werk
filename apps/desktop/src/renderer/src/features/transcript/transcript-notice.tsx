@@ -96,11 +96,11 @@ export function TranscriptNotice({
       </div>
       <div
         className={cn(
-          'mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5',
+          'mx-2 mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5',
           panelClassName,
         )}
       >
-        <div className="min-w-0 flex-1 type-small text-pretty wrap-break-word text-muted-ink">
+        <div className="min-w-[180px] flex-1 type-small text-pretty wrap-break-word text-muted-ink">
           {children}
         </div>
         {buttonList.length > 0 && (

@@ -180,7 +180,7 @@ export function renderMemory(
 /** A fact the Observer thinks is worth keeping beyond its thread. */
 export interface DurableCandidate {
   /** `user` for the user's own preferences and habits, anywhere; `project` for facts about this codebase. */
-  scope: 'user' | 'project';
+  scope: 'user' | 'workspace';
   text: string;
   /**
    * The user said it in their own messages. A fact about the user without it is a hint (how they corrected the agent,
@@ -237,7 +237,7 @@ export function parseDurable(section: string | undefined): DurableCandidate[] {
   return section.split('\n').flatMap(raw => {
     let line = raw.replace(/^\s*[-*]\s*/, '').trim();
     if (!line || /^\(?none\)?\.?$/i.test(line)) return [];
-    const tagged = /^\[(user|project)\]\s*/i.exec(line);
+    const tagged = /^\[(user|workspace|project)\]\s*/i.exec(line);
     if (tagged) line = line.slice(tagged[0].length);
     const said = /^\[said\]\s*/i.exec(line);
     if (said) line = line.slice(said[0].length);
@@ -276,7 +276,9 @@ export function parseDurable(section: string | undefined): DurableCandidate[] {
 
     return [
       {
-        scope: (tagged?.[1]?.toLowerCase() ?? 'project') as 'user' | 'project',
+        scope: (tagged?.[1]?.toLowerCase() === 'user'
+          ? 'user'
+          : 'workspace') as 'user' | 'workspace',
         text,
         ...(said && {userSaid: true}),
         ...(from && {from}),

@@ -55,7 +55,12 @@ export async function withRetry<T>(
       return await fn();
     } catch (err) {
       lastErr = err;
-      if (signal?.aborted || i + 1 >= attempts) break;
+      if (
+        signal?.aborted ||
+        (err as {nonRetryable?: boolean})?.nonRetryable ||
+        i + 1 >= attempts
+      )
+        break;
 
       await new Promise<void>(resolve => {
         const timer = setTimeout(resolve, 400 * 2 ** i);

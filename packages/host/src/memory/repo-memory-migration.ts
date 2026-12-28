@@ -26,13 +26,13 @@ export async function moveRepoMemoryToProjects(opts: {
   for (const p of await memory.proposals())
     if (p.status === 'pending' && p.scope.kind === 'repo')
       remotes.add(p.scope.remote);
-  for (const p of store.projects)
+  for (const p of store.workspaces)
     for (const s of p.sources) if (s.repo?.remote) remotes.add(s.repo.remote);
 
   let moved = 0;
   let placed = 0;
   const current = new Set(
-    store.projects.flatMap(p => p.sources.flatMap(s => s.repo?.remote ?? [])),
+    store.workspaces.flatMap(p => p.sources.flatMap(s => s.repo?.remote ?? [])),
   );
 
   // A project's current repository goes first, so its learned skills win over an older one's of the same name.
@@ -40,13 +40,13 @@ export async function moveRepoMemoryToProjects(opts: {
     (a, b) => Number(current.has(b)) - Number(current.has(a)),
   )) {
     const from: MemoryScope = {kind: 'repo', remote};
-    const projectId =
-      store.projects.find(p => p.sources.some(s => s.repo?.remote === remote))
+    const workspaceId =
+      store.workspaces.find(p => p.sources.some(s => s.repo?.remote === remote))
         ?.id ?? (await projectOfThreads(memory, store, from));
 
-    if (!projectId) continue;
-    const to: MemoryScope = {kind: 'project', projectId};
-    const name = store.project(projectId)?.name ?? projectId;
+    if (!workspaceId) continue;
+    const to: MemoryScope = {kind: 'workspace', workspaceId};
+    const name = store.workspace(workspaceId)?.name ?? workspaceId;
 
     const n = await memory.rescope(
       from,
@@ -72,9 +72,9 @@ async function projectOfThreads(
 
   for (const e of await memory.find({scopes: [scope], all: true, limit: 500})) {
     const threadId = /^thread:(.+)$/.exec(e.source)?.[1];
-    const projectId = threadId && store.thread(threadId)?.projectId;
-    if (projectId && store.project(projectId))
-      votes.set(projectId, (votes.get(projectId) ?? 0) + 1);
+    const workspaceId = threadId && store.thread(threadId)?.workspaceId;
+    if (workspaceId && store.workspace(workspaceId))
+      votes.set(workspaceId, (votes.get(workspaceId) ?? 0) + 1);
   }
 
   return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];

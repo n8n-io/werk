@@ -30,24 +30,24 @@ test('stale project focus-burst RPCs reject without reporting telemetry errors',
     const dispatcher = host.dispatcher(() => ({}) as never);
 
     // Create and then delete a project so the id is stale (as happens across windows or sync).
-    await dispatcher.call('createProject', [
+    await dispatcher.call('createWorkspace', [
       {name: 'demo', sources: [{kind: 'folder', path: projectDir}]},
     ]);
 
-    const workspace = (await dispatcher.call('getWorkspace', [])) as {
-      projects: Array<{id: string; name: string}>;
+    const workspace = (await dispatcher.call('getAppState', [])) as {
+      workspaces: Array<{id: string; name: string}>;
     };
 
-    const created = workspace.projects.find(p => p.name === 'demo');
+    const created = workspace.workspaces.find(p => p.name === 'demo');
     assert.ok(created);
 
-    await dispatcher.call('deleteProject', [created.id]);
+    await dispatcher.call('deleteWorkspace', [created.id]);
 
-    const stalePlace = {projectId: created.id, worktreeId: null};
+    const stalePlace = {workspaceId: created.id, worktreeId: null};
     const burst: Array<[string, unknown[]]> = [
       ['getWorktreeStatus', [created.id, 'local']],
       ['getConflicts', [stalePlace]],
-      ['skills', [{projectId: created.id}]],
+      ['skills', [{workspaceId: created.id}]],
       ['getBranchLog', [stalePlace]],
       ['getStagedChanges', [stalePlace, []]],
       ['getUnstagedChanges', [stalePlace, []]],
@@ -136,6 +136,70 @@ test('stale project focus-burst RPCs reject without reporting telemetry errors',
     }
 
     assert.deepEqual(captured, []);
+  } finally {
+    await host.dispose(100);
+  }
+});
+
+test('stale worktree focus-burst RPCs reject without reporting telemetry errors', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-stale-worktree-rpc-'));
+  const projectDir = join(dataDir, 'project');
+  mkdirSync(projectDir);
+
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
+  const captured: Array<{err: unknown; method?: unknown}> = [];
+  const origCapture = host.context.telemetry.captureError.bind(
+    host.context.telemetry,
+  );
+
+  host.context.telemetry.captureError = (err, context, opts) => {
+    captured.push({err, method: context?.method});
+    origCapture(err, context, opts);
+  };
+
+  try {
+    const dispatcher = host.dispatcher(() => ({}) as never);
+
+    await dispatcher.call('createWorkspace', [
+      {name: 'demo', sources: [{kind: 'folder', path: projectDir}]},
+    ]);
+
+    const workspace = (await dispatcher.call('getAppState', [])) as {
+      workspaces: Array<{id: string; name: string}>;
+    };
+
+    const created = workspace.workspaces.find(p => p.name === 'demo');
+    assert.ok(created);
+
+    const stalePlace = {workspaceId: created.id, worktreeId: 'wt-deleted'};
+    const burst: Array<[string, unknown[]]> = [
+      ['getConflicts', [stalePlace]],
+      ['getBranchLog', [stalePlace]],
+      ['getStagedChanges', [stalePlace, []]],
+      ['getUnstagedChanges', [stalePlace, []]],
+      ['newThread', [created.id, 'wt-deleted']],
+      ['getChecks', [stalePlace]],
+    ];
+
+    const results = await Promise.allSettled(
+      burst.map(([method, args]) => dispatcher.call(method, args)),
+    );
+
+    for (const [i, res] of results.entries()) {
+      assert.equal(
+        res.status,
+        'rejected',
+        `expected ${burst[i]?.[0]} to reject for deleted worktree`,
+      );
+
+      assert.match(String(res.reason), /Worktree not found/);
+    }
+
+    assert.deepEqual(
+      captured.map(c => c.method),
+      [],
+      `expected no telemetry reports for stale-worktree RPCs, got: ${captured.map(c => String(c.method)).join(', ')}`,
+    );
   } finally {
     await host.dispose(100);
   }

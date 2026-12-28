@@ -63,6 +63,18 @@ export type ReadLoopAction =
   | {kind: 'stop'; reason: string};
 
 type Range = readonly [number, number];
+interface SeenRange {
+  range: Range;
+  /** Content hash when known (e.g. from `run_script` `scriptRead`); a changed hash means the file changed. */
+  hash?: string;
+}
+
+function isReadOnlyCall(call: StepCall): boolean {
+  return (
+    READ_TOOLS.has(call.tool) ||
+    (call.tool === 'run_script' && call.meta?.readOnly === true)
+  );
+}
 
 /**
  * Tracks loop patterns within a single turn and trips when the agent is stuck without making progress:
@@ -73,7 +85,7 @@ export class ReadLoopGuard {
   private readonly opts: Required<ReadLoopOptions>;
   private readOnlySteps = 0;
   /** Line ranges read per file in this streak. */
-  private ranges = new Map<string, Range[]>();
+  private ranges = new Map<string, SeenRange[]>();
   /** Re-reads per file path, or per search, in this streak. */
   private repeats = new Map<string, number>();
   private searches = new Set<string>();
@@ -134,7 +146,7 @@ export class ReadLoopGuard {
 
     let readAction: ReadLoopAction = {kind: 'ok'};
 
-    if (calls.every(c => READ_TOOLS.has(c.tool))) {
+    if (calls.every(isReadOnlyCall)) {
       this.noopEditStreak = 0;
       readAction = this.recordReadStep(calls);
     } else if (calls.every(isNoopEdit)) {
@@ -225,7 +237,68 @@ export class ReadLoopGuard {
     return {kind: 'ok'};
   }
 
+  private recordFileRead(path: string, range: Range, hash?: string): void {
+    const seen = this.ranges.get(path) ?? [];
+    const overlap = seen.find(r => mostlyRead(range, r.range));
+
+    if (overlap) {
+      // If both reads carry content hashes and they differ, the file changed externally (not a stale re-read).
+      if (
+        hash !== undefined &&
+        overlap.hash !== undefined &&
+        hash !== overlap.hash
+      ) {
+        overlap.hash = hash;
+
+        return;
+      }
+
+      this.bump(path);
+    }
+
+    seen.push({range, ...(hash !== undefined ? {hash} : {})});
+    this.ranges.set(path, seen);
+  }
+
   private track(call: StepCall): void {
+    if (call.tool === 'run_script') {
+      const scriptRead = call.meta?.scriptRead;
+      const scriptSearches = call.meta?.scriptSearches;
+
+      if (scriptSearches?.length) {
+        for (const searchKey of scriptSearches) {
+          const key = `search ${searchKey}`;
+          if (this.searches.has(key)) this.bump(key);
+          this.searches.add(key);
+        }
+      }
+
+      for (const step of call.meta?.scriptSteps ?? []) {
+        if (!step.subject) continue;
+
+        if (step.tool === READ_FILE) {
+          if (scriptRead?.path !== step.subject) continue;
+          const start = scriptRead.startLine;
+          const count =
+            step.count !== undefined && step.count > 0
+              ? step.count
+              : DEFAULT_READ_LINES;
+
+          this.recordFileRead(
+            step.subject,
+            [start, start + count - 1],
+            scriptRead.hash,
+          );
+        } else if (step.tool === SEARCH && !scriptSearches?.length) {
+          const key = `search ${step.subject}`;
+          if (this.searches.has(key)) this.bump(key);
+          this.searches.add(key);
+        }
+      }
+
+      return;
+    }
+
     if (call.tool === READ_FILE) {
       const read = call.meta?.readRange
         ? {
@@ -238,10 +311,7 @@ export class ReadLoopGuard {
         : readFileRange(call.input);
 
       if (!read) return;
-      const seen = this.ranges.get(read.path) ?? [];
-      if (seen.some(r => mostlyRead(read.range, r))) this.bump(read.path);
-      seen.push(read.range);
-      this.ranges.set(read.path, seen);
+      this.recordFileRead(read.path, read.range);
 
       return;
     }

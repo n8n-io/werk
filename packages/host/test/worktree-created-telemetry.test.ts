@@ -78,7 +78,7 @@ test('every new worktree is reported once with its kind and source across all cr
 
   try {
     const {store} = host.context;
-    const project = store.createProject({
+    const project = store.createWorkspace({
       name: 'demo',
       sources: [{kind: 'folder', path: repo}],
     });
@@ -121,7 +121,11 @@ test('every new worktree is reported once with its kind and source across all cr
 
     // 4. Board creates a managed worktree.
     await host.handlers.updateSettings({featureFlags: {board: true}});
-    await host.handlers.sendToBoard({projectId: project.id, title: 'Ship fix'});
+    await host.handlers.sendToBoard({
+      workspaceId: project.id,
+      title: 'Ship fix',
+    });
+
     assert.deepEqual(drain(), [{kind: 'local', source: 'board'}]);
 
     // 5. Agent moves a thread into a new worktree (werk_worktree).

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {deployCloudRun} from './release-cloud-run.mjs';
+import {buildCloudRunImage, deployCloudRun} from './release-cloud-run.mjs';
 
 const source = 'a'.repeat(40);
 const digest = 'sha256:' + 'c'.repeat(64);
@@ -35,6 +35,12 @@ function fixture(t) {
     capture(cmd, args) {
       if (cmd === 'git') return source;
       assert.equal(cmd, 'gcloud');
+
+      if (args[0] === 'artifacts' && args[2] === 'tags') {
+        assert.deepEqual(args.slice(1, 5), ['docker', 'tags', 'list', image]);
+
+        return JSON.stringify(state.tags ?? []);
+      }
 
       if (args[0] === 'artifacts') {
         assert.deepEqual(args.slice(1, 5), [
@@ -79,6 +85,10 @@ function fixture(t) {
       commands.push([cmd, ...args]);
 
       if (cmd === 'docker') {
+        assert(args.includes('--provenance=false'));
+        assert(args.includes('--sbom=false'));
+        assert(args.includes(`type=registry,ref=${image}:buildcache`));
+        assert(args.includes(`type=registry,ref=${image}:buildcache,mode=max`));
         assert(args.includes(`${image}:${source}`));
         writeFileSync(
           args[args.indexOf('--metadata-file') + 1],
@@ -218,4 +228,43 @@ test('a failed serving, health, OAuth or client check cannot produce promotion o
     await assert.rejects(deployCloudRun(config));
     assert.throws(() => readFileSync(config.output), /ENOENT/);
   }
+});
+
+test('buildCloudRunImage pushes with registry cache and reuses existing commit tags', t => {
+  const {config, state, commands} = fixture(t);
+  const built = buildCloudRunImage({...config, reuseExisting: true});
+  assert.deepEqual(built, {digest, reused: false});
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1][0], 'docker');
+  assert.equal(readFileSync(config.output, 'utf8'), `digest=${digest}\n`);
+
+  commands.length = 0;
+  state.tags = [{tag: `projects/test/tags/${source}`, version: digest}];
+  const reused = buildCloudRunImage({...config, reuseExisting: true});
+  assert.deepEqual(reused, {digest, reused: true});
+  assert.deepEqual(commands, []);
+});
+
+test('deployCloudRun deploys a verified prebuilt digest without running docker buildx', async t => {
+  const {config, state, commands} = fixture(t);
+  await deployCloudRun({...config, prebuiltDigest: digest});
+  assert.equal(commands.length, 2);
+  assert.equal(commands[0][2], 'deploy');
+  assert.equal(commands[1][3], 'update-traffic');
+  assert.equal(
+    readFileSync(config.output, 'utf8'),
+    `revision=${revision}\ndigest=${digest}\n`,
+  );
+
+  // Reject a prebuilt digest that disagrees with Artifact Registry.
+  state.revisions.delete(revision);
+  state.serving = 'service-old';
+  state.build = previous;
+  commands.length = 0;
+  await assert.rejects(
+    deployCloudRun({...config, prebuiltDigest: digest}),
+    /does not match Artifact Registry/,
+  );
+
+  assert.deepEqual(commands, []);
 });

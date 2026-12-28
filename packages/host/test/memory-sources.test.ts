@@ -17,9 +17,9 @@ const ctx = (
 ): GuardContext => ({
   candidate: {
     source: 'agent',
-    projectId: 'p1',
+    workspaceId: 'p1',
     threadId: 't1',
-    scope: 'project',
+    scope: 'workspace',
     text: 'Hex input cells cannot be edited through the API',
     confidence: 'observed',
     reason: 'test',
@@ -55,6 +55,27 @@ test('tool calls say where they read from', () => {
   );
 
   assert.equal(toolSource('search', {pattern: 'x'}), undefined);
+  assert.equal(
+    toolSource('run_script', {title: 'Read config'}, [
+      {tool: 'read_file', subject: 'package.json', status: 'ok'},
+    ]),
+    'file:package.json',
+  );
+
+  assert.equal(
+    toolSource('run_script', {title: 'Run tests'}, [
+      {tool: 'run_command', subject: 'pnpm test', status: 'ok'},
+    ]),
+    'command:pnpm test',
+  );
+
+  assert.equal(
+    toolSource('run_script', {title: 'Denied then read'}, [
+      {tool: 'run_command', subject: 'rm -rf /', status: 'denied'},
+      {tool: 'read_file', subject: 'src/b.ts', status: 'ok'},
+    ]),
+    'file:src/b.ts',
+  );
 });
 
 test('the transcript keeps turns, tool input, output and source', () => {
@@ -84,6 +105,31 @@ test('the transcript keeps turns, tool input, output and source', () => {
   assert.match(t, /\[turn 1\] User: check the cell/);
   assert.match(t, /\[from mcp:hex\/get_cell\]/);
   assert.match(t, /the full cell source/);
+
+  const scriptEvents = [
+    {...base, type: 'turn.started', text: 'read package.json'},
+    {
+      ...base,
+      type: 'tool.started',
+      callId: 'c2',
+      tool: 'run_script',
+      input: {
+        title: 'Read package.json',
+        code: 'return fs.read("package.json")',
+      },
+    },
+    {
+      ...base,
+      type: 'tool.finished',
+      callId: 'c2',
+      ok: true,
+      summary: 'ok',
+      output: '{"name":"app"}',
+      scriptSteps: [{tool: 'read_file', subject: 'package.json', status: 'ok'}],
+    },
+  ] as unknown as CoreEvent[];
+
+  assert.match(eventsTranscript(scriptEvents), /\[from file:package\.json\]/);
 });
 
 test('a fact about an outside system goes to its shared memory, with its source', () => {
@@ -144,7 +190,7 @@ test('cleanup moves an entry about a system into its shared memory', () => {
   assert.equal(
     judge(
       shared,
-      {kind: 'gotcha', about: 'project', why: 'x'},
+      {kind: 'gotcha', about: 'workspace', why: 'x'},
       new Set(),
       repo,
     ),

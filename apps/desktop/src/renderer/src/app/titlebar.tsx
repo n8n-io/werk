@@ -1,26 +1,30 @@
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {ModRailHeaderAction} from '@n8n-werk/protocol/host-api/mods';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   BotIcon,
   ChartColumnIcon,
+  MessagesSquareIcon,
   CloudIcon,
   FolderPlusIcon,
   GitBranchIcon,
   GitForkIcon,
   NotebookTextIcon,
 } from 'lucide-react';
-import type {ComponentProps, ReactNode} from 'react';
+import {createElement, type ComponentProps, type ReactNode} from 'react';
 
 import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {modIcon} from '@/features/mods';
+import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {useGroupPage} from '@/features/workspace-groups/state';
 import {
   PROJECT_TABS,
   ProjectGlyph,
   type ProjectTabId,
   sourceDetail,
-} from '@/features/projects';
-import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
-import {useGroupPage} from '@/features/workspace-groups/state';
+} from '@/features/workspaces';
+import {host} from '@/lib/host';
+import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
@@ -41,6 +45,7 @@ export function Titlebar({
   showingUsage = false,
   todos,
   bots,
+  threads = false,
   memory,
   scratchpad,
   modPage,
@@ -58,6 +63,8 @@ export function Titlebar({
   } | null;
   /** The Bots overview page is open; the breadcrumb names it. */
   bots?: string | null;
+  /** The Overview of every thread is open; the breadcrumb names it. */
+  threads?: boolean;
   /** The open thread is a bot's conversation: the breadcrumb names Bots instead of the project. */
   bot?: boolean;
   /** Clicking Bots in a bot's breadcrumb returns to the Bots overview. */
@@ -70,14 +77,14 @@ export function Titlebar({
   /** The project section being shown, or null outside project editing. */
   projectTab: ProjectTabId | null;
   /** The project being edited, if any. */
-  projectSettings: Project | undefined;
+  projectSettings: Workspace | undefined;
   /** The new-project form is open; the breadcrumb names it instead of the thread. */
   creatingProject?: boolean;
   /** The project's Overview is open: the breadcrumb ends on it instead of a thread. */
   overview?: boolean;
   /** The project's Board is open: the breadcrumb ends on it instead of a thread. */
   board?: boolean;
-  project: Project | undefined;
+  project: Workspace | undefined;
   /**
    * Where the thread works, for a git project: Local's branch, a worktree, or Cloud. Shown after the project name in
    * the same step, which then starts a new thread there. Absent for a project without git, so its path says nothing
@@ -99,7 +106,13 @@ export function Titlebar({
   /** The Scratchpad page is open, at this pad; the breadcrumb names it. */
   scratchpad?: string | null;
   /** A mod-contributed rail page is open; the breadcrumb names it. */
-  modPage?: {title: string; icon?: string} | null;
+  modPage?: {
+    modId: string;
+    modName: string;
+    title: string;
+    icon?: string;
+    headerActions?: ModRailHeaderAction[];
+  } | null;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
@@ -142,6 +155,15 @@ export function Titlebar({
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{bots}</BreadcrumbCurrent>
         </Breadcrumb>
+      ) : threads ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <MessagesSquareIcon size={14} />
+            <BreadcrumbText>Threads</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>Overview</BreadcrumbCurrent>
+        </Breadcrumb>
       ) : memory ? (
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
@@ -161,16 +183,56 @@ export function Titlebar({
           <BreadcrumbCurrent>{scratchpad}</BreadcrumbCurrent>
         </Breadcrumb>
       ) : modPage ? (
-        <Breadcrumb>
-          <span className={BREADCRUMB_ITEM}>
-            {(() => {
-              const Icon = modIcon(modPage.icon);
+        <div className="flex items-center gap-2">
+          <Breadcrumb>
+            <span className={BREADCRUMB_ITEM}>
+              {(() => {
+                const Icon = modIcon(modPage.icon);
 
-              return <Icon size={14} />;
-            })()}
-            <BreadcrumbCurrent>{modPage.title}</BreadcrumbCurrent>
-          </span>
-        </Breadcrumb>
+                return <Icon size={14} />;
+              })()}
+              <BreadcrumbCurrent>{modPage.title}</BreadcrumbCurrent>
+            </span>
+          </Breadcrumb>
+          {modPage.headerActions?.length ? (
+            <div className="no-drag flex items-center gap-1">
+              {modPage.headerActions.map(action => {
+                const actionIconEl = action.icon
+                  ? createElement(modIcon(action.icon), {size: 12})
+                  : null;
+
+                return (
+                  <button
+                    key={action.id}
+                    type="button"
+                    title={action.detail ?? action.label}
+                    onClick={() => {
+                      void host
+                        .modsRpc({
+                          id: modPage.modId,
+                          method: action.rpcMethod,
+                          payload: action.rpcPayload,
+                        })
+                        .catch((err: unknown) => {
+                          showNotice({
+                            tone: 'error',
+                            title: `${modPage.modName}: action failed`,
+                            lines: [
+                              err instanceof Error ? err.message : String(err),
+                            ],
+                          });
+                        });
+                    }}
+                    className="flex h-6 items-center gap-1 rounded-md border border-hairline bg-surface px-2 text-xs text-ink/85 hover:bg-floor-hover hover:text-ink"
+                  >
+                    {actionIconEl}
+                    <span>{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
       ) : hub ? (
         <Breadcrumb>
           {hub.page ? (
@@ -371,7 +433,11 @@ const BREADCRUMB_LINK =
 
 function BreadcrumbText({className, ...props}: ComponentProps<'span'>) {
   return (
-    <span className={cn('truncate text-body-strong', className)} {...props} />
+    <span
+      dir="auto"
+      className={cn('truncate text-body-strong', className)}
+      {...props}
+    />
   );
 }
 

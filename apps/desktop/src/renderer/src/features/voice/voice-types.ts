@@ -20,11 +20,13 @@ export type VoiceSettingsTab =
   | 'mods'
   | 'cloud'
   | 'updates'
-  | 'flags';
+  | 'flags'
+  | 'advanced';
 
 export type VoiceView =
   | 'conversation'
   | 'changes'
+  | 'conflicts'
   | 'context'
   | 'board'
   | 'overview'
@@ -33,6 +35,7 @@ export type VoiceView =
   | 'memory'
   | 'scratchpad'
   | 'settings'
+  | 'project'
   | 'usage'
   | 'new_artifact';
 
@@ -61,7 +64,8 @@ export type VoiceUiAction =
   | 'open_file'
   | 'create_file'
   | 'search_files'
-  | 'open_command_palette';
+  | 'open_command_palette'
+  | 'close_overlay';
 
 export type VoiceThreadAction =
   | 'rename'
@@ -75,6 +79,7 @@ export type VoiceThreadAction =
 export type VoiceApprovalPolicy = 'read-only' | 'ask' | 'auto' | 'yolo';
 export type VoiceNetworkAccess = 'off' | 'git' | 'full';
 export type VoiceThemePreference = 'light' | 'dark' | 'system';
+export type VoiceInputModePreference = 'live' | 'ptt';
 
 export type VoiceStatus =
   | 'idle'
@@ -98,7 +103,7 @@ export interface VoiceActionLog {
 export interface VoiceThreadInfo {
   id: string;
   title: string;
-  projectId: string;
+  workspaceId: string;
   projectName: string;
   status: 'idle' | 'running' | 'waiting';
   unread: boolean;
@@ -152,8 +157,10 @@ interface VoiceCapabilities {
   canNewWorktree: boolean;
   canManageWorktrees: boolean;
   canOpenChanges: boolean;
+  canOpenConflicts?: boolean;
   canOpenTodos: boolean;
   canOpenMods?: boolean;
+  hasOverlay?: boolean;
   canOpenTerminal: boolean;
   canExport: boolean;
   canFork: boolean;
@@ -190,9 +197,20 @@ export interface VoicePendingApproval {
   }>;
 }
 
+export interface VoiceSessionTurn {
+  /** What the user asked the voice controller in this turn. */
+  userRequest: string;
+  /** Tool calls the voice controller executed for that request, with actual outcomes. */
+  actions: Array<{tool: string; summary: string; ok: boolean}>;
+  /** What the voice assistant replied in this turn (clipped for prompt compactness). */
+  assistantReply?: string;
+}
+
 export interface VoiceAppSnapshot {
-  activeProjectId: string | null;
+  activeWorkspaceId: string | null;
   activeProjectName: string | null;
+  /** Stable identifier for the active checkout/worktree folder when local. */
+  activeCheckoutKey?: string | null;
   activeThreadId: string | null;
   activeThreadTitle: string | null;
   activeThreadRunning: boolean;
@@ -218,6 +236,9 @@ export interface VoiceAppSnapshot {
   changesCount?: number;
   openTabs?: VoiceTabInfo[];
   activeThreadContext?: VoiceThreadContext | null;
+  /** Recent user requests and executed actions from this voice session (separate from the Chat thread). */
+  recentVoiceTurns?: VoiceSessionTurn[];
+  availableSettingsTabs?: VoiceSettingsTab[];
   capabilities?: VoiceCapabilities;
   pendingApproval: VoicePendingApproval | null;
   projects: VoiceProjectInfo[];
@@ -240,7 +261,7 @@ export interface VoiceAppBridge {
   openThread: (threadId: string) => Promise<void> | void;
   searchThreads?: (query: string) => Promise<VoiceThreadInfo[]>;
   newThread: (opts: {
-    projectId?: string;
+    workspaceId?: string;
     freshWorktree?: boolean;
     prompt?: string;
   }) => Promise<void> | void;
@@ -249,9 +270,9 @@ export interface VoiceAppBridge {
     threadId?: string;
     title?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
-  newWorktree: (projectId?: string) => Promise<void> | void;
-  manageWorktrees?: (projectId?: string) => Promise<void> | void;
-  switchProject: (projectId: string) => Promise<void> | void;
+  newWorktree: (workspaceId?: string) => Promise<void> | void;
+  manageWorktrees?: (workspaceId?: string) => Promise<void> | void;
+  switchProject: (workspaceId: string) => Promise<void> | void;
   sendMessage: (opts: {
     text: string;
     threadId?: string;
@@ -259,6 +280,15 @@ export interface VoiceAppBridge {
     includePendingComments?: boolean;
     includeDraft?: boolean;
   }) => Promise<void> | void;
+  runTerminalCommand?: (opts: {
+    command: string;
+    submit: boolean;
+    tab?: string;
+    newTab?: boolean;
+    workspaceId?: string;
+    threadId?: string;
+    checkoutKey?: string;
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   stopTurn: (threadId?: string) => void;
   readThread?: (opts?: number | {limit?: number; threadId?: string}) =>
     | Promise<{
@@ -282,6 +312,15 @@ export interface VoiceAppBridge {
   readActiveTab?: (opts?: {
     tab?: string;
   }) => Promise<VoiceToolResult> | VoiceToolResult;
+  readCurrentView?: () => Promise<VoiceToolResult> | VoiceToolResult;
+  setComposerDraft?: (opts: {
+    text: string;
+    mode?: 'replace' | 'append' | 'clear';
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
+  gitAction?: (opts: {
+    action: 'status' | 'stage_all' | 'commit' | 'push' | 'pull';
+    message?: string;
+  }) => Promise<VoiceToolResult> | VoiceToolResult;
   respondToApproval: (opts: {
     requestId: string;
     approved: boolean;
@@ -298,8 +337,10 @@ export interface VoiceAppBridge {
   navigateView: (opts: {
     view: VoiceView;
     settingsTab?: VoiceSettingsTab;
-    projectId?: string;
-  }) => Promise<void> | void;
+    provider?: string;
+    section?: string;
+    workspaceId?: string;
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   controlUi: (opts: {
     action: VoiceUiAction;
     url?: string;
@@ -318,6 +359,11 @@ export interface VoiceAppBridge {
     policy?: VoiceApprovalPolicy;
     network?: VoiceNetworkAccess;
     theme?: VoiceThemePreference;
-  }) => Promise<void> | void;
+    voiceInputMode?: VoiceInputModePreference;
+    voiceSpokenReplies?: boolean;
+    featureFlag?: {id: string; enabled: boolean};
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   endVoiceSession: () => void;
+  /** Wait for React to commit and sync the updated bridge after a navigation action. */
+  waitForSync?: () => Promise<void>;
 }

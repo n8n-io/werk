@@ -76,6 +76,15 @@ export function buildStripItems({
     });
   }
 
+  for (const t of tabs.modArtifactTabs.tabs) {
+    stripItems.set(t.id, {
+      id: t.id,
+      title: t.title,
+      kind: 'page',
+      hint: 'mod',
+    });
+  }
+
   for (const t of tabs.fileTabs.tabs) {
     const hint = fileTabHint(t);
 

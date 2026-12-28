@@ -1,6 +1,6 @@
 import type {
   LinearStatus,
-  ProjectIssues,
+  WorkspaceIssues,
 } from '@n8n-werk/protocol/host-api/types';
 
 /** A section of the Threads list grouped by issue status. */
@@ -48,7 +48,7 @@ export function groupByStatus({
   worktrees: readonly {id: string; issueId: string | null}[];
   /** The main checkout's threads, in list order, with their issue. */
   mainThreads: readonly {id: string; issueId: string | null}[];
-  issues: ProjectIssues | null;
+  issues: WorkspaceIssues | null;
   emptyFallback?: boolean;
 }): StatusGroup[] {
   /** Each status by its name, in the order teams list them. */

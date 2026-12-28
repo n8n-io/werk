@@ -29,7 +29,7 @@ export const PANEL_TAB_LABELS: Record<PanelTab, string> = {
   files: 'Files',
   changes: 'Changes',
   pulls: 'Pull requests',
-  issue: 'Issue',
+  issue: 'Tasks',
   agents: 'Agents',
   ports: 'Ports',
   scripts: 'Scripts',

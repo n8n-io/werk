@@ -52,7 +52,7 @@ export function projectLauncher(
   ctx: AppContext,
   worktrees: WorktreeService,
   readPlan: (
-    projectId: string,
+    workspaceId: string,
     groupId: string,
     ids: string[],
   ) => Promise<Plan>,
@@ -60,7 +60,7 @@ export function projectLauncher(
   const {store, settings} = ctx;
   const launching = new Set<string>();
 
-  return async (projectId, groupId, selected) => {
+  return async (workspaceId, groupId, selected) => {
     requireProjects(ctx);
     if (!selected.length || selected.length > 5)
       throw new Error('Select between one and five tickets.');
@@ -73,7 +73,7 @@ export function projectLauncher(
       new Set(selected.map(s => s.branch)).size !== selected.length
     )
       return fail('Select distinct tickets and branches.');
-    if (ctx.env.cloudOnly || ctx.bots.ofProject(projectId))
+    if (ctx.env.cloudOnly || ctx.bots.ofWorkspace(workspaceId))
       return fail('Launch requires a local workspace.');
     if (ids.some(id => launching.has(id)))
       return fail('A selected ticket is already launching.');
@@ -84,17 +84,17 @@ export function projectLauncher(
 
     try {
       const group = () =>
-        store.project(projectId)?.groups?.find(g => g.id === groupId);
+        store.workspace(workspaceId)?.groups?.find(g => g.id === groupId);
 
       const before = group();
       if (!before) return fail('Project not found.');
-      const plan = await readPlan(projectId, groupId, ids);
+      const plan = await readPlan(workspaceId, groupId, ids);
       // Warnings can concern unrelated tickets. The plan marks unverifiable ones unknown.
       if (!plan.tickets.length && plan.warnings.length)
         return fail(plan.warnings.join(' '));
       const model = settings.modelFor(null);
       if (!model) return fail('Enable a model before starting tickets.');
-      ctx.runtime(projectId, null);
+      ctx.runtime(workspaceId, null);
 
       for (const selection of selected) {
         const {issueId, branch} = selection;
@@ -120,7 +120,7 @@ export function projectLauncher(
             if (
               store.threads.some(
                 t =>
-                  t.projectId === projectId &&
+                  t.workspaceId === workspaceId &&
                   t.issue?.id?.toUpperCase() === issueId,
               )
             )
@@ -130,7 +130,7 @@ export function projectLauncher(
           checkCurrent();
           // createForNewThread may silently substitute a different branch on collision.
           const made = await worktrees.create(
-            projectId,
+            workspaceId,
             {branch, placement: 'local'},
             false,
           );
@@ -141,9 +141,9 @@ export function projectLauncher(
               made.message || 'Could not create a local worktree.',
             );
           checkCurrent();
-          store.moveWorktreesToGroup(projectId, groupId, [worktreeId]);
+          store.moveWorktreesToGroup(workspaceId, groupId, [worktreeId]);
           threadId = store.createThread(
-            projectId,
+            workspaceId,
             issueId + ': ' + issue.title,
             model.id,
             worktreeId,
@@ -171,9 +171,25 @@ export function projectLauncher(
             }),
           ].join('\n');
 
-          const message = {text, attachments: []};
-          if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-          else await ctx.startTurn(threadId, message);
+          const message = {text, attachments: [], telemetryIsNewThread: true};
+
+          if (ctx.gitQueue.holds(threadId)) {
+            const queuedId = ctx.queue.add(threadId, message);
+
+            if (queuedId) {
+              ctx.trackMessageSent?.(threadId, {
+                delivery: 'queue',
+                isNewThread: true,
+              });
+            }
+          } else {
+            await ctx.startTurn(threadId, message);
+            ctx.trackMessageSent?.(threadId, {
+              delivery: 'send',
+              isNewThread: true,
+            });
+          }
+
           results.push({issueId, threadId});
         } catch (err) {
           if (threadId) {

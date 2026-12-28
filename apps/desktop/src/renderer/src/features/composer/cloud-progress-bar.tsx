@@ -90,7 +90,7 @@ export function CloudProgressBar({
     >
       <div className="flex flex-col gap-2 px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="relative flex size-4 shrink-0 items-center justify-center text-cta">
+          <span className="relative flex size-4 shrink-0 items-center justify-center text-attention-ink">
             <CloudIcon size={13} />
           </span>
           <span className="min-w-0 flex-1 truncate font-medium text-ink">
@@ -133,11 +133,14 @@ export function CloudProgressBar({
                 )}
               >
                 {done ? (
-                  <CheckIcon size={11} className="shrink-0 text-cta" />
+                  <CheckIcon
+                    size={11}
+                    className="shrink-0 text-attention-ink"
+                  />
                 ) : current ? (
                   <LoaderIcon
                     size={11}
-                    className="shrink-0 animate-spin text-cta"
+                    className="shrink-0 animate-spin text-attention-ink"
                   />
                 ) : (
                   <span className="inline-block size-1.5 shrink-0 rounded-full bg-hairline-strong" />

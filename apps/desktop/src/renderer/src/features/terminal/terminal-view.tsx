@@ -17,6 +17,7 @@ import {
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {subscribeAccessibility} from '@/lib/accessibility';
+import {hasFocusProtectedOverlay} from '@/lib/focus';
 import {host, terminals} from '@/lib/host';
 import {
   getTerminalSettings,
@@ -331,7 +332,7 @@ export function TerminalView({
   }, [active]);
 
   useEffect(() => {
-    if (focused) term.current?.focus();
+    if (focused && !hasFocusProtectedOverlay()) term.current?.focus();
   }, [focused]);
 
   // Keep padding outside the host. The fit add-on uses the full size of the host.

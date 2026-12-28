@@ -28,12 +28,12 @@ async function projectsHost() {
     loadCatalog: false,
   });
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: dir}],
   });
 
-  const id = host.context.store.activeProjectId;
+  const id = host.context.store.activeWorkspaceId;
   assert.ok(id);
 
   return {...host, dir, dataDir, id};
@@ -54,7 +54,7 @@ test('a new named project starts with one empty pinned thread, which goes with t
   assert.deepEqual(await store.loadThread(pinned.id).then(d => d.events), []);
   // Clients get the mark with the thread.
   assert.equal(
-    ctx.workspace().threads.find(t => t.id === pinned.id)?.pinned,
+    ctx.appState().threads.find(t => t.id === pinned.id)?.pinned,
     true,
   );
 
@@ -130,7 +130,7 @@ test('a thread saved as a project coordinator by an earlier build loads as a nor
   const dir = mkdtempSync(join(tmpdir(), 'werk-old-record-'));
   const dataDir = join(dir, 'data');
   const store = await WorkspaceStore.open(dir, dataDir);
-  const id = store.projects[0]!.id;
+  const id = store.workspaces[0]!.id;
   store.saveWorkspaceGroup(id, group('g', 'Launch'));
   const old = store.createThread(id, 'Launch chat');
   await store.flush();
@@ -140,7 +140,7 @@ test('a thread saved as a project coordinator by an earlier build loads as a nor
   const saved = JSON.parse(readFileSync(file, 'utf8'));
   // Spelled in two parts so a search for the removed feature's name finds nothing in the code.
   saved.threads[0]['orch' + 'estratorGroupId'] = 'g';
-  saved.projects[0].groups[0].orchestration = {
+  saved.workspaces[0].groups[0].orchestration = {
     autoReplies: false,
     askBeforeStart: true,
   };
@@ -162,15 +162,15 @@ test('a thread saved as a project coordinator by an earlier build loads as a nor
 
 test('only a message the user wrote in the composer makes a typed turn', () => {
   const threads: Record<string, object> = {
-    t: {id: 't', projectId: 'p'},
-    bot: {id: 'bot', projectId: 'p', fromBot: true},
+    t: {id: 't', workspaceId: 'p'},
+    bot: {id: 'bot', workspaceId: 'p', fromBot: true},
   };
 
   let events: object[] = [];
   const ctx = {
     store: {thread: (id: string) => threads[id]},
     bots: {
-      ofProject: () => undefined,
+      ofWorkspace: () => undefined,
       ofThread: () => undefined,
       all: () => [],
     },

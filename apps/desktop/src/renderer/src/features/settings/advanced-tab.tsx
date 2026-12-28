@@ -103,7 +103,7 @@ function ResetDialog({
           <div className="flex flex-col gap-0.5">
             <dt className="font-medium text-ink">Kept</dt>
             <dd className="text-pretty text-muted-ink">
-              Your project folders and their branches, and anything saved to
+              Your workspace folders and their branches, and anything saved to
               your cloud account. If you’re signed in, you’ll be signed out.
             </dd>
           </div>

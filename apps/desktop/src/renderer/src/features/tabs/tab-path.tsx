@@ -404,6 +404,7 @@ export function RenameField({
 
   return (
     <input
+      dir="auto"
       // It appears because the user asked to rename the tab.
       autoFocus
       aria-label="Tab name"

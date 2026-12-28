@@ -47,6 +47,7 @@ import {
 import {LineStat} from '@/features/changes/source-control';
 import {useDiffLayout} from '@/features/changes/use-diff-layout';
 import {deferred} from '@/lib/deferred';
+import {focusPaneElement} from '@/lib/focus';
 import {host, local as localApi, previewSrc} from '@/lib/host';
 import {shortcutHint} from '@/lib/shortcuts';
 
@@ -363,7 +364,7 @@ export function FileView({
   // Unless something in the tab has it already (a new file's editor).
   useEffect(() => {
     if (focused && !root.current?.contains(document.activeElement))
-      root.current?.focus();
+      focusPaneElement(root.current);
   }, [focused]);
 
   useEffect(() => {
@@ -939,7 +940,8 @@ export function PickFileView({
 }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (focused) root.current?.focus();
+    if (focused && !root.current?.contains(document.activeElement))
+      focusPaneElement(root.current);
   }, [focused]);
 
   return (

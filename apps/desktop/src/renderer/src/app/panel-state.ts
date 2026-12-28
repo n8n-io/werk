@@ -1,6 +1,14 @@
-import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
+import {
+  DEFAULT_MOD_PANEL_SURFACES,
+  type ModPanelContribution,
+  type ModPanelSurface,
+} from '@n8n-werk/protocol/host-api/mods';
 
-import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
+import {
+  PAGE_MIN_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  useSidebarWidth,
+} from '../features/sidebar/use-sidebar-width';
 
 export const PANEL_TABS = [
   'changes',
@@ -20,9 +28,44 @@ export function modPanelTabId(modId: string, panelId: string): ModPanelTab {
   return `mod:${modId}:${panelId}`;
 }
 
-export function isModPanelTab(tab: PanelTab): tab is ModPanelTab {
+export function isModPanelTab(tab: string): tab is ModPanelTab {
   return tab.startsWith('mod:');
 }
+
+const panelSurfaces = (
+  panel: Pick<ModPanelContribution, 'surfaces'>,
+): readonly ModPanelSurface[] => panel.surfaces ?? DEFAULT_MOD_PANEL_SURFACES;
+
+/**
+ * Which conversation's panel opens a mod panel: the open one's when it shows there, else one it does show in, ready for
+ * when the user gets there (a mod can open a thread and its panel at once, before the thread is in front).
+ */
+export const modPanelSurface = (
+  panel: Pick<ModPanelContribution, 'surfaces'> | undefined,
+  open: ModPanelSurface,
+): ModPanelSurface => {
+  if (!panel) return open;
+  const surfaces = panelSurfaces(panel);
+
+  return surfaces.includes(open) ? open : (surfaces[0] ?? open);
+};
+
+/** The mod tabs beside a conversation: panels that opted into its kind and whose `when` holds. */
+const conversationModTabs = (
+  modPanels: readonly ModPanelContribution[],
+  surface: ModPanelSurface,
+  hasGit: boolean,
+  threadOpen: boolean,
+): ModPanelTab[] =>
+  modPanels
+    .filter(p => {
+      if (p.railPage || !panelSurfaces(p).includes(surface)) return false;
+      if (p.when === 'git') return hasGit;
+      if (p.when === 'thread') return threadOpen;
+
+      return true;
+    })
+    .map(p => modPanelTabId(p.modId, p.id));
 
 const GIT_ONLY: readonly BuiltInPanelTab[] = ['changes', 'ports'];
 
@@ -40,13 +83,27 @@ export const visiblePanelTabs = (
   issue = false,
   modPanels: readonly ModPanelContribution[] = [],
   pulls = false,
+  activeRailPage?: {modId: string; id: string} | null,
 ): readonly PanelTab[] => {
-  const matchingMods = modPanels.filter(p => {
-    if (p.when === 'git') return hasGit;
-    if (p.when === 'thread') return schedules;
+  if (activeRailPage) {
+    return modPanels
+      .filter(p => {
+        if (
+          p.railPage !== activeRailPage.id ||
+          p.modId !== activeRailPage.modId
+        ) {
+          return false;
+        }
 
-    return true;
-  });
+        if (p.when === 'git') return hasGit;
+        if (p.when === 'thread') return schedules;
+
+        return true;
+      })
+      .map(p => modPanelTabId(p.modId, p.id));
+  }
+
+  const modTabs = conversationModTabs(modPanels, 'thread', hasGit, schedules);
 
   const key = `${hasGit}:${schedules}:${issue}:${pulls}`;
   let base = shownTabs.get(key);
@@ -63,20 +120,41 @@ export const visiblePanelTabs = (
     shownTabs.set(key, base);
   }
 
-  if (matchingMods.length === 0) return base;
-
-  return [...base, ...matchingMods.map(p => modPanelTabId(p.modId, p.id))];
+  return modTabs.length === 0 ? base : [...base, ...modTabs];
 };
 
 /** The active tab to show, falling back to `files` when the stored tab isn't available in this workspace. */
 export const resolvePanelTab = (
   tab: PanelTab,
   tabs: readonly PanelTab[],
-): PanelTab => (tabs.includes(tab) ? tab : 'files');
+): PanelTab => (tabs.includes(tab) ? tab : (tabs[0] ?? 'files'));
 
-/** The right panel's tabs in a bot's conversation. */
+/** The right panel's own tabs in a bot's conversation, before the ones mods add. */
 export const BOT_PANEL_TABS = ['requests', 'folders'] as const;
-export type BotPanelTab = (typeof BOT_PANEL_TABS)[number];
+export type BuiltInBotPanelTab = (typeof BOT_PANEL_TABS)[number];
+export type BotPanelTab = BuiltInBotPanelTab | ModPanelTab;
+
+export const isBotPanelTab = (value: unknown): value is BotPanelTab =>
+  typeof value === 'string' &&
+  (BOT_PANEL_TABS.some(t => t === value) || isModPanelTab(value));
+
+/** The right panel's tabs in a bot's conversation: its own, then the mod panels that opted into bot chats. */
+export const visibleBotPanelTabs = (
+  hasGit: boolean,
+  modPanels: readonly ModPanelContribution[] = [],
+): readonly BotPanelTab[] => {
+  const modTabs = conversationModTabs(modPanels, 'bot', hasGit, true);
+
+  return modTabs.length === 0
+    ? BOT_PANEL_TABS
+    : [...BOT_PANEL_TABS, ...modTabs];
+};
+
+/** The bot tab to show, falling back to Requests when the stored one is gone (its mod was turned off). */
+export const resolveBotPanelTab = (
+  tab: BotPanelTab,
+  tabs: readonly BotPanelTab[],
+): BotPanelTab => (tabs.includes(tab) ? tab : 'requests');
 
 /** Where the panel's tabs sit: across the top of the panel, or in a strip down its right edge. */
 export const BAR_POSITIONS = ['top', 'side'] as const;
@@ -85,6 +163,45 @@ export type BarPosition = (typeof BAR_POSITIONS)[number];
 /** Where the panel sits: on the page's right, or across its bottom (for tall, narrow windows such as a vertical monitor). */
 export const PANEL_DOCKS = ['right', 'bottom'] as const;
 export type PanelDock = (typeof PANEL_DOCKS)[number];
+
+/**
+ * Where to draw the panel: where the user put it, but across the bottom while the window has no room for it beside the
+ * sidebar and a readable page (a tablet, an unfolded phone). The user's choice is kept for when there's room again.
+ */
+export const fitPanelDock = (
+  dock: PanelDock,
+  windowWidth: number,
+  leftWidth: number,
+): PanelDock =>
+  windowWidth - leftWidth < PAGE_MIN_WIDTH + SIDEBAR_MIN_WIDTH
+    ? 'bottom'
+    : dock;
+
+/** The right panel's width to draw: the stored width, narrowed so the page beside it keeps room. */
+export const fitPanelWidth = (
+  width: number,
+  windowWidth: number,
+  leftWidth: number,
+): number =>
+  Math.max(
+    SIDEBAR_MIN_WIDTH,
+    Math.min(width, windowWidth - leftWidth - PAGE_MIN_WIDTH),
+  );
+
+/**
+ * Raises a right-docked panel's drawn width to `minWidth` (for wider inspectors like todos or mods), capped so the
+ * page beside it still keeps `PAGE_MIN_WIDTH`.
+ */
+export const fitMinPanelWidth = (
+  drawnWidth: number,
+  minWidth: number,
+  windowWidth: number,
+  leftWidth: number,
+): number =>
+  Math.max(
+    drawnWidth,
+    Math.min(minWidth, windowWidth - leftWidth - PAGE_MIN_WIDTH),
+  );
 
 /** The panel's width, kept across launches, with the same limits as the left sidebar. */
 export const usePanelWidth = () => useSidebarWidth({key: 'rokura.panel.width'});

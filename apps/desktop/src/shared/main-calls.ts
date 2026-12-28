@@ -41,6 +41,8 @@ export const MAIN_CALLS = [
   'updateState',
   'updateCheck',
   'updateInstall',
+  'updateCancelRestart',
+  'updateRunningWork',
   'fullDiskAccessStatus',
   'openFullDiskAccessSettings',
   'cliInstallStatus',
@@ -68,7 +70,9 @@ export const MAIN_CALLS = [
   'voiceRequestMicPermission',
   'contextMenuAction',
   'setTitleBarOverlay',
+  'takeFrameGesture',
   'takePendingMcpInstall',
+  'takePendingScratchpadLink',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];

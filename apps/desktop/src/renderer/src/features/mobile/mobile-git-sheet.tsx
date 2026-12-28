@@ -1,6 +1,6 @@
 import type {
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -26,7 +26,7 @@ import {MobileSheet} from './mobile-sheet';
 interface MobileGitSheetProps {
   open: boolean;
   onClose: () => void;
-  project: Project;
+  project: Workspace;
   threads: ThreadSummary[];
   place: Place | null;
   branchLabel: string | null;

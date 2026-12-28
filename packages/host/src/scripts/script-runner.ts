@@ -42,7 +42,7 @@ function capLine(line: string): string {
 }
 
 function placeKey(place: Place): string {
-  return `${place.projectId}:${place.worktreeId ?? 'local'}`;
+  return `${place.workspaceId}:${place.worktreeId ?? 'local'}`;
 }
 
 interface ActiveRun {
@@ -72,15 +72,15 @@ export class ScriptRunner {
   private readonly runs = new Map<string, ActiveRun>();
   /** Pending FIFO event-driven hook runs keyed by `${placeKey}::${hookId}`. */
   private readonly hookQueues = new Map<string, QueuedHookRun[]>();
-  /** Pending throttled change notifications keyed by projectId. */
+  /** Pending throttled change notifications keyed by workspaceId. */
   private readonly pendingPush = new Map<
     string,
     ReturnType<typeof setTimeout>
   >();
   private readonly store: WorkspaceStore;
-  private readonly onChanged: (projectId: string) => void;
+  private readonly onChanged: (workspaceId: string) => void;
 
-  constructor(store: WorkspaceStore, onChanged: (projectId: string) => void) {
+  constructor(store: WorkspaceStore, onChanged: (workspaceId: string) => void) {
     this.store = store;
     this.onChanged = onChanged;
   }
@@ -106,7 +106,7 @@ export class ScriptRunner {
     place: Place,
     input: {id: string; kind: 'script' | 'hook'},
   ): ScriptRunState {
-    const project = this.store.project(place.projectId);
+    const project = this.store.workspace(place.workspaceId);
     if (!project) throw new Error('Project not found.');
 
     const command =
@@ -143,15 +143,15 @@ export class ScriptRunner {
     entry.child = null;
     entry.state.status = 'stopped';
     entry.state.finishedAt = Date.now();
-    this.notifyNow(place.projectId);
+    this.notifyNow(place.workspaceId);
 
     return true;
   }
 
-  /** Stops any running instances of `id` across all places of `projectId` and clears their state. */
-  removeItem(projectId: string, id: string): void {
+  /** Stops any running instances of `id` across all places of `workspaceId` and clears their state. */
+  removeItem(workspaceId: string, id: string): void {
     const suffix = `::${id}`;
-    const prefix = `${projectId}:`;
+    const prefix = `${workspaceId}:`;
 
     this.clearHookQueuesMatching(
       key => key.startsWith(prefix) && key.endsWith(suffix),
@@ -163,7 +163,7 @@ export class ScriptRunner {
       this.runs.delete(key);
     }
 
-    this.notifyNow(projectId);
+    this.notifyNow(workspaceId);
   }
 
   /** Stops all running scripts/hooks in `place` and drops their run history (e.g. when removing a worktree). */
@@ -185,19 +185,19 @@ export class ScriptRunner {
       changed = true;
     }
 
-    if (changed) this.notifyNow(place.projectId);
+    if (changed) this.notifyNow(place.workspaceId);
   }
 
-  /** Stops all running scripts/hooks across every checkout of `projectId` and clears their state. */
-  stopProject(projectId: string): void {
-    const existingPush = this.pendingPush.get(projectId);
+  /** Stops all running scripts/hooks across every checkout of `workspaceId` and clears their state. */
+  stopProject(workspaceId: string): void {
+    const existingPush = this.pendingPush.get(workspaceId);
 
     if (existingPush) {
       clearTimeout(existingPush);
-      this.pendingPush.delete(projectId);
+      this.pendingPush.delete(workspaceId);
     }
 
-    const prefix = `${projectId}:`;
+    const prefix = `${workspaceId}:`;
 
     this.clearHookQueuesMatching(key => key.startsWith(prefix));
 
@@ -214,7 +214,7 @@ export class ScriptRunner {
   }
 
   /**
-   * Runs every enabled hook on `place.projectId` matching `trigger`.
+   * Runs every enabled hook on `place.workspaceId` matching `trigger`.
    * Event-driven runs for the same `(place, hookId)` are queued FIFO rather than killing an in-flight run.
    * For `worktree:archive`, awaits completion (bounded by timeout) so cleanup finishes before the folder disappears.
    */
@@ -223,7 +223,7 @@ export class ScriptRunner {
     trigger: HookTrigger,
     extraEnv?: Record<string, string>,
   ): Promise<void> {
-    const project = this.store.project(place.projectId);
+    const project = this.store.workspace(place.workspaceId);
     const matching = (project?.hooks ?? []).filter(
       h => h.enabled && h.trigger === trigger && h.command.trim().length > 0,
     );
@@ -371,7 +371,7 @@ export class ScriptRunner {
     if (!cwd)
       throw new Error('No local folder is available for this workspace.');
 
-    const project = this.store.project(place.projectId);
+    const project = this.store.workspace(place.workspaceId);
     const rootFolder = project?.sources.find(s => s.kind === 'folder')?.path;
 
     const key = `${placeKey(place)}::${id}`;
@@ -491,7 +491,7 @@ export class ScriptRunner {
         appendToPartial(parts[parts.length - 1] ?? '');
       }
 
-      this.notifyThrottled(place.projectId);
+      this.notifyThrottled(place.workspaceId);
     };
 
     child.stdout?.on('data', appendChunk);
@@ -527,14 +527,14 @@ export class ScriptRunner {
         entry.state.finishedAt = Date.now();
       }
 
-      this.notifyNow(place.projectId);
+      this.notifyNow(place.workspaceId);
       resolveDone(entry.state);
     };
 
     child.on('error', err => finish(null, err));
     child.on('close', code => finish(code));
 
-    this.notifyNow(place.projectId);
+    this.notifyNow(place.workspaceId);
 
     return entry;
   }
@@ -561,25 +561,25 @@ export class ScriptRunner {
     child.once('close', clear);
   }
 
-  private notifyThrottled(projectId: string): void {
-    if (this.pendingPush.has(projectId)) return;
+  private notifyThrottled(workspaceId: string): void {
+    if (this.pendingPush.has(workspaceId)) return;
     const timer = setTimeout(() => {
-      this.pendingPush.delete(projectId);
-      this.onChanged(projectId);
+      this.pendingPush.delete(workspaceId);
+      this.onChanged(workspaceId);
     }, STREAM_PUSH_MS);
 
     timer.unref();
-    this.pendingPush.set(projectId, timer);
+    this.pendingPush.set(workspaceId, timer);
   }
 
-  private notifyNow(projectId: string): void {
-    const existing = this.pendingPush.get(projectId);
+  private notifyNow(workspaceId: string): void {
+    const existing = this.pendingPush.get(workspaceId);
 
     if (existing) {
       clearTimeout(existing);
-      this.pendingPush.delete(projectId);
+      this.pendingPush.delete(workspaceId);
     }
 
-    this.onChanged(projectId);
+    this.onChanged(workspaceId);
   }
 }

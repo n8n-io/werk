@@ -110,13 +110,17 @@ function refresh(match: StoredSource, input: SourceInput): StoredSource {
   return match;
 }
 
-/** A repository URL compared loosely: no trailing `.git` or slash, any case. */
-function normalizeRepoUrl(url: string): string {
+/** Strips trailing slashes and `.git` while keeping the URL's original casing. */
+function stripRepoUrlSuffix(url: string): string {
   return url
     .trim()
     .replace(/\/+$/, '')
-    .replace(/\.git$/, '')
-    .toLowerCase();
+    .replace(/\.git$/i, '');
+}
+
+/** A repository URL compared loosely: no trailing `.git` or slash, any case. */
+function normalizeRepoUrl(url: string): string {
+  return stripRepoUrlSuffix(url).toLowerCase();
 }
 
 function defaultName(input: SourceInput): string {
@@ -125,7 +129,7 @@ function defaultName(input: SourceInput): string {
       return basename(resolve(input.path)).replace(/[\\/]/g, '') || 'folder';
     case 'repo':
       return (
-        normalizeRepoUrl(input.url)
+        stripRepoUrlSuffix(input.url)
           .split(/[/:]/)
           .pop()
           ?.replace(/[^\w.-]/g, '') || 'repo'

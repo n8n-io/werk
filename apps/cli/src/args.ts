@@ -88,14 +88,14 @@ const VALID_EFFORTS = new Set<string>([
   'max',
 ]);
 
-export const HELP_TEXT = `Usage: werk [options]                 Chat in this folder's project
+export const HELP_TEXT = `Usage: werk [options]                 Chat in this folder's workspace
        werk -p "<prompt>" [options]    One run, then exit with its result
        werk <command> [options]
 
 n8n Werk in the terminal: the app's host, threads, settings and account.
 
 Commands:
-  threads [--all]             Recent threads in this folder's project (every project with --all)
+  threads [--all]             Recent threads in this folder's workspace (every workspace with --all)
   resume <id>                 Carry on a thread in the terminal
   bots                        List bots
   mcp                         List MCP servers
@@ -111,7 +111,7 @@ Commands:
 
 Options:
   -p, --prompt <text>         Prompt to run (reads stdin when omitted and piped)
-  --cwd <dir>                 Project folder (default: current directory)
+  --cwd <dir>                 Workspace folder (default: current directory)
   --model <name>              The thread's model, by name or id (default: WERK_MODEL, else the app's);
                               -p adds a <provider>/<model> it doesn't have, keyed by the
                               provider's env var (e.g. ANTHROPIC_API_KEY)

@@ -88,8 +88,8 @@ export function ProjectMemorySaved({
         data-memory-saved={count}
         className="cursor-pointer transition-[color] duration-(--duration-fast) hover:text-ink"
         onClick={() => {
-          selectGroup(scope.projectId, scope.groupId);
-          openGroupPage(scope.projectId, false, 'Memory');
+          selectGroup(scope.workspaceId, scope.groupId);
+          openGroupPage(scope.workspaceId, false, 'Memory');
         }}
       >
         Remembered {count} {count === 1 ? 'thing' : 'things'} in{' '}
@@ -195,6 +195,7 @@ export function ProjectMemoryCard({proposalId}: {proposalId: string}) {
           </p>
         ) : (
           <textarea
+            dir="auto"
             ref={field}
             aria-label="Memory"
             value={text}

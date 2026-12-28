@@ -122,7 +122,7 @@ export function plan({
   const labelled =
     !userChose &&
     (label?.about === 'user' ||
-      label?.about === 'project' ||
+      label?.about === 'workspace' ||
       (label?.about === 'system' && label.system))
       ? label!.about
       : undefined;

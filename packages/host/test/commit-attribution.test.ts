@@ -62,7 +62,7 @@ async function setup() {
 
   settings.update({commitAttribution: true, defaultModelId: modelId});
 
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'app',
     sources: [{kind: 'folder', path: app}],
   });
@@ -81,7 +81,7 @@ async function setup() {
 
   store.setActive(project.id, thread.id);
 
-  return {host, app, id: thread.id, projectId: project.id, modelId: modelId!};
+  return {host, app, id: thread.id, workspaceId: project.id, modelId: modelId!};
 }
 
 test('commitAttributionFor labels the thread model (Bifrost stripped, thread effort) and tracks subagents', async () => {
@@ -116,7 +116,7 @@ test('commitAttributionFor labels the thread model (Bifrost stripped, thread eff
 });
 
 test('UI commitStaged appends attribution trailers and spends the assisted credit', async () => {
-  const {host, app, id, projectId} = await setup();
+  const {host, app, id, workspaceId} = await setup();
 
   try {
     const tracker = host.context.commitAttributionFor(id);
@@ -151,9 +151,9 @@ test('UI commitStaged appends attribution trailers and spends the assisted credi
     // A checkout (Place) commit gets no trailers, even though a tracker exists.
     tracker.recordSubagent('Helper', 'low');
     writeFileSync(join(app, 'a.txt'), 'place\n');
-    await host.handlers.stagePaths({projectId, worktreeId: null}, ['a.txt']);
+    await host.handlers.stagePaths({workspaceId, worktreeId: null}, ['a.txt']);
     await host.handlers.commitStaged(
-      {projectId, worktreeId: null},
+      {workspaceId, worktreeId: null},
       'feat: place',
     );
 

@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@n8n-werk/protocol';
+import type {CoreEvent, ScriptStep} from '@n8n-werk/protocol';
 
 /** How much of each tool's input and output is kept: enough to check a fact read from it. */
 const INPUT_CHARS = 300;
@@ -9,7 +9,11 @@ const OUTPUT_CHARS = 1500;
  * MCP tool (named `<server>__<tool>` or called through `call_tool`), `web:<url>` for a fetch, `file:<path>` for a
  * read, `command:<cmd>` for a shell command. Undefined when it can't tell.
  */
-export function toolSource(tool: string, input: unknown): string | undefined {
+export function toolSource(
+  tool: string,
+  input: unknown,
+  scriptSteps?: readonly ScriptStep[],
+): string | undefined {
   const i = (input && typeof input === 'object' ? input : {}) as Record<
     string,
     unknown
@@ -17,6 +21,29 @@ export function toolSource(tool: string, input: unknown): string | undefined {
 
   const str = (k: string) =>
     typeof i[k] === 'string' ? (i[k] as string) : undefined;
+
+  if (tool === 'run_script' && scriptSteps?.length) {
+    const sources = new Set<string>();
+
+    for (const step of scriptSteps) {
+      if (!step.subject || step.status !== 'ok') continue;
+
+      if (step.tool === 'call_tool') {
+        const dot = step.subject.indexOf('.');
+        sources.add(
+          dot > 0
+            ? `mcp:${step.subject.slice(0, dot)}/${step.subject.slice(dot + 1)}`
+            : `mcp:${step.subject}`,
+        );
+      } else if (step.tool === 'read_file') {
+        sources.add(`file:${step.subject}`);
+      } else if (step.tool === 'run_command') {
+        sources.add(`command:${step.subject.slice(0, 200)}`);
+      }
+    }
+
+    if (sources.size === 1) return [...sources][0];
+  }
 
   if (tool === 'call_tool' && str('namespace'))
     return `mcp:${str('namespace')}/${str('tool') ?? ''}`.replace(/\/$/, '');
@@ -77,7 +104,9 @@ export function eventsTranscript(events: readonly CoreEvent[]): string {
 
       case 'tool.finished': {
         const call = calls.get(event.callId);
-        const from = call && toolSource(call.tool, call.input);
+        const from =
+          call && toolSource(call.tool, call.input, event.scriptSteps);
+
         const head = call
           ? `Tool ${call.tool}(${brief(call.input, INPUT_CHARS)})${from ? ` [from ${from}]` : ''}`
           : 'Tool';

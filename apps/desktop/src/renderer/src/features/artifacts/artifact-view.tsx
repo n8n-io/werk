@@ -1,8 +1,8 @@
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
+  isPreviewMessageSource,
   pageFrameUrl,
-  PREVIEW_SCHEME,
   type PreviewMessage,
   type PreviewPage,
   previewThumbUrl,
@@ -53,12 +53,14 @@ import {
 } from '@/components/ui/select';
 import {MobileSheet} from '@/features/mobile/mobile-sheet';
 import {
+  SidebarBackFooter,
   SidebarFrame,
   SidebarNav,
   SidebarScroll,
   SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
+import {focusPaneElement} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {local, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -552,7 +554,7 @@ function FitFrame({
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source === PREVIEW_SCHEME && msg.type === 'error')
+      if (isPreviewMessageSource(msg?.source) && msg.type === 'error')
         setError(msg.message);
     };
 
@@ -806,6 +808,7 @@ function VersionsPanel({
   onPick,
   onDraft,
   onBack,
+  showBack = true,
 }: {
   threadId: string;
   artifact: Artifact;
@@ -818,6 +821,7 @@ function VersionsPanel({
   onPick: (n: number, page: number) => void;
   onDraft?: (text: string) => void;
   onBack: () => void;
+  showBack?: boolean;
 }) {
   const page = v.pages[index]!;
   const several = v.pages.length > 1;
@@ -826,12 +830,6 @@ function VersionsPanel({
 
   return (
     <>
-      <div className="shrink-0 px-2 pb-2">
-        <SidebarNav onClick={onBack}>
-          <ChevronLeftIcon size={14} />
-          Back to chat
-        </SidebarNav>
-      </div>
       <SidebarScroll>
         {several && (
           <>
@@ -985,6 +983,7 @@ function VersionsPanel({
           </button>
         </div>
       )}
+      {showBack && <SidebarBackFooter label="Back to chat" onClick={onBack} />}
     </>
   );
 }
@@ -1276,7 +1275,7 @@ function PageArtifactView({
   // Unless something in the tab has it already: a press in the page's frame is what brought the focus here.
   useEffect(() => {
     if (focused && !root.current?.contains(document.activeElement))
-      root.current?.focus();
+      focusPaneElement(root.current);
   }, [focused]);
 
   const api = local();
@@ -1329,7 +1328,7 @@ function PageArtifactView({
 
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== PREVIEW_SCHEME) return;
+      if (!isPreviewMessageSource(msg?.source)) return;
       const frames = root.current?.querySelectorAll('iframe') ?? [];
       const from = [...frames].find(f => f.contentWindow === e.source);
       if (!from) return;
@@ -1481,6 +1480,7 @@ function PageArtifactView({
         if (isMobile) setVersionsOpen(false);
         onBack();
       }}
+      showBack={!isMobile}
     />
   );
 

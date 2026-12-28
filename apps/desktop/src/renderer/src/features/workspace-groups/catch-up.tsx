@@ -41,7 +41,7 @@ import {useActivity} from './use-activity';
 import {useProjectPrData} from './use-project-pr-data';
 
 interface Props {
-  projectId: string;
+  workspaceId: string;
   group: WorkspaceGroup;
   threads: ThreadSummary[];
   trees: Worktree[];
@@ -84,8 +84,11 @@ interface Visit {
   merges: Record<string, number>;
 }
 
-function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
-  const key = visitKey(projectId, group.id);
+function useUpdates(
+  {workspaceId, group, threads, trees}: Props,
+  open: boolean,
+) {
+  const key = visitKey(workspaceId, group.id);
   const [visit, setVisit] = useState<Visit>(() => {
     const saved = viewState.get(key) as Visit | number | undefined;
     if (saved && typeof saved === 'object') return saved;
@@ -97,8 +100,8 @@ function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
     if (!viewState.get(key)) viewState.set(key, visit.firstVisit);
   }, [key, visit.firstVisit]);
 
-  const last = viewState.get(lastThreadKey(projectId, group.id));
-  const {prs} = useProjectPrData(projectId, trees);
+  const last = viewState.get(lastThreadKey(workspaceId, group.id));
+  const {prs} = useProjectPrData(workspaceId, trees);
 
   const updates: Update[] = [];
   const asks: Ask[] = [];
@@ -108,7 +111,7 @@ function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
   const resume = idle.find(t => t.id === last) ?? idle.find(t => !t.unread);
 
   const {byId, error, reload} = useActivity(
-    projectId,
+    workspaceId,
     group.id,
     threads,
     open,
@@ -315,7 +318,7 @@ export function CatchUp(props: Props): ReactNode {
                   {questions.map(([key, batch]) => (
                     <QuestionPrompt
                       key={key}
-                      projectId={props.projectId}
+                      workspaceId={props.workspaceId}
                       groupId={props.group.id}
                       asks={batch}
                       reload={reload}
@@ -521,12 +524,12 @@ function UpdateRow({
 }
 
 function QuestionPrompt({
-  projectId,
+  workspaceId,
   groupId,
   asks,
   reload,
 }: {
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   asks: Ask[];
   reload: () => void;
@@ -563,7 +566,7 @@ function QuestionPrompt({
               </DialogDescription>
             </DialogHeader>
             <Questions
-              projectId={projectId}
+              workspaceId={workspaceId}
               groupId={groupId}
               asks={asks}
               onSent={() => {
@@ -579,12 +582,12 @@ function QuestionPrompt({
 }
 
 function Questions({
-  projectId,
+  workspaceId,
   groupId,
   asks,
   onSent,
 }: {
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   asks: Ask[];
   onSent: () => void;
@@ -604,7 +607,7 @@ function Questions({
 
     try {
       const out = await host.replyProjectQuestions(
-        projectId,
+        workspaceId,
         groupId,
         targets.map(a => ({
           threadId: a.thread.id,

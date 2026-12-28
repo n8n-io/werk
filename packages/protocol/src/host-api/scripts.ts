@@ -17,14 +17,14 @@ export type HookTrigger = (typeof HOOK_TRIGGERS)[number];
 export const HookTriggerSchema = z.enum(HOOK_TRIGGERS);
 
 /** A named command saved on a project that can be run on demand from the Scripts panel. */
-export interface ProjectScript {
+export interface WorkspaceScript {
   id: string;
   name: string;
   command: string;
 }
 
 /** A command saved on a project that runs automatically on a lifecycle event. */
-export interface ProjectHook {
+export interface WorkspaceHook {
   id: string;
   trigger: HookTrigger;
   command: string;
@@ -52,8 +52,8 @@ export interface ScriptRunState {
 
 /** Everything the Scripts right-panel tab shows for a checkout. */
 export interface ScriptsView {
-  scripts: ProjectScript[];
-  hooks: ProjectHook[];
+  scripts: WorkspaceScript[];
+  hooks: WorkspaceHook[];
   /** Keyed by script or hook id. */
   runs: Record<string, ScriptRunState>;
 }

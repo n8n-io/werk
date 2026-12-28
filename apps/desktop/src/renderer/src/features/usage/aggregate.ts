@@ -135,11 +135,11 @@ export function priceEntries(report: UsageReport): PricedEntry[] {
 /** Where the usage page looks: everything, or one bot, project or model. */
 export type UsageScope =
   | {kind: 'all'}
-  | {kind: 'bot' | 'project' | 'model'; id: string};
+  | {kind: 'bot' | 'workspace' | 'model'; id: string};
 
 /** Combinable filters across workspace/bot owner, model, and call kind. */
 export interface UsageFilters {
-  projectId?: string | null;
+  workspaceId?: string | null;
   botId?: string | null;
   modelName?: string | null;
   kind?: UsageKind | null;
@@ -147,27 +147,27 @@ export interface UsageFilters {
 
 export function hasActiveFilters(filters: UsageFilters): boolean {
   return Boolean(
-    filters.projectId || filters.botId || filters.modelName || filters.kind,
+    filters.workspaceId || filters.botId || filters.modelName || filters.kind,
   );
 }
 
 /**
- * Filters daily or hourly entries by combinable `projectId` / `botId`, `modelName`, and `kind`.
- * - `projectId`: narrows to that workspace's tasks (`e.projectId === projectId && !e.botId`).
+ * Filters daily or hourly entries by combinable `workspaceId` / `botId`, `modelName`, and `kind`.
+ * - `workspaceId`: narrows to that workspace's tasks (`e.workspaceId === workspaceId && !e.botId`).
  * - `botId`: narrows to that bot's calls (`e.botId === botId`).
  * - `modelName`: narrows both task and bot calls to that model (`(e.modelName || 'Unknown model') === modelName`).
  * - `kind`: narrows to that call kind (`kindOf(e.feature) === kind`).
  */
 export function filterUsageEntries<
-  E extends Pick<UsageEntry, 'botId' | 'projectId' | 'modelName' | 'feature'>,
+  E extends Pick<UsageEntry, 'botId' | 'workspaceId' | 'modelName' | 'feature'>,
 >(entries: readonly E[], filters: UsageFilters): E[] {
-  const {projectId, botId, modelName, kind} = filters;
-  if (!projectId && !botId && !modelName && !kind) return [...entries];
+  const {workspaceId, botId, modelName, kind} = filters;
+  if (!workspaceId && !botId && !modelName && !kind) return [...entries];
 
   return entries.filter(e => {
     if (botId && e.botId !== botId) return false;
 
-    if (projectId && (e.projectId !== projectId || Boolean(e.botId))) {
+    if (workspaceId && (e.workspaceId !== workspaceId || Boolean(e.botId))) {
       return false;
     }
 
@@ -183,13 +183,14 @@ export function filterUsageEntries<
 
 /** Filters daily or hourly entries to `scope`, keeping bot work separate from its workspace. */
 export function filterByScope<
-  E extends Pick<UsageEntry, 'botId' | 'projectId' | 'modelName'>,
+  E extends Pick<UsageEntry, 'botId' | 'workspaceId' | 'modelName'>,
 >(entries: readonly E[], scope: UsageScope): E[] {
   if (scope.kind === 'all') return [...entries];
 
   return entries.filter(e => {
     if (scope.kind === 'bot') return e.botId === scope.id;
-    if (scope.kind === 'project') return e.projectId === scope.id && !e.botId;
+    if (scope.kind === 'workspace')
+      return e.workspaceId === scope.id && !e.botId;
 
     return (e.modelName || 'Unknown model') === scope.id;
   });
@@ -491,7 +492,7 @@ export interface Breakdown {
   /** Bots' spend, which isn't in `projects`: a bot's conversation and the threads it started for itself. */
   bots: Slice[];
   projects: Slice[];
-  threads: (Slice & {projectId: string; botId?: string})[];
+  threads: (Slice & {workspaceId: string; botId?: string})[];
   calls: number;
   /** Calls on models without listed prices; their tokens aren't in the totals. */
   unpricedCalls: number;
@@ -559,7 +560,7 @@ function breakdownEntries<E extends UsageSample>(
   const projects = new Map<string, Slice>();
   const threads = new Map<
     string,
-    Slice & {projectId: string; botId?: string}
+    Slice & {workspaceId: string; botId?: string}
   >();
 
   const add = <K extends string, S extends Slice>(
@@ -630,7 +631,7 @@ function breakdownEntries<E extends UsageSample>(
 
     // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads. A
     // bot's work counts under the bot instead of the project its thread is in, so the two never add up to more.
-    const {projectId, botId} = e;
+    const {workspaceId, botId} = e;
     const threadId = e.threadId ?? '';
 
     if (botId)
@@ -643,11 +644,11 @@ function breakdownEntries<E extends UsageSample>(
         e.calls,
         e.usage,
       );
-    else if (projectId)
+    else if (workspaceId)
       add(
         projects,
-        () => emptySlice(projectId, names.project(projectId)),
-        projectId,
+        () => emptySlice(workspaceId, names.project(workspaceId)),
+        workspaceId,
         cost,
         planCost,
         e.calls,
@@ -658,7 +659,7 @@ function breakdownEntries<E extends UsageSample>(
       threads,
       () => ({
         ...emptySlice(threadId, names.thread(threadId)),
-        projectId: projectId ?? '',
+        workspaceId: workspaceId ?? '',
         ...(botId && {botId}),
       }),
       threadId,

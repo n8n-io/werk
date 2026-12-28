@@ -260,8 +260,8 @@ export function AgentTab({
     const verdict =
       rule.decision === 'allow' ? 'Always allowed' : 'Always denied';
 
-    if (rule.match.kind !== 'external' || !rule.match.project) return verdict;
-    const id = rule.match.project;
+    if (rule.match.kind !== 'external' || !rule.match.workspace) return verdict;
+    const id = rule.match.workspace;
 
     return `${verdict} in ${projects.find(p => p.id === id)?.name ?? 'a removed workspace'}`;
   };
@@ -360,7 +360,7 @@ export function AgentTab({
         <SettingsCard>
           <SettingsRow
             title="Start new threads in"
-            description="Where a new thread starts in a git workspace. You can still pick another place under the composer for one thread."
+            description="Where a new thread starts in a git workspace. A new worktree is made even when you're already in one. You can still pick another place under the composer for one thread."
           >
             <SettingsSelect
               title="Start new threads in"
@@ -530,44 +530,26 @@ export function AgentTab({
             />
           </SettingsRow>
           {keepAwake && (
-            <>
-              <SettingsRow
+            <SettingsRow
+              title="Keep this computer awake"
+              description="Keeps this computer and its screen awake so agents keep working while you're away."
+            >
+              <SettingsSelect
                 title="Keep this computer awake"
-                description="Stops it going to sleep on its own, so agents keep working while you're away."
-              >
-                <SettingsSelect
-                  title="Keep this computer awake"
-                  label={
-                    KEEP_AWAKE_MODES.find(m => m.value === keepAwake.mode)
-                      ?.label
-                  }
-                  value={keepAwake.mode}
-                  aria-label="Keep this computer awake"
-                  onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
-                  options={KEEP_AWAKE_MODES.map(m => ({
-                    value: m.value,
-                    label: m.label,
-                    description: m.description,
-                    icon: <m.icon size={12} />,
-                  }))}
-                />
-              </SettingsRow>
-              <SettingsRow
-                title="Keep screen on"
-                description={
-                  keepAwake.mode !== 'off' && keepAwake.keepDisplay
-                    ? 'Also prevents the display from turning off and locking while awake.'
-                    : 'Off by default so the screen still turns off and locks when unattended.'
+                label={
+                  KEEP_AWAKE_MODES.find(m => m.value === keepAwake.mode)?.label
                 }
-              >
-                <Switch
-                  checked={keepAwake.keepDisplay}
-                  disabled={keepAwake.mode === 'off'}
-                  onCheckedChange={keepDisplay => setKeepAwake({keepDisplay})}
-                  aria-label="Keep screen on"
-                />
-              </SettingsRow>
-            </>
+                value={keepAwake.mode}
+                aria-label="Keep this computer awake"
+                onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
+                options={KEEP_AWAKE_MODES.map(m => ({
+                  value: m.value,
+                  label: m.label,
+                  description: m.description,
+                  icon: <m.icon size={12} />,
+                }))}
+              />
+            </SettingsRow>
           )}
         </SettingsCard>
       </SettingsSection>

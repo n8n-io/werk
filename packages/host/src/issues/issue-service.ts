@@ -1,13 +1,16 @@
 import type {McpService} from '@n8n-werk/mcp';
 import type {InvokeArgs, InvokeResult} from '@n8n-werk/protocol/host-api/ipc';
+import type {TodoItem, TodoSourceId} from '@n8n-werk/protocol/host-api/todos';
 import type {
   BranchPr,
   IssueLinkSource,
   LinearIssue,
   LinearStatus,
+  LinkedTask,
   Placement,
-  ProjectIssues,
+  WorkspaceIssues,
   ProjectTicketPlan,
+  ThreadTaskLink,
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
@@ -25,9 +28,13 @@ import {
   asString,
   extractArray,
   extractLabels,
+  extractPlainRefs,
   mcpConnectionState,
   parseJsonLoose,
+  parsePlainRef,
+  TODO_ADAPTERS,
 } from '../todos/adapters';
+import {SOURCE_META} from '../todos/capabilities';
 import {placementOf, projectGitHubSlug} from '../worktrees/worktree-service';
 import {couldReplace, issueIdsIn, nextLink, parseIssueRef} from './issue-link';
 import {
@@ -65,13 +72,6 @@ const NOT_FOUND = /\bnot found\b|\bdoes not exist\b/i;
 function isNotFoundError(msg: string | undefined): boolean {
   return Boolean(msg && NOT_FOUND.test(msg) && !/\btool\b/i.test(msg));
 }
-
-/** What's shown when Linear can't be asked: nothing, and no error. */
-const disconnected = (): ProjectIssues => ({
-  issues: {},
-  statuses: {},
-  connected: false,
-});
 
 type IssueContext = Pick<
   AppContext,
@@ -148,12 +148,21 @@ export interface IssueService {
   groupLinearIssues(
     ...args: InvokeArgs<'groupLinearIssues'>
   ): Promise<InvokeResult<'groupLinearIssues'>>;
-  getProjectIssues(
-    projectId: string,
+  getWorkspaceIssues(
+    workspaceId: string,
     placement?: Placement,
     include?: readonly string[],
-  ): Promise<ProjectIssues>;
+  ): Promise<WorkspaceIssues>;
   setThreadIssue(threadId: string, issue: string | null): void;
+  linkThreadTask(
+    threadId: string,
+    input: {source?: TodoSourceId; ref: string; key?: string},
+  ): Promise<void>;
+  unlinkThreadTask(
+    threadId: string,
+    source: TodoSourceId,
+    id: string,
+  ): Promise<void>;
   listRecentIssues(query?: string): Promise<LinearIssue[]>;
 }
 
@@ -194,7 +203,7 @@ class Expiring<T> {
 /**
  * Links threads to Linear issues and reads those issues, through the Linear MCP connection the Todos feature uses. It
  * only reads Linear. Links found automatically are saved when a project's issues are asked for (see
- * `getProjectIssues`); the renderer asks about once a minute while the window is focused.
+ * `getWorkspaceIssues`); the renderer asks about once a minute while the window is focused.
  */
 export function issueService(
   ctx: IssueContext,
@@ -207,8 +216,16 @@ export function issueService(
 
   const statuses = new Expiring<LinearStatus[]>(STATUSES_MS, now);
   const recent = new Expiring<LinearIssue[]>(RECENT_MS, now);
+  const plainTasks = new Expiring<LinkedTask | null>(ISSUE_MS, now, v =>
+    v === null ? MISSING_ISSUE_MS : ISSUE_MS,
+  );
+
   /** Candidate issue IDs in the first message of threads already read, so each is read once per run of the host. */
   const firstMessageIds = new Map<string, readonly string[]>();
+  const firstMessagePlainRefs = new Map<
+    string,
+    readonly {id: string; key?: string}[]
+  >();
 
   const {linear, call, projectPages, server} = linearReader(ctx);
 
@@ -386,66 +403,345 @@ export function issueService(
     return changed.some(Boolean);
   }
 
-  const getProjectIssues: IssueService['getProjectIssues'] = async (
-    projectId,
+  function todoToLinkedTask(item: TodoItem): LinkedTask {
+    return {
+      source: item.source,
+      id: item.externalId ?? item.id,
+      key:
+        item.key ??
+        (item.source === 'local'
+          ? item.title.slice(0, 22)
+          : (item.externalId ?? item.id).slice(0, 14)),
+      title: item.title,
+      ...(item.url ? {url: item.url} : {}),
+      ...(item.remoteStatus
+        ? {
+            status: {
+              name: item.remoteStatus.label,
+              type: item.remoteStatus.type,
+            },
+          }
+        : item.completed
+          ? {status: {name: 'Done', type: 'completed'}}
+          : {}),
+      ...(item.assignee ? {assignee: item.assignee} : {}),
+      ...(item.priority ? {priority: item.priority} : {}),
+      ...(item.labels?.length ? {labels: item.labels} : {}),
+      ...(item.notes ? {notes: item.notes} : {}),
+      ...(item.sourceMeta?.plain ? {plain: item.sourceMeta.plain} : {}),
+    };
+  }
+
+  function plainMcp(): McpService | undefined {
+    const mcp = ctx.mcpService;
+    const srv =
+      typeof ctx.todos?.plainServer === 'function'
+        ? ctx.todos.plainServer()
+        : 'plain';
+
+    if (!mcp || mcpConnectionState(mcp, srv) !== 'connected') return undefined;
+
+    return mcp;
+  }
+
+  async function fetchPlainTask(id: string): Promise<LinkedTask | null> {
+    const mcp = plainMcp();
+    if (!mcp) return null;
+    const config =
+      ctx.todos?.configFor('plain') ?? SOURCE_META.plain.defaultConfig;
+
+    const found = await plainTasks.get(id, async () => {
+      let rec;
+
+      try {
+        rec = await TODO_ADAPTERS.plain.fetchById?.(mcp, config, id);
+      } catch {
+        // Transient/auth error: return undefined so Expiring doesn't cache null for 30 min.
+        return undefined;
+      }
+
+      if (!rec) return null;
+
+      return {
+        source: 'plain',
+        id: rec.externalId,
+        key: rec.key ?? id,
+        title: rec.title,
+        ...(rec.url ? {url: rec.url} : {}),
+        ...(rec.remoteStatus
+          ? {
+              status: {
+                name: rec.remoteStatus.label,
+                type: rec.remoteStatus.type,
+              },
+            }
+          : {}),
+        ...(rec.assignee ? {assignee: rec.assignee} : {}),
+        ...(rec.priority ? {priority: rec.priority} : {}),
+        ...(rec.labels?.length ? {labels: rec.labels} : {}),
+        ...(rec.notes ? {notes: rec.notes} : {}),
+        ...(rec.sourceMeta?.plain ? {plain: rec.sourceMeta.plain} : {}),
+      };
+    });
+
+    return found ?? null;
+  }
+
+  async function reconcilePlainLinks(
+    threads: readonly ThreadMeta[],
+  ): Promise<boolean> {
+    const mcp = plainMcp();
+    if (!mcp) return false;
+    let changed = false;
+
+    for (const t of threads) {
+      if (t.updatedAt <= 0) continue;
+      let refs = firstMessagePlainRefs.get(t.id);
+
+      if (!refs) {
+        if (now() - t.updatedAt > MESSAGE_SCAN_WINDOW_MS) {
+          refs = [];
+          firstMessagePlainRefs.set(t.id, refs);
+        } else {
+          const events = await ctx.threads.peekEvents(t.id);
+          const firstTurn = events.find(e => e.type === 'turn.started');
+          if (!firstTurn) continue;
+          refs = extractPlainRefs(firstTurn.text).slice(0, MAX_CANDIDATES);
+          firstMessagePlainRefs.set(t.id, refs);
+        }
+      }
+
+      const realPlainKey = (k?: string): string | undefined =>
+        k && /^T-\d+$/i.test(k) ? k.toUpperCase() : undefined;
+
+      const matchesRef = (
+        l: ThreadTaskLink,
+        id: string,
+        key?: string,
+      ): boolean => {
+        if (l.source !== 'plain') return false;
+        if (l.id === id) return true;
+        const rk = realPlainKey(key);
+        const lk = realPlainKey(l.key);
+
+        return Boolean(
+          (rk && lk && rk === lk) ||
+          (rk && l.id.toUpperCase() === rk) ||
+          (lk && id.toUpperCase() === lk),
+        );
+      };
+
+      for (const ref of refs) {
+        const current = ctx.store.thread(t.id)?.links ?? t.links ?? [];
+        if (current.some(l => matchesRef(l, ref.id, ref.key))) continue;
+        const resolved = await fetchPlainTask(ref.id);
+        if (!resolved) continue;
+        // Re-check latest links after await so concurrent unlinks/tombstones stick.
+        const latest = ctx.store.thread(t.id)?.links ?? [];
+
+        if (
+          latest.some(
+            l =>
+              matchesRef(l, ref.id, ref.key) ||
+              matchesRef(l, resolved.id, resolved.key),
+          )
+        ) {
+          continue;
+        }
+
+        const nextLinks: ThreadTaskLink[] = [
+          ...latest,
+          {
+            source: 'plain',
+            id: resolved.id,
+            key: resolved.key,
+            origin: 'message',
+          },
+        ];
+
+        ctx.store.updateThread(t.id, {links: nextLinks});
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  async function resolveLinkedTasks(
+    threads: readonly ThreadMeta[],
+  ): Promise<Record<string, LinkedTask>> {
+    const out: Record<string, LinkedTask> = {};
+    const todos =
+      typeof ctx.todos?.snapshot === 'function'
+        ? ctx.todos.snapshot().tasks
+        : [];
+
+    const threadIds = new Set(threads.map(t => t.id));
+
+    // 1. Any TodoItem linked to a thread in this project.
+    for (const item of todos) {
+      if (item.source === 'linear') continue;
+
+      if (item.linkedThreadId && threadIds.has(item.linkedThreadId)) {
+        const linked = todoToLinkedTask(item);
+        out[`${linked.source}:${linked.id}`] = linked;
+        out[`${item.source}:${item.id}`] = linked;
+      }
+    }
+
+    // 2. Explicit/auto-detected ThreadMeta.links across all non-Linear sources.
+    const plainToFetch = new Set<string>();
+
+    for (const t of threads) {
+      for (const link of t.links ?? []) {
+        if (link.unlinked || link.source === 'linear') continue;
+        const mapKey = `${link.source}:${link.id}`;
+        if (out[mapKey]) continue;
+        const todo =
+          todos.find(
+            item =>
+              item.source === link.source &&
+              (item.id === link.id ||
+                item.externalId === link.id ||
+                (item.key && item.key.toLowerCase() === link.id.toLowerCase())),
+          ) ??
+          (typeof ctx.todos?.getTask === 'function'
+            ? ctx.todos.getTask(link.id, link.source)
+            : null);
+
+        if (todo) {
+          out[mapKey] = todoToLinkedTask(todo);
+        } else if (link.source === 'plain') {
+          plainToFetch.add(link.id);
+        }
+      }
+    }
+
+    if (plainToFetch.size > 0) {
+      await mapLimit([...plainToFetch], CONCURRENCY, async id => {
+        const resolved = await fetchPlainTask(id);
+
+        if (resolved) {
+          out[`plain:${id}`] = resolved;
+          out[`plain:${resolved.id}`] = resolved;
+        }
+      });
+    }
+
+    return out;
+  }
+
+  const getWorkspaceIssues: IssueService['getWorkspaceIssues'] = async (
+    workspaceId,
     placement = 'local',
     include = [],
   ) => {
-    const p = ctx.store.project(projectId);
+    const p = ctx.store.workspace(workspaceId);
     if (!p) throw new ProjectNotFoundError();
-
-    const mcp = linear();
-    if (!mcp) return disconnected();
-    const keys = await teamKeys(mcp);
-    if (!keys) return disconnected();
 
     const own = () =>
       ctx.store.threads.filter(
         t =>
-          t.projectId === projectId &&
+          t.workspaceId === workspaceId &&
           t.placement === placement &&
           !t.reviewOf &&
           !t.archivedAt,
       );
 
-    if (
-      await reconcile(mcp, own(), p.worktrees ?? [], projectGitHubSlug(p), keys)
-    )
-      ctx.broadcastWorkspace();
+    let broadcast = false;
+    if (await reconcilePlainLinks(own())) broadcast = true;
 
-    // Archived threads aren't read on every poll; the renderer names the one whose Issue tab is open.
-    const ids = [
-      ...new Set([
-        ...own().flatMap(t => (t.issue?.id ? [t.issue.id] : [])),
-        ...include.flatMap(ref => parseIssueRef(ref) ?? []),
-      ]),
-    ];
+    const mcp = linear();
+    const keys = mcp ? await teamKeys(mcp) : undefined;
 
-    // Keyed by the ID asked for: an issue moved to another team answers to its old ID with a new one.
-    const fetched = (
-      await mapLimit(
-        ids,
-        CONCURRENCY,
-        async id => [id, await issue(mcp, id)] as const,
+    let issuesMap: Record<string, LinearIssue> = {};
+    let statusesMap: Record<string, LinearStatus[]> = {};
+    let connected = false;
+
+    if (mcp && keys) {
+      connected = true;
+      if (
+        await reconcile(
+          mcp,
+          own(),
+          p.worktrees ?? [],
+          projectGitHubSlug(p),
+          keys,
+        )
       )
-    ).filter((e): e is readonly [string, LinearIssue] => Boolean(e[1]));
+        broadcast = true;
 
-    const teamList = [...new Set(fetched.map(([, i]) => i.team.key))];
-    const lists = await mapLimit(teamList, CONCURRENCY, team =>
-      teamStatuses(mcp, team),
-    );
+      // Archived threads aren't read on every poll; the renderer names the one whose Tasks tab is open.
+      const extraArchived = include
+        .filter(ref => ref.startsWith('thread:'))
+        .map(ref => ctx.store.thread(ref.slice('thread:'.length)))
+        .filter(
+          (t): t is ThreadMeta =>
+            Boolean(t) &&
+            t!.workspaceId === workspaceId &&
+            t!.placement === placement &&
+            Boolean(t!.archivedAt),
+        );
+
+      const ids = [
+        ...new Set([
+          ...own().flatMap(t => (t.issue?.id ? [t.issue.id] : [])),
+          ...extraArchived.flatMap(t => (t.issue?.id ? [t.issue.id] : [])),
+          ...include.flatMap(ref =>
+            ref.startsWith('thread:') ? [] : (parseIssueRef(ref) ?? []),
+          ),
+        ]),
+      ];
+
+      // Keyed by the ID asked for: an issue moved to another team answers to its old ID with a new one.
+      const fetched = (
+        await mapLimit(
+          ids,
+          CONCURRENCY,
+          async id => [id, await issue(mcp, id)] as const,
+        )
+      ).filter((e): e is readonly [string, LinearIssue] => Boolean(e[1]));
+
+      const teamList = [...new Set(fetched.map(([, i]) => i.team.key))];
+      const lists = await mapLimit(teamList, CONCURRENCY, team =>
+        teamStatuses(mcp, team),
+      );
+
+      issuesMap = Object.fromEntries(fetched);
+      statusesMap = Object.fromEntries(
+        teamList.flatMap((team, i) => (lists[i] ? [[team, lists[i]]] : [])),
+      );
+    }
+
+    if (broadcast) ctx.broadcastWorkspace();
+
+    const extraArchivedForTasks = include
+      .filter(ref => ref.startsWith('thread:'))
+      .map(ref => ctx.store.thread(ref.slice('thread:'.length)))
+      .filter(
+        (t): t is ThreadMeta =>
+          Boolean(t) &&
+          t!.workspaceId === workspaceId &&
+          t!.placement === placement &&
+          Boolean(t!.archivedAt),
+      );
+
+    const linkedTasks = await resolveLinkedTasks([
+      ...own(),
+      ...extraArchivedForTasks,
+    ]);
 
     return {
-      issues: Object.fromEntries(fetched),
-      statuses: Object.fromEntries(
-        teamList.flatMap((team, i) => (lists[i] ? [[team, lists[i]]] : [])),
-      ),
-      connected: true,
+      issues: issuesMap,
+      statuses: statusesMap,
+      connected,
+      ...(Object.keys(linkedTasks).length > 0 ? {linkedTasks} : {}),
     };
   };
 
   const setThreadIssue: IssueService['setThreadIssue'] = (threadId, input) => {
-    if (!ctx.store.thread(threadId)) throw new Error('Thread not found.');
+    const meta = ctx.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
     const id = input === null ? null : parseIssueRef(input);
 
     if (input !== null && !id)
@@ -453,9 +749,152 @@ export function issueService(
         'Give a Linear issue ID, like ENG-123, or a link to the issue.',
       );
 
+    const prevLinearId = meta.issue?.id ?? null;
+    const existing = (meta.links ?? []).filter(l => l.source !== 'linear');
+    const nextLinks: ThreadTaskLink[] = id
+      ? [...existing, {source: 'linear', id, key: id, origin: 'user'}]
+      : existing;
+
     ctx.store.updateThread(threadId, {
       issue: {id, source: 'user', ...(id ? {provider: 'linear'} : {})},
+      ...(meta.links || id ? {links: nextLinks} : {}),
     });
+
+    if (typeof ctx.todos?.clearOverlayLink === 'function') {
+      if (id === null) {
+        void ctx.todos.clearOverlayLink(threadId, 'linear');
+      } else if (prevLinearId && prevLinearId !== id) {
+        // Clear any previous Linear overlay on this thread (even if absent from remoteCache) while keeping the newly set issue if it is already linked.
+        void ctx.todos.clearOverlayLink(threadId, 'linear', undefined, id);
+      }
+    }
+
+    ctx.broadcastWorkspace();
+  };
+
+  const linkThreadTask: IssueService['linkThreadTask'] = async (
+    threadId,
+    input,
+  ) => {
+    const meta = ctx.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
+    const raw = input.ref.trim();
+
+    // 1. Existing TodoItem by ID (scoped to input.source when provided).
+    const existingTodo =
+      typeof ctx.todos?.getTask === 'function'
+        ? ctx.todos.getTask(raw, input.source)
+        : null;
+
+    if (
+      existingTodo &&
+      (!input.source || input.source === existingTodo.source)
+    ) {
+      await ctx.todos!.linkThread(existingTodo.id, threadId);
+
+      return;
+    }
+
+    // 2. Plain thread ref / URL (checked before Linear so Plain's T-NNN short refs don't get misclassified as Linear).
+    const plainRef =
+      !input.source || input.source === 'plain' ? parsePlainRef(raw) : null;
+
+    if (plainRef) {
+      const resolved = await fetchPlainTask(plainRef.id);
+      const latestMeta = ctx.store.thread(threadId);
+      if (!latestMeta) throw new Error('Thread not found.');
+      const id = resolved?.id ?? plainRef.id;
+      const key = resolved?.key ?? input.key ?? plainRef.key ?? id;
+      const existing = (latestMeta.links ?? []).filter(
+        l => !(l.source === 'plain' && (l.id === id || l.id === plainRef.id)),
+      );
+
+      ctx.store.updateThread(threadId, {
+        links: [...existing, {source: 'plain', id, key, origin: 'user'}],
+      });
+
+      ctx.broadcastWorkspace();
+
+      return;
+    }
+
+    // 3. Linear issue ref / URL.
+    const linearId =
+      !input.source || input.source === 'linear' ? parseIssueRef(raw) : null;
+
+    if (linearId) {
+      setThreadIssue(threadId, linearId);
+
+      return;
+    }
+
+    // 4. Explicit source + ref fallback.
+    if (input.source) {
+      const existing = (meta.links ?? []).filter(
+        l => !(l.source === input.source && l.id === raw),
+      );
+
+      ctx.store.updateThread(threadId, {
+        links: [
+          ...existing,
+          {
+            source: input.source,
+            id: raw,
+            ...(input.key ? {key: input.key} : {}),
+            origin: 'user',
+          },
+        ],
+      });
+
+      ctx.broadcastWorkspace();
+
+      return;
+    }
+
+    throw new Error(
+      'Give a Linear issue ID/link, a Plain thread ID/link, or pick an existing task.',
+    );
+  };
+
+  const unlinkThreadTask: IssueService['unlinkThreadTask'] = async (
+    threadId,
+    source,
+    id,
+  ) => {
+    const meta = ctx.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
+
+    if (source === 'linear') {
+      setThreadIssue(threadId, null);
+
+      return;
+    }
+
+    const removed = (meta.links ?? []).find(
+      l => l.source === source && l.id === id,
+    );
+
+    const existing = (meta.links ?? []).filter(
+      l => !(l.source === source && l.id === id),
+    );
+
+    const nextLinks: ThreadTaskLink[] = [
+      ...existing,
+      {
+        source,
+        id,
+        ...(removed?.key ? {key: removed.key} : {}),
+        origin: 'user',
+        unlinked: true,
+      },
+    ];
+
+    ctx.store.updateThread(threadId, {links: nextLinks});
+
+    // Also clear matching TodoItem overlay if it points to this thread.
+    if (typeof ctx.todos?.clearOverlayLink === 'function') {
+      await ctx.todos.clearOverlayLink(threadId, source, id);
+    }
 
     ctx.broadcastWorkspace();
   };
@@ -483,10 +922,10 @@ export function issueService(
   };
 
   const groupLinearIssues: IssueService['groupLinearIssues'] = async (
-    projectId,
+    workspaceId,
     input,
   ) => {
-    if (!ctx.store.project(projectId)) throw new ProjectNotFoundError();
+    if (!ctx.store.workspace(workspaceId)) throw new ProjectNotFoundError();
     const mcp = linear();
     if (!mcp)
       throw new Error(
@@ -557,8 +996,10 @@ export function issueService(
   };
 
   return {
-    getProjectIssues,
+    getWorkspaceIssues,
     setThreadIssue,
+    linkThreadTask,
+    unlinkThreadTask,
     listRecentIssues,
     groupLinearIssues,
   };
@@ -591,10 +1032,10 @@ export function snapshotComplete(snapshot: LinearSnapshot): boolean {
 
 function planGroup(
   ctx: Pick<PlanContext, 'store'>,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ) {
-  const workspace = ctx.store.project(projectId);
+  const workspace = ctx.store.workspace(workspaceId);
   if (!workspace) throw new ProjectNotFoundError();
   const group = workspace.groups?.find(g => g.id === groupId);
   if (!group && groupId !== 'default')
@@ -606,30 +1047,30 @@ function planGroup(
 /** Deliberately bypass background caches and thread reconciliation on launch. */
 export async function ticketPlan(
   ctx: PlanContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   selectedIds?: string[],
 ): Promise<ProjectTicketPlan> {
   const snapshot = await fetchLinearSnapshot(
     ctx,
-    projectId,
+    workspaceId,
     groupId,
     selectedIds,
   );
 
-  return planFromSnapshot(ctx, projectId, groupId, snapshot);
+  return planFromSnapshot(ctx, workspaceId, groupId, snapshot);
 }
 
 export async function validateProjectTicket(
   ctx: PlanContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   id: string,
 ): Promise<LinearIssue> {
-  const snapshot = await fetchLinearSnapshot(ctx, projectId, groupId, [id]);
+  const snapshot = await fetchLinearSnapshot(ctx, workspaceId, groupId, [id]);
   const ticket = planFromSnapshot(
     ctx,
-    projectId,
+    workspaceId,
     groupId,
     snapshot,
   ).tickets.find(t => t.issue.id === id);
@@ -646,11 +1087,11 @@ export async function validateProjectTicket(
 
 export async function fetchLinearSnapshot(
   ctx: PlanContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   selectedIds?: string[],
 ): Promise<LinearSnapshot> {
-  const group = planGroup(ctx, projectId, groupId);
+  const group = planGroup(ctx, workspaceId, groupId);
   const snapshot: LinearSnapshot = {
     projects: [],
     details: [],
@@ -682,12 +1123,12 @@ export async function fetchLinearSnapshot(
     return snapshot;
   }
 
-  const projectIds = [...new Set(group.linearProjectIds)];
-  if (projectIds.length > MAX_PROJECTS)
+  const workspaceIds = [...new Set(group.linearProjectIds)];
+  if (workspaceIds.length > MAX_PROJECTS)
     warnings.push(
       `Only the first ${MAX_PROJECTS} Linear projects were checked.`,
     );
-  const linked = await mapLimit(projectIds, CONCURRENCY, async id => {
+  const linked = await mapLimit(workspaceIds, CONCURRENCY, async id => {
     const project = await call(mcp, 'get_project', {query: id})
       .then(raw => {
         const row = asRecord(raw);
@@ -865,11 +1306,11 @@ export function linksFromSnapshot(
 
 export function planFromSnapshot(
   ctx: Pick<PlanContext, 'store'>,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   snapshot: LinearSnapshot,
 ): ProjectTicketPlan {
-  const group = planGroup(ctx, projectId, groupId);
+  const group = planGroup(ctx, workspaceId, groupId);
   if (!group) return {projects: [], tickets: [], warnings: []};
   const {details} = snapshot;
   const warnings = [...snapshot.warnings];
@@ -879,7 +1320,7 @@ export function planFromSnapshot(
 
   // Revalidate the exact project context the launcher will include alongside the ticket.
   const scope = revisionJson({
-    projectId,
+    workspaceId,
     groupId,
     name: group.name,
     goal: group.description,

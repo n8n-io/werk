@@ -48,7 +48,7 @@ test("diffs count each file's changed lines, for a project folder inside a repos
   });
 
   const store = host.context.store;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'app',
     sources: [{kind: 'folder', path: app}],
   });

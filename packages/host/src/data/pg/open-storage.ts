@@ -218,11 +218,12 @@ function looksLikePgCluster(pgDir: string): boolean {
 
 interface ThreadRow {
   id: string;
+  workspaceId?: string;
   projectId?: string;
   updatedAt?: number;
 }
 
-interface ProjectRow {
+interface WorkspaceRow {
   id: string;
 }
 
@@ -273,7 +274,7 @@ async function readCurrentPgSnapshot(
 ): Promise<{
   preInUseLatest: number;
   postInUse: PostInUsePayload[];
-  projectsById: Map<string, ProjectRow>;
+  workspacesById: Map<string, WorkspaceRow>;
 }> {
   const {sql, db} = await openClusterStorage(pgDir, dataDir);
 
@@ -292,11 +293,14 @@ async function readCurrentPgSnapshot(
         : currentThreads.filter(t => updatedAtMs(t) > inUseAtMs);
 
     if (postThreads.length === 0) {
-      return {preInUseLatest, postInUse: [], projectsById: new Map()};
+      return {preInUseLatest, postInUse: [], workspacesById: new Map()};
     }
 
-    const projects = (await db.workspace.load('projects')) as ProjectRow[];
-    const projectsById = new Map(projects.map(p => [p.id, p]));
+    const workspaces = (await db.workspace.load(
+      'workspaces',
+    )) as WorkspaceRow[];
+
+    const workspacesById = new Map(workspaces.map(p => [p.id, p]));
     const postInUse: PostInUsePayload[] = [];
 
     for (const thread of postThreads) {
@@ -308,7 +312,7 @@ async function readCurrentPgSnapshot(
       });
     }
 
-    return {preInUseLatest, postInUse, projectsById};
+    return {preInUseLatest, postInUse, workspacesById};
   } finally {
     await sql.close().catch(() => {});
   }
@@ -320,7 +324,7 @@ async function inspectAndMergeSetAside(
   snapshot: {
     preInUseLatest: number;
     postInUse: PostInUsePayload[];
-    projectsById: Map<string, ProjectRow>;
+    workspacesById: Map<string, WorkspaceRow>;
   },
 ): Promise<{shouldRestore: boolean; merged: number}> {
   const {sql, db} = await openClusterStorage(setAsideDir, dataDir);
@@ -359,20 +363,23 @@ async function inspectAndMergeSetAside(
           ),
       });
 
-      const asideProjects = (await txDb.workspace.load(
-        'projects',
-      )) as ProjectRow[];
+      const asideWorkspaces = (await txDb.workspace.load(
+        'workspaces',
+      )) as WorkspaceRow[];
 
-      const asideProjectIds = new Set(asideProjects.map(p => p.id));
-      const addedProjects: ProjectRow[] = [];
+      const asideWorkspaceIds = new Set(asideWorkspaces.map(p => p.id));
+      const addedWorkspaces: WorkspaceRow[] = [];
 
       for (const {thread} of toMerge) {
-        if (!thread.projectId || asideProjectIds.has(thread.projectId))
-          continue;
-        const project = snapshot.projectsById.get(thread.projectId);
-        if (!project) continue;
-        asideProjectIds.add(project.id);
-        addedProjects.push(project);
+        const wsId =
+          thread.workspaceId ?? (thread as {projectId?: string}).projectId;
+
+        if (!wsId || asideWorkspaceIds.has(wsId)) continue;
+        const workspace = snapshot.workspacesById.get(wsId);
+
+        if (!workspace) continue;
+        asideWorkspaceIds.add(workspace.id);
+        addedWorkspaces.push(workspace);
       }
 
       const mergedOrder = asideThreads.map(t => t.id);
@@ -382,14 +389,14 @@ async function inspectAndMergeSetAside(
       }
 
       await txDb.workspace.write({
-        ...(addedProjects.length > 0
+        ...(addedWorkspaces.length > 0
           ? {
-              projects: {
-                put: addedProjects,
+              workspaces: {
+                put: addedWorkspaces,
                 delete: [],
                 order: [
-                  ...asideProjects.map(p => p.id),
-                  ...addedProjects.map(p => p.id),
+                  ...asideWorkspaces.map(p => p.id),
+                  ...addedWorkspaces.map(p => p.id),
                 ],
               },
             }
@@ -502,7 +509,7 @@ async function maybeRecoverSetAside(dataDir: string): Promise<void> {
 
 async function clearDatabase(db: PgStorage, sql = db.sql): Promise<void> {
   await sql.exec(
-    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, memories, memory_proposals, scratchpad_pads, scratchpad_entries',
+    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, thread_runs, thread_log_entries, thread_inbox, memories, memory_proposals, scratchpad_pads, scratchpad_entries',
   );
 
   await sql.query(

@@ -19,7 +19,7 @@ const UNOWNED = new Set<UsageRecord['feature']>(['memory.dream', 'skills']);
 
 /** The bot a call is for, from whose thread and project it was: absent when it's no bot's. */
 export type BotOf = (
-  call: Pick<UsageRecord, 'threadId' | 'projectId'>,
+  call: Pick<UsageRecord, 'threadId' | 'workspaceId'>,
 ) => string | undefined;
 
 /** Bump to import threads' logs again, e.g. after fixing how they're read. */
@@ -38,7 +38,10 @@ function importMarker(text: string | undefined): {version?: number} | null {
 }
 
 /** Bump when the monthly usage cache format changes. */
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
+
+/** A month's file of calls, e.g. `usage/2026-12.jsonl`. */
+const MONTH_STREAM = /^usage\/\d{4}-\d{2}\.jsonl$/;
 
 interface MonthCache {
   v: number;
@@ -62,7 +65,7 @@ function cacheNameFor(stream: string): string {
 
 function scopeKeyOf(e: {
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -71,7 +74,7 @@ function scopeKeyOf(e: {
 }): string {
   return [
     e.threadId ?? '',
-    e.projectId ?? '',
+    e.workspaceId ?? '',
     e.botId ?? '',
     e.feature,
     e.modelId,
@@ -83,7 +86,7 @@ function scopeKeyOf(e: {
 function entryKey(e: {
   day: string;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -96,7 +99,7 @@ function entryKey(e: {
 function hourlyKey(e: {
   hourStartMs: number;
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   botId?: string;
   feature: UsageRecord['feature'];
   modelId: string;
@@ -196,7 +199,10 @@ export class UsageLedger {
   private readonly streamVersions = new Map<string, number>();
   private readonly divergedStreams = new Set<string>();
   private readonly dirtyStreams = new Set<string>();
+  /** Calls counted in memory whose line isn't written yet, so a reload of their month can't drop them. */
+  private readonly unwritten = new Set<UsageRecord>();
   private flushTimer: NodeJS.Timeout | undefined;
+  private closed = false;
   private readonly listeners = new Set<
     (spend: ThreadSpend, call: UsageRecord) => void
   >();
@@ -238,6 +244,7 @@ export class UsageLedger {
     this.addTo(r, cutoff, bucket.entries, bucket.hourlyEntries, bucket.spends);
     this.pruneHourly(cutoff);
     if (r.threadId) this.emit(r.threadId, r);
+    this.unwritten.add(r);
 
     const next = this.pendingWrite.then(async () => {
       try {
@@ -265,6 +272,8 @@ export class UsageLedger {
         this.divergedStreams.add(stream);
         this.streamVersions.delete(stream);
         console.warn(`Couldn't record a model call: ${(err as Error).message}`);
+      } finally {
+        this.unwritten.delete(r);
       }
     });
 
@@ -273,6 +282,42 @@ export class UsageLedger {
 
   async flush(): Promise<void> {
     await this.pendingWrite;
+  }
+
+  /** Finishes what is being written. A view that is still being built, or sync, mustn't start reading after it. */
+  async close(): Promise<void> {
+    await this.flush();
+    this.closed = true;
+    // A reload asked for meanwhile saves the month's cache when it's done.
+    await this.flush();
+    clearTimeout(this.flushTimer);
+    await this.loading;
+  }
+
+  /**
+   * Reads months' files again after something else replaced them, e.g. sync bringing in calls made on another computer
+   * or before this copy of the app started. Without it the totals stay as they were first read until a relaunch. Streams
+   * that aren't a month's calls are ignored; calls recorded meanwhile are kept.
+   */
+  async reload(streams: readonly string[]): Promise<void> {
+    const months = [...new Set(streams)].filter(s => MONTH_STREAM.test(s));
+    // Not read yet: the first read will see the new files.
+    if (months.length === 0 || (!this.loaded && !this.loading)) return;
+
+    // After the calls being written, so their lines are in what's read, and before any recorded from now on.
+    const next = this.pendingWrite.then(async () => {
+      if (this.closed) return;
+
+      try {
+        await this.load();
+        await this.rebuild(months);
+      } catch (err) {
+        console.warn(`Couldn't reload usage: ${(err as Error).message}`);
+      }
+    });
+
+    this.pendingWrite = next;
+    await next;
   }
 
   /** Every call so far, summed by day, thread, feature and model. */
@@ -393,6 +438,11 @@ export class UsageLedger {
 
     const bucket = this.byStream.get(stream);
     if (!bucket) return;
+
+    // Checked after the last await, so no call can join the bucket between here and the snapshot below. The bucket
+    // counts calls whose line isn't written yet: saved now, a failed write would leave them in the cache under a
+    // version that matches the log. Their write schedules the cache again once it lands.
+    for (const r of this.unwritten) if (this.streamFor(r.at) === stream) return;
     const cutoff = this.hourlyCutoff();
 
     for (const [key, entry] of bucket.hourlyEntries) {
@@ -428,7 +478,7 @@ export class UsageLedger {
   }
 
   async load(): Promise<void> {
-    if (this.loaded) return;
+    if (this.loaded || this.closed) return;
 
     if (!this.loading) {
       this.loading = this.doLoad().finally(() => {
@@ -445,7 +495,7 @@ export class UsageLedger {
     const cutoff = this.hourlyCutoff();
 
     for (const stream of await this.logs.streams('usage/')) {
-      if (!/^usage\/\d{4}-\d{2}\.jsonl$/.test(stream)) continue;
+      if (!MONTH_STREAM.test(stream)) continue;
       const bucket = this.streamBucket(stream);
       const streamVersion = await this.docs.version(stream);
       const cached = await this.readMonthCache(stream, streamVersion);
@@ -474,9 +524,16 @@ export class UsageLedger {
         continue;
       }
 
-      for (const r of await this.logs.read<UsageRecord>(stream)) {
+      for (const r of await this.logs.read<UsageRecord & {projectId?: string}>(
+        stream,
+      )) {
         if (r && r.v === 1) {
-          const stamped = this.withBot(r, botOf);
+          const rec: UsageRecord =
+            !r.workspaceId && r.projectId
+              ? {...r, workspaceId: r.projectId}
+              : r;
+
+          const stamped = this.withBot(rec, botOf);
           this.addTo(
             stamped,
             cutoff,
@@ -508,6 +565,94 @@ export class UsageLedger {
 
     this.pruneHourly(cutoff);
     this.loaded = true;
+  }
+
+  /** Reads `streams` into fresh buckets, then sums every month's bucket into the totals again. */
+  private async rebuild(streams: readonly string[]): Promise<void> {
+    const botOf = this.bots?.();
+    const cutoff = this.hourlyCutoff();
+    const fresh = new Map<
+      string,
+      {bucket: StreamBucket; version: number | null}
+    >();
+
+    for (const stream of streams) {
+      const bucket: StreamBucket = {
+        entries: new Map(),
+        hourlyEntries: new Map(),
+        spends: new Map(),
+      };
+
+      const before = await this.docs.version(stream);
+
+      for (const r of await this.logs.read<UsageRecord & {projectId?: string}>(
+        stream,
+      )) {
+        if (r && r.v === 1) {
+          const rec: UsageRecord =
+            !r.workspaceId && r.projectId
+              ? {...r, workspaceId: r.projectId}
+              : r;
+
+          this.addTo(
+            this.withBot(rec, botOf),
+            cutoff,
+            bucket.entries,
+            bucket.hourlyEntries,
+            bucket.spends,
+          );
+        }
+      }
+
+      // Null when the file changed while it was read: no cache is written for it.
+      const version =
+        (await this.docs.version(stream)) === before ? before : null;
+
+      fresh.set(stream, {bucket, version});
+    }
+
+    // No awaits from here until the totals are summed, so a call recorded now lands in the new buckets.
+    for (const r of this.unwritten) {
+      const bucket = fresh.get(this.streamFor(r.at))?.bucket;
+      if (bucket)
+        this.addTo(
+          r,
+          cutoff,
+          bucket.entries,
+          bucket.hourlyEntries,
+          bucket.spends,
+        );
+    }
+
+    for (const [stream, {bucket, version}] of fresh) {
+      this.byStream.set(stream, bucket);
+      this.dirtyStreams.delete(stream);
+
+      if (version === null) {
+        this.divergedStreams.add(stream);
+        this.streamVersions.delete(stream);
+      } else {
+        this.divergedStreams.delete(stream);
+        this.streamVersions.set(stream, version);
+      }
+    }
+
+    this.entries.clear();
+    this.hourlyEntries.clear();
+    this.spends.clear();
+
+    for (const bucket of this.byStream.values()) {
+      for (const e of bucket.entries.values()) mergeEntryInto(this.entries, e);
+      for (const h of bucket.hourlyEntries.values())
+        mergeHourlyInto(this.hourlyEntries, h);
+      for (const s of bucket.spends.values()) mergeSpendInto(this.spends, s);
+    }
+
+    this.pruneHourly(cutoff);
+
+    for (const [stream, {version}] of fresh) {
+      if (version !== null) await this.writeMonthCache(stream, version);
+    }
   }
 
   /**
@@ -551,7 +696,7 @@ export class UsageLedger {
 
   /** The call with the bot it was for, when it doesn't say and one is found. Never throws. */
   private withBot(r: UsageRecord, botOf: BotOf | undefined): UsageRecord {
-    if (r.botId || !botOf || (!r.threadId && !r.projectId)) return r;
+    if (r.botId || !botOf || (!r.threadId && !r.workspaceId)) return r;
     let botId: string | undefined;
 
     try {
@@ -563,13 +708,13 @@ export class UsageLedger {
 
   /** Re-stamps cached entries written before a bot id was known. Never throws. */
   private withEntryBot<
-    T extends {botId?: string; threadId?: string; projectId?: string},
+    T extends {botId?: string; threadId?: string; workspaceId?: string},
   >(e: T, botOf: BotOf | undefined): T {
-    if (e.botId || !botOf || (!e.threadId && !e.projectId)) return e;
+    if (e.botId || !botOf || (!e.threadId && !e.workspaceId)) return e;
     let botId: string | undefined;
 
     try {
-      botId = botOf({threadId: e.threadId, projectId: e.projectId});
+      botId = botOf({threadId: e.threadId, workspaceId: e.workspaceId});
     } catch {}
 
     return botId ? {...e, botId} : e;
@@ -586,7 +731,7 @@ export class UsageLedger {
     const approximate = r.approximate ?? false;
     const scopeKey = scopeKeyOf({
       threadId: r.threadId,
-      projectId: r.projectId,
+      workspaceId: r.workspaceId,
       botId: r.botId,
       feature: r.feature,
       modelId: r.modelId,
@@ -602,7 +747,7 @@ export class UsageLedger {
       e = {
         day,
         ...(r.threadId ? {threadId: r.threadId} : {}),
-        ...(r.projectId ? {projectId: r.projectId} : {}),
+        ...(r.workspaceId ? {workspaceId: r.workspaceId} : {}),
         ...(r.botId ? {botId: r.botId} : {}),
         feature: r.feature,
         modelId: r.modelId,
@@ -629,7 +774,7 @@ export class UsageLedger {
         he = {
           hourStartMs,
           ...(r.threadId ? {threadId: r.threadId} : {}),
-          ...(r.projectId ? {projectId: r.projectId} : {}),
+          ...(r.workspaceId ? {workspaceId: r.workspaceId} : {}),
           ...(r.botId ? {botId: r.botId} : {}),
           feature: r.feature,
           modelId: r.modelId,
@@ -673,7 +818,11 @@ export class UsageLedger {
         });
       }
 
-      if (r.cost) {
+      if (
+        r.cost &&
+        typeof r.cost.total === 'number' &&
+        Number.isFinite(r.cost.total)
+      ) {
         s.cost += r.cost.total;
         if (r.subscription) s.planCost = (s.planCost ?? 0) + r.cost.total;
       } else if (r.usage) s.unpriced += calls;
@@ -712,13 +861,39 @@ function accumulateCall(
       ...(r.usage.reasoning ? {reasoningTokens: r.usage.reasoning} : {}),
     });
 
-  e.cost = addCosts([e.cost, r.cost]);
+  const cost =
+    r.cost && typeof r.cost.total === 'number' && Number.isFinite(r.cost.total)
+      ? {
+          input:
+            typeof r.cost.input === 'number' && Number.isFinite(r.cost.input)
+              ? r.cost.input
+              : 0,
+          cacheRead:
+            typeof r.cost.cacheRead === 'number' &&
+            Number.isFinite(r.cost.cacheRead)
+              ? r.cost.cacheRead
+              : 0,
+          cacheWrite:
+            typeof r.cost.cacheWrite === 'number' &&
+            Number.isFinite(r.cost.cacheWrite)
+              ? r.cost.cacheWrite
+              : 0,
+          output:
+            typeof r.cost.output === 'number' && Number.isFinite(r.cost.output)
+              ? r.cost.output
+              : 0,
+          total: r.cost.total,
+          estimated: Boolean(r.cost.estimated),
+        }
+      : null;
+
+  e.cost = addCosts([e.cost, cost]);
 }
 
 /** A record as the ledger keeps it: work no thread owns isn't any project's either. */
 function normalized(r: UsageRecord): UsageRecord {
-  if (r.threadId || !UNOWNED.has(r.feature) || !r.projectId) return r;
-  const {projectId: _, ...rest} = r;
+  if (r.threadId || !UNOWNED.has(r.feature) || !r.workspaceId) return r;
+  const {workspaceId: _, ...rest} = r;
 
   return rest;
 }
@@ -738,7 +913,7 @@ function baseRates({tiers: _, ...base}: ModelPrice): ModelPrice {
 
 /** A ledger line for calls summed from an old log, priced at `model`'s rates now. */
 export function importedRecord(
-  base: Pick<UsageRecord, 'at' | 'feature' | 'threadId' | 'projectId'>,
+  base: Pick<UsageRecord, 'at' | 'feature' | 'threadId' | 'workspaceId'>,
   model: PricedModel,
   usage: {
     inputTokens: number;
