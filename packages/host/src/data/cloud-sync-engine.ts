@@ -303,8 +303,10 @@ export class CloudSyncEngine {
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private flushRunning = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private remoteRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private watcherRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private retryDelayMs = RETRY_BASE_MS;
+  private remoteRetryDelayMs = RETRY_BASE_MS;
 
   constructor(private readonly opts: CloudSyncEngineOptions) {
     this.base = opts.account.serverUrl.replace(/\/+$/, '');
@@ -331,6 +333,11 @@ export class CloudSyncEngine {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = undefined;
+    }
+
+    if (this.remoteRetryTimer) {
+      clearTimeout(this.remoteRetryTimer);
+      this.remoteRetryTimer = undefined;
     }
 
     if (this.watcherRetryTimer) {
@@ -408,6 +415,36 @@ export class CloudSyncEngine {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = undefined;
+    }
+  }
+
+  private scheduleRemoteRetry(): void {
+    if (this.stopped || this.remoteRetryTimer) return;
+    const delay = this.remoteRetryDelayMs;
+    this.remoteRetryDelayMs = Math.min(
+      this.remoteRetryDelayMs * 2,
+      RETRY_MAX_MS,
+    );
+
+    this.remoteRetryTimer = setTimeout(() => {
+      this.remoteRetryTimer = undefined;
+      if (this.stopped) return;
+
+      if (this.pendingRemoteResync) {
+        this.pendingRemoteResync = false;
+        void this.handleRemoteChange('all');
+      }
+    }, delay);
+
+    this.remoteRetryTimer.unref?.();
+  }
+
+  private resetRemoteRetry(): void {
+    this.remoteRetryDelayMs = RETRY_BASE_MS;
+
+    if (this.remoteRetryTimer) {
+      clearTimeout(this.remoteRetryTimer);
+      this.remoteRetryTimer = undefined;
     }
   }
 
@@ -894,7 +931,15 @@ export class CloudSyncEngine {
       if (!this.stopped) {
         if (!this.watcher) this.startWatcher();
         this.resetRetry();
-        this.opts.onState('idle');
+
+        if (
+          !this.remoteRetryTimer &&
+          !this.watcherRetryTimer &&
+          !this.remoteChangeErrored
+        ) {
+          this.opts.onState('idle');
+        }
+
         succeeded = true;
       }
     } catch (err) {
@@ -1254,10 +1299,15 @@ export class CloudSyncEngine {
 
       if (this.remoteChangeErrored && !this.stopped) {
         this.remoteChangeErrored = false;
-        this.resetRetry();
+        this.resetRemoteRetry();
         if (!this.watcher) this.startWatcher();
 
-        if (!this.flushRunning && !this.initialSyncRunning) {
+        if (
+          !this.flushRunning &&
+          !this.initialSyncRunning &&
+          !this.retryTimer &&
+          !this.watcherRetryTimer
+        ) {
           this.opts.onState('idle');
         }
       }
@@ -1269,12 +1319,12 @@ export class CloudSyncEngine {
         this.remoteChangeErrored = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-        this.scheduleRetry();
+        this.scheduleRemoteRetry();
       } else if (err instanceof HttpStatusError && err.status === 426) {
         this.pendingRemoteResync = true;
         this.remoteChangeErrored = true;
         this.opts.onState('error', err.message);
-        this.scheduleRetry();
+        this.scheduleRemoteRetry();
       }
     }
   }

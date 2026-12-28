@@ -591,3 +591,47 @@ test('SkillStores migrates legacy project:<id> learned skill folders into worksp
   assert.deepEqual(await migrated.names(), ['deploy-check']);
   assert.equal(existsSync(legacyDir), false);
 });
+
+test('SkillStores moves conflicting legacy skills to backup so deleting a workspace skill never resurrects them', async () => {
+  const {stores} = setup();
+  const wsId = 'ws-legacy-conflict';
+  const scope = {kind: 'workspace' as const, workspaceId: wsId};
+
+  // Create the workspace skill first.
+  const store = stores.for(scope);
+  await store.writeSkill(
+    'deploy-check',
+    {description: 'New workspace skill.', body: 'Run new deploy check.'},
+    thread,
+  );
+
+  // Seed a conflicting legacy project:<id> folder with the same skill name.
+  const legacyKey = `project:${wsId}`;
+  const legacySlug = legacyKey.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60);
+  const legacyHash = createHash('sha256')
+    .update(legacyKey)
+    .digest('hex')
+    .slice(0, 8);
+
+  const legacyDir = join(stores.root, `${legacySlug}-${legacyHash}`);
+  const legacySkillDir = join(legacyDir, 'deploy-check');
+  mkdirSync(legacySkillDir, {recursive: true});
+  writeFileSync(
+    join(legacySkillDir, 'SKILL.md'),
+    '---\nname: deploy-check\ndescription: Stale legacy skill.\n---\nRun old check.\n',
+  );
+
+  // Re-accessing the workspace keeps the workspace version and evacuates legacyDir to .legacy-conflicts.
+  const migrated = stores.for(scope);
+  assert.equal(existsSync(legacyDir), false);
+  assert.equal(existsSync(join(stores.root, '.legacy-conflicts')), true);
+  assert.match(
+    readFileSync(join(migrated.dir, 'deploy-check', 'SKILL.md'), 'utf8'),
+    /New workspace skill/,
+  );
+
+  // Deleting the workspace skill and looking up again must not resurrect the old legacy skill.
+  await migrated.remove('deploy-check', thread);
+  const afterDelete = stores.for(scope);
+  assert.deepEqual(await afterDelete.names(), []);
+});

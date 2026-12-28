@@ -376,4 +376,112 @@ describe('CloudSyncEngine', () => {
       server.close();
     }
   });
+
+  it('keeps pending upload retry active when a remote pull recovers after HTTP 426', async () => {
+    const localDir = makeDir();
+    const rawLocal = fileStorage(localDir);
+
+    let failMetaPull = true;
+    const states: CloudSyncState[] = [];
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+      if (url.pathname === '/api/sync/meta' && req.method === 'GET') {
+        if (failMetaPull) {
+          res.writeHead(426, {'content-type': 'application/json'});
+          res.end(JSON.stringify({error: 'Version mismatch'}));
+
+          return;
+        }
+
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
+        });
+
+        res.end(
+          JSON.stringify({
+            collections: {},
+            documents: {},
+            logs: {},
+            tombstones: {},
+          }),
+        );
+
+        return;
+      }
+
+      if (url.pathname === '/api/sync/meta' && req.method === 'POST') {
+        res.writeHead(500, {'content-type': 'application/json'});
+        res.end(JSON.stringify({error: 'Upload failed'}));
+
+        return;
+      }
+
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
+      });
+
+      res.end(
+        JSON.stringify({version: 1, threads: {}, blobs: {}, recordCounts: {}}),
+      );
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+
+    const engine = new CloudSyncEngine({
+      storage: rawLocal,
+      dataDir: localDir,
+      hostId: 'test-host',
+      account: {
+        serverUrl: `http://127.0.0.1:${addr.port}`,
+        token: 'test-token',
+      },
+      onProgress: () => {},
+      onRemoteApplied: async () => {},
+      onState: s => states.push(s),
+    });
+
+    try {
+      const internal = engine as unknown as {
+        initialSyncDone: boolean;
+        dirtyMeta: boolean;
+        retryTimer: unknown;
+        remoteRetryTimer: unknown;
+        handleRemoteChange: (scope: 'meta' | 'all') => Promise<void>;
+        flushDirty: () => Promise<void>;
+      };
+
+      internal.initialSyncDone = true;
+
+      // 1. Remote pull fails with 426 -> schedules remoteRetryTimer.
+      await internal.handleRemoteChange('meta');
+      assert.ok(internal.remoteRetryTimer, 'remoteRetryTimer should be armed');
+
+      // 2. Local upload fails -> schedules upload retryTimer.
+      internal.dirtyMeta = true;
+      await internal.flushDirty();
+      assert.ok(internal.retryTimer, 'upload retryTimer should be armed');
+
+      // 3. Another remote pull succeeds -> clears remoteRetryTimer only, keeps upload retryTimer and does not report idle.
+      failMetaPull = false;
+      states.length = 0;
+      await internal.handleRemoteChange('meta');
+      assert.equal(internal.remoteRetryTimer, undefined);
+      assert.ok(internal.retryTimer, 'upload retryTimer must remain active');
+      assert.equal(
+        states.includes('idle'),
+        false,
+        'must not report idle while upload retry is still pending',
+      );
+    } finally {
+      engine.stop();
+      server.closeAllConnections?.();
+      server.close();
+      await rawLocal.close();
+    }
+  });
 });

@@ -91,6 +91,22 @@ export class SkillStores {
     if (!existsSync(legacySrc)) return;
     const dest = join(this.root, scopeFolder(scope));
     mergeInto(legacySrc, dest);
+
+    // Move any conflicting legacy entries out of `project:<id>` into a backup folder so later
+    // deletions of workspace skills can never resurrect stale legacy copies.
+    if (existsSync(legacySrc)) {
+      const backupRoot = join(this.root, '.legacy-conflicts');
+      mkdirSync(backupRoot, {recursive: true});
+      const backupDest = join(
+        backupRoot,
+        `${keyFolder(`project:${scope.workspaceId}`)}-${Date.now()}-${randomUUID().slice(0, 8)}`,
+      );
+
+      renameSync(legacySrc, backupDest);
+      console.warn(
+        `[skills] conflicting legacy skills moved from ${legacySrc} to ${backupDest}.`,
+      );
+    }
   }
 
   for(scope: MemoryScope): SkillStore {
