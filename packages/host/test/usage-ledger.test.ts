@@ -733,3 +733,90 @@ test('reloading before the ledger was ever read does nothing', async () => {
   assert.equal(ledger.isLoaded, false);
   assert.equal((await ledger.report()).length, 1);
 });
+
+test("a reload doesn't save a call whose write later fails into the month's cache", async () => {
+  const docs = new Map<string, string>();
+  const streams = new Map<string, unknown[]>();
+  const versions = new Map<string, number>();
+  let failNextAppend = false;
+
+  const storage = {
+    documents: {
+      async read(name: string) {
+        return docs.get(name);
+      },
+      async write(name: string, body: string) {
+        docs.set(name, body);
+      },
+      async remove(name: string) {
+        docs.delete(name);
+      },
+      async setAside() {},
+      async list(prefix: string) {
+        return [...docs.keys()].filter(k => k.startsWith(prefix));
+      },
+      async version(name: string) {
+        return versions.get(name) ?? 0;
+      },
+    },
+    logs: {
+      async append(name: string, entries: readonly unknown[]) {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error('disk full');
+        }
+
+        const list = streams.get(name) ?? [];
+        list.push(...entries);
+        streams.set(name, list);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+      async read<T>(name: string) {
+        return (streams.get(name) ?? []) as T[];
+      },
+      async streams(prefix: string) {
+        return [...streams.keys()].filter(k => k.startsWith(prefix));
+      },
+      async replace(name: string, entries: readonly unknown[]) {
+        streams.set(name, [...entries]);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+    },
+  };
+
+  const ledger = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  ledger.record(call());
+  await ledger.flush();
+  await ledger.report();
+
+  await storage.logs.replace('usage/2026-11.jsonl', [
+    call(),
+    call({threadId: 't2'}),
+  ]);
+
+  const reloading = ledger.reload(['usage/2026-11.jsonl']);
+  failNextAppend = true;
+  ledger.record(call({threadId: 't3'}));
+  await reloading;
+  await ledger.flush();
+
+  const restarted = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  assert.deepEqual((await restarted.report()).map(e => e.threadId).sort(), [
+    't1',
+    't2',
+  ]);
+});

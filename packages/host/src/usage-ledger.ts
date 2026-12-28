@@ -412,6 +412,10 @@ export class UsageLedger {
     expectedVersion?: number,
   ): Promise<void> {
     if (this.divergedStreams.has(stream)) return;
+
+    // The bucket counts calls whose line isn't written yet: saved now, a failed write would leave them in the cache
+    // under a version that matches the log. Their write schedules the cache again once it lands.
+    for (const r of this.unwritten) if (this.streamFor(r.at) === stream) return;
     const knownVersion = expectedVersion ?? this.streamVersions.get(stream);
     if (!knownVersion || knownVersion <= 0) return;
     const streamVersion = await this.docs.version(stream);
