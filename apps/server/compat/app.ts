@@ -98,6 +98,7 @@ const host = await bootHost({
     featureFlags: {scriptMode: false, mods: false},
   },
   loadCatalog: false,
+  picksUpThreads: true,
 });
 
 const ctx = host.context;

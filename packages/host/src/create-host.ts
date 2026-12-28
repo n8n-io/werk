@@ -193,6 +193,11 @@ export interface HostOptions {
   catalogRefreshIntervalMs?: number;
   /** Where the host keeps what it saves; files in the data folder for whatever's absent. */
   storage?: Partial<Storage>;
+  /**
+   * Goes on by itself with turns that were cut off and messages that waited. For the app and the server: a command line
+   * on the same data shows nobody those turns, and cuts them off again as it closes.
+   */
+  picksUpThreads?: boolean;
 }
 
 export interface Host {
@@ -262,6 +267,7 @@ export async function createHost({
   loadCatalog: fetchCatalog = true,
   catalogRefreshIntervalMs = CATALOG_REFRESH_INTERVAL_MS,
   storage,
+  picksUpThreads = false,
 }: HostOptions): Promise<Host> {
   const kept: Storage = {...fileStorage(env.dataDir), ...storage};
   const [settings, records, prefetchedJournalIds] = await Promise.all([
@@ -434,7 +440,14 @@ export async function createHost({
 
   let pickupTimer: ReturnType<typeof setInterval> | undefined;
 
-  if (!env.ephemeral) {
+  if (!env.ephemeral && !picksUpThreads)
+    await context
+      .releaseDead()
+      .catch(err =>
+        console.error("Couldn't free a crashed app's threads:", err),
+      );
+
+  if (!env.ephemeral && picksUpThreads) {
     const pickUp = async () => {
       if (disposed) return;
       await context

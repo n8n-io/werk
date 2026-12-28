@@ -161,6 +161,7 @@ const host = await createHost({
   env: {...testEnv(dir), mcp: 'disabled', globalSkills: false},
   storage,
   loadCatalog: false,
+  picksUpThreads: true,
 });
 
 const {context} = host;

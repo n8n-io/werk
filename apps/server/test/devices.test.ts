@@ -226,6 +226,7 @@ before(async () => {
       globalSkills: false,
     },
     loadCatalog: false,
+    picksUpThreads: true,
   });
 
   laptop.context.runtime = runtime;

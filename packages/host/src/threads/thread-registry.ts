@@ -1709,6 +1709,11 @@ export class ThreadRegistry {
    */
   async shutdown(): Promise<void> {
     const running = [...this.live].filter(([, t]) => t.session?.running);
+    // A script's question goes with the app, and going on only asks it again: that uses up a try, so it ends.
+    const asking = new Set(
+      running.flatMap(([id, t]) => (t.asking.size > 0 ? [id] : [])),
+    );
+
     for (const [, t] of running) t.session?.flushPendingCheckpoints();
     for (const [id, t] of running) this.append(id, t, 'reply');
     this.quitting = true;
@@ -1720,9 +1725,11 @@ export class ThreadRegistry {
     await Promise.all([...this.live.values()].map(t => t.writeQueue));
     // A message whose turn hadn't started has nothing to show the user yet, so it's always sent at the next start.
     const cutOff = new Set(running.map(([id]) => id));
-    await this.runs.quit(id =>
-      this.goesOn || !cutOff.has(id) ? 'goes-on' : 'user',
-    );
+    await this.runs.quit(id => {
+      if (!this.goesOn && cutOff.has(id)) return 'user';
+
+      return asking.has(id) ? 'again' : 'goes-on';
+    });
   }
 
   /** Waits for all queued saves to finish. */

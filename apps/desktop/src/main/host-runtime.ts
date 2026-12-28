@@ -281,6 +281,7 @@ export class HostRuntime {
       events: this.deps.events,
       // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
       startMcpAfterMs: 1_000,
+      picksUpThreads: true,
     });
 
     this.deps.onRuntimeChanged();

@@ -73,7 +73,12 @@ async function until(done: () => boolean): Promise<void> {
 
 /** A host on `dataDir`, as each launch of the app makes one. */
 async function launch(dataDir: string) {
-  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    picksUpThreads: true,
+  });
+
   const {model, release} = heldModel();
   host.context.runtime = () =>
     ({

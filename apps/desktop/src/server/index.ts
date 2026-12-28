@@ -200,6 +200,7 @@ async function start(config: ServerStart): Promise<void> {
     },
     // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
     startMcpAfterMs: 1_000,
+    picksUpThreads: true,
   });
 
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.

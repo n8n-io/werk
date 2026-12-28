@@ -358,6 +358,7 @@ export class AccountHosts {
         accountTelemetry,
       ),
       loadCatalog: this.options.loadCatalog,
+      picksUpThreads: true,
       storage: {
         ...storage,
         ...(blobs && {blobs}),
@@ -445,9 +446,9 @@ export class AccountHosts {
     for (const [accountId, entry] of this.hosts.entries()) {
       if (entry.lastUsedAt > cutoff) continue;
 
-      // Nobody may be watching a turn that goes on by itself.
+      // Nobody may be watching a turn that goes on by itself, or be there yet to answer a script that asks.
       if (
-        entry.account.host.context.threads.working() ||
+        entry.account.host.context.threads.runs.busy ||
         entry.account.host.events.listenerCount > entry.internalListeners
       ) {
         entry.lastUsedAt = this.now();

@@ -1720,13 +1720,17 @@ export class AppContext {
     }
   }
 
-  /** Goes on with what was cut off, or waits in an inbox, where this host's threads run. */
-  async pickUp(): Promise<void> {
-    if (this.env.ephemeral) return;
+  /** Frees the threads of a process that died on this computer, which otherwise look taken until their time runs out. */
+  async releaseDead(): Promise<void> {
     await this.processSocket?.releaseDead(id =>
       this.store.runs.disown(`${this.store.hostId}/${id}`),
     );
+  }
 
+  /** Goes on with what was cut off, or waits in an inbox, where this host's threads run. */
+  async pickUp(): Promise<void> {
+    if (this.env.ephemeral) return;
+    await this.releaseDead();
     await this.threads.noteOpen(await this.store.runs.open());
 
     const ids = await this.store.runs.work(this.place, pickupMs(this.place));

@@ -155,6 +155,7 @@ async function device(
           close: async () => {},
         },
     loadCatalog: false,
+    picksUpThreads: true,
   });
 
   host.context.runtime = () =>

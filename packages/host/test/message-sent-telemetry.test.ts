@@ -567,6 +567,7 @@ describe('message telemetry across a restart', () => {
     const host = await createHost({
       env: {...testEnv(dir), telemetry},
       loadCatalog: false,
+      picksUpThreads: true,
     });
 
     hosts.push(host);

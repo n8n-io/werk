@@ -107,6 +107,7 @@ export async function createCloudServer(
       options.telemetry,
     ),
     loadCatalog: options.loadCatalog,
+    picksUpThreads: true,
   });
 
   const preview = previewHandler(

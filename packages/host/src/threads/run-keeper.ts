@@ -48,6 +48,11 @@ export class RunKeeper {
     this.process = deps.process ?? randomUUID();
   }
 
+  /** Whether this process runs any thread, also one that only waits for an answer to a script. */
+  get busy(): boolean {
+    return this.held.size > 0;
+  }
+
   owner(id: string): string | undefined {
     return this.held.get(id)?.owner;
   }

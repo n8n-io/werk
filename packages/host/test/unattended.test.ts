@@ -100,6 +100,7 @@ async function app(
   const host = await createHost({
     env: {...testEnv(dir), mcp: 'disabled', globalSkills: false},
     loadCatalog: false,
+    picksUpThreads: true,
   });
 
   t.after(async () => {
