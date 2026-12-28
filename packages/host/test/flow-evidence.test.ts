@@ -190,6 +190,21 @@ test('the change differs without a new commit while the question is open: the ol
   assert.equal(rig.record(id).decisions.at(-1)!.evidenceId, evidence!.id);
 });
 
+test('stopping the agent after it asked for approval leaves a question that can be answered', async t => {
+  const ctx = await open(t);
+  const {rig} = ctx;
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id, 'cancelled');
+  await until(() => rig.item(id).request?.evidenceId, 'the evidence');
+  await rig.decide(id, 'continue:prepare-pr');
+  assert.equal(rig.board(id).stageId, 'prepare-pr');
+});
+
 test('proof that was swapped counts as a change; sending work back never waits for a check', async t => {
   const ctx = await open(t);
   const {rig, proof} = ctx;

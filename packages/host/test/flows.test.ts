@@ -1040,6 +1040,50 @@ test('a step that waited and then could not start goes out once on retry', async
   assert.equal(rig.ctx.queue.list(id).length, 0);
 });
 
+test('a card moved before its agent heard about the task still tells it the task', async t => {
+  const rig = await open(t);
+  await rig.ctx.flows.configure({workspaceId: 'p1', paused: true});
+  const id = await rig.card();
+  assert.equal(rig.turnsOf(id).length, 0);
+  const task = rig.item(id).objective!;
+  await rig.move(id, 'build', 'Skip the research.');
+  await rig.ctx.flows.configure({workspaceId: 'p1', paused: false});
+  await settle();
+  assert.equal(rig.turnsOf(id).length, 1);
+  assert.ok(rig.turnsOf(id)[0]!.text.includes(task));
+
+  // Told once: later steps don't repeat it.
+  await rig.move(id, 'prepare', 'Do the research after all.');
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.ok(!rig.turnsOf(id)[1]!.text.includes(task));
+});
+
+test('a review that comes in after its card was removed leaves the board alone', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  const old = rig.item(id).id;
+  await rig.finish(id);
+  assert.equal(rig.isRunning(bot.threadId), true);
+
+  for (const stage of ['build', 'proof', 'prepare-pr']) {
+    await rig.move(id, stage, 'By hand.');
+    if (rig.isRunning(id)) await rig.finish(id);
+  }
+
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.board(id).status, 'done');
+  await rig.ctx.flows.cancel(old);
+  assert.equal(rig.threads.get(id).board, undefined);
+  await boardService(rig.ctx).sendToBoard({threadId: id});
+  const next = rig.board(id).flow.itemId;
+  assert.notEqual(next, old);
+
+  await rig.finish(bot.threadId);
+  assert.equal(rig.board(id).flow.itemId, next);
+});
+
 test('describing a step for people is not a new version of the flow', async t => {
   const rig = await open(t);
   const svc = boardService(rig.ctx);
