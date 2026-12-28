@@ -320,9 +320,14 @@ test('URL with underscores inside a Markdown link label stays a single intact li
   assert.equal(segmentsToText(docToSegments(doc)), md);
 });
 
-test('image chip placed inside inline code restores to literal [Image N] instead of placeholder', () => {
-  const doc = segmentsToDoc(['See `', {image: 'img-1'}, '`']);
+test('image chip placed inside inline code restores to literal [Image N] using attachment order', () => {
+  const images = [
+    {key: 'img-1', preview: ''},
+    {key: 'img-2', preview: ''},
+  ];
+
+  const doc = segmentsToDoc(['See `', {image: 'img-2'}, '`'], images);
   const text = segmentsToText(docToSegments(doc));
   assert.equal(text.includes('WERKCHIP'), false);
-  assert.equal(text, 'See `[Image 1]`');
+  assert.equal(text, 'See `[Image 2]`');
 });

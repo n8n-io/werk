@@ -599,7 +599,7 @@ export const ComposerInput = forwardRef<
 
   const editor = useEditor({
     extensions,
-    content: segmentsToDoc(initial),
+    content: segmentsToDoc(initial, images),
     editable: !disabled,
     editorProps: {
       attributes: {
@@ -677,7 +677,7 @@ export const ComposerInput = forwardRef<
               const ed = editorRef.current;
 
               if (ed) {
-                const doc = segmentsToDoc(resolved);
+                const doc = segmentsToDoc(resolved, imagesRef.current);
                 const blocks = doc.content ?? [];
 
                 if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
@@ -1042,7 +1042,10 @@ export const ComposerInput = forwardRef<
         if (!ed || ed.isDestroyed) return;
         // Replace ProseMirror state to start a fresh undo history (so Undo cannot restore
         // a cleared/sent message or stale draft).
-        const nextDoc = ed.schema.nodeFromJSON(segmentsToDoc(segments));
+        const nextDoc = ed.schema.nodeFromJSON(
+          segmentsToDoc(segments, imagesRef.current),
+        );
+
         ed.view.updateState(
           EditorState.create({
             doc: nextDoc,

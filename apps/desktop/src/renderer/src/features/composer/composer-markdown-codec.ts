@@ -130,9 +130,13 @@ function protectLabeledLinks(text: string, chips: ChipPlaceholder[]): string {
  * Converts composer `Segment[]` (Markdown text runs + inline image/link/mention chips)
  * into a Tiptap JSON document.
  */
-export function segmentsToDoc(segments: readonly Segment[]): JSONContent {
+export function segmentsToDoc(
+  segments: readonly Segment[],
+  images: readonly ImageRef[] = [],
+): JSONContent {
   const chips: ChipPlaceholder[] = [];
   const imageIndexByKey = new Map<string, number>();
+  images.forEach((img, idx) => imageIndexByKey.set(img.key, idx + 1));
   let md = '';
 
   for (const seg of segments) {
@@ -1029,5 +1033,5 @@ export function pastedTextToDoc(
   text: string,
   images: readonly ImageRef[] = [],
 ): JSONContent {
-  return segmentsToDoc(pastedTextToSegments(text, images));
+  return segmentsToDoc(pastedTextToSegments(text, images), images);
 }
