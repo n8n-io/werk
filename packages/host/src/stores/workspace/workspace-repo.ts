@@ -1,7 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
 import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -89,8 +88,6 @@ export class WorkspaceRepo {
 
     return {
       ...rest,
-      // Names saved before they were capitalized show capitalized too.
-      name: workspaceName(rest.name),
       // Projects saved a plain list before there was an account-wide setting, and it replaced the default.
       ...(worktreeCopy && {
         worktreeCopy: Array.isArray(worktreeCopy)
@@ -132,7 +129,7 @@ export class WorkspaceRepo {
 
     const workspace: StoredWorkspace = {
       id: randomUUID(),
-      name: workspaceName(input.name.trim() || sources[0]?.name || 'Untitled'),
+      name: input.name.trim() || sources[0]?.name.trim() || 'Untitled',
       sources,
       ...(icon && {icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
@@ -175,9 +172,8 @@ export class WorkspaceRepo {
     const changed =
       JSON.stringify(sources) !== JSON.stringify(workspace.sources);
 
-    workspace.name = workspaceName(
-      input.name.trim() || sources[0]?.name || workspace.name,
-    );
+    workspace.name =
+      input.name.trim() || sources[0]?.name.trim() || workspace.name;
 
     workspace.sources = sources;
     if (input.icon) workspace.icon = input.icon;

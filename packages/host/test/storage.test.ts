@@ -167,7 +167,7 @@ test('a host on other storage keeps everything there and nothing in the data fol
     storage,
   });
 
-  assert.equal(second.context.store.workspace(project.id)?.name, 'Demo');
+  assert.equal(second.context.store.workspace(project.id)?.name, 'demo');
   assert.equal(second.context.settings.policy, 'ask');
   assert.equal(
     (await second.context.memory.get(entry!.id))?.text,

@@ -18,7 +18,6 @@ import type {
   ProposalChange,
 } from '@n8n-werk/protocol';
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import {
   MAX_WORKSPACE_IMAGE_CHARS,
   WORKSPACE_COLORS,
@@ -575,13 +574,10 @@ export function threadWorkspaceHost(
           const trimmed = input.name.trim();
           if (!trimmed) throw new Error('Workspace name cannot be empty.');
 
-          // Compared as it will be saved, so a change only of case the store undoes isn't offered.
-          const named = workspaceName(trimmed);
-
-          if (named !== target.name) {
-            nextName = named;
-            update.name = named;
-            changes.push({label: 'Name', before: target.name, after: named});
+          if (trimmed !== target.name) {
+            nextName = trimmed;
+            update.name = trimmed;
+            changes.push({label: 'Name', before: target.name, after: trimmed});
           }
         }
 
@@ -1125,13 +1121,13 @@ export function threadWorkspaceHost(
       }
 
       const defaultName =
-        (resolvedDirs[0] ? basename(resolvedDirs[0]) : undefined) ||
+        (resolvedDirs[0] ? basename(resolvedDirs[0]).trim() : undefined) ||
         (validatedRepos[0]
-          ? defaultRepoName(validatedRepos[0].url)
+          ? defaultRepoName(validatedRepos[0].url).trim()
           : undefined) ||
         'Untitled';
 
-      const name = workspaceName(input.name?.trim() || defaultName);
+      const name = input.name?.trim() || defaultName;
 
       const canMove = t.placement !== 'cloud' && resolvedDirs.length > 0;
       const move = canMove ? Boolean(input.move) : false;
