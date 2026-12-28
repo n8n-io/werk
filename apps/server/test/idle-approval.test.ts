@@ -137,6 +137,11 @@ async function asking(t: TestContext) {
       hosts = server();
       await hosts.wakeCutOff();
     },
+    async asks() {
+      const {threads} = (await hosts.get(ACCOUNT)).host.context;
+
+      return threads.status(id) === 'waiting';
+    },
   };
 }
 
@@ -172,15 +177,20 @@ test(
   'a script that waits for an answer is not started again by every new server',
   {skip: !PG_URL},
   async t => {
-    const {calls, replace} = await asking(t);
+    const {asks, calls, replace} = await asking(t);
 
-    for (let round = 0; round < ROUNDS; round++) {
+    // Once per try (`MAX_TRIES`).
+    for (let tries = 2; tries <= 5; tries++) {
       await replace();
-      // Long enough for the script to ask, or for nothing to happen.
+      await until(asks, `it asks again, try ${tries}`);
+      assert.equal(calls(), tries);
+    }
+
+    for (let round = 0; round < 3; round++) {
+      await replace();
       await wait(500);
     }
 
-    // Once per try (`MAX_TRIES`).
     assert.equal(calls(), 5);
   },
 );
