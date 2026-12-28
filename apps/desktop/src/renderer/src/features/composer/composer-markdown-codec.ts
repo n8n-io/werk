@@ -1,0 +1,627 @@
+import type {JSONContent} from '@tiptap/react';
+
+import {parseMarkdownToDoc} from '../artifacts/doc-editor/markdown-codec';
+import {type Mention, MENTION_RE, mentionOf} from '../mentions/mention';
+import type {ImageRef, Segment} from './segments';
+
+/**
+ * Sentinel tokens used while parsing Markdown so inline chips survive
+ * `parseMarkdownToDoc()` intact and are turned straight back into Tiptap inline atom nodes.
+ */
+const CHIP_PLACEHOLDER_PREFIX = '\uE000WERKCHIP';
+const CHIP_PLACEHOLDER_SUFFIX = '\uE001';
+const CHIP_PLACEHOLDER_RE = /\uE000WERKCHIP(\d+)\uE001/g;
+
+type ChipPlaceholder =
+  | {kind: 'image'; key: string}
+  | {kind: 'link'; url: string}
+  | {kind: 'mention'; mention: Mention};
+
+/**
+ * Converts composer `Segment[]` (Markdown text runs + inline image/link/mention chips)
+ * into a Tiptap JSON document.
+ */
+export function segmentsToDoc(segments: readonly Segment[]): JSONContent {
+  const chips: ChipPlaceholder[] = [];
+  let md = '';
+
+  for (const seg of segments) {
+    if (typeof seg === 'string') {
+      md += seg;
+    } else if ('image' in seg) {
+      const idx = chips.length;
+      chips.push({kind: 'image', key: seg.image});
+      md += `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
+    } else if ('url' in seg) {
+      const idx = chips.length;
+      chips.push({kind: 'link', url: seg.url});
+      md += `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
+    } else if ('mention' in seg) {
+      const idx = chips.length;
+      chips.push({kind: 'mention', mention: seg.mention});
+      md += `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
+    }
+  }
+
+  if (!md) {
+    return {type: 'doc', content: [{type: 'paragraph'}]};
+  }
+
+  const parsed = parseMarkdownToDoc(md);
+  const content = hydrateNodes(parsed.content ?? [], chips);
+
+  return {
+    type: 'doc',
+    content: content.length ? content : [{type: 'paragraph'}],
+  };
+}
+
+function makeChipNode(chip: ChipPlaceholder): JSONContent {
+  if (chip.kind === 'image') {
+    return {type: 'imageChip', attrs: {imageKey: chip.key}};
+  }
+
+  if (chip.kind === 'link') {
+    return {type: 'linkChip', attrs: {url: chip.url}};
+  }
+
+  return {
+    type: 'mentionChip',
+    attrs: {
+      kind: chip.mention.kind,
+      target: chip.mention.target,
+      label: chip.mention.label,
+    },
+  };
+}
+
+function splitTextWithChips(
+  node: JSONContent,
+  chips: readonly ChipPlaceholder[],
+): JSONContent[] {
+  const text = node.text ?? '';
+  if (!text.includes(CHIP_PLACEHOLDER_PREFIX)) return [node];
+
+  const out: JSONContent[] = [];
+  let last = 0;
+
+  for (const m of text.matchAll(CHIP_PLACEHOLDER_RE)) {
+    const start = m.index ?? 0;
+
+    if (start > last) {
+      const slice = text.slice(last, start);
+      out.push(
+        node.marks?.length
+          ? {type: 'text', text: slice, marks: node.marks}
+          : {type: 'text', text: slice},
+      );
+    }
+
+    const chip = chips[Number(m[1])];
+    if (chip) out.push(makeChipNode(chip));
+    last = start + m[0].length;
+  }
+
+  if (last < text.length) {
+    const slice = text.slice(last);
+    out.push(
+      node.marks?.length
+        ? {type: 'text', text: slice, marks: node.marks}
+        : {type: 'text', text: slice},
+    );
+  }
+
+  return out;
+}
+
+const ALLOWED_MARKS = new Set(['bold', 'italic', 'strike', 'code']);
+
+const ALLOWED_BLOCKS = new Set([
+  'paragraph',
+  'heading',
+  'bulletList',
+  'orderedList',
+  'listItem',
+  'taskList',
+  'taskItem',
+  'blockquote',
+  'codeBlock',
+  'horizontalRule',
+]);
+
+function hydrateNodes(
+  nodes: readonly JSONContent[],
+  chips: readonly ChipPlaceholder[],
+): JSONContent[] {
+  const out: JSONContent[] = [];
+
+  for (const node of nodes) {
+    if (node.type === 'text') {
+      // Strip unsupported marks (composer only uses StarterKit + LinkChipNode).
+      const linkMark = node.marks?.find(m => m.type === 'link');
+      const otherMarks = node.marks?.filter(m => ALLOWED_MARKS.has(m.type));
+      const cleanNode: JSONContent = otherMarks?.length
+        ? {...node, marks: otherMarks}
+        : {type: 'text', text: node.text};
+
+      if (
+        linkMark &&
+        typeof linkMark.attrs?.href === 'string' &&
+        node.text === linkMark.attrs.href &&
+        /^https?:\/\//.test(linkMark.attrs.href)
+      ) {
+        out.push({type: 'linkChip', attrs: {url: linkMark.attrs.href}});
+      } else {
+        out.push(...splitTextWithChips(cleanNode, chips));
+      }
+
+      continue;
+    }
+
+    if (node.type === 'hardBreak') {
+      out.push(node);
+      continue;
+    }
+
+    if (node.type === 'heading') {
+      const level = Math.min(3, Math.max(1, Number(node.attrs?.level ?? 1)));
+      out.push({
+        ...node,
+        attrs: {level},
+        content: node.content ? hydrateNodes(node.content, chips) : undefined,
+      });
+
+      continue;
+    }
+
+    if (node.type === 'rawHtml' || node.type === 'htmlComment') {
+      const raw = String(node.attrs?.content ?? '');
+
+      if (raw) {
+        out.push({
+          type: 'paragraph',
+          content: splitTextWithChips({type: 'text', text: raw}, chips),
+        });
+      }
+
+      continue;
+    }
+
+    if (node.type === 'image') {
+      const alt = String(node.attrs?.alt ?? '');
+      const src = String(node.attrs?.src ?? '');
+      const text = src ? `![${alt}](${src})` : alt;
+
+      if (text) {
+        out.push({type: 'text', text});
+      }
+
+      continue;
+    }
+
+    if (node.type && !ALLOWED_BLOCKS.has(node.type)) {
+      if (node.content) {
+        out.push(...hydrateNodes(node.content, chips));
+      }
+
+      continue;
+    }
+
+    if (node.content) {
+      out.push({
+        ...node,
+        content: hydrateNodes(node.content, chips),
+      });
+    } else {
+      out.push(node);
+    }
+  }
+
+  return out;
+}
+
+/** Merges adjacent string segments so `Segment[]` stays compact. */
+function pushSegment(out: Segment[], seg: Segment) {
+  if (typeof seg === 'string') {
+    if (!seg) return;
+    const prev = out.at(-1);
+
+    if (typeof prev === 'string') {
+      out[out.length - 1] = prev + seg;
+
+      return;
+    }
+  }
+
+  out.push(seg);
+}
+
+function serializeInline(
+  nodes: readonly JSONContent[] | undefined,
+  out: Segment[],
+) {
+  if (!nodes) return;
+
+  for (const node of nodes) {
+    if (node.type === 'text') {
+      let text = node.text ?? '';
+      const marks = node.marks ?? [];
+      const hasCode = marks.some(m => m.type === 'code');
+
+      if (hasCode) {
+        const fence = text.includes('`') ? '``' : '`';
+        const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+        text = `${fence}${pad}${text}${pad}${fence}`;
+      } else {
+        for (const mark of marks) {
+          if (mark.type === 'bold') text = `**${text}**`;
+          else if (mark.type === 'italic') text = `*${text}*`;
+          else if (mark.type === 'strike') text = `~~${text}~~`;
+        }
+      }
+
+      pushSegment(out, text);
+    } else if (node.type === 'hardBreak') {
+      pushSegment(out, '\n');
+    } else if (node.type === 'imageChip') {
+      const key = String(node.attrs?.imageKey ?? '');
+      if (key) pushSegment(out, {image: key});
+    } else if (node.type === 'linkChip') {
+      const url = String(node.attrs?.url ?? '');
+      if (url) pushSegment(out, {url});
+    } else if (node.type === 'mentionChip') {
+      const kind = node.attrs?.kind as Mention['kind'] | undefined;
+      const target = String(node.attrs?.target ?? '');
+      const label = String(node.attrs?.label ?? '');
+
+      if (kind && target) {
+        pushSegment(out, {mention: {kind, target, label}});
+      }
+    }
+  }
+}
+
+function serializeListItem(
+  item: JSONContent,
+  prefix: string,
+  indent: string,
+  out: Segment[],
+) {
+  const children = item.content ?? [];
+  let first = true;
+
+  for (const child of children) {
+    if (child.type === 'paragraph') {
+      if (first) {
+        pushSegment(out, `${indent}${prefix}`);
+        first = false;
+      } else {
+        pushSegment(out, `\n${indent}  `);
+      }
+
+      serializeInline(child.content, out);
+    } else if (
+      child.type === 'bulletList' ||
+      child.type === 'orderedList' ||
+      child.type === 'taskList'
+    ) {
+      if (first) {
+        pushSegment(out, `${indent}${prefix}`);
+        first = false;
+      }
+
+      pushSegment(out, '\n');
+      serializeBlocks([child], out, `${indent}  `);
+    } else {
+      if (first) {
+        pushSegment(out, `${indent}${prefix}`);
+        first = false;
+      } else {
+        pushSegment(out, '\n');
+      }
+
+      serializeBlocks([child], out, `${indent}  `);
+    }
+  }
+
+  if (first) pushSegment(out, `${indent}${prefix}`);
+}
+
+function serializeBlocks(
+  blocks: readonly JSONContent[] | undefined,
+  out: Segment[],
+  indent = '',
+) {
+  if (!blocks?.length) return;
+
+  blocks.forEach((block, i) => {
+    if (i > 0) {
+      const prev = blocks[i - 1];
+      const bothParagraph =
+        prev?.type === 'paragraph' && block.type === 'paragraph';
+
+      pushSegment(out, bothParagraph ? '\n' : '\n\n');
+    }
+
+    switch (block.type) {
+      case 'paragraph': {
+        if (indent) pushSegment(out, indent);
+        serializeInline(block.content, out);
+        break;
+      }
+
+      case 'heading': {
+        const level = Number(block.attrs?.level ?? 1);
+        pushSegment(out, `${indent}${'#'.repeat(level)} `);
+        serializeInline(block.content, out);
+        break;
+      }
+
+      case 'codeBlock': {
+        const lang = String(block.attrs?.language ?? '');
+        const code = (block.content ?? []).map(c => c.text ?? '').join('');
+        pushSegment(out, `${indent}\`\`\`${lang}\n${code}\n${indent}\`\`\``);
+        break;
+      }
+
+      case 'blockquote': {
+        const inner: Segment[] = [];
+        serializeBlocks(block.content, inner);
+        const prefixed = prefixSegments(inner, `${indent}> `);
+        for (const seg of prefixed) pushSegment(out, seg);
+        break;
+      }
+
+      case 'bulletList': {
+        (block.content ?? []).forEach((item, idx) => {
+          if (idx > 0) pushSegment(out, '\n');
+          serializeListItem(item, '- ', indent, out);
+        });
+
+        break;
+      }
+
+      case 'orderedList': {
+        const start = Number(block.attrs?.start ?? 1);
+        (block.content ?? []).forEach((item, idx) => {
+          if (idx > 0) pushSegment(out, '\n');
+          serializeListItem(item, `${start + idx}. `, indent, out);
+        });
+
+        break;
+      }
+
+      case 'taskList': {
+        (block.content ?? []).forEach((item, idx) => {
+          if (idx > 0) pushSegment(out, '\n');
+          const checked = Boolean(item.attrs?.checked);
+          serializeListItem(item, checked ? '- [x] ' : '- [ ] ', indent, out);
+        });
+
+        break;
+      }
+
+      case 'horizontalRule': {
+        pushSegment(out, `${indent}---`);
+        break;
+      }
+
+      default: {
+        serializeInline(block.content, out);
+      }
+    }
+  });
+}
+
+function prefixSegments(
+  segments: readonly Segment[],
+  prefix: string,
+): Segment[] {
+  const out: Segment[] = [prefix];
+
+  for (const seg of segments) {
+    if (typeof seg === 'string') {
+      pushSegment(out, seg.replaceAll('\n', `\n${prefix}`));
+    } else {
+      pushSegment(out, seg);
+    }
+  }
+
+  return out;
+}
+
+/** Serializes a Tiptap JSON document back into `Segment[]` (Markdown text + inline chips). */
+export function docToSegments(doc: JSONContent): Segment[] {
+  const out: Segment[] = [];
+  serializeBlocks(doc.content, out);
+  if (out.length === 1 && out[0] === '') return [];
+
+  return out;
+}
+
+/** Keep balanced parentheses in URLs, trimming trailing prose punctuation. */
+function trimUrl(value: string): string {
+  let extra = 0;
+
+  for (const char of value) {
+    if (char === '(') extra--;
+    if (char === ')') extra++;
+  }
+
+  let end = value.length;
+
+  while (end > 0) {
+    const last = value.charAt(end - 1);
+    if (last === ')' && extra > 0) extra--;
+    else if (!'.,;:!?]}'.includes(last)) break;
+    end--;
+  }
+
+  return value.slice(0, end);
+}
+
+/**
+ * Extracts mentions (`[@label](target)`), attached `[Image n]` tokens, and bare
+ * `https://...` URLs from a non-code Markdown text run into `Segment[]`.
+ */
+function parseNonCodeRun(
+  run: string,
+  images: readonly ImageRef[],
+  out: Segment[],
+): void {
+  const tokenRe = new RegExp(
+    `(?<mention>${MENTION_RE.source})|(?<image>\\[Image (?<imageNum>\\d+)\\])|(?<url>https?:\\/\\/[^\\s<>"'\x60]+)`,
+    'g',
+  );
+
+  let last = 0;
+
+  for (const m of run.matchAll(tokenRe)) {
+    const start = m.index ?? 0;
+    const groups = m.groups;
+    if (!groups) continue;
+
+    if (groups.mention !== undefined) {
+      const mentionMatch = new RegExp(`^${MENTION_RE.source}`).exec(
+        groups.mention,
+      );
+
+      if (mentionMatch) {
+        if (start > last) pushSegment(out, run.slice(last, start));
+        pushSegment(out, {mention: mentionOf(mentionMatch)});
+        last = start + groups.mention.length;
+      }
+
+      continue;
+    }
+
+    if (groups.image !== undefined) {
+      const n = Number(groups.imageNum);
+      const img = images[n - 1];
+
+      if (img) {
+        if (start > last) pushSegment(out, run.slice(last, start));
+        pushSegment(out, {image: img.key});
+        last = start + groups.image.length;
+      }
+
+      continue;
+    }
+
+    if (groups.url !== undefined) {
+      // Skip URLs that are already the target of a Markdown link `[text](url)`.
+      if (start >= 2 && run.slice(start - 2, start) === '](') continue;
+      const url = trimUrl(groups.url);
+      if (!url) continue;
+      if (start > last) pushSegment(out, run.slice(last, start));
+      pushSegment(out, {url});
+      last = start + url.length;
+    }
+  }
+
+  if (last < run.length) pushSegment(out, run.slice(last));
+}
+
+/**
+ * Splits pasted Markdown text into `Segment[]` while leaving fenced code blocks
+ * and inline code spans untouched so code never turns into chips.
+ */
+export function pastedTextToSegments(
+  text: string,
+  images: readonly ImageRef[] = [],
+): Segment[] {
+  const out: Segment[] = [];
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  let buffer: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  const flushBuffer = () => {
+    if (!buffer.length) return;
+    const chunk = buffer.join('\n');
+    buffer = [];
+
+    // Split around inline code spans (`...`, ``...``, etc.) so chips inside code stay literal.
+    let i = 0;
+    let plainStart = 0;
+
+    while (i < chunk.length) {
+      if (chunk[i] === '`') {
+        const tickMatch = /^(`+)/.exec(chunk.slice(i));
+
+        if (tickMatch) {
+          const ticks = tickMatch[1]!;
+          const end = chunk.indexOf(ticks, i + ticks.length);
+
+          if (end !== -1) {
+            if (i > plainStart) {
+              parseNonCodeRun(chunk.slice(plainStart, i), images, out);
+            }
+
+            pushSegment(out, chunk.slice(i, end + ticks.length));
+            i = end + ticks.length;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+
+      i++;
+    }
+
+    if (plainStart < chunk.length) {
+      parseNonCodeRun(chunk.slice(plainStart), images, out);
+    }
+  };
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx]!;
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+
+    if (!inFence && fenceMatch) {
+      if (buffer.length) {
+        flushBuffer();
+        pushSegment(out, '\n');
+      }
+
+      inFence = true;
+      fenceChar = fenceMatch[1]![0]!;
+      fenceLen = fenceMatch[1]!.length;
+      pushSegment(out, line);
+      continue;
+    }
+
+    if (inFence) {
+      pushSegment(out, `\n${line}`);
+
+      if (new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(line)) {
+        inFence = false;
+
+        if (idx + 1 < lines.length) {
+          pushSegment(out, '\n');
+        }
+      }
+
+      continue;
+    }
+
+    buffer.push(line);
+  }
+
+  flushBuffer();
+
+  return out;
+}
+
+/**
+ * Parses pasted plain text / Markdown (including `[@label](target)` mentions,
+ * attached `[Image n]` tokens, and bare URLs) into a Tiptap JSON document.
+ */
+export function pastedTextToDoc(
+  text: string,
+  images: readonly ImageRef[] = [],
+): JSONContent {
+  return segmentsToDoc(pastedTextToSegments(text, images));
+}
