@@ -282,6 +282,43 @@ test('a worktree with unbound paths or a deleted repo folder can still be remove
   );
 });
 
+test('operational git or WSL failures still reject removeWorktrees instead of skipping cleanup', async () => {
+  const {Git} = await import('../src/git/git.ts');
+  const {localGit} = await import('../src/git/git-host.ts');
+  const failingGit = new Git({
+    ...localGit,
+    async exists() {
+      return false;
+    },
+    async git() {
+      throw new Error(
+        'wsl(Ubuntu) git rev-parse failed (exit 1): WSL timed out',
+      );
+    },
+    async gitRaw() {
+      throw new Error(
+        'wsl(Ubuntu) git rev-parse failed (exit 1): WSL timed out',
+      );
+    },
+  });
+
+  await assert.rejects(
+    removeWorktrees(
+      [
+        {
+          repoRoot: '/mnt/c/repo',
+          path: '/mnt/c/worktrees/feat',
+          branch: 'feat/wsl',
+          baseBranch: 'main',
+        },
+      ],
+      {deleteBranch: true, force: false},
+      failingGit,
+    ),
+    /WSL timed out/,
+  );
+});
+
 test("a thread in a worktree mounts the worktree's copy of each git folder, and shares the others", async () => {
   const {base, root, dir} = repo();
   execFileSync('mkdir', ['-p', path.join(root, 'pkg')]);

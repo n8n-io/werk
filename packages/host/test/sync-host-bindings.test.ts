@@ -310,3 +310,65 @@ test("a computer whose paths were blanked doesn't wipe its paths on the server",
     {repoRoot: '/Users/me/rokura', path: '/data/worktrees/p1/w1/rokura'},
   ]);
 });
+
+test('dismissing an unbound worktree on a second computer keeps it hidden across sync without deleting it on the first', async () => {
+  const {cloud} = await setup();
+  const SECOND = 'host_second';
+  const second = new MemoryBackend();
+
+  // Second computer syncs down from cloud and sees w1 with blank paths (unbound).
+  const initialDown = await exportSyncMeta(storageFor(cloud, SECOND));
+  await importSyncMeta(storageFor(second, SECOND), initialDown, 'merge');
+  const synced = await loadProject(second, SECOND);
+  assert.deepEqual(
+    synced?.worktrees?.map(w => w.id),
+    ['w1'],
+  );
+
+  // User removes the unbound worktree on the second computer, recording a dismissal for this host.
+  await new BindingBackend(second, SECOND).write({
+    workspaces: {
+      put: [
+        {
+          ...synced!,
+          worktrees: [],
+          dismissedWorktrees: ['w1'],
+        },
+      ],
+      delete: [],
+    },
+  });
+
+  // Second computer uploads its state to cloud and syncs back down.
+  await importSyncMeta(
+    storageFor(cloud, SECOND),
+    await exportSyncMeta(storageFor(second, SECOND)),
+    'merge',
+    undefined,
+    {ownPaths: true},
+  );
+
+  const downAgain = await exportSyncMeta(storageFor(cloud, SECOND));
+  await importSyncMeta(storageFor(second, SECOND), downAgain, 'merge');
+
+  // Even a server-joined merge (which still carries w1 with blank paths) must not restore it on SECOND.
+  const serverJoined = await exportSyncMeta(storageFor(cloud, SERVER));
+  await importSyncMeta(storageFor(second, SECOND), serverJoined, 'merge');
+
+  const afterSecond = await loadProject(second, SECOND);
+  assert.deepEqual(afterSecond?.worktrees ?? [], []);
+  assert.deepEqual((await bindingOf(second, SECOND))?.dismissedWorktrees, [
+    'w1',
+  ]);
+
+  // First computer still has w1 and its local paths intact on the cloud.
+  const afterDesktop = await loadProject(cloud, DESKTOP);
+  assert.deepEqual(
+    afterDesktop?.worktrees?.map(w => w.id),
+    ['w1'],
+  );
+
+  assert.deepEqual((await bindingOf(cloud, DESKTOP))?.worktrees.w1, [
+    {repoRoot: '/Users/me/rokura', path: '/data/worktrees/p1/w1/rokura'},
+  ]);
+});

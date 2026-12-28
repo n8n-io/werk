@@ -934,6 +934,25 @@ export async function mergeCurrent(
   return report;
 }
 
+const MISSING_REPO_RE =
+  /not a git repository|cannot change to .*:\s*(no such file or directory|not a directory)/i;
+
+/**
+ * Whether `repoRoot` is genuinely absent or no longer a git repository, as opposed to an operational failure
+ * (such as WSL stopping, permission denied, or a missing git binary), which is rethrown.
+ */
+async function isRepoMissing(g: Git, repoRoot: string): Promise<boolean> {
+  try {
+    await g.host.git(repoRoot, ['rev-parse', '--is-inside-work-tree']);
+
+    return false;
+  } catch (err) {
+    const detail = `${(err as {stderr?: string})?.stderr ?? ''}\n${err instanceof Error ? err.message : String(err)}`;
+    if (MISSING_REPO_RE.test(detail)) return true;
+    throw err;
+  }
+}
+
 /** Removes worktrees. Without `force`, one with uncommitted changes stops it before anything is removed. */
 export async function removeWorktrees(
   repos: WorktreeRepo[],
@@ -958,13 +977,9 @@ export async function removeWorktrees(
 
   for (const r of repos) {
     // A worktree synced from another computer has no local paths here, and a moved or deleted repo has nothing left
-    // for git to remove or prune: skip git cleanup so the worktree can still be removed from n8n Werk.
-    if (
-      !r.repoRoot ||
-      !r.path ||
-      !(await g.exists(r.repoRoot)) ||
-      !(await g.isRepo(r.repoRoot))
-    ) {
+    // for git to remove or prune: skip git cleanup so the worktree can still be removed from n8n Werk. Operational
+    // failures (e.g. WSL unreachable, permissions, I/O) still propagate so a healthy checkout isn't forgotten.
+    if (!r.repoRoot || !r.path || (await isRepoMissing(g, r.repoRoot))) {
       continue;
     }
 

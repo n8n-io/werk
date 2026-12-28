@@ -84,7 +84,12 @@ export class WorkspaceRepo {
   }
 
   toPublic(p: StoredWorkspace): Workspace {
-    const {cloud, worktreeCopy, ...rest} = p;
+    const {
+      cloud,
+      worktreeCopy,
+      dismissedWorktrees: _dismissedWorktrees,
+      ...rest
+    } = p;
 
     return {
       ...rest,
@@ -490,9 +495,20 @@ export class WorkspaceRepo {
   forgetWorktree(workspaceId: string, worktreeId: string): boolean {
     const workspace = this.get(workspaceId);
     if (!workspace) return false;
+    const removed = workspace.worktrees?.find(w => w.id === worktreeId);
     workspace.worktrees = (workspace.worktrees ?? []).filter(
       w => w.id !== worktreeId,
     );
+
+    if (
+      removed &&
+      removed.placement !== 'cloud' &&
+      !removed.repos.some(r => r.path)
+    ) {
+      const dismissed = new Set(workspace.dismissedWorktrees ?? []);
+      dismissed.add(worktreeId);
+      workspace.dismissedWorktrees = [...dismissed];
+    }
 
     if (workspace.groups) {
       workspace.groups = workspace.groups.map(group => ({
