@@ -61,7 +61,9 @@ import {ExistingThreadPicker} from './existing-thread-picker';
 import {FlowCardNotes} from './flow-card';
 import {FlowDecision} from './flow-decision';
 import {FlowSettings} from './flow-settings';
+import {FlowView} from './flow-view';
 import {NewTaskPopover} from './new-task-popover';
+import {workerFor} from './step-worker';
 
 const BOARD_EVENTS = new Set([
   'board.stage.entered',
@@ -160,6 +162,7 @@ export function BoardPage({
   const [sendBackReason, setSendBackReason] = useState('');
   const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
+  const [shownAs, setShownAs] = useState<'board' | 'flow'>('board');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingBoard, setDeletingBoard] = useState(false);
 
@@ -493,6 +496,28 @@ export function BoardPage({
           )}
         </div>
 
+        <fieldset
+          aria-label="Show as"
+          className="m-0 inline-flex shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-surface-card p-0.5"
+        >
+          {(['board', 'flow'] as const).map(v => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={shownAs === v}
+              onClick={() => setShownAs(v)}
+              className={cn(
+                'inline-flex h-6 items-center rounded-(--radius-xs) px-2.5 type-caption transition-colors',
+                shownAs === v
+                  ? 'bg-surface text-ink'
+                  : 'text-muted-ink hover:text-ink',
+              )}
+            >
+              {v === 'board' ? 'Board' : 'Flow'}
+            </button>
+          ))}
+        </fieldset>
+
         <div className="ml-auto flex items-center gap-2">
           {offBoardThreads.length > 0 && (
             <ExistingThreadPicker
@@ -569,8 +594,34 @@ export function BoardPage({
         </div>
       )}
 
+      {shownAs === 'flow' && (
+        <FlowView
+          steps={stages.map(stage => ({
+            stage,
+            worker: workerFor(stage, project.board, settings),
+            reviewers: botsForStage(bots, project.id, stage.id),
+            cards: byStage.get(stage.id) ?? [],
+          }))}
+          evaluatorName={
+            flow?.evaluator?.enabled
+              ? (settings?.models.find(m => m.id === flow.evaluator?.modelId)
+                  ?.name ?? 'The card’s model')
+              : undefined
+          }
+          runningThreadIds={runningThreadIds}
+          openStepId={editingStageId}
+          onOpenStep={setEditingStageId}
+          onOpenThread={onOpenThread}
+        />
+      )}
+
       {/* Conveyor belt */}
-      <div className="flex min-h-0 flex-1 overflow-x-auto px-6 pt-2 pb-5">
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 overflow-x-auto px-6 pt-2 pb-5',
+          shownAs === 'flow' && 'hidden',
+        )}
+      >
         <div className="flex min-w-full items-stretch gap-3">
           {stages.map((stage, idx) => {
             const cards = byStage.get(stage.id) ?? [];
