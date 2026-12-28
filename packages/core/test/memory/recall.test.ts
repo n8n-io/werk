@@ -711,6 +711,52 @@ test('the thread says which entries were brought up, and a message the app wrote
   assert.ok(events.indexOf(recalled[0]!) > started);
 });
 
+test('thread-started opening prompts guide memory recall, while follow-up thread intents do not', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-started-'));
+  const commitRule = {...staged, when: ['commit' as const]};
+  const tools = await provider([
+    commitRule,
+    tables,
+    dmg,
+    hooks,
+    models,
+    dashboards,
+  ]);
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]}),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => tools,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({
+    type: 'session.message',
+    text: 'Please commit this fix',
+    intent: {kind: 'thread', threadId: 'parent', title: 'Triage'},
+  });
+
+  assert.equal(events.filter(e => e.type === 'memory.recalled').length, 0);
+
+  await session.handle({
+    type: 'session.message',
+    text: 'Please commit this fix',
+    intent: {
+      kind: 'thread',
+      threadId: 'parent',
+      title: 'Triage',
+      started: true,
+    },
+  });
+
+  const recalled = events.filter(e => e.type === 'memory.recalled');
+  assert.equal(recalled.length, 1);
+  assert.deepEqual(recalled[0]!.entries, [
+    {id: commitRule.id, text: commitRule.text, where: 'yours'},
+  ]);
+});
+
 test('a turn stopped before the agent does anything is still taken back when memory brought something up', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const tools = await provider([

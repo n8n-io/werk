@@ -119,6 +119,7 @@ import {startedThreadIds} from './started-thread-ids';
 import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadMessage} from './thread-message';
 import {ThreadReportCard} from './thread-report-card';
+import {ThreadStartedCard} from './thread-started-card';
 import {ThreadIdContext} from './tool-detail';
 import {clearTopicJump, peekTopicJump, TOPIC_JUMP_EVENT} from './topic-jump';
 import {TopicRail} from './topic-rail';
@@ -538,6 +539,7 @@ export function TranscriptView({
   keyFix,
   onAnswer,
   header,
+  startedByHeader,
   pinned,
   footer,
   onEditWorkingWords,
@@ -592,6 +594,7 @@ export function TranscriptView({
   onLoadEarlierEvents?: () => void;
   /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
   header?: ReactNode;
+  startedByHeader?: ReactNode;
   /** Stays stuck to the top of the scroll area over the turns, e.g. a bot's name; shown however far back it's loaded. */
   pinned?: ReactNode;
   /** Shown after the last turn, e.g. a quiet marker at the end of a read-only archived thread. */
@@ -1428,7 +1431,21 @@ export function TranscriptView({
                                                   </button>
                                                 </div>
                                               ) : (
-                                                header
+                                                <>
+                                                  {header}
+                                                  {!(
+                                                    loading &&
+                                                    segments.length === 0
+                                                  ) &&
+                                                    !items.some(
+                                                      item =>
+                                                        item.kind === 'user' &&
+                                                        item.intent?.kind ===
+                                                          'thread' &&
+                                                        item.intent.started,
+                                                    ) &&
+                                                    startedByHeader}
+                                                </>
                                               )}
                                               {showLoading &&
                                                 segments.length === 0 && (
@@ -2451,9 +2468,16 @@ function GroupedItemBody({
           />
         );
 
-      // Another of the user's threads messaged this one: which, and a way back to where it sent it.
+      // Another of the user's threads started or messaged this one: show who sent it and a way back.
       if (item.intent?.kind === 'thread')
-        return (
+        return item.intent.started ? (
+          <ThreadStartedCard
+            threadId={item.intent.threadId}
+            title={item.intent.title}
+            text={item.text}
+            itemId={item.id}
+          />
+        ) : (
           <ThreadMessage
             threadId={item.intent.threadId}
             title={item.intent.title}
