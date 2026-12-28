@@ -119,6 +119,7 @@ import {startedThreadIds} from './started-thread-ids';
 import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadMessage} from './thread-message';
 import {ThreadReportCard} from './thread-report-card';
+import {ThreadStartedCard} from './thread-started-card';
 import {ThreadIdContext} from './tool-detail';
 import {clearTopicJump, peekTopicJump, TOPIC_JUMP_EVENT} from './topic-jump';
 import {TopicRail} from './topic-rail';
@@ -1428,6 +1429,17 @@ export function TranscriptView({
                                                   </button>
                                                 </div>
                                               ) : (
+                                                !(
+                                                  loading &&
+                                                  segments.length === 0
+                                                ) &&
+                                                !items.some(
+                                                  item =>
+                                                    item.kind === 'user' &&
+                                                    item.intent?.kind ===
+                                                      'thread' &&
+                                                    item.intent.started,
+                                                ) &&
                                                 header
                                               )}
                                               {showLoading &&
@@ -2451,9 +2463,16 @@ function GroupedItemBody({
           />
         );
 
-      // Another of the user's threads messaged this one: which, and a way back to where it sent it.
+      // Another of the user's threads started or messaged this one: show who sent it and a way back.
       if (item.intent?.kind === 'thread')
-        return (
+        return item.intent.started ? (
+          <ThreadStartedCard
+            threadId={item.intent.threadId}
+            title={item.intent.title}
+            text={item.text}
+            itemId={item.id}
+          />
+        ) : (
           <ThreadMessage
             threadId={item.intent.threadId}
             title={item.intent.title}

@@ -566,14 +566,21 @@ export function threadStarterHost(
         const message = {
           text: p.prompt,
           attachments: [],
-          // So its answer goes back to the bot, and the thread shows who asked.
-          ...(bot && {
-            intent: {
-              kind: 'task' as const,
-              fromId: bot.id,
-              fromName: bot.name,
-            },
-          }),
+          // A bot's thread carries `task` so its answer goes back to the bot; any other thread's child carries
+          // `thread` (`started: true`) so the transcript shows the handoff card and links back to the parent,
+          // even when the child runs in a different worktree or workspace.
+          intent: bot
+            ? {
+                kind: 'task' as const,
+                fromId: bot.id,
+                fromName: bot.name,
+              }
+            : {
+                kind: 'thread' as const,
+                threadId: parentId,
+                title: (parent.title || 'Untitled').slice(0, 200),
+                started: true as const,
+              },
         };
 
         // A git change waiting to run in its place goes first; the message waits for it.
