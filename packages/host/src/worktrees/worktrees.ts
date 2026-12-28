@@ -944,7 +944,11 @@ export async function removeWorktrees(
 
   if (!options.force) {
     for (const r of repos) {
-      if ((await g.exists(r.path)) && (await g.changedFiles(r.path)).length) {
+      if (
+        r.path &&
+        (await g.exists(r.path)) &&
+        (await g.changedFiles(r.path)).length
+      ) {
         throw new Error(
           `${name(r.repoRoot)}'s worktree has uncommitted changes. Commit them or discard them first.`,
         );
@@ -953,6 +957,17 @@ export async function removeWorktrees(
   }
 
   for (const r of repos) {
+    // A worktree synced from another computer has no local paths here, and a moved or deleted repo has nothing left
+    // for git to remove or prune: skip git cleanup so the worktree can still be removed from n8n Werk.
+    if (
+      !r.repoRoot ||
+      !r.path ||
+      !(await g.exists(r.repoRoot)) ||
+      !(await g.isRepo(r.repoRoot))
+    ) {
+      continue;
+    }
+
     await g.removeWorktree(r.repoRoot, r.path);
 
     // The default branch is never deleted: `-d` would allow it whenever it matches its upstream, e.g. for a worktree an
@@ -1002,6 +1017,8 @@ export async function branchStatus(
   // The repositories side by side: one after another they add up to seconds in large repositories.
   const read = await Promise.all(
     repos.map(async r => {
+      if (!r.path || !r.repoRoot) return null;
+
       // Legacy worktrees created with `from: origin/<branch>` stored their own remote ref as baseBranch.
       // Compare against the default branch instead so ahead/behind and merged detection don't compare a branch to itself.
       let effectiveBase = r.baseBranch;

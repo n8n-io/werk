@@ -257,6 +257,31 @@ test('a worktree whose folder was deleted can still be removed, and is reported 
   assert.ok(!(await listWorktrees(root)).some(w => w.path === r!.path));
 });
 
+test('a worktree with unbound paths or a deleted repo folder can still be removed', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('gone-repo'), 'feat');
+  execFileSync('rm', ['-rf', root, r!.path]);
+
+  const unbound = {
+    repoRoot: '',
+    path: '',
+    branch: 'feat/from-other-host',
+    baseBranch: 'origin/main',
+    baseCommit: 'deadbeef',
+  };
+
+  assert.equal((await branchStatus([unbound])).missing, true);
+  assert.deepEqual(
+    await removeWorktrees([unbound], {deleteBranch: true, force: false}),
+    {warnings: [], conflicts: []},
+  );
+
+  assert.deepEqual(
+    await removeWorktrees([r!], {deleteBranch: true, force: false}),
+    {warnings: [], conflicts: []},
+  );
+});
+
 test("a thread in a worktree mounts the worktree's copy of each git folder, and shares the others", async () => {
   const {base, root, dir} = repo();
   execFileSync('mkdir', ['-p', path.join(root, 'pkg')]);
