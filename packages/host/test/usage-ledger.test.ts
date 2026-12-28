@@ -8,6 +8,8 @@ import {priceCall} from '@n8n-werk/core';
 import type {UsageRecord} from '@n8n-werk/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
+import {FileEntryLog} from '../src/data/file-documents.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
 import {
   HOURLY_RETENTION_HOURS,
   importedRecord,
@@ -663,4 +665,71 @@ test('month cache is not written after a failed append so phantom calls cannot p
   );
 
   assert.equal((await restarted.spend('t1'))!.calls, 1);
+});
+
+test('calls another copy of the app wrote are counted once the month is reloaded, without a relaunch', async () => {
+  const dir = dataDir();
+  const ledger = new UsageLedger(dir);
+  ledger.record(call());
+  await ledger.flush();
+  assert.equal((await ledger.report()).length, 1);
+
+  // Sync replaces the month with the server's longer copy: today's call plus the days before it.
+  const day = 86_400_000;
+  await new FileEntryLog(dir).replace('usage/2026-11.jsonl', [
+    call({at: at - 2 * day, threadId: 't2'}),
+    call({at: at - day, threadId: 't3'}),
+    call(),
+  ]);
+
+  // Read once and kept, so it hasn't noticed yet.
+  assert.equal((await ledger.report()).length, 1);
+
+  await ledger.reload(['usage/2026-11.jsonl', 'memory/other.jsonl']);
+  const days = (await ledger.report()).map(e => e.day).sort();
+  assert.equal(days.length, 3);
+  assert.equal(new Set(days).size, 3);
+  assert.equal((await ledger.spend('t1'))?.calls, 1);
+  assert.equal((await ledger.spend('t2'))?.calls, 1);
+
+  // A relaunch reads the same.
+  const relaunched = new UsageLedger(dir);
+  assert.deepEqual(
+    (await relaunched.report()).map(e => [e.day, e.threadId, e.calls]).sort(),
+    (await ledger.report()).map(e => [e.day, e.threadId, e.calls]).sort(),
+  );
+});
+
+test("a call recorded while its month is reloaded is counted once and kept, in storage that doesn't version logs", async () => {
+  const storage = memoryStorage();
+  const ledger = new UsageLedger('', undefined, undefined, storage);
+  ledger.record(call());
+  ledger.record(call({at: new Date(2026, 9, 3).getTime(), threadId: 'old'}));
+  await ledger.flush();
+  await ledger.report();
+
+  await storage.logs.replace('usage/2026-11.jsonl', [
+    call(),
+    call({threadId: 't2'}),
+  ]);
+
+  const reloading = ledger.reload(['usage/2026-11.jsonl']);
+  ledger.record(call({threadId: 't3'}));
+  await reloading;
+  await ledger.flush();
+
+  const threads = (await ledger.report()).map(e => e.threadId).sort();
+  assert.deepEqual(threads, ['old', 't1', 't2', 't3']);
+  assert.equal((await storage.logs.read('usage/2026-11.jsonl')).length, 3);
+  // Months it wasn't asked to read are left as they were.
+  assert.equal((await ledger.spend('old'))?.calls, 1);
+});
+
+test('reloading before the ledger was ever read does nothing', async () => {
+  const storage = memoryStorage();
+  const ledger = new UsageLedger('', undefined, undefined, storage);
+  await storage.logs.replace('usage/2026-11.jsonl', [call()]);
+  await ledger.reload(['usage/2026-11.jsonl']);
+  assert.equal(ledger.isLoaded, false);
+  assert.equal((await ledger.report()).length, 1);
 });

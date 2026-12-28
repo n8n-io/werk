@@ -564,6 +564,7 @@ export class AccountHosts {
     if (warm?.account === account) {
       const ctx = warm.account.host.context;
       await ctx.syncFromDisk().catch(() => {});
+      if (result.logStreams?.length) await ctx.usage.reload(result.logStreams);
       ctx.broadcastSettings();
       ctx.broadcastWorkspace();
     }

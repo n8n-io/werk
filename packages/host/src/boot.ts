@@ -150,6 +150,8 @@ export async function bootHost({
         account: next,
         onProgress: progress => next.onSyncProgress?.(progress),
         onState: (state, error) => next.onSyncState?.(state, error),
+        // Before `onRemoteApplied` broadcasts the workspace, so the usage the app then asks for includes them.
+        onLogsApplied: streams => built.context.usage.reload(streams),
         onRemoteApplied: async scope => {
           if (typeof scope === 'object' && 'threadId' in scope) {
             if (!built.context.threads.running(scope.threadId)) {
