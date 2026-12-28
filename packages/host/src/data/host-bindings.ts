@@ -98,10 +98,33 @@ export function dedupeWorkspaceSources<T extends PathedWorkspace>(
 export function preserveWorkspacePaths<T extends PathedWorkspace>(
   incoming: T,
   existing?: T,
+  options?: {filterDismissed?: boolean},
 ): T {
   const deduped = dedupeWorkspaceSources(incoming);
   const base = deduped.workspace;
-  if (!existing) return base;
+
+  if (!existing) {
+    if (
+      options?.filterDismissed &&
+      base.dismissedWorktrees?.length &&
+      base.worktrees
+    ) {
+      const dismissedSet = new Set(base.dismissedWorktrees);
+      const filtered = base.worktrees.filter(
+        w =>
+          w.placement === 'cloud' ||
+          !dismissedSet.has(w.id) ||
+          w.repos.some(r => r.path),
+      );
+
+      if (filtered.length !== base.worktrees.length) {
+        return {...base, worktrees: filtered};
+      }
+    }
+
+    return base;
+  }
+
   if (!Array.isArray(base.sources)) return base;
   const existingSources = new Map((existing.sources ?? []).map(s => [s.id, s]));
   const existingFoldersByName = new Map<string, string>();
@@ -177,12 +200,29 @@ export function preserveWorkspacePaths<T extends PathedWorkspace>(
     changed = true;
   }
 
+  let finalWorktrees = worktrees;
+
+  if (options?.filterDismissed && mergedDismissed?.length && finalWorktrees) {
+    const dismissedSet = new Set(mergedDismissed);
+    const filtered = finalWorktrees.filter(
+      w =>
+        w.placement === 'cloud' ||
+        !dismissedSet.has(w.id) ||
+        w.repos.some(r => r.path),
+    );
+
+    if (filtered.length !== finalWorktrees.length) {
+      finalWorktrees = filtered;
+      changed = true;
+    }
+  }
+
   if (!changed) return base;
 
   return {
     ...base,
     sources,
-    ...(worktrees && {worktrees}),
+    ...(finalWorktrees && {worktrees: finalWorktrees}),
     ...(mergedDismissed?.length && {dismissedWorktrees: mergedDismissed}),
   };
 }
@@ -539,26 +579,19 @@ function joinWorkspace(
     return {...s, path: ''};
   });
 
-  const dismissed = new Set(binding?.dismissedWorktrees ?? []);
-  const worktrees = workspace.worktrees
-    ?.filter(w => {
-      if (w.placement === 'cloud' || !dismissed.has(w.id)) return true;
+  const worktrees = workspace.worktrees?.map(w => {
+    if (w.placement === 'cloud') return w;
+    const paths = binding?.worktrees[w.id] ?? [];
 
-      return (binding?.worktrees[w.id] ?? []).some(r => r.path);
-    })
-    .map(w => {
-      if (w.placement === 'cloud') return w;
-      const paths = binding?.worktrees[w.id] ?? [];
-
-      return {
-        ...w,
-        repos: w.repos.map((r, i) => ({
-          ...r,
-          repoRoot: paths[i]?.repoRoot ?? '',
-          path: paths[i]?.path ?? '',
-        })),
-      };
-    });
+    return {
+      ...w,
+      repos: w.repos.map((r, i) => ({
+        ...r,
+        repoRoot: paths[i]?.repoRoot ?? '',
+        path: paths[i]?.path ?? '',
+      })),
+    };
+  });
 
   return {
     workspace: {

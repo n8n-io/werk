@@ -339,7 +339,37 @@ test('dismissing an unbound worktree on a second computer keeps it hidden across
     },
   });
 
-  // Second computer uploads its state to cloud and syncs back down.
+  // Second computer uploads its state to cloud, then adds a source and uploads again.
+  await importSyncMeta(
+    storageFor(cloud, SECOND),
+    await exportSyncMeta(storageFor(second, SECOND)),
+    'merge',
+    undefined,
+    {ownPaths: true},
+  );
+
+  await new BindingBackend(second, SECOND).write({
+    workspaces: {
+      put: [
+        {
+          ...synced!,
+          sources: [
+            ...synced!.sources,
+            {
+              id: 's2',
+              kind: 'folder',
+              name: 'extra',
+              path: '/Users/second/extra',
+            },
+          ],
+          worktrees: [],
+          dismissedWorktrees: ['w1'],
+        },
+      ],
+      delete: [],
+    },
+  });
+
   await importSyncMeta(
     storageFor(cloud, SECOND),
     await exportSyncMeta(storageFor(second, SECOND)),
@@ -361,10 +391,21 @@ test('dismissing an unbound worktree on a second computer keeps it hidden across
     'w1',
   ]);
 
-  // First computer still has w1 and its local paths intact on the cloud.
+  // A replace sync (e.g. sign-out copy-down) also keeps w1 hidden on SECOND.
+  await importSyncMeta(storageFor(second, SECOND), serverJoined, 'replace');
+  const afterReplace = await loadProject(second, SECOND);
+  assert.deepEqual(afterReplace?.worktrees ?? [], []);
+
+  // First computer and a brand new third computer still see w1 on the cloud.
   const afterDesktop = await loadProject(cloud, DESKTOP);
   assert.deepEqual(
     afterDesktop?.worktrees?.map(w => w.id),
+    ['w1'],
+  );
+
+  const afterThird = await loadProject(cloud, 'host_third');
+  assert.deepEqual(
+    afterThird?.worktrees?.map(w => w.id),
     ['w1'],
   );
 
