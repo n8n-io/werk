@@ -669,7 +669,8 @@ export class Session {
     }
 
     // The others stay among `steersWaiting` until the turn is over, as nobody read them.
-    this.steers.splice(0, this.steers.filter(s => s.shown).length);
+    const unread = this.steers.filter(s => !s.shown);
+    this.steers.splice(0, this.steers.length, ...unread);
   }
 
   /**

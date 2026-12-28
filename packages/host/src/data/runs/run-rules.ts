@@ -11,7 +11,7 @@ export const OWNER_MS = 30_000;
 export const MAX_TRIES = 5;
 
 /** A thread cut off longer ago than this waits for the user instead of going on by itself. */
-export const DESKTOP_PICKUP_MS = 60 * 60_000;
+const DESKTOP_PICKUP_MS = 60 * 60_000;
 export const CLOUD_PICKUP_MS = 24 * 60 * 60_000;
 
 export const pickupMs = (place: string): number =>
