@@ -223,6 +223,14 @@ test('splitFilePath separates directory, name, and location across POSIX and Win
     isDir: true,
   });
 
+  assert.deepEqual(splitFilePath('docs/release#L12/'), {
+    clean: 'docs/release#L12/',
+    loc: '',
+    dir: 'docs/',
+    name: 'release#L12',
+    isDir: true,
+  });
+
   assert.deepEqual(splitFilePath('C:\\repo\\src\\index.ts#L12-L20'), {
     clean: 'C:\\repo\\src\\index.ts',
     loc: '#L12-L20',

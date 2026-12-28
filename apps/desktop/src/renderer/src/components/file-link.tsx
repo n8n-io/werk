@@ -87,7 +87,12 @@ function FileLinkChip({
 }
 
 function FileLinkTooltip({found, loc}: {found: FoundFile; loc: string}) {
-  const {dir, name} = splitFilePath(found.relative);
+  const fullPath =
+    found.dir && !found.relative.endsWith('/')
+      ? `${found.relative}/`
+      : found.relative;
+
+  const {dir, name} = splitFilePath(fullPath);
 
   return (
     <TooltipContent className="max-w-md font-mono text-[11px] font-normal break-all">
