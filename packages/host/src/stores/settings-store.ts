@@ -763,8 +763,7 @@ export class SettingsStore {
   }
 
   setTheme(theme: string): void {
-    if (theme === 'n8n') delete this.data.theme;
-    else this.data.theme = theme;
+    this.data.theme = theme;
     this.save();
   }
 
@@ -773,8 +772,7 @@ export class SettingsStore {
   }
 
   setIconTheme(iconTheme: string): void {
-    if (iconTheme === 'default') delete this.data.iconTheme;
-    else this.data.iconTheme = iconTheme;
+    this.data.iconTheme = iconTheme;
     this.save();
   }
 

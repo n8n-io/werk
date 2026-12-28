@@ -620,7 +620,10 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(bigRes.ok, true);
-    assert.deepEqual(bigRes.meta?.spill, {maxChars: 24_000});
+    assert.equal(bigRes.meta?.spill?.maxChars, 24_000);
+    assert.equal(typeof bigRes.meta?.spill?.previewText, 'string');
+    assert.ok(bigRes.meta!.spill!.previewText!.length < 24_000);
+    assert.doesNotThrow(() => JSON.parse(bigRes.meta!.spill!.previewText!));
 
     // 3. Background script + bg.wait
     const bgStart = await tool.run(

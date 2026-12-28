@@ -157,7 +157,7 @@ jobs:
           SOURCE: ${{ needs.plan.outputs.source }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: node scripts/prepare-release.mjs --set-build-version
-      - name: Sign, notarize and stage macOS and CLI
+      - name: Sign, notarize and stage macOS
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           WERK_STAGE_DIR: ${{ runner.temp }}/desktop-mac
@@ -210,19 +210,53 @@ jobs:
       - uses: ./.github/actions/windows
         with:
           retention-days: 7
+          run-tests: 'false'
 
-  verify:
-    needs: [plan, mac, linux, windows]
+  cli:
+    needs: plan
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      needs.mac.result == 'success' && needs.linux.result == 'success' &&
-      needs.windows.result == 'success'
+      (needs.plan.outputs.operation == 'build' || needs.plan.outputs.operation == 'rehearse')
     runs-on: ubuntu-24.04
     steps:
       - *checkout
       - uses: ./.github/actions/setup
         with:
           workspace: '@n8n-werk/cli'
+      - *set-version
+      - name: Package the CLI at the planned version
+        env:
+          N8N_WERK_RELEASE_BUILD: '1'
+          N8N_LOOP_RELEASE_BUILD: '1'
+        run: pnpm --filter @n8n-werk/cli package
+      - name: Install the staged CLI outside the checkout and exercise both commands
+        working-directory: apps/cli
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          npm install -g --prefix "$RUNNER_TEMP/werk" "out/werk-cli-$VERSION.tgz"
+          "$RUNNER_TEMP/werk/bin/loop" --help
+          node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/werk/bin/werk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-cli
+          path: apps/cli/out/werk-cli-*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  verify:
+    needs: [plan, mac, linux, windows, cli]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success' &&
+      needs.windows.result == 'success' && needs.cli.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '.'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: desktop-*
@@ -244,14 +278,6 @@ jobs:
           TARGET: ${{ needs.plan.outputs.target }}
           AUTOPUBLISH: ${{ needs.plan.outputs.autopublish }}
         run: node scripts/release-assets.mjs
-      - name: Install the staged CLI outside the checkout and exercise both commands
-        working-directory: apps/cli
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          npm install -g --prefix "$RUNNER_TEMP/werk" "$RUNNER_TEMP/assets/werk-cli-$VERSION.tgz"
-          "$RUNNER_TEMP/werk/bin/loop" --help
-          node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/werk/bin/werk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: needs.plan.outputs.operation == 'build'
         with:
@@ -311,10 +337,62 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-publish.mjs
 
+  cloud-build:
+    needs: plan
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.operation == 'cloud' ||
+       (needs.plan.outputs.target == 'all' &&
+        (needs.plan.outputs.operation == 'publish' ||
+         (needs.plan.outputs.operation == 'build' && needs.plan.outputs.autopublish == 'true'))))
+    runs-on: ubuntu-latest
+    environment: release-cloud
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - *checkout
+      - *node
+      - name: Check Cloud Run configuration
+        env:
+          OPERATION: ${{ needs.plan.outputs.operation }}
+          GH_TOKEN: ${{ github.token }}
+          TARGET: cloud
+          HAS_GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+          HAS_GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT != '' }}
+        run: node scripts/release-preflight.mjs
+      - name: Check whether source commit supports split cloud build
+        id: split
+        shell: bash
+        run: |
+          if grep -q -- '--build-only' scripts/release-cloud.mjs; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        if: steps.split.outputs.supported == 'true'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        if: steps.split.outputs.supported == 'true'
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.split.outputs.supported == 'true'
+      - name: Build and push the server image with registry cache
+        id: build
+        if: steps.split.outputs.supported == 'true'
+        env:
+          WERK_CLOUD_SOURCE: ${{ needs.plan.outputs.source }}
+        run: node scripts/release-cloud.mjs --target=cloud-run --build-only
+
   cloud:
-    needs: [plan, draft]
+    needs: [plan, draft, cloud-build]
     if: >-
       always() && !cancelled() && needs.plan.result == 'success' &&
+      needs.cloud-build.result == 'success' &&
       (needs.plan.outputs.operation == 'cloud' ||
        (needs.plan.outputs.target == 'all' &&
         needs.draft.result == 'success' && needs.draft.outputs.live == 'false' &&
@@ -345,10 +423,12 @@ jobs:
           service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: needs.cloud-build.outputs.digest == ''
       - name: Deploy the tested commit and verify the serving revision
         id: deploy
         env:
           WERK_CLOUD_SOURCE: ${{ needs.plan.outputs.source }}
+          WERK_CLOUD_DIGEST: ${{ needs.cloud-build.outputs.digest }}
         run: node scripts/release-cloud.mjs --target=cloud-run
 
   publish:

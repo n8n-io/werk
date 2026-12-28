@@ -17,6 +17,11 @@ export interface DocumentStore {
   version(name: string): Promise<number>;
   /** Keeps a document that couldn't be read under another name, so the next write can't lose what it held. */
   setAside(name: string, reason: string): Promise<void>;
+  /**
+   * Optional exclusive lock for multi-document read-modify-write operations (e.g. syncing documents together with
+   * `doc-sync-meta.json`). The callback receives a raw `DocumentStore` bound to the lock/transaction.
+   */
+  withLock?<T>(fn: (docs: DocumentStore) => Promise<T>): Promise<T>;
 }
 
 /**

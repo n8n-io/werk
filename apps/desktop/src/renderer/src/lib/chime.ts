@@ -9,6 +9,8 @@
  * - `bot-error`: bot negative finish (F, C, D): drops a fourth and settles onto a D minor 7th feel.
  */
 
+import {getFinishChime} from './finish-chime';
+
 /** What finished: a project thread or a bot, positively or with an error / stuck turn. */
 export type ChimeKind = 'thread' | 'error' | 'bot' | 'bot-error';
 
@@ -114,6 +116,7 @@ const SECONDS = 4;
  * False when it stayed silent because another chime played just before.
  */
 export function playChime(kind: ChimeKind = 'thread'): boolean {
+  if (!getFinishChime()) return false;
   const now = Date.now();
   if (now - lastPlayed < MIN_GAP_MS) return false;
   lastPlayed = now;

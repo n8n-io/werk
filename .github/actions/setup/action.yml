@@ -17,7 +17,9 @@ runs:
       env:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
-        if [[ -n "$WORKSPACE" ]]; then
+        if [[ "$WORKSPACE" == "." ]]; then
+          pnpm install --frozen-lockfile --filter .
+        elif [[ -n "$WORKSPACE" ]]; then
           pnpm install --frozen-lockfile --filter "$WORKSPACE..." --filter .
         else
           pnpm install --frozen-lockfile

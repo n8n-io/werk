@@ -15,6 +15,20 @@ import {
 } from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
 import {
+  DOC_SYNC_META,
+  type DocSyncPair,
+  filterDocSyncMeta,
+  followSyncKey,
+  isIdArrayField,
+  isTombstoned,
+  MERGEABLE_COLLECTION_DOCS,
+  mergeDocSyncMeta,
+  parseDocSyncMeta,
+  serializeDocSyncMeta,
+  shouldTakeIncomingField,
+  withDocSyncLock,
+} from './doc-sync-meta';
+import {
   dedupeWorkspaceSources,
   mergeWorkspaceRecord,
   preserveWorkspacePaths,
@@ -190,6 +204,7 @@ export function mergeAuthJson(
   incomingText: string,
   preferIncoming = false,
   decrypt?: (value: string) => string | undefined,
+  sync?: DocSyncPair,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -213,16 +228,41 @@ export function mergeAuthJson(
   let changed = false;
 
   const mergeStringMap = (field: 'credentials' | 'mcpSecrets' | 'mcpAuth') => {
-    const incomingMap = incoming[field];
-    if (!isPlainObject(incomingMap)) return;
+    const incomingMap = isPlainObject(incoming[field])
+      ? incoming[field]
+      : undefined;
 
     const existingMap = isPlainObject(existing[field])
       ? {...existing[field]}
       : {};
 
     let fieldChanged = false;
+    const prefix = `${field}.`;
+    const allKeys = new Set<string>([
+      ...Object.keys(existingMap),
+      ...(incomingMap ? Object.keys(incomingMap) : []),
+    ]);
 
-    for (const [k, v] of Object.entries(incomingMap)) {
+    for (const delKey of [
+      ...Object.keys(sync?.existing?.deletedAt ?? {}),
+      ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+    ]) {
+      if (delKey.startsWith(prefix)) allKeys.add(delKey.slice(prefix.length));
+    }
+
+    for (const k of allKeys) {
+      const unitKey = `${field}.${k}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (k in existingMap) {
+          delete existingMap[k];
+          fieldChanged = true;
+        }
+
+        continue;
+      }
+
+      const v = incomingMap?.[k];
       if (typeof v !== 'string' || v.length === 0) continue;
       const prev = existingMap[k];
 
@@ -231,12 +271,18 @@ export function mergeAuthJson(
         typeof prev === 'string' &&
         isNewerChatGptOAuth(v, prev, decrypt);
 
+      const incomingIsNewerChatGpt =
+        field === 'credentials' &&
+        typeof prev === 'string' &&
+        isNewerChatGptOAuth(prev, v, decrypt);
+
       if (
         !prevIsNewerChatGpt &&
         (typeof prev !== 'string' ||
           prev.length === 0 ||
-          (preferIncoming && prev !== v) ||
-          (field === 'credentials' && isNewerChatGptOAuth(prev, v, decrypt)))
+          incomingIsNewerChatGpt ||
+          (prev !== v &&
+            shouldTakeIncomingField(unitKey, prev, v, preferIncoming, sync)))
       ) {
         existingMap[k] = v;
         fieldChanged = true;
@@ -253,7 +299,16 @@ export function mergeAuthJson(
   mergeStringMap('mcpSecrets');
   mergeStringMap('mcpAuth');
 
-  if (isPlainObject(incoming.daytona)) {
+  if (
+    isPlainObject(incoming.daytona) ||
+    isPlainObject(existing.daytona) ||
+    isTombstoned('daytona.apiKey', sync) ||
+    isTombstoned('daytona.gitToken', sync)
+  ) {
+    const incomingDaytona = isPlainObject(incoming.daytona)
+      ? incoming.daytona
+      : undefined;
+
     const existingDaytona = isPlainObject(existing.daytona)
       ? {...existing.daytona}
       : {};
@@ -261,14 +316,32 @@ export function mergeAuthJson(
     let daytonaChanged = false;
 
     for (const field of ['apiKey', 'gitToken'] as const) {
-      const incomingVal = incoming.daytona[field];
+      const unitKey = `daytona.${field}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (field in existingDaytona) {
+          delete existingDaytona[field];
+          daytonaChanged = true;
+        }
+
+        continue;
+      }
+
+      const incomingVal = incomingDaytona?.[field];
       if (typeof incomingVal !== 'string' || incomingVal.length === 0) continue;
       const prev = existingDaytona[field];
 
       if (
         typeof prev !== 'string' ||
         prev.length === 0 ||
-        (preferIncoming && prev !== incomingVal)
+        (prev !== incomingVal &&
+          shouldTakeIncomingField(
+            unitKey,
+            prev,
+            incomingVal,
+            preferIncoming,
+            sync,
+          ))
       ) {
         existingDaytona[field] = incomingVal;
         daytonaChanged = true;
@@ -291,9 +364,19 @@ export function mergeAuthJson(
       continue;
     }
 
+    if (isTombstoned(k, sync)) {
+      if (k in merged) {
+        delete merged[k];
+        changed = true;
+      }
+
+      continue;
+    }
+
     if (
-      (merged[k] === undefined || (preferIncoming && merged[k] !== v)) &&
-      v !== undefined
+      v !== undefined &&
+      JSON.stringify(merged[k]) !== JSON.stringify(v) &&
+      shouldTakeIncomingField(k, merged[k], v, preferIncoming, sync)
     ) {
       merged[k] = v;
       changed = true;
@@ -304,15 +387,15 @@ export function mergeAuthJson(
 }
 
 /**
- * Merges an incoming `settings.json` into an existing target `settings.json`,
- * adding missing credentials/models by id and filling unset model defaults without overwriting target settings.
- * When `preferIncoming` is true (incremental live sync), changed scalar/object fields update existing values.
- * Returns `null` when nothing changed.
+ * Merges an incoming `settings.json` into an existing target `settings.json` using per-key/per-item
+ * timestamps and deletion tombstones from `doc-sync-meta.json`, with backward-compatible `preferIncoming`
+ * fallback for legacy peers. Returns `null` when nothing changed.
  */
-function mergeSettingsJson(
+export function mergeSettingsJson(
   existingText: string,
   incomingText: string,
   preferIncoming = false,
+  sync?: DocSyncPair,
 ): string | null {
   let existing: unknown;
   let incoming: unknown;
@@ -336,51 +419,77 @@ function mergeSettingsJson(
   let changed = false;
 
   const mergeById = (field: 'credentials' | 'models') => {
-    const incomingList = incoming[field];
-    if (!Array.isArray(incomingList)) return;
+    const incomingList = Array.isArray(incoming[field])
+      ? incoming[field]
+      : undefined;
 
     const existingList = Array.isArray(existing[field])
       ? [...existing[field]]
       : [];
 
-    const seenIds = new Set(
-      existingList
-        .map(item =>
-          isPlainObject(item) && typeof item.id === 'string' ? item.id : null,
-        )
-        .filter((id): id is string => id !== null),
-    );
+    if (!incomingList && existingList.length === 0) return;
+
+    const existingById = new Map<string, number>();
+
+    for (let i = 0; i < existingList.length; i++) {
+      const item = existingList[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        existingById.set(item.id, i);
+      }
+    }
 
     let listChanged = false;
+    const prefix = `${field}.`;
 
-    for (const item of incomingList) {
-      if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+    // Remove tombstoned items that were deleted more recently than either side's update.
+    const kept: unknown[] = [];
 
-      if (seenIds.has(item.id)) {
-        if (preferIncoming) {
-          const idx = existingList.findIndex(
-            e => isPlainObject(e) && e.id === item.id,
-          );
-
-          if (
-            idx >= 0 &&
-            JSON.stringify(existingList[idx]) !== JSON.stringify(item)
-          ) {
-            existingList[idx] = item;
-            listChanged = true;
-          }
-        }
-
+    for (const item of existingList) {
+      if (
+        isPlainObject(item) &&
+        typeof item.id === 'string' &&
+        isTombstoned(`${prefix}${item.id}`, sync)
+      ) {
+        listChanged = true;
         continue;
       }
 
-      existingList.push(item);
-      seenIds.add(item.id);
-      listChanged = true;
+      kept.push(item);
+    }
+
+    const indexById = new Map<string, number>();
+
+    for (let i = 0; i < kept.length; i++) {
+      const item = kept[i];
+
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        indexById.set(item.id, i);
+      }
+    }
+
+    for (const item of incomingList ?? []) {
+      if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+      const unitKey = `${prefix}${item.id}`;
+      if (isTombstoned(unitKey, sync)) continue;
+
+      const idx = indexById.get(item.id);
+
+      if (idx === undefined) {
+        indexById.set(item.id, kept.length);
+        kept.push(item);
+        listChanged = true;
+      } else if (
+        JSON.stringify(kept[idx]) !== JSON.stringify(item) &&
+        shouldTakeIncomingField(unitKey, kept[idx], item, preferIncoming, sync)
+      ) {
+        kept[idx] = item;
+        listChanged = true;
+      }
     }
 
     if (listChanged || existing[field] === undefined) {
-      merged[field] = existingList;
+      merged[field] = kept;
       changed = true;
     }
   };
@@ -388,7 +497,7 @@ function mergeSettingsJson(
   mergeById('credentials');
   mergeById('models');
 
-  for (const field of [
+  const MODEL_PICKER_FIELDS = new Set<string>([
     'defaultModelId',
     'smallModelId',
     'subagentModelId',
@@ -396,15 +505,30 @@ function mergeSettingsJson(
     'decisionModelId',
     'voiceModelId',
     'voiceName',
-  ] as const) {
+  ]);
+
+  for (const field of MODEL_PICKER_FIELDS) {
     const prev = merged[field];
     const next = incoming[field];
+    if (next === undefined || prev === next) continue;
 
-    if (
-      (prev === undefined ||
-        prev === null ||
-        prev === '' ||
-        (preferIncoming && prev !== next)) &&
+    const hasTimestamps =
+      sync?.existing?.updatedAt?.[field] !== undefined ||
+      sync?.incoming?.updatedAt?.[field] !== undefined;
+
+    if (hasTimestamps) {
+      if (shouldTakeIncomingField(field, prev, next, preferIncoming, sync)) {
+        merged[field] = next;
+        changed = true;
+      }
+    } else if (preferIncoming) {
+      // Live sync from a peer without doc-sync-meta: accept both string picks and explicit null clears.
+      if (next === null || (typeof next === 'string' && next.length > 0)) {
+        merged[field] = next;
+        changed = true;
+      }
+    } else if (
+      (prev === undefined || prev === null || prev === '') &&
       typeof next === 'string' &&
       next.length > 0
     ) {
@@ -422,11 +546,25 @@ function mergeSettingsJson(
 
     for (const [flag, val] of Object.entries(incoming.featureFlags)) {
       if (typeof val !== 'boolean') continue;
+      const unitKey = `featureFlags.${flag}`;
+
+      const cloudEnable =
+        flag === 'cloud' &&
+        val &&
+        !existingFlags[flag] &&
+        sync?.existing?.updatedAt?.[unitKey] === undefined;
 
       if (
-        existingFlags[flag] === undefined ||
-        (preferIncoming && existingFlags[flag] !== val) ||
-        (flag === 'cloud' && val && !existingFlags[flag])
+        existingFlags[flag] !== val &&
+        (existingFlags[flag] === undefined ||
+          cloudEnable ||
+          shouldTakeIncomingField(
+            unitKey,
+            existingFlags[flag],
+            val,
+            preferIncoming,
+            sync,
+          ))
       ) {
         existingFlags[flag] = val;
         flagsChanged = true;
@@ -439,26 +577,36 @@ function mergeSettingsJson(
     }
   }
 
-  for (const [k, v] of Object.entries(incoming)) {
+  const allScalarKeys = new Set<string>([
+    ...Object.keys(existing),
+    ...Object.keys(incoming),
+  ]);
+
+  for (const k of allScalarKeys) {
     if (
       k === 'credentials' ||
       k === 'models' ||
-      k === 'defaultModelId' ||
-      k === 'smallModelId' ||
-      k === 'subagentModelId' ||
-      k === 'observerModelId' ||
-      k === 'decisionModelId' ||
-      k === 'voiceModelId' ||
-      k === 'voiceName' ||
-      k === 'featureFlags'
+      k === 'featureFlags' ||
+      MODEL_PICKER_FIELDS.has(k)
     ) {
       continue;
     }
 
+    if (isTombstoned(k, sync)) {
+      if (k in merged) {
+        delete merged[k];
+        changed = true;
+      }
+
+      continue;
+    }
+
+    const v = incoming[k];
+    if (v === undefined) continue;
+
     if (
-      v !== undefined &&
-      (merged[k] === undefined ||
-        (preferIncoming && JSON.stringify(merged[k]) !== JSON.stringify(v)))
+      JSON.stringify(merged[k]) !== JSON.stringify(v) &&
+      shouldTakeIncomingField(k, merged[k], v, preferIncoming, sync)
     ) {
       merged[k] = v;
       changed = true;
@@ -468,24 +616,17 @@ function mergeSettingsJson(
   return changed ? JSON.stringify(merged, null, 2) : null;
 }
 
-const MERGEABLE_COLLECTION_DOCS = new Set([
-  'bots.json',
-  'todos.json',
-  'mcp/servers.json',
-  'mods.json',
-  'thread-routines.json',
-  'memory/memory.json',
-]);
-
 /**
  * Merges item-based JSON documents (`bots.json`, `todos.json`, `mcp/servers.json`, `mods.json`,
- * `thread-routines.json`, `memory/memory.json`) by item `id` (keeping newer `updatedAt`) or map key
- * instead of silently dropping incoming items when the target document already exists.
+ * `thread-routines.json`, `memory/memory.json`) by item `id` or map key, honoring `updatedAt`,
+ * `doc-sync-meta.json` timestamps/tombstones, and `preferIncoming`.
  */
-function mergeCollectionDocJson(
+export function mergeCollectionDocJson(
   name: string,
   existingText: string,
   incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
 ): string | null {
   if (!MERGEABLE_COLLECTION_DOCS.has(name)) return null;
 
@@ -505,10 +646,28 @@ function mergeCollectionDocJson(
   }
 
   const mergeIdArray = (
+    fieldKey: string,
     base: readonly unknown[],
     inc: readonly unknown[],
   ): {list: unknown[]; changed: boolean} => {
-    const out = [...base];
+    const out: unknown[] = [];
+    let changed = false;
+
+    for (const item of base) {
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        const unitKey = `${fieldKey}.${item.id}`;
+        const itemUpdated =
+          typeof item.updatedAt === 'number' ? item.updatedAt : 0;
+
+        if (isTombstoned(unitKey, sync, itemUpdated)) {
+          changed = true;
+          continue;
+        }
+      }
+
+      out.push(item);
+    }
+
     const indexById = new Map<string, number>();
 
     for (let i = 0; i < out.length; i++) {
@@ -519,10 +678,14 @@ function mergeCollectionDocJson(
       }
     }
 
-    let changed = false;
-
     for (const item of inc) {
       if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+      const unitKey = `${fieldKey}.${item.id}`;
+      const incItemUpdated =
+        typeof item.updatedAt === 'number' ? item.updatedAt : 0;
+
+      if (isTombstoned(unitKey, sync, incItemUpdated)) continue;
+
       const idx = indexById.get(item.id);
 
       if (idx === undefined) {
@@ -531,13 +694,33 @@ function mergeCollectionDocJson(
         changed = true;
       } else {
         const prev = out[idx];
+        if (JSON.stringify(prev) === JSON.stringify(item)) continue;
 
-        if (
-          isPlainObject(prev) &&
-          typeof item.updatedAt === 'number' &&
-          (typeof prev.updatedAt !== 'number' ||
-            item.updatedAt > prev.updatedAt)
-        ) {
+        const prevItemUpdated =
+          isPlainObject(prev) && typeof prev.updatedAt === 'number'
+            ? prev.updatedAt
+            : 0;
+
+        const exTs = Math.max(
+          prevItemUpdated,
+          sync?.existing?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incTs = Math.max(
+          incItemUpdated,
+          sync?.incoming?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incomingLegacy = !(
+          sync?.incomingTracked ?? sync?.incoming !== undefined
+        );
+
+        const take =
+          incTs > exTs ||
+          (incTs === exTs && preferIncoming) ||
+          (incTs === 0 && exTs > 0 && incomingLegacy && preferIncoming);
+
+        if (take) {
           out[idx] = item;
           changed = true;
         }
@@ -548,7 +731,7 @@ function mergeCollectionDocJson(
   };
 
   if (Array.isArray(existing) && Array.isArray(incoming)) {
-    const {list, changed} = mergeIdArray(existing, incoming);
+    const {list, changed} = mergeIdArray('items', existing, incoming);
 
     return changed ? JSON.stringify(list, null, 2) : null;
   }
@@ -558,34 +741,108 @@ function mergeCollectionDocJson(
   const merged: Record<string, unknown> = {...existing};
   let changed = false;
 
-  for (const [k, v] of Object.entries(incoming)) {
+  const allKeys = new Set<string>([
+    ...Object.keys(existing),
+    ...Object.keys(incoming),
+  ]);
+
+  for (const k of allKeys) {
     const prev = merged[k];
+    const v = incoming[k];
 
-    if (Array.isArray(prev) && Array.isArray(v)) {
-      const {list, changed: arrChanged} = mergeIdArray(prev, v);
+    if (
+      (isIdArrayField(k, prev) || isIdArrayField(k, v)) &&
+      (Array.isArray(prev) || prev === undefined) &&
+      (Array.isArray(v) || v === undefined)
+    ) {
+      const {list, changed: arrChanged} = mergeIdArray(k, prev ?? [], v ?? []);
 
-      if (arrChanged) {
+      if (arrChanged || prev === undefined) {
         merged[k] = list;
         changed = true;
       }
-    } else if (isPlainObject(prev) && isPlainObject(v)) {
-      const nextMap: Record<string, unknown> = {...prev};
-      let mapChanged = false;
+    } else if (
+      (isPlainObject(prev) || prev === undefined) &&
+      (isPlainObject(v) || v === undefined) &&
+      (isPlainObject(prev) || isPlainObject(v))
+    ) {
+      const nextMap: Record<string, unknown> = isPlainObject(prev)
+        ? {...prev}
+        : {};
 
-      for (const [mk, mv] of Object.entries(v)) {
-        if (nextMap[mk] === undefined && mv !== undefined) {
-          nextMap[mk] = mv;
-          mapChanged = true;
-        } else if (
-          isPlainObject(nextMap[mk]) &&
-          isPlainObject(mv) &&
-          typeof mv.updatedAt === 'number' &&
-          (typeof (nextMap[mk] as Record<string, unknown>).updatedAt !==
-            'number' ||
-            mv.updatedAt >
-              ((nextMap[mk] as Record<string, unknown>).updatedAt as number))
+      const incMap = isPlainObject(v) ? v : {};
+      let mapChanged = prev === undefined;
+      const prefix = `${k}.`;
+
+      const mapKeys = new Set<string>([
+        ...Object.keys(nextMap),
+        ...Object.keys(incMap),
+      ]);
+
+      for (const delKey of [
+        ...Object.keys(sync?.existing?.deletedAt ?? {}),
+        ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+      ]) {
+        if (delKey.startsWith(prefix)) mapKeys.add(delKey.slice(prefix.length));
+      }
+
+      for (const mk of mapKeys) {
+        const unitKey = `${k}.${mk}`;
+        const prevVal = nextMap[mk];
+        const incVal = incMap[mk];
+
+        const prevItemUpdated =
+          isPlainObject(prevVal) && typeof prevVal.updatedAt === 'number'
+            ? prevVal.updatedAt
+            : 0;
+
+        const incItemUpdated =
+          isPlainObject(incVal) && typeof incVal.updatedAt === 'number'
+            ? incVal.updatedAt
+            : 0;
+
+        if (
+          isTombstoned(unitKey, sync, Math.max(prevItemUpdated, incItemUpdated))
         ) {
-          nextMap[mk] = mv;
+          if (mk in nextMap) {
+            delete nextMap[mk];
+            mapChanged = true;
+          }
+
+          continue;
+        }
+
+        if (incVal === undefined) continue;
+
+        if (prevVal === undefined) {
+          nextMap[mk] = incVal;
+          mapChanged = true;
+          continue;
+        }
+
+        if (JSON.stringify(prevVal) === JSON.stringify(incVal)) continue;
+
+        const exTs = Math.max(
+          prevItemUpdated,
+          sync?.existing?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incTs = Math.max(
+          incItemUpdated,
+          sync?.incoming?.updatedAt?.[unitKey] ?? 0,
+        );
+
+        const incomingLegacy = !(
+          sync?.incomingTracked ?? sync?.incoming !== undefined
+        );
+
+        const take =
+          incTs > exTs ||
+          (incTs === exTs && preferIncoming) ||
+          (incTs === 0 && exTs > 0 && incomingLegacy && preferIncoming);
+
+        if (take) {
+          nextMap[mk] = incVal;
           mapChanged = true;
         }
       }
@@ -594,13 +851,275 @@ function mergeCollectionDocJson(
         merged[k] = nextMap;
         changed = true;
       }
-    } else if (prev === undefined && v !== undefined) {
+    } else {
+      const unitKey = `field.${k}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (k in merged) {
+          delete merged[k];
+          changed = true;
+        }
+
+        continue;
+      }
+
+      if (
+        v !== undefined &&
+        JSON.stringify(prev) !== JSON.stringify(v) &&
+        shouldTakeIncomingField(unitKey, prev, v, preferIncoming, sync)
+      ) {
+        merged[k] = v;
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/** Merges `mod-secrets.json` (`{[modId]: {[key]: value}}`) with per-secret timestamps and tombstones. */
+export function mergeModSecretsJson(
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(existing)) return incomingText;
+  if (!isPlainObject(incoming)) return null;
+
+  const merged: Record<string, Record<string, string>> = {};
+
+  for (const [modId, bucket] of Object.entries(existing)) {
+    if (!isPlainObject(bucket)) continue;
+    const copy: Record<string, string> = {};
+
+    for (const [k, v] of Object.entries(bucket)) {
+      if (typeof v === 'string') copy[k] = v;
+    }
+
+    merged[modId] = copy;
+  }
+
+  let changed = false;
+  const modIds = new Set<string>([
+    ...Object.keys(merged),
+    ...Object.keys(incoming),
+  ]);
+
+  for (const delKey of [
+    ...Object.keys(sync?.existing?.deletedAt ?? {}),
+    ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+  ]) {
+    const sep = delKey.indexOf('\0');
+    if (sep > 0) modIds.add(delKey.slice(0, sep));
+  }
+
+  for (const modId of modIds) {
+    const incBucket = isPlainObject(incoming[modId])
+      ? (incoming[modId] as Record<string, unknown>)
+      : {};
+
+    const curBucket = merged[modId] ? {...merged[modId]} : {};
+    const prefix = `${modId}\0`;
+
+    const keys = new Set<string>([
+      ...Object.keys(curBucket),
+      ...Object.keys(incBucket),
+    ]);
+
+    for (const delKey of [
+      ...Object.keys(sync?.existing?.deletedAt ?? {}),
+      ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+    ]) {
+      if (delKey.startsWith(prefix)) keys.add(delKey.slice(prefix.length));
+    }
+
+    let bucketChanged = false;
+
+    for (const k of keys) {
+      const unitKey = `${modId}\0${k}`;
+
+      if (isTombstoned(unitKey, sync)) {
+        if (k in curBucket) {
+          delete curBucket[k];
+          bucketChanged = true;
+        }
+
+        continue;
+      }
+
+      const incVal = incBucket[k];
+      if (typeof incVal !== 'string') continue;
+      const prevVal = curBucket[k];
+
+      if (
+        prevVal === undefined ||
+        (prevVal !== incVal &&
+          shouldTakeIncomingField(
+            unitKey,
+            prevVal,
+            incVal,
+            preferIncoming,
+            sync,
+          ))
+      ) {
+        curBucket[k] = incVal;
+        bucketChanged = true;
+      }
+    }
+
+    if (bucketChanged) {
+      changed = true;
+
+      if (Object.keys(curBucket).length > 0) merged[modId] = curBucket;
+      else delete merged[modId];
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/** Merges `view-state.json` (`Record<string, unknown>`) per key with timestamps and tombstones. */
+export function mergeViewStateJson(
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(existing)) return incomingText;
+  if (!isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  const allKeys = new Set<string>([
+    ...Object.keys(existing),
+    ...Object.keys(incoming),
+    ...Object.keys(sync?.existing?.deletedAt ?? {}),
+    ...Object.keys(sync?.incoming?.deletedAt ?? {}),
+  ]);
+
+  for (const k of allKeys) {
+    if (isTombstoned(k, sync)) {
+      if (k in merged) {
+        delete merged[k];
+        changed = true;
+      }
+
+      continue;
+    }
+
+    const v = incoming[k];
+    if (v === undefined) continue;
+
+    if (
+      JSON.stringify(merged[k]) !== JSON.stringify(v) &&
+      shouldTakeIncomingField(k, merged[k], v, preferIncoming, sync)
+    ) {
       merged[k] = v;
       changed = true;
     }
   }
 
   return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/** Merges `mcp/follows.json` (`Follow[]`) by deterministic follow key with timestamps and tombstones. */
+export function mergeFollowsJson(
+  existingText: string,
+  incomingText: string,
+  preferIncoming = false,
+  sync?: DocSyncPair,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!Array.isArray(existing)) return incomingText;
+  if (!Array.isArray(incoming)) return null;
+
+  const out: unknown[] = [];
+  let changed = false;
+
+  for (const item of existing) {
+    const fk = followSyncKey(item);
+
+    if (fk && isTombstoned(fk, sync)) {
+      changed = true;
+      continue;
+    }
+
+    out.push(item);
+  }
+
+  const indexByKey = new Map<string, number>();
+
+  for (let i = 0; i < out.length; i++) {
+    const fk = followSyncKey(out[i]);
+    if (fk) indexByKey.set(fk, i);
+  }
+
+  for (const item of incoming) {
+    const fk = followSyncKey(item);
+    if (!fk || isTombstoned(fk, sync)) continue;
+
+    const idx = indexByKey.get(fk);
+
+    if (idx === undefined) {
+      indexByKey.set(fk, out.length);
+      out.push(item);
+      changed = true;
+    } else if (
+      JSON.stringify(out[idx]) !== JSON.stringify(item) &&
+      shouldTakeIncomingField(fk, out[idx], item, preferIncoming, sync)
+    ) {
+      out[idx] = item;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(out, null, 2) : null;
 }
 
 export function transformAuthJson(
@@ -1281,46 +1800,123 @@ export async function importSyncMeta(
     }
   }
 
-  for (const [name, rawText] of Object.entries(meta.documents)) {
-    if (
-      name === 'sync-pending-conflicts.json' ||
-      name.startsWith('linear-cache/')
-    )
-      continue;
-    const text =
-      name === 'auth.json' && encrypt
-        ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
-        : name === 'mod-secrets.json' && encrypt
-          ? transformModSecretsJson(rawText, v =>
-              encrypt.encrypt(unwrapPlain(v)),
-            )
-          : rawText;
+  const docEntries = Object.entries(meta.documents);
 
-    if (mode === 'merge') {
-      const existing = await target.documents.read(name);
+  if (docEntries.length > 0) {
+    const incomingTracked = meta.documents[DOC_SYNC_META] !== undefined;
+    const incomingDocMeta = parseDocSyncMeta(meta.documents[DOC_SYNC_META]);
 
-      if (existing !== undefined) {
-        const preferIncoming = Boolean(options?.preferIncoming);
-        const decryptFn = encrypt?.decrypt
-          ? (v: string) => encrypt.decrypt?.(v) ?? v
-          : undefined;
+    await withDocSyncLock(target.documents, async rawDocs => {
+      const existingDocMeta = parseDocSyncMeta(
+        await rawDocs.read(DOC_SYNC_META),
+      );
 
-        const merged =
-          name === 'auth.json'
-            ? mergeAuthJson(existing, text, preferIncoming, decryptFn)
-            : name === 'settings.json'
-              ? mergeSettingsJson(existing, text, preferIncoming)
-              : mergeCollectionDocJson(name, existing, text);
+      const processedDocNames = new Set<string>();
 
-        if (merged === null) continue;
-        await target.documents.write(name, merged);
+      for (const [name, rawText] of docEntries) {
+        if (
+          name === DOC_SYNC_META ||
+          name === 'sync-pending-conflicts.json' ||
+          name.startsWith('linear-cache/')
+        )
+          continue;
+        processedDocNames.add(name);
+        const text =
+          name === 'auth.json' && encrypt
+            ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
+            : name === 'mod-secrets.json' && encrypt
+              ? transformModSecretsJson(rawText, v =>
+                  encrypt.encrypt(unwrapPlain(v)),
+                )
+              : rawText;
+
+        if (mode === 'merge') {
+          const existing = await rawDocs.read(name);
+
+          if (existing !== undefined) {
+            const preferIncoming = Boolean(options?.preferIncoming);
+            const decryptFn = encrypt?.decrypt
+              ? (v: string) => encrypt.decrypt?.(v) ?? v
+              : undefined;
+
+            const syncPair: DocSyncPair = {
+              existing: existingDocMeta.docs[name],
+              incoming: incomingDocMeta.docs[name],
+              incomingTracked,
+            };
+
+            const merged =
+              name === 'auth.json'
+                ? mergeAuthJson(
+                    existing,
+                    text,
+                    preferIncoming,
+                    decryptFn,
+                    syncPair,
+                  )
+                : name === 'settings.json'
+                  ? mergeSettingsJson(existing, text, preferIncoming, syncPair)
+                  : name === 'mod-secrets.json'
+                    ? mergeModSecretsJson(
+                        existing,
+                        text,
+                        preferIncoming,
+                        syncPair,
+                      )
+                    : name === 'view-state.json'
+                      ? mergeViewStateJson(
+                          existing,
+                          text,
+                          preferIncoming,
+                          syncPair,
+                        )
+                      : name === 'mcp/follows.json'
+                        ? mergeFollowsJson(
+                            existing,
+                            text,
+                            preferIncoming,
+                            syncPair,
+                          )
+                        : mergeCollectionDocJson(
+                            name,
+                            existing,
+                            text,
+                            preferIncoming,
+                            syncPair,
+                          );
+
+            if (merged === null) continue;
+            await rawDocs.write(name, merged);
+            result.documents++;
+            continue;
+          }
+        }
+
+        await rawDocs.write(name, text);
         result.documents++;
-        continue;
       }
-    }
 
-    await target.documents.write(name, text);
-    result.documents++;
+      if (mode === 'replace') {
+        if (meta.documents[DOC_SYNC_META] !== undefined) {
+          await rawDocs.write(DOC_SYNC_META, meta.documents[DOC_SYNC_META]);
+        }
+      } else if (meta.documents[DOC_SYNC_META] !== undefined) {
+        // Only merge metadata for documents that were actually part of this import pass.
+        const scopedIncoming = filterDocSyncMeta(
+          incomingDocMeta,
+          processedDocNames,
+        );
+
+        const {merged: mergedMeta, changed: metaChanged} = mergeDocSyncMeta(
+          existingDocMeta,
+          scopedIncoming,
+        );
+
+        if (metaChanged) {
+          await rawDocs.write(DOC_SYNC_META, serializeDocSyncMeta(mergedMeta));
+        }
+      }
+    });
   }
 
   for (const [stream, entries] of Object.entries(meta.logs)) {

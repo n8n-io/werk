@@ -13,6 +13,12 @@ import {
 import {plainCipher} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {EAGER_BLOB_PREFIXES} from './blob-sync';
+import {
+  DOC_SYNC_META,
+  filterDocSyncMeta,
+  parseDocSyncMeta,
+  serializeDocSyncMeta,
+} from './doc-sync-meta';
 import {RemoteSyncWatcher, type RemoteSyncScope} from './remote-sync-watcher';
 import type {Storage} from './storage';
 import {
@@ -174,19 +180,27 @@ export function observeStorage(
         }
       },
     },
-    documents: {
-      ...storage.documents,
-      read: name => storage.documents.read(name),
-      version: name => storage.documents.version(name),
-      setAside: (name, reason) => storage.documents.setAside(name, reason),
-      async write(name, text) {
-        await storage.documents.write(name, text);
+    documents: new Proxy(storage.documents, {
+      get(target, prop) {
+        if (prop === 'write') {
+          return async (name: string, text: string) => {
+            await target.write(name, text);
 
-        if (name !== 'storage-gc.json' && !name.startsWith('linear-cache/')) {
-          notify({kind: 'meta', doc: name});
+            if (
+              name !== DOC_SYNC_META &&
+              name !== 'storage-gc.json' &&
+              !name.startsWith('linear-cache/')
+            ) {
+              notify({kind: 'meta', doc: name});
+            }
+          };
         }
+
+        const value = Reflect.get(target, prop, target);
+
+        return typeof value === 'function' ? value.bind(target) : value;
       },
-    },
+    }),
     threadLog: new Proxy(storage.threadLog, {
       get(target, prop, receiver) {
         if (prop === 'write') {
@@ -521,19 +535,64 @@ export class CloudSyncEngine {
       const remoteMeta = await this.fetchJson<SyncMeta>(API_ROUTES.syncMeta);
       if (this.stopped) return;
 
+      const remoteDocMeta = remoteMeta.documents[DOC_SYNC_META];
+      const cleanInitialDocs: Record<string, string> = {};
+      const dirtyInitialDocs: Record<string, string> = {};
+
+      for (const [name, text] of Object.entries(remoteMeta.documents)) {
+        if (name === DOC_SYNC_META) continue;
+
+        if (this.dirtyDocs.has(name) || this.inflightDocs.has(name)) {
+          dirtyInitialDocs[name] = text;
+        } else {
+          cleanInitialDocs[name] = text;
+        }
+      }
+
+      const cleanInitialNames = new Set(Object.keys(cleanInitialDocs));
+      const dirtyInitialNames = new Set(Object.keys(dirtyInitialDocs));
+
+      if (remoteDocMeta !== undefined) {
+        const parsedRemoteDocMeta = parseDocSyncMeta(remoteDocMeta);
+        cleanInitialDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+          filterDocSyncMeta(parsedRemoteDocMeta, cleanInitialNames),
+        );
+
+        if (dirtyInitialNames.size > 0) {
+          dirtyInitialDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+            filterDocSyncMeta(parsedRemoteDocMeta, dirtyInitialNames),
+          );
+        }
+      }
+
       const imported = await importSyncMeta(
         this.opts.storage,
-        remoteMeta,
+        {...remoteMeta, documents: cleanInitialDocs},
         'merge',
         plainCipher,
       );
 
       await this.logsApplied(imported.logStreams);
 
+      let dirtyImportedDocuments = 0;
+
+      if (dirtyInitialNames.size > 0 && !this.stopped) {
+        const dirtyImported = await importSyncMeta(
+          this.opts.storage,
+          {version: 1, collections: {}, documents: dirtyInitialDocs, logs: {}},
+          'merge',
+          plainCipher,
+          {preferIncoming: false},
+        );
+
+        dirtyImportedDocuments = dirtyImported.documents;
+      }
+
       if (
         imported.records > 0 ||
         imported.documents > 0 ||
-        imported.logEntries > 0
+        imported.logEntries > 0 ||
+        dirtyImportedDocuments > 0
       ) {
         await this.opts.onRemoteApplied('all');
       }
@@ -904,6 +963,19 @@ export class CloudSyncEngine {
           }
         }
 
+        const rawDocMeta = localMeta.documents[DOC_SYNC_META];
+
+        if (rawDocMeta !== undefined && dirtyDocSet.size > 0) {
+          const filtered = filterDocSyncMeta(
+            parseDocSyncMeta(rawDocMeta),
+            dirtyDocSet,
+          );
+
+          if (Object.keys(filtered.docs).length > 0) {
+            scopedDocs[DOC_SYNC_META] = serializeDocSyncMeta(filtered);
+          }
+        }
+
         await this.postGzipJson(API_ROUTES.syncMeta, {
           ...localMeta,
           documents: scopedDocs,
@@ -1110,14 +1182,33 @@ export class CloudSyncEngine {
       if (this.stopped) return;
 
       // Protect any document with unsent local edits from being overwritten before flush.
+      const remoteDocMeta = remoteMeta.documents[DOC_SYNC_META];
       const cleanRemoteDocs: Record<string, string> = {};
       const dirtyRemoteDocs: Record<string, string> = {};
 
       for (const [name, text] of Object.entries(remoteMeta.documents)) {
+        if (name === DOC_SYNC_META) continue;
+
         if (this.dirtyDocs.has(name) || this.inflightDocs.has(name)) {
           dirtyRemoteDocs[name] = text;
         } else {
           cleanRemoteDocs[name] = text;
+        }
+      }
+
+      const cleanRemoteNames = new Set(Object.keys(cleanRemoteDocs));
+      const dirtyRemoteNames = new Set(Object.keys(dirtyRemoteDocs));
+
+      if (remoteDocMeta !== undefined) {
+        const parsedRemoteDocMeta = parseDocSyncMeta(remoteDocMeta);
+        cleanRemoteDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+          filterDocSyncMeta(parsedRemoteDocMeta, cleanRemoteNames),
+        );
+
+        if (dirtyRemoteNames.size > 0) {
+          dirtyRemoteDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+            filterDocSyncMeta(parsedRemoteDocMeta, dirtyRemoteNames),
+          );
         }
       }
 
@@ -1131,7 +1222,7 @@ export class CloudSyncEngine {
 
       await this.logsApplied(imported.logStreams);
 
-      if (Object.keys(dirtyRemoteDocs).length > 0 && !this.stopped) {
+      if (dirtyRemoteNames.size > 0 && !this.stopped) {
         await importSyncMeta(
           this.opts.storage,
           {version: 1, collections: {}, documents: dirtyRemoteDocs, logs: {}},
