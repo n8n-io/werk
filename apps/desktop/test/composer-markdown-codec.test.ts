@@ -259,3 +259,12 @@ test('bold formatting around a pasted URL does not become part of the URL chip',
   assert.equal(chip?.attrs?.url, 'https://example.com');
   assert.equal(segmentsToText(docToSegments(doc)), 'See https://example.com');
 });
+
+test('pasted URLs containing double underscores keep their full destination', () => {
+  const url = 'https://github.com/org/repo/blob/main/__init__.py';
+  const doc = pastedTextToDoc(`Review ${url}`);
+  const para = doc.content?.[0]?.content ?? [];
+  const chip = para.find(n => n.type === 'linkChip');
+  assert.equal(chip?.attrs?.url, url);
+  assert.equal(segmentsToText(docToSegments(doc)), `Review ${url}`);
+});

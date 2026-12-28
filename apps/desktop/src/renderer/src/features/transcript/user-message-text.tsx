@@ -5,10 +5,12 @@ import {
   Children,
   type ClipboardEvent,
   cloneElement,
+  createContext,
   Fragment,
   isValidElement,
   type ReactNode,
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -20,6 +22,7 @@ import remarkGfm from 'remark-gfm';
 import {LinkChip} from '@/components/link-chip';
 import {useChipSelection} from '@/components/link-chips';
 import {MENTION_RE, MentionChip, mentionOf} from '@/features/mentions';
+import {mentionText} from '@/features/mentions/mention';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
@@ -107,7 +110,9 @@ function extractMentions(text: string): {
   let fenceLen = 0;
 
   for (const line of lines) {
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    // Strip optional blockquote prefixes (e.g. `> ````) when checking for code fences.
+    const withoutQuote = line.replace(/^(?:\s*>\s*)+/, '');
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(withoutQuote);
 
     if (!inFence && fenceMatch) {
       inFence = true;
@@ -120,7 +125,9 @@ function extractMentions(text: string): {
     if (inFence) {
       out.push(line);
 
-      if (new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(line)) {
+      if (
+        new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(withoutQuote)
+      ) {
         inFence = false;
       }
 
@@ -553,6 +560,49 @@ function copyUserMessageMarkdown(
   return true;
 }
 
+const InsideLinkContext = createContext(false);
+
+function restoreMentionSentinels(
+  children: ReactNode,
+  mentions: readonly ReturnType<typeof mentionOf>[],
+): ReactNode {
+  return Children.map(children, child => {
+    if (typeof child === 'string' && child.includes('\uE002WERKMENTION')) {
+      return child.replace(MENTION_TOKEN_RE, (_m, idx) => {
+        const mention = mentions[Number(idx)];
+
+        return mention ? mentionText(mention) : _m;
+      });
+    }
+
+    return child;
+  });
+}
+
+function MarkdownImage({src, alt}: {src?: string; alt?: string}) {
+  const insideLink = useContext(InsideLinkContext);
+  const label = alt?.trim() || src || 'image';
+
+  if (insideLink) {
+    return <span>{label}</span>;
+  }
+
+  if (src && /^https?:\/\//.test(src)) {
+    return (
+      <a
+        href={src}
+        target="_blank"
+        rel="noreferrer"
+        className="text-info-ink underline decoration-info-ink/40 underline-offset-2 hover:decoration-info-ink"
+      >
+        {label}
+      </a>
+    );
+  }
+
+  return <span>{src ? `![${alt ?? ''}](${src})` : label}</span>;
+}
+
 /** A sent user message's text bubble; renders Markdown and collapses long messages behind "Show more". */
 export function UserMessageText({
   text,
@@ -630,34 +680,24 @@ export function UserMessageText({
         }
 
         return (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className="text-info-ink underline decoration-info-ink/40 underline-offset-2 hover:decoration-info-ink"
-          >
-            {children}
-          </a>
-        );
-      },
-      img: ({src, alt}) => {
-        const label = alt?.trim() || src || 'image';
-
-        if (src && /^https?:\/\//.test(src)) {
-          return (
+          <InsideLinkContext.Provider value={true}>
             <a
-              href={src}
+              href={href}
               target="_blank"
               rel="noreferrer"
               className="text-info-ink underline decoration-info-ink/40 underline-offset-2 hover:decoration-info-ink"
             >
-              {label}
+              {children}
             </a>
-          );
-        }
-
-        return <span>{src ? `![${alt ?? ''}](${src})` : label}</span>;
+          </InsideLinkContext.Provider>
+        );
       },
+      code: ({className, children}) => (
+        <code className={className}>
+          {restoreMentionSentinels(children, mentions)}
+        </code>
+      ),
+      img: ({src, alt}) => <MarkdownImage src={src} alt={alt} />,
     }),
     [mentions, renderImage],
   );

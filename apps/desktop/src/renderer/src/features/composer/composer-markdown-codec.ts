@@ -626,15 +626,43 @@ function trimUrl(value: string): string {
  * Extracts mentions (`[@label](target)`), attached `[Image n]` tokens, and bare
  * `https://...` URLs from a non-code Markdown text run into `Segment[]`.
  */
+/**
+ * Trims trailing Markdown emphasis/strikethrough delimiters (`**`, `*`, `__`, `_`, `~~`)
+ * from a matched URL when the matching opening delimiter immediately precedes the URL.
+ */
+function trimSurroundingFormatting(
+  run: string,
+  start: number,
+  rawUrl: string,
+): string {
+  let url = rawUrl;
+  let before = run.slice(0, start);
+  const delims = ['**', '__', '~~', '*', '_'];
+  let changed = true;
+
+  while (changed) {
+    changed = false;
+
+    for (const d of delims) {
+      if (before.endsWith(d) && url.endsWith(d) && url.length > d.length) {
+        url = url.slice(0, -d.length);
+        before = before.slice(0, -d.length);
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  return trimUrl(url);
+}
+
 function parseNonCodeRun(
   run: string,
   images: readonly ImageRef[],
   out: Segment[],
 ): void {
-  // Bare URLs are converted after Markdown parsing in `hydrateNodes`, so surrounding
-  // formatting like `**https://example.com**` is parsed cleanly first.
   const tokenRe = new RegExp(
-    `(?<mention>${MENTION_RE.source})|(?<image>\\[Image (?<imageNum>\\d+)\\])`,
+    `(?<mention>${MENTION_RE.source})|(?<image>\\[Image (?<imageNum>\\d+)\\])|(?<url>https?:\\/\\/[^\\s<>"'\x60]+)`,
     'g',
   );
 
@@ -668,6 +696,18 @@ function parseNonCodeRun(
         pushSegment(out, {image: img.key});
         last = start + groups.image.length;
       }
+
+      continue;
+    }
+
+    if (groups.url !== undefined) {
+      // Skip URLs that are already the target of a Markdown link `[text](url)` or image `![alt](url)`.
+      if (start >= 2 && run.slice(start - 2, start) === '](') continue;
+      const url = trimSurroundingFormatting(run, start, groups.url);
+      if (!url) continue;
+      if (start > last) pushSegment(out, run.slice(last, start));
+      pushSegment(out, {url});
+      last = start + url.length;
     }
   }
 
