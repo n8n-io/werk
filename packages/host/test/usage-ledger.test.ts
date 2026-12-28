@@ -820,3 +820,107 @@ test("a reload doesn't save a call whose write later fails into the month's cach
     't2',
   ]);
 });
+
+test("a call recorded while the month's cache is being saved isn't saved into it", async () => {
+  const docs = new Map<string, string>();
+  const streams = new Map<string, unknown[]>();
+  const versions = new Map<string, number>();
+  let failNextAppend = false;
+  // Runs once, inside the cache writer's last read of the log version.
+  let duringCacheVersionRead: (() => void) | undefined;
+  let versionReadsSinceLogRead = 0;
+
+  const storage = {
+    documents: {
+      async read(name: string) {
+        return docs.get(name);
+      },
+      async write(name: string, body: string) {
+        docs.set(name, body);
+      },
+      async remove(name: string) {
+        docs.delete(name);
+      },
+      async setAside() {},
+      async list(prefix: string) {
+        return [...docs.keys()].filter(k => k.startsWith(prefix));
+      },
+      async version(name: string) {
+        versionReadsSinceLogRead += 1;
+
+        // The reload reads the version before and after the log, then the cache writer reads it once more.
+        if (versionReadsSinceLogRead === 2 && duringCacheVersionRead) {
+          const run = duringCacheVersionRead;
+          duringCacheVersionRead = undefined;
+          run();
+        }
+
+        return versions.get(name) ?? 0;
+      },
+    },
+    logs: {
+      async append(name: string, entries: readonly unknown[]) {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error('disk full');
+        }
+
+        const list = streams.get(name) ?? [];
+        list.push(...entries);
+        streams.set(name, list);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+      async read<T>(name: string) {
+        versionReadsSinceLogRead = 0;
+
+        return (streams.get(name) ?? []) as T[];
+      },
+      async streams(prefix: string) {
+        return [...streams.keys()].filter(k => k.startsWith(prefix));
+      },
+      async replace(name: string, entries: readonly unknown[]) {
+        streams.set(name, [...entries]);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+    },
+  };
+
+  const ledger = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  ledger.record(call());
+  await ledger.flush();
+  await ledger.report();
+
+  await storage.logs.replace('usage/2026-11.jsonl', [
+    call(),
+    call({threadId: 't2'}),
+  ]);
+
+  duringCacheVersionRead = () => {
+    failNextAppend = true;
+    ledger.record(call({threadId: 't3'}));
+  };
+
+  await ledger.reload(['usage/2026-11.jsonl']);
+  await ledger.flush();
+  assert.equal(duringCacheVersionRead, undefined);
+
+  const restarted = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  assert.deepEqual((await restarted.report()).map(e => e.threadId).sort(), [
+    't1',
+    't2',
+  ]);
+});
