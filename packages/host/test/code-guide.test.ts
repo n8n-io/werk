@@ -450,7 +450,7 @@ test('a remote client can retrieve saved guides and cannot name arbitrary paths'
     });
 
     const workspace = await client.invoke('getAppState');
-    const project = workspace.workspaces.find(p => p.name === 'Demo')!;
+    const project = workspace.workspaces.find(p => p.name === 'demo')!;
     const meta = host.context.store.createThread(project.id, 'Guide');
     const tool = codeGuideTools({
       threadDir: host.context.store.attachmentsDir(meta.id),

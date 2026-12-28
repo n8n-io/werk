@@ -172,7 +172,7 @@ test('loop boots a host on a free folder, and a second connect attaches over hos
 
   await changed;
   const workspace = await second.client.invoke('getAppState');
-  assert.ok(workspace.workspaces.some(p => p.name === 'Demo'));
+  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
 
   await second.close();
   await first.close();

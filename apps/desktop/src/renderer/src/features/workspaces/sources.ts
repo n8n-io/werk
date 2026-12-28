@@ -1,5 +1,4 @@
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import type {Source, SourceKind} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
@@ -157,9 +156,9 @@ export function sourceInput(a: Source): SourceInput {
     : {id: a.id, kind: 'repo', url: a.url, branch: a.branch ?? null};
 }
 
-/** The name an source will likely get before the project is saved. */
+/** The name a source will likely get before the workspace is saved. */
 export function draftName(a: SourceInput): string {
-  return workspaceName(sourceName(a));
+  return sourceName(a);
 }
 
 /** A source's own folder or repository name, as typed: worktree folders are named by it. */

@@ -4,7 +4,6 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import {MAX_WORKSPACE_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
@@ -77,7 +76,7 @@ test("a path in another project names it; the thread's own and unknown ones don'
   assert.deepEqual(host.placeOf(path.join(rokuraDir, 'src/new-file.ts')), {
     kind: 'workspace',
     path: path.join(rokuraDir, 'src/new-file.ts'),
-    name: 'Rokura',
+    name: 'rokura',
     here: 'the Data Exploration workspace',
   });
 
@@ -112,7 +111,7 @@ test('plan names both projects and refuses the one the thread is in', async () =
       action: 'move',
       workspaceId: '…',
       from: 'Data Exploration',
-      to: 'Rokura',
+      to: 'rokura',
       folders: [rokuraDir],
     },
   );
@@ -146,7 +145,7 @@ test('moving points the thread, its sandbox and the open view at the new project
     `activate ${rokura.id} ${thread.id}`,
   ]);
 
-  assert.match(text, /now in the Rokura workspace/);
+  assert.match(text, /now in the rokura workspace/);
   // Once moved, rokura is home and Data Exploration is elsewhere.
   assert.equal(host.placeOf(path.join(rokuraDir, 'a.ts')), undefined);
 });
@@ -194,7 +193,7 @@ test('create plans a new local project, validates paths, and defaults the name',
   assert.deepEqual(await host.plan({action: 'create', dirs: [newDir]}), {
     action: 'create',
     from: 'Data Exploration',
-    to: workspaceName(path.basename(newDir)),
+    to: path.basename(newDir),
     folders: [newDir],
     move: false,
     canMove: true,
@@ -235,7 +234,7 @@ test('create plans a new local project, validates paths, and defaults the name',
 
   await assert.rejects(
     async () => host.plan({action: 'create', dirs: [rokuraDir]}),
-    /already exists: "Rokura"/,
+    /already exists: "rokura"/,
   );
 });
 
@@ -299,7 +298,7 @@ test('create respects cloud-only mode and supports git repos', async () => {
   assert.deepEqual(plan, {
     action: 'create',
     from: 'Data Exploration',
-    to: 'N8n',
+    to: 'n8n',
     folders: [],
     repos: [{url: 'https://github.com/n8n-io/n8n.git', branch: 'main'}],
     move: false,
@@ -307,10 +306,10 @@ test('create respects cloud-only mode and supports git repos', async () => {
   });
 
   const text = await host.apply({domain: 'workspace', ...plan});
-  const created = store.workspaces.find(p => p.name === 'N8n');
+  const created = store.workspaces.find(p => p.name === 'n8n');
   assert.ok(created);
   assert.equal(created.sources[0]?.kind, 'repo');
-  assert.match(text, /Added the N8n workspace/);
+  assert.match(text, /Added the n8n workspace/);
 });
 
 test('show includes current workspace settings and update applies changes', async () => {
@@ -368,11 +367,12 @@ test('show includes current workspace settings and update applies changes', asyn
     /Nothing would change/,
   );
 
-  // A name the store would capitalize back to the current one is no change either.
-  await assert.rejects(
-    async () => host.plan({action: 'update', name: 'analytics'}),
-    /Nothing would change/,
-  );
+  // A case-only rename is preserved rather than forced back to capitalized.
+  const recasePlan = await host.plan({action: 'update', name: 'analytics'});
+  assert.equal(recasePlan.action, 'update');
+  assert.deepEqual(recasePlan.changes, [
+    {label: 'Name', before: 'Analytics', after: 'analytics'},
+  ]);
 
   // Invalid icon glyph/color and removing the last folder are refused.
   await assert.rejects(
@@ -762,4 +762,41 @@ test('update adds, updates, removes, and validates workspace scripts and hooks',
     {workspaceId: data.id, id: devId},
     {workspaceId: data.id, id: hookId},
   ]);
+});
+
+test('blank workspace names preserve remote repo casing and trim folder basenames', async () => {
+  const {ctx, store, thread} = await setup();
+  const host = threadWorkspaceHost(ctx, thread.id);
+
+  // Remote repo with uppercase letters keeps its exact casing when name is blank.
+  const repoWs = store.createWorkspace({
+    name: '',
+    sources: [{kind: 'repo', url: 'https://github.com/acme/DemoRepo.git'}],
+  });
+
+  assert.equal(repoWs.name, 'DemoRepo');
+  assert.equal(store.toPublicWorkspace(repoWs).name, 'DemoRepo');
+
+  // Updating with a blank name also preserves the repo's casing.
+  store.updateWorkspace(repoWs.id, {
+    name: '',
+    sources: [{kind: 'repo', url: 'https://github.com/acme/DemoRepo.git'}],
+  });
+
+  assert.equal(store.workspace(repoWs.id)?.name, 'DemoRepo');
+
+  // Folder with leading spaces gets a trimmed default name so name lookups succeed.
+  const parent = mkdtempSync(path.join(tmpdir(), 'loop-padded-'));
+  const paddedDir = path.join(parent, ' demo-pad ');
+  mkdirSync(paddedDir, {recursive: true});
+  const paddedWs = store.createWorkspace({
+    name: '',
+    sources: [{kind: 'folder', path: paddedDir}],
+  });
+
+  assert.equal(paddedWs.name, 'demo-pad');
+
+  const movePlan = await host.plan({action: 'move', to: 'demo-pad'});
+  assert.equal(movePlan.action, 'move');
+  assert.equal(movePlan.to, 'demo-pad');
 });

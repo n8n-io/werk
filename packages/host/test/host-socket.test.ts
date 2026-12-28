@@ -41,7 +41,7 @@ test('a host served on host.sock answers calls and pushes, owner-only, replacing
 
   await changed;
   const workspace = await client.invoke('getAppState');
-  assert.ok(workspace.workspaces.some(p => p.name === 'Demo'));
+  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
   await assert.rejects(
     client.invoke('noSuchCall' as never),
     /Unknown call: noSuchCall/,

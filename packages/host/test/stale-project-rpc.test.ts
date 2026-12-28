@@ -38,7 +38,7 @@ test('stale project focus-burst RPCs reject without reporting telemetry errors',
       workspaces: Array<{id: string; name: string}>;
     };
 
-    const created = workspace.workspaces.find(p => p.name === 'Demo');
+    const created = workspace.workspaces.find(p => p.name === 'demo');
     assert.ok(created);
 
     await dispatcher.call('deleteWorkspace', [created.id]);
@@ -168,7 +168,7 @@ test('stale worktree focus-burst RPCs reject without reporting telemetry errors'
       workspaces: Array<{id: string; name: string}>;
     };
 
-    const created = workspace.workspaces.find(p => p.name === 'Demo');
+    const created = workspace.workspaces.find(p => p.name === 'demo');
     assert.ok(created);
 
     const stalePlace = {workspaceId: created.id, worktreeId: 'wt-deleted'};
