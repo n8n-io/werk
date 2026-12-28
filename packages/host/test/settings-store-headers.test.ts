@@ -121,6 +121,83 @@ test('custom headers are encrypted in auth.json, never in settings.json, and wir
   assert.equal(authAfterRemove.credentialHeaders?.[id], undefined);
 });
 
+test('changing endpoint URL requires re-entering or clearing saved custom headers', async () => {
+  const store = await openStore();
+  const id = store.addCredential(
+    {
+      name: 'Keyless Proxy',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: 'https://proxy-a.internal/v1',
+      headers: {'X-API-Key': 'secret-header-token'},
+    },
+    providers,
+  );
+
+  assert.throws(
+    () =>
+      store.updateCredential(id, {
+        baseURL: 'https://proxy-b.internal/v1',
+      }),
+    /Re-enter or clear custom headers/,
+  );
+
+  // Explicitly clearing headers allows the endpoint change.
+  store.updateCredential(id, {
+    baseURL: 'https://proxy-b.internal/v1',
+    headers: {},
+  });
+
+  assert.equal(store.credentialDiscoveryTarget(id)?.headers, undefined);
+
+  // Re-adding headers and providing them explicitly also allows the endpoint change.
+  store.updateCredential(id, {headers: {'X-API-Key': 'token-b'}});
+  store.updateCredential(id, {
+    baseURL: 'https://proxy-c.internal/v1',
+    headers: {'X-API-Key': 'token-c'},
+  });
+
+  assert.deepEqual(store.credentialDiscoveryTarget(id)?.headers, {
+    'X-API-Key': 'token-c',
+  });
+});
+
+test('changing custom headers on a Bifrost credential clears cached gatewayModelIds', async () => {
+  const store = await openStore();
+  store.setCatalog(catalog);
+
+  const id = store.addCredential(
+    {
+      name: 'Bifrost',
+      providerId: 'bifrost',
+      adapter: 'openai-compatible',
+      baseURL: 'https://bifrost.internal',
+      apiKey: 'sk-bf-1',
+      headers: {'x-bf-vk': 'tenant-a'},
+    },
+    providers,
+  );
+
+  const fingerprint = store.credentialDiscoveryTarget(id)?.fingerprint;
+  const sample = catalog.openai?.models[0];
+  assert.ok(fingerprint && sample);
+
+  const route = {...sample, id: 'openai/tenant-a-model'};
+  store.setCredentialCheck(id, {ok: true, fingerprint, models: [route]});
+
+  assert.equal(
+    store.toPublic(catalog).models.some(m => m.modelId === route.id),
+    true,
+  );
+
+  store.updateCredential(id, {headers: {'x-bf-vk': 'tenant-b'}});
+
+  assert.equal(
+    store.toPublic(catalog).models.some(m => m.modelId === route.id),
+    false,
+  );
+});
+
 test('carriesApiKey rejects custom headers in agent proposals', () => {
   assert.equal(
     carriesApiKey({

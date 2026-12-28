@@ -19,8 +19,14 @@ function rememberUnsupportedTemperature(cacheKey: string): void {
   unsupportedTemperatureModels.add(cacheKey);
 }
 
-const TEMPERATURE_REJECTION_RE =
-  /unsupported|not supported|does not support|doesn't support|invalid|not allowed|cannot be set|may only be set|must be|only the default|only supports|not accepted|unknown parameter|extra_forbidden|drop_params|UnsupportedParamsError/i;
+const TEMPERATURE_AFTER_RE =
+  /\btemperature\b[^.\n{};]{0,80}(?:unsupported|not supported|does not support|doesn't support|not allowed|cannot be set|may only be set|must be|only the default|only supports|not accepted|is not valid|invalid value|forbidden|unexpected|unknown)/i;
+
+const TEMPERATURE_BEFORE_RE =
+  /(?:unsupported(?:\s+(?:parameter|param|field|value))?|not supported|does not support|doesn't support|unknown parameter|invalid parameter|invalid value for|extra_forbidden|drop_params|UnsupportedParamsError|cannot set|disallowed)[^.\n;]{0,80}\btemperature\b/i;
+
+const TEMPERATURE_STRUCTURED_RE =
+  /"param"\s*:\s*"temperature"|"loc"\s*:\s*\[[^\]]*"temperature"[^\]]*\]/i;
 
 function extractErrorDetails(err: unknown): {
   statusCode?: number;
@@ -94,7 +100,11 @@ export function isUnsupportedTemperatureError(err: unknown): boolean {
     return false;
   }
 
-  return /\btemperature\b/i.test(text) && TEMPERATURE_REJECTION_RE.test(text);
+  return (
+    TEMPERATURE_AFTER_RE.test(text) ||
+    TEMPERATURE_BEFORE_RE.test(text) ||
+    TEMPERATURE_STRUCTURED_RE.test(text)
+  );
 }
 
 /**
@@ -132,10 +142,11 @@ export function temperatureFallbackMiddleware(
           throw err;
         }
 
-        rememberUnsupportedTemperature(cacheKey);
         const {temperature: _omit, ...rest} = params;
+        const result = await model.doGenerate(rest);
+        rememberUnsupportedTemperature(cacheKey);
 
-        return await model.doGenerate(rest);
+        return result;
       }
     },
 
@@ -151,10 +162,11 @@ export function temperatureFallbackMiddleware(
           throw err;
         }
 
-        rememberUnsupportedTemperature(cacheKey);
         const {temperature: _omit, ...rest} = params;
+        const result = await model.doStream(rest);
+        rememberUnsupportedTemperature(cacheKey);
 
-        return await model.doStream(rest);
+        return result;
       }
     },
   };

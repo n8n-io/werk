@@ -119,6 +119,15 @@ describe('discovery custom headers', () => {
     }
   });
 
+  it('rejects header values with non-ByteString characters above U+00FF', () => {
+    assert.throws(
+      () => validateCustomHeaders({'X-Note': 'hello — world'}),
+      /U\+00FF/,
+    );
+
+    assert.throws(() => validateCustomHeaders({'X-Emoji': '🚀'}), /U\+00FF/);
+  });
+
   it('sends custom headers to Bifrost /openai/v1/models', async () => {
     let seenHeaders: Record<string, string> | undefined;
 

@@ -72,11 +72,22 @@ export function parseHeaderRows(
       };
     }
 
-    if (/[\r\n\0]/.test(value)) {
-      return {
-        ok: false,
-        error: `Header "${name}" contains invalid line breaks or control characters.`,
-      };
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+
+      if (code === 0x7f || (code < 0x20 && code !== 0x09)) {
+        return {
+          ok: false,
+          error: `Header "${name}" contains invalid line breaks or control characters.`,
+        };
+      }
+
+      if (code > 0xff) {
+        return {
+          ok: false,
+          error: `Header "${name}" contains characters that cannot be sent in HTTP headers (must be ISO-8859-1 / U+0000 to U+00FF).`,
+        };
+      }
     }
 
     count += 1;

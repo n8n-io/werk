@@ -1863,6 +1863,16 @@ export class SettingsStore {
           throw new Error(
             "Enter the key again when changing a credential's endpoint.",
           );
+        // Otherwise saved custom headers (which may hold auth tokens) could be sent to a different server.
+        const existingHeaders = this.credentialHeaders(id);
+        if (
+          existingHeaders &&
+          Object.keys(existingHeaders).length > 0 &&
+          u.headers === undefined
+        )
+          throw new Error(
+            "Re-enter or clear custom headers when changing a credential's endpoint.",
+          );
         nextBaseURL = normalized || undefined;
         baseURLChanged = true;
       }
@@ -1945,6 +1955,10 @@ export class SettingsStore {
           id,
           Object.keys(nextHeaders).length > 0 ? nextHeaders : undefined,
         );
+
+        if (credential.providerId === BIFROST_PROVIDER_ID) {
+          credential.gatewayModelIds = [];
+        }
 
         delete credential.check;
         delete credential.discoveredModelIds;

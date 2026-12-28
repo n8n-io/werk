@@ -245,6 +245,100 @@ describe('temperatureFallbackMiddleware', () => {
     assert.equal(calls, 1);
   });
 
+  it('does not misclassify unrelated 422 errors that echo temperature in request body', () => {
+    const err = apiError(
+      422,
+      JSON.stringify({
+        error: 'Invalid messages: role must be user or assistant',
+        request: {model: 'gpt-4o', temperature: 0.3},
+      }),
+    );
+
+    assert.equal(isUnsupportedTemperatureError(err), false);
+  });
+
+  it('does not cache unsupported temperature when the retry also fails (generate and stream)', async () => {
+    const genSeen: (number | undefined)[] = [];
+    let genAttempt = 0;
+    const genModel = fakeModel({
+      onGenerate: async opts => {
+        genSeen.push(opts.temperature);
+        genAttempt += 1;
+
+        if (genAttempt <= 2) {
+          throw apiError(422, 'Unsupported parameter: temperature');
+        }
+
+        return {
+          content: [],
+          finishReason: {unified: 'stop', raw: 'stop'},
+          usage: {
+            inputTokens: {
+              total: 1,
+              noCache: undefined,
+              cacheRead: undefined,
+              cacheWrite: undefined,
+            },
+            outputTokens: {total: 1, text: undefined, reasoning: undefined},
+          },
+          warnings: [],
+        };
+      },
+    });
+
+    const wrappedGen = wrapLanguageModel({
+      model: genModel,
+      middleware: temperatureFallbackMiddleware(
+        'custom\0https://litellm\0retry-fail-gen',
+      ),
+    });
+
+    await assert.rejects(
+      async () => wrappedGen.doGenerate({prompt: [], temperature: 0.3}),
+      /temperature/,
+    );
+
+    // Next valid call should still send temperature because retry did not succeed.
+    await wrappedGen.doGenerate({prompt: [], temperature: 0.3});
+    assert.deepEqual(genSeen, [0.3, undefined, 0.3]);
+
+    const streamSeen: (number | undefined)[] = [];
+    let streamAttempt = 0;
+    const streamModel = fakeModel({
+      onStream: async opts => {
+        streamSeen.push(opts.temperature);
+        streamAttempt += 1;
+
+        if (streamAttempt <= 2) {
+          throw apiError(422, 'Unsupported parameter: temperature');
+        }
+
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+
+    const wrappedStream = wrapLanguageModel({
+      model: streamModel,
+      middleware: temperatureFallbackMiddleware(
+        'custom\0https://litellm\0retry-fail-stream',
+      ),
+    });
+
+    await assert.rejects(
+      async () => wrappedStream.doStream({prompt: [], temperature: 0.5}),
+      /temperature/,
+    );
+
+    await wrappedStream.doStream({prompt: [], temperature: 0.5});
+    assert.deepEqual(streamSeen, [0.5, undefined, 0.5]);
+  });
+
   it('does not retry when abortSignal is already aborted', async () => {
     let calls = 0;
     const controller = new AbortController();

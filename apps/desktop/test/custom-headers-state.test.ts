@@ -35,6 +35,17 @@ describe('custom-headers-state', () => {
     assert.equal(forbidden.ok, false);
   });
 
+  it('rejects header values with characters above U+00FF', () => {
+    const emDash = parseHeaderRows([
+      {id: 1, key: 'X-Note', value: 'hello — world'},
+    ]);
+
+    assert.equal(emDash.ok, false);
+
+    const emoji = parseHeaderRows([{id: 1, key: 'X-Emoji', value: '🚀'}]);
+    assert.equal(emoji.ok, false);
+  });
+
   it('hydrates initialHeaderRows from saved headers or one blank row', () => {
     assert.equal(initialHeaderRows(undefined).length, 1);
     const hydrated = initialHeaderRows({'X-A': '1', 'X-B': '2'});

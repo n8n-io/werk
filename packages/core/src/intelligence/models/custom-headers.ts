@@ -56,10 +56,20 @@ export function validateCustomHeaders(
       throw new Error(`Duplicate header "${name}" (matches "${existing}").`);
     }
 
-    if (/[\r\n\0]/.test(value)) {
-      throw new Error(
-        `Header "${name}" contains invalid line breaks or control characters.`,
-      );
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+
+      if (code === 0x7f || (code < 0x20 && code !== 0x09)) {
+        throw new Error(
+          `Header "${name}" contains invalid line breaks or control characters.`,
+        );
+      }
+
+      if (code > 0xff) {
+        throw new Error(
+          `Header "${name}" contains characters that cannot be sent in HTTP headers (must be ISO-8859-1 / U+0000 to U+00FF).`,
+        );
+      }
     }
 
     seenLower.set(lower, name);
