@@ -864,8 +864,12 @@ async function runAgent(
         tool: started?.tool ?? '',
         ...(started?.via ? {via: started.via} : {}),
         status: e.ok ? 'ok' : 'error',
+        ...(e.denied ? {denied: true} : {}),
+        ...(e.startedAt !== undefined ? {startedAt: e.startedAt} : {}),
+        ...(e.finishedAt !== undefined ? {finishedAt: e.finishedAt} : {}),
         summary: e.summary,
         ...(callEdits.length ? {fileEdits: callEdits} : {}),
+        ...(e.scriptTelemetry ? {scriptTelemetry: e.scriptTelemetry} : {}),
       });
     } else if (e.type === 'context.updated' && e.step) {
       report({type: 'agent.step', agentId: id, step: e.step});

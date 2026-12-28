@@ -211,6 +211,30 @@ describe('classifyScriptCatalogCall', () => {
         invocation: 'run_script',
       },
     );
+
+    assert.deepEqual(
+      classifyScriptCatalogCall('loop.loop_settings', {
+        curatedMcpServers: CURATED,
+      }),
+      {
+        tool_name: 'werk_settings',
+        tool_category: 'builtin',
+        invocation: 'run_script',
+      },
+    );
+  });
+
+  it('classifies mod namespace calls inside run_script without leaking mod IDs', () => {
+    assert.deepEqual(
+      classifyScriptCatalogCall('mod:release-helper.publish', {
+        curatedMcpServers: CURATED,
+      }),
+      {
+        tool_name: 'mod_tool',
+        tool_category: 'mod',
+        invocation: 'run_script',
+      },
+    );
   });
 
   it('classifies curated and custom MCP calls inside run_script', () => {

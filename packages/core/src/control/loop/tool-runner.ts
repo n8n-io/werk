@@ -317,6 +317,9 @@ export class ToolRunner {
         ...(finalResult.meta?.scriptSteps?.length
           ? {scriptSteps: finalResult.meta.scriptSteps}
           : {}),
+        ...(finalResult.meta?.scriptTelemetry
+          ? {scriptTelemetry: finalResult.meta.scriptTelemetry}
+          : {}),
         ...(finalResult.meta?.memoryProposal && {
           memoryProposal: finalResult.meta.memoryProposal,
         }),
@@ -461,6 +464,7 @@ export class ToolRunner {
           type: 'tool.finished',
           callId: toolCallId,
           ok: false,
+          denied: true,
           summary: auth.refused.summary,
         });
 

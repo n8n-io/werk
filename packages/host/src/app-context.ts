@@ -316,7 +316,6 @@ export class AppContext {
     {toolName: string; callId?: string}
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
-  private readonly deniedToolCalls = new Set<string>();
 
   /** The commit-attribution tracker for a thread, created on first use. */
   commitAttributionFor(threadId: string): CommitAttributionTracker {
@@ -878,12 +877,7 @@ export class AppContext {
         }
 
         if (event.type === 'approval.resolved') {
-          const pending = this.pendingApprovals.get(event.requestId);
           this.pendingApprovals.delete(event.requestId);
-
-          if (!event.approved && pending?.callId) {
-            this.deniedToolCalls.add(pending.callId);
-          }
         }
 
         if (event.type === 'tool.finished') {
@@ -891,13 +885,12 @@ export class AppContext {
           const toolEntry = this.activeToolCalls.get(event.callId);
           const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
-          const wasDenied = this.deniedToolCalls.delete(event.callId);
           const classified = classifyTelemetryTool(toolName, {
             via: toolEntry?.via,
             curatedMcpServers: CURATED_MCP_SERVERS,
           });
 
-          const outcome: 'ok' | 'error' | 'denied' = wasDenied
+          const outcome: 'ok' | 'error' | 'denied' = event.denied
             ? 'denied'
             : event.ok
               ? 'ok'
@@ -909,7 +902,7 @@ export class AppContext {
           const durationMs =
             event.startedAt !== undefined && event.finishedAt !== undefined
               ? Math.max(0, event.finishedAt - event.startedAt)
-              : toolEntry?.startedAt !== undefined
+              : outcome !== 'denied' && toolEntry?.startedAt !== undefined
                 ? Math.max(0, Date.now() - toolEntry.startedAt)
                 : undefined;
 
@@ -920,22 +913,29 @@ export class AppContext {
 
           const isBot = toolEntry?.isBot ?? this.isBotThread(threadId, active);
           const isRunScript = classified.tool_name === 'run_script';
-          const scriptStepCount =
-            isRunScript && event.scriptSteps?.length
-              ? event.scriptSteps.reduce(
-                  (sum, step) => sum + (step.count ?? 1),
-                  0,
-                )
-              : 0;
+          const scriptCatalogCalls = isRunScript
+            ? (event.scriptTelemetry?.catalogCalls ??
+              event.scriptSteps
+                ?.filter(step => step.tool === 'call_tool')
+                .map(step => ({
+                  target: step.subject,
+                  status:
+                    step.status === 'denied'
+                      ? ('denied' as const)
+                      : step.status === 'ok'
+                        ? ('ok' as const)
+                        : ('error' as const),
+                })) ??
+              [])
+            : [];
 
-          const scriptCallToolCount =
-            isRunScript && event.scriptSteps?.length
-              ? event.scriptSteps.reduce(
-                  (sum, step) =>
-                    step.tool === 'call_tool' ? sum + (step.count ?? 1) : sum,
-                  0,
-                )
-              : 0;
+          const scriptStepCount = isRunScript
+            ? (event.scriptTelemetry?.stepCount ??
+              event.scriptSteps?.length ??
+              0)
+            : 0;
+
+          const scriptCallToolCount = scriptCatalogCalls.length;
 
           this.telemetry.track('tool_called', {
             tool_name: classified.tool_name,
@@ -959,32 +959,22 @@ export class AppContext {
               : {}),
           });
 
-          if (isRunScript && event.scriptSteps?.length) {
-            for (const step of event.scriptSteps) {
-              if (step.tool !== 'call_tool') continue;
-              const inner = classifyScriptCatalogCall(step.subject, {
-                curatedMcpServers: CURATED_MCP_SERVERS,
-              });
+          for (const call of scriptCatalogCalls) {
+            const inner = classifyScriptCatalogCall(call.target, {
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
 
-              const stepOutcome: 'ok' | 'error' | 'denied' =
-                step.status === 'denied'
-                  ? 'denied'
-                  : step.status === 'ok'
-                    ? 'ok'
-                    : 'error';
-
-              this.telemetry.track('tool_called', {
-                tool_name: inner.tool_name,
-                tool_category: inner.tool_category,
-                invocation: inner.invocation,
-                ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
-                outcome: stepOutcome,
-                provider,
-                model,
-                is_bot: isBot,
-                is_subagent: false,
-              });
-            }
+            this.telemetry.track('tool_called', {
+              tool_name: inner.tool_name,
+              tool_category: inner.tool_category,
+              invocation: inner.invocation,
+              ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+              outcome: call.status,
+              provider,
+              model,
+              is_bot: isBot,
+              is_subagent: false,
+            });
           }
 
           if (errorType) {
@@ -1029,6 +1019,34 @@ export class AppContext {
               curatedMcpServers: CURATED_MCP_SERVERS,
             });
 
+            const outcome: 'ok' | 'error' | 'denied' = event.denied
+              ? 'denied'
+              : event.status === 'ok'
+                ? 'ok'
+                : 'error';
+
+            const errorType =
+              outcome === 'error'
+                ? classifyToolError(event.summary ?? '')
+                : undefined;
+
+            const durationMs =
+              event.startedAt !== undefined && event.finishedAt !== undefined
+                ? Math.max(0, event.finishedAt - event.startedAt)
+                : undefined;
+
+            const isBot = entry?.isBot ?? this.isBotThread(threadId, active);
+            const isRunScript = classified.tool_name === 'run_script';
+            const scriptCatalogCalls = isRunScript
+              ? (event.scriptTelemetry?.catalogCalls ?? [])
+              : [];
+
+            const scriptStepCount = isRunScript
+              ? (event.scriptTelemetry?.stepCount ?? 0)
+              : 0;
+
+            const scriptCallToolCount = scriptCatalogCalls.length;
+
             // Subagents may run on a different model than the parent thread, so
             // omit provider/model here rather than attributing to the parent model.
             this.telemetry.track('tool_called', {
@@ -1038,13 +1056,34 @@ export class AppContext {
               ...(classified.mcp_server
                 ? {mcp_server: classified.mcp_server}
                 : {}),
-              outcome: event.status === 'ok' ? 'ok' : 'error',
-              ...(entry?.startedAt !== undefined
-                ? {duration_ms: Math.max(0, Date.now() - entry.startedAt)}
-                : {}),
-              is_bot: entry?.isBot ?? this.isBotThread(threadId, active),
+              outcome,
+              ...(errorType ? {error_type: errorType} : {}),
+              ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+              is_bot: isBot,
               is_subagent: true,
+              ...(scriptStepCount > 0
+                ? {script_step_count: scriptStepCount}
+                : {}),
+              ...(scriptCallToolCount > 0
+                ? {script_call_tool_count: scriptCallToolCount}
+                : {}),
             });
+
+            for (const call of scriptCatalogCalls) {
+              const inner = classifyScriptCatalogCall(call.target, {
+                curatedMcpServers: CURATED_MCP_SERVERS,
+              });
+
+              this.telemetry.track('tool_called', {
+                tool_name: inner.tool_name,
+                tool_category: inner.tool_category,
+                invocation: inner.invocation,
+                ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+                outcome: call.status,
+                is_bot: isBot,
+                is_subagent: true,
+              });
+            }
           }
         }
 

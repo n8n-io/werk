@@ -758,4 +758,205 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       ],
     );
   });
+
+  it('tracks denied direct calls, >64 script calls, caught nested denials, and subagent script telemetry accurately', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'werk-tool-tel-edge-'));
+    const data = join(dir, 'data');
+    const workspace = join(dir, 'ws');
+    mkdirSync(data, {recursive: true});
+    mkdirSync(workspace, {recursive: true});
+    const {telemetry, captured} = createRecorder();
+    const host = await createHost({
+      env: {...testEnv(data), telemetry},
+      loadCatalog: false,
+    });
+
+    try {
+      const client = connectInMemory(
+        host.dispatcher(() => ({}) as never),
+        host.events,
+      );
+
+      await client.invoke('createProject', {
+        name: 'edge-demo',
+        sources: [{kind: 'folder', path: workspace}],
+      });
+
+      const threadId = host.context.store.activeThreadId!;
+      const emit = (
+        host.context.threads as unknown as {
+          deps: {
+            onThreadEvent: (tid: string, ev: Record<string, unknown>) => void;
+          };
+        }
+      ).deps.onThreadEvent;
+
+      // 1. Direct tool call refused by a saved deny rule (no approval.resolved event)
+      emit(threadId, {
+        type: 'tool.started',
+        callId: 'c-deny',
+        tool: 'run_command',
+        at: 1000,
+        input: {command: 'rm -rf /'},
+      });
+
+      emit(threadId, {
+        type: 'tool.finished',
+        callId: 'c-deny',
+        ok: false,
+        denied: true,
+        summary: 'Denied by saved rule',
+      });
+
+      const deniedDirect = captured.find(
+        c =>
+          c.event === 'tool_called' && c.properties.tool_name === 'run_command',
+      );
+
+      assert.ok(deniedDirect, 'expected tool_called for denied run_command');
+      assert.equal(deniedDirect.properties.outcome, 'denied');
+      assert.equal(deniedDirect.properties.error_type, undefined);
+      assert.equal(deniedDirect.properties.duration_ms, undefined);
+      assert.equal(
+        captured.some(
+          c =>
+            c.event === 'tool_failed' &&
+            c.properties.tool_name === 'run_command',
+        ),
+        false,
+        'saved deny rule must not emit tool_failed',
+      );
+
+      // 2. Script with >64 catalog calls where one nested call was refused and caught
+      const manyCalls = Array.from({length: 70}, (_, i) => ({
+        target: i === 0 ? 'posthog.exec' : 'werk.werk_settings',
+        status: i === 0 ? ('denied' as const) : ('ok' as const),
+      }));
+
+      emit(threadId, {
+        type: 'tool.started',
+        callId: 'c-script',
+        tool: 'run_script',
+        at: 2000,
+        input: {title: 'big batch', code: '...'},
+      });
+
+      emit(threadId, {
+        type: 'tool.finished',
+        callId: 'c-script',
+        ok: true,
+        startedAt: 2010,
+        finishedAt: 2210,
+        summary: 'ok',
+        scriptTelemetry: {
+          stepCount: 75,
+          catalogCalls: manyCalls,
+        },
+      });
+
+      const scriptEvent = captured.find(
+        c =>
+          c.event === 'tool_called' &&
+          c.properties.tool_name === 'run_script' &&
+          c.properties.is_subagent === false,
+      );
+
+      assert.ok(scriptEvent, 'expected parent run_script event');
+      assert.equal(scriptEvent.properties.outcome, 'ok');
+      assert.equal(scriptEvent.properties.script_step_count, 75);
+      assert.equal(scriptEvent.properties.script_call_tool_count, 70);
+      assert.equal(scriptEvent.properties.duration_ms, 200);
+
+      const nestedDenied = captured.find(
+        c =>
+          c.event === 'tool_called' &&
+          c.properties.invocation === 'run_script' &&
+          c.properties.mcp_server === 'posthog' &&
+          c.properties.is_subagent === false,
+      );
+
+      assert.ok(nestedDenied, 'expected nested posthog call event');
+      assert.equal(nestedDenied.properties.outcome, 'denied');
+
+      const nestedSettingsCount = captured.filter(
+        c =>
+          c.event === 'tool_called' &&
+          c.properties.invocation === 'run_script' &&
+          c.properties.tool_name === 'werk_settings' &&
+          c.properties.is_subagent === false,
+      ).length;
+
+      assert.equal(nestedSettingsCount, 69);
+
+      // 3. Subagent run_script with execution timestamps (excluding approval wait) and nested calls
+      emit(threadId, {
+        type: 'agent.tool',
+        callId: 'spawn-1',
+        agentId: 'ag-1',
+        toolCallId: 'sub-1',
+        tool: 'run_script',
+        status: 'running',
+      });
+
+      emit(threadId, {
+        type: 'agent.tool',
+        callId: 'spawn-1',
+        agentId: 'ag-1',
+        toolCallId: 'sub-1',
+        tool: 'run_script',
+        status: 'ok',
+        startedAt: 50_000,
+        finishedAt: 51_000,
+        summary: 'done',
+        scriptTelemetry: {
+          stepCount: 3,
+          catalogCalls: [
+            {target: 'linear.ListIssues', status: 'ok'},
+            {target: 'mod:release-helper.publish', status: 'denied'},
+          ],
+        },
+      });
+
+      const subScript = captured.find(
+        c =>
+          c.event === 'tool_called' &&
+          c.properties.tool_name === 'run_script' &&
+          c.properties.is_subagent === true,
+      );
+
+      assert.ok(subScript, 'expected subagent run_script event');
+      assert.equal(subScript.properties.duration_ms, 1000);
+      assert.equal(subScript.properties.script_step_count, 3);
+      assert.equal(subScript.properties.script_call_tool_count, 2);
+      assert.equal(subScript.properties.provider, undefined);
+      assert.equal(subScript.properties.model, undefined);
+
+      const subLinear = captured.find(
+        c =>
+          c.event === 'tool_called' &&
+          c.properties.invocation === 'run_script' &&
+          c.properties.mcp_server === 'linear' &&
+          c.properties.is_subagent === true,
+      );
+
+      assert.ok(subLinear, 'expected subagent nested linear call');
+      assert.equal(subLinear.properties.outcome, 'ok');
+
+      const subMod = captured.find(
+        c =>
+          c.event === 'tool_called' &&
+          c.properties.invocation === 'run_script' &&
+          c.properties.tool_name === 'mod_tool' &&
+          c.properties.is_subagent === true,
+      );
+
+      assert.ok(subMod, 'expected subagent nested mod_tool call');
+      assert.equal(subMod.properties.tool_category, 'mod');
+      assert.equal(subMod.properties.mcp_server, undefined);
+      assert.equal(subMod.properties.outcome, 'denied');
+    } finally {
+      await host.dispose();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

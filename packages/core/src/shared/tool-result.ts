@@ -1,6 +1,7 @@
 import type {
   MemoryProposalRef,
   ScriptStep,
+  ScriptTelemetry,
   ToolFileEdit,
 } from '@n8n-werk/protocol';
 
@@ -27,6 +28,7 @@ export interface ToolResultMeta {
   /** File edits made inside a compound tool such as `run_script`, in order. */
   fileEdits?: ToolFileEdit[];
   scriptSteps?: ScriptStep[];
+  scriptTelemetry?: ScriptTelemetry;
   /** Optional spilling hint applied at the model boundary (`ToolRunner`). */
   spill?: ToolSpillHint;
   /** A command that kept running as a background job after its call returned: the job's id. */

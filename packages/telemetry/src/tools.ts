@@ -198,9 +198,18 @@ export function classifyScriptCatalogCall(
     };
   }
 
-  const namespace = subject.slice(0, dot).trim().toLowerCase();
+  const rawNamespace = subject.slice(0, dot).trim().toLowerCase();
+  const namespace = rawNamespace === 'loop' ? 'werk' : rawNamespace;
   const rawTool = subject.slice(dot + 1).trim();
   const normalizedTool = LEGACY_BUILTIN_ALIASES[rawTool] ?? rawTool;
+
+  if (namespace.startsWith('mod:')) {
+    return {
+      tool_name: 'mod_tool',
+      tool_category: 'mod',
+      invocation: 'run_script',
+    };
+  }
 
   if (
     BUILTIN_NAMESPACES.has(namespace) &&
