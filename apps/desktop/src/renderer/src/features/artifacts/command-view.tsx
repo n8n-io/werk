@@ -4,6 +4,7 @@ import {useEffect, useRef} from 'react';
 import {SpinnerIcon} from '@/components/icons';
 import {CommandTerminal} from '@/features/terminal';
 import {useCommandDetail} from '@/features/transcript/tool-detail';
+import {focusPaneElement} from '@/lib/focus';
 import {host} from '@/lib/host';
 
 import {ArtifactIcon, IconButton, KindTag} from './parts';
@@ -49,7 +50,8 @@ export function CommandView({
 }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (focused) root.current?.focus();
+    if (focused && !root.current?.contains(document.activeElement))
+      focusPaneElement(root.current);
   }, [focused]);
 
   const hydrated = useCommandDetail(

@@ -241,7 +241,10 @@ export function QuickOpen({
             const input = e.currentTarget;
             const dialog = input.closest('[role="dialog"]');
             if (!dialog?.contains(e.relatedTarget as Node | null))
-              requestAnimationFrame(() => input.isConnected && input.focus());
+              requestAnimationFrame(() => {
+                if (input.isConnected && !dialog?.hasAttribute('data-closed'))
+                  input.focus();
+              });
           }}
           value={query}
           onChange={e => {

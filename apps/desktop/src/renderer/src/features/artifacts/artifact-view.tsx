@@ -59,6 +59,7 @@ import {
   SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
+import {focusPaneElement} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {local, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -1276,7 +1277,7 @@ function PageArtifactView({
   // Unless something in the tab has it already: a press in the page's frame is what brought the focus here.
   useEffect(() => {
     if (focused && !root.current?.contains(document.activeElement))
-      root.current?.focus();
+      focusPaneElement(root.current);
   }, [focused]);
 
   const api = local();

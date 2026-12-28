@@ -15,6 +15,7 @@ import {
 } from 'react';
 
 import {IconButton} from '@/features/artifacts/parts';
+import {focusPaneElement} from '@/lib/focus';
 import {local as localApi} from '@/lib/host';
 import {subscribeNotices} from '@/lib/notify';
 
@@ -114,9 +115,8 @@ export function BrowserView({
 
   // Like an artifact, the tab takes focus when it comes to the front; an empty one goes to its address bar.
   useEffect(() => {
-    if (!focused) return;
-    if (tab.url) root.current?.focus();
-    else field.current?.focus();
+    if (!focused || root.current?.contains(document.activeElement)) return;
+    focusPaneElement(tab.url ? root.current : field.current);
     // Only on coming to the front, not each time the page changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused]);

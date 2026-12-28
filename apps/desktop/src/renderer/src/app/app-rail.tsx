@@ -54,7 +54,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
-import {Switch} from '@/components/ui/switch';
 import {
   Tooltip,
   TooltipContent,
@@ -848,14 +847,11 @@ const Rail = memo(function Rail({
 }, sameRail);
 
 /** What the coffee button's tooltip says under its name. */
-function keepAwakeStatus({mode, keepDisplay, active}: KeepAwakeState): string {
+function keepAwakeStatus({mode, active}: KeepAwakeState): string {
   if (mode === 'off') return 'Off';
-  const screen = keepDisplay ? ' · screen on' : '';
-  if (mode === 'always') return `Always on${screen}`;
+  if (mode === 'always') return 'Always on';
 
-  return active
-    ? `Awake now: an agent is working${screen}`
-    : `On while agents work${screen}`;
+  return active ? 'Awake now: an agent is working' : 'On while agents work';
 }
 
 /**
@@ -939,31 +935,9 @@ function KeepAwakeButton({
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
         </div>
-        <label
-          className={cn(
-            'flex items-center justify-between gap-3 border-t border-hairline-soft bg-surface-card px-3 py-2',
-            keepAwake.mode === 'off'
-              ? 'cursor-not-allowed opacity-55'
-              : 'cursor-pointer',
-          )}
-        >
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-[12px] leading-tight font-medium text-ink">
-              Keep screen on
-            </span>
-            <span className="type-caption text-muted-soft">
-              {keepAwake.mode !== 'off' && keepAwake.keepDisplay
-                ? 'Screen stays on and unlocked.'
-                : 'Screen still turns off and locks.'}
-            </span>
-          </span>
-          <Switch
-            checked={keepAwake.keepDisplay}
-            disabled={keepAwake.mode === 'off'}
-            onCheckedChange={keepDisplay => setKeepAwake({keepDisplay})}
-            aria-label="Keep screen on"
-          />
-        </label>
+        <div className="border-t border-hairline-soft bg-surface-card px-3 py-1.5 type-caption text-muted-soft">
+          Screen stays on and unlocked while awake.
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );

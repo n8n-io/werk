@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+
 import {
   type AutoApprovalAction,
   type AutoApprovalDecision,
@@ -11,7 +13,6 @@ import {botForThread} from './composition/bots';
 import {decisionThreadModel} from './thread-model';
 
 const MAX_CACHE_ENTRIES = 200;
-const MAX_CACHE_KEY_INPUT = 500;
 
 type SmallModel = Pick<
   NonNullable<ReturnType<typeof decisionThreadModel>>,
@@ -29,11 +30,9 @@ function stableInputKey(input: unknown): string {
   try {
     const raw = JSON.stringify(input ?? {});
 
-    return raw.length > MAX_CACHE_KEY_INPUT
-      ? raw.slice(0, MAX_CACHE_KEY_INPUT)
-      : raw;
+    return createHash('sha256').update(raw).digest('hex');
   } catch {
-    return String(input);
+    return createHash('sha256').update(String(input)).digest('hex');
   }
 }
 

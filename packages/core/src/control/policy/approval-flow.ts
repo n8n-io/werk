@@ -209,7 +209,10 @@ function combineSignals(
  */
 export class ApprovalFlow {
   /** Questions waiting for the client, by request id. */
-  private readonly waiting = new Map<string, (d: ApprovalDecision) => void>();
+  private readonly waiting = new Map<
+    string,
+    {resolve: (d: ApprovalDecision) => void; gate: Gate}
+  >();
   /** This session's own ask_user cards still waiting, by request id: each closes its card unanswered. */
   private readonly questions = new Map<string, () => void>();
   /** What the turn's last reply asked, when it stops at its questions. */
@@ -241,10 +244,10 @@ export class ApprovalFlow {
 
   /** The client answered `requestId`. */
   respond(requestId: string, decision: ApprovalDecision): void {
-    const answer = this.waiting.get(requestId);
+    const entry = this.waiting.get(requestId);
     this.waiting.delete(requestId);
     this.questions.delete(requestId);
-    if (answer) return answer(decision);
+    if (entry) return entry.resolve(decision);
     const asked = this.asked.find(a => a.requestId === requestId);
     if (asked && !asked.answer) asked.answer = decision;
   }
@@ -259,7 +262,7 @@ export class ApprovalFlow {
 
   /** Refuses every question still waiting, e.g. when the turn is cancelled. Their expiry timers fire as no-ops. */
   cancelAll(): void {
-    for (const resolve of this.waiting.values())
+    for (const {resolve} of this.waiting.values())
       resolve({approved: false, note: 'Cancelled by user'});
     this.waiting.clear();
     this.questions.clear();
@@ -709,14 +712,17 @@ export class ApprovalFlow {
         });
       }
 
-      this.waiting.set(requestId, decision => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        this.questions.delete(requestId);
-        const outcome = this.decided(gate, requestId, decision);
-        if (outcome.approved)
-          this.onceSaved(outcome, signal).then(resolve, reject);
-        else resolve(outcome);
+      this.waiting.set(requestId, {
+        gate,
+        resolve: decision => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          this.questions.delete(requestId);
+          const outcome = this.decided(gate, requestId, decision);
+          if (outcome.approved)
+            this.onceSaved(outcome, signal).then(resolve, reject);
+          else resolve(outcome);
+        },
       });
 
       emit({
@@ -851,10 +857,36 @@ export class ApprovalFlow {
       }
     }
 
-    if (!gate.noRemember && remember?.length)
-      this.host.opts.permissions?.remember?.(remember);
+    const remembered =
+      !gate.noRemember && remember?.length ? remember : undefined;
+
+    if (remembered) this.host.opts.permissions?.remember?.(remembered);
     resolved({approved, ...(action !== gate.action && {action})});
+    if (remembered) this.cascadeRememberedRules(remembered);
 
     return {approved, action};
+  }
+
+  /**
+   * When the user saves "Always allow" rules on one card, auto-approve any sibling requests already waiting
+   * whose actions are now covered by the saved rules (respecting deny rules and `noRemember` gates).
+   */
+  private cascadeRememberedRules(remembered: readonly PermissionRule[]): void {
+    const existing = this.host.opts.permissions?.rules() ?? [];
+    const rules = [...existing, ...remembered];
+    if (!rules.length) return;
+
+    for (const [id, entry] of Array.from(this.waiting.entries())) {
+      if (
+        entry.gate.noRemember ||
+        entry.gate.action.kind === 'question' ||
+        entry.gate.action.kind === 'app'
+      )
+        continue;
+
+      if (checkRules(rules, entry.gate.action) === 'allow') {
+        this.respond(id, {approved: true});
+      }
+    }
   }
 }

@@ -21,6 +21,7 @@ import {
   SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
+import {focusPaneElement} from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {scrollBehavior} from '@/lib/motion';
 import {useIsMobile} from '@/lib/use-is-mobile';
@@ -272,7 +273,8 @@ function CodeGuideContent({
   }, [syncPosition]);
 
   useEffect(() => {
-    if (focused) root.current?.focus();
+    if (focused && !root.current?.contains(document.activeElement))
+      focusPaneElement(root.current);
   }, [focused]);
 
   // Back first, like the other pages shown over the conversation, then the walkthrough to jump around in.

@@ -1,7 +1,6 @@
 import type {
   KeepAwakeMode,
   KeepAwakeState,
-  KeepAwakeUpdate,
 } from '@n8n-werk/protocol/host-api/ipc';
 import {ActivityIcon, MoonIcon, SunIcon} from 'lucide-react';
 import {createElement, type ReactElement, useSyncExternalStore} from 'react';
@@ -32,13 +31,13 @@ export const KEEP_AWAKE_MODES: {
   {
     value: 'agents',
     label: 'While agents work',
-    description: 'Awake while a turn is running.',
+    description: 'Screen and computer stay awake while a turn runs.',
     icon: ({size}) => createElement(KEEP_AWAKE_ICONS.agents, {size}),
   },
   {
     value: 'always',
     label: 'Always',
-    description: 'Awake while the app is open.',
+    description: 'Screen and computer stay awake while the app is open.',
     icon: ({size}) => createElement(KEEP_AWAKE_ICONS.always, {size}),
   },
 ];
@@ -96,10 +95,10 @@ export function useKeepAwake(): KeepAwakeState | null {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-export function setKeepAwake(update: KeepAwakeMode | KeepAwakeUpdate): void {
+export function setKeepAwake(mode: KeepAwakeMode): void {
   const writeId = ++latestWrite;
   void local()
-    ?.setKeepAwake(update)
+    ?.setKeepAwake(mode)
     .then(next => {
       if (writeId === latestWrite) apply(next);
     })

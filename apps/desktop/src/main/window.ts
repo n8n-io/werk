@@ -397,6 +397,18 @@ export class MainWindow {
     syncTitleBarOverlay(this.win, appearance);
   }
 
+  /** True when the Electron BrowserWindow itself is the active OS window. */
+  isWindowFocused(): boolean {
+    return Boolean(this.win && !this.win.isDestroyed() && this.win.isFocused());
+  }
+
+  /** True when the app's own renderer (not a child WebContentsView) currently holds keyboard focus. */
+  isPageFocused(): boolean {
+    return Boolean(
+      this.win && !this.win.isDestroyed() && this.win.webContents.isFocused(),
+    );
+  }
+
   /** Gives the keyboard to the app's own page, from a browser tab's page drawn over it. */
   focusPage(): void {
     if (this.win && !this.win.isDestroyed()) this.win.webContents.focus();

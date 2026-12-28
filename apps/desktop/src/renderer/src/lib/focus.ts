@@ -4,6 +4,37 @@ export const COMPOSER_INPUT = '[data-composer-input]';
 /** A pane's content in the thread area, marked with its id. */
 export const PANE_CONTENT = '[data-pane-content]';
 
+/** Open modal dialogs whose focus must not be stolen by background pane or transcript updates. */
+export const MODAL_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"], [data-slot="dialog-content"]';
+
+/** True when a modal dialog is actively open (visible, non-closing, non-inert). */
+export function hasOpenModal(): boolean {
+  if (typeof document === 'undefined') return false;
+  const nodes = document.querySelectorAll(MODAL_SELECTOR);
+
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i]!;
+    if (el.hasAttribute('data-closed') || el.hasAttribute('data-ending-style'))
+      continue;
+    if (el.closest('[inert], [hidden]')) continue;
+    if (
+      typeof el.getClientRects === 'function' &&
+      el.getClientRects().length === 0
+    )
+      continue;
+
+    return true;
+  }
+
+  return false;
+}
+
+/** Focuses a pane or tab element when it comes to the front, unless a modal dialog is open. */
+export function focusPaneElement(el: HTMLElement | null | undefined): void {
+  if (el && !hasOpenModal()) el.focus({preventScroll: true});
+}
+
 /**
  * What a pane of the thread area shows that `el` is part of: the conversation's box or a tab's, each marked with
  * `data-pane-content` and its id. With the area split more than one is in view, and the keyboard is in one of them.
@@ -33,6 +64,8 @@ export function focusComposerIn(box: Element | null | undefined): boolean {
  * that's always empty, and a tab of that pane's strip or its close button is a press of Enter away from acting.
  */
 function workingElsewhere(within: Element | null): boolean {
+  if (hasOpenModal() && !within?.closest(MODAL_SELECTOR)) return true;
+
   const at = document.activeElement;
   if (!(at instanceof HTMLElement) || within?.contains(at)) return false;
 
@@ -51,14 +84,21 @@ function workingElsewhere(within: Element | null): boolean {
   )
     return true;
 
+  // An empty chat composer hands off to an arriving approval/question card in the same pane,
+  // but any other text field (search, rename, dialog input) keeps focus even when empty.
   if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement)
-    return at.value !== '';
+    return !at.matches(COMPOSER_INPUT) || at.value !== '';
 
-  return (
-    at.isContentEditable &&
-    (at.textContent !== '' ||
-      at.querySelector('[contenteditable="false"]') !== null)
-  );
+  if (at.isContentEditable) {
+    if (!at.matches(COMPOSER_INPUT)) return true;
+
+    return (
+      at.textContent !== '' ||
+      at.querySelector('[contenteditable="false"]') !== null
+    );
+  }
+
+  return false;
 }
 
 /**
