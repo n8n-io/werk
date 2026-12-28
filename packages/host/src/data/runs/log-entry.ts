@@ -140,10 +140,15 @@ function openTurn(
 
     if (e.type === 'approval.request') {
       const callId = e.callId && current.get(e.callId);
-      // A refused call asks no more: one that did had its earlier question replaced, not refused.
-      asked = asked.filter(
-        a => a.callId !== callId || a.resolved?.approved !== false,
-      );
+      // A refused call asks no more: one that did had its earlier question replaced, not refused. A folder it needs is a
+      // question of its own, which it asks again wherever the folder isn't open yet.
+      if (e.action.kind !== 'external')
+        asked = asked.filter(
+          a =>
+            a.callId !== callId ||
+            a.action.kind === 'external' ||
+            a.resolved?.approved !== false,
+        );
 
       if (callId && questions.has(e.requestId))
         asked.push({requestId: e.requestId, callId, action: e.action});

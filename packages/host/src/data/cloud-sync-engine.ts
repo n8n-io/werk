@@ -19,6 +19,7 @@ import {
   diffSyncManifests,
   exportSyncMeta,
   findDirtyLocalBlobs,
+  foldOlderTurn,
   hasTurnsOf,
   importSyncMeta,
   importSyncThreadBatch,
@@ -1102,8 +1103,9 @@ export class CloudSyncEngine {
           {markIds: ids.slice(i, i + THREAD_MARKS_BATCH_SIZE)},
         ));
       } catch (err) {
-        // An older server can't tell. Without a record, nothing here or there is replaced by a copy that lacks turns.
-        if (err instanceof HttpStatusError && err.status === 400) return;
+        // An older server, or one that can't read a thread. Without a record, nothing here or there is replaced by a copy
+        // that lacks turns, so the rest of sync goes on.
+        if (err instanceof HttpStatusError && err.status !== 401) continue;
         throw err;
       }
 
@@ -1120,9 +1122,9 @@ export class CloudSyncEngine {
           this.markSynced(id, thread, version, theirs.version);
         else this.dirtyThreads.add(id);
       }
-    }
 
-    await this.saveSynced();
+      await this.saveSynced();
+    }
   }
 
   /** Cloud changed: uploads that waited for a turn there to end are tried again. */
@@ -1732,11 +1734,17 @@ export class CloudSyncEngine {
           : await this.addToCopy(id, remoteData, existingRecords);
 
       if (kept) {
-        const record = {...recordById.get(kept)!, updatedAt: Date.now()};
-        recordById.set(kept, record);
-        await this.opts.storage.workspace.write({
-          threads: {put: [record], delete: [], order: [...threadOrder]},
-        });
+        // Read again: the user may have renamed or archived it meanwhile.
+        const record = (
+          (await this.opts.storage.workspace.load(
+            'threads',
+          )) as typeof existingRecords
+        ).find(r => r.id === kept);
+
+        if (record)
+          await this.opts.storage.workspace.write({
+            threads: {put: [{...record, updatedAt: Date.now()}], delete: []},
+          });
 
         this.dirtyMeta = true;
         this.dirtyThreads.add(kept);
@@ -1799,6 +1807,7 @@ export class CloudSyncEngine {
 
     for (const copy of records) {
       if (!copy.id.startsWith(`${id}-cloud-`) || copy.archivedAt) continue;
+      if (!(await foldOlderTurn(threadLog, copy.id))) continue;
       const version = await threadLog.version(copy.id);
       const data = await threadLog.read(copy.id);
       const events = data.events?.length ?? 0;

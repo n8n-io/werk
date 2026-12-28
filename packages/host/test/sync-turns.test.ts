@@ -139,7 +139,7 @@ const saidAnywhere = async (storage: Storage, id: string) => {
 };
 
 /** The cloud's side of sync, over HTTP as the server does it. */
-async function cloudServer(remote: Storage, {older = false} = {}) {
+async function cloudServer(remote: Storage, {marks = 200} = {}) {
   const feeds = new Set<ServerResponse>();
   let uploads = 0;
   /** Runs before the answer to a request goes out. */
@@ -189,8 +189,8 @@ async function cloudServer(remote: Storage, {older = false} = {}) {
         case 'POST /api/sync/threads/fetch': {
           if (body.ids) return send(await exportSyncThreads(remote, body.ids));
 
-          return older
-            ? res.writeHead(400).end()
+          return marks !== 200
+            ? res.writeHead(marks).end()
             : send(await syncThreadMarks(remote, body.markIds));
         }
 
@@ -226,7 +226,7 @@ async function cloudServer(remote: Storage, {older = false} = {}) {
 async function pair(
   open: () => Promise<Storage>,
   seed?: string[],
-  {older = false, theirs}: {older?: boolean; theirs?: string} = {},
+  {marks, theirs}: {marks?: number; theirs?: string} = {},
 ) {
   const [raw, remote] = await Promise.all([open(), open()]);
   const id = `t${++ids}`;
@@ -238,7 +238,7 @@ async function pair(
     await turn(remote, id, theirs);
   }
 
-  const server = await cloudServer(remote, {older});
+  const server = await cloudServer(remote, {marks});
   let engine: CloudSyncEngine | undefined;
   const local = observeStorage(raw, () => c => engine?.notifyLocalWrite(c));
   const applied: string[] = [];
@@ -505,11 +505,15 @@ for (const [name, open] of Object.entries(stores)) {
         );
     });
 
-  for (const older of [false, true])
-    test(`${name}: other turns on each side from before sync kept count are all kept${older ? ', with an older server' : ''}`, async () => {
+  for (const [marks, how] of [
+    [200, ''],
+    [400, ', with an older server'],
+    [500, ', when the cloud cannot compare them'],
+  ] as const)
+    test(`${name}: other turns on each side from before sync kept count are all kept${how}`, async () => {
       const {local, remote, server, id} = await pair(open, ['one'], {
         theirs: 'theirs',
-        older,
+        marks,
       });
 
       await turn(remote, id, 'theirs too');
@@ -520,6 +524,60 @@ for (const [name, open] of Object.entries(stores)) {
           'every turn is on both sides',
         );
     });
+
+  test(`${name}: a turn an older app left cut off in a copy of the cloud's is kept when the cloud goes on`, async () => {
+    const {local, remote, server, id} = await pair(open, ['one']);
+    await local.workspace.write({
+      threads: {put: [{id, title: 'Plan'}], delete: [], order: [id]},
+    });
+
+    const conflict = async (n: number) => {
+      const theirs = await startTurn(remote, id, `theirs ${n}`);
+      const before = server.uploads();
+      await turn(local, id, `mine ${n}`);
+      await until(() => server.uploads() > before, 'it tried');
+      await theirs.finish();
+      server.tell(id);
+    };
+
+    await conflict(1);
+    const copy = async () =>
+      (await local.threadLog.ids!()).find(i => i.startsWith(`${id}-cloud-`))!;
+
+    await until(
+      async () =>
+        (await copy()) && (await said(remote, await copy())).length === 2,
+      'the copy is on both sides',
+    );
+
+    await until(async () => {
+      const raw = await local.documents.read('sync-synced-threads.json');
+
+      return raw && JSON.parse(raw).threads[await copy()]?.events === 4;
+    }, 'it is known to be synced');
+
+    const kept = await copy();
+    await local.threadLog.appendJournal(kept, {
+      events: [
+        {type: 'turn.started', seq: 5, sessionId: kept, text: 'cut off'},
+      ],
+    });
+
+    await remote.threadLog.write(id, await remote.threadLog.read(kept));
+    await conflict(2);
+    await until(
+      async () => (await saidAnywhere(local, id)).has('theirs 2'),
+      'the new turn is here',
+    );
+
+    await wait(500);
+    const {events: all} = await local.threadLog.read(kept);
+    const journal = await local.threadLog.journal(kept);
+    assert.ok(
+      JSON.stringify([all, journal]).includes('cut off'),
+      'the turn is still there',
+    );
+  });
 
   test(`${name}: a cloud that keeps going on while an upload waits leaves one copy`, async () => {
     const {local, remote, server, id, applied} = await pair(open, ['one']);

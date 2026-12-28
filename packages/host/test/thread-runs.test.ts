@@ -813,3 +813,59 @@ test(
     await assert.rejects(again.run('a'), /EACCES/);
   },
 );
+
+test('a refusal is remembered when the call then needs a folder, and forgotten when it asks something else instead', () => {
+  const call = {
+    role: 'assistant' as const,
+    content: [
+      {type: 'tool-call' as const, toolCallId: 'c', toolName: 'x', input: {}},
+    ],
+  };
+
+  const exec = (command: string) => ({kind: 'exec' as const, command});
+  const asks = (requestId: string, seq: number, action: object) => ({
+    kind: 'question' as const,
+    events: [
+      {
+        type: 'approval.request',
+        sessionId: 's',
+        seq,
+        requestId,
+        callId: 'c',
+        action,
+      },
+    ] as unknown as CoreEvent[],
+  });
+
+  const asked = (action: object) =>
+    foldThread({history: [], events: []}, [
+      {
+        kind: 'reply',
+        checkpoint: {at: 0, messages: [call], pending: []},
+        events: [
+          {type: 'turn.started', sessionId: 's', seq: 0, text: 'go'},
+        ] as unknown as CoreEvent[],
+      },
+      asks('first', 1, exec('rm')),
+      {
+        kind: 'answer',
+        events: [
+          {
+            type: 'approval.resolved',
+            sessionId: 's',
+            seq: 2,
+            requestId: 'first',
+            approved: false,
+          },
+        ] as unknown as CoreEvent[],
+      },
+      asks('second', 3, action),
+    ]).open?.asked?.map(a => a.requestId);
+
+  assert.deepEqual(asked({kind: 'external', path: '/a/b', directory: '/a'}), [
+    'first',
+    'second',
+  ]);
+
+  assert.deepEqual(asked(exec('ls')), ['second']);
+});
