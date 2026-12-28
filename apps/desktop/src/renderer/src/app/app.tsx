@@ -312,6 +312,10 @@ import {
   samePlace,
 } from '@/lib/places';
 import {useRailNames} from '@/lib/rail-names';
+import {
+  getPinnedWorkspaces,
+  orderProjectsWithPins,
+} from '@/lib/rail-workspaces';
 import {telemetry} from '@/lib/telemetry';
 import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
@@ -3998,7 +4002,12 @@ export function App() {
     },
     nextNeedy: openNextNeedy,
     pickWorkspace: n => {
-      const target = listedWorkspace.projects[n - 1];
+      const ordered = orderProjectsWithPins(
+        listedWorkspace.projects,
+        getPinnedWorkspaces(),
+      ).ordered;
+
+      const target = ordered[n - 1];
       if (!target) return;
       column.openProject(target.id);
       dispatch({type: 'leave'});
@@ -4446,7 +4455,10 @@ export function App() {
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
       ...paletteNames(workspace.projects),
-      projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
+      projects: orderProjectsWithPins(
+        workspace?.projects.filter(p => !botProjectIds.has(p.id)) ?? [],
+        getPinnedWorkspaces(),
+      ).ordered,
       currentProjectId: project?.id ?? null,
       switchProject: id => {
         if (botProjectIds.has(id)) return;
@@ -8171,6 +8183,7 @@ export function App() {
                   <AppRail
                     view={railView}
                     projects={listedWorkspace.projects}
+                    allProjects={workspace.projects}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
                     botsNeed={botsRailNeed}

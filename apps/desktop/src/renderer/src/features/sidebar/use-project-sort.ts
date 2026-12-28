@@ -42,6 +42,8 @@ export function useProjectSort(
   } | null>(null);
 
   const key = ids.join();
+  // Once the saved list changes, drop the optimistic order so a later return to the old list doesn't revive it.
+  if (pending && pending.base !== key) setPending(null);
   const order = pending?.base === key ? pending.order : ids;
 
   const [drag, setDrag] = useState<Drag | null>(null);
