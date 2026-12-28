@@ -57,6 +57,8 @@ interface Options {
   onNextNeedy(): void;
   /** Cmd+1 to Cmd+9: that 1-based workspace in the rail. */
   onPickWorkspace(index: number): void;
+  /** Escape: closes an active takeover sidebar; returns true when handled. */
+  onEscapeKey?(): boolean;
 }
 
 /** Listens on the window in the capture phase, so a focused terminal doesn't take the key first. */
@@ -107,6 +109,7 @@ export function useAppShortcuts({
   onCycleTab,
   onNextNeedy,
   onPickWorkspace,
+  onEscapeKey,
 }: Options) {
   const palette = useRef<PaletteHandle>(null);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -365,6 +368,58 @@ export function useAppShortcuts({
     palette.current?.close();
     setQuickOpen(open => !open);
   }, canQuickOpen);
+
+  // Bubble-phase Escape fallback for takeover sidebars (Settings, Tasks, Memory, Scratchpad, Workspace settings,
+  // Review, Context) so Escape works even when focus is on the rail or sidebar rather than inside the page body.
+  const escapeRef = useLatest(onEscapeKey);
+
+  useEffect(() => {
+    if (quickOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== 'Escape' ||
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey
+      ) {
+        return;
+      }
+
+      if (isShortcutsCaptureActive()) return;
+
+      const target = e.target as Element | null;
+
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        target?.closest(
+          '.xterm, .monaco-editor, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+        )
+      ) {
+        return;
+      }
+
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="select-content"]',
+        )
+      ) {
+        return;
+      }
+
+      if (escapeRef.current?.()) {
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [quickOpen, escapeRef]);
 
   return {
     palette,

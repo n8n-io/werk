@@ -6,7 +6,6 @@ import type {
 import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
-import {ChevronLeftIcon} from '@/components/icons';
 import {ModStatusPills} from '@/features/mods';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {
@@ -19,6 +18,7 @@ import type {Place} from '@/lib/places';
 
 import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
 import {
+  SidebarBackFooter,
   SidebarFrame,
   SidebarLabel,
   SidebarMeta,
@@ -155,17 +155,25 @@ export function Sidebar({
   const openTerminal = useStableCallback(onOpenTerminal);
   const openCloudSettings = useStableCallback(onOpenCloudSettings);
 
+  const shownProject =
+    section.kind === 'workspace'
+      ? projectById.get(section.workspaceId)
+      : undefined;
+
+  const currentProject = currentProjectId
+    ? projectById.get(currentProjectId)
+    : undefined;
+
+  const railBackLabel = shownProject
+    ? `Back to ${shownProject.name}`
+    : 'Back to app';
+
   if (changesView) {
     return (
       <SidebarFrame>
         <SidebarTop title="Review" />
-        <div className="shrink-0 px-2 pb-2">
-          <SidebarNav onClick={changesView.onClose}>
-            <ChevronLeftIcon size={14} />
-            Back to chat
-          </SidebarNav>
-        </div>
         <SidebarScroll>{changesView.files}</SidebarScroll>
+        <SidebarBackFooter label="Back to chat" onClick={changesView.onClose} />
       </SidebarFrame>
     );
   }
@@ -174,12 +182,6 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title="Context" />
-        <div className="shrink-0 px-2 pb-2">
-          <SidebarNav onClick={contextView.onClose}>
-            <ChevronLeftIcon size={14} />
-            Back to chat
-          </SidebarNav>
-        </div>
         <SidebarScroll>
           <SidebarSection>Messages</SidebarSection>
           {/* A rail down the left: a dot per message, a hollow green node where an observation log took over. */}
@@ -245,25 +247,21 @@ export function Sidebar({
             ))}
           </div>
         </SidebarScroll>
+        <SidebarBackFooter label="Back to chat" onClick={contextView.onClose} />
       </SidebarFrame>
     );
   }
 
   const railBack = onCloseRail && (
-    <div className="shrink-0 px-2 pb-2">
-      <SidebarNav onClick={onCloseRail}>
-        <ChevronLeftIcon size={14} />
-        Back
-      </SidebarNav>
-    </div>
+    <SidebarBackFooter label={railBackLabel} onClick={onCloseRail} />
   );
 
   if (todosNav) {
     return (
       <SidebarFrame>
         <SidebarTop title="Tasks" />
-        {railBack}
         <SidebarScroll>{todosNav}</SidebarScroll>
+        {railBack}
       </SidebarFrame>
     );
   }
@@ -282,11 +280,11 @@ export function Sidebar({
             railNav.icon && <SidebarTopGlyph>{railNav.icon}</SidebarTopGlyph>
           }
         />
-        {railNav.back !== false && railBack}
         {railNav.pages}
         <SidebarScroll className={railNav.pages ? 'pt-1' : undefined}>
           {railNav.content}
         </SidebarScroll>
+        {railNav.back !== false && railBack}
         {railNav.showUsage && footer}
       </SidebarFrame>
     );
@@ -296,7 +294,6 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title="Settings" />
-        {railBack}
         <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
             {settingsTabs.map(t => (
@@ -312,6 +309,7 @@ export function Sidebar({
             ))}
           </div>
         </SidebarScroll>
+        {railBack}
       </SidebarFrame>
     );
   }
@@ -329,12 +327,6 @@ export function Sidebar({
             </span>
           }
         />
-        <div className="shrink-0 px-2 pb-2">
-          <SidebarNav onClick={onCloseProject}>
-            <ChevronLeftIcon size={14} />
-            Back
-          </SidebarNav>
-        </div>
         <SidebarScroll>
           <div className="flex flex-col gap-0.5">
             {projectTabs.map(t => (
@@ -350,18 +342,15 @@ export function Sidebar({
             ))}
           </div>
         </SidebarScroll>
+        <SidebarBackFooter
+          label={
+            workspaceName ? `Back to ${workspaceName}` : 'Back to workspace'
+          }
+          onClick={onCloseProject}
+        />
       </SidebarFrame>
     );
   }
-
-  const shownProject =
-    section.kind === 'workspace'
-      ? projectById.get(section.workspaceId)
-      : undefined;
-
-  const currentProject = currentProjectId
-    ? projectById.get(currentProjectId)
-    : undefined;
 
   return (
     <SidebarFrame>

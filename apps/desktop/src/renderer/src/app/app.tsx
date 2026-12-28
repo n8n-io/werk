@@ -2133,6 +2133,7 @@ export function App() {
     newWorktree(): void;
     manageWorktrees(): void;
     workspaceSettings(): void;
+    escape(): boolean;
     modContext(): ModRenderContext;
   }>({
     toggleTerminal: () => {},
@@ -2151,6 +2152,7 @@ export function App() {
     newWorktree: () => {},
     manageWorktrees: () => {},
     workspaceSettings: () => {},
+    escape: () => false,
     modContext: () => ({}),
   });
 
@@ -2191,6 +2193,7 @@ export function App() {
     },
     onNextNeedy: () => keys.current.nextNeedy(),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
+    onEscapeKey: () => keys.current.escape(),
   });
 
   // Vim-style navigation, off unless chosen in Settings. Set up after the shortcuts above, so theirs run first.
@@ -3864,6 +3867,22 @@ export function App() {
   const closeProject = () => dispatch({type: 'uncover', kind: 'workspace'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
 
+  // Matches the takeover sidebars that render a SidebarBackFooter, so pressing Escape closes the active takeover.
+  const sidebarBackAction =
+    showingChanges && reviewMode === 'guide' && reviewState.guide
+      ? () => closePage('changes')
+      : showingContextPage
+        ? () => closePage('context')
+        : showingTodos
+          ? closeRail
+          : railNav && railNav.back !== false
+            ? closeRail
+            : railView.kind === 'settings'
+              ? closeRail
+              : editingProject
+                ? closeProject
+                : null;
+
   /** Opens a worktree's PR in the Code Review artefact (branch scope) with Source Control on the PR tab. */
   const openPr = async (target: {
     place: Place;
@@ -3948,6 +3967,12 @@ export function App() {
     },
     workspaceSettings: () => {
       if (project && !botProjectIds.has(project.id)) openProject(project);
+    },
+    escape: () => {
+      if (onboarding || !sidebarBackAction) return false;
+      sidebarBackAction();
+
+      return true;
     },
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {
