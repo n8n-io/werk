@@ -90,15 +90,79 @@ function extractMentions(text: string): {
   mentions: ReturnType<typeof mentionOf>[];
 } {
   const mentions: ReturnType<typeof mentionOf>[] = [];
-  const processed = text.replace(MENTION_RE, (...args) => {
-    const match = args.slice(0, -2) as unknown as RegExpExecArray;
-    const idx = mentions.length;
-    mentions.push(mentionOf(match));
+  const replaceMentions = (chunk: string) =>
+    chunk.replace(MENTION_RE, (...args) => {
+      const match = args.slice(0, -2) as unknown as RegExpExecArray;
+      const idx = mentions.length;
+      mentions.push(mentionOf(match));
 
-    return `\uE002WERKMENTION${idx}\uE003`;
-  });
+      return `\uE002WERKMENTION${idx}\uE003`;
+    });
 
-  return {processed, mentions};
+  // Skip fenced code blocks and inline code spans so mentions inside code stay literal.
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+
+    if (!inFence && fenceMatch) {
+      inFence = true;
+      fenceChar = fenceMatch[1]![0]!;
+      fenceLen = fenceMatch[1]!.length;
+      out.push(line);
+      continue;
+    }
+
+    if (inFence) {
+      out.push(line);
+
+      if (new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(line)) {
+        inFence = false;
+      }
+
+      continue;
+    }
+
+    let i = 0;
+    let plainStart = 0;
+    let lineOut = '';
+
+    while (i < line.length) {
+      if (line[i] === '`') {
+        const tickMatch = /^(`+)/.exec(line.slice(i));
+
+        if (tickMatch) {
+          const ticks = tickMatch[1]!;
+          const end = line.indexOf(ticks, i + ticks.length);
+
+          if (end !== -1) {
+            if (i > plainStart) {
+              lineOut += replaceMentions(line.slice(plainStart, i));
+            }
+
+            lineOut += line.slice(i, end + ticks.length);
+            i = end + ticks.length;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+
+      i++;
+    }
+
+    if (plainStart < line.length) {
+      lineOut += replaceMentions(line.slice(plainStart));
+    }
+
+    out.push(lineOut);
+  }
+
+  return {processed: out.join('\n'), mentions};
 }
 
 /** Hydrates mention sentinels and `[Image n]` tokens inside rendered text nodes. */
@@ -575,6 +639,24 @@ export function UserMessageText({
             {children}
           </a>
         );
+      },
+      img: ({src, alt}) => {
+        const label = alt?.trim() || src || 'image';
+
+        if (src && /^https?:\/\//.test(src)) {
+          return (
+            <a
+              href={src}
+              target="_blank"
+              rel="noreferrer"
+              className="text-info-ink underline decoration-info-ink/40 underline-offset-2 hover:decoration-info-ink"
+            >
+              {label}
+            </a>
+          );
+        }
+
+        return <span>{src ? `![${alt ?? ''}](${src})` : label}</span>;
       },
     }),
     [mentions, renderImage],

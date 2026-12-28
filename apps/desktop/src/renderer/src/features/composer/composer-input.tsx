@@ -3,6 +3,7 @@ import type {SkillInfo} from '@n8n-werk/protocol';
 import Placeholder from '@tiptap/extension-placeholder';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
+import {EditorState} from '@tiptap/pm/state';
 import {
   type Editor,
   EditorContent,
@@ -490,6 +491,11 @@ export const ComposerInput = forwardRef<
     };
 
     const found = chars.slash || chars.at ? detectTrigger(ed, chars) : null;
+
+    if (!found) {
+      dismissedRef.current = null;
+    }
+
     const shut =
       found &&
       dismissedRef.current?.from === found.from &&
@@ -566,7 +572,8 @@ export const ComposerInput = forwardRef<
     const ed = editorRef.current;
     const sug = suggestionRef.current;
     if (!ed || !sug || disabledRef.current) return;
-    ed.chain().focus().insertContent(sug).run();
+    ed.view.dispatch(ed.state.tr.insertText(sug));
+    ed.commands.focus();
   }, []);
 
   const extensions = useMemo(
@@ -627,6 +634,21 @@ export const ComposerInput = forwardRef<
           onPasteFilesRef.current(dt.files);
 
           return true;
+        }
+
+        // Inside a code block, always insert clipboard text literally without interpreting
+        // chips, URLs, or Markdown syntax.
+        if (view.state.selection.$from.parent.type.name === 'codeBlock') {
+          const codePlain = dt.getData('text/plain');
+
+          if (codePlain) {
+            event.preventDefault();
+            view.dispatch(view.state.tr.insertText(codePlain));
+
+            return true;
+          }
+
+          return false;
         }
 
         const rawSegments = dt.getData(SEGMENTS_MIME);
@@ -839,7 +861,7 @@ export const ComposerInput = forwardRef<
           })
         ) {
           event.preventDefault();
-          submit();
+          if (!event.repeat) submit();
 
           return true;
         }
@@ -898,6 +920,32 @@ export const ComposerInput = forwardRef<
       },
     },
     onUpdate({editor: ed}) {
+      // Prune any imageChip restored by undo/redo whose attachment was already removed.
+      const valid = new Set(imagesRef.current.map(i => i.key));
+      const removals: Array<{from: number; to: number}> = [];
+
+      ed.state.doc.descendants((node, pos) => {
+        if (
+          node.type.name === 'imageChip' &&
+          !valid.has(String(node.attrs.imageKey ?? ''))
+        ) {
+          removals.push({from: pos, to: pos + node.nodeSize});
+        }
+      });
+
+      if (removals.length) {
+        const tr = ed.state.tr.setMeta('addToHistory', false);
+
+        for (let i = removals.length - 1; i >= 0; i--) {
+          const r = removals[i]!;
+          tr.delete(r.from, r.to);
+        }
+
+        ed.view.dispatch(tr);
+
+        return;
+      }
+
       changedRef.current(docToSegments(ed.getJSON()));
       updateTrigger(ed);
     },
@@ -992,7 +1040,17 @@ export const ComposerInput = forwardRef<
       set(segments) {
         const ed = editorRef.current;
         if (!ed || ed.isDestroyed) return;
-        ed.commands.setContent(segmentsToDoc(segments), {emitUpdate: false});
+        // Replace ProseMirror state to start a fresh undo history (so Undo cannot restore
+        // a cleared/sent message or stale draft).
+        const nextDoc = ed.schema.nodeFromJSON(segmentsToDoc(segments));
+        ed.view.updateState(
+          EditorState.create({
+            doc: nextDoc,
+            plugins: ed.state.plugins,
+          }),
+        );
+
+        dismissedRef.current = null;
         changedRef.current(docToSegments(ed.getJSON()));
         setSlash(null);
       },

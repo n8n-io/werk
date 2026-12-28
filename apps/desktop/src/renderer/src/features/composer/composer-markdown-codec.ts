@@ -47,8 +47,8 @@ export function segmentsToDoc(segments: readonly Segment[]): JSONContent {
     return {type: 'doc', content: [{type: 'paragraph'}]};
   }
 
-  const parsed = parseMarkdownToDoc(md);
-  const content = hydrateNodes(parsed.content ?? [], chips);
+  const parsed = parseMarkdownToDoc(preserveSingleLineBreaks(md));
+  const content = hydrateNodes(parsed.content ?? [], chips, true);
 
   return {
     type: 'doc',
@@ -129,9 +129,132 @@ const ALLOWED_BLOCKS = new Set([
   'horizontalRule',
 ]);
 
+const BLOCK_START_RE =
+  /^\s*(?:$|#{1,6}\s|[-*+]\s|\d+\.\s|>|(?:`{3,}|~{3,})|(?:---|\*\*\*|___)\s*$)/;
+
+/**
+ * Adds two trailing spaces before single newlines inside plain paragraphs so
+ * `parseMarkdownToDoc` preserves explicit line breaks as `hardBreak` instead of
+ * collapsing consecutive lines with a space. Leaves fenced code blocks and YAML
+ * frontmatter untouched.
+ */
+function preserveSingleLineBreaks(md: string): string {
+  const lines = md.replace(/\r\n?/g, '\n').split('\n');
+  let i = 0;
+
+  // Skip optional YAML frontmatter at very start.
+  if (lines[0]?.trim() === '---') {
+    for (let j = 1; j < lines.length; j++) {
+      if (lines[j]?.trim() === '---') {
+        i = j + 1;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (; i < lines.length; i++) {
+    const line = lines[i]!;
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+
+    if (!inFence && fenceMatch) {
+      inFence = true;
+      fenceChar = fenceMatch[1]![0]!;
+      fenceLen = fenceMatch[1]!.length;
+      continue;
+    }
+
+    if (inFence) {
+      if (new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(line)) {
+        inFence = false;
+      }
+
+      continue;
+    }
+
+    if (i + 1 < lines.length) {
+      const next = lines[i + 1]!;
+
+      if (
+        line.trim() !== '' &&
+        !BLOCK_START_RE.test(line) &&
+        !BLOCK_START_RE.test(next) &&
+        !/\s{2}$/.test(line)
+      ) {
+        lines[i] = `${line}  `;
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function splitBareUrlsInText(node: JSONContent): JSONContent[] {
+  const text = node.text ?? '';
+  if (!text.includes('http://') && !text.includes('https://')) return [node];
+  if (node.marks?.some(m => m.type === 'code')) return [node];
+
+  const urlRe = /https?:\/\/[^\s<>"'\x60]+/g;
+  const out: JSONContent[] = [];
+  let last = 0;
+
+  for (const m of text.matchAll(urlRe)) {
+    const start = m.index ?? 0;
+    const url = trimUrl(m[0]);
+    if (!url) continue;
+
+    if (start > last) {
+      const slice = text.slice(last, start);
+      out.push(
+        node.marks?.length
+          ? {type: 'text', text: slice, marks: node.marks}
+          : {type: 'text', text: slice},
+      );
+    }
+
+    out.push({type: 'linkChip', attrs: {url}});
+    last = start + url.length;
+  }
+
+  if (!out.length) return [node];
+
+  if (last < text.length) {
+    const slice = text.slice(last);
+    out.push(
+      node.marks?.length
+        ? {type: 'text', text: slice, marks: node.marks}
+        : {type: 'text', text: slice},
+    );
+  }
+
+  return out;
+}
+
+function linesToParagraphContent(
+  raw: string,
+  chips: readonly ChipPlaceholder[],
+): JSONContent[] {
+  const lines = raw.split('\n');
+  const content: JSONContent[] = [];
+
+  lines.forEach((line, idx) => {
+    if (idx > 0) content.push({type: 'hardBreak'});
+
+    if (line) {
+      content.push(...splitTextWithChips({type: 'text', text: line}, chips));
+    }
+  });
+
+  return content;
+}
+
 function hydrateNodes(
   nodes: readonly JSONContent[],
   chips: readonly ChipPlaceholder[],
+  inBlock = false,
 ): JSONContent[] {
   const out: JSONContent[] = [];
 
@@ -144,21 +267,35 @@ function hydrateNodes(
         ? {...node, marks: otherMarks}
         : {type: 'text', text: node.text};
 
-      if (
-        linkMark &&
-        typeof linkMark.attrs?.href === 'string' &&
-        node.text === linkMark.attrs.href &&
-        /^https?:\/\//.test(linkMark.attrs.href)
-      ) {
-        out.push({type: 'linkChip', attrs: {url: linkMark.attrs.href}});
+      if (linkMark && typeof linkMark.attrs?.href === 'string') {
+        const href = linkMark.attrs.href;
+
+        if (node.text === href && /^https?:\/\//.test(href)) {
+          out.push({type: 'linkChip', attrs: {url: href}});
+        } else {
+          // Preserve labeled Markdown links as literal Markdown so the destination is never lost.
+          const label = node.text ?? '';
+          const literal = `[${label}](${href})`;
+          const literalNode: JSONContent = otherMarks?.length
+            ? {type: 'text', text: literal, marks: otherMarks}
+            : {type: 'text', text: literal};
+
+          out.push(...splitTextWithChips(literalNode, chips));
+        }
       } else {
-        out.push(...splitTextWithChips(cleanNode, chips));
+        for (const chunk of splitTextWithChips(cleanNode, chips)) {
+          if (chunk.type === 'text') {
+            out.push(...splitBareUrlsInText(chunk));
+          } else {
+            out.push(chunk);
+          }
+        }
       }
 
       continue;
     }
 
-    if (node.type === 'hardBreak') {
+    if (node.type === 'hardBreak' || node.type === 'codeBlock') {
       out.push(node);
       continue;
     }
@@ -168,7 +305,20 @@ function hydrateNodes(
       out.push({
         ...node,
         attrs: {level},
-        content: node.content ? hydrateNodes(node.content, chips) : undefined,
+        content: node.content
+          ? hydrateNodes(node.content, chips, false)
+          : undefined,
+      });
+
+      continue;
+    }
+
+    if (node.type === 'frontmatter') {
+      const yaml = String(node.attrs?.content ?? '');
+      const literal = `---\n${yaml}\n---`;
+      out.push({
+        type: 'paragraph',
+        content: linesToParagraphContent(literal, chips),
       });
 
       continue;
@@ -180,20 +330,28 @@ function hydrateNodes(
       if (raw) {
         out.push({
           type: 'paragraph',
-          content: splitTextWithChips({type: 'text', text: raw}, chips),
+          content: linesToParagraphContent(raw, chips),
         });
       }
 
       continue;
     }
 
-    if (node.type === 'image') {
+    if (node.type === 'image' || node.type === 'inlineImage') {
       const alt = String(node.attrs?.alt ?? '');
       const src = String(node.attrs?.src ?? '');
-      const text = src ? `![${alt}](${src})` : alt;
+      const title = node.attrs?.title ? ` "${String(node.attrs.title)}"` : '';
+      const text = src ? `![${alt}](${src}${title})` : alt;
 
       if (text) {
-        out.push({type: 'text', text});
+        if (inBlock) {
+          out.push({
+            type: 'paragraph',
+            content: [{type: 'text', text}],
+          });
+        } else {
+          out.push({type: 'text', text});
+        }
       }
 
       continue;
@@ -201,16 +359,24 @@ function hydrateNodes(
 
     if (node.type && !ALLOWED_BLOCKS.has(node.type)) {
       if (node.content) {
-        out.push(...hydrateNodes(node.content, chips));
+        out.push(...hydrateNodes(node.content, chips, inBlock));
       }
 
       continue;
     }
 
+    const childIsBlock =
+      node.type === 'bulletList' ||
+      node.type === 'orderedList' ||
+      node.type === 'taskList' ||
+      node.type === 'listItem' ||
+      node.type === 'taskItem' ||
+      node.type === 'blockquote';
+
     if (node.content) {
       out.push({
         ...node,
-        content: hydrateNodes(node.content, chips),
+        content: hydrateNodes(node.content, chips, childIsBlock),
       });
     } else {
       out.push(node);
@@ -336,11 +502,7 @@ function serializeBlocks(
 
   blocks.forEach((block, i) => {
     if (i > 0) {
-      const prev = blocks[i - 1];
-      const bothParagraph =
-        prev?.type === 'paragraph' && block.type === 'paragraph';
-
-      pushSegment(out, bothParagraph ? '\n' : '\n\n');
+      pushSegment(out, '\n\n');
     }
 
     switch (block.type) {
@@ -469,8 +631,10 @@ function parseNonCodeRun(
   images: readonly ImageRef[],
   out: Segment[],
 ): void {
+  // Bare URLs are converted after Markdown parsing in `hydrateNodes`, so surrounding
+  // formatting like `**https://example.com**` is parsed cleanly first.
   const tokenRe = new RegExp(
-    `(?<mention>${MENTION_RE.source})|(?<image>\\[Image (?<imageNum>\\d+)\\])|(?<url>https?:\\/\\/[^\\s<>"'\x60]+)`,
+    `(?<mention>${MENTION_RE.source})|(?<image>\\[Image (?<imageNum>\\d+)\\])`,
     'g',
   );
 
@@ -504,18 +668,6 @@ function parseNonCodeRun(
         pushSegment(out, {image: img.key});
         last = start + groups.image.length;
       }
-
-      continue;
-    }
-
-    if (groups.url !== undefined) {
-      // Skip URLs that are already the target of a Markdown link `[text](url)`.
-      if (start >= 2 && run.slice(start - 2, start) === '](') continue;
-      const url = trimUrl(groups.url);
-      if (!url) continue;
-      if (start > last) pushSegment(out, run.slice(last, start));
-      pushSegment(out, {url});
-      last = start + url.length;
     }
   }
 

@@ -141,15 +141,15 @@
 }
 
 .werk-md-composer .ProseMirror ul[data-type='taskList'] li {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.45em;
+  position: relative;
+  padding-left: 1.45em;
 }
 
 .werk-md-composer .ProseMirror ul[data-type='taskList'] li > label {
-  margin-top: 0.2em;
+  position: absolute;
+  left: 0;
+  top: 0.22em;
   user-select: none;
-  flex-shrink: 0;
 }
 
 .werk-md-composer
@@ -306,17 +306,17 @@
 }
 
 .werk-md-user-message li.task-list-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.45em;
+  position: relative;
+  padding-left: 1.45em;
 }
 
 .werk-md-user-message li.task-list-item input[type='checkbox'] {
-  margin-top: 0.28em;
+  position: absolute;
+  left: 0;
+  top: 0.28em;
   accent-color: var(--color-accent);
   width: 14px;
   height: 14px;
-  flex-shrink: 0;
   pointer-events: none;
 }
 

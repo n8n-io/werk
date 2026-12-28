@@ -211,3 +211,51 @@ test('pastedTextToDoc keeps [Image 1] as literal text when no image is attached 
   assert.ok(out.includes('`[@file.ts](src/file.ts)`'));
   assert.ok(out.includes('const url = "https://example.com";'));
 });
+
+test('single line breaks and separate paragraphs survive round-trip without collapsing', () => {
+  const singleBreak = 'one\ntwo';
+  const doc1 = pastedTextToDoc(singleBreak);
+  assert.equal(segmentsToText(docToSegments(doc1)), singleBreak);
+
+  const twoParas = 'first paragraph\n\nsecond paragraph';
+  const doc2 = segmentsToDoc([twoParas]);
+  assert.equal(doc2.content?.length, 2);
+  assert.equal(segmentsToText(docToSegments(doc2)), twoParas);
+  // Reloading the serialized output keeps both paragraphs separate.
+  const doc2Reload = segmentsToDoc(docToSegments(doc2));
+  assert.equal(doc2Reload.content?.length, 2);
+});
+
+test('labeled Markdown links, YAML frontmatter, and Markdown images are preserved on paste', () => {
+  const labeledLink = pastedTextToDoc('Read [docs](https://example.com)');
+  assert.equal(
+    segmentsToText(docToSegments(labeledLink)),
+    'Read [docs](https://example.com)',
+  );
+
+  const withFrontmatter = pastedTextToDoc('---\nname: example\n---\n\nBody');
+  const fmOut = segmentsToText(docToSegments(withFrontmatter));
+  assert.ok(fmOut.includes('---\nname: example\n---'));
+  assert.ok(fmOut.includes('Body'));
+
+  const inlineImg = pastedTextToDoc('See ![diagram](diagram.png)');
+  assert.equal(
+    segmentsToText(docToSegments(inlineImg)),
+    'See ![diagram](diagram.png)',
+  );
+
+  const blockImg = pastedTextToDoc('![diagram](diagram.png)');
+  assert.equal(blockImg.content?.[0]?.type, 'paragraph');
+  assert.equal(
+    segmentsToText(docToSegments(blockImg)),
+    '![diagram](diagram.png)',
+  );
+});
+
+test('bold formatting around a pasted URL does not become part of the URL chip', () => {
+  const doc = pastedTextToDoc('See **https://example.com**');
+  const para = doc.content?.[0]?.content ?? [];
+  const chip = para.find(n => n.type === 'linkChip');
+  assert.equal(chip?.attrs?.url, 'https://example.com');
+  assert.equal(segmentsToText(docToSegments(doc)), 'See https://example.com');
+});
