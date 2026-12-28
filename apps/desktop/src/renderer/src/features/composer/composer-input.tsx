@@ -85,7 +85,7 @@ let focusTakenDownAt = -Infinity;
 const CARRY_FOCUS_MS = 500;
 
 export interface ComposerInputHandle {
-  set(segments: Segment[]): void;
+  set(segments: Segment[], appendedImages?: readonly ImageRef[]): void;
   get(): Segment[];
   focus(): void;
   /** Puts a chip for each image where the caret is, or at the end when the box isn't being typed in. */
@@ -1037,13 +1037,17 @@ export const ComposerInput = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
-      set(segments) {
+      set(segments, appendedImages) {
         const ed = editorRef.current;
         if (!ed || ed.isDestroyed) return;
         // Replace ProseMirror state to start a fresh undo history (so Undo cannot restore
         // a cleared/sent message or stale draft).
+        const activeImages = appendedImages?.length
+          ? [...imagesRef.current, ...appendedImages]
+          : imagesRef.current;
+
         const nextDoc = ed.schema.nodeFromJSON(
-          segmentsToDoc(segments, imagesRef.current),
+          segmentsToDoc(segments, activeImages),
         );
 
         ed.view.updateState(
