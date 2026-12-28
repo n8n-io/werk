@@ -173,12 +173,104 @@ function buildUserPrompt(version, commits) {
   ].join('\n');
 }
 
+function escapePlainTextMentions(text) {
+  return text.replace(/(^|[^\w/@])@([A-Za-z0-9][A-Za-z0-9_-]*)/g, '$1&#64;$2');
+}
+
+function escapeMentionsInLine(line) {
+  let out = '';
+  let plain = '';
+  let i = 0;
+
+  const flushPlain = () => {
+    if (!plain) return;
+    out += escapePlainTextMentions(plain);
+    plain = '';
+  };
+
+  while (i < line.length) {
+    if (line[i] === '\\' && i + 1 < line.length && line[i + 1] === '`') {
+      plain += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+
+    if (line[i] === '`') {
+      let ticks = 0;
+      while (i + ticks < line.length && line[i + ticks] === '`') ticks++;
+
+      // Find a matching exact-length backtick run on the same line.
+      let close = -1;
+      let j = i + ticks;
+
+      while (j < line.length) {
+        if (line[j] === '`') {
+          let run = 0;
+          while (j + run < line.length && line[j + run] === '`') run++;
+
+          if (run === ticks) {
+            close = j;
+            break;
+          }
+
+          j += run;
+          continue;
+        }
+
+        j++;
+      }
+
+      if (close !== -1) {
+        flushPlain();
+        out += line.slice(i, close + ticks);
+        i = close + ticks;
+        continue;
+      }
+
+      plain += line.slice(i, i + ticks);
+      i += ticks;
+      continue;
+    }
+
+    plain += line[i];
+    i++;
+  }
+
+  flushPlain();
+
+  return out;
+}
+
 function escapeMentionsOutsideCode(text) {
-  return text.replace(
-    /(`+)[\s\S]*?\1|(^|[\s(])@([A-Za-z0-9][A-Za-z0-9_-]*)/g,
-    (match, ticks, prefix, handle) =>
-      ticks ? match : `${prefix}&#64;${handle}`,
-  );
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  return text
+    .split('\n')
+    .map(line => {
+      if (fenceChar) {
+        const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+
+        if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+          fenceChar = '';
+          fenceLen = 0;
+        }
+
+        return line;
+      }
+
+      const open = line.match(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/);
+
+      if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+
+        return line;
+      }
+
+      return escapeMentionsInLine(line);
+    })
+    .join('\n');
 }
 
 export function sanitizeGeneratedNotes(raw) {

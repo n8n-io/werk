@@ -295,6 +295,18 @@ test('sanitizeGeneratedNotes strips unsafe markup, headings, comments, and menti
   assert.match(clean, /- \*\*Fixed crash\*\*:/);
 });
 
+test('sanitizeGeneratedNotes escapes mentions even with unmatched or escaped backticks', () => {
+  const raw = [
+    '- Fixed stray `backtick in first bullet',
+    '- Thanks @alice and \\`@bob\\` for reporting',
+  ].join('\n');
+
+  const clean = sanitizeGeneratedNotes(raw);
+  assert.doesNotMatch(clean, /@alice|@bob/);
+  assert.match(clean, /&#64;alice/);
+  assert.match(clean, /&#64;bob/);
+});
+
 test('sanitizeGeneratedNotes leaves @ untouched inside inline code and code fences', () => {
   const raw = [
     'Install with `npm install -g @n8n-werk/cli` (reported by @bob).',
