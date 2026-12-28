@@ -2146,6 +2146,7 @@ export function App() {
   const {palette, quickOpen, setQuickOpen} = useAppShortcuts({
     local,
     canQuickOpen,
+    canToggleSidebar: !isMobile,
     onToggleTerminal: () => keys.current.toggleTerminal(),
     // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
     onCloseKey: () => {

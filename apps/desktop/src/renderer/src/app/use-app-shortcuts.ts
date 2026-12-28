@@ -20,6 +20,8 @@ interface Options {
   local: LocalApi | undefined;
   /** Whether a project's files are at hand for quick open; it closes when they aren't. */
   canQuickOpen: boolean;
+  /** Whether the desktop sidebar is mounted (false in the narrow/mobile shell). */
+  canToggleSidebar: boolean;
   /** Ctrl+`: between the conversation and a terminal. */
   onToggleTerminal(): void;
   /** Cmd+W: closes the tab in front, or with the chat in front goes to a new thread. */
@@ -86,6 +88,7 @@ function useCaptureKey(onKey: (e: KeyboardEvent) => void, enabled = true) {
 export function useAppShortcuts({
   local,
   canQuickOpen,
+  canToggleSidebar,
   onToggleTerminal,
   onCloseKey,
   onToggleSidebar,
@@ -329,7 +332,7 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     onToggleSidebar();
-  });
+  }, canToggleSidebar);
 
   // The right panel's keys. Capture phase, like Cmd+K, so a focused control doesn't take them.
   useCaptureKey(e => {
