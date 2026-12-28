@@ -24,6 +24,8 @@ interface Options {
   onToggleTerminal(): void;
   /** Cmd+W: closes the tab in front, or with the chat in front goes to a new thread. */
   onCloseKey(): void;
+  /** Cmd+B (Ctrl+B elsewhere): show or hide the left sidebar. */
+  onToggleSidebar(): void;
   /** The right panel's keys (panel-shortcut.ts); false when there's no panel to act on, so the key goes on. */
   onPanelKey(action: PanelShortcut): boolean;
   /** Cmd+N: a new thread where the open one is. */
@@ -86,6 +88,7 @@ export function useAppShortcuts({
   canQuickOpen,
   onToggleTerminal,
   onCloseKey,
+  onToggleSidebar,
   onPanelKey,
   onNewKey,
   onNewSubThreadKey,
@@ -313,6 +316,19 @@ export function useAppShortcuts({
     palette.current?.close();
     setQuickOpen(false);
     onNextNeedy();
+  });
+
+  // Cmd+B (Ctrl+B elsewhere) shows or hides the left sidebar.
+  useCaptureKey(e => {
+    if (!isShortcut('toggle-sidebar', e)) return;
+    const target = e.target as Element | null;
+    // On non-Mac, Ctrl+B in a terminal is the shell's (backward char / tmux prefix).
+    if (!IS_MAC && target?.closest?.('.xterm')) return;
+    // In the rich-text doc editor, Cmd/Ctrl+B toggles bold.
+    if (target?.closest?.('.ProseMirror')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onToggleSidebar();
   });
 
   // The right panel's keys. Capture phase, like Cmd+K, so a focused control doesn't take them.

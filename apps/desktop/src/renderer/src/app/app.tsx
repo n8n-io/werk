@@ -2152,6 +2152,7 @@ export function App() {
       flushSync(followFrame);
       keys.current.close();
     },
+    onToggleSidebar: () => toggleSidebarIn('main'),
     onPanelKey: action => keys.current.panel(action),
     onNewKey: () => keys.current.newThread(),
     onNewSubThreadKey: () => keys.current.newSubThread(),

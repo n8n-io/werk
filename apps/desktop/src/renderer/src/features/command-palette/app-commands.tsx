@@ -611,6 +611,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     group: 'Actions',
     label: 'Toggle sidebar',
     icon: <PanelLeftIcon />,
+    meta: shortcutHint('toggle-sidebar'),
     run: a.toggleSidebar,
   });
 
