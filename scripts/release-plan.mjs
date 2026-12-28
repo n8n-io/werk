@@ -303,6 +303,7 @@ export async function planRelease(api, env, cwd, legacy) {
       mode,
       await history(api, legacy, JSON.parse(env.DRAFT_TAGS)),
       env.COMBINED_ENABLED === 'true',
+      env,
     );
 
     if (candidate.skip) return {operation: 'skip', reason: candidate.skip};

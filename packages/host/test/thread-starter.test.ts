@@ -295,8 +295,14 @@ test('starting a thread makes it with the planned id, links it to its parent and
     {threadId: plan.threadId, text: 'Draft the notes.'},
   ]);
 
-  // Sent as the user's own first message would be: no thread is named as its sender.
-  assert.equal(intents.get(plan.threadId), undefined);
+  // Tagged with the parent thread so the transcript shows the handoff card and links back to it.
+  assert.deepEqual(intents.get(plan.threadId), {
+    kind: 'thread',
+    threadId: parent.id,
+    title: parent.title,
+    started: true,
+  });
+
   // Nor as text the user typed: the agent wrote this prompt, so it may not save to project memory on its word.
   assert.equal(typed.has(plan.threadId), false);
   assert.match(text, /Started the thread "Write notes"/);
@@ -378,7 +384,7 @@ test('a place that is not offered is refused', async () => {
 });
 
 test('with a branch, the thread starts in a new worktree cut from the default branch', async () => {
-  const {host, store, app, repo, started} = await setup();
+  const {host, store, app, parent, repo, started, intents} = await setup();
   git(repo, 'switch', '-q', '-c', 'spike');
 
   const plan = await host.plan({
@@ -399,9 +405,16 @@ test('with a branch, the thread starts in a new worktree cut from the default br
   assert.ok(existsSync(made.repos[0]!.path));
   const child = store.thread(plan.threadId)!;
   assert.equal(child.worktreeId, made.id);
-  // Spawned in a new worktree/branch: detached from the spawning thread.
+  // Spawned in a new worktree/branch: detached from the spawning thread, yet its opening prompt still links back.
   assert.equal(child.startedBy, undefined);
   assert.deepEqual(started, [{threadId: plan.threadId, text: 'Fix login.'}]);
+  assert.deepEqual(intents.get(plan.threadId), {
+    kind: 'thread',
+    threadId: parent.id,
+    title: parent.title,
+    started: true,
+  });
+
   assert.match(text, /a new worktree on fix\/login, cut from main/);
   assert.match(text, /runs detached/);
   assert.equal(await host.check(), "This thread hasn't started any threads.");

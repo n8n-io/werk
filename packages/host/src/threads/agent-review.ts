@@ -299,7 +299,17 @@ export class AgentReviews {
     ].join('\n\n');
 
     try {
-      await this.ctx.startTurn(thread.id, {text, attachments: []});
+      await this.ctx.startTurn(thread.id, {
+        text,
+        attachments: [],
+        telemetrySource: 'agent',
+      });
+
+      this.ctx.trackMessageSent?.(thread.id, {
+        delivery: 'send',
+        explicitSource: 'agent',
+        isNewThread: true,
+      });
     } catch (err) {
       this.removeReviewers(parentId);
       await this.update(parentId, prev => ({

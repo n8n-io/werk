@@ -361,3 +361,86 @@ it('records outcomes for the threads the user started, not for the ones a thread
   await setImmediate();
   assert.deepEqual(ran, ['parent']);
 });
+
+it('records Catch Up outcomes for thread-started opening turns, not follow-up thread messages', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'loop-outcomes-started-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const store = await WorkspaceStore.open(dir, dir);
+  const project = store.workspaces[0];
+  assert.ok(project);
+  const detached = store.createThread(project.id, 'Detached worktree task');
+  const followUp = store.createThread(project.id, 'Follow-up message');
+
+  const eventsByThread: Record<string, CoreEvent[]> = {
+    [detached.id]: [
+      {
+        type: 'turn.started',
+        seq: 1,
+        text: 'Implement feature X',
+        intent: {
+          kind: 'thread',
+          threadId: 'parent',
+          title: 'Parent',
+          started: true,
+        },
+      } as CoreEvent,
+      {type: 'assistant.delta', text: 'Implemented feature X.'} as CoreEvent,
+      {type: 'turn.finished', status: 'completed'} as CoreEvent,
+    ],
+    [followUp.id]: [
+      {
+        type: 'turn.started',
+        seq: 1,
+        text: 'Also check Y',
+        intent: {kind: 'thread', threadId: 'parent', title: 'Parent'},
+      } as CoreEvent,
+      {type: 'assistant.delta', text: 'Checked Y.'} as CoreEvent,
+      {type: 'turn.finished', status: 'completed'} as CoreEvent,
+    ],
+  };
+
+  const ctx = {
+    store,
+    env: {},
+    mcp: {},
+    cloudHidden: () => false,
+    bots: {ofThread: () => false, ofWorkspace: () => false},
+    settings: {
+      featureFlag: (id: string) => id === 'projects',
+      secretValues: () => [],
+      promptSuggestions: true,
+      smallModel: {},
+    },
+    events: {push: () => {}},
+    threads: {
+      status: () => 'idle',
+      peekEvents: async (id: string) => eventsByThread[id] ?? [],
+    },
+  } as unknown as AppContext;
+
+  const prompts: string[] = [];
+  const request = createThreadOutcomes(ctx, async (_, __, prompt) => {
+    prompts.push(prompt);
+
+    return {
+      title: 'Feature X implemented',
+      detail: 'Done.',
+      kind: 'change',
+    };
+  });
+
+  request(detached.id);
+  request(followUp.id);
+  await setImmediate();
+  await setImmediate();
+
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Implement feature X/);
+  assert.equal(
+    store.thread(detached.id)?.catchUp?.outcome?.title,
+    'Feature X implemented',
+  );
+
+  assert.equal(store.thread(followUp.id)?.catchUp?.outcome, undefined);
+  await store.flush();
+});

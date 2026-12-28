@@ -172,6 +172,8 @@ export const MessageInput = z
      * else generated. It lets the turn act on the user's word (save to project memory without a card).
      */
     typed: z.literal(true).optional(),
+    /** Optional client origin for telemetry (e.g. `'cli'` for follow-up messages sent from the CLI). */
+    source: z.enum(['cli']).optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,

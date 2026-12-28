@@ -284,6 +284,7 @@ export class ToolRunner {
     });
 
     let timing: {startedAt: number; finishedAt: number} | undefined;
+    let midRunDenied = false;
 
     const finish = async (
       r: ToolResult,
@@ -301,11 +302,16 @@ export class ToolRunner {
           ? `${finalResult.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
           : finalResult.output;
 
+      const denied =
+        Boolean(finalResult.meta?.denied) ||
+        (!finalResult.ok && midRunDenied && toolName !== 'run_script');
+
       emit({
         type: 'tool.finished',
         callId: toolCallId,
         ...timing,
         ok: finalResult.ok,
+        ...(denied ? {denied: true} : {}),
         summary: finalResult.summary,
         output,
         ...(finalResult.meta?.exitCode !== undefined && {
@@ -316,6 +322,9 @@ export class ToolRunner {
           : {}),
         ...(finalResult.meta?.scriptSteps?.length
           ? {scriptSteps: finalResult.meta.scriptSteps}
+          : {}),
+        ...(finalResult.meta?.scriptTelemetry
+          ? {scriptTelemetry: finalResult.meta.scriptTelemetry}
           : {}),
         ...(finalResult.meta?.memoryProposal && {
           memoryProposal: finalResult.meta.memoryProposal,
@@ -380,10 +389,12 @@ export class ToolRunner {
     };
 
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
+    const displayTool = shown?.tool ?? toolName;
     emit({
       type: 'tool.started',
       callId: toolCallId,
-      tool: shown?.tool ?? toolName,
+      tool: displayTool,
+      ...(displayTool !== toolName ? {via: toolName} : {}),
       at: Date.now(),
       input: shown ? shown.input : call.input,
     });
@@ -407,14 +418,19 @@ export class ToolRunner {
       ...(jobs && {jobs}),
       ...(history && {history}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
-      askApproval: (gate, opts) =>
-        this.host.approvals.request(
+      askApproval: async (gate, opts) => {
+        const decision = await this.host.approvals.request(
           gate,
           toolCallId,
           opts?.signal ?? signal,
           false,
           opts?.onWait,
-        ),
+        );
+
+        if (!decision.approved) midRunDenied = true;
+
+        return decision;
+      },
       authorizeTool: (nestedDef, nestedInput, nestedToolName, opts) =>
         this.host.approvals.authorize(
           nestedDef,
@@ -459,6 +475,7 @@ export class ToolRunner {
           type: 'tool.finished',
           callId: toolCallId,
           ok: false,
+          denied: true,
           summary: auth.refused.summary,
         });
 

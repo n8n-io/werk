@@ -208,7 +208,7 @@ interface Props {
   /** True while an earlier page of events is being fetched. */
   loadingEarlierEvents?: boolean;
   /** Loads the next earlier page of events for the open thread. */
-  onLoadEarlierEvents?: () => void;
+  onLoadEarlierEvents?: () => void | Promise<boolean>;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
   readOnly?: boolean;
   transcriptStore: TranscriptStore;
@@ -1046,9 +1046,21 @@ function Transcript({
                 verb="Review of"
                 onOpen={id => void host.openThread(id)}
               />
-            ) : session.threadId &&
-              thread?.startedBy &&
-              (() => {
+            ) : session.threadId && thread?.imported ? (
+              <ImportedBanner
+                key={session.threadId}
+                threadId={session.threadId}
+                imported={thread.imported}
+                settings={settings}
+                modelId={session.modelId}
+              />
+            ) : undefined
+          }
+          startedByHeader={
+            bot ||
+            !session.threadId ||
+            thread?.reviewOf ||
+            !thread?.startedBy ? undefined : (() => {
                 const parent = workspace.threads.find(
                   t => t.id === thread.startedBy,
                 );
@@ -1067,14 +1079,6 @@ function Transcript({
                 parentId={thread.startedBy}
                 threads={workspace.threads}
                 onOpen={id => void host.openThread(id)}
-              />
-            ) : session.threadId && thread?.imported ? (
-              <ImportedBanner
-                key={session.threadId}
-                threadId={session.threadId}
-                imported={thread.imported}
-                settings={settings}
-                modelId={session.modelId}
               />
             ) : undefined
           }

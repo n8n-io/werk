@@ -832,14 +832,16 @@ export class Session {
         over ? 'over' : this.memory.crowded() ? 'crowded' : undefined,
       );
 
-      // Only the user's own words say what the turn is about: a message the app wrote for them (continue, retry,
-      // commit) is the same every time, and would bring up whatever shares its wording.
+      // Only the user's own words (or a task-specific opening prompt from another thread) say what the turn is about:
+      // a message the app wrote for them (continue, retry, commit) is the same every time, and would bring up whatever
+      // shares its wording.
       const beforeContext = this.seq;
-      const context = await this.addContext(
-        turnStart,
-        resumed,
-        intent ? undefined : text,
-      );
+      const recallText =
+        !intent || (intent.kind === 'thread' && intent.started)
+          ? text
+          : undefined;
+
+      const context = await this.addContext(turnStart, resumed, recallText);
 
       // Saying what memory brought up is not the agent saying or doing anything: the turn can still be taken back.
       quietSeq += this.seq - beforeContext;

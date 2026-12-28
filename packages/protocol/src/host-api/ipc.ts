@@ -1885,8 +1885,8 @@ export const invokes = {
   requestInterview: returns<FeedbackReceipt>()(
     z.tuple([InterviewRequestInput]),
   ),
-  /** Reports the active thread's pane & sidebar layout to the host for agent awareness. */
-  setThreadLayout: returns()(z.tuple([Id, ThreadUiLayout])),
+  /** Reports the active thread's pane & sidebar layout (or null when no thread is selected) to the host for agent awareness and command routing. */
+  setThreadLayout: returns()(z.tuple([Id.nullable(), ThreadUiLayout])),
   /** Acknowledges completion (or rejection) of a host-issued PaneCommand in the renderer. */
   ackPaneCommand: returns()(z.tuple([PaneCommandAck])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;

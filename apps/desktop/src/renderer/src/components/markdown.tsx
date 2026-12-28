@@ -8,6 +8,7 @@ import {
   type ReactElement,
   type ReactNode,
   useContext,
+  useMemo,
 } from 'react';
 import ReactMarkdown, {
   type Components,
@@ -27,12 +28,16 @@ import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
 import {FileLink} from './file-link';
 import {
+  extractInlinePaths,
   hrefPath,
   looksLikePath,
   type MarkdownBase,
   openableUrl,
   resolveMarkdownPaths,
+  shortFileLabels,
+  stripLocation,
 } from './file-paths';
+import {copyFilePaths} from './link-chips';
 import {LinkMenu} from './link-menu';
 import {
   endsInOpenFence,
@@ -164,11 +169,7 @@ function renderCode(
     // A file path the agent mentions can be opened, once it's found in the project.
     if (!looksLikePath(text)) return code;
 
-    return (
-      <FileLink path={text} fallback={code} className={FILE_LINK}>
-        {code}
-      </FileLink>
-    );
+    return <InlineFileLink path={text} fallback={code} />;
   }
 
   const block = text.replace(/\n$/, '');
@@ -206,6 +207,24 @@ const LINK =
   'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current';
 
 const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
+const FileLabelsContext = createContext<
+  ReadonlyMap<string, string> | undefined
+>(undefined);
+
+/** Reads message-level disambiguated short labels so duplicate basenames (e.g. two index.ts) stay distinct. */
+function InlineFileLink({path, fallback}: {path: string; fallback: ReactNode}) {
+  const labels = useContext(FileLabelsContext);
+  const shortLabel = labels?.get(stripLocation(path.trim()));
+
+  return (
+    <FileLink
+      path={path}
+      fallback={fallback}
+      variant="chip"
+      shortLabel={shortLabel}
+    />
+  );
+}
 
 // Opening in a new window routes the link through the main process, which hands it to the system browser.
 // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
@@ -466,11 +485,21 @@ export const Markdown = memo(function Markdown({
 }) {
   const blocks = markdownBlocks(text);
   const last = blocks.length - 1;
-  const plainLast = streaming && last >= 0 && endsInOpenFence(blocks[last]!);
+  const lastBlock = blocks[last];
+  const plainLast =
+    streaming && lastBlock !== undefined && endsInOpenFence(lastBlock);
+
+  const fileLabels = useMemo(
+    () => shortFileLabels(extractInlinePaths(text)),
+    [text],
+  );
 
   // react-markdown renders no wrapper, so the blocks' elements are this div's children as before.
   const content = (
-    <div className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+    <div
+      className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+      onCopy={copyFilePaths}
+    >
       {blocks.map((block, i) => (
         <MarkdownBlock
           key={i}
@@ -483,11 +512,17 @@ export const Markdown = memo(function Markdown({
     </div>
   );
 
+  const wrapped = (
+    <FileLabelsContext.Provider value={fileLabels}>
+      {content}
+    </FileLabelsContext.Provider>
+  );
+
   return base ? (
     <MarkdownBaseContext.Provider value={base}>
-      {content}
+      {wrapped}
     </MarkdownBaseContext.Provider>
   ) : (
-    content
+    wrapped
   );
 });

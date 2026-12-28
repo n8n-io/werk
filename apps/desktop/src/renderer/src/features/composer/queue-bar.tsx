@@ -278,11 +278,12 @@ function QueueRow({
         )
     : undefined;
 
-  const text = from
-    ? stripHandoff(m.text)
-    : boardStage
-      ? boardStage.userPrompt || boardStage.reason || boardStage.prompt
-      : m.text;
+  const text =
+    from && !from.started
+      ? stripHandoff(m.text)
+      : boardStage
+        ? boardStage.userPrompt || boardStage.reason || boardStage.prompt
+        : m.text;
 
   const [open, setOpen] = useState(false);
   const {ref, clipped} = useClipped(text);
@@ -389,11 +390,19 @@ function QueueRow({
         )}
         {from && (
           <span className="text-muted-ink">
-            From{' '}
+            {from.started ? 'Started by ' : 'From '}
             <button
               type="button"
-              title="Open the thread at the card where it sent this"
-              onClick={e => revealIn(from.threadId, text, e.currentTarget)}
+              title={
+                from.started
+                  ? `Open "${from.title}"`
+                  : 'Open the thread at the card where it sent this'
+              }
+              onClick={e =>
+                from.started
+                  ? void host.openThread(from.threadId).catch(() => {})
+                  : revealIn(from.threadId, text, e.currentTarget)
+              }
               className="cursor-pointer text-ink underline-offset-2 hover:underline"
             >
               {from.title}

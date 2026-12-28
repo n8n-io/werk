@@ -53,7 +53,7 @@ export function ModThreadBadges({
               title={badge.tooltip ?? badge.label}
               data-mod-thread-badge={`${badge.modId}:${badge.id}`}
               className={cn(
-                'inline-flex max-w-[84px] min-w-0 shrink items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 type-badge',
+                'inline-flex h-4 max-w-[84px] min-w-0 shrink items-center gap-1 rounded-full px-1.5 type-caption leading-none font-medium tabular-nums',
                 BADGE_TONE[badge.tone ?? 'neutral'],
               )}
             >

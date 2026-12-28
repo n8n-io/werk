@@ -1,5 +1,8 @@
 import path from 'node:path';
 
+import {CURATED_MCP_SERVERS} from '@n8n-werk/mcp';
+import {classifyMcpServerId} from '@n8n-werk/telemetry';
+
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 
@@ -62,7 +65,7 @@ export function mcpHandlers(
           () => {
             invalidate();
             ctx.telemetry.track('mcp_server_connected', {
-              server_id: req.name,
+              server_id: classifyMcpServerId(req.name, CURATED_MCP_SERVERS),
               auth_type: 'oauth',
               source: 'user',
             });
@@ -77,13 +80,13 @@ export function mcpHandlers(
 
         if (req.type === 'mcp.save') {
           ctx.telemetry.track('mcp_server_connected', {
-            server_id: req.name,
+            server_id: classifyMcpServerId(req.name, CURATED_MCP_SERVERS),
             auth_type: 'url' in req.config ? 'http' : 'stdio',
             source: 'user',
           });
         } else if (req.type === 'mcp.remove') {
           ctx.telemetry.track('mcp_server_removed', {
-            server_id: req.name,
+            server_id: classifyMcpServerId(req.name, CURATED_MCP_SERVERS),
             source: 'user',
           });
         }

@@ -48,7 +48,7 @@ import {
   placePill,
   visibleBounds,
 } from './position';
-import {copyReplySelection} from './reply-copy';
+import {copyReplySelection, expandRangeFilePaths} from './reply-copy';
 import {sourceOf} from './sources';
 import {
   trayItems,
@@ -117,9 +117,10 @@ function fromDom(): Picked | null {
   const source = sourceOf(range);
   if (!source) return null;
 
+  const raw = range.toString();
   const picked: Picked = {
     rect: () => range.getBoundingClientRect(),
-    text: range.toString(),
+    text: expandRangeFilePaths(range, raw),
     source,
     range,
     clear: () => getSelection()?.removeAllRanges(),

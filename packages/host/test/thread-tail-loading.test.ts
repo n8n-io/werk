@@ -18,10 +18,12 @@ import {
 } from '../src/data/remote-storage.ts';
 import {
   extractToolCallDetail,
+  MAX_TAIL_BYTES,
   projectEventsForView,
 } from '../src/stores/workspace/event-compaction.ts';
 import {
   EARLIER_EVENT_PAGE,
+  earlierEventsPage,
   INITIAL_EVENT_TAIL,
 } from '../src/views/workspace.ts';
 
@@ -734,5 +736,319 @@ describe('Thread tail loading & pagination across all event types (Postgres + HT
     assert.deepEqual(tail.events, projectEventsForView(events));
 
     await remote.close();
+  });
+
+  it('bounds tail and earlier pages under heavy inline previews, oversized tool outputs, and single turns > MAX_TAIL_BYTES (cold SQL, warm cache, and in-memory)', async () => {
+    const sql = await openLocalPostgres();
+    openDbs.push(sql);
+    await migrate(sql);
+
+    const backing = pgStorage(sql);
+    const sessionId = 'heavy-previews-and-outputs';
+    const events: CoreEvent[] = [];
+    let seq = 0;
+    let at = 1_760_000_000_000;
+    const push = (ev: CoreEvent) => events.push(CoreEvent.parse(ev));
+
+    // 8 turns, each with:
+    // - a 180 KiB inline show_page HTML preview (kept inline by projectEventsForView)
+    // - a 250 KiB run_script output + 60 KiB scriptSteps output (stripped on view, hydrated on demand)
+    // - Turn 3 has 4 inline show_page previews (~720 KiB > MAX_TAIL_BYTES in a single turn!)
+    const bigHtml = (label: string) =>
+      `<!doctype html><html><body><h1>${label}</h1><pre>` +
+      'P'.repeat(180 * 1024) +
+      '</pre></body></html>';
+
+    for (let t = 0; t < 8; t++) {
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'turn.started',
+        at: (at += 1000),
+        text: `Heavy turn ${t}: render preview and run heavy script`,
+      });
+
+      // Heavy run_script with 250 KiB output and 60 KiB scriptStep output
+      const scriptCallId = `script-${t}`;
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'tool.started',
+        callId: scriptCallId,
+        tool: 'run_script',
+        at: (at += 50),
+        input: {
+          title: `Heavy script ${t}`,
+          code: '// ' + 'c'.repeat(20 * 1024),
+        },
+      });
+
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'tool.finished',
+        callId: scriptCallId,
+        ok: true,
+        summary: `Finished heavy script ${t}`,
+        output: `[turn ${t} output] ` + 'O'.repeat(250 * 1024),
+        scriptSteps: [
+          {
+            tool: 'sh',
+            subject: `step-${t}`,
+            status: 'ok',
+            output: `[step ${t}] ` + 'S'.repeat(60 * 1024),
+          },
+        ],
+      });
+
+      // Inline show_page preview(s): Turn 3 gets 4 (~720 KiB > MAX_TAIL_BYTES)
+      const previewCount = t === 3 ? 4 : 1;
+
+      for (let p = 0; p < previewCount; p++) {
+        const pageCallId = `page-${t}-${p}`;
+        push({
+          sessionId,
+          seq: seq++,
+          type: 'tool.started',
+          callId: pageCallId,
+          tool: 'show_page',
+          at: (at += 50),
+          input: {
+            title: `Preview ${t}-${p}`,
+            html: bigHtml(`Turn ${t} Preview ${p}`),
+          },
+        });
+
+        push({
+          sessionId,
+          seq: seq++,
+          type: 'tool.finished',
+          callId: pageCallId,
+          ok: true,
+          summary: `Rendered preview ${t}-${p}`,
+          output: 'Showing page in chat.',
+        });
+      }
+
+      // Inline show_view card
+      const viewCallId = `view-${t}`;
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'tool.started',
+        callId: viewCallId,
+        tool: 'show_view',
+        at: (at += 50),
+        input: {
+          title: `Summary card ${t}`,
+          spec: {kind: 'rows', rows: [{label: 'Turn', value: String(t)}]},
+        },
+      });
+
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'tool.finished',
+        callId: viewCallId,
+        ok: true,
+        summary: 'Shown card',
+      });
+
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'assistant.delta',
+        text: `Completed heavy turn ${t} with previews and large outputs.`,
+      });
+
+      push({
+        sessionId,
+        seq: seq++,
+        type: 'turn.finished',
+        status: 'completed',
+        usage: {inputTokens: 20_000 + t * 1000, outputTokens: 500},
+      });
+    }
+
+    await backing.threadLog.write(sessionId, {history: [], events});
+
+    const verifyFullPaging = async (
+      label: string,
+      readTail: () => Promise<{
+        events: CoreEvent[];
+        total: number;
+        omittedFinishedTurns?: number;
+      }>,
+      readBefore: (beforeSeq: number) => Promise<{
+        events: CoreEvent[];
+        hasMore: boolean;
+        omittedFinishedTurns?: number;
+      }>,
+      readBySeqs: (seqs: readonly number[]) => Promise<CoreEvent[]>,
+    ) => {
+      const tail = await readTail();
+      assert.ok(
+        tail.events.length < events.length,
+        `${label}: byte budget must trim initial tail even when total event count (${events.length}) < INITIAL_EVENT_TAIL (${INITIAL_EVENT_TAIL})`,
+      );
+
+      assert.ok(
+        JSON.stringify(tail.events).length <= MAX_TAIL_BYTES,
+        `${label}: initial tail must fit within MAX_TAIL_BYTES`,
+      );
+
+      assert.equal(tail.events[0]!.type, 'turn.started');
+
+      const pages: CoreEvent[][] = [tail.events];
+      let earliestSeq = tail.events[0]!.seq;
+      let prevOmitted = tail.omittedFinishedTurns ?? 0;
+      let pageCount = 0;
+
+      while (true) {
+        const page = await readBefore(earliestSeq);
+        pageCount++;
+        assert.ok(
+          page.events.length > 0,
+          `${label}: page ${pageCount} non-empty`,
+        );
+
+        assert.equal(page.events[0]!.type, 'turn.started');
+        assert.ok(
+          page.events[0]!.seq < earliestSeq,
+          `${label}: earliestSeq must strictly decrease on every page`,
+        );
+
+        const turnsInPage = page.events.filter(
+          e => e.type === 'turn.started',
+        ).length;
+
+        const pageBytes = JSON.stringify(page.events).length;
+
+        if (turnsInPage > 1) {
+          assert.ok(
+            pageBytes <= MAX_TAIL_BYTES,
+            `${label}: multi-turn earlier page (${turnsInPage} turns, ${pageBytes} B) must fit within MAX_TAIL_BYTES`,
+          );
+        }
+
+        const omitted = page.omittedFinishedTurns ?? 0;
+        assert.ok(
+          omitted < prevOmitted,
+          `${label}: omittedFinishedTurns must strictly decrease (${omitted} < ${prevOmitted})`,
+        );
+
+        // Verify show_page stayed inline and run_script output was omitted + hydrates losslessly
+        const pageStarts = page.events.filter(
+          e => e.type === 'tool.started' && e.tool === 'show_page',
+        );
+
+        for (const ps of pageStarts) {
+          assert.equal(
+            ps.type === 'tool.started' && ps.detailsOmitted,
+            undefined,
+          );
+        }
+
+        const scriptFinishes = page.events.filter(
+          e =>
+            e.type === 'tool.finished' &&
+            e.detailsOmitted === true &&
+            e.detailSeqs?.length,
+        );
+
+        assert.ok(
+          scriptFinishes.length >= 1,
+          `${label}: heavy run_script outputs must be omitted on earlier pages too`,
+        );
+
+        for (const sf of scriptFinishes) {
+          if (sf.type !== 'tool.finished') continue;
+          const hydrated = extractToolCallDetail(
+            await readBySeqs(sf.detailSeqs!),
+          );
+
+          const orig = events.find(g => g.seq === sf.seq);
+          assert.equal(
+            hydrated?.output,
+            orig?.type === 'tool.finished' ? orig.output : undefined,
+          );
+
+          assert.deepEqual(
+            hydrated?.scriptSteps,
+            orig?.type === 'tool.finished' ? orig.scriptSteps : undefined,
+          );
+        }
+
+        pages.unshift(page.events);
+        earliestSeq = page.events[0]!.seq;
+        prevOmitted = omitted;
+
+        if (!page.hasMore) {
+          assert.equal(omitted, 0);
+          break;
+        }
+      }
+
+      assert.ok(
+        pageCount >= 3,
+        `${label}: heavy previews should split into multiple bounded pages (got ${pageCount})`,
+      );
+
+      assert.deepEqual(pages.flat(), projectEventsForView(events));
+    };
+
+    // 1. Cold Postgres over HTTP RemoteStorage
+    const coldBacking = pgStorage(sql);
+    const {url: serverUrl} = await startStorageHttpServer(coldBacking);
+    const remote = createRemoteStorage({
+      serverUrl,
+      token: 'tok',
+      cacheTtlMs: 0,
+    });
+
+    await verifyFullPaging(
+      'cold-sql-remote',
+      () => remote.threadLog.readEventTail!(sessionId, INITIAL_EVENT_TAIL),
+      beforeSeq =>
+        remote.threadLog.readEventsBefore!(
+          sessionId,
+          beforeSeq,
+          EARLIER_EVENT_PAGE,
+        ),
+      seqs => remote.threadLog.readEventsBySeqs!(sessionId, seqs),
+    );
+
+    await remote.close();
+
+    // 2. Warm write-through text cache in PgThreadLog (backing already wrote it!)
+    await verifyFullPaging(
+      'warm-pg-cache',
+      () => backing.threadLog.readEventTail!(sessionId, INITIAL_EVENT_TAIL),
+      beforeSeq =>
+        backing.threadLog.readEventsBefore!(
+          sessionId,
+          beforeSeq,
+          EARLIER_EVENT_PAGE,
+        ),
+      seqs => backing.threadLog.readEventsBySeqs!(sessionId, seqs),
+    );
+
+    // 3. In-memory live thread path via earlierEventsPage()
+    const inMemTail = await backing.threadLog.readEventTail!(
+      sessionId,
+      INITIAL_EVENT_TAIL,
+    );
+
+    await verifyFullPaging(
+      'in-memory-live',
+      async () => inMemTail,
+      async beforeSeq =>
+        earlierEventsPage(events, beforeSeq, EARLIER_EVENT_PAGE),
+      async seqs => {
+        const want = new Set(seqs);
+
+        return events.filter(e => want.has(e.seq));
+      },
+    );
   });
 });

@@ -26,7 +26,8 @@ function evidence(events: readonly CoreEvent[], secrets: string[]) {
   if (
     start?.type !== 'turn.started' ||
     (start.intent &&
-      !['resume', 'commit', 'resolve'].includes(start.intent.kind))
+      !['resume', 'commit', 'resolve'].includes(start.intent.kind) &&
+      !(start.intent.kind === 'thread' && start.intent.started))
   )
     return;
 

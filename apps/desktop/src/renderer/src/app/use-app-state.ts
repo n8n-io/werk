@@ -32,7 +32,6 @@ import {
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
-import {telemetry} from '@/lib/telemetry';
 
 import {runningTurnPrompt} from './running-turn-prompt';
 import {SessionCache} from './session-cache';
@@ -1229,13 +1228,6 @@ export function useAppState(callbacks: Callbacks) {
 
         if (!started) return giveBack();
 
-        if (!intent) {
-          telemetry.track('message_sent', {
-            is_new_thread: !threadId && !ws?.activeThreadId,
-            has_attachments: attachments.length > 0,
-          });
-        }
-
         return true;
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
@@ -1372,17 +1364,18 @@ export function useAppState(callbacks: Callbacks) {
   );
 
   /** Fetches the next earlier page of events for a truncated huge thread and prepends them. */
-  const loadEarlierEvents = useCallback(async () => {
+  const loadEarlierEvents = useCallback(async (): Promise<boolean> => {
     const threadId = openThread.current;
     const beforeSeq = earliestSeqRef.current;
-    if (!threadId || beforeSeq === null || loadingEarlierRef.current) return;
+    if (!threadId || beforeSeq === null || loadingEarlierRef.current)
+      return false;
 
     loadingEarlierRef.current = true;
     setLoadingEarlierEvents(true);
 
     try {
       const page = await host.getEarlierThreadEvents(threadId, beforeSeq);
-      if (openThread.current !== threadId) return;
+      if (openThread.current !== threadId) return false;
 
       if (page.events.length > 0) {
         dispatch({type: 'prepend', events: page.events});
@@ -1415,9 +1408,13 @@ export function useAppState(callbacks: Callbacks) {
 
         cached.transcript = store.get();
       }
+
+      return true;
     } catch (err) {
       if (openThread.current === threadId)
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+
+      return false;
     } finally {
       loadingEarlierRef.current = false;
       setLoadingEarlierEvents(false);

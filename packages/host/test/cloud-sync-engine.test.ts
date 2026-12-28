@@ -129,7 +129,15 @@ describe('CloudSyncEngine', () => {
       events: [{type: 'user', text: 'hello 2', seq: 1} as never],
     });
 
+    // The server has a longer month of usage than this computer, e.g. calls made before it updated.
+    await rawLocal.logs.append('usage/2026-12.jsonl', [{v: 1, n: 1}]);
+    await remote.logs.append('usage/2026-12.jsonl', [
+      {v: 1, n: 1},
+      {v: 1, n: 2},
+    ]);
+
     // Fake cloud sync server backed by `remote` storage (enforcing API version header like apps/server/src/http.ts)
+    const metaHostIds: unknown[] = [];
     const server = createServer(async (req, res) => {
       try {
         const versionError = refuseClientVersion(
@@ -165,6 +173,7 @@ describe('CloudSyncEngine', () => {
         }
 
         if (req.url === '/api/sync/meta' && req.method === 'GET') {
+          metaHostIds.push(req.headers['x-werk-host-id']);
           const meta = await exportSyncMeta(remote);
           res.writeHead(200, {'content-type': 'application/json'});
           res.end(JSON.stringify(meta));
@@ -211,6 +220,7 @@ describe('CloudSyncEngine', () => {
 
     const progressEvents: (AccountSyncProgress | undefined)[] = [];
     const states: CloudSyncState[] = [];
+    const applied: string[] = [];
 
     const observed = observeStorage(rawLocal, () => () => {});
     const engine = new CloudSyncEngine({
@@ -218,7 +228,12 @@ describe('CloudSyncEngine', () => {
       dataDir: localDir,
       hostId: 'test-host',
       account: {serverUrl, token: 'test-token'},
-      onRemoteApplied: async () => {},
+      onRemoteApplied: async scope => {
+        applied.push(`remote:${typeof scope === 'string' ? scope : 'thread'}`);
+      },
+      onLogsApplied: async streams => {
+        applied.push(...streams.map(s => `logs:${s}`));
+      },
       onProgress: p => progressEvents.push(p),
       onState: s => states.push(s),
     });
@@ -234,6 +249,18 @@ describe('CloudSyncEngine', () => {
       }
 
       assert.equal(states.at(-1), 'idle');
+
+      // The metadata fetch names this computer, so the server answers with its own folder paths.
+      assert.ok(metaHostIds.length > 0);
+      assert.ok(metaHostIds.every(id => id === 'test-host'));
+
+      // The replaced usage month is reported before the rest of the app hears sync changed things, so it reads it.
+      assert.deepEqual(applied.slice(0, 2), [
+        'logs:usage/2026-12.jsonl',
+        'remote:all',
+      ]);
+
+      assert.equal((await rawLocal.logs.read('usage/2026-12.jsonl')).length, 2);
 
       // Verify syncingThreadIds were reported during the thread upload stage
       const threadProgress = progressEvents.find(

@@ -105,12 +105,16 @@ export function useBrowserTabs(
     [all, threadId],
   );
 
-  /** Opens an empty browser tab in the thread; resolves to its id. */
+  /** Opens an empty browser tab in the thread (or `targetThreadId` when given); resolves to its id. */
   const open = useCallback(
-    async (source: 'user' | 'mod' = 'user'): Promise<string | null> => {
+    async (
+      source: 'user' | 'mod' = 'user',
+      targetThreadId?: string,
+    ): Promise<string | null> => {
       const local = localApi();
-      if (!local || !threadId) return null;
-      const tab = await local.browserOpen(threadId);
+      const owner = targetThreadId ?? threadId;
+      if (!local || !owner) return null;
+      const tab = await local.browserOpen(owner);
       telemetry.track('browser_opened', {source});
       setAll(prev => (prev.some(t => t.id === tab.id) ? prev : [...prev, tab]));
 
@@ -126,5 +130,5 @@ export function useBrowserTabs(
       .catch((err: unknown) => console.error(err));
   }, []);
 
-  return {tabs, open, close, loaded};
+  return {tabs, allTabs: all, open, close, loaded};
 }

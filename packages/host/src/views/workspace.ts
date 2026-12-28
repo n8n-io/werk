@@ -11,6 +11,10 @@ import type {
 import type {AppContext} from '../app-context';
 import {modelPrice} from '../model-price';
 import {CloudSetupError, ProjectError} from '../runtime';
+import {
+  projectEventsForView,
+  trimTailToByteBudget,
+} from '../stores/workspace/event-compaction';
 import type {ThreadMeta} from '../stores/workspace/types';
 
 /** Max threads returned in `workspaceView()` before truncating older threads from inactive projects. */
@@ -416,8 +420,10 @@ export function earlierEventsPage(
 
   const targetStart = Math.max(0, end - limit);
   const start = findTurnBoundaryStart(allEvents, targetStart);
-  const events = allEvents.slice(start, end);
-  let omittedFinishedTurns = 0;
+  const projected = projectEventsForView(allEvents.slice(start, end));
+  const trimmed = trimTailToByteBudget(projected);
+  const events = trimmed.events;
+  let omittedFinishedTurns = trimmed.omittedFinishedTurns;
 
   for (let i = 0; i < start; i++) {
     if (allEvents[i]!.type === 'turn.finished') omittedFinishedTurns++;
@@ -425,7 +431,7 @@ export function earlierEventsPage(
 
   return {
     events,
-    hasMore: start > 0,
+    hasMore: start > 0 || trimmed.events.length < projected.length,
     earliestSeq: events.length > 0 ? events[0]!.seq : null,
     totalCount: allEvents.length,
     omittedFinishedTurns,
@@ -437,7 +443,9 @@ export function threadsWaiting(queued: readonly QueuedMessage[]): string[] {
   return [
     ...new Set(
       queued.flatMap(m =>
-        m.intent?.kind === 'thread' ? [m.intent.threadId] : [],
+        m.intent?.kind === 'thread' && !m.intent.started
+          ? [m.intent.threadId]
+          : [],
       ),
     ),
   ];

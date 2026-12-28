@@ -312,6 +312,10 @@ import {
   samePlace,
 } from '@/lib/places';
 import {useRailNames} from '@/lib/rail-names';
+import {
+  getPinnedWorkspaces,
+  orderProjectsWithPins,
+} from '@/lib/rail-workspaces';
 import {telemetry} from '@/lib/telemetry';
 import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
@@ -2465,9 +2469,9 @@ export function App() {
   );
 
   const openAgentBrowserUrl = useCallback(
-    async (url: string): Promise<string | null> => {
+    async (url: string, targetThreadId: string): Promise<string | null> => {
       if (!local) return null;
-      const id = await browserTabs.open('mod');
+      const id = await browserTabs.open('mod', targetThreadId);
       if (!id) return null;
       await local.browserNavigate(id, url);
 
@@ -2480,9 +2484,22 @@ export function App() {
     closeTabNowRef.current(id);
   }, []);
 
+  const runningThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.status !== 'idle') ids.add(t.id);
+    }
+
+    if (transcript.running && threadId) ids.add(threadId);
+
+    return ids;
+  }, [workspace?.threads, transcript.running, threadId]);
+
   const agentPanes = useAgentPanes({
     threadId,
     running: transcript.running,
+    runningThreadIds,
     cloudThread,
     targetWorkspaceId: targetWorkspaceForOpening(),
     canSplit: !isMobile,
@@ -2500,6 +2517,7 @@ export function App() {
     fileTabs: fileTabs.tabs,
     commandTabs: commandTabs.tabs,
     browserTabs: browserTabs.tabs,
+    allBrowserTabs: browserTabs.allTabs,
     toolTabs: tabs.toolTabs,
     modSnapshot: modUi.snapshot,
     isPinned: isPinnedTab,
@@ -2510,7 +2528,9 @@ export function App() {
     openProjectFile,
     revealFileLine,
     openModArtifactTab: tabs.modArtifactTabs.open,
+    canOpenBrowser: Boolean(local),
     openBrowserUrl: openAgentBrowserUrl,
+    closeBrowserTab: browserTabs.close,
     closeTabNow: closeTabFromAgent,
     leaveOverlay: leavePage,
   });
@@ -3992,7 +4012,12 @@ export function App() {
     },
     nextNeedy: openNextNeedy,
     pickWorkspace: n => {
-      const target = listedWorkspace.workspaces[n - 1];
+      const ordered = orderProjectsWithPins(
+        listedWorkspace.workspaces,
+        getPinnedWorkspaces(),
+      ).ordered;
+
+      const target = ordered[n - 1];
       if (!target) return;
       column.openProject(target.id);
       dispatch({type: 'leave'});
@@ -4440,7 +4465,10 @@ export function App() {
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
       ...paletteNames(workspace.workspaces),
-      projects: workspace?.workspaces.filter(p => !botProjectIds.has(p.id)),
+      projects: orderProjectsWithPins(
+        workspace?.workspaces.filter(p => !botProjectIds.has(p.id)) ?? [],
+        getPinnedWorkspaces(),
+      ).ordered,
       currentProjectId: project?.id ?? null,
       switchProject: id => {
         if (botProjectIds.has(id)) return;
@@ -7705,7 +7733,7 @@ export function App() {
                   opening={opening}
                   hasEarlierEvents={hasEarlierEvents}
                   loadingEarlierEvents={loadingEarlierEvents}
-                  onLoadEarlierEvents={() => void loadEarlierEvents()}
+                  onLoadEarlierEvents={loadEarlierEvents}
                   readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}
                   hasItems={hasItems}
@@ -8165,6 +8193,7 @@ export function App() {
                   <AppRail
                     view={railView}
                     projects={listedWorkspace.workspaces}
+                    allProjects={workspace.workspaces}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
                     botsNeed={botsRailNeed}

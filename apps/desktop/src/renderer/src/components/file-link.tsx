@@ -1,12 +1,14 @@
 import {
   CopyIcon,
   ExternalLinkIcon,
+  FileIcon,
   FolderTreeIcon,
   GlobeIcon,
   PanelTopIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useState} from 'react';
 
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {FolderIcon} from '@/components/icons';
 import {
   ContextMenu,
@@ -26,32 +28,172 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {SplitContextSubmenu, SplitDropdownSubmenu} from '@/features/panes';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {revealLabel, stripLocation} from './file-paths';
+import {revealLabel, splitFilePath, stripLocation} from './file-paths';
 
 /**
  * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it as an
  * artifact in its own tab, in the browser, show it in Finder or open it in its default app; until then, or when it isn't there, `fallback` is shown.
  */
+interface FoundFile {
+  target: string;
+  folder: string;
+  relative: string;
+  dir?: boolean;
+}
+
+const CHIP_TRIGGER =
+  'mx-px inline cursor-pointer rounded-[6px] box-decoration-clone bg-ink/6 py-px pr-1.5 pl-1 align-baseline font-mono text-[0.86em] whitespace-normal wrap-anywhere text-ink no-underline transition-colors duration-(--duration-fast) hover:bg-ink/11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:bg-ink/11';
+
+const INLINE_TRIGGER =
+  'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:decoration-current';
+
+function FileLinkChip({
+  rawPath,
+  found,
+  label,
+  loc,
+}: {
+  rawPath: string;
+  found: FoundFile;
+  label: string;
+  loc: string;
+}) {
+  const fallbackIcon = found.dir ? (
+    <FolderIcon size={12} className="opacity-75" />
+  ) : (
+    <FileIcon size={12} className="opacity-75" />
+  );
+
+  return (
+    <code dir="ltr" data-file-path={rawPath} className="font-mono text-inherit">
+      <span className="mr-1 inline-flex -translate-y-px items-center align-middle text-muted-ink">
+        <FileThemeIcon
+          name={found.relative}
+          dir={found.dir}
+          size={12}
+          fallback={fallbackIcon}
+        />
+      </span>
+      <span>{label}</span>
+      {loc && <span className="text-muted-ink">{loc}</span>}
+    </code>
+  );
+}
+
+function FileLinkTooltip({found, loc}: {found: FoundFile; loc: string}) {
+  const fullPath =
+    found.dir && !found.relative.endsWith('/')
+      ? `${found.relative}/`
+      : found.relative;
+
+  const {dir, name} = splitFilePath(fullPath);
+
+  return (
+    <TooltipContent className="max-w-md font-mono text-[11px] font-normal break-all">
+      <span dir="ltr">
+        {dir && <span className="text-muted-soft">{dir}</span>}
+        <span className="text-ink">{name}</span>
+        {loc && <span className="text-muted-ink">{loc}</span>}
+      </span>
+    </TooltipContent>
+  );
+}
+
+function FileMenuBody({
+  found,
+  openFile,
+  canSplit,
+  local,
+  onOpen,
+  mode,
+}: {
+  found: FoundFile;
+  openFile?: (
+    target: string,
+    split?: 'left' | 'right' | 'top' | 'bottom',
+  ) => void;
+  canSplit?: boolean;
+  local: ReturnType<typeof localApi>;
+  onOpen: (action: 'reveal' | 'browser' | 'default') => void;
+  mode: 'context' | 'dropdown';
+}) {
+  const Group = mode === 'context' ? ContextMenuGroup : DropdownMenuGroup;
+  const Label = mode === 'context' ? ContextMenuLabel : DropdownMenuLabel;
+  const Item = mode === 'context' ? ContextMenuItem : DropdownMenuItem;
+  const Separator =
+    mode === 'context' ? ContextMenuSeparator : DropdownMenuSeparator;
+
+  const SplitSubmenu =
+    mode === 'context' ? SplitContextSubmenu : SplitDropdownSubmenu;
+
+  return (
+    <>
+      <Group>
+        <Label className="max-w-80 truncate font-mono">{found.relative}</Label>
+        {openFile && (
+          <Item onClick={() => openFile(found.target)}>
+            {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
+            {found.dir ? 'Show in Files' : 'Open as artifact'}
+          </Item>
+        )}
+        {openFile && canSplit && !found.dir && (
+          <SplitSubmenu onSplit={edge => openFile(found.target, edge)} />
+        )}
+        {local && (
+          <>
+            {!found.dir && (
+              <Item onClick={() => onOpen('browser')}>
+                <GlobeIcon />
+                Open in browser
+              </Item>
+            )}
+            <Item onClick={() => onOpen('reveal')}>
+              <FolderIcon />
+              {revealLabel(host.platform)}
+            </Item>
+            <Item onClick={() => onOpen('default')}>
+              <ExternalLinkIcon />
+              Open in default app
+            </Item>
+          </>
+        )}
+      </Group>
+      <Separator />
+      <Item onClick={() => void navigator.clipboard.writeText(found.relative)}>
+        <CopyIcon />
+        Copy path
+      </Item>
+    </>
+  );
+}
+
 export function FileLink({
   path,
   fallbackPaths,
   fallback,
   children,
   className,
+  variant = 'inline',
+  shortLabel,
 }: {
   /** The path as the agent wrote it, possibly with a line number. */
   path: string;
   /** Additional candidate paths to try if `path` isn't found (e.g. folder-root fallback for Markdown links). */
   fallbackPaths?: string[];
   fallback: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   className?: string;
-}) {
+  /** `chip` renders a soft-tinted short filename with a file icon; `inline` keeps `children` underlined. */
+  variant?: 'inline' | 'chip';
+  /** Disambiguated short label for `variant="chip"` (defaults to the filename). */
+  shortLabel?: string;
+}): ReactNode {
   const primary = stripLocation(path.trim());
   const extrasKey =
     fallbackPaths?.map(p => stripLocation(p.trim())).join('\0') ?? '';
@@ -59,12 +201,10 @@ export function FileLink({
   const {openFile, canSplit} = useArtifacts();
   // Opening, revealing and the browser all hand the file to an app on the host's machine.
   const local = localApi();
-  const [found, setFound] = useState<{
-    target: string;
-    folder: string;
-    relative: string;
-    dir?: boolean;
-  } | null>(null);
+  const [found, setFound] = useState<FoundFile | null>(null);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -100,118 +240,75 @@ export function FileLink({
       ?.openFile(found.target, action)
       .catch((err: Error) => console.error(err.message));
 
+  const rawTrimmed = path.trim();
+  const {name: rawName, loc} = splitFilePath(rawTrimmed);
+  const baseLabel = shortLabel ?? rawName;
+  const displayLabel =
+    found.dir && !baseLabel.endsWith('/') ? `${baseLabel}/` : baseLabel;
+
+  const isChip = variant === 'chip';
+  const menuOpen = dropdownOpen || contextOpen;
+  const triggerClass = cn(isChip ? CHIP_TRIGGER : INLINE_TRIGGER, className);
+
+  const content = isChip ? (
+    <FileLinkChip
+      rawPath={rawTrimmed}
+      found={found}
+      label={displayLabel}
+      loc={loc}
+    />
+  ) : (
+    children
+  );
+
   return (
-    <DropdownMenu>
+    <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
       {/*
         A span, not a <button>: Chromium lays a button out as an inline-block box, so a path longer than the rest of
         the line drops below the sentence as a centred block. A span wraps with the text around it; Base UI still gives
         it the button role, focus and Enter/Space.
       */}
-      <ContextMenu>
-        <ContextMenuTrigger
-          render={
-            <DropdownMenuTrigger
-              nativeButton={false}
-              render={
-                <span
-                  title={`${found.folder}/${found.relative}`}
-                  className={cn(
-                    'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
-                    className,
-                  )}
-                />
-              }
-            />
-          }
+      <ContextMenu open={contextOpen} onOpenChange={setContextOpen}>
+        <Tooltip
+          open={tooltipOpen && !menuOpen}
+          onOpenChange={next => setTooltipOpen(menuOpen ? false : next)}
         >
-          {children}
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-auto min-w-52">
-          <ContextMenuGroup>
-            <ContextMenuLabel className="max-w-80 truncate font-mono">
-              {found.relative}
-            </ContextMenuLabel>
-            {openFile && (
-              <ContextMenuItem onClick={() => openFile(found.target)}>
-                {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
-                {found.dir ? 'Show in Files' : 'Open as artifact'}
-              </ContextMenuItem>
-            )}
-            {openFile && canSplit && !found.dir && (
-              <SplitContextSubmenu
-                onSplit={edge => openFile(found.target, edge)}
+          <TooltipTrigger
+            render={
+              <ContextMenuTrigger
+                render={
+                  <DropdownMenuTrigger
+                    nativeButton={false}
+                    render={<span className={triggerClass} />}
+                  />
+                }
               />
-            )}
-            {local && (
-              <>
-                {!found.dir && (
-                  <ContextMenuItem onClick={() => open('browser')}>
-                    <GlobeIcon />
-                    Open in browser
-                  </ContextMenuItem>
-                )}
-                <ContextMenuItem onClick={() => open('reveal')}>
-                  <FolderIcon />
-                  {revealLabel(host.platform)}
-                </ContextMenuItem>
-                <ContextMenuItem onClick={() => open('default')}>
-                  <ExternalLinkIcon />
-                  Open in default app
-                </ContextMenuItem>
-              </>
-            )}
-          </ContextMenuGroup>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onClick={() => void navigator.clipboard.writeText(found.relative)}
+            }
           >
-            <CopyIcon />
-            Copy path
-          </ContextMenuItem>
+            {content}
+          </TooltipTrigger>
+          <FileLinkTooltip found={found} loc={loc} />
+        </Tooltip>
+        <ContextMenuContent className="w-auto min-w-52">
+          <FileMenuBody
+            found={found}
+            openFile={openFile}
+            canSplit={canSplit}
+            local={local}
+            onOpen={open}
+            mode="context"
+          />
         </ContextMenuContent>
       </ContextMenu>
       <DropdownMenuContent align="start" className="w-auto min-w-52">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="max-w-80 truncate font-mono">
-            {found.relative}
-          </DropdownMenuLabel>
-          {openFile && (
-            <DropdownMenuItem onClick={() => openFile(found.target)}>
-              {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
-              {found.dir ? 'Show in Files' : 'Open as artifact'}
-            </DropdownMenuItem>
-          )}
-          {openFile && canSplit && !found.dir && (
-            <SplitDropdownSubmenu
-              onSplit={edge => openFile(found.target, edge)}
-            />
-          )}
-          {local && (
-            <>
-              {!found.dir && (
-                <DropdownMenuItem onClick={() => open('browser')}>
-                  <GlobeIcon />
-                  Open in browser
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={() => open('reveal')}>
-                <FolderIcon />
-                {revealLabel(host.platform)}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => open('default')}>
-                <ExternalLinkIcon />
-                Open in default app
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => void navigator.clipboard.writeText(found.relative)}
-        >
-          <CopyIcon />
-          Copy path
-        </DropdownMenuItem>
+        <FileMenuBody
+          found={found}
+          openFile={openFile}
+          canSplit={canSplit}
+          local={local}
+          onOpen={open}
+          mode="dropdown"
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   );

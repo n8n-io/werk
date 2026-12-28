@@ -21,7 +21,7 @@ pnpm release:now
 
 The preview prints the dispatch command without calling GitHub. The actual command dispatches the workflow on `main`, regardless of your local branch. Leave `build_run` empty in the Actions UI. A failed CI check stops the run. If `main` changes while the planner waits, dispatch again. A commit that has already shipped is skipped.
 
-Both normal entry points choose a patch above the higher of the desktop package version and the highest stable `vX.Y.Z` release. The build jobs set the version in their temporary checkouts. The published tag and assets record the shipped version, so `apps/desktop/package.json` on `main` can lag behind. The workflow never pushes version commits. It generates public notes from up to 50 relevant commit subjects and links to the full comparison.
+Both normal entry points choose a patch above the higher of the desktop package version and the highest stable `vX.Y.Z` release. The build jobs set the version in their temporary checkouts. The published tag and assets record the shipped version, so `apps/desktop/package.json` on `main` can lag behind. The workflow never pushes version commits. When `GEMINI_API_KEY` is configured as a repository Actions secret, it summarizes up to 50 relevant commits and linked pull requests with Gemini (`gemini-4-neon`, overridable via `WERK_RELEASE_NOTES_MODEL`) into user-facing release notes plus a full comparison link, falling back to the raw commit list if the API is unavailable.
 
 The [workflow](../.github/workflows/release.yml) serializes release operations. It checks `check`, `test-host`, `test-workspaces`, `macos-tests`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres` on the selected SHA. It signs and notarizes the Mac build, tests the Linux AppImage and installed CLI, and checks all 11 files and both updater manifests before publication. It binds the plan, notes, file hashes and tested SHA to the original run. Conflicting drafts or tags block the version.
 
@@ -36,6 +36,8 @@ Protect `main` with review and the nine [CI jobs](../.github/workflows/ci.yml) (
 | `release-nightly` | Publishes verified scheduled builds only. Restrict to `main` and leave off manual approvals for unattended runs.                                                                                                                             |
 | `release`         | Require a release owner to approve on-demand publication and manual promotions. Prevent self-review where available.                                                                                                                         |
 | `release-cloud`   | Require production approval. Restrict Google workload identity to this repository, workflow, environment and `main`. Set repository variables `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_RELEASE_SERVICE_ACCOUNT` for cloud deployment.       |
+
+Set the repository Actions secret `GEMINI_API_KEY` to enable LLM-generated release notes in the `plan` job (optional: set repository variable `WERK_RELEASE_NOTES_MODEL` to override `gemini-4-neon`). If unset or unavailable, releases fall back to the commit list.
 
 For unattended nightlies, `release-signing` and `release-draft` also need to run without a manual reviewer. Review changes to workflows, packaging and release scripts carefully. Draft and publish jobs use the short-lived `GITHUB_TOKEN`. No `RELEASES_REPO_TOKEN` is needed. Signing and build jobs have read-only repository access. Only the cloud job can obtain a Google identity.
 

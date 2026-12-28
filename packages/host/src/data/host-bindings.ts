@@ -167,14 +167,31 @@ export function preserveWorkspacePaths<T extends PathedWorkspace>(
  * Merges additive project metadata (repo identity on sources, new sources/worktrees, cloud config, and non-empty
  * local paths when the target host has no binding yet) from `incoming` into `existing` when projects lack `updatedAt`.
  * Returns null when nothing needs updating.
+ *
+ * With `ownPaths`, `incoming` is the whole project as the computer whose paths `existing` carries sees it, so it is
+ * the authority on them: its non-empty paths replace the saved ones, and a folder or worktree it had a path for but
+ * left out was removed there and is dropped. Removals made on other computers still aren't known here.
  */
 export function mergeWorkspaceRecord<T extends PathedWorkspace>(
   incoming: T,
   existing: T,
+  options?: {ownPaths?: boolean},
 ): T | null {
+  const ownPaths = Boolean(options?.ownPaths);
   const incomingSources = new Map(incoming.sources.map(s => [s.id, s]));
+
+  const kept = ownPaths
+    ? withoutRemovedHere(incoming, existing)
+    : {
+        sources: existing.sources,
+        worktrees: existing.worktrees ?? [],
+        changed: false,
+      };
+
+  const keptSources = kept.sources;
+  const keptWorktrees = kept.worktrees;
+  let changed = kept.changed;
   const existingSourceIds = new Set(existing.sources.map(s => s.id));
-  let changed = false;
 
   const mergeFolderMeta = <S extends PathedWorkspace['sources'][number]>(
     target: S,
@@ -187,7 +204,11 @@ export function mergeWorkspaceRecord<T extends PathedWorkspace>(
       changed = true;
     }
 
-    if (next.kind === 'folder' && !next.path && from.path) {
+    if (
+      next.kind === 'folder' &&
+      from.path &&
+      (!next.path || (ownPaths && next.path !== from.path))
+    ) {
       next = {...next, path: from.path};
       changed = true;
     }
@@ -220,7 +241,7 @@ export function mergeWorkspaceRecord<T extends PathedWorkspace>(
     if (s.path) folderIndexByPath.set(s.path, index);
   };
 
-  for (const raw of existing.sources) {
+  for (const raw of keptSources) {
     const inc = incomingSources.get(raw.id);
     const merged = inc ? mergeFolderMeta(raw, inc) : raw;
     const dupIdx = findDuplicateFolder(merged);
@@ -251,7 +272,7 @@ export function mergeWorkspaceRecord<T extends PathedWorkspace>(
     changed = true;
   }
 
-  const existingWorktrees = existing.worktrees ?? [];
+  const existingWorktrees = keptWorktrees;
   const incomingWorktrees = new Map(
     (incoming.worktrees ?? []).map(w => [w.id, w]),
   );
@@ -268,8 +289,11 @@ export function mergeWorkspaceRecord<T extends PathedWorkspace>(
     const repos = w.repos.map((r, i) => {
       const incR = inc.repos[i];
       if (!incR) return r;
-      const repoRoot = r.repoRoot || incR.repoRoot;
-      const path = r.path || incR.path;
+      const repoRoot = ownPaths
+        ? incR.repoRoot || r.repoRoot
+        : r.repoRoot || incR.repoRoot;
+
+      const path = ownPaths ? incR.path || r.path : r.path || incR.path;
       if (repoRoot === r.repoRoot && path === r.path) return r;
       wtChanged = true;
 
@@ -305,12 +329,48 @@ export function mergeWorkspaceRecord<T extends PathedWorkspace>(
     {
       ...existing,
       sources,
-      ...(worktrees.length > 0 && {worktrees}),
+      ...((worktrees.length > 0 || existing.worktrees) && {worktrees}),
       ...(cloud !== undefined && {cloud}),
       ...(botId !== undefined && {botId}),
     },
     existing,
   );
+}
+
+/**
+ * `existing`'s folders and worktrees, less those `incoming` (the whole project as the computer whose paths `existing`
+ * carries sees it) left out although that computer had a path for them: it removed them. Ones with no path here may
+ * be another computer's, so they're kept.
+ */
+function withoutRemovedHere<T extends PathedWorkspace>(
+  incoming: T,
+  existing: T,
+): {
+  sources: T['sources'];
+  worktrees: NonNullable<T['worktrees']>;
+  changed: boolean;
+} {
+  const ids = new Set(incoming.sources.map(s => s.id));
+  const paths = new Set(incoming.sources.map(s => s.path).filter(Boolean));
+  const wtIds = new Set((incoming.worktrees ?? []).map(w => w.id));
+
+  const sources = existing.sources.filter(
+    s => s.kind !== 'folder' || !s.path || ids.has(s.id) || paths.has(s.path),
+  );
+
+  const before = existing.worktrees ?? [];
+  const worktrees = before.filter(
+    w =>
+      w.placement === 'cloud' || wtIds.has(w.id) || !w.repos.some(r => r.path),
+  );
+
+  return {
+    sources,
+    worktrees,
+    changed:
+      sources.length !== existing.sources.length ||
+      worktrees.length !== before.length,
+  };
 }
 
 /** The project without this host's paths, and the binding that holds them. */

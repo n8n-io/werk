@@ -56,6 +56,12 @@ export const ThreadUiLayout = z.object({
   rightPanelDock: z.enum(['right', 'bottom']).optional(),
   threadWidth: z.number().int().min(0).max(20_000),
   canSplit: z.boolean(),
+  /** Stable per-renderer identifier so the host can route pane commands to one specific client. */
+  clientId: z.string().min(1).max(100).optional(),
+  /** Whether the reporting client can open built-in desktop browser tabs. */
+  canOpenBrowser: z.boolean().optional(),
+  /** When true, the client is disconnecting and should be removed from pane command routing. */
+  disconnected: z.boolean().optional(),
 });
 export type ThreadUiLayout = z.infer<typeof ThreadUiLayout>;
 
@@ -92,6 +98,10 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('open'),
     requestId: z.string().min(1).max(100).optional(),
+    /** When true, no client has this thread active and the assigned inactive client handles or queues it. */
+    background: z.boolean().optional(),
+    /** When set on a background command, only the client with this ID should handle it. */
+    targetClientId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     target: PaneOpenTarget,
     pane: z.string().min(1).max(40).optional(),
@@ -102,6 +112,10 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('move'),
     requestId: z.string().min(1).max(100).optional(),
+    /** When true, no client has this thread active and the assigned inactive client handles or queues it. */
+    background: z.boolean().optional(),
+    /** When set on a background command, only the client with this ID should handle it. */
+    targetClientId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
     pane: z.string().min(1).max(40).optional(),
@@ -110,6 +124,10 @@ export const PaneCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('close'),
     requestId: z.string().min(1).max(100).optional(),
+    /** When true, no client has this thread active and the assigned inactive client handles or queues it. */
+    background: z.boolean().optional(),
+    /** When set on a background command, only the client with this ID should handle it. */
+    targetClientId: z.string().min(1).max(100).optional(),
     threadId: z.string().min(1).max(200),
     tabId: z.string().min(1).max(300),
   }),

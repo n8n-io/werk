@@ -563,22 +563,55 @@ export function threadStarterHost(
         );
 
         threadId = thread.id;
+        const source = isBotWork(ctx, parentId)
+          ? ('bot' as const)
+          : ('agent' as const);
+
         const message = {
           text: p.prompt,
           attachments: [],
-          // So its answer goes back to the bot, and the thread shows who asked.
-          ...(bot && {
-            intent: {
-              kind: 'task' as const,
-              fromId: bot.id,
-              fromName: bot.name,
-            },
-          }),
+          telemetrySource: source,
+          // A bot's thread carries `task` so its answer goes back to the bot; any other thread's child carries
+          // `thread` (`started: true`) so the transcript shows the handoff card and links back to the parent,
+          // even when the child runs in a different worktree or workspace.
+          intent: bot
+            ? {
+                kind: 'task' as const,
+                fromId: bot.id,
+                fromName: bot.name,
+              }
+            : {
+                kind: 'thread' as const,
+                threadId: parentId,
+                title: (parent.title || 'Untitled').slice(0, 200),
+                started: true as const,
+              },
         };
 
         // A git change waiting to run in its place goes first; the message waits for it.
-        if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
-        else await ctx.startTurn(thread.id, message);
+        if (ctx.gitQueue.holds(thread.id)) {
+          const queuedId = ctx.queue.add(thread.id, {
+            ...message,
+            telemetryIsNewThread: true,
+          });
+
+          if (queuedId) {
+            ctx.trackMessageSent?.(thread.id, {
+              delivery: 'queue',
+              intent: message.intent,
+              explicitSource: source,
+              isNewThread: true,
+            });
+          }
+        } else {
+          await ctx.startTurn(thread.id, message);
+          ctx.trackMessageSent?.(thread.id, {
+            delivery: 'send',
+            intent: message.intent,
+            explicitSource: source,
+            isNewThread: true,
+          });
+        }
       } catch (err) {
         if (threadId) {
           ctx.threads.discard(threadId);
@@ -739,6 +772,13 @@ export function threadStarterHost(
       const queuedId = paused
         ? ctx.queue.addBotMessage(threadId, message)
         : ctx.queue.add(threadId, message);
+
+      if (queuedId) {
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'queue',
+          intent: message.intent,
+        });
+      }
 
       if (bot && t.board) {
         const prevReview = t.board.botReview;

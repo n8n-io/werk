@@ -1,4 +1,8 @@
-export {McpRegistry, type McpRegistryOptions} from './catalog.ts';
+export {
+  CURATED_MCP_SERVERS,
+  McpRegistry,
+  type McpRegistryOptions,
+} from './catalog.ts';
 export {
   globalMcpFile,
   loopHome,

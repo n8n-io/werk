@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  extractInlinePaths,
   openableUrl,
   parentDir,
   resolveMarkdownPaths,
+  shortFileLabels,
+  splitFilePath,
 } from '../src/renderer/src/components/file-paths';
 import {
   type HastNode,
@@ -198,4 +201,78 @@ test('isBoldLead handles Arabic/Persian/Urdu punctuation', () => {
   ];
 
   assert.equal(isBoldLead(attachedComma), false);
+});
+
+test('splitFilePath separates directory, name, and location across POSIX and Windows paths', () => {
+  assert.deepEqual(
+    splitFilePath('apps/desktop/src/renderer/src/app/use-agent-panes.ts:510'),
+    {
+      clean: 'apps/desktop/src/renderer/src/app/use-agent-panes.ts',
+      loc: ':510',
+      dir: 'apps/desktop/src/renderer/src/app/',
+      name: 'use-agent-panes.ts',
+      isDir: false,
+    },
+  );
+
+  assert.deepEqual(splitFilePath('apps/desktop/src/features/panes/'), {
+    clean: 'apps/desktop/src/features/panes/',
+    loc: '',
+    dir: 'apps/desktop/src/features/',
+    name: 'panes/',
+    isDir: true,
+  });
+
+  assert.deepEqual(splitFilePath('C:\\repo\\src\\index.ts#L12-L20'), {
+    clean: 'C:\\repo\\src\\index.ts',
+    loc: '#L12-L20',
+    dir: 'C:\\repo\\src\\',
+    name: 'index.ts',
+    isDir: false,
+  });
+});
+
+test('shortFileLabels uses basenames when unique and shortest unique suffix on collisions', () => {
+  const labels = shortFileLabels([
+    'apps/desktop/src/renderer/src/app/use-agent-panes.ts:510',
+    'apps/desktop/package.json',
+    'packages/core/package.json',
+    'apps/desktop/src/main/index.ts',
+    'apps/desktop/src/renderer/index.ts',
+  ]);
+
+  assert.equal(
+    labels.get('apps/desktop/src/renderer/src/app/use-agent-panes.ts'),
+    'use-agent-panes.ts',
+  );
+
+  assert.equal(labels.get('apps/desktop/package.json'), 'desktop/package.json');
+  assert.equal(labels.get('packages/core/package.json'), 'core/package.json');
+  assert.equal(labels.get('apps/desktop/src/main/index.ts'), 'main/index.ts');
+  assert.equal(
+    labels.get('apps/desktop/src/renderer/index.ts'),
+    'renderer/index.ts',
+  );
+});
+
+test('shortFileLabels disambiguates directories regardless of trailing slash', () => {
+  const labels = shortFileLabels(['apps/frontend/src', 'apps/backend/src/']);
+
+  assert.equal(labels.get('apps/frontend/src'), 'frontend/src');
+  assert.equal(labels.get('apps/backend/src/'), 'backend/src/');
+});
+
+test('extractInlinePaths finds inline code paths while ignoring fenced code blocks', () => {
+  const md = [
+    'Checked `apps/desktop/src/app.tsx` and `openFileTab`.',
+    '```ts',
+    'const x = `packages/ignored/src/index.ts`;',
+    '```',
+    'Also `packages/host/src/app-context.ts:42`.',
+  ].join('\n');
+
+  assert.deepEqual(extractInlinePaths(md), [
+    'apps/desktop/src/app.tsx',
+    'packages/host/src/app-context.ts:42',
+  ]);
 });

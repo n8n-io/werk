@@ -14,6 +14,7 @@ import {
   withUsage,
 } from '@n8n-werk/core';
 import {
+  CURATED_MCP_SERVERS,
   DocumentMcpConfig,
   emptyMcpRuntime,
   globalMcpFile,
@@ -37,7 +38,13 @@ import type {
   SessionInfo,
   AppState,
 } from '@n8n-werk/protocol/host-api/types';
-import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
+import {
+  classifyApprovalTarget,
+  classifyScriptCatalogCall,
+  classifyTelemetryTool,
+  noopTelemetry,
+  type TelemetryClient,
+} from '@n8n-werk/telemetry';
 
 import {AppStateFeed} from './app-state-feed';
 import {autoGate} from './auto-gate';
@@ -111,7 +118,17 @@ import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
 import {smallThreadModel} from './thread-model';
 import {AgentReviews} from './threads/agent-review';
-import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {
+  MessageQueue,
+  type MessageDelivery,
+  type MessageSource,
+  type OutgoingMessage,
+} from './threads/message-queue';
+import {
+  buildMessageSentEvent,
+  resolveMessageSource,
+  resolveThreadType,
+} from './threads/message-telemetry';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
@@ -287,10 +304,23 @@ export class AppContext {
   >();
   /** Pending turn token seeded right before `session.handle` so `turn.started` pairs with `finally`. */
   private readonly pendingTurnTokens = new Map<string, number>();
-  /** In-flight tool call metadata keyed by `callId`, for approval and failure telemetry. */
+  /** Explicit telemetry source for the turn about to start on `threadId`, consumed on `turn.started`. */
+  private readonly pendingTurnSources = new Map<string, MessageSource>();
+  /** In-flight tool call metadata keyed by `callId`, for usage, approval, and failure telemetry. */
   private readonly activeToolCalls = new Map<
     string,
-    {tool: string; turnToken?: number}
+    {
+      tool: string;
+      via?: string;
+      startedAt?: number;
+      turnToken?: number;
+      isBot: boolean;
+    }
+  >();
+  /** In-flight subagent tool call metadata keyed by `${agentId}:${toolCallId}`, for usage telemetry. */
+  private readonly activeSubagentToolCalls = new Map<
+    string,
+    {startedAt: number; via?: string; turnToken?: number; isBot: boolean}
   >();
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
@@ -298,7 +328,6 @@ export class AppContext {
     {toolName: string; callId?: string}
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
-  private readonly deniedToolCalls = new Set<string>();
 
   /** The commit-attribution tracker for a thread, created on first use. */
   commitAttributionFor(threadId: string): CommitAttributionTracker {
@@ -325,9 +354,13 @@ export class AppContext {
     return tracker;
   }
 
-  /** Resolves the tool or action name for a pending approval request, for telemetry. */
+  /** Resolves a privacy-safe tool or action name for a pending approval request, for telemetry. */
   approvalToolName(requestId: string): string {
-    return this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+    const raw = this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+
+    return classifyApprovalTarget(raw, {
+      curatedMcpServers: CURATED_MCP_SERVERS,
+    });
   }
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
@@ -824,14 +857,25 @@ export class AppContext {
 
         if (event.type === 'tool.started') {
           const active = this.activeTurns.get(threadId);
+          const existing = this.activeToolCalls.get(event.callId);
 
-          if (!this.activeToolCalls.has(event.callId)) {
+          if (!existing) {
             if (active) active.toolCalls += 1;
           }
 
+          const via =
+            event.via ??
+            existing?.via ??
+            (existing?.tool === 'call_tool' && event.tool !== 'call_tool'
+              ? 'call_tool'
+              : undefined);
+
           this.activeToolCalls.set(event.callId, {
             tool: event.tool,
-            turnToken: active?.turnToken,
+            ...(via ? {via} : {}),
+            startedAt: event.at ?? existing?.startedAt ?? Date.now(),
+            turnToken: active?.turnToken ?? existing?.turnToken,
+            isBot: existing?.isBot ?? this.isBotThread(threadId, active),
           });
         }
 
@@ -848,31 +892,116 @@ export class AppContext {
         }
 
         if (event.type === 'approval.resolved') {
-          const pending = this.pendingApprovals.get(event.requestId);
           this.pendingApprovals.delete(event.requestId);
-
-          if (!event.approved && pending?.callId) {
-            this.deniedToolCalls.add(pending.callId);
-          }
         }
 
         if (event.type === 'tool.finished') {
+          const active = this.activeTurns.get(threadId);
           const toolEntry = this.activeToolCalls.get(event.callId);
           const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
-          const wasDenied = this.deniedToolCalls.delete(event.callId);
+          const classified = classifyTelemetryTool(toolName, {
+            via: toolEntry?.via,
+            curatedMcpServers: CURATED_MCP_SERVERS,
+          });
 
-          if (!event.ok && !wasDenied) {
-            const parts = toolName.startsWith('mcp__')
-              ? toolName.split('__')
-              : undefined;
+          const outcome: 'ok' | 'error' | 'denied' = event.denied
+            ? 'denied'
+            : event.ok
+              ? 'ok'
+              : 'error';
 
-            const mcpServer = parts && parts.length >= 3 ? parts[1] : undefined;
-            const errorType = classifyToolError(event.summary);
+          const errorType =
+            outcome === 'error' ? classifyToolError(event.summary) : undefined;
 
+          const durationMs =
+            event.startedAt !== undefined && event.finishedAt !== undefined
+              ? Math.max(0, event.finishedAt - event.startedAt)
+              : outcome !== 'denied' && toolEntry?.startedAt !== undefined
+                ? Math.max(0, Date.now() - toolEntry.startedAt)
+                : undefined;
+
+          const {provider, model} = this.resolveTelemetryModel(
+            threadId,
+            active?.modelId,
+          );
+
+          const isBot = toolEntry?.isBot ?? this.isBotThread(threadId, active);
+          const isRunScript = classified.tool_name === 'run_script';
+          const scriptCatalogCalls = isRunScript
+            ? (event.scriptTelemetry?.catalogCalls ??
+              event.scriptSteps
+                ?.filter(step => step.tool === 'call_tool')
+                .map(step => ({
+                  target: step.subject,
+                  status:
+                    step.status === 'denied'
+                      ? ('denied' as const)
+                      : step.status === 'ok'
+                        ? ('ok' as const)
+                        : ('error' as const),
+                })) ??
+              [])
+            : [];
+
+          const scriptStepCount = isRunScript
+            ? (event.scriptTelemetry?.stepCount ??
+              event.scriptSteps?.length ??
+              0)
+            : 0;
+
+          const scriptCallToolCount = scriptCatalogCalls.length;
+
+          this.telemetry.track('tool_called', {
+            tool_name: classified.tool_name,
+            tool_category: classified.tool_category,
+            invocation: classified.invocation,
+            ...(classified.mcp_server
+              ? {mcp_server: classified.mcp_server}
+              : {}),
+            outcome,
+            ...(errorType ? {error_type: errorType} : {}),
+            ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+            provider,
+            model,
+            is_bot: isBot,
+            is_subagent: false,
+            ...(scriptStepCount > 0
+              ? {script_step_count: scriptStepCount}
+              : {}),
+            ...(scriptCallToolCount > 0
+              ? {script_call_tool_count: scriptCallToolCount}
+              : {}),
+          });
+
+          for (const call of scriptCatalogCalls) {
+            const inner = classifyScriptCatalogCall(call.target, {
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
+
+            this.telemetry.track('tool_called', {
+              tool_name: inner.tool_name,
+              tool_category: inner.tool_category,
+              invocation: inner.invocation,
+              ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+              outcome: call.status,
+              provider,
+              model,
+              is_bot: isBot,
+              is_subagent: false,
+            });
+          }
+
+          if (errorType) {
             this.telemetry.track('tool_failed', {
-              tool_name: toolName,
-              ...(mcpServer ? {mcp_server: mcpServer} : {}),
+              tool_name: classified.tool_name,
+              tool_category: classified.tool_category,
+              invocation: classified.invocation,
+              ...(classified.mcp_server
+                ? {mcp_server: classified.mcp_server}
+                : {}),
+              provider,
+              model,
               error_type: errorType,
             });
 
@@ -880,7 +1009,94 @@ export class AppContext {
               this.telemetry.captureError(new Error(event.summary), {
                 error_source: 'tool_execution',
                 handled: true,
-                tool_name: toolName,
+                tool_name: classified.tool_name,
+              });
+            }
+          }
+        }
+
+        if (event.type === 'agent.tool') {
+          const active = this.activeTurns.get(threadId);
+          const subagentKey = `${event.agentId}:${event.toolCallId}`;
+
+          if (event.status === 'running') {
+            this.activeSubagentToolCalls.set(subagentKey, {
+              startedAt: Date.now(),
+              ...(event.via ? {via: event.via} : {}),
+              turnToken: active?.turnToken,
+              isBot: this.isBotThread(threadId, active),
+            });
+          } else {
+            const entry = this.activeSubagentToolCalls.get(subagentKey);
+            this.activeSubagentToolCalls.delete(subagentKey);
+            const classified = classifyTelemetryTool(event.tool, {
+              via: event.via ?? entry?.via,
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
+
+            const outcome: 'ok' | 'error' | 'denied' = event.denied
+              ? 'denied'
+              : event.status === 'ok'
+                ? 'ok'
+                : 'error';
+
+            const errorType =
+              outcome === 'error'
+                ? classifyToolError(event.summary ?? '')
+                : undefined;
+
+            const durationMs =
+              event.startedAt !== undefined && event.finishedAt !== undefined
+                ? Math.max(0, event.finishedAt - event.startedAt)
+                : undefined;
+
+            const isBot = entry?.isBot ?? this.isBotThread(threadId, active);
+            const isRunScript = classified.tool_name === 'run_script';
+            const scriptCatalogCalls = isRunScript
+              ? (event.scriptTelemetry?.catalogCalls ?? [])
+              : [];
+
+            const scriptStepCount = isRunScript
+              ? (event.scriptTelemetry?.stepCount ?? 0)
+              : 0;
+
+            const scriptCallToolCount = scriptCatalogCalls.length;
+
+            // Subagents may run on a different model than the parent thread, so
+            // omit provider/model here rather than attributing to the parent model.
+            this.telemetry.track('tool_called', {
+              tool_name: classified.tool_name,
+              tool_category: classified.tool_category,
+              invocation: classified.invocation,
+              ...(classified.mcp_server
+                ? {mcp_server: classified.mcp_server}
+                : {}),
+              outcome,
+              ...(errorType ? {error_type: errorType} : {}),
+              ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+              is_bot: isBot,
+              is_subagent: true,
+              ...(scriptStepCount > 0
+                ? {script_step_count: scriptStepCount}
+                : {}),
+              ...(scriptCallToolCount > 0
+                ? {script_call_tool_count: scriptCallToolCount}
+                : {}),
+            });
+
+            for (const call of scriptCatalogCalls) {
+              const inner = classifyScriptCatalogCall(call.target, {
+                curatedMcpServers: CURATED_MCP_SERVERS,
+              });
+
+              this.telemetry.track('tool_called', {
+                tool_name: inner.tool_name,
+                tool_category: inner.tool_category,
+                invocation: inner.invocation,
+                ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+                outcome: call.status,
+                is_bot: isBot,
+                is_subagent: true,
               });
             }
           }
@@ -963,6 +1179,14 @@ export class AppContext {
             isBot,
           });
 
+          const explicitSource = this.pendingTurnSources.get(threadId);
+          this.pendingTurnSources.delete(threadId);
+          const turnSource = resolveMessageSource({
+            intent: event.intent,
+            external: event.external,
+            explicit: explicitSource,
+          });
+
           this.telemetry.track('turn_started', {
             provider: modelCfg?.providerId ?? 'unknown',
             model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
@@ -978,7 +1202,8 @@ export class AppContext {
               : {}),
             has_attachments: (event.attachments?.length ?? 0) > 0,
             is_bot: isBot,
-            source: isBot ? 'bot' : 'user',
+            thread_type: resolveThreadType(meta, isBot),
+            source: turnSource,
           });
 
           if (
@@ -1173,10 +1398,24 @@ export class AppContext {
 
         return !meta || Boolean(meta.archivedAt);
       },
-      start: (threadId, message) => {
-        void this.startTurn(threadId, message).catch(err =>
-          console.error('Session error:', err),
-        );
+      start: (threadId, message, opts) => {
+        void this.startTurn(threadId, message)
+          .then(() => {
+            // Immediate dispatch via queue.add (not previously queued) is tracked only once startTurn accepts it.
+            if (opts?.fromQueue === false) {
+              this.trackMessageSent(threadId, {
+                delivery: 'send',
+                intent: message.intent,
+                external: message.external,
+                typed: message.typed,
+                edited: message.edited,
+                explicitSource: message.telemetrySource,
+                isNewThread: message.telemetryIsNewThread,
+                hasAttachments: message.attachments.length > 0,
+              });
+            }
+          })
+          .catch(err => console.error('Session error:', err));
       },
       steer: (threadId, {text, attachments, intent}) =>
         this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??
@@ -1352,6 +1591,40 @@ export class AppContext {
     return this.startingTurns.has(threadId);
   }
 
+  /** Emits a holistic `message_sent` telemetry event for any message accepted into a thread. */
+  trackMessageSent(
+    threadId: string,
+    opts: {
+      delivery: MessageDelivery;
+      intent?: OutgoingMessage['intent'];
+      external?: OutgoingMessage['external'];
+      typed?: boolean;
+      edited?: boolean;
+      explicitSource?: MessageSource;
+      isNewThread?: boolean;
+      hasAttachments?: boolean;
+    },
+  ): void {
+    const meta = this.store.thread(threadId);
+    const isBot = Boolean(meta && this.bots.ofWorkspace(meta.workspaceId));
+
+    this.telemetry.track(
+      'message_sent',
+      buildMessageSentEvent({
+        meta,
+        isBot,
+        delivery: opts.delivery,
+        intent: opts.intent,
+        external: opts.external,
+        typed: opts.typed,
+        edited: opts.edited,
+        explicitSource: opts.explicitSource,
+        isNewThread: Boolean(opts.isNewThread),
+        hasAttachments: Boolean(opts.hasAttachments),
+      }),
+    );
+  }
+
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
@@ -1363,6 +1636,7 @@ export class AppContext {
       edited,
       typed,
       firstTurn,
+      telemetrySource,
     }: OutgoingMessage,
     canStart?: () => boolean,
   ): Promise<void> {
@@ -1420,6 +1694,8 @@ export class AppContext {
 
     const turnToken = ++this.nextTurnToken;
     this.pendingTurnTokens.set(threadId, turnToken);
+    if (telemetrySource) this.pendingTurnSources.set(threadId, telemetrySource);
+    else this.pendingTurnSources.delete(threadId);
 
     try {
       void withUsage(
@@ -1451,6 +1727,7 @@ export class AppContext {
         })
         .finally(async () => {
           this.pendingTurnTokens.delete(threadId);
+          this.pendingTurnSources.delete(threadId);
 
           if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
             this.activeTurns.delete(threadId);
@@ -1474,10 +1751,38 @@ export class AppContext {
     }
   }
 
+  /** Resolves public provider/model identifiers for thread telemetry. */
+  private resolveTelemetryModel(
+    threadId: string,
+    activeModelId?: string,
+  ): {provider: string; model: string} {
+    const meta = this.store.thread(threadId);
+    const modelCfg = this.settings.modelFor(activeModelId ?? meta?.modelId);
+
+    return {
+      provider: modelCfg?.providerId ?? 'unknown',
+      model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
+    };
+  }
+
+  /** Whether a thread belongs to a bot, preferring the active turn snapshot. */
+  private isBotThread(threadId: string, active?: {isBot: boolean}): boolean {
+    if (active) return active.isBot;
+    const meta = this.store.thread(threadId);
+
+    return Boolean(meta && botForThread(this, meta.workspaceId, threadId));
+  }
+
   private cleanupTurnToolCalls(turnToken: number): void {
     for (const [callId, entry] of this.activeToolCalls) {
       if (entry.turnToken === turnToken) {
         this.activeToolCalls.delete(callId);
+      }
+    }
+
+    for (const [key, entry] of this.activeSubagentToolCalls) {
+      if (entry.turnToken === turnToken) {
+        this.activeSubagentToolCalls.delete(key);
       }
     }
   }
@@ -1937,6 +2242,12 @@ export class AppContext {
   /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
   private readonly agentLayoutActionAt = new Map<string, number>();
 
+  /** Latest active thread (or null when none is selected) reported by each connected renderer client, used to assign pane commands to one client. */
+  private readonly paneClients = new Map<
+    string,
+    {threadId: string | null; canOpenBrowser: boolean; seenAt: number}
+  >();
+
   /** Pending renderer acknowledgments for host-issued PaneCommands. */
   private readonly pendingPaneAcks = new Map<
     string,
@@ -1948,7 +2259,52 @@ export class AppContext {
 
   private paneReqSeq = 0;
 
-  /** Dispatches a PaneCommand to the renderer and waits for its acknowledgment. */
+  /** Picks one client for a PaneCommand: prefers a client showing the target thread, otherwise one background client (desktop first). */
+  private selectPaneClient(
+    threadId: string,
+  ): {clientId: string; background: boolean} | null {
+    const staleBefore = Date.now() - 60_000;
+
+    let active: {
+      clientId: string;
+      canOpenBrowser: boolean;
+      seenAt: number;
+    } | null = null;
+
+    let bg: {clientId: string; canOpenBrowser: boolean; seenAt: number} | null =
+      null;
+
+    for (const [clientId, info] of this.paneClients) {
+      if (info.seenAt < staleBefore) {
+        this.paneClients.delete(clientId);
+        continue;
+      }
+
+      if (info.threadId === threadId) {
+        if (
+          !active ||
+          (info.canOpenBrowser && !active.canOpenBrowser) ||
+          (info.canOpenBrowser === active.canOpenBrowser &&
+            info.seenAt > active.seenAt)
+        ) {
+          active = {clientId, ...info};
+        }
+      } else if (
+        !bg ||
+        (info.canOpenBrowser && !bg.canOpenBrowser) ||
+        (info.canOpenBrowser === bg.canOpenBrowser && info.seenAt > bg.seenAt)
+      ) {
+        bg = {clientId, ...info};
+      }
+    }
+
+    if (active) return {clientId: active.clientId, background: false};
+    if (bg) return {clientId: bg.clientId, background: true};
+
+    return null;
+  }
+
+  /** Dispatches a PaneCommand to one assigned renderer client and waits for its acknowledgment. */
   dispatchPaneCommand(
     command: PaneCommand,
   ): Promise<{ok: boolean; error?: string}> {
@@ -1961,8 +2317,21 @@ export class AppContext {
         ? 35_000
         : 5_000;
 
+    const assigned = this.selectPaneClient(command.threadId);
+
+    const dispatchedEntry = assigned
+      ? this.paneClients.get(assigned.clientId)
+      : undefined;
+
     return new Promise(resolve => {
       const timer = setTimeout(() => {
+        if (
+          assigned &&
+          this.paneClients.get(assigned.clientId) === dispatchedEntry
+        ) {
+          this.paneClients.delete(assigned.clientId);
+        }
+
         this.pendingPaneAcks.delete(requestId);
         resolve({
           ok: false,
@@ -1972,7 +2341,12 @@ export class AppContext {
       }, timeoutMs);
 
       this.pendingPaneAcks.set(requestId, {resolve, timer});
-      this.events.push('paneCommand', {...command, requestId});
+      this.events.push('paneCommand', {
+        ...command,
+        requestId,
+        background: assigned?.background ?? false,
+        ...(assigned ? {targetClientId: assigned.clientId} : {}),
+      });
     });
   }
 
@@ -1984,7 +2358,26 @@ export class AppContext {
     pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
   }
 
-  setThreadLayout(threadId: string, layout: ThreadUiLayout): void {
+  setThreadLayout(threadId: string | null, layout: ThreadUiLayout): void {
+    if (layout.clientId) {
+      this.paneClients.delete(layout.clientId);
+
+      if (!layout.disconnected) {
+        this.paneClients.set(layout.clientId, {
+          threadId,
+          canOpenBrowser: Boolean(layout.canOpenBrowser),
+          seenAt: Date.now(),
+        });
+
+        if (this.paneClients.size > 32) {
+          const oldest = this.paneClients.keys().next().value;
+          if (oldest) this.paneClients.delete(oldest);
+        }
+      }
+    }
+
+    if (!threadId || layout.disconnected) return;
+
     // Refresh insertion order for true LRU eviction.
     this.threadLayouts.delete(threadId);
     this.threadLayouts.set(threadId, layout);

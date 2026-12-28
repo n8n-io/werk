@@ -101,6 +101,8 @@ jobs:
           DRAFT_TAGS: ${{ needs.drafts.outputs.tags }}
           NIGHTLY_ENABLED: ${{ vars.WERK_NIGHTLY_RELEASES }}
           COMBINED_ENABLED: ${{ vars.WERK_COMBINED_RELEASES }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          WERK_RELEASE_NOTES_MODEL: ${{ vars.WERK_RELEASE_NOTES_MODEL }}
         run: node scripts/release-plan.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.plan.outputs.operation == 'build'

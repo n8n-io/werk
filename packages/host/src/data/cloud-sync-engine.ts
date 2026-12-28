@@ -73,6 +73,8 @@ export interface CloudSyncEngineOptions {
   onProgress: (progress: AccountSyncProgress | undefined) => void;
   onState: (state: CloudSyncState, error?: string) => void;
   onRemoteApplied: (scope: RemoteSyncScope) => Promise<void>;
+  /** Logs that sync replaced with the server's longer copy, e.g. a month of usage; called before `onRemoteApplied`. */
+  onLogsApplied?: (streams: string[]) => Promise<void>;
   fetch?: typeof fetch;
 }
 
@@ -472,6 +474,8 @@ export class CloudSyncEngine {
         'merge',
         plainCipher,
       );
+
+      await this.logsApplied(imported.logStreams);
 
       if (
         imported.records > 0 ||
@@ -946,6 +950,11 @@ export class CloudSyncEngine {
     }
   }
 
+  private async logsApplied(streams: string[] | undefined): Promise<void> {
+    if (!streams?.length || !this.opts.onLogsApplied) return;
+    await this.opts.onLogsApplied(streams).catch(() => {});
+  }
+
   private async handleRemoteChange(scope: RemoteSyncScope): Promise<void> {
     if (this.stopped) return;
 
@@ -1051,13 +1060,15 @@ export class CloudSyncEngine {
         }
       }
 
-      await importSyncMeta(
+      const imported = await importSyncMeta(
         this.opts.storage,
         {...remoteMeta, documents: cleanRemoteDocs},
         'merge',
         plainCipher,
         {preferIncoming: true},
       );
+
+      await this.logsApplied(imported.logStreams);
 
       if (Object.keys(dirtyRemoteDocs).length > 0 && !this.stopped) {
         await importSyncMeta(
@@ -1718,6 +1729,8 @@ export class CloudSyncEngine {
         headers: {
           authorization: `Bearer ${this.opts.account.token}`,
           [API_VERSION_HEADER]: String(HOST_API_VERSION),
+          // Lets the server answer with this computer's own folder and worktree paths.
+          'x-werk-host-id': this.opts.hostId,
         },
         signal: this.ac.signal,
       });

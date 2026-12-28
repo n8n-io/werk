@@ -40,6 +40,9 @@ function importMarker(text: string | undefined): {version?: number} | null {
 /** Bump when the monthly usage cache format changes. */
 const CACHE_VERSION = 5;
 
+/** A month's file of calls, e.g. `usage/2026-12.jsonl`. */
+const MONTH_STREAM = /^usage\/\d{4}-\d{2}\.jsonl$/;
+
 interface MonthCache {
   v: number;
   streamVersion: number;
@@ -196,6 +199,8 @@ export class UsageLedger {
   private readonly streamVersions = new Map<string, number>();
   private readonly divergedStreams = new Set<string>();
   private readonly dirtyStreams = new Set<string>();
+  /** Calls counted in memory whose line isn't written yet, so a reload of their month can't drop them. */
+  private readonly unwritten = new Set<UsageRecord>();
   private flushTimer: NodeJS.Timeout | undefined;
   private readonly listeners = new Set<
     (spend: ThreadSpend, call: UsageRecord) => void
@@ -238,6 +243,7 @@ export class UsageLedger {
     this.addTo(r, cutoff, bucket.entries, bucket.hourlyEntries, bucket.spends);
     this.pruneHourly(cutoff);
     if (r.threadId) this.emit(r.threadId, r);
+    this.unwritten.add(r);
 
     const next = this.pendingWrite.then(async () => {
       try {
@@ -265,6 +271,8 @@ export class UsageLedger {
         this.divergedStreams.add(stream);
         this.streamVersions.delete(stream);
         console.warn(`Couldn't record a model call: ${(err as Error).message}`);
+      } finally {
+        this.unwritten.delete(r);
       }
     });
 
@@ -273,6 +281,30 @@ export class UsageLedger {
 
   async flush(): Promise<void> {
     await this.pendingWrite;
+  }
+
+  /**
+   * Reads months' files again after something else replaced them, e.g. sync bringing in calls made on another computer
+   * or before this copy of the app started. Without it the totals stay as they were first read until a relaunch. Streams
+   * that aren't a month's calls are ignored; calls recorded meanwhile are kept.
+   */
+  async reload(streams: readonly string[]): Promise<void> {
+    const months = [...new Set(streams)].filter(s => MONTH_STREAM.test(s));
+    // Not read yet: the first read will see the new files.
+    if (months.length === 0 || (!this.loaded && !this.loading)) return;
+
+    // After the calls being written, so their lines are in what's read, and before any recorded from now on.
+    const next = this.pendingWrite.then(async () => {
+      try {
+        await this.load();
+        await this.rebuild(months);
+      } catch (err) {
+        console.warn(`Couldn't reload usage: ${(err as Error).message}`);
+      }
+    });
+
+    this.pendingWrite = next;
+    await next;
   }
 
   /** Every call so far, summed by day, thread, feature and model. */
@@ -393,6 +425,11 @@ export class UsageLedger {
 
     const bucket = this.byStream.get(stream);
     if (!bucket) return;
+
+    // Checked after the last await, so no call can join the bucket between here and the snapshot below. The bucket
+    // counts calls whose line isn't written yet: saved now, a failed write would leave them in the cache under a
+    // version that matches the log. Their write schedules the cache again once it lands.
+    for (const r of this.unwritten) if (this.streamFor(r.at) === stream) return;
     const cutoff = this.hourlyCutoff();
 
     for (const [key, entry] of bucket.hourlyEntries) {
@@ -445,7 +482,7 @@ export class UsageLedger {
     const cutoff = this.hourlyCutoff();
 
     for (const stream of await this.logs.streams('usage/')) {
-      if (!/^usage\/\d{4}-\d{2}\.jsonl$/.test(stream)) continue;
+      if (!MONTH_STREAM.test(stream)) continue;
       const bucket = this.streamBucket(stream);
       const streamVersion = await this.docs.version(stream);
       const cached = await this.readMonthCache(stream, streamVersion);
@@ -515,6 +552,87 @@ export class UsageLedger {
 
     this.pruneHourly(cutoff);
     this.loaded = true;
+  }
+
+  /** Reads `streams` into fresh buckets, then sums every month's bucket into the totals again. */
+  private async rebuild(streams: readonly string[]): Promise<void> {
+    const botOf = this.bots?.();
+    const cutoff = this.hourlyCutoff();
+    const fresh = new Map<
+      string,
+      {bucket: StreamBucket; version: number | null}
+    >();
+
+    for (const stream of streams) {
+      const bucket: StreamBucket = {
+        entries: new Map(),
+        hourlyEntries: new Map(),
+        spends: new Map(),
+      };
+
+      const before = await this.docs.version(stream);
+
+      for (const r of await this.logs.read<UsageRecord>(stream)) {
+        if (r && r.v === 1) {
+          this.addTo(
+            this.withBot(r, botOf),
+            cutoff,
+            bucket.entries,
+            bucket.hourlyEntries,
+            bucket.spends,
+          );
+        }
+      }
+
+      // Null when the file changed while it was read: no cache is written for it.
+      const version =
+        (await this.docs.version(stream)) === before ? before : null;
+
+      fresh.set(stream, {bucket, version});
+    }
+
+    // No awaits from here until the totals are summed, so a call recorded now lands in the new buckets.
+    for (const r of this.unwritten) {
+      const bucket = fresh.get(this.streamFor(r.at))?.bucket;
+      if (bucket)
+        this.addTo(
+          r,
+          cutoff,
+          bucket.entries,
+          bucket.hourlyEntries,
+          bucket.spends,
+        );
+    }
+
+    for (const [stream, {bucket, version}] of fresh) {
+      this.byStream.set(stream, bucket);
+      this.dirtyStreams.delete(stream);
+
+      if (version === null) {
+        this.divergedStreams.add(stream);
+        this.streamVersions.delete(stream);
+      } else {
+        this.divergedStreams.delete(stream);
+        this.streamVersions.set(stream, version);
+      }
+    }
+
+    this.entries.clear();
+    this.hourlyEntries.clear();
+    this.spends.clear();
+
+    for (const bucket of this.byStream.values()) {
+      for (const e of bucket.entries.values()) mergeEntryInto(this.entries, e);
+      for (const h of bucket.hourlyEntries.values())
+        mergeHourlyInto(this.hourlyEntries, h);
+      for (const s of bucket.spends.values()) mergeSpendInto(this.spends, s);
+    }
+
+    this.pruneHourly(cutoff);
+
+    for (const [stream, {version}] of fresh) {
+      if (version !== null) await this.writeMonthCache(stream, version);
+    }
   }
 
   /**

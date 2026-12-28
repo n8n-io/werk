@@ -4,7 +4,11 @@ import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
 import {Script, createContext} from 'node:vm';
 
-import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
+import type {
+  ScriptCatalogCall,
+  ScriptStep,
+  ToolFileEdit,
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {Job} from '../../../execution/jobs.ts';
@@ -402,6 +406,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       ctx,
     ) {
       const scriptSteps: ScriptStep[] = [];
+      let scriptStepCount = 0;
+      const scriptCatalogCalls: ScriptCatalogCall[] = [];
       const scriptSearches: string[] = [];
       let callCount = 0;
       let singleRead:
@@ -473,27 +479,41 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         if (background) return guarded(fn);
 
         return guarded(async (...args: Args): Promise<Result> => {
-          if (scriptSteps.length >= MAX_SCRIPT_STEPS) return fn(...args);
-          const label = subject(args);
-          const step: ScriptStep = {
-            tool,
-            subject:
-              typeof label === 'string'
-                ? clip(label, MAX_STEP_SUBJECT_CHARS)
-                : '',
-            status: 'running',
-          };
+          if (scriptStepCount < MAX_CALLS_PER_SCRIPT) {
+            scriptStepCount += 1;
+          }
 
-          scriptSteps.push(step);
+          const label = subject(args);
+          const subjectText =
+            typeof label === 'string'
+              ? clip(label, MAX_STEP_SUBJECT_CHARS)
+              : '';
+
+          const step: ScriptStep | undefined =
+            scriptSteps.length < MAX_SCRIPT_STEPS
+              ? {
+                  tool,
+                  subject: subjectText,
+                  status: 'running',
+                }
+              : undefined;
+
+          if (step) scriptSteps.push(step);
 
           try {
             const result = await fn(...args);
-            step.status = 'ok';
-            finish?.(step, result);
+
+            if (step) {
+              step.status = 'ok';
+              finish?.(step, result);
+            }
 
             return result;
           } catch (err) {
-            step.status = err instanceof StepDeniedError ? 'denied' : 'error';
+            if (step) {
+              step.status = err instanceof StepDeniedError ? 'denied' : 'error';
+            }
+
             throw err;
           }
         });
@@ -698,71 +718,98 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           args: Record<string, unknown> = {},
         ): Promise<unknown> => {
           bumpCalls();
-          const byName = currentByName();
-          const ns =
-            byName.get(namespace) ??
-            [...byName.values()].find(n => n.aliases?.includes(namespace));
+          const target =
+            typeof namespace === 'string' && typeof toolName === 'string'
+              ? clip(`${namespace}.${toolName}`, MAX_STEP_SUBJECT_CHARS)
+              : '';
 
-          if (!ns) {
-            throw new Error(
-              `Unknown namespace "${namespace}". Available: ${[...currentByName().keys()].join(', ') || '(none)'}`,
-            );
-          }
+          const catalogEntry: ScriptCatalogCall | undefined = !background
+            ? {target, status: 'error'}
+            : undefined;
 
-          if (ns.ready) await ns.ready();
-          const canonicalTool = ns.toolAliases?.[toolName] ?? toolName;
-          const tool = ns.tools[canonicalTool];
+          if (catalogEntry) scriptCatalogCalls.push(catalogEntry);
 
-          if (!tool || typeof tool.run !== 'function') {
-            throw new Error(
-              `Unknown tool "${toolName}" in namespace "${namespace}". Available: ${Object.keys(ns.tools).join(', ')}`,
-            );
-          }
+          try {
+            const byName = currentByName();
+            const ns =
+              byName.get(namespace) ??
+              [...byName.values()].find(n => n.aliases?.includes(namespace));
 
-          const normalizedArgs =
-            args === undefined || args === null
-              ? {}
-              : (JSON.parse(JSON.stringify(args)) as Record<string, unknown>);
-
-          const parsed = tool.spec.parse(normalizedArgs);
-
-          if (!parsed.ok) {
-            throw new Error(
-              `Invalid arguments for ${namespace}.${toolName}: ${parsed.error}. Schema: ${JSON.stringify(tool.spec.jsonSchema)}`,
-            );
-          }
-
-          let nestedCtx = scriptCtx;
-
-          if (scriptCtx.authorizeTool) {
-            const auth = await scriptCtx.authorizeTool(
-              tool,
-              parsed.input,
-              ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
-            );
-
-            if ('refused' in auth) {
-              throw new Error(auth.refused.reason);
+            if (!ns) {
+              throw new Error(
+                `Unknown namespace "${namespace}". Available: ${[...currentByName().keys()].join(', ') || '(none)'}`,
+              );
             }
 
-            if (auth.approved) {
-              nestedCtx = {...scriptCtx, approved: auth.approved};
+            if (ns.ready) await ns.ready();
+            const canonicalTool = ns.toolAliases?.[toolName] ?? toolName;
+            const tool = ns.tools[canonicalTool];
+
+            if (!tool || typeof tool.run !== 'function') {
+              throw new Error(
+                `Unknown tool "${toolName}" in namespace "${namespace}". Available: ${Object.keys(ns.tools).join(', ')}`,
+              );
             }
-          } else if (tool.policy.approval || !tool.policy.readOnly) {
-            throw new Error(
-              `Tool ${namespace}.${toolName} requires approval and cannot run without session authorization`,
+
+            const normalizedArgs =
+              args === undefined || args === null
+                ? {}
+                : (JSON.parse(JSON.stringify(args)) as Record<string, unknown>);
+
+            const parsed = tool.spec.parse(normalizedArgs);
+
+            if (!parsed.ok) {
+              throw new Error(
+                `Invalid arguments for ${namespace}.${toolName}: ${parsed.error}. Schema: ${JSON.stringify(tool.spec.jsonSchema)}`,
+              );
+            }
+
+            let nestedCtx = scriptCtx;
+
+            if (scriptCtx.authorizeTool) {
+              const auth = await scriptCtx.authorizeTool(
+                tool,
+                parsed.input,
+                ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
+              );
+
+              if ('refused' in auth) {
+                throw new StepDeniedError(auth.refused.reason);
+              }
+
+              if (auth.approved) {
+                nestedCtx = {...scriptCtx, approved: auth.approved};
+              }
+            } else if (tool.policy.approval || !tool.policy.readOnly) {
+              throw new StepDeniedError(
+                `Tool ${namespace}.${toolName} requires approval and cannot run without session authorization`,
+              );
+            }
+
+            const raw = await track(`${namespace}.${toolName}`, () =>
+              tool.run(parsed.input, nestedCtx),
             );
+
+            if (!raw.ok && raw.meta?.denied) {
+              throw new StepDeniedError(raw.output || raw.summary);
+            }
+
+            if (raw.images?.length) {
+              images.push(...raw.images);
+            }
+
+            const unwrapped = unwrapToolReturn(raw);
+            if (catalogEntry) catalogEntry.status = 'ok';
+
+            return unwrapped;
+          } catch (err) {
+            if (catalogEntry) {
+              catalogEntry.status =
+                err instanceof StepDeniedError ? 'denied' : 'error';
+            }
+
+            throw err;
           }
-
-          const raw = await track(`${namespace}.${toolName}`, () =>
-            tool.run(parsed.input, nestedCtx),
-          );
-
-          if (raw.images?.length) {
-            images.push(...raw.images);
-          }
-
-          return unwrapToolReturn(raw);
         };
 
         const callNamespaceTool = traced(
@@ -1720,12 +1767,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             stop: (id: string) => {
               usedJobs = true;
 
-              if (!background && scriptSteps.length < MAX_SCRIPT_STEPS) {
-                scriptSteps.push({
-                  tool: 'bg_stop',
-                  subject: clip(String(id), MAX_STEP_SUBJECT_CHARS),
-                  status: 'ok',
-                });
+              if (!background) {
+                if (scriptStepCount < MAX_CALLS_PER_SCRIPT) {
+                  scriptStepCount += 1;
+                }
+
+                if (scriptSteps.length < MAX_SCRIPT_STEPS) {
+                  scriptSteps.push({
+                    tool: 'bg_stop',
+                    subject: clip(String(id), MAX_STEP_SUBJECT_CHARS),
+                    status: 'ok',
+                  });
+                }
               }
 
               if (isJobId(id)) return guarded(stopJob)(id);
@@ -2004,13 +2057,29 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       // Pending operations can settle after timeout or a parallel rejection.
       const metadata = (spill?: ToolSpillHint, value?: unknown) => {
-        if (!scriptSteps.length && !fileEdits.length && !spill) return {};
+        if (
+          !scriptSteps.length &&
+          !scriptStepCount &&
+          !scriptCatalogCalls.length &&
+          !fileEdits.length &&
+          !spill
+        ) {
+          return {};
+        }
+
         const meta: ToolResultMeta = {};
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
 
         if (scriptSearches.length) {
           meta.scriptSearches = [...scriptSearches];
+        }
+
+        if (scriptStepCount > 0 || scriptCatalogCalls.length > 0) {
+          meta.scriptTelemetry = {
+            stepCount: scriptStepCount,
+            catalogCalls: scriptCatalogCalls.map(entry => ({...entry})),
+          };
         }
 
         if (scriptSteps.length) {

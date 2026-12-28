@@ -200,7 +200,11 @@ export async function chat(
 
     try {
       if (threadId)
-        await client.invoke('messageThread', id, {text, attachments: []});
+        await client.invoke('messageThread', id, {
+          text,
+          attachments: [],
+          source: 'cli',
+        });
       else {
         await client.invoke('startThread', {
           workspaceId,

@@ -340,13 +340,16 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromName: z.string().max(200),
   }),
   /**
-   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. The text
-   * starts "[From the thread …]" so the model knows where it came from; clients show a line instead.
+   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. When
+   * `started` is true, this is the opening prompt of a newly created thread (the model sees just the prompt text, and
+   * clients show a handoff card linking back to the parent). Otherwise the text starts "[From the thread …]" and
+   * clients show a follow-up line.
    */
   z.object({
     kind: z.literal('thread'),
     threadId: z.string().max(200),
     title: z.string().max(200),
+    started: z.boolean().optional(),
   }),
   /** A thread this bot handed work to is done: its answer, as a message of its own. */
   z.object({
@@ -522,6 +525,20 @@ export const ScriptStep = z.object({
 });
 export type ScriptStep = z.infer<typeof ScriptStep>;
 
+/** Unbounded privacy-safe summary of a catalog call made inside `run_script`. */
+export const ScriptCatalogCall = z.object({
+  target: z.string(),
+  status: z.enum(['ok', 'error', 'denied']),
+});
+export type ScriptCatalogCall = z.infer<typeof ScriptCatalogCall>;
+
+/** Execution telemetry summary for `run_script`, independent of the 64-step UI transcript cap. */
+export const ScriptTelemetry = z.object({
+  stepCount: z.number().int().nonnegative(),
+  catalogCalls: z.array(ScriptCatalogCall),
+});
+export type ScriptTelemetry = z.infer<typeof ScriptTelemetry>;
+
 export const CoreEvent = z.discriminatedUnion('type', [
   /** Carries the user's message so a transcript can be rebuilt from events alone. */
   z.object({
@@ -642,6 +659,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('tool.started'),
     callId: z.string(),
     tool: z.string(),
+    /** Underlying wrapper tool name when `display()` rewrote `tool` (e.g. `'call_tool'`). */
+    via: z.string().optional(),
     /** When the call started, in ms since the epoch. Absent in threads saved before it was recorded. */
     at: z.number().int().nonnegative().optional(),
     /**
@@ -667,6 +686,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     startedAt: z.number().int().nonnegative().optional(),
     finishedAt: z.number().int().nonnegative().optional(),
     ok: z.boolean(),
+    /** Set when authorization refused the tool call (interactive denial or saved deny rule). */
+    denied: z.literal(true).optional(),
     summary: z.string(),
     /** Exit status of a completed foreground command, independent of tool success. */
     exitCode: z.number().int().optional(),
@@ -675,6 +696,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     /** File edits made inside a compound tool such as `run_script` or `spawn_agent`, in order. */
     fileEdits: z.array(ToolFileEdit).optional(),
     scriptSteps: z.array(ScriptStep).optional(),
+    /** Full step and catalog call counts for `run_script`, independent of `scriptSteps` truncation. */
+    scriptTelemetry: ScriptTelemetry.optional(),
     /** The memory proposal the call made, waiting for the user on a card that outlasts the turn. */
     memoryProposal: MemoryProposalRef.optional(),
     /** True when oversized output or scriptSteps were omitted from the tail view and can be loaded on demand via `getToolCallDetail`. */
@@ -812,12 +835,21 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('agent.tool'),
     toolCallId: z.string(),
     tool: z.string(),
+    /** Underlying wrapper tool name when `display()` rewrote `tool` (e.g. `'call_tool'`). */
+    via: z.string().optional(),
     /** What the call was about, e.g. its path or command; set when it starts. */
     subject: z.string().optional(),
     status: z.enum(['running', 'ok', 'error']),
+    /** Set when authorization refused the subagent's tool call. */
+    denied: z.literal(true).optional(),
+    /** Execution span of `run` in epoch ms (excludes pre-run approval wait). */
+    startedAt: z.number().int().nonnegative().optional(),
+    finishedAt: z.number().int().nonnegative().optional(),
     summary: z.string().optional(),
     /** File edits made by this call when it finished. */
     fileEdits: z.array(ToolFileEdit).optional(),
+    /** Full step and catalog call counts when the subagent ran `run_script`. */
+    scriptTelemetry: ScriptTelemetry.optional(),
   }),
   /** One of a subagent's model calls, so its tokens count towards the thread's cost. Not part of the thread's context. */
   z.object({...agentBase, type: z.literal('agent.step'), step: StepUsage}),
