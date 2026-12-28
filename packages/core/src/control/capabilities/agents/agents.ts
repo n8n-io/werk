@@ -824,7 +824,11 @@ async function runAgent(
   });
 
   // The parent sees the child's tool calls and token use, not its text.
-  const tools = new Map<string, {tool: string; input?: unknown}>();
+  const tools = new Map<
+    string,
+    {tool: string; via?: string; input?: unknown}
+  >();
+
   const fileEdits: ToolFileEdit[] = [];
 
   function forward(e: CoreEvent): void {
@@ -832,13 +836,14 @@ async function runAgent(
     if (e.type === 'tool.started' && !('input' in e)) return;
 
     if (e.type === 'tool.started') {
-      tools.set(e.callId, {tool: e.tool, input: e.input});
+      tools.set(e.callId, {tool: e.tool, via: e.via, input: e.input});
       const subject = toolCallSubject(e.input);
       report({
         type: 'agent.tool',
         agentId: id,
         toolCallId: e.callId,
         tool: e.tool,
+        ...(e.via ? {via: e.via} : {}),
         ...(subject ? {subject} : {}),
         status: 'running',
       });
@@ -857,6 +862,7 @@ async function runAgent(
         agentId: id,
         toolCallId: e.callId,
         tool: started?.tool ?? '',
+        ...(started?.via ? {via: started.via} : {}),
         status: e.ok ? 'ok' : 'error',
         summary: e.summary,
         ...(callEdits.length ? {fileEdits: callEdits} : {}),

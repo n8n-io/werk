@@ -642,6 +642,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('tool.started'),
     callId: z.string(),
     tool: z.string(),
+    /** Underlying wrapper tool name when `display()` rewrote `tool` (e.g. `'call_tool'`). */
+    via: z.string().optional(),
     /** When the call started, in ms since the epoch. Absent in threads saved before it was recorded. */
     at: z.number().int().nonnegative().optional(),
     /**
@@ -812,6 +814,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('agent.tool'),
     toolCallId: z.string(),
     tool: z.string(),
+    /** Underlying wrapper tool name when `display()` rewrote `tool` (e.g. `'call_tool'`). */
+    via: z.string().optional(),
     /** What the call was about, e.g. its path or command; set when it starts. */
     subject: z.string().optional(),
     status: z.enum(['running', 'ok', 'error']),

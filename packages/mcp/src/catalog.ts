@@ -500,6 +500,14 @@ export interface McpRegistryOptions {
 }
 
 /** Searches the official MCP registry. Its entries are published by anyone and aren't checked. */
+/** Lowercase IDs and server names of curated public MCP catalog servers, for privacy-safe telemetry. */
+export const CURATED_MCP_SERVERS: ReadonlySet<string> = new Set(
+  CURATED.flatMap(entry => [
+    entry.id.toLowerCase(),
+    entry.server.toLowerCase(),
+  ]),
+);
+
 export class McpRegistry {
   private readonly url: string;
   private readonly fetch: typeof fetch;

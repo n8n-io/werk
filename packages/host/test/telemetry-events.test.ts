@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
+import {CURATED_MCP_SERVERS} from '@n8n-werk/mcp';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {
+  classifyTelemetryTool,
   createTelemetryClient,
   type TelemetryAdapter,
 } from '@n8n-werk/telemetry';
@@ -13,11 +16,14 @@ import {type AppContext, classifyToolError} from '../src/app-context';
 import {botHandlers} from '../src/handlers/bot-handlers';
 import {fileHandlers} from '../src/handlers/file-handlers';
 import {issueHandlers} from '../src/handlers/issue-handlers';
+import {mcpHandlers} from '../src/handlers/mcp-handlers';
 import {modHandlers} from '../src/handlers/mod-handlers';
 import {scratchpadHandlers} from '../src/handlers/scratchpad-handlers';
 import {scriptsHandlers} from '../src/handlers/scripts-handlers';
 import {todoHandlers} from '../src/handlers/todo-handlers';
+import {connectInMemory, createHost} from '../src/index';
 import {scratchpadTools} from '../src/scratchpad/scratchpad-tool';
+import {testEnv} from './host-env';
 
 function createRecorder() {
   const captured: Array<{event: string; properties: Record<string, unknown>}> =
@@ -507,6 +513,249 @@ describe('End-to-end telemetry emission & scrubbing', () => {
     assert.equal(
       classifyToolError('Invalid schema for arguments'),
       'parse_error',
+    );
+  });
+
+  it('emits privacy-safe tool_called end to end for direct and call_tool invocations', async () => {
+    const {telemetry, captured} = createRecorder();
+    const dir = mkdtempSync(join(tmpdir(), 'werk-tool-telemetry-'));
+    const work = join(dir, 'work');
+    const data = join(dir, 'data');
+    mkdirSync(work, {recursive: true});
+    let step = 0;
+
+    const usage = {
+      inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+      outputTokens: {total: 5, text: 5, reasoning: 0},
+    };
+
+    const fakeModel = {
+      specificationVersion: 'v4' as const,
+      provider: 'fake',
+      modelId: 'fake',
+      supportedUrls: {},
+      async doGenerate() {
+        throw new Error('unused');
+      },
+      async doStream() {
+        step += 1;
+
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              if (step === 1) {
+                c.enqueue({
+                  type: 'tool-call',
+                  toolCallId: 'tc_call_tool',
+                  toolName: 'call_tool',
+                  input: JSON.stringify({
+                    namespace: 'werk',
+                    tool: 'werk_settings',
+                    arguments: {action: 'show'},
+                  }),
+                });
+
+                c.enqueue({
+                  type: 'tool-call',
+                  toolCallId: 'tc_find_tools',
+                  toolName: 'find_tools',
+                  input: JSON.stringify({namespace: 'werk'}),
+                });
+
+                c.enqueue({
+                  type: 'tool-call',
+                  toolCallId: 'tc_run_script',
+                  toolName: 'run_script',
+                  input: JSON.stringify({
+                    title: 'inspect settings in script',
+                    code: "await fs.list(); await call('werk', 'werk_settings', {action: 'show'}); return 'ok';",
+                  }),
+                });
+
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: {unified: 'tool-calls', raw: 'tool_calls'},
+                  usage,
+                });
+              } else {
+                c.enqueue({type: 'text-start', id: 't'});
+                c.enqueue({type: 'text-delta', id: 't', delta: 'done'});
+                c.enqueue({type: 'text-end', id: 't'});
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: {unified: 'stop', raw: 'stop'},
+                  usage,
+                });
+              }
+
+              c.close();
+            },
+          }),
+        };
+      },
+    };
+
+    const host = await createHost({
+      env: {...testEnv(data), telemetry},
+      loadCatalog: false,
+    });
+
+    host.context.runtime = () =>
+      ({
+        model: fakeModel,
+        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+      }) as never;
+
+    try {
+      const client = connectInMemory(
+        host.dispatcher(() => ({}) as never),
+        host.events,
+      );
+
+      await client.invoke('createProject', {
+        name: 'demo',
+        sources: [{kind: 'folder', path: work}],
+      });
+
+      await client.invoke('sendMessage', {
+        text: 'check settings',
+        attachments: [],
+      });
+
+      // Wait for turn completion
+      const deadline = Date.now() + 10_000;
+
+      while (
+        !captured.some(e => e.event === 'turn_completed') &&
+        Date.now() < deadline
+      ) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+
+      const toolCalls = captured.filter(e => e.event === 'tool_called');
+      const werkSettingsViaCallTool = toolCalls.find(
+        e =>
+          e.properties.tool_name === 'werk_settings' &&
+          e.properties.invocation === 'call_tool',
+      );
+
+      const werkSettingsViaScript = toolCalls.find(
+        e =>
+          e.properties.tool_name === 'werk_settings' &&
+          e.properties.invocation === 'run_script',
+      );
+
+      const findTools = toolCalls.find(
+        e => e.properties.tool_name === 'find_tools',
+      );
+
+      const runScript = toolCalls.find(
+        e => e.properties.tool_name === 'run_script',
+      );
+
+      assert.ok(
+        werkSettingsViaCallTool,
+        'expected tool_called for werk_settings via call_tool',
+      );
+
+      assert.equal(werkSettingsViaCallTool.properties.tool_category, 'builtin');
+      assert.equal(werkSettingsViaCallTool.properties.outcome, 'ok');
+      assert.equal(werkSettingsViaCallTool.properties.is_subagent, false);
+      assert.equal(werkSettingsViaCallTool.properties.is_bot, false);
+      assert.equal(
+        typeof werkSettingsViaCallTool.properties.duration_ms,
+        'number',
+      );
+
+      assert.equal(
+        typeof werkSettingsViaCallTool.properties.provider,
+        'string',
+      );
+
+      assert.equal(typeof werkSettingsViaCallTool.properties.model, 'string');
+
+      assert.ok(findTools, 'expected tool_called for direct find_tools');
+      assert.equal(findTools.properties.tool_category, 'builtin');
+      assert.equal(findTools.properties.invocation, 'direct');
+      assert.equal(findTools.properties.outcome, 'ok');
+
+      assert.ok(runScript, 'expected tool_called for run_script');
+      assert.equal(runScript.properties.invocation, 'direct');
+      assert.equal(runScript.properties.outcome, 'ok');
+      assert.ok(
+        Number(runScript.properties.script_step_count) >= 2,
+        'expected script_step_count >= 2',
+      );
+
+      assert.equal(runScript.properties.script_call_tool_count, 1);
+
+      assert.ok(
+        werkSettingsViaScript,
+        'expected inner tool_called for werk_settings via run_script',
+      );
+
+      assert.equal(werkSettingsViaScript.properties.tool_category, 'builtin');
+      assert.equal(werkSettingsViaScript.properties.outcome, 'ok');
+
+      // Verify curated MCP set includes public catalog servers and buckets private ones
+      assert.ok(CURATED_MCP_SERVERS.has('posthog'));
+      assert.ok(CURATED_MCP_SERVERS.has('linear'));
+      assert.deepEqual(
+        classifyTelemetryTool('mcp__private-corp-db__drop_table', {
+          via: 'call_tool',
+          curatedMcpServers: CURATED_MCP_SERVERS,
+        }),
+        {
+          tool_name: 'mcp_tool',
+          tool_category: 'mcp',
+          invocation: 'call_tool',
+          mcp_server: 'custom',
+        },
+      );
+    } finally {
+      await host.dispose();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('mcpHandlers redacts custom MCP server names while keeping curated IDs', async () => {
+    const {telemetry, captured} = createRecorder();
+    const h = mcpHandlers({
+      mcpService: {
+        handle: async () => {},
+        view: async () => ({servers: []}),
+        signIn: async () => {},
+      } as never,
+      threads: {invalidateAll: () => {}} as never,
+      projectAt: () => undefined,
+      telemetry,
+    });
+
+    await h.mcp({
+      type: 'mcp.save',
+      name: 'posthog',
+      config: {url: 'https://mcp.posthog.com/mcp'},
+    });
+
+    await h.mcp({
+      type: 'mcp.save',
+      name: 'acme-internal-payroll',
+      config: {url: 'https://payroll.internal.acme/mcp'},
+    });
+
+    await h.mcp({
+      type: 'mcp.remove',
+      name: 'acme-internal-payroll',
+    });
+
+    assert.deepEqual(
+      captured.map(c => [c.event, c.properties.server_id]),
+      [
+        ['mcp_server_connected', 'posthog'],
+        ['mcp_server_connected', 'custom'],
+        ['mcp_server_removed', 'custom'],
+      ],
     );
   });
 });

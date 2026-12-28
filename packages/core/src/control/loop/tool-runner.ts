@@ -380,10 +380,12 @@ export class ToolRunner {
     };
 
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
+    const displayTool = shown?.tool ?? toolName;
     emit({
       type: 'tool.started',
       callId: toolCallId,
-      tool: shown?.tool ?? toolName,
+      tool: displayTool,
+      ...(displayTool !== toolName ? {via: toolName} : {}),
       at: Date.now(),
       input: shown ? shown.input : call.input,
     });

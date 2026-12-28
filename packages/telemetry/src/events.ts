@@ -178,9 +178,36 @@ export interface TelemetryEventMap {
   turn_steered: {
     mode: 'steer' | 'interrupt' | 'cancel';
   };
+  tool_called: {
+    /** Allowlisted built-in tool name, `'mcp_tool'`, `'mod_tool'`, or `'unknown'`. Never raw custom/private names. */
+    tool_name: string;
+    tool_category: 'builtin' | 'mcp' | 'mod' | 'unknown';
+    /** How the tool was invoked: directly by the model, via `call_tool`, or via `call()` inside `run_script`. */
+    invocation: 'direct' | 'call_tool' | 'run_script';
+    /** Curated MCP catalog server ID, or `'custom'` for user-defined servers. Omitted for non-MCP tools. */
+    mcp_server?: string;
+    outcome: 'ok' | 'error' | 'denied';
+    /** Classified error bucket when `outcome === 'error'`. */
+    error_type?: 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception';
+    duration_ms?: number;
+    /** Public model provider ID (omitted for subagents, which may run on a different model). */
+    provider?: string;
+    /** Public model ID (omitted for subagents, which may run on a different model). */
+    model?: string;
+    is_bot: boolean;
+    is_subagent: boolean;
+    /** Total operations executed inside a `run_script` run (`fs.*`, `sh`, `call`, etc.), when > 0. */
+    script_step_count?: number;
+    /** Number of catalog/MCP `call(...)` invocations inside a `run_script` run, when > 0. */
+    script_call_tool_count?: number;
+  };
   tool_failed: {
     tool_name: string;
+    tool_category?: 'builtin' | 'mcp' | 'mod' | 'unknown';
+    invocation?: 'direct' | 'call_tool' | 'run_script';
     mcp_server?: string;
+    provider?: string;
+    model?: string;
     error_type: 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception';
   };
   approval_responded: {
