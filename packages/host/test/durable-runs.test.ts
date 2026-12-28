@@ -772,6 +772,23 @@ test('a flow hears of a turn that ended and of one the user stopped', async () =
   assert.deepEqual(heard, ['completed', 'cancelled']);
 });
 
+test('a message taken back before the agent answered is no turn a flow hears of', async () => {
+  let asks = 0;
+  const {first, id} = await computer('yolo', () =>
+    asks++ === 0 ? Promise.resolve() : new Promise(() => {}),
+  );
+
+  await say(first, id, 'hello');
+  await idle(first, id);
+  let heard = 0;
+  first.context.flows.onTurnFinished = async () => void heard++;
+  await say(first, id, 'never mind');
+  await until(() => asks === 2, 'the model is asked');
+  await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(first, id);
+  assert.equal(heard, 0);
+});
+
 test('allowing everything while a question waits leaves the question, and it can still be answered', async () => {
   const {first, id, dir} = await computer();
   await say(first, id, 'run touch here!');

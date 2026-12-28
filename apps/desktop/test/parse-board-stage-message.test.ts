@@ -377,4 +377,28 @@ describe('parseBoardStageMessage', () => {
       prompt: 'Implement the fix.',
     });
   });
+
+  it('a first message that also says the card was sent back shows the task, the move and the reason', () => {
+    const info = parseBoardStageMessage(
+      [
+        'Fix the export',
+        '[Board: sent back from Build to Prepare]\nReason: Find the cause first.',
+        'Reproduce it.',
+      ].join('\n\n'),
+      {
+        kind: 'board',
+        stageId: 'prepare',
+        stageName: 'Prepare',
+        fromStageName: 'Build',
+        sentBack: true,
+        reason: 'Find the cause first.',
+        userPrompt: 'Fix the export',
+      },
+    );
+
+    assert.equal(info?.userPrompt, 'Fix the export');
+    assert.equal(info?.sentBack, true);
+    assert.equal(info?.reason, 'Find the cause first.');
+    assert.equal(info?.prompt, 'Reproduce it.');
+  });
 });
