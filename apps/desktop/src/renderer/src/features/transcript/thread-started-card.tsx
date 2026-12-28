@@ -61,25 +61,6 @@ export function ThreadStartedCard({
 
   const collapsed = overflows && !open;
 
-  const toggleButton = (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={`${id}-brief`}
-      onClick={() => setOpenForId(cur => (cur === itemId ? null : itemId))}
-      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 type-caption text-muted-ink transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-    >
-      <span>{open ? 'Collapse' : 'Expand'}</span>
-      <ChevronDownIcon
-        size={12}
-        className={cn(
-          'transition-transform duration-(--duration-fast) ease-(--ease-out)',
-          open && 'rotate-180',
-        )}
-      />
-    </button>
-  );
-
   return (
     <div className="my-2 w-[656px] max-w-full self-end overflow-hidden rounded-[16px] rounded-br-[6px] border border-hairline bg-surface-card">
       <div className="flex items-center justify-between gap-2 px-4 pt-2.5 pb-2">
@@ -119,27 +100,48 @@ export function ThreadStartedCard({
           id={`${id}-brief`}
           data-quote="message"
           data-quote-item={itemId}
-          className="mx-2 mb-2 flex flex-col gap-2 rounded-[12px] border border-hairline-soft bg-surface px-3.5 py-2.5 type-small wrap-break-word text-ink"
+          className="mx-2 mb-2 rounded-[12px] border border-hairline-soft bg-surface px-3.5 py-2.5 type-small wrap-break-word text-ink"
         >
-          <div
-            className={cn(collapsed && 'relative overflow-hidden')}
-            style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
-          >
-            <div ref={contentRef}>
-              <Markdown text={text} />
-            </div>
-            {collapsed && (
-              <div className="absolute inset-x-0 bottom-0 flex items-end justify-center bg-linear-to-t from-surface from-35% via-surface/90 via-65% to-transparent pt-9 pb-0.5">
-                {toggleButton}
+          <div className="relative flex flex-col gap-2">
+            {overflows && (
+              <div
+                className={cn(
+                  'order-2 flex justify-center',
+                  collapsed
+                    ? 'pointer-events-none absolute inset-x-0 bottom-0 z-10 items-end bg-linear-to-t from-surface from-35% via-surface/90 via-65% to-transparent pt-9 pb-0.5'
+                    : 'items-center',
+                )}
+              >
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={`${id}-brief`}
+                  onClick={() =>
+                    setOpenForId(cur => (cur === itemId ? null : itemId))
+                  }
+                  className="pointer-events-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 type-caption text-muted-ink transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                >
+                  <span>{open ? 'Collapse' : 'Expand'}</span>
+                  <ChevronDownIcon
+                    size={12}
+                    className={cn(
+                      'transition-transform duration-(--duration-fast) ease-(--ease-out)',
+                      open && 'rotate-180',
+                    )}
+                  />
+                </button>
               </div>
             )}
-          </div>
 
-          {overflows && open && (
-            <div className="flex items-center justify-center">
-              {toggleButton}
+            <div
+              className={cn('order-1', collapsed && 'overflow-hidden')}
+              style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
+            >
+              <div ref={contentRef}>
+                <Markdown text={text} />
+              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>
