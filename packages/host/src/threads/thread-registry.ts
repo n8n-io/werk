@@ -2201,7 +2201,7 @@ export class ThreadRegistry {
       if (t.stale) this.retire(t);
       // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
       if (event.status !== 'cancelled') this.deps.onTurnFinished(threadId);
-      else this.deps.onTurnStopped?.(threadId);
+      else if (!event.withdrawn) this.deps.onTurnStopped?.(threadId);
 
       if (event.withdrawn)
         this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
