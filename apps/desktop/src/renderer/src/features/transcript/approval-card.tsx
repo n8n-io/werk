@@ -452,6 +452,7 @@ export function ApprovalBatchCard({
   // Disarm batch buttons briefly whenever new pending requests join an already-visible batch so a
   // focused Enter/Space press cannot accidentally approve an action the user has not seen yet.
   const [batchArmed, setBatchArmed] = useState(true);
+  const armTimerRef = useRef<number | null>(null);
   const seenPendingIdsRef = useRef<Set<string>>(
     new Set(items.filter(i => i.status === 'pending').map(i => i.id)),
   );
@@ -494,11 +495,23 @@ export function ApprovalBatchCard({
 
     if (!added) return;
     setBatchArmed(false);
-    const timer = window.setTimeout(() => setBatchArmed(true), CARD_ARM_MS);
-
-    return () => window.clearTimeout(timer);
+    if (armTimerRef.current !== null) window.clearTimeout(armTimerRef.current);
+    armTimerRef.current = window.setTimeout(() => {
+      armTimerRef.current = null;
+      setBatchArmed(true);
+    }, CARD_ARM_MS);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pendingKey captures pending id membership changes
   }, [pendingKey]);
+
+  useEffect(
+    () => () => {
+      if (armTimerRef.current !== null) {
+        window.clearTimeout(armTimerRef.current);
+        armTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const setNote = (value: string) => {
     setNoteState(value);
@@ -542,21 +555,24 @@ export function ApprovalBatchCard({
     const card = cardRef.current;
     const hadFocus = Boolean(card?.contains(document.activeElement));
     const remaining = pendingItems.filter(i => i.id !== id);
+    const text = !approved ? note.trim() || undefined : undefined;
 
     if (remaining.length === 0) {
       clearDraftNotes(items.map(i => i.id));
       if (hadFocus && card) focusAfterAnswer(card);
     } else if (hadFocus && card) {
-      // Move keyboard focus to the next pending row's action button before this row's buttons unmount.
+      // Move keyboard focus to the next pending row's expand toggle (not Allow) so holding Enter
+      // on Reject cannot accidentally approve remaining requests via key repeat.
       const nextId = remaining[0]!.id;
-      const nextBtn = card.querySelector<HTMLButtonElement>(
-        `button[data-row-allow="${CSS.escape(nextId)}"]`,
+      const nextToggle = card.querySelector<HTMLButtonElement>(
+        `button[data-row-toggle="${CSS.escape(nextId)}"]`,
       );
 
-      nextBtn?.focus();
+      nextToggle?.focus();
     }
 
-    onAnswer(id, approved);
+    if (text) setNote('');
+    onAnswer(id, approved, text);
   };
 
   const allowAll = () => {
@@ -678,6 +694,7 @@ export function ApprovalBatchCard({
               <div className="flex items-center gap-1.5 pr-2">
                 <button
                   type="button"
+                  data-row-toggle={item.id}
                   aria-expanded={open}
                   onClick={() => toggleRow(item.id)}
                   className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-3 py-2 text-left type-caption text-muted-ink select-none hover:text-ink"
@@ -719,7 +736,6 @@ export function ApprovalBatchCard({
                     <Button
                       variant="ghost"
                       size="sm"
-                      data-row-allow={item.id}
                       className="h-6 w-6 px-0 text-muted-ink hover:text-ink"
                       title="Allow this action"
                       aria-label={`Allow ${actionAriaSuffix}`}

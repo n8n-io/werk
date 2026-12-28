@@ -194,7 +194,7 @@ test('Always allow cascade respects noRemember gates and deny rules', async () =
         },
         {
           decision: 'allow',
-          match: {kind: 'mcp', server: 'github'},
+          match: {kind: 'mcp', server: 'github', tool: '*'},
         },
       ],
     });
