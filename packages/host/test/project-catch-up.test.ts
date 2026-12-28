@@ -440,5 +440,7 @@ it('records Catch Up outcomes for thread-started opening turns, not follow-up th
     store.thread(detached.id)?.catchUp?.outcome?.title,
     'Feature X implemented',
   );
+
   assert.equal(store.thread(followUp.id)?.catchUp?.outcome, undefined);
+  await store.flush();
 });
