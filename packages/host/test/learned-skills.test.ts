@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {
   existsSync,
   readFileSync,
@@ -566,4 +567,27 @@ test('the daily pass leaves interrupted skills alone and retires what nobody use
 
   assert.ok(later.log.includes('retired old'));
   assert.ok(!(await store.names()).includes('old'));
+});
+
+test('SkillStores migrates legacy project:<id> learned skill folders into workspace:<id> on access', async () => {
+  const {stores} = setup();
+  const wsId = 'ws-legacy-1';
+  const legacyKey = `project:${wsId}`;
+  const legacySlug = legacyKey.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60);
+  const legacyHash = createHash('sha256')
+    .update(legacyKey)
+    .digest('hex')
+    .slice(0, 8);
+
+  const legacyDir = join(stores.root, `${legacySlug}-${legacyHash}`);
+  const legacySkillDir = join(legacyDir, 'deploy-check');
+  mkdirSync(legacySkillDir, {recursive: true});
+  writeFileSync(
+    join(legacySkillDir, 'SKILL.md'),
+    '---\nname: deploy-check\ndescription: Legacy learned skill.\n---\nRun deploy check.\n',
+  );
+
+  const migrated = stores.for({kind: 'workspace', workspaceId: wsId});
+  assert.deepEqual(await migrated.names(), ['deploy-check']);
+  assert.equal(existsSync(legacyDir), false);
 });

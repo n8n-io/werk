@@ -572,10 +572,17 @@ export class UsageLedger {
 
       const before = await this.docs.version(stream);
 
-      for (const r of await this.logs.read<UsageRecord>(stream)) {
+      for (const r of await this.logs.read<UsageRecord & {projectId?: string}>(
+        stream,
+      )) {
         if (r && r.v === 1) {
+          const rec: UsageRecord =
+            !r.workspaceId && r.projectId
+              ? {...r, workspaceId: r.projectId}
+              : r;
+
           this.addTo(
-            this.withBot(r, botOf),
+            this.withBot(rec, botOf),
             cutoff,
             bucket.entries,
             bucket.hourlyEntries,

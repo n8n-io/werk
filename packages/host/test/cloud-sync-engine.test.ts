@@ -19,6 +19,7 @@ import {
   observeStorage,
 } from '../src/data/cloud-sync-engine';
 import {fileStorage} from '../src/data/file-storage';
+import {RemoteSyncWatcher} from '../src/data/remote-sync-watcher';
 import {
   buildSyncManifest,
   exportSyncMeta,
@@ -332,6 +333,47 @@ describe('CloudSyncEngine', () => {
       server.closeAllConnections?.();
       server.close();
       await rawLocal.close();
+    }
+  });
+
+  it('RemoteSyncWatcher invokes onVersionMismatch with server error message on HTTP 426', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(426, {'content-type': 'application/json'});
+      res.end(
+        JSON.stringify({error: 'Please update n8n Werk to sync with Cloud.'}),
+      );
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad addr');
+
+    let mismatchMessage: string | undefined;
+    const watcher = new RemoteSyncWatcher({
+      serverUrl: `http://127.0.0.1:${addr.port}`,
+      token: 'test-token',
+      onChange: () => {},
+      onVersionMismatch: msg => {
+        mismatchMessage = msg;
+      },
+    });
+
+    try {
+      watcher.start();
+      const deadline = Date.now() + 3_000;
+
+      while (!mismatchMessage && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 20));
+      }
+
+      assert.equal(
+        mismatchMessage,
+        'Please update n8n Werk to sync with Cloud.',
+      );
+    } finally {
+      watcher.stop();
+      server.closeAllConnections?.();
+      server.close();
     }
   });
 });

@@ -56,13 +56,18 @@ const Input = z.object({
     .max(500)
     .optional()
     .describe('search: words to look for; everything when absent.'),
-  project: z
+  workspace: z
     .string()
     .max(120)
     .optional()
     .describe(
-      'search: filter past thread hits to a project name or id (optional).',
+      'search: filter past thread hits to a workspace name or id (optional).',
     ),
+  project: z
+    .string()
+    .max(120)
+    .optional()
+    .describe('search: deprecated alias for workspace (optional).'),
   since: z
     .string()
     .max(40)
@@ -901,17 +906,18 @@ export async function memoryTools(
             .catch(() => undefined);
 
         // Search past thread transcripts alongside explicit memories when the host provides a thread index.
+        const workspaceFilter = input.workspace ?? input.project;
         const wantThreads =
           Boolean(opts.searchThreads) &&
           (Boolean(input.query) ||
-            Boolean(input.project) ||
+            Boolean(workspaceFilter) ||
             Boolean(input.since) ||
             Boolean(input.until));
 
         const threadHits = wantThreads
           ? await opts.searchThreads!({
               ...(input.query && {query: input.query}),
-              ...(input.project && {project: input.project}),
+              ...(workspaceFilter && {project: workspaceFilter}),
               ...(input.since && {since: input.since}),
               ...(input.until && {until: input.until}),
               limit: 12,

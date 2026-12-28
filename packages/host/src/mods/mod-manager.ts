@@ -5020,11 +5020,26 @@ export class ModManager {
         },
       }),
       tasks: (() => {
-        const sanitizeTask = (item: TodoItem): TodoItem => {
-          const cloned = structuredClone(item);
+        const sanitizeTask = (
+          item: TodoItem,
+        ): TodoItem & {projectId?: string | null} => {
+          const cloned = structuredClone(item) as TodoItem & {
+            projectId?: string | null;
+            thread?: TodoItem['thread'] & {projectId?: string};
+          };
 
-          if (cloned.thread && !perms.has('threads.events')) {
-            delete cloned.thread.summary;
+          if (cloned.workspaceId !== undefined) {
+            cloned.projectId = cloned.workspaceId;
+          }
+
+          if (cloned.thread) {
+            if (cloned.thread.workspaceId !== undefined) {
+              cloned.thread.projectId = cloned.thread.workspaceId;
+            }
+
+            if (!perms.has('threads.events')) {
+              delete cloned.thread.summary;
+            }
           }
 
           return cloned;
@@ -5060,7 +5075,7 @@ export class ModManager {
               sanitizeTask,
             );
           },
-          create: async (input: TodoCreateInput) => {
+          create: async (input: TodoCreateInput & {projectId?: string}) => {
             requirePerm('tasks.write');
             requirePerm('tasks.read');
 
@@ -5070,7 +5085,15 @@ export class ModManager {
               );
             }
 
-            const parsed = TodoCreateInput.parse(input);
+            const normalized =
+              input &&
+              typeof input === 'object' &&
+              input.workspaceId === undefined &&
+              input.projectId !== undefined
+                ? {...input, workspaceId: input.projectId}
+                : input;
+
+            const parsed = TodoCreateInput.parse(normalized);
 
             if (parsed.runInLoop) {
               throw new Error(
@@ -5080,7 +5103,10 @@ export class ModManager {
 
             return sanitizeTask(await this.deps.tasks.create(parsed));
           },
-          update: async (id: string, patch: Omit<TodoUpdateInput, 'id'>) => {
+          update: async (
+            id: string,
+            patch: Omit<TodoUpdateInput, 'id'> & {projectId?: string | null},
+          ) => {
             requirePerm('tasks.write');
             requirePerm('tasks.read');
 
@@ -5094,7 +5120,18 @@ export class ModManager {
               throw new Error('tasks.update: id must be a non-empty string.');
             }
 
-            const parsed = TodoUpdateInput.parse({...patch, id: id.trim()});
+            const normalizedPatch =
+              patch &&
+              typeof patch === 'object' &&
+              patch.workspaceId === undefined &&
+              patch.projectId !== undefined
+                ? {...patch, workspaceId: patch.projectId}
+                : patch;
+
+            const parsed = TodoUpdateInput.parse({
+              ...normalizedPatch,
+              id: id.trim(),
+            });
 
             return sanitizeTask(await this.deps.tasks.update(parsed));
           },

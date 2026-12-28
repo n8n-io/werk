@@ -293,6 +293,7 @@ export class CloudSyncEngine {
   /** Specific thread IDs whose single-thread remote fetch was deferred while local edits were active (drains even when event counts match). */
   private readonly pendingRefetchThreads = new Set<string>();
   private pendingRemoteResync = false;
+  private remoteChangeErrored = false;
   /** Last synced event count per thread ID, so intentional earlier-message rewrites sync without erasing concurrent newer events. */
   private readonly syncedThreadCounts = new Map<string, number>();
   /** Tracks local SHA-256 hashes of blobs known to match Cloud so unchanged local files are never treated as conflicts. */
@@ -423,6 +424,7 @@ export class CloudSyncEngine {
         // timer so it cannot start a duplicate initial sync or be cancelled by initialSync finishing.
         this.watcher?.stop();
         this.watcher = undefined;
+        this.remoteChangeErrored = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
 
@@ -440,7 +442,36 @@ export class CloudSyncEngine {
             ) {
               void this.flushDirty();
             } else if (this.initialSyncDone) {
-              this.opts.onState('idle');
+              void this.handleRemoteChange('all');
+            }
+          }, RETRY_BASE_MS);
+
+          this.watcherRetryTimer.unref?.();
+        }
+      },
+      onVersionMismatch: message => {
+        // RemoteSyncWatcher stops itself on 426 / version skew; surface the error and retry on a timer
+        // so live sync recovers automatically once a rolling server deploy completes.
+        this.watcher?.stop();
+        this.watcher = undefined;
+        this.remoteChangeErrored = true;
+        this.opts.onState('error', message);
+
+        if (!this.stopped && !this.watcherRetryTimer) {
+          this.watcherRetryTimer = setTimeout(() => {
+            this.watcherRetryTimer = undefined;
+            if (this.stopped) return;
+            this.startWatcher();
+
+            if (!this.initialSyncDone && !this.initialSyncRunning) {
+              void this.runInitialSync();
+            } else if (
+              this.initialSyncDone &&
+              (this.dirtyMeta || this.dirtyThreads.size > 0)
+            ) {
+              void this.flushDirty();
+            } else if (this.initialSyncDone) {
+              void this.handleRemoteChange('all');
             }
           }, RETRY_BASE_MS);
 
@@ -1220,16 +1251,28 @@ export class CloudSyncEngine {
       }
 
       await this.opts.onRemoteApplied(scope);
+
+      if (this.remoteChangeErrored && !this.stopped) {
+        this.remoteChangeErrored = false;
+        this.resetRetry();
+        if (!this.watcher) this.startWatcher();
+
+        if (!this.flushRunning && !this.initialSyncRunning) {
+          this.opts.onState('idle');
+        }
+      }
     } catch (err) {
       if (this.stopped || isAbortError(err)) return;
 
       if (err instanceof HttpStatusError && err.status === 401) {
         this.pendingRemoteResync = true;
+        this.remoteChangeErrored = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
         this.scheduleRetry();
       } else if (err instanceof HttpStatusError && err.status === 426) {
         this.pendingRemoteResync = true;
+        this.remoteChangeErrored = true;
         this.opts.onState('error', err.message);
         this.scheduleRetry();
       }

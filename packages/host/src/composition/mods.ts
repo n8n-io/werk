@@ -356,7 +356,8 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
 
         return items.filter(item => {
           if (filter.source && item.source !== filter.source) return false;
-          if (filter.projectId && item.workspaceId !== filter.projectId)
+          const targetWorkspaceId = filter.workspaceId ?? filter.projectId;
+          if (targetWorkspaceId && item.workspaceId !== targetWorkspaceId)
             return false;
           if (
             filter.completed !== undefined &&

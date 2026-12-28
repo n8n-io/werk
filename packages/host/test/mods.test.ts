@@ -3418,3 +3418,109 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
 
   await h.manager.stop();
 });
+
+test('Mod Tasks API supports workspaceId and deprecated projectId aliases across list, create, update, and returned items', async () => {
+  const wsDir = makeTempDir();
+
+  const items: Array<
+    NonNullable<ReturnType<NonNullable<ModManagerDeps['tasks']>['get']>>
+  > = [];
+
+  const caps = {} as NonNullable<
+    ReturnType<NonNullable<ModManagerDeps['tasks']>['get']>
+  >['capabilities'];
+
+  const h = await createHarness(
+    [{workspaceId: 'ws-1', workspaceName: 'WS 1', dir: wsDir}],
+    {
+      tasks: {
+        list: filter =>
+          items.filter(it => {
+            const target = filter?.workspaceId ?? filter?.projectId;
+
+            return !target || it.workspaceId === target;
+          }),
+        get: id => items.find(it => it.id === id),
+        forThread: () => [],
+        create: async input => {
+          const item = {
+            id: 't1',
+            source: 'local' as const,
+            title: input.title,
+            workspaceId: input.workspaceId,
+            completed: false,
+            plannedFor: null,
+            checklist: [],
+            createdAt: 1,
+            updatedAt: 1,
+            capabilities: caps,
+          };
+
+          items.push(item);
+
+          return item;
+        },
+        update: async input => {
+          const item = items.find(it => it.id === input.id)!;
+
+          if (input.workspaceId !== undefined) {
+            item.workspaceId = input.workspaceId ?? undefined;
+          }
+
+          return item;
+        },
+        linkThread: async () => items[0]!,
+        unlinkThread: async () => items[0]!,
+      },
+    },
+  );
+
+  const modDir = join(h.userDir, 'task-compat');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'task-compat',
+      name: 'Task Compat',
+      description: 'Tests Mod Tasks workspaceId/projectId compat',
+      host: 'host.mjs',
+      permissions: ['tasks.read', 'tasks.write'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('roundtrip', async () => {
+          const created = await ctx.tasks.create({title: 'Legacy create', projectId: 'ws-1'});
+          const updated = await ctx.tasks.update(created.id, {projectId: 'ws-2'});
+          const byWs = ctx.tasks.list({workspaceId: 'ws-2'});
+          const byProj = ctx.tasks.list({projectId: 'ws-2'});
+          return {created, updated, byWs, byProj};
+        });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  const out = (await h.manager.callRpc(
+    'task-compat',
+    'roundtrip',
+    undefined,
+  )) as {
+    created: {workspaceId?: string; projectId?: string};
+    updated: {workspaceId?: string; projectId?: string};
+    byWs: Array<{id: string}>;
+    byProj: Array<{id: string}>;
+  };
+
+  assert.equal(out.created.workspaceId, 'ws-1');
+  assert.equal(out.created.projectId, 'ws-1');
+  assert.equal(out.updated.workspaceId, 'ws-2');
+  assert.equal(out.updated.projectId, 'ws-2');
+  assert.equal(out.byWs.length, 1);
+  assert.equal(out.byProj.length, 1);
+
+  await h.manager.stop();
+});

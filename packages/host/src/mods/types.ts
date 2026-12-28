@@ -31,6 +31,8 @@ import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 /** Filter passed to `ctx.tasks.list(filter?)`. */
 export interface ModTaskFilter {
   source?: TodoSourceId;
+  workspaceId?: string;
+  /** @deprecated Use workspaceId */
   projectId?: string;
   threadId?: string;
   completed?: boolean;
@@ -239,6 +241,8 @@ export interface ModThreadInfo {
   id: string;
   title: string;
   workspaceId: string;
+  /** @deprecated Use workspaceId */
+  projectId?: string;
   branch?: string;
   running: boolean;
   updatedAt: number;
@@ -591,13 +595,45 @@ export interface HostModContext {
   };
   /** Read, create, update, and link Werk tasks across connected sources. Read needs `tasks.read`; writes need `tasks.write`. */
   readonly tasks: {
-    list(filter?: ModTaskFilter): TodoItem[];
-    get(id: string): TodoItem | undefined;
-    forThread(threadId: string): TodoItem[];
-    create(input: TodoCreateInput): Promise<TodoItem>;
-    update(id: string, patch: Omit<TodoUpdateInput, 'id'>): Promise<TodoItem>;
-    linkThread(taskId: string, threadId: string): Promise<TodoItem>;
-    unlinkThread(taskId: string): Promise<TodoItem>;
+    list(filter?: ModTaskFilter): (TodoItem & {
+      /** @deprecated Use workspaceId */ projectId?: string | null;
+    })[];
+    get(id: string):
+      | (TodoItem & {
+          /** @deprecated Use workspaceId */ projectId?: string | null;
+        })
+      | undefined;
+    forThread(threadId: string): (TodoItem & {
+      /** @deprecated Use workspaceId */ projectId?: string | null;
+    })[];
+    create(
+      input: TodoCreateInput & {
+        /** @deprecated Use workspaceId */
+        projectId?: string;
+      },
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
+    update(
+      id: string,
+      patch: Omit<TodoUpdateInput, 'id'> & {
+        /** @deprecated Use workspaceId */
+        projectId?: string | null;
+      },
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
+    linkThread(
+      taskId: string,
+      threadId: string,
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
+    unlinkThread(
+      taskId: string,
+    ): Promise<
+      TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
+    >;
     onChange(fn: () => void | Promise<void>): () => void;
   };
   readonly log: {

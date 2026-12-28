@@ -76,6 +76,21 @@ function memorySearchText(entry: MemoryEntry): string {
  * search. On first access for an account, idempotently migrates any existing entries/proposals from
  * `documents['memory/memory.json']` into the tables.
  */
+function normalizeRevision(r: MemoryRevision): MemoryRevision {
+  const before = r.before
+    ? {
+        ...r.before,
+        scope: normalizeMemoryScope(r.before.scope) ?? r.before.scope,
+      }
+    : null;
+
+  const after = r.after
+    ? {...r.after, scope: normalizeMemoryScope(r.after.scope) ?? r.after.scope}
+    : null;
+
+  return before === r.before && after === r.after ? r : {...r, before, after};
+}
+
 export class PgMemoryStore implements MemoryStore {
   private readonly listeners = new Set<() => void>();
   private migrated: Promise<void> | null = null;
@@ -516,9 +531,9 @@ export class PgMemoryStore implements MemoryStore {
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {
-    return (await this.logs.read<MemoryRevision>(HISTORY_LOG)).filter(
-      r => r.entryId === entryId,
-    );
+    return (await this.logs.read<MemoryRevision>(HISTORY_LOG))
+      .filter(r => r.entryId === entryId)
+      .map(normalizeRevision);
   }
 
   async changes(query: MemoryChangesQuery = {}): Promise<MemoryRevision[]> {
@@ -528,6 +543,7 @@ export class PgMemoryStore implements MemoryStore {
     return (await this.logs.read<MemoryRevision>(HISTORY_LOG))
       .filter(r => r.at >= since)
       .filter(r => !query.actor || r.actor === query.actor)
+      .map(normalizeRevision)
       .filter(r => {
         const e = r.after ?? r.before;
 
