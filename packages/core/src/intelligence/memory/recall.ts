@@ -476,44 +476,173 @@ const JS_METHODS = new Set([
 /** Extracts file paths targeted by `fs.edit` / `fs.write` / `fs.multiEdit` / `fs.batchEdit` in a `run_script` body. */
 function extractScriptWritePaths(code: string): string[] {
   const paths: string[] = [];
+  const masked = maskScriptLiterals(code);
 
-  for (const m of code.matchAll(
-    /\bfs\.(?:edit|write|multiEdit)\s*\(\s*(['"`])([^'"`\n]+)\1/g,
-  )) {
-    if (m[2]) paths.push(m[2]);
+  for (const m of masked.matchAll(/\bfs\.(?:edit|write|multiEdit)\s*\(/g)) {
+    const tail = code.slice((m.index ?? 0) + m[0].length);
+    const pathMatch = /^\s*(['"`])([^'"`\n]+)\1/.exec(tail);
+    if (pathMatch?.[2]) paths.push(pathMatch[2]);
   }
 
-  if (/\bfs\.batchEdit\s*\(/.test(code)) {
-    for (const m of code.matchAll(/\bpath\s*:\s*(['"`])([^'"`\n]+)\1/g)) {
-      if (m[2]) paths.push(m[2]);
+  if (/\bfs\.batchEdit\s*\(/.test(masked)) {
+    for (const m of masked.matchAll(/\bpath\s*:/g)) {
+      const tail = code.slice((m.index ?? 0) + m[0].length);
+      const pathMatch = /^\s*(['"`])([^'"`\n]+)\1/.exec(tail);
+      if (pathMatch?.[2]) paths.push(pathMatch[2]);
     }
   }
 
   return paths;
 }
 
+/**
+ * Replaces JS comments and string/template literal interiors with spaces while preserving indices.
+ * Executable `${...}` interpolations inside template literals are left unmasked so nested `sh(...)`
+ * or `fs.write(...)` calls are still detected.
+ */
+function maskScriptLiterals(code: string): string {
+  const out: string[] = [];
+  let i = 0;
+
+  const scanTemplate = () => {
+    out[i++] = '`';
+
+    while (i < code.length) {
+      const c = code[i]!;
+
+      if (c === '\\' && i + 1 < code.length) {
+        out[i++] = ' ';
+        out[i++] = ' ';
+        continue;
+      }
+
+      if (c === '`') {
+        out[i++] = '`';
+
+        return;
+      }
+
+      if (c === '$' && code[i + 1] === '{') {
+        out[i++] = '$';
+        out[i++] = '{';
+        scanCode(1);
+        continue;
+      }
+
+      out[i] = c === '\n' ? '\n' : ' ';
+      i++;
+    }
+  };
+
+  const scanCode = (braceDepth: number) => {
+    let depth = braceDepth;
+
+    while (i < code.length) {
+      const ch = code[i]!;
+      const next = code[i + 1];
+
+      if (ch === '/' && next === '/') {
+        while (i < code.length && code[i] !== '\n') out[i++] = ' ';
+        continue;
+      }
+
+      if (ch === '/' && next === '*') {
+        out[i++] = ' ';
+        out[i++] = ' ';
+
+        while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) {
+          out[i] = code[i] === '\n' ? '\n' : ' ';
+          i++;
+        }
+
+        if (i < code.length) {
+          out[i++] = ' ';
+          out[i++] = ' ';
+        }
+
+        continue;
+      }
+
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        out[i++] = quote;
+
+        while (i < code.length) {
+          const c = code[i]!;
+
+          if (c === '\\' && i + 1 < code.length) {
+            out[i++] = ' ';
+            out[i++] = ' ';
+            continue;
+          }
+
+          if (c === quote) {
+            out[i++] = quote;
+            break;
+          }
+
+          out[i] = c === '\n' ? '\n' : ' ';
+          i++;
+        }
+
+        continue;
+      }
+
+      if (ch === '`') {
+        scanTemplate();
+        continue;
+      }
+
+      out[i++] = ch;
+
+      if (braceDepth > 0) {
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) return;
+        }
+      }
+    }
+  };
+
+  scanCode(0);
+
+  return out.join('');
+}
+
 /** Extracts shell commands passed to `sh('...')` or `sh(['git', 'commit', ...])` in a `run_script` body. */
 function extractScriptCommands(code: string): string[] {
   const cmds: string[] = [];
+  const masked = maskScriptLiterals(code);
 
-  for (const m of code.matchAll(
-    /\bsh\s*\(\s*(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`)/g,
-  )) {
-    const cmd = m[1] ?? m[2] ?? m[3];
-    if (cmd) cmds.push(cmd);
-  }
+  for (const m of masked.matchAll(/\bsh\s*\(/g)) {
+    const argStart = (m.index ?? 0) + m[0].length;
+    const tail = code.slice(argStart);
+    const strMatch =
+      /^\s*(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`)/.exec(
+        tail,
+      );
 
-  for (const m of code.matchAll(/\bsh\s*\(\s*\[([^\]]*)\]/g)) {
-    const parts: string[] = [];
-
-    for (const tok of m[1]!.matchAll(
-      /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`/g,
-    )) {
-      const part = tok[1] ?? tok[2] ?? tok[3];
-      if (part) parts.push(part);
+    if (strMatch) {
+      const cmd = strMatch[1] ?? strMatch[2] ?? strMatch[3];
+      if (cmd) cmds.push(cmd);
+      continue;
     }
 
-    if (parts.length) cmds.push(parts.join(' '));
+    const arrMatch = /^\s*\[([^\]]*)\]/.exec(tail);
+
+    if (arrMatch) {
+      const parts: string[] = [];
+
+      for (const tok of arrMatch[1]!.matchAll(
+        /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`/g,
+      )) {
+        const part = tok[1] ?? tok[2] ?? tok[3];
+        if (part) parts.push(part);
+      }
+
+      if (parts.length) cmds.push(parts.join(' '));
+    }
   }
 
   return cmds;

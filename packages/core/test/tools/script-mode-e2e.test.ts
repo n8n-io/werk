@@ -17,10 +17,23 @@ import {
   ok,
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
+import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
+import {
+  isMissingPathError,
+  sliceLineRanges,
+} from '../../src/control/capabilities/tools/script/fs-helpers.ts';
+import {
+  INLINE_OUTPUT_BUDGET,
+  formatBudgetedScriptOutput,
+} from '../../src/control/capabilities/tools/script/output.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {harnessTools} from '../../src/harness/tools.ts';
 import {memoryTools} from '../../src/index.ts';
+import {
+  momentsOf,
+  preActionSubject,
+} from '../../src/intelligence/memory/recall.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 const USER_SCOPE: MemoryScope = {kind: 'user'};
@@ -378,6 +391,7 @@ test('E2E #5: fs.search supports contextLines and suggests literal:true on inval
     res?.ok,
     `expected contextLines search to work, got: ${res?.output}`,
   );
+
   const {hits, regexErr} = JSON.parse(res!.output).result;
   assert.equal(hits.length, 1);
   assert.ok(
@@ -457,6 +471,7 @@ test('E2E #7: run_script supports raw files map to avoid template-literal escapi
     res?.ok,
     `expected files map write to succeed, got: ${res?.output}`,
   );
+
   assert.equal(
     readFileSync(path.join(dir, 'src/Snippet.tsx'), 'utf8'),
     tsxBody,
@@ -577,4 +592,330 @@ test('E2E #9: persistent state survives across turns and fs.batchEdit reports pa
 
   const r2 = JSON.parse(outputs.get('turn2_reuse')!.output);
   assert.deepEqual(r2.result, {count: 3, max: 30});
+});
+
+test('E2E #10: fs.search {optional: true} returns [] for missing paths in normal and filesOnly modes', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    writeFileSync(path.join(dir, 'hello.ts'), 'export const greeting = 1;\n');
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'optional search',
+        code: [
+          'const [missing, missingFiles, found] = await Promise.all([',
+          "  fs.search('foo', 'does/not/exist', {optional: true}),",
+          "  fs.search('foo', 'does/not/exist', {filesOnly: true, optional: true}),",
+          "  fs.search('greeting', 'hello.ts', {optional: true}),",
+          ']);',
+          'let threw = false;',
+          "try { await fs.search('foo', 'does/not/exist'); } catch { threw = true; }",
+          'return {missing, missingFiles, foundCount: found.length, threw};',
+        ].join('\n'),
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({approved: undefined}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const parsed = JSON.parse(res.output).result;
+    assert.deepEqual(parsed.missing, []);
+    assert.deepEqual(parsed.missingFiles, []);
+    assert.equal(parsed.foundCount, 1);
+    assert.equal(parsed.threw, true);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('E2E #11: oversized multi-key return produces structured previewText preserving all keys and saves unclipped value in state._last', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const sharedState: Record<string, unknown> = Object.create(null);
+    const tool = runScriptTool({state: sharedState});
+    const r1 = await tool.run(
+      {
+        title: 'big multi-key return',
+        code: [
+          "log('finished reading 3 large files');",
+          'return {',
+          '  summary: {count: 3, ok: true},',
+          "  fileA: 'A'.repeat(16000),",
+          "  fileB: 'B'.repeat(16000),",
+          "  fileC: 'C'.repeat(16000),",
+          '};',
+        ].join('\n'),
+      },
+      {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+    );
+
+    assert.equal(r1.ok, true, r1.output);
+    assert.ok(r1.meta?.spill?.previewText, 'expected structured previewText');
+    assert.ok(
+      r1.meta!.spill!.previewText!.length < 24_000,
+      'previewText should stay under 24KB',
+    );
+    const preview = JSON.parse(r1.meta!.spill!.previewText!);
+    assert.deepEqual(preview.result.summary, {count: 3, ok: true});
+    assert.ok(
+      'fileA' in preview.result &&
+        'fileB' in preview.result &&
+        'fileC' in preview.result,
+    );
+    assert.deepEqual(preview.logs, ['finished reading 3 large files']);
+    assert.equal(preview.meta.truncated.savedInState, 'state._last');
+
+    // Reconstruct runScriptTool with same sharedState (simulates Session.reloadTools())
+    const reloaded = runScriptTool({state: sharedState});
+    const r2 = await reloaded.run(
+      {
+        title: 'read state._last after reload',
+        code: 'return {lenC: state._last.fileC.length};',
+      },
+      {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+    );
+
+    assert.equal(r2.ok, true, r2.output);
+    assert.equal(JSON.parse(r2.output).result.lenC, 16000);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('E2E #12: fs.search contextLines isolates multi-match context in the same file (no cross-match leakage)', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const lines = [
+      'line 1 alpha',
+      'line 2 NEEDLE first',
+      'line 3 after-first',
+      'line 4 middle-a',
+      'line 5 middle-b',
+      'line 6 middle-c',
+      'line 7 middle-d',
+      'line 8 middle-e',
+      'line 9 before-second',
+      'line 10 NEEDLE second',
+      'line 11 after-second',
+      'line 12 NEEDLE third-adjacent',
+      'line 13 tail',
+    ];
+
+    writeFileSync(path.join(dir, 'multi.txt'), lines.join('\n') + '\n');
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'multi-match context',
+        code: "return await fs.search('NEEDLE', 'multi.txt', {contextLines: 1});",
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({approved: undefined}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const matches = JSON.parse(res.output).result as Array<{
+      line: number;
+      context?: string;
+    }>;
+    assert.equal(matches.length, 3);
+    assert.equal(matches[0]!.line, 2);
+    assert.ok(matches[0]!.context!.includes('1|line 1 alpha'));
+    assert.ok(matches[0]!.context!.includes('3|line 3 after-first'));
+    assert.ok(
+      !matches[0]!.context!.includes('before-second'),
+      'match 1 must not steal match 2 before-context',
+    );
+    assert.equal(matches[1]!.line, 10);
+    assert.ok(matches[1]!.context!.includes('9|line 9 before-second'));
+    assert.ok(matches[1]!.context!.includes('11|line 11 after-second'));
+    assert.equal(matches[2]!.line, 12);
+    assert.ok(matches[2]!.context!.includes('11|line 11 after-second'));
+    assert.ok(matches[2]!.context!.includes('13|line 13 tail'));
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('E2E #13: output budgeting handles wide objects, Buffer/Uint8Array, cycles, BigInt, and oversized logs safely', () => {
+  // Wide object (500 keys x 200 chars)
+  const wide: Record<string, string> = {};
+  for (let i = 0; i < 500; i++) wide[`key_${i}`] = 'x'.repeat(200);
+  const wideOut = formatBudgetedScriptOutput({
+    result: wide,
+    meta: {calls: 1, durationMs: 5},
+  });
+  assert.ok(
+    wideOut.previewText,
+    'wide object should produce structured previewText',
+  );
+  assert.ok(
+    wideOut.previewText.length <= INLINE_OUTPUT_BUDGET,
+    `preview too big: ${wideOut.previewText.length}`,
+  );
+  assert.doesNotThrow(() => JSON.parse(wideOut.previewText!));
+
+  // Buffer + circular + BigInt + Error
+  const cyclic: Record<string, unknown> = {
+    buf: Buffer.alloc(50_000, 65),
+    big: 12345678901234567890n,
+    err: new Error('boom'),
+  };
+
+  cyclic.self = cyclic;
+  const specialOut = formatBudgetedScriptOutput({
+    result: cyclic,
+    meta: {calls: 1, durationMs: 2},
+  });
+  assert.equal(specialOut.previewText, undefined);
+  const parsed = JSON.parse(specialOut.rawText);
+  assert.equal(parsed.result.buf, '[Buffer 50000 bytes]');
+  assert.equal(parsed.result.big, '12345678901234567890n');
+  assert.equal(parsed.result.self, '[Circular]');
+  assert.equal(parsed.result.err.message, 'boom');
+
+  // Oversized logs without a result must NOT claim full value is in state._last
+  const logOut = formatBudgetedScriptOutput({
+    result: undefined,
+    logs: ['L'.repeat(30_000)],
+    meta: {calls: 1, durationMs: 2},
+  });
+  assert.ok(logOut.previewText, 'oversized logs should produce previewText');
+  const logPreview = JSON.parse(logOut.previewText!);
+  assert.equal(logPreview.meta.truncated.savedInState, undefined);
+});
+
+test('E2E #14: isMissingPathError rejects command-not-found and sliceLineRanges validates bounds', () => {
+  assert.equal(
+    isMissingPathError('rg: No such file or directory (os error 2)'),
+    true,
+  );
+  assert.equal(isMissingPathError('/bin/sh: rg: command not found'), false);
+  assert.equal(isMissingPathError('env: rg: No such file or directory'), false);
+  const content = 'a\nb\nc\n';
+  assert.throws(
+    () => sliceLineRanges(content, [[5, 2]], true),
+    /end \(2\) < start \(5\)/,
+  );
+  assert.throws(
+    () => sliceLineRanges(content, [[Number.NaN, 2]], true),
+    /finite/,
+  );
+  const pastEof = sliceLineRanges(content, [[10, 20]], true);
+  assert.deepEqual(pastEof, [{start: 10, end: 9, text: ''}]);
+});
+
+test('E2E #15: recall masking preserves template-literal interpolations and ignores commented/string fs.write', () => {
+  const interp = preActionSubject([
+    {
+      tool: 'run_script',
+      input: {code: 'const x = `${await sh("git commit -m hi")}`;'},
+    },
+  ]);
+
+  assert.ok(
+    interp.moments.includes('commit'),
+    'interpolated sh(git commit) must still trigger commit recall',
+  );
+
+  const commentedOnly = momentsOf([
+    {
+      tool: 'run_script',
+      input: {
+        code: [
+          "// fs.write('commented.tsx', 'x')",
+          "const s = \"fs.write('in-string.tsx', 'x')\";",
+        ].join('\n'),
+      },
+    },
+  ]);
+
+  assert.ok(
+    !commentedOnly.includes('ui-edit'),
+    'commented/string fs.write(.tsx) must not trigger ui-edit',
+  );
+  const realWrite = momentsOf([
+    {
+      tool: 'run_script',
+      input: {code: "await fs.write('src/real.tsx', 'export const a = 1;');"},
+    },
+  ]);
+
+  assert.ok(
+    realWrite.includes('ui-edit'),
+    'real fs.write(.tsx) must trigger ui-edit',
+  );
+});
+
+test('E2E #16: Session.reloadTools() preserves run_script state via ctx.scriptState on the production scriptModeProvider path', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    let reloads = 0;
+    const steps = [
+      callsStep([
+        'run_script',
+        {title: 'seed state', code: "state.answer = 42; return 'seeded';"},
+        'c1',
+      ]),
+      textStep('Turn 1 done'),
+      callsStep([
+        'run_script',
+        {
+          title: 'read state after reload',
+          code: 'return {answer: state.answer};',
+        },
+        'c2',
+      ]),
+      textStep('Turn 2 done'),
+    ];
+
+    let stepIdx = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => steps[stepIdx++] ?? textStep('done'),
+    });
+
+    const outputs: string[] = [];
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'yolo',
+      watchWorkspace: false,
+      onEvent: ev => {
+        if (ev.type === 'tool.finished' && ev.output) outputs.push(ev.output);
+      },
+      loadTools: async () => {
+        reloads++;
+
+        // Simulates production harnessTools() / scriptModeProvider() creating a fresh runScriptTool()
+        return {tools: {run_script: runScriptTool()}};
+      },
+    });
+
+    await session.handle({type: 'session.message', text: 'turn 1'});
+    await session.settled();
+    session.reloadTools();
+    await session.handle({type: 'session.message', text: 'turn 2'});
+    await session.settled();
+    assert.ok(
+      reloads >= 2,
+      `expected reloadTools to recreate run_script, got ${reloads}`,
+    );
+    assert.ok(
+      outputs.some(o => o.includes('"answer":42')),
+      `state lost after reloadTools: ${outputs.join(' | ')}`,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

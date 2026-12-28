@@ -22,6 +22,9 @@ import {
 } from '@n8n-werk/protocol';
 import {z} from 'zod';
 
+/** Higher cap for pre-step pauses so all relevant rules surface in one pause instead of re-pausing on retry. */
+const RECALL_PER_PRE_STEP = 10;
+
 import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import {
   MEMORY_CONTEXT_CHARS,
@@ -535,7 +538,14 @@ export async function memoryTools(
           // therefore contain a newer correction (or undo) than the turn started with.
           return (latest.get(id) ?? toldThisTurn.get(id)) !== key;
         })
-        .slice(0, moment === 'turn' ? RECALL_PER_TURN : RECALL_PER_STEP);
+        .slice(
+          0,
+          moment === 'turn'
+            ? RECALL_PER_TURN
+            : moment === 'pre-step'
+              ? RECALL_PER_PRE_STEP
+              : RECALL_PER_STEP,
+        );
 
       if (!picked.length) return undefined;
 

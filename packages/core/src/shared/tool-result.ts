@@ -13,6 +13,8 @@ export interface ToolSpillHint {
   force?: boolean;
   /** Override the default inline threshold before spilling to disk. */
   maxChars?: number;
+  /** Optional structured preview to return instead of a raw character slice when spilled. */
+  previewText?: string;
 }
 
 /** Structured metadata produced by a tool for harness internals (never sent to the model). */

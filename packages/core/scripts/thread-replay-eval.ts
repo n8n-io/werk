@@ -55,42 +55,64 @@ function loadDotEnvLocal(repoRoot: string): Record<string, string> {
   return out;
 }
 
+type ThreadTier = 'short' | 'long';
+
 interface ReplayThread {
   id: string;
+  tier: ThreadTier;
   title: string;
-  prompt: string;
+  prompts: string[];
   needsEdits?: boolean;
 }
 
 const THREADS: ReplayThread[] = [
   {
     id: 'e1deb08e',
+    tier: 'short',
     title: 'Upgrade to faster CI machines',
-    prompt: 'are we able to get faster machines for our CI?',
-  },
-  {
-    id: '3355f343',
-    title: 'Simplify cloud signup and data sync',
-    prompt:
-      'the cloud sign up and data sync is a very confusing flow. Can we figure out how we can make it simpler?',
+    prompts: ['are we able to get faster machines for our CI?'],
   },
   {
     id: 'ac66964a',
+    tier: 'short',
     title: 'Workspaces vs Projects cleanup',
-    prompt:
+    prompts: [
       'workspaces were called projects before, but now we have a new projects feature. Can we cleanup the old projects and rename them to workspaces?',
+    ],
   },
   {
     id: 'b72578c0',
+    tier: 'short',
     title: 'Review PR #220 for slop & UX',
-    prompt:
+    prompts: [
       'review this for slop, ensure that UI is great, UX is perfect and ensure that we are handling this hollistically - https://github.com/n8n-io/werk/pull/220',
+    ],
   },
   {
-    id: 'f0b87333',
+    id: '3355f343-long',
+    tier: 'long',
+    title: 'Cloud signup & sync (2-turn deep architecture)',
+    prompts: [
+      'the cloud sign up and data sync is a very confusing flow. Can we figure out how we can make it simpler?',
+      'Now give me the exact file-by-file simplification plan with concrete function names, state transitions, and edge cases for offline mode, token expiry, and existing synced users.',
+    ],
+  },
+  {
+    id: '091f4aa9-long',
+    tier: 'long',
+    title: 'Memory save & recall pipeline (2-turn debug)',
+    prompts: [
+      'Memory saving keeps failing or getting stuck in weird states. Trace the full memory save, proposal, approval, and recall pipeline across core, host, and desktop and identify every concrete failure mode.',
+      'Now check the existing memory tests across the repo and tell me which of those failure modes are untested, with exact file paths and test cases to add.',
+    ],
+  },
+  {
+    id: 'f0b87333-long',
+    tier: 'long',
     title: 'Holistic RTL language support (#331)',
-    prompt:
+    prompts: [
       'lets address this hollistically for all RTL languages - https://github.com/n8n-io/werk/issues/331',
+    ],
     needsEdits: true,
   },
 ];
@@ -154,6 +176,7 @@ interface CallLog {
 
 interface ThreadMetrics {
   id: string;
+  tier: ThreadTier;
   title: string;
   finished: boolean;
   scriptCalls: number;
@@ -217,8 +240,13 @@ async function main() {
   const coreRoot = args['core-root']
     ? path.resolve(repoRoot, args['core-root'])
     : repoRoot;
+
   const label = args.label ?? 'run';
   const filter = args.filter;
+  const tier = (args.tier ?? 'all') as 'short' | 'long' | 'all';
+  const wsRef = args['ws-ref'] ?? 'bd307055e';
+  const modelId = args.model ?? 'vertex/gemini-4-neon';
+  const effort = args.effort ?? 'medium';
   const savePath = args.save;
   const comparePath = args.compare;
   const concurrency = Math.max(1, Number(args.concurrency ?? '3'));
@@ -233,12 +261,15 @@ async function main() {
   const coreIndexUrl = pathToFileURL(
     path.join(coreRoot, 'packages/core/src/index.ts'),
   ).href;
+
   const providersUrl = pathToFileURL(
     path.join(coreRoot, 'packages/core/src/control/capabilities/providers.ts'),
   ).href;
+
   const harnessToolsUrl = pathToFileURL(
     path.join(coreRoot, 'packages/core/src/harness/tools.ts'),
   ).href;
+
   const resolveModelUrl = pathToFileURL(
     path.join(
       coreRoot,
@@ -259,20 +290,27 @@ async function main() {
   const {resolveModel} = resolveMod;
 
   const modelConfig = {
-    id: 'bifrost/vertex/gemini-4-neon',
+    id: `bifrost/${modelId}`,
     source: 'catalog',
     providerId: 'bifrost',
     providerName: 'Bifrost',
-    modelId: 'vertex/gemini-4-neon',
-    name: 'Gemini 4 Neon',
+    modelId,
+    name: modelId,
     adapter: 'openai-compatible',
     baseURL: 'https://bifrost.n8n.cloud',
     envKey: 'BIFROST_API_KEY',
     contextWindow: 1048576,
     contextLimit: 200000,
     maxOutput: 65536,
-    reasoning: {via: 'effort', levels: ['low', 'medium', 'high', 'xhigh']},
-    effort: 'medium',
+    ...(effort !== 'none'
+      ? {
+          reasoning: {
+            via: 'effort',
+            levels: ['low', 'medium', 'high', 'xhigh'],
+          },
+          effort,
+        }
+      : {}),
   };
 
   const resolved = resolveModel(modelConfig, {}, process.env);
@@ -283,14 +321,17 @@ async function main() {
         .map(s => s.trim().toLowerCase())
         .filter(Boolean)
     : [];
+
+  const tierFiltered =
+    tier === 'all' ? THREADS : THREADS.filter(t => t.tier === tier);
   const selected = filterParts.length
-    ? THREADS.filter(t =>
+    ? tierFiltered.filter(t =>
         filterParts.some(
           f =>
             t.id.toLowerCase().includes(f) || t.title.toLowerCase().includes(f),
         ),
       )
-    : THREADS;
+    : tierFiltered;
 
   console.error(
     `[${label}] Running ${selected.length} real threads using core=${coreRoot} model=${modelConfig.id} effort=${modelConfig.effort} concurrency=${concurrency}`,
@@ -300,9 +341,11 @@ async function main() {
     const wsDir = mkdtempSync(
       path.join(tmpdir(), `werk-replay-${label}-${t.id}-`),
     );
+
     const start = performance.now();
     const metrics: ThreadMetrics = {
       id: t.id,
+      tier: t.tier,
       title: t.title,
       finished: false,
       scriptCalls: 0,
@@ -330,7 +373,7 @@ async function main() {
 
     try {
       rmSync(wsDir, {recursive: true, force: true});
-      execFileSync('git', ['worktree', 'add', '--detach', wsDir, 'HEAD'], {
+      execFileSync('git', ['worktree', 'add', '--detach', wsDir, wsRef], {
         cwd: repoRoot,
         stdio: 'pipe',
       });
@@ -341,6 +384,7 @@ async function main() {
             path.join(repoRoot, 'node_modules'),
             path.join(wsDir, 'node_modules'),
           );
+
           symlinkSync(
             path.join(repoRoot, 'packages/core/node_modules'),
             path.join(wsDir, 'packages/core/node_modules'),
@@ -369,7 +413,9 @@ async function main() {
         string,
         {tool: string; title: string; code: string}
       >();
+
       let currentAnswer = '';
+      let lastTurnStatus = '';
 
       const session = new Session({
         model: resolved.model,
@@ -398,7 +444,7 @@ async function main() {
                 metrics.usedState++;
 
               if (
-                /sh\s*\([^)]*\b(?:cat|head|tail|sed|awk|rg|grep|python3?\s+-c|node\s+-e)\b/.test(
+                /\bsh\s*\([^)]*\b(?:cat|head|tail|sed|awk|rg|grep|python3?\s+-c|node\s+-e)\b/.test(
                   code,
                 )
               ) {
@@ -441,10 +487,12 @@ async function main() {
                     meta?: {calls?: number};
                     failedEdits?: unknown[];
                   };
+
                   callsCount =
                     typeof parsed.meta?.calls === 'number'
                       ? parsed.meta.calls
                       : null;
+
                   if (parsed.meta?.calls === 1) metrics.singleOpCalls++;
                   if (Array.isArray(parsed.failedEdits))
                     metrics.failedEdits += parsed.failedEdits.length;
@@ -493,24 +541,36 @@ async function main() {
               0,
               (s.inputTokens ?? 0) - (s.cacheReadTokens ?? 0),
             );
+
             metrics.reasoningTokens += s.reasoningTokens ?? 0;
             metrics.costUsd += s.cost ?? 0;
           } else if (ev.type === 'turn.finished') {
+            lastTurnStatus = ev.status;
             metrics.inputTokens += ev.usage.inputTokens;
             metrics.outputTokens += ev.usage.outputTokens;
           }
         },
       });
 
-      await session.handle({type: 'session.message', text: t.prompt});
-      await session.settled();
+      let allTurnsAnswered = true;
+      let totalReplyChars = 0;
+
+      for (const prompt of t.prompts) {
+        currentAnswer = '';
+        lastTurnStatus = '';
+        await session.handle({type: 'session.message', text: prompt});
+        await session.settled();
+        totalReplyChars += currentAnswer.length;
+        if (currentAnswer.length === 0 || lastTurnStatus !== 'completed')
+          allTurnsAnswered = false;
+      }
 
       for (const count of fileReadCounts.values()) {
         if (count > 1) metrics.redundantReads += count - 1;
       }
 
-      metrics.replyChars = currentAnswer.length;
-      metrics.finished = currentAnswer.length > 0;
+      metrics.replyChars = totalReplyChars;
+      metrics.finished = allTurnsAnswered;
     } catch (err) {
       metrics.error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -548,36 +608,52 @@ async function main() {
 
   await Promise.all(workers);
 
-  const sum = (fn: (m: ThreadMetrics) => number) =>
-    results.reduce((a, b) => a + fn(b), 0);
+  const summarizeSet = (rows: ThreadMetrics[]) => {
+    const s = (fn: (m: ThreadMetrics) => number) =>
+      rows.reduce((a, b) => a + fn(b), 0);
+
+    const uncachedInputTokens = s(r => r.uncachedInputTokens);
+    const cacheReadTokens = s(r => r.cacheReadTokens);
+
+    return {
+      finished: rows.filter(r => r.finished).length,
+      total: rows.length,
+      scriptCalls: s(r => r.scriptCalls),
+      singleOpCalls: s(r => r.singleOpCalls),
+      scriptErrors: s(r => r.scriptErrors),
+      memoryPauses: s(r => r.memoryPauses),
+      failedEdits: s(r => r.failedEdits),
+      spilledOutputs: s(r => r.spilledOutputs),
+      totalOutputBytes: s(r => r.totalOutputBytes),
+      redundantReads: s(r => r.redundantReads),
+      shForFs: s(r => r.shForFs),
+      usedState: s(r => r.usedState),
+      inputTokens: s(r => r.inputTokens),
+      cacheReadTokens,
+      cacheWriteTokens: s(r => r.cacheWriteTokens),
+      uncachedInputTokens,
+      effectiveInputTokens:
+        uncachedInputTokens + Math.round(cacheReadTokens * 0.1),
+      outputTokens: s(r => r.outputTokens),
+      reasoningTokens: s(r => r.reasoningTokens),
+      costUsd: Number(s(r => r.costUsd).toFixed(5)),
+      totalDurationMs: s(r => r.durationMs),
+      avgDurationMs: Math.round(
+        s(r => r.durationMs) / Math.max(1, rows.length),
+      ),
+    };
+  };
+
   const summary = {
     label,
     coreRoot,
     model: modelConfig.id,
-    effort: modelConfig.effort,
-    finished: results.filter(r => r.finished).length,
-    total: results.length,
-    scriptCalls: sum(r => r.scriptCalls),
-    singleOpCalls: sum(r => r.singleOpCalls),
-    scriptErrors: sum(r => r.scriptErrors),
-    memoryPauses: sum(r => r.memoryPauses),
-    failedEdits: sum(r => r.failedEdits),
-    spilledOutputs: sum(r => r.spilledOutputs),
-    totalOutputBytes: sum(r => r.totalOutputBytes),
-    redundantReads: sum(r => r.redundantReads),
-    shForFs: sum(r => r.shForFs),
-    usedState: sum(r => r.usedState),
-    inputTokens: sum(r => r.inputTokens),
-    cacheReadTokens: sum(r => r.cacheReadTokens),
-    cacheWriteTokens: sum(r => r.cacheWriteTokens),
-    uncachedInputTokens: sum(r => r.uncachedInputTokens),
-    outputTokens: sum(r => r.outputTokens),
-    reasoningTokens: sum(r => r.reasoningTokens),
-    costUsd: Number(sum(r => r.costUsd).toFixed(5)),
-    totalDurationMs: sum(r => r.durationMs),
-    avgDurationMs: Math.round(
-      sum(r => r.durationMs) / Math.max(1, results.length),
-    ),
+    effort,
+    ...summarizeSet(results),
+    byTier: {
+      short: summarizeSet(results.filter(r => r.tier === 'short')),
+      long: summarizeSet(results.filter(r => r.tier === 'long')),
+    },
   };
 
   const payload = {summary, results};
@@ -599,37 +675,48 @@ async function main() {
           ? '0%'
           : '+inf'
         : `${(((n - o) / o) * 100).toFixed(1)}%`;
+
     console.log(`\n=== COMPARISON: ${b.label} -> ${summary.label} ===`);
     console.log(
       `Finished:     ${b.finished}/${b.total} -> ${summary.finished}/${summary.total}`,
     );
+
     console.log(
       `Script calls: ${b.scriptCalls} -> ${summary.scriptCalls} (${pct(b.scriptCalls, summary.scriptCalls)})`,
     );
+
     console.log(
       `Single-op:    ${b.singleOpCalls} -> ${summary.singleOpCalls} (${pct(b.singleOpCalls, summary.singleOpCalls)})`,
     );
+
     console.log(
       `Errors:       ${b.scriptErrors} -> ${summary.scriptErrors} (${pct(b.scriptErrors, summary.scriptErrors)})`,
     );
+
     console.log(
       `Mem pauses:   ${b.memoryPauses} -> ${summary.memoryPauses} (${pct(b.memoryPauses, summary.memoryPauses)})`,
     );
+
     console.log(
       `Failed edits: ${b.failedEdits} -> ${summary.failedEdits} (${pct(b.failedEdits, summary.failedEdits)})`,
     );
+
     console.log(
       `Spills:       ${b.spilledOutputs} -> ${summary.spilledOutputs} (${pct(b.spilledOutputs, summary.spilledOutputs)})`,
     );
+
     console.log(
       `Redund reads: ${b.redundantReads} -> ${summary.redundantReads} (${pct(b.redundantReads, summary.redundantReads)})`,
     );
+
     console.log(
       `sh-for-fs:    ${b.shForFs} -> ${summary.shForFs} (${pct(b.shForFs, summary.shForFs)})`,
     );
+
     console.log(
       `Output KB:    ${(b.totalOutputBytes / 1024).toFixed(1)} -> ${(summary.totalOutputBytes / 1024).toFixed(1)} (${pct(b.totalOutputBytes, summary.totalOutputBytes)})`,
     );
+
     console.log(
       `Input tokens: ${b.inputTokens} -> ${summary.inputTokens} (${pct(b.inputTokens, summary.inputTokens)})`,
     );
@@ -638,9 +725,11 @@ async function main() {
       console.log(
         `Uncached in:  ${b.uncachedInputTokens} -> ${summary.uncachedInputTokens} (${pct(b.uncachedInputTokens, summary.uncachedInputTokens)})`,
       );
+
       console.log(
         `Cache read:   ${b.cacheReadTokens} -> ${summary.cacheReadTokens} (${pct(b.cacheReadTokens, summary.cacheReadTokens)})`,
       );
+
       console.log(
         `Est cost USD: $${Number(b.costUsd ?? 0).toFixed(4)} -> $${summary.costUsd.toFixed(4)} (${pct(Number(b.costUsd ?? 0), summary.costUsd)})`,
       );

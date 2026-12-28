@@ -65,6 +65,8 @@ export interface SpillOptions {
   force?: boolean;
   /** Override the inline threshold (defaults to `INLINE_CHARS`). */
   maxChars?: number;
+  /** Optional structured preview to return instead of a raw character slice when spilled. */
+  previewText?: string;
 }
 
 /**
@@ -81,6 +83,7 @@ export async function spillLargeOutput(
     preview = 'start',
     force = false,
     maxChars = INLINE_CHARS,
+    previewText,
   } = typeof opts === 'string' ? {id: opts} : opts;
 
   if (output.length <= maxChars && !force) {
@@ -114,6 +117,10 @@ export async function spillLargeOutput(
 
     toolOutputFiles?.add(file);
   } catch {
+    if (previewText && previewText.length > 0) {
+      return `${clip(previewText, maxChars)}\n\n[Full output could not be spilled to disk.]`;
+    }
+
     return clip(output, maxChars);
   }
 
@@ -121,6 +128,14 @@ export async function spillLargeOutput(
   const where =
     `All of it is saved at ${file}: page through it with fs.read(path, {offset, limit}) or search it with fs.search, ` +
     'rather than running it again. If you inspect it with jq or rg via sh(), pass the file path inline without shell variables or redirects.';
+
+  if (previewText && previewText.length > 0) {
+    return [
+      clip(previewText, Math.max(maxChars, PREVIEW_CHARS)),
+      '',
+      `[The full output is ${text.length} characters (${lines} lines); a structured preview is above. ${where}]`,
+    ].join('\n');
+  }
 
   if (text.length <= PREVIEW_CHARS) return `${text}\n\n[${where}]`;
 

@@ -1,8 +1,7 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
-import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
-import {Script, createContext} from 'node:vm';
+import {createContext} from 'node:vm';
 
 import type {
   ScriptCatalogCall,
@@ -32,14 +31,47 @@ import {listFiles} from './list-files.ts';
 import {multiEdit} from './multi-edit.ts';
 import {readFile} from './read-file.ts';
 import {runCommandTool, settleStopped} from './run-command.ts';
+import {
+  DEFAULT_CONTEXT_MAX_RESULTS,
+  MAX_SEARCH_CONTEXT,
+  type LineRange,
+  type ReadOptions,
+  type SearchMatch,
+  type SearchOptions,
+  formatRipgrepError,
+  isMissingPathError,
+  parseRipgrepJsonContext,
+  selectLines,
+  sliceLineRanges,
+} from './script/fs-helpers.ts';
+import {
+  INLINE_OUTPUT_BUDGET,
+  MAX_OUTPUT_CHARS,
+  formatBudgetedScriptOutput,
+  safeStringify,
+} from './script/output.ts';
+import {
+  normalizeShellCommand,
+  shellQuoteArg,
+  stripCommandFooter,
+} from './script/shell-helpers.ts';
+import {
+  type PausableTimeout,
+  clip,
+  compileScript,
+  createPausableTimeout,
+  scriptErrorLocation,
+  unwrapToolReturn,
+} from './script/vm-helpers.ts';
 import {search as searchTool} from './search.ts';
 import type {ToolNamespace} from './tool-catalog.ts';
 import {writeFile} from './write-file.ts';
 
+export type {SearchMatch};
+
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_CALLS_PER_SCRIPT = 300;
-const MAX_OUTPUT_CHARS = 32_000;
 
 const MAX_SCRIPT_STEPS = 64;
 
@@ -57,105 +89,6 @@ const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
 
-interface PausableTimeout {
-  pause(): void;
-  resume(): void;
-  timeRemainingMs(): number;
-  stop(): void;
-}
-
-/**
- * Wall-clock timeout that pauses while one or more approval waits are active.
- * Overlapping pause/resume calls are reference-counted so parallel approvals
- * neither double-count nor leak timers.
- */
-function createPausableTimeout(
-  durationMs: number,
-  onTimeout: () => void,
-): PausableTimeout {
-  let remainingMs = Math.max(0, durationMs);
-  let activeSince: number | null = Date.now();
-  let pauseCount = 0;
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  const fire = () => {
-    if (stopped || pauseCount > 0) return;
-    stopped = true;
-    timer = undefined;
-    activeSince = null;
-    remainingMs = 0;
-    onTimeout();
-  };
-
-  const schedule = () => {
-    if (stopped || pauseCount > 0) return;
-    if (timer) clearTimeout(timer);
-
-    if (remainingMs <= 0) {
-      fire();
-
-      return;
-    }
-
-    activeSince = Date.now();
-    timer = setTimeout(fire, remainingMs);
-    timer.unref();
-  };
-
-  schedule();
-
-  return {
-    pause() {
-      pauseCount++;
-
-      if (pauseCount === 1 && !stopped) {
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-
-        if (activeSince !== null) {
-          remainingMs = Math.max(
-            0,
-            remainingMs - Math.max(0, Date.now() - activeSince),
-          );
-
-          activeSince = null;
-        }
-      }
-    },
-    resume() {
-      if (pauseCount === 0) return;
-      pauseCount--;
-
-      if (pauseCount === 0 && !stopped) {
-        schedule();
-      }
-    },
-    timeRemainingMs() {
-      if (stopped) return 0;
-      if (activeSince === null) return remainingMs;
-
-      return Math.max(0, remainingMs - Math.max(0, Date.now() - activeSince));
-    },
-    stop() {
-      stopped = true;
-
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-
-      activeSince = null;
-    },
-  };
-}
-
-function clip(value: string, limit: number): string {
-  return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
-}
-
 /** `sh()`: a command still running at its timeout keeps running as a background job. */
 const runCommandInScript = runCommandTool();
 
@@ -164,13 +97,8 @@ export interface RunScriptOptions {
   namespaces?: readonly ToolNamespace[];
   /** Live lookup for namespaces that connect mid-turn. */
   liveNamespaces?: () => readonly ToolNamespace[];
-}
-
-export interface SearchMatch {
-  path: string;
-  line: number;
-  text: string;
-  context?: string;
+  /** Optional shared session state object so `reloadTools()` preserves `state`. */
+  state?: Record<string, unknown>;
 }
 
 interface BgScriptRecord {
@@ -194,280 +122,6 @@ interface BgScriptRecord {
 const countLines = (s: string) =>
   s === '' ? 0 : s.replace(/\n$/, '').split('\n').length;
 
-interface ReadOptions {
-  lineNumbers?: boolean;
-  offset?: number;
-  limit?: number;
-  optional?: boolean;
-}
-
-const MAX_SEARCH_CONTEXT = 10;
-const DEFAULT_CONTEXT_MAX_RESULTS = 30;
-const MAX_CONTEXT_LINE_CHARS = 180;
-
-function isMissingPathError(err: unknown): boolean {
-  if (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as {code?: unknown}).code === 'ENOENT'
-  ) {
-    return true;
-  }
-
-  const msg = err instanceof Error ? err.message : String(err);
-
-  return /ENOENT|no such file or directory|does not exist|not found/i.test(msg);
-}
-
-function formatRipgrepError(
-  stderr: string,
-  exitCode: number | null,
-  literal?: boolean,
-): string {
-  const base = stderr.trim() || `ripgrep exited with code ${exitCode}`;
-
-  if (!literal && /regex parse error/i.test(base)) {
-    return `${base}\nHint: pass {literal: true} to search for a plain string instead of a regular expression.`;
-  }
-
-  return base;
-}
-
-function trimContextLine(text: string): string {
-  return text.length > MAX_CONTEXT_LINE_CHARS
-    ? `${text.slice(0, MAX_CONTEXT_LINE_CHARS)}…`
-    : text;
-}
-
-function parseRipgrepJsonContext(
-  stdout: string,
-  multi: boolean,
-  mountName: string,
-): SearchMatch[] {
-  interface ContextEntry {
-    line: number;
-    text: string;
-  }
-  interface RawMatch {
-    path: string;
-    line: number;
-    text: string;
-    before: ContextEntry[];
-    after: ContextEntry[];
-  }
-  const rawMatches: RawMatch[] = [];
-  let pendingBefore: ContextEntry[] = [];
-  let currentFile = '';
-
-  const attachAfter = (filePath: string, line: number, text: string) => {
-    for (let i = rawMatches.length - 1; i >= 0; i--) {
-      const m = rawMatches[i]!;
-      if (m.path !== filePath) break;
-
-      if (line > m.line) {
-        m.after.push({line, text});
-        break;
-      }
-    }
-  };
-
-  for (const raw of stdout.split('\n')) {
-    if (!raw.trim()) continue;
-
-    let msg: {
-      type?: string;
-      data?: {
-        path?: {text?: string};
-        lines?: {text?: string};
-        line_number?: number;
-      };
-    };
-
-    try {
-      msg = JSON.parse(raw) as typeof msg;
-    } catch {
-      continue;
-    }
-
-    if (msg.type === 'begin' || msg.type === 'end') {
-      pendingBefore = [];
-      currentFile = '';
-      continue;
-    }
-
-    const rel = (msg.data?.path?.text ?? '').replace(/^\.\//, '');
-    const filePath = multi && mountName ? `${mountName}/${rel}` : rel;
-    const text = (msg.data?.lines?.text ?? '').replace(/\r?\n$/, '');
-    const line = msg.data?.line_number ?? 0;
-
-    if (filePath !== currentFile) {
-      pendingBefore = [];
-      currentFile = filePath;
-    }
-
-    if (msg.type === 'context') {
-      const lastMatch = rawMatches.at(-1);
-
-      if (lastMatch && lastMatch.path === filePath && line > lastMatch.line) {
-        attachAfter(filePath, line, text);
-      } else {
-        pendingBefore.push({line, text});
-      }
-    } else if (msg.type === 'match') {
-      rawMatches.push({
-        path: filePath,
-        line,
-        text,
-        before: pendingBefore,
-        after: [],
-      });
-
-      pendingBefore = [];
-    }
-  }
-
-  return rawMatches.map(m => {
-    const lines = [
-      ...m.before.map(c => `${c.line}|${trimContextLine(c.text)}`),
-      `>${m.line}|${trimContextLine(m.text)}`,
-      ...m.after.map(c => `${c.line}|${trimContextLine(c.text)}`),
-    ];
-
-    return {
-      path: m.path,
-      line: m.line,
-      text: m.text,
-      context: lines.join('\n'),
-    };
-  });
-}
-
-function selectLines(text: string, opts?: ReadOptions): string {
-  const {lineNumbers, offset, limit} = opts ?? {};
-  if (!lineNumbers && offset === undefined && limit === undefined) return text;
-
-  const start = Math.max(1, offset ?? 1);
-  const end = limit === undefined ? undefined : start - 1 + limit;
-  const lines = text.split('\n').slice(start - 1, end);
-
-  return lineNumbers
-    ? lines.map((line, i) => `${start + i}|${line}`).join('\n')
-    : lines.join('\n');
-}
-
-function tryParseJson(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
-
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
-  }
-}
-
-function unwrapToolReturn(raw: unknown): unknown {
-  if (
-    raw &&
-    typeof raw === 'object' &&
-    'output' in raw &&
-    typeof (raw as {output?: unknown}).output === 'string'
-  ) {
-    const res = raw as {ok?: boolean; output: string};
-
-    if (res.ok === false) {
-      throw new Error(res.output);
-    }
-
-    return tryParseJson(res.output);
-  }
-
-  return tryParseJson(raw);
-}
-
-const SAFE_SHELL_TOKEN = /^[\w@%+=:,./-]+$/;
-
-/** Quotes a single argv element for POSIX shells, leaving safe barewords unquoted. */
-function shellQuoteArg(arg: string): string {
-  if (arg.length > 0 && SAFE_SHELL_TOKEN.test(arg)) return arg;
-
-  return `'${arg.replace(/'/g, "'\\''")}'`;
-}
-
-/** Converts a `sh()` command string or argv array into a shell command string. */
-function normalizeShellCommand(command: string | readonly string[]): string {
-  if (typeof command === 'string') return command;
-
-  if (!Array.isArray(command) || command.length === 0) {
-    throw new Error(
-      'sh() expects a command string or a non-empty string[] argv.',
-    );
-  }
-
-  return command
-    .map((arg, index) => {
-      if (typeof arg !== 'string') {
-        throw new TypeError(`sh() argv[${index}] must be a string.`);
-      }
-
-      return shellQuoteArg(arg);
-    })
-    .join(' ');
-}
-
-/** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer and hint lines added by `run_command` so `sh().output` is clean stdout/stderr. */
-function stripCommandFooter(raw: string): string {
-  const stripped = raw.replace(
-    /\n\n\[(?:exit code \d+|timed out|stopped)\](?:\n\[(?:The sandbox|Next time,)[^\]]*\])*\s*$/,
-    '',
-  );
-
-  return stripped === '(no output)' ? '' : stripped;
-}
-
-/** Extracts the user-script line:col from a VM stack trace (subtracting 1 for the async wrapper line). */
-function scriptErrorLocation(err: unknown): string {
-  const stack =
-    typeof err === 'object' &&
-    err !== null &&
-    'stack' in err &&
-    typeof err.stack === 'string'
-      ? err.stack
-      : '';
-
-  if (!stack) return '';
-  const m = /run_script\.js:(\d+):(\d+)/.exec(stack);
-  if (!m) return '';
-  const line = Math.max(1, Number(m[1]) - 1);
-
-  return ` (at line ${line}:${m[2]})`;
-}
-
-/** Compiles a wrapped script as JS, falling back to stripping TypeScript type annotations on SyntaxError. */
-function compileScript(wrapped: string): Script {
-  try {
-    return new Script(wrapped, {filename: 'run_script.js'});
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err;
-
-    try {
-      const stripped = stripTypeScriptTypes(wrapped, {mode: 'strip'});
-
-      return new Script(stripped, {filename: 'run_script.js'});
-    } catch {
-      throw err;
-    }
-  }
-}
-
-function formatScriptOutput(payload: unknown): string {
-  const serialized = JSON.stringify(payload);
-
-  return serialized === undefined ? String(payload) : serialized;
-}
-
 /**
  * Programmatic tool calling (`run_script`): runs an async JavaScript program in an isolated VM
  * with bridged access to workspace files, structured search, edits, shell commands, background
@@ -481,8 +135,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
     (options.namespaces ?? []).map(ns => [ns.name, ns]),
   );
 
-  /** Persistent session-scoped heap shared across `run_script` calls so fetched datasets never need re-fetching. */
-  const sessionState: Record<string, unknown> = Object.create(null);
+  /** Fallback heap when invoked outside a Session (production Sessions pass `ctx.scriptState` across `reloadTools()`). */
+  const fallbackState: Record<string, unknown> =
+    options.state ?? Object.create(null);
   /** Background scripts started in this session. */
   const bgScripts = new Map<string, BgScriptRecord>();
 
@@ -501,9 +156,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
       '`fs.list(dir?, glob?, {optional?}?)` -> Promise<string[] | null> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`; pass `{optional: true}` to return `null` if missing), ' +
       '`fs.read(path, {lineNumbers?, offset?, limit?, optional?}?)` -> Promise<string | null> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; pass `{optional: true}` to return `null` instead of throwing ENOENT), ' +
-      '`fs.readRanges(path, [[start, end], ...], {lineNumbers?, optional?}?)` -> Promise<Array<{start, end, text}> | null> (read targeted 1-based line ranges of a large file in one call), ' +
-      '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
-      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?, contextLines?}?)` -> Promise<Array<{path, line, text, context?: string}>> (or Promise<string[]> with filesOnly; contextLines defaults maxResults to 30), ' +
+      '`fs.readRanges(path, [[start, end] | {start, end}, ...], {lineNumbers?, optional?}?)` -> Promise<Array<{start, end, text}> | null> (1-based line ranges; lineNumbers defaults to true), ' +
+      '`fs.readImage(path)` -> Promise<{path, mediaType, bytes, summary}> (attaches PNG/JPEG/GIF/WebP to view), ' +
+      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?, contextLines?, optional?}?)` -> Promise<Array<{path, line, text, context?: string}>> (or Promise<string[]> with filesOnly; contextLines defaults maxResults to 30; pass `{optional: true}` to return `[]` if `dir` is missing), ' +
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)` -> Promise<{ok, path, output?, error?}> (never throws on mismatch; any failed edits are also returned in `failedEdits`), ' +
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])` -> Promise<{ok, path, output?, error?}> (never throws on mismatch), ' +
       '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
@@ -573,6 +228,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         return fail('run_script requires non-empty code or files.');
       }
 
+      const sessionState: Record<string, unknown> =
+        options.state ?? ctx.scriptState ?? fallbackState;
       const scriptSteps: ScriptStep[] = [];
       let scriptStepCount = 0;
       const scriptCatalogCalls: ScriptCatalogCall[] = [];
@@ -831,6 +488,39 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           onCall();
         };
 
+        const authorizeNestedTool = async (
+          tool: Tool,
+          parsedInput: unknown,
+          name: string,
+          baseCtx: RunContext = scriptCtx,
+          requireWriteAuth = false,
+        ): Promise<RunContext> => {
+          if (baseCtx.authorizeTool) {
+            const auth = await baseCtx.authorizeTool(tool, parsedInput, name);
+
+            if ('refused' in auth) {
+              throw new StepDeniedError(auth.refused.reason);
+            }
+
+            return auth.approved
+              ? {...baseCtx, approved: auth.approved}
+              : baseCtx;
+          }
+
+          if (
+            requireWriteAuth ||
+            tool.policy.paths ||
+            tool.policy.approval ||
+            !tool.policy.readOnly
+          ) {
+            throw new StepDeniedError(
+              `Tool ${name} requires approval and cannot run without session authorization`,
+            );
+          }
+
+          return baseCtx;
+        };
+
         const authorizeAndRun = async (
           tool: Tool,
           name: string,
@@ -847,29 +537,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
           }
 
-          let nestedCtx = baseCtx;
-
-          if (baseCtx.authorizeTool) {
-            const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
-
-            if ('refused' in auth) {
-              throw new StepDeniedError(auth.refused.reason);
-            }
-
-            if (auth.approved) {
-              nestedCtx = {...baseCtx, approved: auth.approved};
-            }
-          } else if (
-            requireWriteAuth ||
-            // A read can still require approval for a path outside the workspace.
-            tool.policy.paths ||
-            tool.policy.approval ||
-            !tool.policy.readOnly
-          ) {
-            throw new StepDeniedError(
-              `Tool ${name} requires approval and cannot run without session authorization`,
-            );
-          }
+          const nestedCtx = await authorizeNestedTool(
+            tool,
+            parsed.input,
+            name,
+            baseCtx,
+            requireWriteAuth,
+          );
 
           checkAborted();
 
@@ -932,27 +606,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               );
             }
 
-            let nestedCtx = scriptCtx;
-
-            if (scriptCtx.authorizeTool) {
-              const auth = await scriptCtx.authorizeTool(
-                tool,
-                parsed.input,
-                ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
-              );
-
-              if ('refused' in auth) {
-                throw new StepDeniedError(auth.refused.reason);
-              }
-
-              if (auth.approved) {
-                nestedCtx = {...scriptCtx, approved: auth.approved};
-              }
-            } else if (tool.policy.approval || !tool.policy.readOnly) {
-              throw new StepDeniedError(
-                `Tool ${namespace}.${toolName} requires approval and cannot run without session authorization`,
-              );
-            }
+            const nestedCtx = await authorizeNestedTool(
+              tool,
+              parsed.input,
+              ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
+              scriptCtx,
+            );
 
             const raw = await track(`${namespace}.${toolName}`, () =>
               tool.run(parsed.input, nestedCtx),
@@ -1079,17 +738,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
-                  readFile,
-                  parsed.input,
-                  'read_file',
-                );
-
-                if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
-                }
-              }
+              await authorizeNestedTool(
+                readFile,
+                parsed.input,
+                'read_file',
+                scriptCtx,
+              );
 
               let text: string;
 
@@ -1160,9 +814,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             readRanges: async (
               filePath: string,
-              ranges: ReadonlyArray<
-                readonly [number, number] | {start: number; end: number}
-              >,
+              ranges: ReadonlyArray<LineRange>,
               opts?: {lineNumbers?: boolean; optional?: boolean},
             ): Promise<Array<{
               start: number;
@@ -1185,17 +837,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
-                  readFile,
-                  parsed.input,
-                  'read_file',
-                );
-
-                if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
-                }
-              }
+              await authorizeNestedTool(
+                readFile,
+                parsed.input,
+                'read_file',
+                scriptCtx,
+              );
 
               let text: string;
 
@@ -1215,28 +862,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(`${filePath} is a binary file, not text.`);
               }
 
-              const lineNumbers = opts?.lineNumbers ?? true;
-              const allLines = text.split('\n');
-
-              return ranges.map(r => {
-                const rawStart = Array.isArray(r) ? r[0] : r.start;
-                const rawEnd = Array.isArray(r) ? r[1] : r.end;
-                const start = Math.max(1, Math.floor(rawStart));
-                const end = Math.min(
-                  allLines.length,
-                  Math.max(start, Math.floor(rawEnd)),
-                );
-
-                const slice = allLines.slice(start - 1, end);
-
-                return {
-                  start,
-                  end,
-                  text: lineNumbers
-                    ? slice.map((l, i) => `${start + i}|${l}`).join('\n')
-                    : slice.join('\n'),
-                };
-              });
+              return sliceLineRanges(text, ranges, opts?.lineNumbers ?? true);
             },
 
             readImage: async (
@@ -1274,14 +900,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             search: async (
               pattern: string,
               dir = '.',
-              opts?: {
-                glob?: string;
-                ignoreCase?: boolean;
-                literal?: boolean;
-                maxResults?: number;
-                filesOnly?: boolean;
-                contextLines?: number;
-              },
+              opts?: SearchOptions,
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
               const effectiveMaxResults =
@@ -1290,6 +909,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               const reviewCappedSearch =
                 opts?.maxResults === undefined &&
                 scriptCtx.reviewProfile?.searchMatches !== undefined;
+
+              const contextLines =
+                opts?.contextLines !== undefined &&
+                Number.isFinite(opts.contextLines)
+                  ? Math.min(
+                      MAX_SEARCH_CONTEXT,
+                      Math.max(0, Math.floor(opts.contextLines)),
+                    )
+                  : 0;
 
               if (!background && scriptSearches.length < MAX_SCRIPT_STEPS) {
                 scriptSearches.push(
@@ -1300,6 +928,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     Boolean(opts?.ignoreCase),
                     Boolean(opts?.literal),
                     Boolean(opts?.filesOnly),
+                    contextLines,
                   ]),
                 );
               }
@@ -1322,17 +951,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
-                  searchTool,
-                  parsed.input,
-                  'search',
-                );
-
-                if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
-                }
-              }
+              await authorizeNestedTool(
+                searchTool,
+                parsed.input,
+                'search',
+                scriptCtx,
+              );
 
               const args = [
                 '--no-heading',
@@ -1383,9 +1007,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   if (r.exitCode === 1) continue;
 
                   if (r.exitCode !== 0) {
-                    throw new Error(
-                      formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
-                    );
+                    if (opts?.optional && isMissingPathError(r.stderr)) {
+                      if (!r.stdout) continue;
+                    } else {
+                      throw new Error(
+                        formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
+                      );
+                    }
                   }
 
                   for (const line of r.stdout.split('\n')) {
@@ -1410,14 +1038,6 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
                 return files;
               }
-
-              const contextLines =
-                opts?.contextLines !== undefined
-                  ? Math.min(
-                      MAX_SEARCH_CONTEXT,
-                      Math.max(0, Math.floor(opts.contextLines)),
-                    )
-                  : 0;
 
               const contextMaxResults =
                 contextLines > 0 && effectiveMaxResults === undefined
@@ -1453,9 +1073,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 if (r.exitCode === 1) continue;
 
                 if (r.exitCode !== 0) {
-                  throw new Error(
-                    formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
-                  );
+                  if (opts?.optional && isMissingPathError(r.stderr)) {
+                    if (!r.stdout) continue;
+                  } else {
+                    throw new Error(
+                      formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
+                    );
+                  }
                 }
 
                 if (contextLines > 0) {
@@ -1463,6 +1087,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     r.stdout,
                     multi,
                     name,
+                    contextLines,
                   )) {
                     matches.push(entry);
 
@@ -2558,7 +2183,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
 
           const res = ok(
-            formatScriptOutput(payload),
+            safeStringify(payload),
             `${title} (timed out after ${durationMs}ms, ${callCount} calls)`,
           );
 
@@ -2569,22 +2194,33 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
         }
 
-        const payload = {
-          result: value,
-          ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
-          ...(failedEdits.length > 0 ? {failedEdits} : {}),
-          ...(logs.length > 0 ? {logs} : {}),
-          meta: {calls: callCount, durationMs},
-        };
+        const formatted = formatBudgetedScriptOutput(
+          {
+            result: value,
+            backgroundJobs,
+            failedEdits,
+            logs,
+            meta: {calls: callCount, durationMs},
+          },
+          sessionState,
+        );
 
         const res = ok(
-          formatScriptOutput(payload),
+          formatted.rawText,
           `${title} (${callCount} calls, ${durationMs}ms)`,
         );
 
         return {
           ...res,
-          ...metadata({maxChars: MAX_OUTPUT_CHARS}, value),
+          ...metadata(
+            {
+              maxChars: INLINE_OUTPUT_BUDGET,
+              ...(formatted.previewText !== undefined
+                ? {previewText: formatted.previewText}
+                : {}),
+            },
+            value,
+          ),
           ...(images.length ? {images} : {}),
         };
       } catch (err) {

@@ -63,6 +63,8 @@ export interface RunContext {
   approvalScope?: string;
   /** Access to this thread's raw history (and optional cross-thread reader) for `run_script`'s `history.*` API. */
   history?: HistoryAccess;
+  /** Session-owned `run_script` heap (`state`) shared across `reloadTools()` in this session. */
+  scriptState?: Record<string, unknown>;
 }
 
 /**
