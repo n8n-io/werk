@@ -555,8 +555,10 @@ export class AccountHosts {
 
     const targetStorage = this.clientStorage(accountId, account, clientHostId);
 
+    // A computer's upload is the authority on its own paths, which only it can know.
     const result = await importSyncMeta(targetStorage, meta, mode, cipher, {
       preferIncoming,
+      ownPaths: Boolean(clientHostId),
     });
 
     const warm = this.hosts.get(accountId);

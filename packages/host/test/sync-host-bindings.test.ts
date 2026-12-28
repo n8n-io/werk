@@ -137,3 +137,176 @@ test('another computer syncing does not overwrite this desktop paths on the serv
     '/Users/me/rokura',
   );
 });
+
+const loadProject = async (rows: MemoryBackend, host: string) =>
+  (
+    (await new BindingBackend(rows, host).load('projects')) as {
+      sources: {id: string; path?: string}[];
+      worktrees?: {id: string}[];
+    }[]
+  )[0];
+
+/** Pushes the desktop's local state up, then pulls the cloud's back down, the way a sync does. */
+async function roundTrip(cloud: MemoryBackend, local: MemoryBackend) {
+  await importSyncMeta(
+    storageFor(cloud, DESKTOP),
+    await exportSyncMeta(storageFor(local, DESKTOP)),
+    'merge',
+    undefined,
+    {ownPaths: true},
+  );
+
+  await importSyncMeta(
+    storageFor(local, DESKTOP),
+    await exportSyncMeta(storageFor(cloud, DESKTOP)),
+    'merge',
+  );
+}
+
+test('a folder removed on this computer stays removed after it syncs', async () => {
+  const twoFolders = {
+    ...project(false),
+    sources: [
+      ...project(false).sources,
+      {id: 's2', kind: 'folder', name: 'docs', path: '/Users/me/docs'},
+    ],
+  };
+
+  const cloud = new MemoryBackend();
+  const local = new MemoryBackend();
+
+  for (const rows of [cloud, local]) {
+    await new BindingBackend(rows, DESKTOP).write({
+      projects: {put: [twoFolders], delete: []},
+    });
+  }
+
+  await new BindingBackend(local, DESKTOP).write({
+    projects: {put: [project(false)], delete: []},
+  });
+
+  await roundTrip(cloud, local);
+
+  assert.deepEqual(
+    (await loadProject(local, DESKTOP))?.sources.map(s => s.id),
+    ['s1'],
+  );
+
+  assert.deepEqual(
+    (await loadProject(cloud, DESKTOP))?.sources.map(s => s.id),
+    ['s1'],
+  );
+
+  assert.equal((await bindingOf(cloud, DESKTOP))?.sources.s2, undefined);
+});
+
+test('a worktree removed on this computer stays removed after it syncs', async () => {
+  const cloud = new MemoryBackend();
+  const local = new MemoryBackend();
+
+  for (const rows of [cloud, local]) {
+    await new BindingBackend(rows, DESKTOP).write({
+      projects: {put: [project(true)], delete: []},
+    });
+  }
+
+  await new BindingBackend(local, DESKTOP).write({
+    projects: {put: [{...project(false), worktrees: []}], delete: []},
+  });
+
+  await roundTrip(cloud, local);
+
+  assert.deepEqual((await loadProject(local, DESKTOP))?.worktrees, []);
+  assert.deepEqual((await loadProject(cloud, DESKTOP))?.worktrees, []);
+});
+
+test('a folder moved on this computer syncs its new path to the server', async () => {
+  const {cloud, local} = await setup();
+  await new BindingBackend(local, DESKTOP).write({
+    projects: {put: [project(true, '/Users/me/code/rokura')], delete: []},
+  });
+
+  await roundTrip(cloud, local);
+
+  assert.equal(
+    (await bindingOf(cloud, DESKTOP))?.sources.s1,
+    '/Users/me/code/rokura',
+  );
+});
+
+test("a folder or worktree this computer never had a path for isn't removed by its sync", async () => {
+  const {cloud} = await setup();
+  // Another computer added a folder this desktop hasn't pulled yet.
+  await new BindingBackend(cloud, 'host_other').write({
+    projects: {
+      put: [
+        {
+          ...project(true, '/home/other/rokura'),
+          sources: [
+            {
+              id: 's1',
+              kind: 'folder',
+              name: 'rokura',
+              path: '/home/other/rokura',
+            },
+            {
+              id: 's9',
+              kind: 'folder',
+              name: 'notes',
+              path: '/home/other/notes',
+            },
+          ],
+          worktrees: [worktree, {...worktree, id: 'w9'}],
+        },
+      ],
+      delete: [],
+    },
+  });
+
+  const local = new MemoryBackend();
+  await new BindingBackend(local, DESKTOP).write({
+    projects: {put: [project(true)], delete: []},
+  });
+
+  await importSyncMeta(
+    storageFor(cloud, DESKTOP),
+    await exportSyncMeta(storageFor(local, DESKTOP)),
+    'merge',
+    undefined,
+    {ownPaths: true},
+  );
+
+  const kept = await loadProject(cloud, DESKTOP);
+  assert.deepEqual(
+    kept?.sources.map(s => s.id),
+    ['s1', 's9'],
+  );
+
+  assert.deepEqual(
+    kept?.worktrees?.map(w => w.id),
+    ['w1', 'w9'],
+  );
+});
+
+test("a computer whose paths were blanked doesn't wipe its paths on the server", async () => {
+  const {cloud} = await setup();
+  const local = new MemoryBackend();
+  const blank = {
+    ...project(true, ''),
+    worktrees: [
+      {...worktree, repos: [{repoRoot: '', path: '', branch: 'feat/x'}]},
+    ],
+  };
+
+  await new BindingBackend(local, DESKTOP).write({
+    projects: {put: [blank], delete: []},
+  });
+
+  await roundTrip(cloud, local);
+
+  const binding = await bindingOf(local, DESKTOP);
+  assert.equal(binding?.sources.s1, '/Users/me/rokura');
+  assert.deepEqual(binding?.worktrees.w1, [
+    {repoRoot: '/Users/me/rokura', path: '/data/worktrees/p1/w1/rokura'},
+  ]);
+});

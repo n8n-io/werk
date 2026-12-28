@@ -1131,7 +1131,14 @@ export async function importSyncMeta(
   mode: 'merge' | 'replace',
   encrypt?: Pick<SecretCipher, 'encrypt'> &
     Partial<Pick<SecretCipher, 'decrypt'>>,
-  options?: {preferIncoming?: boolean},
+  options?: {
+    preferIncoming?: boolean;
+    /**
+     * `meta` is the whole state of the computer `target` is joined with: its folder and worktree paths replace the
+     * saved ones, and the folders and worktrees it removed are dropped. For the server importing a computer's upload.
+     */
+    ownPaths?: boolean;
+  },
 ): Promise<SyncMetaResult> {
   const logStreams: string[] = [];
   const result: SyncMetaResult = {
@@ -1207,7 +1214,10 @@ export async function importSyncMeta(
 
           addedIds.push(rec.id);
         } else if (kind === 'projects') {
-          const merged = mergeProjectRecord(rec as never, prev as never);
+          const merged = mergeProjectRecord(rec as never, prev as never, {
+            ownPaths: options?.ownPaths,
+          });
+
           if (merged) toPut.push(merged);
         } else if (isNewerRecord(rec, prev)) {
           toPut.push(rec);
