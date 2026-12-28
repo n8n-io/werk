@@ -106,6 +106,13 @@ if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
   process.exit(1);
 }
 
+// Build apps/cli/dist for mac.extraResources (the bundled `werk` terminal command).
+// The standalone npm tarball is packaged and smoke-tested separately in the Ubuntu `cli` job.
+run('pnpm', ['--filter', '@n8n-werk/cli', 'build'], {
+  N8N_WERK_RELEASE_BUILD: '1',
+  N8N_LOOP_RELEASE_BUILD: '1',
+});
+
 const dist = join(root, 'dist');
 const dmg = join(dist, `n8n-Werk-${version}-mac.dmg`);
 const zip = join(dist, `n8n-Werk-${version}-mac.zip`);

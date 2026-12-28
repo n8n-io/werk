@@ -142,8 +142,6 @@ jobs:
           HAS_GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT != '' }}
         run: node scripts/release-preflight.mjs
       - uses: ./.github/actions/setup
-        with:
-          workspace: '@n8n-werk/desktop'
       - name: Cache Electron and electron-builder downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -365,14 +363,27 @@ jobs:
           HAS_GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
           HAS_GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT != '' }}
         run: node scripts/release-preflight.mjs
+      - name: Check whether source commit supports split cloud build
+        id: split
+        shell: bash
+        run: |
+          if grep -q -- '--build-only' scripts/release-cloud.mjs; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        if: steps.split.outputs.supported == 'true'
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        if: steps.split.outputs.supported == 'true'
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.split.outputs.supported == 'true'
       - name: Build and push the server image with registry cache
         id: build
+        if: steps.split.outputs.supported == 'true'
         env:
           WERK_CLOUD_SOURCE: ${{ needs.plan.outputs.source }}
         run: node scripts/release-cloud.mjs --target=cloud-run --build-only
@@ -411,6 +422,8 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: needs.cloud-build.outputs.digest == ''
       - name: Deploy the tested commit and verify the serving revision
         id: deploy
         env:
