@@ -59,6 +59,7 @@ export function createModThread(
     input.modelId,
     undefined,
     placement,
+    {source: 'mod'},
   );
 
   return {

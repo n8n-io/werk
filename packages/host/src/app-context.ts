@@ -126,7 +126,17 @@ import {
   messageItem,
   messageOf,
 } from './threads/inbox-items';
-import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {
+  MessageQueue,
+  type MessageDelivery,
+  type MessageSource,
+  type OutgoingMessage,
+} from './threads/message-queue';
+import {
+  buildMessageSentEvent,
+  resolveMessageSource,
+  resolveThreadType,
+} from './threads/message-telemetry';
 import type {ProcessSocket} from './threads/process-socket';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
@@ -304,6 +314,8 @@ export class AppContext {
   >();
   /** Pending turn token seeded right before `session.handle` so `turn.started` pairs with `finally`. */
   private readonly pendingTurnTokens = new Map<string, number>();
+  /** Explicit telemetry source for the turn about to start on `threadId`, consumed on `turn.started`. */
+  private readonly pendingTurnSources = new Map<string, MessageSource>();
   /** In-flight tool call metadata keyed by `callId`, for usage, approval, and failure telemetry. */
   private readonly activeToolCalls = new Map<
     string,
@@ -1187,6 +1199,14 @@ export class AppContext {
             isBot,
           });
 
+          const explicitSource = this.pendingTurnSources.get(threadId);
+          this.pendingTurnSources.delete(threadId);
+          const turnSource = resolveMessageSource({
+            intent: event.intent,
+            external: event.external,
+            explicit: explicitSource,
+          });
+
           this.telemetry.track('turn_started', {
             provider: modelCfg?.providerId ?? 'unknown',
             model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
@@ -1202,7 +1222,8 @@ export class AppContext {
               : {}),
             has_attachments: (event.attachments?.length ?? 0) > 0,
             is_bot: isBot,
-            source: isBot ? 'bot' : 'user',
+            thread_type: resolveThreadType(meta, isBot),
+            source: turnSource,
           });
 
           if (
@@ -1374,7 +1395,21 @@ export class AppContext {
 
         return !meta || Boolean(meta.archivedAt);
       },
-      start: (threadId, message) => this.startTurn(threadId, message),
+      start: async (threadId, message, opts) => {
+        await this.startTurn(threadId, message);
+        // One that waited was counted when it was queued.
+        if (opts?.fromQueue !== false) return;
+        this.trackMessageSent(threadId, {
+          delivery: 'send',
+          intent: message.intent,
+          external: message.external,
+          typed: message.typed,
+          edited: message.edited,
+          explicitSource: message.telemetrySource,
+          isNewThread: message.telemetryIsNewThread,
+          hasAttachments: message.attachments.length > 0,
+        });
+      },
       keep: async (threadId, message) => {
         await this.store.runs.put(
           threadId,
@@ -1559,6 +1594,40 @@ export class AppContext {
     return this.startingTurns.has(threadId);
   }
 
+  /** Emits a holistic `message_sent` telemetry event for any message accepted into a thread. */
+  trackMessageSent(
+    threadId: string,
+    opts: {
+      delivery: MessageDelivery;
+      intent?: OutgoingMessage['intent'];
+      external?: OutgoingMessage['external'];
+      typed?: boolean;
+      edited?: boolean;
+      explicitSource?: MessageSource;
+      isNewThread?: boolean;
+      hasAttachments?: boolean;
+    },
+  ): void {
+    const meta = this.store.thread(threadId);
+    const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
+
+    this.telemetry.track(
+      'message_sent',
+      buildMessageSentEvent({
+        meta,
+        isBot,
+        delivery: opts.delivery,
+        intent: opts.intent,
+        external: opts.external,
+        typed: opts.typed,
+        edited: opts.edited,
+        explicitSource: opts.explicitSource,
+        isNewThread: Boolean(opts.isNewThread),
+        hasAttachments: Boolean(opts.hasAttachments),
+      }),
+    );
+  }
+
   /**
    * Starts a turn in the thread with a message whose attachments are already saved with it. When another device runs
    * the thread, the message waits in its inbox for that device to take in.
@@ -1738,9 +1807,12 @@ export class AppContext {
         }
 
         this.threads.takeIn(threadId, waiting, next);
-        const {firstTurn, ...message} = messageOf(next!)!;
-        this.drive(threadId, () =>
-          session.handle({type: 'session.message', ...message}, firstTurn),
+        const {firstTurn, telemetrySource, ...message} = messageOf(next!)!;
+        this.drive(
+          threadId,
+          () =>
+            session.handle({type: 'session.message', ...message}, firstTurn),
+          telemetrySource,
         );
       } catch (err) {
         await this.threads.abandon(threadId, item?.messageId);
@@ -1754,10 +1826,16 @@ export class AppContext {
   }
 
   /** Turns can run for minutes, so callers don't wait for them; progress arrives as events. */
-  private drive(threadId: string, turn: () => Promise<void>): void {
+  private drive(
+    threadId: string,
+    turn: () => Promise<void>,
+    source?: MessageSource,
+  ): void {
     const owner = this.threads.runs.owner(threadId);
     const turnToken = ++this.nextTurnToken;
     this.pendingTurnTokens.set(threadId, turnToken);
+    if (source) this.pendingTurnSources.set(threadId, source);
+    else this.pendingTurnSources.delete(threadId);
 
     void withUsage(
       {threadId, observer: createTelemetryAiObserver(this.telemetry)},
@@ -2540,6 +2618,7 @@ const plain = ({
   edited,
   typed,
   firstTurn,
+  telemetrySource,
 }: OutgoingMessage & {id: string}): OutgoingMessage & {id: string} => ({
   id,
   text,
@@ -2549,4 +2628,5 @@ const plain = ({
   ...(edited && {edited}),
   ...(typed && {typed}),
   ...(firstTurn && {firstTurn}),
+  ...(telemetrySource && {telemetrySource}),
 });

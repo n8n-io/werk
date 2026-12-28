@@ -23,7 +23,7 @@ const TONE_DOT: Record<ModUiTone, string> = {
 };
 
 const TONE_BADGE: Record<ModUiTone, string> = {
-  neutral: 'bg-muted-soft text-muted-ink',
+  neutral: 'bg-surface-card text-muted-ink',
   good: 'bg-success-soft text-success-ink',
   warn: 'bg-warning-soft text-warning-ink',
   bad: 'bg-error-soft text-error-ink',

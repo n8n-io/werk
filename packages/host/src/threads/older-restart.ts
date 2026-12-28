@@ -42,6 +42,13 @@ export async function continueAfterOlderApp(ctx: AppContext): Promise<void> {
         text: RESUME_MESSAGE,
         attachments: [],
         intent: {kind: 'resume'},
+        telemetrySource: 'system',
+      });
+
+      ctx.trackMessageSent?.(id, {
+        delivery: 'send',
+        intent: {kind: 'resume'},
+        explicitSource: 'system',
       });
     } catch (err) {
       console.error(`Couldn't go on with thread ${id} after the update:`, err);

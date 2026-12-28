@@ -139,7 +139,15 @@ export interface TelemetryEventMap {
   };
   // Core agent & threads
   thread_created: {
-    source: 'user' | 'agent' | 'bot' | 'board' | 'import';
+    source:
+      | 'user'
+      | 'agent'
+      | 'bot'
+      | 'board'
+      | 'import'
+      | 'cli'
+      | 'mod'
+      | 'system';
     has_worktree: boolean;
     is_cloud_sandbox: boolean;
   };
@@ -153,7 +161,17 @@ export interface TelemetryEventMap {
     context_window?: number;
     has_attachments: boolean;
     is_bot: boolean;
-    source: 'user' | 'bot' | 'agent' | 'schedule' | 'event';
+    thread_type: 'standard' | 'bot' | 'board' | 'review';
+    source:
+      | 'user'
+      | 'bot'
+      | 'agent'
+      | 'schedule'
+      | 'trigger'
+      | 'board'
+      | 'system'
+      | 'cli'
+      | 'mod';
   };
   turn_completed: {
     provider: string;
@@ -170,8 +188,34 @@ export interface TelemetryEventMap {
     billing: 'plan' | 'api';
     is_bot: boolean;
   };
-  /** A message the user typed and sent from the composer (renderer). */
+  /** Any message accepted by the host into a thread (user-driven or automated). */
   message_sent: {
+    source:
+      | 'user'
+      | 'bot'
+      | 'agent'
+      | 'schedule'
+      | 'trigger'
+      | 'board'
+      | 'system'
+      | 'cli'
+      | 'mod';
+    delivery: 'send' | 'queue' | 'steer' | 'interrupt' | 'edit' | 'btw';
+    input_method: 'composer_typed' | 'ui_action' | 'cli' | 'automated';
+    thread_type: 'standard' | 'bot' | 'board' | 'review';
+    intent_kind:
+      | 'none'
+      | 'commit'
+      | 'resolve'
+      | 'resume'
+      | 'routine'
+      | 'trigger'
+      | 'bot'
+      | 'bot-reply'
+      | 'task'
+      | 'thread'
+      | 'task-reply'
+      | 'board';
     is_new_thread: boolean;
     has_attachments: boolean;
   };

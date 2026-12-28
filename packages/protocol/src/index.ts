@@ -340,13 +340,16 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromName: z.string().max(200),
   }),
   /**
-   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. The text
-   * starts "[From the thread …]" so the model knows where it came from; clients show a line instead.
+   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. When
+   * `started` is true, this is the opening prompt of a newly created thread (the model sees just the prompt text, and
+   * clients show a handoff card linking back to the parent). Otherwise the text starts "[From the thread …]" and
+   * clients show a follow-up line.
    */
   z.object({
     kind: z.literal('thread'),
     threadId: z.string().max(200),
     title: z.string().max(200),
+    started: z.boolean().optional(),
   }),
   /** A thread this bot handed work to is done: its answer, as a message of its own. */
   z.object({

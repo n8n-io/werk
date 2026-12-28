@@ -32,7 +32,6 @@ import {
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
-import {telemetry} from '@/lib/telemetry';
 
 import {runningTurnPrompt} from './running-turn-prompt';
 import {SessionCache} from './session-cache';
@@ -1224,13 +1223,6 @@ export function useAppState(callbacks: Callbacks) {
         }
 
         if (!started) return giveBack();
-
-        if (!intent) {
-          telemetry.track('message_sent', {
-            is_new_thread: !threadId && !ws?.activeThreadId,
-            has_attachments: attachments.length > 0,
-          });
-        }
 
         return true;
       } catch (err) {

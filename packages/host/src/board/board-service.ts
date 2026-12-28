@@ -322,13 +322,30 @@ function queueStagePrompt(
   threadId: string,
   text: string | null,
   intent?: MessageIntent,
+  isNewThread = false,
 ): void {
   if (!text) return;
-  ctx.queue.add(
+  const explicitSource = intent ? undefined : ('board' as const);
+  const queuedId = ctx.queue.add(
     threadId,
-    {text, attachments: [], ...(intent && {intent})},
+    {
+      text,
+      attachments: [],
+      ...(intent && {intent}),
+      ...(explicitSource && {telemetrySource: explicitSource}),
+      ...(isNewThread && {telemetryIsNewThread: true}),
+    },
     {hold: ctx.threads.lastTurnStatus(threadId) === 'context-full'},
   );
+
+  if (queuedId) {
+    ctx.trackMessageSent?.(threadId, {
+      delivery: 'queue',
+      intent,
+      explicitSource,
+      isNewThread,
+    });
+  }
 }
 
 const MAX_BOT_NAME_LENGTH = 60;
@@ -703,13 +720,19 @@ export function boardService(ctx: AppContext) {
       boardState: boardStateSnapshot,
     });
 
-    queueStagePrompt(ctx, thread.id, text, {
-      kind: 'board',
-      stageId: stage.id,
-      stageName: stage.name,
-      userPrompt,
-      boardState: boardStateSnapshot,
-    });
+    queueStagePrompt(
+      ctx,
+      thread.id,
+      text,
+      {
+        kind: 'board',
+        stageId: stage.id,
+        stageName: stage.name,
+        userPrompt,
+        boardState: boardStateSnapshot,
+      },
+      true,
+    );
 
     return {
       threadId: thread.id,

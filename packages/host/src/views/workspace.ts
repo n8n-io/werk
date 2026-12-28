@@ -437,7 +437,9 @@ export function threadsWaiting(queued: readonly QueuedMessage[]): string[] {
   return [
     ...new Set(
       queued.flatMap(m =>
-        m.intent?.kind === 'thread' ? [m.intent.threadId] : [],
+        m.intent?.kind === 'thread' && !m.intent.started
+          ? [m.intent.threadId]
+          : [],
       ),
     ),
   ];

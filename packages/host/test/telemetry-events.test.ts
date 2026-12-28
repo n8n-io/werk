@@ -466,6 +466,7 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       context_window: 1_000_000,
       has_attachments: false,
       is_bot: false,
+      thread_type: 'standard',
       source: 'user',
     });
 
