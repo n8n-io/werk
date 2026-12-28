@@ -96,7 +96,7 @@ esac
 > **Experimental — very early development.** Windows support is in a very early development state and has rough edges. We're actively working to make it better and would really appreciate it if you [open an issue](https://github.com/n8n-io/werk/issues) for any bugs, crashes, or unexpected behavior you hit.
 
 1. Download the [latest Windows installer](https://github.com/n8n-io/werk/releases/latest/download/n8n-Werk-setup.exe).
-2. Run it. Because the Windows build is not code-signed yet, Windows Defender SmartScreen will show **"Windows protected your PC"** — click **More info** → **Run anyway** to continue.
+2. Run it. The installer is signed by **n8n GmbH**. Windows Defender SmartScreen can still show **"Windows protected your PC"** for a new release — check the publisher under **More info**, then click **Run anyway** to continue.
 3. Follow the installer to launch **n8n Werk**. It keeps itself up to date from then on.
 
 ## Getting started
