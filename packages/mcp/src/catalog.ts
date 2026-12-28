@@ -65,8 +65,8 @@ const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
- * offers dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a client from the
- * n8n sign-in file (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
+ * offers dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a built-in OAuth
+ * client (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
  * 2026. GitHub's, Slack's, Google's, HubSpot's and Asana's servers have no dynamic client registration. Figma's remote
  * server refuses to register n8n Werk (403), so it's listed as the Figma desktop app's local server. Checked November
  * 2026; HubSpot and Asana December 2026.
@@ -107,7 +107,7 @@ export const CURATED: readonly Curated[] = [
     homepage: 'https://github.com/github/github-mcp-server',
     site: 'github.com',
     tags: ['git', 'code', 'pull requests'],
-    // GitHub's OAuth has no dynamic client registration, so it signs in with n8n's GitHub app from the sign-in file.
+    // GitHub's OAuth has no dynamic client registration, so it signs in with n8n's built-in GitHub app.
     config: {url: 'https://api.githubcopilot.com/mcp/'},
     ...oauth,
     client: 'github',
@@ -121,13 +121,13 @@ export const CURATED: readonly Curated[] = [
     site: 'slack.com',
     tags: ['chat', 'messages', 'channels'],
     // Only Marketplace and internal Slack apps may use it, and it can't register n8n Werk as a client, so it signs
-    // in with n8n's internal Slack app, from the n8n sign-in file.
+    // in with n8n's built-in Slack app.
     config: {url: 'https://mcp.slack.com/mcp'},
     ...oauth,
     client: 'slack',
   },
   // Google's own servers (Workspace Developer Preview) take no client registration either: they sign in with n8n's
-  // internal Google client, from the n8n sign-in file, once for all of them.
+  // built-in Google client, once for all of them.
   {
     id: 'gmail',
     server: 'gmail',

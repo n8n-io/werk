@@ -1,8 +1,4 @@
-import type {
-  McpRequest,
-  McpServerStatus,
-  McpSignInClient,
-} from '@n8n-werk/protocol';
+import type {McpRequest, McpServerStatus} from '@n8n-werk/protocol';
 import type {
   Placement,
   Workspace,
@@ -190,23 +186,17 @@ function formatToolName(name: string): string {
  * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
  * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
  */
-function homeAction(
-  s: McpServerStatus,
-  importedClients: McpSignInClient[],
-): {
+function homeAction(s: McpServerStatus): {
   label: string | null;
   busy?: boolean;
   request?: McpRequest;
-  openSettings?: boolean;
 } {
   switch (s.state) {
     case 'needs-auth':
-      return s.client && !importedClients.includes(s.client)
-        ? {label: 'Sign in', openSettings: true}
-        : {
-            label: 'Sign in',
-            request: {type: 'mcp.signIn', name: s.name},
-          };
+      return {
+        label: 'Sign in',
+        request: {type: 'mcp.signIn', name: s.name},
+      };
     case 'error':
       return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
     case 'authorizing':
@@ -308,10 +298,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         action={{label: 'Manage', onClick: onOpenMcpSettings}}
       >
         {shown.map(s => {
-          const {label, busy, request, openSettings} = homeAction(
-            s,
-            view.clients,
-          );
+          const {label, busy, request} = homeAction(s);
 
           return (
             <ListRow
@@ -330,7 +317,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
               <ToolRowTrailing
                 connected={s.state === 'connected'}
                 busy={Boolean(busy)}
-                needsAction={Boolean(request || openSettings)}
+                needsAction={Boolean(request)}
                 label={label}
               />
               {s.state === 'authorizing' && (
