@@ -961,6 +961,20 @@ class BrowserTabView {
     // Cmd+F and friends reach the page, not the app's renderer, while it has focus; find takes them here, as Chrome's
     // find bar does over any page.
     wc.on('before-input-event', (e, input) => {
+      // A stray keystroke arriving while the user hasn't clicked into this view (e.g. during an unconfirmed
+      // focus steal while typing in the composer) must never be eaten by the page or confirm its focus.
+      if (
+        this.agentActions === 0 &&
+        (input.type === 'keyDown' || input.type === 'rawKeyDown') &&
+        (this.shouldGuardViewFocus() || !this.userFocused)
+      ) {
+        e.preventDefault();
+        this.clearFocusTimers();
+        this.restorePageFocus();
+
+        return;
+      }
+
       const key = findKey(input, process.platform);
       if (key && this.onFindKey(key)) e.preventDefault();
       // What the app's page does with one of its own keys (the picker for a new tab, a new thread, Settings) is
@@ -975,15 +989,15 @@ class BrowserTabView {
     let lastPress = 0;
     wc.on('input-event', (_e, input) => {
       if (this.agentActions > 0) return;
-      if (
-        (input.type === 'mouseDown' ||
-          input.type === 'keyDown' ||
-          input.type === 'rawKeyDown') &&
-        !this.agentActive &&
-        this.placed()
-      )
+      if (input.type === 'mouseDown' && !this.agentActive && this.placed())
         this.noteUserFocus();
       if (!/^(mouseDown|keyDown|rawKeyDown|mouseWheel)$/.test(input.type))
+        return;
+      // Ignore stray key events if the user never clicked into this view.
+      if (
+        (input.type === 'keyDown' || input.type === 'rawKeyDown') &&
+        !this.userFocused
+      )
         return;
       const now = Date.now();
       const pressed = input.type !== 'mouseWheel' && now - lastPress >= 250;

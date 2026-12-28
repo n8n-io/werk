@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import {
   COMPOSER_INPUT,
+  dismissFocusedPopup,
   focusArrived,
   focusPaneElement,
   hasFocusProtectedOverlay,
@@ -282,10 +283,23 @@ test('focusPaneElement and hasFocusProtectedOverlay protect focused search input
       'pane must not steal focus from focused popover search input',
     );
 
-    // Closing popover no longer blocks pane focus
-    popover.setAttribute('data-closed', '');
+    // Explicit pane switch dismisses the focused popup so focus transfers cleanly
+    (modelSearch as unknown as {blur: () => void}).blur = () => {
+      (
+        globalThis as unknown as {document: {activeElement: unknown}}
+      ).document.activeElement = null;
+    };
+
+    dismissFocusedPopup();
     assert.equal(isFocusInOpenPopup(), false);
     focusPaneElement(pane as unknown as HTMLElement);
     assert.equal(pane.focusedCount, 2);
+
+    // Closing popover also unblocks pane focus
+    modelSearch.focus();
+    popover.setAttribute('data-closed', '');
+    assert.equal(isFocusInOpenPopup(), false);
+    focusPaneElement(pane as unknown as HTMLElement);
+    assert.equal(pane.focusedCount, 3);
   });
 });

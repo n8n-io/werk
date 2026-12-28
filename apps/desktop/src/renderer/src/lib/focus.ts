@@ -47,6 +47,34 @@ export function isFocusInOpenPopup(): boolean {
   return popup !== null && isActiveOverlayElement(popup);
 }
 
+/**
+ * Closes an actively focused non-modal popup (e.g. branch picker or model search) when the user explicitly
+ * triggers a keyboard shortcut to switch panes, open a terminal, or focus the composer.
+ */
+export function dismissFocusedPopup(): void {
+  if (!isFocusInOpenPopup()) return;
+  const at = document.activeElement;
+  if (!(at instanceof HTMLElement)) return;
+
+  if (
+    typeof KeyboardEvent === 'function' &&
+    typeof at.dispatchEvent === 'function'
+  ) {
+    at.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        code: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+
+  if (document.activeElement === at && typeof at.blur === 'function') {
+    at.blur();
+  }
+}
+
 /** True when a modal dialog is open or focus is currently inside an open popup. */
 export function hasFocusProtectedOverlay(): boolean {
   return hasOpenModal() || isFocusInOpenPopup();

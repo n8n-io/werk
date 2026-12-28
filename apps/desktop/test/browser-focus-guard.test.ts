@@ -192,6 +192,29 @@ test('visible unlocked view allows user click focus, but bounces unsolicited pag
     2,
     'unsolicited focus in visible view must bounce back',
   );
+
+  assert.equal(view.webContents.isFocused(), false);
+
+  // A stray keystroke during an unconfirmed focus steal must be prevented and restore renderer focus
+  view.webContents.focus();
+  let prevented = false;
+  view.webContents.emit(
+    'before-input-event',
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    {type: 'keyDown', key: 'a'},
+  );
+
+  assert.equal(prevented, true, 'stray keystroke must not reach page');
+  assert.equal(
+    host.focusPageCalls,
+    3,
+    'stray keystroke must immediately restore main renderer focus',
+  );
+
   assert.equal(view.webContents.isFocused(), false);
 
   // User clicks into visible unlocked view (macOS order: focus arrives just before mouseDown)
@@ -200,9 +223,10 @@ test('visible unlocked view allows user click focus, but bounces unsolicited pag
   await new Promise(r => setTimeout(r, 60));
   assert.equal(
     host.focusPageCalls,
-    2,
+    3,
     'explicit user click must keep focus in browser view',
   );
+
   assert.equal(view.webContents.isFocused(), true);
 
   // After the user returns to the main renderer, another unsolicited page focus is blocked again
@@ -212,7 +236,7 @@ test('visible unlocked view allows user click focus, but bounces unsolicited pag
   await new Promise(r => setTimeout(r, 60));
   assert.equal(
     host.focusPageCalls,
-    3,
+    4,
     'unsolicited focus after returning to chat must bounce back',
   );
 
@@ -222,7 +246,7 @@ test('visible unlocked view allows user click focus, but bounces unsolicited pag
   await new Promise(r => setTimeout(r, 60));
   assert.equal(view.webContents.isFocused(), true);
   browser.setBounds(id, null);
-  assert.equal(host.focusPageCalls, 4);
+  assert.equal(host.focusPageCalls, 5);
 
   browser.close(id);
 });
