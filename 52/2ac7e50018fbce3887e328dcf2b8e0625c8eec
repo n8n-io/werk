@@ -1,0 +1,58 @@
+packages/core/src/index.ts
+  s_1e5269235b10f0::t_f4c81ea0fbd6f4 125-126
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  s_1e5269235b10f0::t_8f72e93877eccd 740-741,743
+packages/host/src/stores/settings-store.ts
+  s_1e5269235b10f0::t_b9ddfd3613d373 2288
+  s_1e5269235b10f0::t_7a2987589bc32b 2268-2270,2273,2278-2283,2285-2286,2290-2297
+  s_1e5269235b10f0::t_df36748cd6566a 28,2287,2306
+  s_1e5269235b10f0::t_ddb7de73f68472 2289
+packages/core/src/intelligence/models/transcribe.ts
+  s_1e5269235b10f0::t_f4c81ea0fbd6f4 1-31
+packages/host/src/handlers/dictation-handlers.ts
+  s_1e5269235b10f0::t_8f0235564b8ec3 18
+  s_1e5269235b10f0::t_f4c81ea0fbd6f4 6,8,22,37-40,47-49,115-116,168,211,309-320,325,336-355,359-360,408,430,438-445,452,474,477
+apps/desktop/src/renderer/src/features/composer/composer.tsx
+  s_1e5269235b10f0::t_1016e39351dae4 2
+  s_1e5269235b10f0::t_7f666b605fcbab 229-233
+apps/desktop/src/renderer/src/features/composer/use-dictation.ts
+  s_1e5269235b10f0::t_f5f222fadba101 7,29-30
+  s_1e5269235b10f0::t_d9807c9b369e5a 11,21-28,31-73,93,127-136,142-143,169-174,179
+  s_1e5269235b10f0::t_f3a5e75b6076e1 116
+apps/desktop/src/renderer/src/features/settings/models-tab.tsx
+  s_1e5269235b10f0::t_8f72e93877eccd 818-823
+packages/protocol/src/host-api/inputs.ts
+  s_1e5269235b10f0::t_df36748cd6566a 80
+packages/protocol/src/host-api/ipc.ts
+  s_1e5269235b10f0::t_df36748cd6566a 196
+apps/desktop/src/renderer/src/features/voice/use-mic.ts
+  s_1e5269235b10f0::t_ac3ff1d3f8346f 1,5-25,27-28,30-45,87
+apps/desktop/src/renderer/src/features/composer/dictation-button.tsx
+  s_1e5269235b10f0::t_f5f222fadba101 1
+  s_1e5269235b10f0::t_d9807c9b369e5a 15,21,35,41-42,52,83,87-88,124-125,127-134,148
+apps/desktop/src/renderer/src/app/app.tsx
+  s_1e5269235b10f0::t_7f666b605fcbab 3176-3179
+packages/host/test/dictation-handlers.test.ts
+  s_1e5269235b10f0::t_2e9fc1065e5040 34,42
+  s_1e5269235b10f0::t_f5f222fadba101 1-33,35-41,43-54
+apps/desktop/src/renderer/src/features/settings/dictation-settings-section.tsx
+  s_1e5269235b10f0::t_8f72e93877eccd 9,16,26,98
+packages/host/test/dictation-models.test.ts
+  s_1e5269235b10f0::t_aaf1ce209d0370 73,75,85-93,95,97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "522ac7e50018fbce3887e328dcf2b8e0625c8eec",
+  "prompts": {},
+  "sessions": {
+    "s_1e5269235b10f0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4feb6168-c27e-47f3-afe4-b9de52dd8172",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thanasis Gkliatis <thanasis.gkliatis@n8n.io>"
+    }
+  }
+}

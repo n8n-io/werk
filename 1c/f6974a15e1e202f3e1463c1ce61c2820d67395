@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 1810-1824,1827-1828
+apps/desktop/src/renderer/src/components/markdown.tsx
+  h_8a472ace01776f 20,212
+apps/desktop/src/renderer/src/features/changes/brief-view.tsx
+  h_8a472ace01776f 100-124,128,135-136,150-151
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 55,160-161,163-165,226-235,514,527-529,533
+apps/desktop/src/renderer/src/features/changes/use-review.ts
+  h_8a472ace01776f 102-103,645
+apps/desktop/src/renderer/src/features/mentions/mention.ts
+  h_8a472ace01776f 35,37-38,41,43,47-57
+apps/desktop/src/renderer/src/features/views/view-card.tsx
+  h_8a472ace01776f 11,146
+apps/desktop/test/mentions.test.ts
+  h_8a472ace01776f 11,86-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1cf6974a15e1e202f3e1463c1ce61c2820d67395",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

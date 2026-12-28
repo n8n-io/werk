@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/features/board/board-proposal-card.tsx
+  h_8a472ace01776f 7-8,86-89,111,115,121,125
+apps/desktop/src/renderer/src/features/bots/bot-proposal-card.tsx
+  h_8a472ace01776f 7-8,67,137,142,146,153
+apps/desktop/src/renderer/src/features/mcp/follow-card.tsx
+  h_8a472ace01776f 26-27,71-74,110,115,120,126
+apps/desktop/src/renderer/src/features/memory/memory-proposal-card.tsx
+  h_8a472ace01776f 17-18,119-122,167,172,177,183
+apps/desktop/src/renderer/src/features/settings/settings-proposal-card.tsx
+  h_8a472ace01776f 36-37,388-391,418,423,428,434
+apps/desktop/src/renderer/src/features/transcript/bot-ask-card.tsx
+  h_8a472ace01776f 7-8,85-88,116-121,123,125-129,131
+apps/desktop/src/renderer/src/features/vim/cards.ts
+  h_8a472ace01776f 37,39-42
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 11,388-400
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f605a49a55f6464c28dec823dc03f9c30099db32",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
