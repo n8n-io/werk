@@ -123,7 +123,7 @@ async function setup(t: TestContext) {
   const updates: Extract<CoreEvent, {type: 'mcp.update'}>[] = [];
 
   const boot = async () => {
-    host = await createHost({env, loadCatalog: false});
+    host = await createHost({env, loadCatalog: false, picksUpThreads: true});
     host.events.subscribe((name, value) => {
       const event = value as CoreEvent;
       if (name === 'event' && event.type === 'mcp.update') updates.push(event);

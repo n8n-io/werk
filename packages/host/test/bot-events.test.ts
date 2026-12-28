@@ -97,6 +97,7 @@ async function setup(t: TestContext) {
     host = await createHost({
       env: {...testEnv(dir), mcpEvents: true},
       loadCatalog: false,
+      picksUpThreads: true,
     });
 
     host.context.runtime = () =>
