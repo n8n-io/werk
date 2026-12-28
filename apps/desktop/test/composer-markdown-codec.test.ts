@@ -268,3 +268,27 @@ test('pasted URLs containing double underscores keep their full destination', ()
   assert.equal(chip?.attrs?.url, url);
   assert.equal(segmentsToText(docToSegments(doc)), `Review ${url}`);
 });
+
+test('bold formatting around a pasted URL followed by punctuation keeps clean destination', () => {
+  const doc = pastedTextToDoc('See **https://example.com**.');
+  const para = doc.content?.[0]?.content ?? [];
+  const chip = para.find(n => n.type === 'linkChip');
+  assert.equal(chip?.attrs?.url, 'https://example.com');
+  assert.equal(segmentsToText(docToSegments(doc)), 'See https://example.com.');
+});
+
+test('pasting a Markdown link whose label is a URL preserves a clean link chip', () => {
+  const doc = pastedTextToDoc('[https://example.com](https://example.com)');
+  const para = doc.content?.[0]?.content ?? [];
+  const chip = para.find(n => n.type === 'linkChip');
+  assert.equal(chip?.attrs?.url, 'https://example.com');
+  assert.equal(segmentsToText(docToSegments(doc)), 'https://example.com');
+});
+
+test('pasting a quoted fenced code block keeps URLs literal without placeholders', () => {
+  const md = '> ~~~\n> curl https://example.com/api\n> ~~~';
+  const doc = pastedTextToDoc(md);
+  const text = segmentsToText(docToSegments(doc));
+  assert.equal(text.includes('WERKCHIP'), false);
+  assert.equal(text.includes('curl https://example.com/api'), true);
+});

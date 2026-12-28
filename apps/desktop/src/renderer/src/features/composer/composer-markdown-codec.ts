@@ -1,7 +1,12 @@
 import type {JSONContent} from '@tiptap/react';
 
 import {parseMarkdownToDoc} from '../artifacts/doc-editor/markdown-codec';
-import {type Mention, MENTION_RE, mentionOf} from '../mentions/mention';
+import {
+  type Mention,
+  MENTION_RE,
+  mentionOf,
+  mentionText,
+} from '../mentions/mention';
 import type {ImageRef, Segment} from './segments';
 
 /**
@@ -282,6 +287,8 @@ function hydrateNodes(
 
           out.push(...splitTextWithChips(literalNode, chips));
         }
+      } else if (otherMarks?.some(m => m.type === 'code')) {
+        out.push(restoreChipPlaceholdersInCode(cleanNode, chips));
       } else {
         for (const chunk of splitTextWithChips(cleanNode, chips)) {
           if (chunk.type === 'text') {
@@ -295,8 +302,13 @@ function hydrateNodes(
       continue;
     }
 
-    if (node.type === 'hardBreak' || node.type === 'codeBlock') {
+    if (node.type === 'hardBreak') {
       out.push(node);
+      continue;
+    }
+
+    if (node.type === 'codeBlock') {
+      out.push(restoreChipPlaceholdersInCode(node, chips));
       continue;
     }
 
@@ -630,12 +642,53 @@ function trimUrl(value: string): string {
  * Trims trailing Markdown emphasis/strikethrough delimiters (`**`, `*`, `__`, `_`, `~~`)
  * from a matched URL when the matching opening delimiter immediately precedes the URL.
  */
+/**
+ * Restores any internal chip placeholders that landed inside a code block or
+ * inline code span back to their literal text so sentinels never leak into code.
+ */
+function restoreChipPlaceholdersInCode(
+  node: JSONContent,
+  chips: readonly ChipPlaceholder[],
+): JSONContent {
+  if (
+    typeof node.text === 'string' &&
+    node.text.includes(CHIP_PLACEHOLDER_PREFIX)
+  ) {
+    const text = node.text.replace(CHIP_PLACEHOLDER_RE, (match, rawIdx) => {
+      const chip = chips[Number(rawIdx)];
+      if (!chip) return match;
+      if (chip.kind === 'link') return chip.url;
+      if (chip.kind === 'mention') return mentionText(chip.mention);
+
+      return match;
+    });
+
+    return {...node, text};
+  }
+
+  if (node.content?.length) {
+    return {
+      ...node,
+      content: node.content.map(child =>
+        restoreChipPlaceholdersInCode(child, chips),
+      ),
+    };
+  }
+
+  return node;
+}
+
+/**
+ * Trims trailing prose punctuation and Markdown emphasis/strikethrough delimiters
+ * (`**`, `*`, `__`, `_`, `~~`) when the matching opening delimiter immediately
+ * precedes the URL (e.g. `**https://example.com**.`).
+ */
 function trimSurroundingFormatting(
   run: string,
   start: number,
   rawUrl: string,
 ): string {
-  let url = rawUrl;
+  let url = trimUrl(rawUrl);
   let before = run.slice(0, start);
   const delims = ['**', '__', '~~', '*', '_'];
   let changed = true;
@@ -645,7 +698,7 @@ function trimSurroundingFormatting(
 
     for (const d of delims) {
       if (before.endsWith(d) && url.endsWith(d) && url.length > d.length) {
-        url = url.slice(0, -d.length);
+        url = trimUrl(url.slice(0, -d.length));
         before = before.slice(0, -d.length);
         changed = true;
         break;
@@ -653,7 +706,7 @@ function trimSurroundingFormatting(
     }
   }
 
-  return trimUrl(url);
+  return url;
 }
 
 function parseNonCodeRun(
@@ -662,7 +715,7 @@ function parseNonCodeRun(
   out: Segment[],
 ): void {
   const tokenRe = new RegExp(
-    `(?<mention>${MENTION_RE.source})|(?<image>\\[Image (?<imageNum>\\d+)\\])|(?<url>https?:\\/\\/[^\\s<>"'\x60]+)`,
+    `(?<mention>${MENTION_RE.source})|(?<mdLink>!?\\[[^\\]]*\\]\\([^)\\s]+\\))|(?<image>\\[Image (?<imageNum>\\d+)\\])|(?<url>https?:\\/\\/[^\\s<>"'\x60]+)`,
     'g',
   );
 
@@ -684,6 +737,14 @@ function parseNonCodeRun(
         last = start + groups.mention.length;
       }
 
+      continue;
+    }
+
+    if (groups.mdLink !== undefined) {
+      // Leave complete Markdown links/images untouched for the Markdown parser.
+      if (start > last) pushSegment(out, run.slice(last, start));
+      pushSegment(out, groups.mdLink);
+      last = start + groups.mdLink.length;
       continue;
     }
 
@@ -770,7 +831,8 @@ export function pastedTextToSegments(
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx]!;
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    const withoutQuote = line.replace(/^(?:\s*>\s*)+/, '');
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(withoutQuote);
 
     if (!inFence && fenceMatch) {
       if (buffer.length) {
@@ -788,7 +850,9 @@ export function pastedTextToSegments(
     if (inFence) {
       pushSegment(out, `\n${line}`);
 
-      if (new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(line)) {
+      if (
+        new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(withoutQuote)
+      ) {
         inFence = false;
 
         if (idx + 1 < lines.length) {
