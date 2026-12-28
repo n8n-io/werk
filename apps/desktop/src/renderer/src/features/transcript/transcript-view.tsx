@@ -591,7 +591,7 @@ export function TranscriptView({
   /** Number of finished turns omitted before `items[0]` when only a tail page is loaded. */
   omittedFinishedTurns?: number;
   /** Loads the next earlier page of events from the host and prepends them. */
-  onLoadEarlierEvents?: () => void;
+  onLoadEarlierEvents?: () => void | Promise<boolean>;
   /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
   header?: ReactNode;
   startedByHeader?: ReactNode;
@@ -1064,69 +1064,49 @@ export function TranscriptView({
     liveAnchor.current = firstVisibleTurn(end.current, scroller);
   }, [follow]);
 
-  // Track the last scroll-triggered load so a failed fetch (neither segments nor omittedFinishedTurns changed)
-  // stops auto-retrying and falls back to the manual "Load earlier messages" button.
-  const [autoLoad, setAutoLoad] = useState<{
-    threadId: string | null;
-    omitted: number;
-    segCount: number;
-    sawLoading: boolean;
-    failed: boolean;
-  } | null>(null);
+  // Track whether the latest earlier-page request failed on this thread so auto-load stops retrying
+  // and falls back to the manual "Load earlier messages" button until the reader retries or switches threads.
+  const [failedLoadThread, setFailedLoadThread] = useState<string | null>(null);
 
-  if (autoLoad) {
-    if (
-      autoLoad.threadId !== threadId ||
-      autoLoad.omitted !== omittedFinishedTurns ||
-      autoLoad.segCount !== segments.length
-    ) {
-      setAutoLoad(null);
-    } else if (loadingEarlierEvents && !autoLoad.sawLoading) {
-      setAutoLoad({...autoLoad, sawLoading: true});
-    } else if (
-      !loadingEarlierEvents &&
-      autoLoad.sawLoading &&
-      hasEarlierEvents &&
-      !autoLoad.failed
-    ) {
-      setAutoLoad({...autoLoad, failed: true});
-    }
+  if (failedLoadThread !== null && failedLoadThread !== threadId) {
+    setFailedLoadThread(null);
   }
 
-  const autoLoadFailed = Boolean(
-    autoLoad?.failed &&
-    autoLoad.threadId === threadId &&
-    autoLoad.omitted === omittedFinishedTurns &&
-    autoLoad.segCount === segments.length,
-  );
+  const autoLoadFailed =
+    failedLoadThread !== null && failedLoadThread === threadId;
 
-  // Clear stale prepend state when switching threads or when a load finishes without adding segments.
+  // Clear stale prepend state when switching threads.
   useEffect(() => {
-    const p = prepending.current;
-    if (!p) return;
-
-    if (
-      p.threadId !== threadId ||
-      (!loadingEarlierEvents &&
-        autoLoad?.sawLoading &&
-        segments.length === p.prevCount)
-    ) {
+    if (prepending.current && prepending.current.threadId !== threadId) {
       prepending.current = null;
     }
-  }, [threadId, loadingEarlierEvents, autoLoad?.sawLoading, segments.length]);
+  }, [threadId]);
 
   const handleLoadEarlier = useCallback(() => {
     if (!onLoadEarlierEvents || loadingEarlierEvents) return;
-    setAutoLoad(null);
+    setFailedLoadThread(null);
     captureAnchor();
     const scroller = follow.scroller();
+    const requestThreadId = threadId;
     prepending.current = {
-      threadId,
+      threadId: requestThreadId,
       prevCount: segments.length,
       prevHeight: scroller?.scrollHeight ?? 0,
     };
 
-    onLoadEarlierEvents();
+    const result = onLoadEarlierEvents();
+
+    if (result && typeof result.then === 'function') {
+      void result.then(ok => {
+        if (ok === false) {
+          if (prepending.current?.threadId === requestThreadId) {
+            prepending.current = null;
+          }
+
+          setFailedLoadThread(requestThreadId ?? '__thread__');
+        }
+      });
+    }
   }, [
     onLoadEarlierEvents,
     loadingEarlierEvents,
@@ -1285,7 +1265,7 @@ export function TranscriptView({
     const el = top.current;
     const canAutoLoadEarlier =
       hidden === 0 &&
-      segments.length > 0 &&
+      !loading &&
       hasEarlierEvents &&
       Boolean(onLoadEarlierEvents) &&
       !loadingEarlierEvents;
@@ -1296,36 +1276,35 @@ export function TranscriptView({
     const root =
       scroller && scroller !== document.scrollingElement ? scroller : null;
 
+    let intersecting = false;
+
+    const tryLoad = () => {
+      if (!intersecting) return;
+      if (scroller && scroller.clientHeight === 0) return;
+
+      if (hidden > 0) {
+        captureAnchor();
+        startTransition(() => setShown(n => n + TURNS_SHOWN));
+
+        return;
+      }
+
+      // Wait until the reader scrolls up so overflowing tails don't eagerly fetch older pages on open;
+      // if the loaded tail doesn't even fill the viewport (nothing to scroll up to), fill it right away.
+      const canScroll =
+        scroller != null && scroller.scrollHeight > scroller.clientHeight + 1;
+
+      if (follow.following() && canScroll) return;
+
+      if (autoLoadFailed) return;
+
+      handleLoadEarlier();
+    };
+
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        if (scroller && scroller.clientHeight === 0) return;
-
-        if (hidden > 0) {
-          captureAnchor();
-          startTransition(() => setShown(n => n + TURNS_SHOWN));
-
-          return;
-        }
-
-        // Wait until the reader scrolls up so overflowing tails don't eagerly fetch older pages on open;
-        // if the loaded tail doesn't even fill the viewport (nothing to scroll up to), fill it right away.
-        const canScroll =
-          scroller != null && scroller.scrollHeight > scroller.clientHeight + 1;
-
-        if (follow.following() && canScroll) return;
-
-        if (autoLoadFailed) return;
-
-        handleLoadEarlier();
-
-        setAutoLoad({
-          threadId,
-          omitted: omittedFinishedTurns,
-          segCount: segments.length,
-          sawLoading: false,
-          failed: false,
-        });
+        intersecting = Boolean(entry?.isIntersecting);
+        tryLoad();
       },
       {
         root,
@@ -1335,9 +1314,22 @@ export function TranscriptView({
 
     observer.observe(el);
 
-    return () => observer.disconnect();
+    // Enlarging the window can turn an overflowing transcript into an unscrollable one while
+    // the top sentinel stays inside the 240px rootMargin (so IntersectionObserver won't re-fire).
+    const ro =
+      scroller && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => tryLoad())
+        : null;
+
+    if (ro && scroller) ro.observe(scroller);
+
+    return () => {
+      observer.disconnect();
+      ro?.disconnect();
+    };
   }, [
     hidden,
+    loading,
     hasEarlierEvents,
     onLoadEarlierEvents,
     loadingEarlierEvents,
@@ -1345,9 +1337,6 @@ export function TranscriptView({
     unfollowTick,
     follow,
     autoLoadFailed,
-    threadId,
-    omittedFinishedTurns,
-    segments.length,
     captureAnchor,
     handleLoadEarlier,
   ]);
