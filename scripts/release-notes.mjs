@@ -55,7 +55,7 @@ function cleanPrBody(body) {
   return body
     .replace(/<details>[\s\S]*?<\/details>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, '')
     .replace(/\r\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -191,7 +191,7 @@ export function sanitizeGeneratedNotes(raw) {
   text = escapeMentionsOutsideCode(
     text
       .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, '')
       .replace(/<\/?[a-zA-Z][^>]*>/g, '')
       .replace(/^#{1,2}\s+/gm, '### '),
   )
@@ -209,7 +209,13 @@ export function compareLink(previous, version) {
 }
 
 function extractGeminiText(payload) {
-  const parts = payload?.candidates?.[0]?.content?.parts;
+  const candidate = payload?.candidates?.[0];
+  if (candidate?.finishReason !== 'STOP')
+    throw new Error(
+      `Gemini did not finish cleanly (${candidate?.finishReason ?? 'unknown'}).`,
+    );
+
+  const parts = candidate.content?.parts;
   if (!Array.isArray(parts)) return '';
 
   return parts
@@ -255,7 +261,7 @@ export async function generateReleaseNotes({
         ],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 2048,
+          maxOutputTokens: 4096,
         },
       }),
     });
@@ -274,6 +280,8 @@ export async function generateReleaseNotes({
     const payload = await response.json();
     const generated = sanitizeGeneratedNotes(extractGeminiText(payload));
     if (!generated) throw new Error('Gemini returned empty release notes.');
+    if (/!\[[^\]]*\]/.test(generated))
+      throw new Error('Generated release notes contained image markup.');
 
     const footer = compareLink(previous, version);
     const notes = footer ? `${generated}\n\n${footer}` : generated;

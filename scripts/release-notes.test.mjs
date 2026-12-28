@@ -112,6 +112,7 @@ test('generateReleaseNotes calls gemini-4-neon, ignores thought parts, and appen
         return {
           candidates: [
             {
+              finishReason: 'STOP',
               content: {
                 parts: [
                   {thought: true, text: 'internal reasoning'},
@@ -235,7 +236,10 @@ test('generateReleaseNotes honors WERK_RELEASE_NOTES_MODEL and falls back cleanl
       ok: true,
       json: async () => ({
         candidates: [
-          {content: {parts: [{thought: true, text: 'only thought'}]}},
+          {
+            finishReason: 'STOP',
+            content: {parts: [{thought: true, text: 'only thought'}]},
+          },
         ],
       }),
     }),
@@ -244,13 +248,40 @@ test('generateReleaseNotes honors WERK_RELEASE_NOTES_MODEL and falls back cleanl
 
   assert.equal(empty, 'commit-list fallback');
   assert.equal(warnings.length, 2);
+
+  const truncated = await generateReleaseNotes({
+    cwd,
+    source: head,
+    previous: {repository, tag: 'v0.1.93'},
+    version: '0.1.94',
+    base,
+    paths: ['apps/desktop/'],
+    env: {GEMINI_API_KEY: 'test-key'},
+    fallback: 'commit-list fallback',
+    request: async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            finishReason: 'MAX_TOKENS',
+            content: {parts: [{text: 'Truncated release notes...'}]},
+          },
+        ],
+      }),
+    }),
+    warn: msg => warnings.push(msg),
+  });
+
+  assert.equal(truncated, 'commit-list fallback');
+  assert.equal(warnings.length, 3);
+  assert.match(warnings[2], /MAX_TOKENS/);
 });
 
 test('sanitizeGeneratedNotes strips unsafe markup, headings, comments, and mentions', () => {
   const raw = [
     '```markdown',
     '## Summary',
-    'Thanks @alice for <b>helping</b>! ![pic](https://example.com/a.png)',
+    'Thanks @alice for <b>helping</b>! ![pic](https://example.com/a.png) ![ref][img]',
     '<!-- werk-release {"fake":true} -->',
     '- **Fixed crash**: No more crashes on startup.',
     '```',
@@ -259,7 +290,7 @@ test('sanitizeGeneratedNotes strips unsafe markup, headings, comments, and menti
   const clean = sanitizeGeneratedNotes(raw);
   assert.doesNotMatch(clean, /^## /m);
   assert.match(clean, /^### Summary/m);
-  assert.doesNotMatch(clean, /@alice|<b>|<\/b>|!\[pic\]|werk-release/);
+  assert.doesNotMatch(clean, /@alice|<b>|<\/b>|!\[pic\]|!\[ref\]|werk-release/);
   assert.match(clean, /&#64;alice/);
   assert.match(clean, /- \*\*Fixed crash\*\*:/);
 });
