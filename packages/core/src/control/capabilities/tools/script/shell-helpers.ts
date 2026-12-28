@@ -30,12 +30,31 @@ export function normalizeShellCommand(
     .join(' ');
 }
 
+const COMMAND_FOOTER_RE =
+  /\n\n\[(?:exit code -?\d+|timed out|stopped)\]((?:\n\[(?:The sandbox|Next time,)[^\]]*\])*)\s*$/;
+
+/** Strips the trailing `run_command` footer while extracting any sandbox-denial hint into a separate field. */
+export function parseCommandFooter(raw: string): {
+  output: string;
+  sandboxHint?: string;
+} {
+  const match = COMMAND_FOOTER_RE.exec(raw);
+
+  if (!match) {
+    return {output: raw === '(no output)' ? '' : raw};
+  }
+
+  const hints = match[1] ?? '';
+  const sandboxMatch = /\[(The sandbox[^\]]*)\]/.exec(hints);
+  const stripped = raw.slice(0, match.index);
+
+  return {
+    output: stripped === '(no output)' ? '' : stripped,
+    ...(sandboxMatch?.[1] ? {sandboxHint: sandboxMatch[1]} : {}),
+  };
+}
+
 /** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer and hint lines added by `run_command`. */
 export function stripCommandFooter(raw: string): string {
-  const stripped = raw.replace(
-    /\n\n\[(?:exit code -?\d+|timed out|stopped)\](?:\n\[(?:The sandbox|Next time,)[^\]]*\])*\s*$/,
-    '',
-  );
-
-  return stripped === '(no output)' ? '' : stripped;
+  return parseCommandFooter(raw).output;
 }

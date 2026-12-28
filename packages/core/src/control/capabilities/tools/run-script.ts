@@ -52,8 +52,8 @@ import {
 } from './script/output.ts';
 import {
   normalizeShellCommand,
+  parseCommandFooter,
   shellQuoteArg,
-  stripCommandFooter,
 } from './script/shell-helpers.ts';
 import {
   type PausableTimeout,
@@ -138,6 +138,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
   /** Fallback heap when invoked outside a Session (production Sessions pass `ctx.scriptState` across `reloadTools()`). */
   const fallbackState: Record<string, unknown> =
     options.state ?? Object.create(null);
+
   /** Background scripts started in this session. */
   const bgScripts = new Map<string, BgScriptRecord>();
 
@@ -230,6 +231,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       const sessionState: Record<string, unknown> =
         options.state ?? ctx.scriptState ?? fallbackState;
+
       const scriptSteps: ScriptStep[] = [];
       let scriptStepCount = 0;
       const scriptCatalogCalls: ScriptCatalogCall[] = [];
@@ -1445,11 +1447,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
 
           const exitCode = res.meta?.exitCode ?? null;
+          const parsedFooter = parseCommandFooter(res.output);
 
           return {
             ok: res.ok && exitCode === 0,
             exitCode,
-            output: stripCommandFooter(res.output),
+            output: parsedFooter.output,
+            ...(parsedFooter.sandboxHint
+              ? {sandboxHint: parsedFooter.sandboxHint}
+              : {}),
           };
         };
 

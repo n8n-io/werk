@@ -26,6 +26,7 @@ import {
   INLINE_OUTPUT_BUDGET,
   formatBudgetedScriptOutput,
 } from '../../src/control/capabilities/tools/script/output.ts';
+import {parseCommandFooter} from '../../src/control/capabilities/tools/script/shell-helpers.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {harnessTools} from '../../src/harness/tools.ts';
@@ -661,6 +662,7 @@ test('E2E #11: oversized multi-key return produces structured previewText preser
       r1.meta!.spill!.previewText!.length < 24_000,
       'previewText should stay under 24KB',
     );
+
     const preview = JSON.parse(r1.meta!.spill!.previewText!);
     assert.deepEqual(preview.result.summary, {count: 3, ok: true});
     assert.ok(
@@ -668,6 +670,7 @@ test('E2E #11: oversized multi-key return produces structured previewText preser
         'fileB' in preview.result &&
         'fileC' in preview.result,
     );
+
     assert.deepEqual(preview.logs, ['finished reading 3 large files']);
     assert.equal(preview.meta.truncated.savedInState, 'state._last');
 
@@ -728,6 +731,7 @@ test('E2E #12: fs.search contextLines isolates multi-match context in the same f
       line: number;
       context?: string;
     }>;
+
     assert.equal(matches.length, 3);
     assert.equal(matches[0]!.line, 2);
     assert.ok(matches[0]!.context!.includes('1|line 1 alpha'));
@@ -736,6 +740,7 @@ test('E2E #12: fs.search contextLines isolates multi-match context in the same f
       !matches[0]!.context!.includes('before-second'),
       'match 1 must not steal match 2 before-context',
     );
+
     assert.equal(matches[1]!.line, 10);
     assert.ok(matches[1]!.context!.includes('9|line 9 before-second'));
     assert.ok(matches[1]!.context!.includes('11|line 11 after-second'));
@@ -755,14 +760,17 @@ test('E2E #13: output budgeting handles wide objects, Buffer/Uint8Array, cycles,
     result: wide,
     meta: {calls: 1, durationMs: 5},
   });
+
   assert.ok(
     wideOut.previewText,
     'wide object should produce structured previewText',
   );
+
   assert.ok(
     wideOut.previewText.length <= INLINE_OUTPUT_BUDGET,
     `preview too big: ${wideOut.previewText.length}`,
   );
+
   assert.doesNotThrow(() => JSON.parse(wideOut.previewText!));
 
   // Buffer + circular + BigInt + Error
@@ -777,6 +785,7 @@ test('E2E #13: output budgeting handles wide objects, Buffer/Uint8Array, cycles,
     result: cyclic,
     meta: {calls: 1, durationMs: 2},
   });
+
   assert.equal(specialOut.previewText, undefined);
   const parsed = JSON.parse(specialOut.rawText);
   assert.equal(parsed.result.buf, '[Buffer 50000 bytes]');
@@ -790,6 +799,7 @@ test('E2E #13: output budgeting handles wide objects, Buffer/Uint8Array, cycles,
     logs: ['L'.repeat(30_000)],
     meta: {calls: 1, durationMs: 2},
   });
+
   assert.ok(logOut.previewText, 'oversized logs should produce previewText');
   const logPreview = JSON.parse(logOut.previewText!);
   assert.equal(logPreview.meta.truncated.savedInState, undefined);
@@ -800,6 +810,7 @@ test('E2E #14: isMissingPathError rejects command-not-found and sliceLineRanges 
     isMissingPathError('rg: No such file or directory (os error 2)'),
     true,
   );
+
   assert.equal(isMissingPathError('/bin/sh: rg: command not found'), false);
   assert.equal(isMissingPathError('env: rg: No such file or directory'), false);
   const content = 'a\nb\nc\n';
@@ -807,10 +818,12 @@ test('E2E #14: isMissingPathError rejects command-not-found and sliceLineRanges 
     () => sliceLineRanges(content, [[5, 2]], true),
     /end \(2\) < start \(5\)/,
   );
+
   assert.throws(
     () => sliceLineRanges(content, [[Number.NaN, 2]], true),
     /finite/,
   );
+
   const pastEof = sliceLineRanges(content, [[10, 20]], true);
   assert.deepEqual(pastEof, [{start: 10, end: 9, text: ''}]);
 });
@@ -844,6 +857,7 @@ test('E2E #15: recall masking preserves template-literal interpolations and igno
     !commentedOnly.includes('ui-edit'),
     'commented/string fs.write(.tsx) must not trigger ui-edit',
   );
+
   const realWrite = momentsOf([
     {
       tool: 'run_script',
@@ -911,6 +925,7 @@ test('E2E #16: Session.reloadTools() preserves run_script state via ctx.scriptSt
       reloads >= 2,
       `expected reloadTools to recreate run_script, got ${reloads}`,
     );
+
     assert.ok(
       outputs.some(o => o.includes('"answer":42')),
       `state lost after reloadTools: ${outputs.join(' | ')}`,
@@ -918,4 +933,114 @@ test('E2E #16: Session.reloadTools() preserves run_script state via ctx.scriptSt
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('E2E #17: formatBudgetedScriptOutput bounds failedEdits, backgroundJobs, and logs strictly within INLINE_OUTPUT_BUDGET', () => {
+  const hugeFailedEdits = Array.from({length: 120}, (_, i) => ({
+    path: `src/file-${i}.ts`,
+    error: `old_string not found: ${'x'.repeat(400)}`,
+  }));
+
+  const hugeBgJobs = Array.from({length: 40}, (_, i) => ({
+    id: `job_${i}`,
+    command: `cmd ${'y'.repeat(300)}`,
+  }));
+
+  const hugeLogs = Array.from(
+    {length: 80},
+    (_, i) => `log ${i}: ${'z'.repeat(300)}`,
+  );
+
+  const formatted = formatBudgetedScriptOutput(
+    {
+      result: {summary: 'many failures', detail: 'a'.repeat(5_000)},
+      failedEdits: hugeFailedEdits,
+      backgroundJobs: hugeBgJobs,
+      logs: hugeLogs,
+      meta: {calls: 120, durationMs: 500},
+    },
+    {},
+    INLINE_OUTPUT_BUDGET,
+  );
+
+  assert.ok(formatted.previewText, 'expected previewText');
+  assert.ok(
+    formatted.previewText.length <= INLINE_OUTPUT_BUDGET,
+    `previewText exceeded budget: ${formatted.previewText.length} > ${INLINE_OUTPUT_BUDGET}`,
+  );
+
+  const parsed = JSON.parse(formatted.previewText) as {
+    result: unknown;
+    failedEdits?: unknown[];
+    backgroundJobs?: unknown[];
+    meta: {truncated?: {originalChars: number}};
+  };
+
+  assert.ok(parsed.meta.truncated?.originalChars);
+  assert.ok(Array.isArray(parsed.failedEdits));
+  assert.ok(Array.isArray(parsed.backgroundJobs));
+});
+
+test('E2E #18: run_script serializes VM-realm Map, Set, Error, RegExp, and Date cleanly', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'return vm-realm built-ins',
+        code: `
+          return {
+            map: new Map([['count', 3], ['ok', true]]),
+            set: new Set(['a', 'b']),
+            err: new Error('vm boom'),
+            re: /hello/gi,
+            dt: new Date('2026-12-28T00:00:00.000Z'),
+          };
+        `,
+      },
+      {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+    );
+
+    assert.equal(res.ok, true);
+    const parsed = JSON.parse(res.output) as {
+      result: {
+        map: Record<string, unknown>;
+        set: string[];
+        err: {name: string; message: string};
+        re: string;
+        dt: string;
+      };
+    };
+
+    assert.deepEqual(parsed.result.map, {count: 3, ok: true});
+    assert.deepEqual(parsed.result.set, ['a', 'b']);
+    assert.equal(parsed.result.err.name, 'Error');
+    assert.equal(parsed.result.err.message, 'vm boom');
+    assert.equal(parsed.result.re, '/hello/gi');
+    assert.equal(parsed.result.dt, '2026-12-28T00:00:00.000Z');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('E2E #19: parseCommandFooter strips exit code footer while preserving sandbox denial hint', () => {
+  const raw =
+    'EPERM: operation not permitted\n\n[exit code 1]\n[The sandbox may have blocked this: commands can only write inside the workspace.]';
+
+  const parsed = parseCommandFooter(raw);
+  assert.equal(parsed.output, 'EPERM: operation not permitted');
+  assert.equal(
+    parsed.sandboxHint,
+    'The sandbox may have blocked this: commands can only write inside the workspace.',
+  );
+});
+
+test('E2E #20: maskScriptLiterals handles regex containing quotes before sh("git commit")', () => {
+  const code = `const re = /'/g; await sh("git commit -m hi");`;
+  const moments = momentsOf([{tool: 'run_script', input: {code}}]);
+  assert.ok(
+    moments.includes('commit'),
+    `expected commit moment after regex with quote, got: ${JSON.stringify(moments)}`,
+  );
 });

@@ -534,8 +534,27 @@ function maskScriptLiterals(code: string): string {
     }
   };
 
+  const REGEX_PRECEDING_KEYWORDS = new Set([
+    'return',
+    'throw',
+    'case',
+    'in',
+    'of',
+    'typeof',
+    'void',
+    'delete',
+    'new',
+    'yield',
+    'await',
+    'else',
+    'do',
+  ]);
+
+  const REGEX_PRECEDING_PUNCT = '([{,;:=!?&|^~+*%<>';
+
   const scanCode = (braceDepth: number) => {
     let depth = braceDepth;
+    let canStartRegex = true;
 
     while (i < code.length) {
       const ch = code[i]!;
@@ -563,6 +582,48 @@ function maskScriptLiterals(code: string): string {
         continue;
       }
 
+      if (ch === '/' && canStartRegex) {
+        out[i++] = '/';
+        let inClass = false;
+
+        while (i < code.length) {
+          const c = code[i]!;
+
+          if (c === '\n') {
+            out[i++] = '\n';
+            break;
+          }
+
+          if (c === '\\' && i + 1 < code.length) {
+            out[i++] = ' ';
+            out[i++] = ' ';
+            continue;
+          }
+
+          if (c === '[') {
+            inClass = true;
+            out[i++] = ' ';
+            continue;
+          }
+
+          if (c === ']' && inClass) {
+            inClass = false;
+            out[i++] = ' ';
+            continue;
+          }
+
+          if (c === '/' && !inClass) {
+            out[i++] = '/';
+            break;
+          }
+
+          out[i++] = ' ';
+        }
+
+        canStartRegex = false;
+        continue;
+      }
+
       if (ch === "'" || ch === '"') {
         const quote = ch;
         out[i++] = quote;
@@ -585,11 +646,26 @@ function maskScriptLiterals(code: string): string {
           i++;
         }
 
+        canStartRegex = false;
         continue;
       }
 
       if (ch === '`') {
         scanTemplate();
+        canStartRegex = false;
+        continue;
+      }
+
+      if (/[A-Za-z_$]/.test(ch)) {
+        const start = i;
+
+        while (i < code.length && /[A-Za-z0-9_$]/.test(code[i]!)) {
+          out[i] = code[i]!;
+          i++;
+        }
+
+        const word = code.slice(start, i);
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
         continue;
       }
 
@@ -601,6 +677,10 @@ function maskScriptLiterals(code: string): string {
           depth--;
           if (depth === 0) return;
         }
+      }
+
+      if (!/\s/.test(ch)) {
+        canStartRegex = REGEX_PRECEDING_PUNCT.includes(ch) || ch === '-';
       }
     }
   };

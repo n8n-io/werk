@@ -866,7 +866,11 @@ async function runCase(
         const out = String(ev.output ?? '');
         totalOutputBytes += out.length;
 
-        if (out.length >= 15_000 || /output saved to|truncated/i.test(out)) {
+        if (
+          /All of it is saved at|The full output is \d+ characters|output saved to|Full output saved/i.test(
+            out,
+          )
+        ) {
           spilledOutputs++;
         }
 
@@ -881,7 +885,12 @@ async function runCase(
             errorKinds[k] = (errorKinds[k] ?? 0) + 1;
           } else {
             try {
-              const parsed = JSON.parse(out) as {
+              const jsonBody = out.replace(
+                /\n\n\[(?:The full output is|All of it is saved at|Full output could not be spilled)[\s\S]*\]\s*$/,
+                '',
+              );
+
+              const parsed = JSON.parse(jsonBody) as {
                 meta?: {calls?: number};
                 failedEdits?: unknown[];
               };
@@ -1024,16 +1033,19 @@ function printComparison(base: EvalReport, curr: EvalReport) {
     base.totals.spilledOutputs,
     curr.totals.spilledOutputs,
   );
+
   fmt(
     'Output bytes',
     base.totals.totalOutputBytes,
     curr.totals.totalOutputBytes,
   );
+
   fmt(
     'Redundant reads',
     base.totals.redundantReads,
     curr.totals.redundantReads,
   );
+
   fmt('sh-for-fs', base.totals.shForFs, curr.totals.shForFs);
   fmt('Input tokens', base.totals.inputTokens, curr.totals.inputTokens);
   fmt('Avg latency (ms)', base.totals.avgLatencyMs, curr.totals.avgLatencyMs);

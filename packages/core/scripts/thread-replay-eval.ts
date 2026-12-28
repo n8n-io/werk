@@ -324,6 +324,7 @@ async function main() {
 
   const tierFiltered =
     tier === 'all' ? THREADS : THREADS.filter(t => t.tier === tier);
+
   const selected = filterParts.length
     ? tierFiltered.filter(t =>
         filterParts.some(
@@ -483,7 +484,12 @@ async function main() {
                 metrics.errorKinds[k] = (metrics.errorKinds[k] ?? 0) + 1;
               } else {
                 try {
-                  const parsed = JSON.parse(out) as {
+                  const jsonBody = out.replace(
+                    /\n\n\[(?:The full output is|All of it is saved at|Full output could not be spilled)[\s\S]*\]\s*$/,
+                    '',
+                  );
+
+                  const parsed = JSON.parse(jsonBody) as {
                     meta?: {calls?: number};
                     failedEdits?: unknown[];
                   };
@@ -504,8 +510,7 @@ async function main() {
               const code = started.code;
               const outputBytes = Buffer.byteLength(out, 'utf8');
               const actuallySpilled =
-                outputBytes >= 23_500 ||
-                /All of it is saved at|output saved to|Full output saved/i.test(
+                /All of it is saved at|The full output is \d+ characters|output saved to|Full output saved/i.test(
                   out,
                 );
 

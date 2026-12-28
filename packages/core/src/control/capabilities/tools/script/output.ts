@@ -1,3 +1,5 @@
+import {types} from 'node:util';
+
 import {safeSlice} from '../../../../shared/text.ts';
 
 export const INLINE_OUTPUT_BUDGET = 24_000;
@@ -7,7 +9,7 @@ const COMPACT_RESULT_TARGET = 18_000;
 const MIN_LEAF_BUDGET = 120;
 const MAX_DEPTH = 8;
 
-/** Normalizes arbitrary JS values for safe JSON serialization (handles cycles, BigInt, Buffer, Error, Map, Set). */
+/** Normalizes arbitrary JS values for safe JSON serialization (handles cycles, VM-realm objects, BigInt, Buffer, Error, Map, Set). */
 function normalizeForJson(v: unknown, stack: Set<object>): unknown {
   if (
     v === null ||
@@ -29,14 +31,25 @@ function normalizeForJson(v: unknown, stack: Set<object>): unknown {
     return `[Buffer ${v.byteLength} bytes]`;
   }
 
-  if (ArrayBuffer.isView(v)) {
-    return `[${v.constructor.name} ${v.byteLength} bytes]`;
+  if (types.isArrayBufferView(v)) {
+    const name = v.constructor?.name || 'TypedArray';
+
+    return `[${name} ${v.byteLength} bytes]`;
   }
 
-  if (v instanceof Date) return v.toISOString();
-  if (v instanceof RegExp) return v.toString();
+  if (types.isDate(v)) {
+    try {
+      return Date.prototype.toISOString.call(v);
+    } catch {
+      return String(v);
+    }
+  }
 
-  if (v instanceof Error) {
+  if (types.isRegExp(v)) {
+    return RegExp.prototype.toString.call(v);
+  }
+
+  if (types.isNativeError(v)) {
     return {
       name: v.name,
       message: v.message,
@@ -47,7 +60,7 @@ function normalizeForJson(v: unknown, stack: Set<object>): unknown {
   stack.add(v);
 
   try {
-    if (v instanceof Map) {
+    if (types.isMap(v)) {
       const obj: Record<string, unknown> = {};
       for (const [k, mv] of v.entries())
         obj[String(k)] = normalizeForJson(mv, stack);
@@ -55,7 +68,7 @@ function normalizeForJson(v: unknown, stack: Set<object>): unknown {
       return obj;
     }
 
-    if (v instanceof Set) {
+    if (types.isSet(v)) {
       return [...v.values()].map(sv => normalizeForJson(sv, stack));
     }
 
@@ -170,6 +183,7 @@ function compactNormalized(
         out.push(
           `... [${omitted} more item${omitted === 1 ? '' : 's'} omitted${where}]`,
         );
+
         break;
       }
 
@@ -177,12 +191,14 @@ function compactNormalized(
         maxPerItem,
         Math.max(MIN_LEAF_BUDGET, remaining),
       );
+
       const compacted = compactNormalized(
         value[i],
         itemBudget,
         refHint,
         depth + 1,
       );
+
       used += approxJsonSize(compacted) + 1;
       out.push(compacted);
     }
@@ -215,6 +231,7 @@ function compactNormalized(
         const where = refHint ? `; ${refHint}` : '';
         out['...'] =
           `[${omitted} more key${omitted === 1 ? '' : 's'} omitted${where}]`;
+
         break;
       }
 
@@ -222,6 +239,7 @@ function compactNormalized(
         40,
         Math.min(avgBudget, remaining - k.length - 5),
       );
+
       const compacted = compactNormalized(v, itemBudget, refHint, depth + 1);
       used += k.length + 5 + approxJsonSize(compacted);
       out[k] = compacted;
@@ -235,6 +253,7 @@ function compactNormalized(
     value: v,
     size: approxJsonSize(v),
   }));
+
   const keyOverhead = entries.reduce((sum, [k]) => sum + k.length + 5, 2);
   const valueBudget = Math.max(MIN_LEAF_BUDGET, budgetChars - keyOverhead);
   const equalShare = Math.floor(valueBudget / entries.length);
@@ -267,7 +286,7 @@ interface BudgetedPayloadInput {
   meta: {calls: number; durationMs: number};
 }
 
-/** Serializes a script payload, compacting oversized `result` structurally and storing the unclipped value in `state._last`. */
+/** Serializes a script payload, compacting oversized fields structurally within `budgetChars` and storing the unclipped result in `state._last`. */
 export function formatBudgetedScriptOutput(
   input: BudgetedPayloadInput,
   sessionState?: Record<string, unknown>,
@@ -275,12 +294,20 @@ export function formatBudgetedScriptOutput(
   compactTarget = COMPACT_RESULT_TARGET,
 ): {rawText: string; previewText?: string} {
   const normalizedResult = normalizeForJson(input.result, new Set());
+  const normalizedBgJobs = input.backgroundJobs?.length
+    ? (normalizeForJson(input.backgroundJobs, new Set()) as unknown[])
+    : undefined;
+
+  const normalizedFailedEdits = input.failedEdits?.length
+    ? (normalizeForJson(input.failedEdits, new Set()) as unknown[])
+    : undefined;
+
   const basePayload = {
     result: normalizedResult,
-    ...(input.backgroundJobs?.length
-      ? {backgroundJobs: input.backgroundJobs}
+    ...(normalizedBgJobs?.length ? {backgroundJobs: normalizedBgJobs} : {}),
+    ...(normalizedFailedEdits?.length
+      ? {failedEdits: normalizedFailedEdits}
       : {}),
-    ...(input.failedEdits?.length ? {failedEdits: input.failedEdits} : {}),
     ...(input.logs?.length ? {logs: input.logs} : {}),
     meta: input.meta,
   };
@@ -300,20 +327,25 @@ export function formatBudgetedScriptOutput(
   const resultHint = savedInState
     ? 'full value in state._last'
     : 'see saved output file';
-  const compactedResult = compactNormalized(
-    normalizedResult,
+
+  const fileHint = 'see saved output file';
+  const maxPreviewChars = Math.min(budgetChars, MAX_OUTPUT_CHARS);
+  const initialResultBudget = Math.min(
     compactTarget,
-    resultHint,
+    Math.max(1_000, maxPreviewChars - 2_000),
   );
 
-  const buildCompacted = (resVal: unknown, curLogs?: string[]) =>
+  const buildCompacted = (
+    resVal: unknown,
+    curBgJobs?: unknown,
+    curFailedEdits?: unknown,
+    curLogs?: unknown,
+  ) =>
     safeStringify({
       result: resVal,
-      ...(input.backgroundJobs?.length
-        ? {backgroundJobs: input.backgroundJobs}
-        : {}),
-      ...(input.failedEdits?.length ? {failedEdits: input.failedEdits} : {}),
-      ...(curLogs?.length ? {logs: curLogs} : {}),
+      ...(curBgJobs !== undefined ? {backgroundJobs: curBgJobs} : {}),
+      ...(curFailedEdits !== undefined ? {failedEdits: curFailedEdits} : {}),
+      ...(curLogs !== undefined ? {logs: curLogs} : {}),
       meta: {
         ...input.meta,
         truncated: {
@@ -323,34 +355,112 @@ export function formatBudgetedScriptOutput(
       },
     });
 
-  let curLogs = input.logs;
-  let text = buildCompacted(compactedResult, curLogs);
+  let curBgJobs: unknown = normalizedBgJobs;
+  let curFailedEdits: unknown = normalizedFailedEdits;
+  let curLogs: unknown = input.logs?.length ? input.logs : undefined;
 
-  if (text.length > MAX_OUTPUT_CHARS && curLogs && curLogs.length > 0) {
-    curLogs = curLogs
-      .slice(-20)
-      .map(l => clipString(l, 400, 'see saved output file'));
-    text = buildCompacted(compactedResult, curLogs);
-  }
+  const compactedResult = compactNormalized(
+    normalizedResult,
+    initialResultBudget,
+    resultHint,
+  );
 
-  // Hard final ceiling: guarantee previewText is always valid JSON within MAX_OUTPUT_CHARS.
-  if (text.length > MAX_OUTPUT_CHARS) {
-    const tightResult = compactNormalized(
+  let text = buildCompacted(
+    compactedResult,
+    curBgJobs,
+    curFailedEdits,
+    curLogs,
+  );
+
+  if (text.length > maxPreviewChars) {
+    const sideBudget = Math.max(600, Math.floor(maxPreviewChars / 5));
+
+    if (input.logs?.length) {
+      const tail = input.logs.slice(-15).map(l => clipString(l, 300, fileHint));
+      curLogs = compactNormalized(tail, sideBudget, fileHint);
+    }
+
+    if (normalizedFailedEdits?.length) {
+      curFailedEdits = compactNormalized(
+        normalizedFailedEdits,
+        sideBudget,
+        fileHint,
+      );
+    }
+
+    if (normalizedBgJobs?.length) {
+      curBgJobs = compactNormalized(normalizedBgJobs, sideBudget, fileHint);
+    }
+
+    const sideOverhead = buildCompacted(
+      null,
+      curBgJobs,
+      curFailedEdits,
+      curLogs,
+    ).length;
+
+    const remResultBudget = Math.max(400, maxPreviewChars - sideOverhead - 120);
+    const reCompactedResult = compactNormalized(
       normalizedResult,
-      Math.max(2_000, Math.floor(compactTarget / 3)),
+      remResultBudget,
       resultHint,
     );
 
-    text = buildCompacted(tightResult, curLogs?.slice(-5));
+    text = buildCompacted(
+      reCompactedResult,
+      curBgJobs,
+      curFailedEdits,
+      curLogs,
+    );
   }
 
-  if (text.length > MAX_OUTPUT_CHARS) {
+  // Hard final ceiling: summarize oversized side fields and bound result so previewText is ALWAYS valid JSON <= maxPreviewChars.
+  if (text.length > maxPreviewChars) {
+    if (normalizedBgJobs?.length) {
+      curBgJobs = [
+        `... [${normalizedBgJobs.length} background job(s) omitted; ${fileHint}]`,
+      ];
+    }
+
+    if (normalizedFailedEdits?.length) {
+      curFailedEdits = [
+        `... [${normalizedFailedEdits.length} failed edit(s) omitted; ${fileHint}]`,
+      ];
+    }
+
+    if (input.logs?.length) {
+      curLogs = [`... [${input.logs.length} log line(s) omitted; ${fileHint}]`];
+    }
+
+    const shellOverhead = buildCompacted(
+      '',
+      curBgJobs,
+      curFailedEdits,
+      curLogs,
+    ).length;
+
+    const rem = Math.max(120, maxPreviewChars - shellOverhead - 32);
     text = buildCompacted(
-      clipString(
-        safeStringify(compactedResult),
-        MAX_OUTPUT_CHARS - 2_000,
-        resultHint,
-      ),
+      clipString(safeStringify(compactedResult), rem, resultHint),
+      curBgJobs,
+      curFailedEdits,
+      curLogs,
+    );
+  }
+
+  if (text.length > maxPreviewChars) {
+    const bareOverhead = buildCompacted(
+      '',
+      undefined,
+      undefined,
+      undefined,
+    ).length;
+
+    const rem = Math.max(64, maxPreviewChars - bareOverhead - 32);
+    text = buildCompacted(
+      clipString(safeStringify(compactedResult), rem, resultHint),
+      undefined,
+      undefined,
       undefined,
     );
   }

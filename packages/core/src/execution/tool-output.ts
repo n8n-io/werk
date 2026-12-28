@@ -118,7 +118,12 @@ export async function spillLargeOutput(
     toolOutputFiles?.add(file);
   } catch {
     if (previewText && previewText.length > 0) {
-      return `${clip(previewText, maxChars)}\n\n[Full output could not be spilled to disk.]`;
+      const safePreview =
+        previewText.length <= maxChars
+          ? previewText
+          : clip(previewText, maxChars);
+
+      return `${safePreview}\n\n[Full output could not be spilled to disk.]`;
     }
 
     return clip(output, maxChars);
