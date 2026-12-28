@@ -1373,13 +1373,14 @@ export class CloudSyncEngine {
       await this.opts.onRemoteApplied(scope);
     } catch (err) {
       if (this.stopped || isAbortError(err)) return;
+      this.pendingRemoteResync = true;
 
       if (err instanceof HttpStatusError && err.status === 401) {
-        this.pendingRemoteResync = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-        this.scheduleRetry();
       }
+
+      this.scheduleRetry();
     }
   }
 
@@ -1713,6 +1714,37 @@ export class CloudSyncEngine {
       if (localEventsJson === remoteEventsJson) {
         this.conflictedThreads.delete(id);
         this.markSynced(id, remoteData, version, there);
+        continue;
+      }
+
+      const synced = this.synced.get(id);
+
+      // Only Cloud went on: what was sent from here had nothing new.
+      if (
+        synced?.turns === turnsMark(local) &&
+        synced.events === local.events?.length
+      ) {
+        try {
+          await this.opts.storage.threadLog.write(id, remoteData, {
+            version,
+            betweenTurns: true,
+          });
+        } catch (err) {
+          if (!(err instanceof ThreadMovedError)) throw err;
+          this.pendingRefetchThreads.add(id);
+          continue;
+        }
+
+        this.conflictedThreads.delete(id);
+        this.pendingConflictBases.delete(id);
+        this.markSynced(
+          id,
+          remoteData,
+          await this.opts.storage.threadLog.version(id),
+          there,
+        );
+
+        await this.opts.onRemoteApplied({threadId: id});
         continue;
       }
 

@@ -187,6 +187,7 @@ async function cloudServer(remote: Storage, {marks = 200} = {}) {
         }
 
         case 'POST /api/sync/threads/fetch': {
+          await before.fetch?.();
           if (body.ids) return send(await exportSyncThreads(remote, body.ids));
 
           return marks !== 200
@@ -271,7 +272,11 @@ async function pair(
   closers.push(stop);
   await start();
 
-  return {local, remote, server, id, start, stop, applied};
+  const retrySoon = () => {
+    (engine as unknown as {retryDelayMs: number}).retryDelayMs = 50;
+  };
+
+  return {local, remote, server, id, start, stop, applied, retrySoon};
 }
 
 const stores: Record<string, () => Promise<Storage>> = {
@@ -307,6 +312,36 @@ for (const [name, open] of Object.entries(stores)) {
     server.tell(id);
     await until(async () => (await said(local, id)).length === 2, 'it arrived');
     await until(() => applied.includes(id), 'the app was told');
+  });
+
+  test(`${name}: the cloud's turn goes to the same thread when the computer sends it again without a change`, async () => {
+    const {local, remote, server, id, applied} = await syncedPair(open);
+    await turn(remote, id, 'theirs');
+    const uploads = server.uploads();
+    await local.threadLog.write(id, await local.threadLog.read(id));
+    await until(() => server.uploads() > uploads, 'it was sent again');
+    await until(async () => (await said(local, id)).length === 3, 'it arrived');
+    await until(() => applied.includes(id), 'the app was told');
+
+    for (const side of [local, remote]) {
+      assert.deepEqual(await said(side, id), ['one', 'two', 'theirs']);
+      assert.equal(await copies(side, id), 1);
+    }
+  });
+
+  test(`${name}: a turn in the cloud arrives though fetching it failed at first`, async () => {
+    const {local, remote, server, id, retrySoon} = await pair(open, ['one']);
+    retrySoon();
+    let failures = 0;
+
+    server.before.fetch = async () => {
+      if (failures++ < 5) throw new Error('The connection dropped');
+    };
+
+    await turn(remote, id, 'theirs');
+    server.tell(id);
+    await until(async () => (await said(local, id)).length === 2, 'it arrived');
+    assert.ok(failures > 5);
   });
 
   for (const how of ['running', 'waiting', 'cut off'] as const)

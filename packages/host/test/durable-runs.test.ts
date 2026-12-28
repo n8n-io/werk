@@ -970,6 +970,36 @@ for (const how of ['stop', 'send now'] as const)
       );
   });
 
+test('a message sent while the thread is tidied up after a stop waits for that, and goes out', async () => {
+  const {first, id} = await computer('yolo');
+  const {threads} = first.context;
+  await say(first, id, 'first');
+  await until(
+    async () =>
+      (await threads.lastEnded(id)) === 'completed' && !threads.busy(id),
+    'the turn is over',
+  );
+
+  const tidied = latch();
+  const begin = threads.begin.bind(threads);
+
+  threads.begin = async (threadId, item) => {
+    if (!item) await tidied.wait();
+
+    return begin(threadId, item);
+  };
+
+  (first.context as unknown as {goOn(id: string): void}).goOn(id);
+  assert.ok(first.context.isStartingTurn(id));
+  const sent = say(first, id, 'second');
+  tidied.open();
+  await sent;
+  await until(
+    async () => texts(await threads.events(id)).includes('second'),
+    'it was sent',
+  );
+});
+
 test('a message steered before the model is asked is part of what it reads', async () => {
   let replies = 0;
   const {first, id} = await computer('yolo', async () => {

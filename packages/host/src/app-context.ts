@@ -284,7 +284,7 @@ export class AppContext {
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
   /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
-  private readonly startingTurns = new Set<string>();
+  private readonly startingTurns = new Map<string, Promise<void>>();
   /** Threads that got something while a turn was starting in them. */
   private readonly againAfter = new Set<string>();
   /** Monotonic token for active turn cleanup. */
@@ -1689,10 +1689,20 @@ export class AppContext {
     item?: InboxItem,
     canStart?: () => boolean,
   ): Promise<void> {
+    // What starts may only be tidying up after a stop, which is no reason to refuse a message.
+    while (item && this.startingTurns.has(threadId))
+      await this.startingTurns.get(threadId);
+
     if (this.startingTurns.has(threadId) || this.threads.running(threadId))
       throw new Error('The agent is still working.');
 
-    this.startingTurns.add(threadId);
+    let started!: () => void;
+    this.startingTurns.set(
+      threadId,
+      new Promise(resolve => {
+        started = resolve;
+      }),
+    );
 
     try {
       const waiting = await this.threads.begin(threadId, item);
@@ -1738,6 +1748,7 @@ export class AppContext {
       }
     } finally {
       this.startingTurns.delete(threadId);
+      started();
       if (this.againAfter.delete(threadId)) this.goOn(threadId);
     }
   }

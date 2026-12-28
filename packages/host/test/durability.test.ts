@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -660,6 +661,23 @@ test('subagent records are kept per thread under safe names', async () => {
   store.deleteThread(thread.id);
   await new Promise(r => setTimeout(r, 50));
   assert.equal(store.agentStore(thread.id).load('toolu_01'), undefined);
+});
+
+test('a file written twice within one tick of the clock has another version each time', async () => {
+  const {writeFileAtomicAsync} = await import('../src/stores/durable-file.ts');
+  const {fileVersion} = await import('../src/stores/file-version.ts');
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'loop-tick-')), 'a');
+  await writeFileAtomicAsync(file, 'one');
+  // As good as a clock that stands still.
+  const ahead = Date.now() / 1000 + 60;
+  utimesSync(file, ahead, ahead);
+  let last = fileVersion(file);
+
+  for (const text of ['two', 'three', 'four']) {
+    await writeFileAtomicAsync(file, text);
+    assert.ok(fileVersion(file) > last);
+    last = fileVersion(file);
+  }
 });
 
 test('writeFileAtomicAsync and appendLinesDurableAsync serialize concurrent writes per path', async () => {

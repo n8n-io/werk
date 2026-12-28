@@ -8,7 +8,7 @@ import {
   readSync,
   writeSync,
 } from 'node:fs';
-import {mkdir, open, rename, rm} from 'node:fs/promises';
+import {mkdir, open, rename, rm, stat} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
 // Lives in core so @n8n-werk/mcp, which can't import host, writes its files the same way.
@@ -57,6 +57,15 @@ export function writeFileAtomicAsync(
 
       try {
         await fh.writeFile(data);
+
+        // Two quick writes can get the same time from the system, and `fileVersion` tells them apart by it.
+        const last = await stat(path).catch(() => undefined);
+
+        if (last && (await fh.stat()).mtimeMs <= last.mtimeMs) {
+          const later = (last.mtimeMs + 1) / 1000;
+          await fh.utimes(later, later);
+        }
+
         await fh.datasync();
       } finally {
         await fh.close();
