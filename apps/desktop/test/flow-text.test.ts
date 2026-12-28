@@ -11,6 +11,7 @@ import {
   answerLabel,
   questionOf,
   timelineOf,
+  needsUser,
 } from '../src/renderer/src/features/board/flow-text.ts';
 
 const stages = [
@@ -160,4 +161,14 @@ test('a finished attempt that is also the current one is told once', () => {
     timelineOf(v).map(e => e.text),
     ['Started in Build'],
   );
+});
+
+test('a task needs the user at a gate, and also when its agent stopped on a question', () => {
+  const card = (status: string, board: string) =>
+    ({status, board: {stageId: 'build', status: board, updatedAt: 0}}) as never;
+
+  assert.equal(needsUser(card('idle', 'waiting')), true);
+  assert.equal(needsUser(card('waiting', 'working')), true);
+  assert.equal(needsUser(card('running', 'working')), false);
+  assert.equal(needsUser(card('idle', 'sent-back')), false);
 });

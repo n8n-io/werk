@@ -15,7 +15,7 @@ tracked tasks.
 
 ```sh
 pnpm werkctl call updateSettings '[{"featureFlags":{"board":true}}]' --task t
-pnpm werkctl call enableBoard '[{"projectId":"<id>"}]' --task t    # makes the three stage bots on the main model
+pnpm werkctl call enableBoard '[{"workspaceId":"<id>"}]' --task t    # makes the three stage bots on the main model
 pnpm werkctl call openBoard '["<id>"]' --task t
 pnpm werkctl click button "Board options" --task t
 pnpm werkctl click menuitemcheckbox "Track new tasks with a flow" --task t
@@ -36,6 +36,14 @@ unless another is picked, so give the script one more turn after the gate, whose
 `{"choiceId":"more-evidence:proof","rationale":"…","gaps":[],"reliedOn":[]}`. With `firstTokenDelayMs` on that turn you
 can decide before it answers, and watch the answer arrive. Nothing in a snapshot may mention it before the decision.
 
+The drawing: `click button "Flow"` shows the steps, what happens in each and the tasks on them. Click a tracked task there
+to see its path; send one back first, so there is a line back to look for. `click button "Board"` returns to the columns.
+
+A task an agent stopped to ask about reads "Waiting for you" too: end a script with an `ask_user` call to get one.
+
+To see a task picked up after a crash, give a turn `firstTokenDelayMs: 25000`, `force-quit` while it waits, then
+`launch --model` with the turns that are left. The thread must hold each "[Board: …]" message once.
+
 ## Gotchas
 
 - The "Help us improve" toast covers the Board's buttons at first: `click button "No thanks"`.
@@ -44,5 +52,3 @@ can decide before it answers, and watch the answer arrive. Nothing in a snapshot
 - That Postgres lives in `~/Library/Application Support/n8n Werk Dev`, shared by every dev instance on the computer,
   and a second one fails to start with "undefined". Give each run its own with `HOME="$TMPDIR/some-home"` on every
   werkctl command.
-- With flows off, a card's stage bots are never asked: the board checks whether the thread is running just before the
-  session stops, so it always is. The card then waits in its stage.

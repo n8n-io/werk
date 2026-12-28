@@ -36,6 +36,8 @@ export type BoardStageGate = z.infer<typeof BoardStageGate>;
 export const BoardStage = z.object({
   id: z.string().trim().min(1).max(60),
   name: z.string().trim().min(1).max(60),
+  /** What happens here, in a line, for the people who read the board. The agent gets `prompt`. */
+  summary: z.string().trim().max(140).optional(),
   prompt: z.string().max(4000),
   gate: BoardStageGate,
 });
@@ -104,6 +106,7 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'prepare',
     name: 'Prepare',
+    summary: 'Reproduces the bug or gathers context, then plans the change.',
     prompt: [
       'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
       '',
@@ -118,6 +121,7 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'build',
     name: 'Build',
+    summary: 'Makes the change and tests it.',
     prompt: [
       'Build the fix or feature end to end using the baseline evidence and approach from Prepare. Fix the underlying invariant rather than adding call-site band-aids, reuse existing codebase patterns instead of duplicating logic, remove superseded or dead code paths, and avoid speculative abstractions or unrelated edits.',
       '',
@@ -128,6 +132,7 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'proof',
     name: 'Proof',
+    summary: 'Shows that it works, with before and after from the running app.',
     prompt: [
       'Collect authentic, verifiable before/after proof for human review: real running-app recordings or screenshots, exact repro commands with raw outputs, benchmarks, and test/check results. Visual proof is essential for the end user to agree that the change actually fixes their issue.',
       '',
@@ -142,6 +147,7 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'prepare-pr',
     name: 'Prepare PR',
+    summary: 'Opens the pull request and gets checks and reviews green.',
     prompt: [
       'Prepare the pull request, publish the proof artifacts so reviewers can inspect them outside n8n Werk, and shepherd the PR until CI and reviews are green.',
       '',
@@ -154,6 +160,19 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
     gate: 'auto',
   },
 ];
+
+/** What happens in a stage, in a line: its own summary, the preset's while its prompt is unchanged, or how its prompt starts. */
+export function stageSummary(
+  stage: Pick<BoardStage, 'id' | 'summary' | 'prompt'>,
+): string {
+  if (stage.summary) return stage.summary;
+  const preset = DEFAULT_BOARD_STAGES.find(s => s.id === stage.id);
+  if (preset?.summary && preset.prompt === stage.prompt) return preset.summary;
+
+  const [first = ''] = stage.prompt.trim().split(/(?<=[.!?])\s|\n/, 1);
+
+  return first;
+}
 
 /** Blueprint for a bot precreated when a project enables the board. */
 export interface BoardPresetBot {

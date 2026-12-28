@@ -4,6 +4,11 @@ import type {
   FlowDecision,
   FlowItemView,
 } from '@n8n-werk/protocol/host-api/flows';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+
+/** Whether a task can't go on without the user: at a gate, or with its agent stopped on a question. */
+export const needsUser = (card: ThreadSummary) =>
+  card.board?.status === 'waiting' || card.status === 'waiting';
 
 type Stages = FlowItemView['stages'];
 

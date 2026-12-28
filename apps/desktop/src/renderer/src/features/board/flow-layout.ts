@@ -3,7 +3,7 @@ import type {FlowDecision} from '@n8n-werk/protocol/host-api/flows';
 /** Sizes of the drawing, in px. Fixed, so the lines between steps need no measuring. */
 export const STEP_WIDTH = 384;
 export const STEP_GAP = 52;
-const HEAD_HEIGHT = 64;
+export const HEAD_HEIGHT = 76;
 const CARD_HEIGHT = 34;
 /** Tasks drawn on a step; the rest are a count. */
 export const SHOWN_CARDS = 3;

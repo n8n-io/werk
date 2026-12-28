@@ -1,5 +1,6 @@
 import {
   type BoardStage,
+  stageSummary,
   workspaceBoardStages,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
@@ -61,9 +62,9 @@ import {ExistingThreadPicker} from './existing-thread-picker';
 import {FlowCardNotes} from './flow-card';
 import {FlowDecision} from './flow-decision';
 import {FlowSettings} from './flow-settings';
+import {needsUser} from './flow-text';
 import {FlowView} from './flow-view';
 import {NewTaskPopover} from './new-task-popover';
-import {workerFor} from './step-worker';
 
 const BOARD_EVENTS = new Set([
   'board.stage.entered',
@@ -206,9 +207,8 @@ export function BoardPage({
 
   const attentionCount = useMemo(
     () =>
-      boardThreads.filter(
-        t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
-      ).length,
+      boardThreads.filter(t => needsUser(t) || t.board?.status === 'sent-back')
+        .length,
     [boardThreads],
   );
 
@@ -491,7 +491,7 @@ export function BoardPage({
           )}
           {attentionCount > 0 && (
             <span className="rounded-full bg-warning-ink/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
-              {attentionCount} needs you
+              {attentionCount} {attentionCount === 1 ? 'needs' : 'need'} you
             </span>
           )}
         </div>
@@ -598,7 +598,6 @@ export function BoardPage({
         <FlowView
           steps={stages.map(stage => ({
             stage,
-            worker: workerFor(stage, project.board, settings),
             reviewers: botsForStage(bots, project.id, stage.id),
             cards: byStage.get(stage.id) ?? [],
           }))}
@@ -612,6 +611,7 @@ export function BoardPage({
           openStepId={editingStageId}
           onOpenStep={setEditingStageId}
           onOpenThread={onOpenThread}
+          onReview={setOpenItemId}
         />
       )}
 
@@ -781,7 +781,7 @@ export function BoardPage({
 
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-ink">
                             <StatusPill
-                              status={b.status}
+                              status={needsUser(card) ? 'waiting' : b.status}
                               running={card.status === 'running'}
                             />
                             {b.flow && b.flow.attempt > 1 && (
@@ -1239,6 +1239,7 @@ function StageDrawer({
   onAddBot: (name: string, job: string) => Promise<void>;
   onOpenBotThread: (threadId: string) => void;
 }) {
+  const [summary, setSummary] = useState(stage.summary ?? '');
   const [prompt, setPrompt] = useState(stage.prompt);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -1255,6 +1256,7 @@ function StageDrawer({
     try {
       await onSave({
         ...stage,
+        summary: summary.trim() || undefined,
         prompt,
       });
     } catch (err) {
@@ -1314,6 +1316,25 @@ function StageDrawer({
       </div>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4">
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="board-stage-summary"
+            className="text-[11.5px] font-medium text-muted-ink"
+          >
+            What happens here
+          </label>
+          <input
+            dir="auto"
+            id="board-stage-summary"
+            type="text"
+            maxLength={140}
+            value={summary}
+            placeholder={stageSummary({...stage, summary: undefined})}
+            onChange={e => setSummary(e.target.value)}
+            className="rounded-[8px] border border-hairline bg-surface-card px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+          />
+        </div>
+
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="board-stage-prompt"

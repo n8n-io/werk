@@ -1039,3 +1039,21 @@ test('a step that waited and then could not start goes out once on retry', async
   assert.equal(rig.turnsOf(id).length, 2);
   assert.equal(rig.ctx.queue.list(id).length, 0);
 });
+
+test('describing a step for people is not a new version of the flow', async t => {
+  const rig = await open(t);
+  const svc = boardService(rig.ctx);
+  const save = (change: object) =>
+    svc.updateBoardConfig({
+      workspaceId: 'p1',
+      board: {
+        stages: rig.project.board.stages.map((s: any) => ({...s, ...change})),
+      },
+    });
+
+  save({summary: 'Does the work.'});
+  assert.equal(rig.project.board.stages[0].summary, 'Does the work.');
+  assert.equal(rig.project.board.flow.version, 1);
+  save({prompt: 'Something else.'});
+  assert.equal(rig.project.board.flow.version, 2);
+});

@@ -1,8 +1,8 @@
-import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import {type BoardStage, stageSummary} from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {FlowItemView} from '@n8n-werk/protocol/host-api/flows';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
-import {BotIcon, EyeOffIcon, HandIcon} from 'lucide-react';
+import {EyeOffIcon, HandIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
@@ -12,18 +12,17 @@ import {cn} from '@/lib/utils';
 
 import {
   backArc,
+  HEAD_HEIGHT,
   layoutSteps,
-  type PathMove,
   pathOf,
   SHOWN_CARDS,
   STEP_GAP,
   STEP_WIDTH,
 } from './flow-layout';
-import type {StepWorker} from './step-worker';
+import {needsUser} from './flow-text';
 
 export interface FlowStepView {
   stage: BoardStage;
-  worker: StepWorker;
   reviewers: Bot[];
   cards: ThreadSummary[];
 }
@@ -35,7 +34,7 @@ const CARD_TONE = {
   done: 'bg-muted-soft',
 } as const;
 
-/** A project's steps as a drawing: who does each one, who reviews it, where a person decides, and how work goes back. */
+/** A board's steps as a drawing: what happens in each one, who reviews it, where a person decides, and where tasks are. */
 export function FlowView({
   steps,
   evaluatorName,
@@ -43,6 +42,7 @@ export function FlowView({
   openStepId,
   onOpenStep,
   onOpenThread,
+  onReview,
 }: {
   steps: FlowStepView[];
   /** The model that answers each gate too, when one is on. */
@@ -51,13 +51,14 @@ export function FlowView({
   openStepId: string | null;
   onOpenStep: (stageId: string) => void;
   onOpenThread: (threadId: string) => void;
+  /** Opens the question a task waits on. */
+  onReview: (itemId: string) => void;
 }) {
-  const [hovered, setHovered] = useState<string | null>(null);
   const [traced, setTraced] = useState<ThreadSummary | null>(null);
   const [view, setView] = useState<FlowItemView | null>(null);
   const itemId = traced?.board?.flow?.itemId;
-  const revision = steps.flatMap(s => s.cards).find(c => c.id === traced?.id)
-    ?.board?.flow?.revision;
+  const now = steps.flatMap(s => s.cards).find(c => c.id === traced?.id);
+  const revision = now?.board?.flow?.revision;
 
   useEffect(() => {
     if (!itemId) return;
@@ -92,25 +93,8 @@ export function FlowView({
   const moveOf = (from: string, to: string) =>
     path?.find(m => m.from === from && m.to === to);
 
-  const focus = hovered ?? (traced ? null : openStepId);
-  const focusIndex = focus ? ids.indexOf(focus) : -1;
-  // Work may go back from a step to any earlier one: drawn for the step in focus, or for the moves a task made.
-  const arcs: (PathMove & {lane: number; made: boolean})[] =
-    focusIndex > 0
-      ? ids
-          .slice(0, focusIndex)
-          .reverse()
-          .map((to, lane) => ({
-            from: ids[focusIndex]!,
-            to,
-            back: true,
-            times: 0,
-            lane,
-            made: false,
-          }))
-      : (path ?? [])
-          .filter(m => m.back)
-          .map((m, lane) => ({...m, lane, made: true}));
+  const wentBack = (path ?? []).filter(m => m.back);
+  const tracked = steps.some(s => s.cards.some(c => c.board?.flow));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-6 pt-3 pb-8">
@@ -120,6 +104,11 @@ export function FlowView({
             <span className="min-w-0 truncate">
               The path of <span className="text-ink">{traced.title}</span>
             </span>
+            {itemId && now?.board?.status === 'waiting' && (
+              <Button type="button" size="sm" onClick={() => onReview(itemId)}>
+                Review
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -139,8 +128,9 @@ export function FlowView({
           </>
         ) : (
           <span>
-            Work can go back to any earlier step. Point at a step to see where,
-            or pick a task to see its path.
+            Each task has one agent, which takes it through every step in the
+            task’s own thread.
+            {tracked && ' Pick a task to see its path.'}
           </span>
         )}
       </div>
@@ -197,25 +187,24 @@ export function FlowView({
               />
             );
           })}
-          {arcs.map(a => (
+          {wentBack.map((m, lane) => (
             <path
-              key={`${a.from}>${a.to}`}
+              key={`${m.from}>${m.to}`}
               d={backArc(
-                boxes[ids.indexOf(a.from)]!,
-                boxes[ids.indexOf(a.to)]!,
-                a.lane,
+                boxes[ids.indexOf(m.from)]!,
+                boxes[ids.indexOf(m.to)]!,
+                lane,
               )}
               fill="none"
-              strokeDasharray={a.made ? undefined : '4 4'}
               markerEnd="url(#flow-back)"
-              className={cn('stroke-danger', a.made && 'stroke-2')}
+              className="stroke-danger stroke-2"
             />
           ))}
         </svg>
 
         {steps.map((step, i) => {
           const box = boxes[i]!;
-          const {stage, worker, reviewers, cards} = step;
+          const {stage, reviewers, cards} = step;
           const next = boxes[i + 1];
           const visited =
             !path ||
@@ -233,56 +222,30 @@ export function FlowView({
                   !visited && 'opacity-45',
                 )}
                 style={{top: box.top, height: box.height}}
-                onMouseEnter={() => setHovered(stage.id)}
-                onMouseLeave={() => setHovered(null)}
               >
                 <button
                   type="button"
                   onClick={() => onOpenStep(stage.id)}
-                  onFocus={() => setHovered(stage.id)}
-                  onBlur={() => setHovered(null)}
-                  aria-label={`${stage.name} settings`}
-                  className="flex h-16 w-full shrink-0 items-center gap-3 px-3.5 text-left"
+                  className="flex w-full shrink-0 flex-col justify-center gap-0.5 px-3.5 text-left"
+                  style={{height: HEAD_HEIGHT}}
                 >
-                  {worker.face ? (
-                    <BotFace
-                      face={worker.face}
-                      shape={worker.shape}
-                      size={28}
-                      seed={worker.name}
-                    />
-                  ) : (
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface text-muted-ink">
-                      <BotIcon size={15} />
-                    </span>
-                  )}
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate type-small font-medium text-ink">
-                      {stage.name}
-                    </span>
-                    <span className="truncate type-caption text-muted-ink">
-                      {[worker.name, worker.detail].filter(Boolean).join(' · ')}
-                    </span>
+                  <span className="w-full truncate type-small font-medium text-ink">
+                    {stage.name}
                   </span>
-                  {worker.tools.length > 0 && (
-                    <span
-                      title={worker.tools.join(', ')}
-                      className="shrink-0 rounded-full bg-surface px-2 py-0.5 type-caption text-muted-ink"
-                    >
-                      {worker.tools.length === 1
-                        ? worker.tools[0]
-                        : `${worker.tools[0]} +${worker.tools.length - 1}`}
-                    </span>
-                  )}
+                  <span className="line-clamp-2 type-caption text-muted-ink">
+                    {stageSummary(stage)}
+                  </span>
                 </button>
                 {cards.slice(0, SHOWN_CARDS).map(card => (
                   <button
                     key={card.id}
                     type="button"
                     aria-pressed={traced?.id === card.id}
-                    onClick={() =>
-                      setTraced(traced?.id === card.id ? null : card)
-                    }
+                    onClick={() => {
+                      // Only a tracked task has a path to show.
+                      if (!card.board?.flow) onOpenThread(card.id);
+                      else setTraced(traced?.id === card.id ? null : card);
+                    }}
                     className={cn(
                       'mx-2 mb-1 flex h-[30px] shrink-0 items-center gap-2 rounded-(--radius-xs) px-2 text-left type-caption text-ink hover:bg-floor-hover',
                       traced?.id === card.id && 'bg-surface',
@@ -291,13 +254,20 @@ export function FlowView({
                     <span
                       className={cn(
                         'size-1.5 shrink-0 rounded-full',
-                        CARD_TONE[card.board!.status],
+                        CARD_TONE[
+                          needsUser(card) ? 'waiting' : card.board!.status
+                        ],
                         runningThreadIds?.has(card.id) && 'animate-pulse',
                       )}
                     />
                     <span className="min-w-0 flex-1 truncate">
                       {card.title}
                     </span>
+                    {needsUser(card) && (
+                      <span className="shrink-0 text-warning-ink">
+                        needs you
+                      </span>
+                    )}
                     {(card.board!.flow?.attempt ?? 1) > 1 && (
                       <span className="shrink-0 text-muted-ink">
                         attempt {card.board!.flow!.attempt}
@@ -333,10 +303,10 @@ export function FlowView({
 
               <div
                 className={cn(
-                  'absolute flex h-16 items-center',
+                  'absolute flex items-center',
                   !visited && 'opacity-45',
                 )}
-                style={{top: box.top, left: STEP_WIDTH}}
+                style={{top: box.top, left: STEP_WIDTH, height: HEAD_HEIGHT}}
               >
                 {reviewers.length > 0 && (
                   <>
