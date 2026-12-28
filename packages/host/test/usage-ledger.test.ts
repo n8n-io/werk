@@ -8,6 +8,7 @@ import {priceCall} from '@n8n-werk/core';
 import type {UsageRecord} from '@n8n-werk/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
 import {
   HOURLY_RETENTION_HOURS,
   importedRecord,
@@ -663,4 +664,13 @@ test('month cache is not written after a failed append so phantom calls cannot p
   );
 
   assert.equal((await restarted.spend('t1'))!.calls, 1);
+});
+
+test('a closed ledger has saved its calls, and writes nothing more', async () => {
+  const storage = memoryStorage();
+  const now = Date.now();
+  const ledger = new UsageLedger('', undefined, undefined, storage, () => now);
+  await ledger.close();
+  await ledger.load();
+  assert.deepEqual(await storage.documents.names?.(), []);
 });

@@ -549,6 +549,7 @@ export async function createHost({
             store.flush(),
             context.bots.flush(),
             context.memoryCalls.flush(),
+            context.usage.close(),
           ]),
           1_000,
         );

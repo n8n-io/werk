@@ -197,6 +197,7 @@ export class UsageLedger {
   private readonly divergedStreams = new Set<string>();
   private readonly dirtyStreams = new Set<string>();
   private flushTimer: NodeJS.Timeout | undefined;
+  private closed = false;
   private readonly listeners = new Set<
     (spend: ThreadSpend, call: UsageRecord) => void
   >();
@@ -273,6 +274,14 @@ export class UsageLedger {
 
   async flush(): Promise<void> {
     await this.pendingWrite;
+  }
+
+  /** Finishes what is being written. A view that is still being built mustn't start loading after it. */
+  async close(): Promise<void> {
+    await this.flush();
+    this.closed = true;
+    clearTimeout(this.flushTimer);
+    await this.loading;
   }
 
   /** Every call so far, summed by day, thread, feature and model. */
@@ -428,7 +437,7 @@ export class UsageLedger {
   }
 
   async load(): Promise<void> {
-    if (this.loaded) return;
+    if (this.loaded || this.closed) return;
 
     if (!this.loading) {
       this.loading = this.doLoad().finally(() => {

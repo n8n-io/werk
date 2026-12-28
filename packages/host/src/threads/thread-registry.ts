@@ -665,15 +665,12 @@ export class ThreadRegistry {
     this.deps.onStatusChanged();
   }
 
-  /** A number no event of the thread has had, also one no longer shown. */
+  /** The number for an event that is added at once: one that no event has had, also none that is no longer shown. */
   private nextSeq(t: LiveThread): number {
-    const seq =
+    return (
       t.session?.reserveEventSeq() ??
-      Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1;
-
-    if (!t.session) t.minNextSeq = seq;
-
-    return seq;
+      Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1
+    );
   }
 
   /** A reply the app was closed in the middle of is asked for again, so what was shown of it goes. */
