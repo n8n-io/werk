@@ -72,6 +72,10 @@ import {terminalHandlers} from './ipc/terminal-handlers';
 import {KeepAwake} from './keep-awake';
 import {registerMcpInstalls, takePendingMcpInstall} from './mcp-install';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
+import {
+  registerScratchpadLinks,
+  takePendingScratchpadLink,
+} from './scratchpad-link';
 import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
@@ -347,6 +351,13 @@ registerMcpInstalls(app, process.argv, () => {
   window.push('mcpInstallRequested', null);
 });
 
+registerScratchpadLinks(app, process.argv, () => {
+  // During startup the window will open normally and check for a pending scratchpad link on mount.
+  if (!appHandlers) return;
+  window.show();
+  window.push('scratchpadLinkRequested', null);
+});
+
 /** The local server, with the `server` flag on; it asks main for what needs Electron. */
 const server = useServer
   ? new ServerProcess(
@@ -462,6 +473,7 @@ function bootApp(): void {
     },
     takeFrameGesture: nonce => window.gestures.take(nonce),
     takePendingMcpInstall: () => takePendingMcpInstall(),
+    takePendingScratchpadLink: () => takePendingScratchpadLink(),
     ...accountHandlers(account, {
       onSignedIn: async session => {
         const telemetry = getMainTelemetry();

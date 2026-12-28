@@ -12,6 +12,8 @@ import {
   DEFAULT_SCRATCHPAD_READ_LIMIT,
   defaultPadKind,
   defaultPadTitle,
+  parseScratchpadDeepLink,
+  scratchpadDeepLink,
   MAX_SCRATCHPAD_ENTRY_CONTENT_CHARS,
   MAX_SCRATCHPAD_ENTRY_DATA_CHARS,
   MAX_SCRATCHPAD_READ_LIMIT,
@@ -218,4 +220,81 @@ test('ScratchpadReadQuery caps limit at 100', () => {
   assert.throws(() =>
     ScratchpadReadQuery.parse({padId: 'status-ledger', limit: 101}),
   );
+});
+
+test('scratchpadDeepLink builds encoded werk://scratchpad URLs', () => {
+  assert.equal(
+    scratchpadDeepLink('status-ledger'),
+    'werk://scratchpad/status-ledger',
+  );
+
+  assert.equal(
+    scratchpadDeepLink('status-ledger', '2026-12-28:release-readiness'),
+    'werk://scratchpad/status-ledger/2026-12-28%3Arelease-readiness',
+  );
+
+  assert.equal(
+    scratchpadDeepLink('release-notes', 'v0.1.97 / highlights'),
+    'werk://scratchpad/release-notes/v0.1.97%20%2F%20highlights',
+  );
+});
+
+test('parseScratchpadDeepLink parses valid werk:// and loop:// scratchpad links', () => {
+  assert.deepEqual(parseScratchpadDeepLink('werk://scratchpad/status-ledger'), {
+    padId: 'status-ledger',
+  });
+
+  assert.deepEqual(
+    parseScratchpadDeepLink('werk://scratchpad/status-ledger/'),
+    {padId: 'status-ledger'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink(
+      'werk://scratchpad/status-ledger/2026-12-28%3Arelease-readiness',
+    ),
+    {padId: 'status-ledger', key: '2026-12-28:release-readiness'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink(
+      'loop://scratchpad/trace-audit/2026-12-28:webhook-502',
+    ),
+    {padId: 'trace-audit', key: '2026-12-28:webhook-502'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink(
+      'WERK://scratchpad/release-notes/v0.1.97%20%2F%20highlights',
+    ),
+    {padId: 'release-notes', key: 'v0.1.97 / highlights'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink('werk://scratchpad/release-notes/a/b'),
+    {padId: 'release-notes', key: 'a/b'},
+  );
+});
+
+test('parseScratchpadDeepLink rejects invalid, malformed, or unrelated links', () => {
+  for (const bad of [
+    undefined,
+    '',
+    'https://scratchpad/status-ledger/k1',
+    'werk://thread/abc-123',
+    'werk://scratchpad/',
+    'werk://scratchpad/Invalid_Pad',
+    'werk://scratchpad/-bad-start/k1',
+    'werk://scratchpad/status-ledger/%E0%A4%A',
+    'werk://scratchpad/status-ledger/%20%20',
+    'werk://scratchpad/status-ledger/bad%00key',
+    'werk://scratchpad/status-ledger/bad%0akey',
+    `werk://scratchpad/status-ledger/${'a'.repeat(201)}`,
+  ]) {
+    assert.equal(
+      parseScratchpadDeepLink(bad),
+      null,
+      `expected null for: ${String(bad)}`,
+    );
+  }
 });

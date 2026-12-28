@@ -2,6 +2,7 @@ import {
   MAX_ATTACHMENTS,
   type MessageIntent,
   parseConfirmAnswer,
+  type ScratchpadLinkTarget,
 } from '@n8n-werk/protocol';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
@@ -444,6 +445,13 @@ export function App() {
   const showingMemory = rail?.page === 'memory';
   const showingScratchpad = rail?.page === 'scratchpad';
   const scratchpad = useScratchpad(showingScratchpad);
+  const openScratchpadTarget = useStableCallback(
+    (target: ScratchpadLinkTarget) => {
+      scratchpad.openTarget(target);
+      dispatch({type: 'cover', cover: {kind: 'rail', page: 'scratchpad'}});
+    },
+  );
+
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
@@ -1777,6 +1785,7 @@ export function App() {
         local && threadId && showingThreadArea
           ? (url, split) => void openInBrowserTab(url, false, split)
           : undefined,
+      openScratchpad: openScratchpadTarget,
     }),
     [
       threadId,
@@ -1799,6 +1808,7 @@ export function App() {
       local,
       showingThreadArea,
       openInBrowserTab,
+      openScratchpadTarget,
     ],
   );
 
@@ -2412,6 +2422,38 @@ export function App() {
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
   useMcpInstallListener(local, openMcpSettings);
+
+  useEffect(() => {
+    if (!local) return;
+    let checking = false;
+    let queued = false;
+
+    const drain = () => {
+      if (checking) {
+        queued = true;
+
+        return;
+      }
+
+      checking = true;
+      queued = false;
+      void local
+        .takePendingScratchpadLink()
+        .then(target => {
+          if (target) openScratchpadTarget(target);
+        })
+        .catch(() => {})
+        .finally(() => {
+          checking = false;
+          if (queued) drain();
+        });
+    };
+
+    const unsubscribe = local.onScratchpadLinkRequested(drain);
+    drain();
+
+    return unsubscribe;
+  }, [local, openScratchpadTarget]);
 
   // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
   // brings the conversation in front of any open tab, and moves focus into the prompt box.

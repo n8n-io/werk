@@ -3,10 +3,18 @@ import {
   MAX_SCRATCHPAD_TTL_MS,
   WELL_KNOWN_PADS,
   type ScratchpadEntry,
+  type ScratchpadLinkTarget,
   type ScratchpadPad,
   type ScratchpadUpsertPadInput,
 } from '@n8n-werk/protocol';
-import {useEffect, useMemo, useReducer, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -29,6 +37,19 @@ export type ScratchpadState = ReturnType<typeof useScratchpad>;
 /** Shared by the page and both shells. Host pushes include our own mutations and reconnects. */
 export function useScratchpad(active: boolean) {
   const [query, setQuery] = useState(initial);
+  const [highlight, setHighlight] = useState<{
+    padId: string;
+    key: string;
+    nonce: number;
+  } | null>(null);
+
+  const [missingKey, setMissingKey] = useState<string | null>(null);
+  const highlightRef = useRef(highlight);
+  useEffect(() => {
+    highlightRef.current = highlight;
+  }, [highlight]);
+
+  const nonceRef = useRef(0);
   const [newPadOpen, setNewPadOpen] = useState(false);
   const [pads, setPads] = useState<ScratchpadPad[]>([]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
@@ -71,9 +92,28 @@ export function useScratchpad(active: boolean) {
           !list.some(p => p.id === query.padId)
         ) {
           // A custom pad was deleted, possibly in another window.
+          const currentHighlight = highlightRef.current;
+
+          if (currentHighlight?.padId === query.padId) {
+            setMissingKey(`${query.padId}/${currentHighlight.key}`);
+            setHighlight(null);
+          }
+
           setQuery(prev => (prev === query ? initial : prev));
 
           return;
+        }
+
+        const currentHighlight = highlightRef.current;
+
+        if (
+          currentHighlight?.padId === query.padId &&
+          !query.search &&
+          !query.prefix &&
+          !entries.some(e => e.key === currentHighlight.key)
+        ) {
+          setMissingKey(currentHighlight.key);
+          setHighlight(null);
         }
 
         setResult({query, revision, entries});
@@ -119,9 +159,32 @@ export function useScratchpad(active: boolean) {
     return () => clearTimeout(timer);
   }, [active, current]);
 
-  function selectPad(padId: string) {
+  const selectPad = useCallback((padId: string) => {
+    setHighlight(null);
+    setMissingKey(null);
     setQuery({...initial, padId});
-  }
+  }, []);
+
+  const openTarget = useCallback((target: ScratchpadLinkTarget) => {
+    setMissingKey(null);
+    setQuery({...initial, padId: target.padId});
+
+    if (target.key) {
+      nonceRef.current += 1;
+      setHighlight({
+        padId: target.padId,
+        key: target.key,
+        nonce: nonceRef.current,
+      });
+    } else {
+      setHighlight(null);
+    }
+  }, []);
+
+  const clearHighlight = useCallback(() => {
+    setHighlight(null);
+    setMissingKey(null);
+  }, []);
 
   async function upsertPad(input: ScratchpadUpsertPadInput) {
     // The host only offers upsert. Check persisted state even while the initial list is loading.
@@ -147,8 +210,21 @@ export function useScratchpad(active: boolean) {
     error: current?.error,
     search: query.search,
     prefix: query.prefix,
-    setSearch: (search: string) => setQuery(q => ({...q, search})),
-    setPrefix: (prefix: string) => setQuery(q => ({...q, prefix})),
+    highlightedKey: highlight?.padId === query.padId ? highlight.key : null,
+    highlightNonce: highlight?.padId === query.padId ? highlight.nonce : 0,
+    missingKey,
+    clearHighlight,
+    openTarget,
+    setSearch: (search: string) => {
+      setHighlight(null);
+      setMissingKey(null);
+      setQuery(q => ({...q, search}));
+    },
+    setPrefix: (prefix: string) => {
+      setHighlight(null);
+      setMissingKey(null);
+      setQuery(q => ({...q, prefix}));
+    },
     selectPad,
     newPadOpen,
     setNewPadOpen,

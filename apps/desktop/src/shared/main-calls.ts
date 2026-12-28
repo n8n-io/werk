@@ -72,6 +72,7 @@ export const MAIN_CALLS = [
   'setTitleBarOverlay',
   'takeFrameGesture',
   'takePendingMcpInstall',
+  'takePendingScratchpadLink',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];

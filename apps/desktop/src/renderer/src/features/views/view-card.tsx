@@ -1,4 +1,5 @@
 import {JSONUIProvider, Renderer} from '@json-render/react';
+import {parseScratchpadDeepLink} from '@n8n-werk/protocol';
 import {
   type ShowViewInput,
   type ViewElement,
@@ -119,7 +120,7 @@ export function ViewCard({
     values: Record<string, string | string[]>,
   ) => void | Promise<void>;
 }) {
-  const {fix, onDraft} = useArtifacts();
+  const {fix, onDraft, openScratchpad} = useArtifacts();
   const openWebLink = useOpenWebLink();
   // An action doesn't say how its button was pressed.
   const modified = useRef(false);
@@ -149,6 +150,8 @@ export function ViewCard({
         const url = String(params.url ?? '');
         const thread = kindOf(url) === 'thread' ? targetId(url) : undefined;
         if (thread) return void host.openThread(thread);
+        const scratchpad = parseScratchpadDeepLink(url);
+        if (scratchpad) return void openScratchpad?.(scratchpad);
         const page = webUrl(url);
         if (page) openWebLink(page, {modified: modified.current});
       },
@@ -160,7 +163,7 @@ export function ViewCard({
         void onRpc(method, params.payload, formValues);
       },
     }),
-    [fix, onDraft, callId, onRpc, openWebLink],
+    [fix, onDraft, openScratchpad, callId, onRpc, openWebLink],
   );
 
   const rootTabs =

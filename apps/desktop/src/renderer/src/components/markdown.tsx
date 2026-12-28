@@ -1,4 +1,6 @@
+import {parseScratchpadDeepLink} from '@n8n-werk/protocol';
 import {matchLinkPreview} from '@n8n-werk/protocol/host-api/link-preview';
+import {ActivityIcon, FileTextIcon, ShieldCheckIcon} from 'lucide-react';
 import {
   Children,
   createContext,
@@ -17,6 +19,7 @@ import ReactMarkdown, {
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {useArtifacts} from '@/features/artifacts/context';
 import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
 import {hastDir} from '@/lib/bidi';
@@ -237,6 +240,38 @@ function MarkdownLink({
   ...props
 }: JSX.IntrinsicElements['a'] & ExtraProps) {
   const base = useContext(MarkdownBaseContext);
+  const {openScratchpad} = useArtifacts();
+  const scratchpad = parseScratchpadDeepLink(props.href);
+
+  if (scratchpad && props.href) {
+    const PadIcon =
+      scratchpad.padId === 'status-ledger'
+        ? ActivityIcon
+        : scratchpad.padId === 'trace-audit'
+          ? ShieldCheckIcon
+          : FileTextIcon;
+
+    return (
+      <LinkMenu href={props.href}>
+        <a
+          className={cn(
+            'mx-px inline-flex cursor-pointer items-center gap-1 rounded-[6px] bg-ink/6 py-px pr-1.5 pl-1 align-baseline font-mono text-[0.86em] text-ink no-underline shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-ink)_12%,transparent)] transition-colors duration-(--duration-fast) hover:bg-ink/11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
+            className,
+          )}
+          href={props.href}
+          title={props.href}
+          onClick={e => {
+            e.preventDefault();
+            openScratchpad?.(scratchpad);
+          }}
+        >
+          <PadIcon size={12} className="shrink-0 text-muted-ink" />
+          <span>{props.children}</span>
+        </a>
+      </LinkMenu>
+    );
+  }
+
   const thread =
     props.href && kindOf(props.href) === 'thread'
       ? targetId(props.href)
@@ -315,9 +350,11 @@ function ContextualMarkdownImage(
   return <MarkdownImage {...props} base={base} />;
 }
 
-/** react-markdown drops links of schemes it doesn't know; a thread's `loop://thread/<id>` is kept, so it can be opened. */
+/** react-markdown drops links of schemes it doesn't know; thread and scratchpad `werk://` links are kept so they can be opened. */
 const urlTransform = (url: string) =>
-  kindOf(url) === 'thread' ? url : defaultUrlTransform(url);
+  kindOf(url) === 'thread' || parseScratchpadDeepLink(url) !== null
+    ? url
+    : defaultUrlTransform(url);
 
 const components: Components = {
   a: MarkdownLink,

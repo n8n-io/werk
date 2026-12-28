@@ -20,6 +20,7 @@ import {
   ScratchpadAppendEntryInput,
   type ScratchpadChangedEvent,
   type ScratchpadEntry,
+  type ScratchpadLinkTarget,
   ScratchpadEntryKey,
   type ScratchpadPad,
   ScratchpadPadId,
@@ -1180,6 +1181,8 @@ export const invokes = {
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
   /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
   takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
+  /** Claims a pending `werk://scratchpad/<pad>/<key>` deep link held by main, if any. */
+  takePendingScratchpadLink: returns<ScratchpadLinkTarget | null>()(none),
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
@@ -2017,6 +2020,8 @@ export interface Pushes {
   threadImportRequested: null;
   /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */
   mcpInstallRequested: null;
+  /** Main has a `werk://scratchpad/<pad>/<key>` deep link waiting for the Scratchpad page. */
+  scratchpadLinkRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */

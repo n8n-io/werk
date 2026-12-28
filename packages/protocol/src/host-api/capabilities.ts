@@ -113,6 +113,7 @@ const LOCAL_ONLY_INVOKES = [
   'setTitleBarOverlay',
   'takeFrameGesture',
   'takePendingMcpInstall',
+  'takePendingScratchpadLink',
 ] as const satisfies readonly InvokeName[];
 
 /**
@@ -143,6 +144,7 @@ const LOCAL_ONLY_PUSHES = [
   'scriptsChanged',
   'threadImportRequested',
   'mcpInstallRequested',
+  'scratchpadLinkRequested',
   'voiceToggle',
   'contextMenu',
 ] as const satisfies readonly PushName[];
