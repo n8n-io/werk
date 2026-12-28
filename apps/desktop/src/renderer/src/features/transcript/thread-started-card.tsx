@@ -37,6 +37,7 @@ export function ThreadStartedCard({
 }): ReactElement {
   const id = useId();
   const contentRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [openForId, setOpenForId] = useState<string | null>(null);
   const open = openForId === itemId;
@@ -96,6 +97,7 @@ export function ThreadStartedCard({
 
         {hasBody && overflows && (
           <button
+            ref={toggleRef}
             type="button"
             aria-expanded={open}
             aria-controls={`${id}-brief`}
@@ -141,7 +143,10 @@ export function ThreadStartedCard({
                 type="button"
                 aria-expanded={open}
                 aria-controls={`${id}-brief`}
-                onClick={() => setOpenForId(null)}
+                onClick={() => {
+                  setOpenForId(null);
+                  toggleRef.current?.focus();
+                }}
                 className="cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
               >
                 Show less

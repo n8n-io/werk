@@ -1044,9 +1044,21 @@ function Transcript({
                 verb="Review of"
                 onOpen={id => void host.openThread(id)}
               />
-            ) : session.threadId &&
-              thread?.startedBy &&
-              (() => {
+            ) : session.threadId && thread?.imported ? (
+              <ImportedBanner
+                key={session.threadId}
+                threadId={session.threadId}
+                imported={thread.imported}
+                settings={settings}
+                modelId={session.modelId}
+              />
+            ) : undefined
+          }
+          startedByHeader={
+            bot ||
+            !session.threadId ||
+            thread?.reviewOf ||
+            !thread?.startedBy ? undefined : (() => {
                 const parent = workspace.threads.find(
                   t => t.id === thread.startedBy,
                 );
@@ -1065,14 +1077,6 @@ function Transcript({
                 parentId={thread.startedBy}
                 threads={workspace.threads}
                 onOpen={id => void host.openThread(id)}
-              />
-            ) : session.threadId && thread?.imported ? (
-              <ImportedBanner
-                key={session.threadId}
-                threadId={session.threadId}
-                imported={thread.imported}
-                settings={settings}
-                modelId={session.modelId}
               />
             ) : undefined
           }

@@ -539,6 +539,7 @@ export function TranscriptView({
   keyFix,
   onAnswer,
   header,
+  startedByHeader,
   pinned,
   footer,
   onEditWorkingWords,
@@ -593,6 +594,7 @@ export function TranscriptView({
   onLoadEarlierEvents?: () => void;
   /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
   header?: ReactNode;
+  startedByHeader?: ReactNode;
   /** Stays stuck to the top of the scroll area over the turns, e.g. a bot's name; shown however far back it's loaded. */
   pinned?: ReactNode;
   /** Shown after the last turn, e.g. a quiet marker at the end of a read-only archived thread. */
@@ -1429,18 +1431,21 @@ export function TranscriptView({
                                                   </button>
                                                 </div>
                                               ) : (
-                                                !(
-                                                  loading &&
-                                                  segments.length === 0
-                                                ) &&
-                                                !items.some(
-                                                  item =>
-                                                    item.kind === 'user' &&
-                                                    item.intent?.kind ===
-                                                      'thread' &&
-                                                    item.intent.started,
-                                                ) &&
-                                                header
+                                                <>
+                                                  {header}
+                                                  {!(
+                                                    loading &&
+                                                    segments.length === 0
+                                                  ) &&
+                                                    !items.some(
+                                                      item =>
+                                                        item.kind === 'user' &&
+                                                        item.intent?.kind ===
+                                                          'thread' &&
+                                                        item.intent.started,
+                                                    ) &&
+                                                    startedByHeader}
+                                                </>
                                               )}
                                               {showLoading &&
                                                 segments.length === 0 && (
