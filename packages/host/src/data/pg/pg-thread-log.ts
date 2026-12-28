@@ -489,11 +489,15 @@ export class PgThreadLog implements ThreadLog {
         if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
       }
 
+      const projected = projectEventsForView(all.slice(start, end));
+      const trimmed = trimTailToByteBudget(projected);
+
       return {
-        events: all.slice(start, end),
+        events: trimmed.events,
         total: all.length,
-        hasMore: start > 0,
-        omittedFinishedTurns,
+        hasMore: start > 0 || trimmed.events.length < projected.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
       };
     }
 
@@ -576,11 +580,15 @@ export class PgThreadLog implements ThreadLog {
         omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
       }
 
+      const projected = projectEventsForView(events);
+      const trimmed = trimTailToByteBudget(projected);
+
       return {
-        events: projectEventsForView(events),
+        events: trimmed.events,
         total: totalRows[0]?.total ?? 0,
-        hasMore,
-        omittedFinishedTurns,
+        hasMore: hasMore || trimmed.events.length < projected.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
       };
     };
 
