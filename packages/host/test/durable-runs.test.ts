@@ -755,6 +755,23 @@ test('a message taken back before the agent said anything is gone after a restar
   assert.doesNotMatch(JSON.stringify(history), /never mind/);
 });
 
+test('a flow hears of a turn that ended and of one the user stopped', async () => {
+  const {first, id} = await computer();
+  const heard: (string | undefined)[] = [];
+
+  first.context.flows.onTurnFinished = async threadId => {
+    if (threadId === id) heard.push(first.context.threads.lastTurnStatus(id));
+  };
+
+  await say(first, id, 'hello');
+  await idle(first, id);
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(first, id);
+  assert.deepEqual(heard, ['completed', 'cancelled']);
+});
+
 test('allowing everything while a question waits leaves the question, and it can still be answered', async () => {
   const {first, id, dir} = await computer();
   await say(first, id, 'run touch here!');

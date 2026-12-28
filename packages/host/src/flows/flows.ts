@@ -621,7 +621,7 @@ export class Flows {
         });
   }
 
-  /** A turn ended by itself, in a card's thread or a stage bot's. */
+  /** A turn ended, by itself or stopped by the user, in a card's thread or a stage bot's. */
   async onTurnFinished(threadId: string): Promise<void> {
     if (!this.ctx.settings.featureFlag('board')) return;
     const ok = this.ctx.threads.lastTurnStatus(threadId) === 'completed';
@@ -1020,6 +1020,11 @@ export class Flows {
       : undefined;
 
     const sentBack = attempt.cause === 'sent-back';
+    const userPrompt =
+      !checkIn && (attempt.cause === 'created' || !(await this.knowsTask(item)))
+        ? item.objective
+        : undefined;
+
     const boardState = buildBoardStateSnapshot(
       ctx,
       item.workspaceId,
@@ -1039,7 +1044,7 @@ export class Flows {
           ),
         })
       : stageTurnMessage(stage, {
-          ...(attempt.cause === 'created' && {userPrompt: item.objective}),
+          userPrompt,
           ...(sentBack && {sentBackFrom: from}),
           moreEvidence: attempt.cause === 'more-evidence',
           reason: attempt.reason,
@@ -1055,11 +1060,27 @@ export class Flows {
       ...(!checkIn && from && {fromStageName: from}),
       ...(!checkIn && sentBack && {sentBack: true}),
       ...(!checkIn && sentBack && attempt.reason && {reason: attempt.reason}),
-      ...(!checkIn &&
-        attempt.cause === 'created' && {userPrompt: item.objective}),
+      ...(userPrompt !== undefined && {userPrompt}),
       boardState,
       flow: {itemId: item.id, attemptId: attempt.id, actionId: action.id},
     });
+  }
+
+  /** Whether the agent was told what the task is: the first step says so, but the card can move on before it goes out. */
+  private async knowsTask({id, threadId}: FlowItem): Promise<boolean> {
+    const told = (intent: MessageIntent | undefined) =>
+      intent?.kind === 'board' &&
+      intent.flow?.itemId === id &&
+      intent.userPrompt !== undefined;
+
+    return (
+      (await this.unread(threadId)).some(told) ||
+      (await this.ctx.threads.events(threadId)).some(
+        e =>
+          (e.type === 'turn.started' || e.type === 'turn.steered') &&
+          told(e.intent),
+      )
+    );
   }
 
   /** Changes an item: decided and saved one at a time, then shown, announced and acted on. */
@@ -1110,6 +1131,11 @@ export class Flows {
     const {store} = this.ctx;
     const thread = store.thread(item.threadId);
     if (!thread || item.status === 'cancelled') return;
+
+    // A review can still come in for a card that was taken off, or whose thread has a new one since.
+    if (thread.board ? thread.board.flow?.itemId !== item.id : !isOpen(item))
+      return;
+
     const next = cardState(item, thread.board);
     // Saving it touches the thread, which would move it up in lists on every start.
     if (JSON.stringify(next) === JSON.stringify(thread.board)) return;
