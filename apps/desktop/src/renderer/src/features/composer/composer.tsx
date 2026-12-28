@@ -24,7 +24,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import type {MentionScope} from '@/features/mentions';
-import {COMPOSER_INPUT, hasOpenModal} from '@/lib/focus';
+import {COMPOSER_INPUT, hasFocusProtectedOverlay} from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -356,7 +356,7 @@ export function Composer({
   const focused = !disabled && focusKey === draftKey;
   const wasFocused = useRef(false);
   useEffect(() => {
-    if (wasFocused.current && !focused && !hasOpenModal()) {
+    if (wasFocused.current && !focused && !hasFocusProtectedOverlay()) {
       input.current?.focus();
     }
 

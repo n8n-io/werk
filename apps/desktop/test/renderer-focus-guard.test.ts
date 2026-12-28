@@ -5,7 +5,9 @@ import {
   COMPOSER_INPUT,
   focusArrived,
   focusPaneElement,
+  hasFocusProtectedOverlay,
   hasOpenModal,
+  isFocusInOpenPopup,
 } from '../src/renderer/src/lib/focus.ts';
 
 class FakeElement {
@@ -252,5 +254,38 @@ test('focusArrived hands off from an empty chat composer, but protects non-empty
     search.focus();
     focusArrived(card as unknown as HTMLElement);
     assert.equal(card.focusedCount, 1);
+  });
+});
+
+test('focusPaneElement and hasFocusProtectedOverlay protect focused search inputs inside open popovers', () => {
+  withFakeDom(root => {
+    const pane = root.append(new FakeElement('DIV'));
+    const popover = root.append(new FakeElement('DIV'));
+    popover.setAttribute('data-slot', 'popover-content');
+    const modelSearch = popover.append(new FakeInput());
+
+    // Open popover without focus does not block pane focus
+    assert.equal(isFocusInOpenPopup(), false);
+    assert.equal(hasFocusProtectedOverlay(), false);
+    focusPaneElement(pane as unknown as HTMLElement);
+    assert.equal(pane.focusedCount, 1);
+
+    // Typing in the model picker search input blocks pane focus theft
+    modelSearch.focus();
+    assert.equal(hasOpenModal(), false);
+    assert.equal(isFocusInOpenPopup(), true);
+    assert.equal(hasFocusProtectedOverlay(), true);
+    focusPaneElement(pane as unknown as HTMLElement);
+    assert.equal(
+      pane.focusedCount,
+      1,
+      'pane must not steal focus from focused popover search input',
+    );
+
+    // Closing popover no longer blocks pane focus
+    popover.setAttribute('data-closed', '');
+    assert.equal(isFocusInOpenPopup(), false);
+    focusPaneElement(pane as unknown as HTMLElement);
+    assert.equal(pane.focusedCount, 2);
   });
 });

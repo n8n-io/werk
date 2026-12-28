@@ -8,31 +8,53 @@ export const PANE_CONTENT = '[data-pane-content]';
 export const MODAL_SELECTOR =
   '[role="dialog"][aria-modal="true"], [role="alertdialog"], [data-slot="dialog-content"]';
 
+/** Open non-modal popups (popovers, menus, selects) whose active focus must not be stolen (e.g. model search). */
+export const POPUP_SELECTOR =
+  '[data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [role="menu"], [role="listbox"]';
+
+function isActiveOverlayElement(el: Element): boolean {
+  if (el.hasAttribute('data-closed') || el.hasAttribute('data-ending-style'))
+    return false;
+  if (el.closest('[inert], [hidden]')) return false;
+  if (
+    typeof el.getClientRects === 'function' &&
+    el.getClientRects().length === 0
+  )
+    return false;
+
+  return true;
+}
+
 /** True when a modal dialog is actively open (visible, non-closing, non-inert). */
 export function hasOpenModal(): boolean {
   if (typeof document === 'undefined') return false;
   const nodes = document.querySelectorAll(MODAL_SELECTOR);
 
   for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i]!;
-    if (el.hasAttribute('data-closed') || el.hasAttribute('data-ending-style'))
-      continue;
-    if (el.closest('[inert], [hidden]')) continue;
-    if (
-      typeof el.getClientRects === 'function' &&
-      el.getClientRects().length === 0
-    )
-      continue;
-
-    return true;
+    if (isActiveOverlayElement(nodes[i]!)) return true;
   }
 
   return false;
 }
 
-/** Focuses a pane or tab element when it comes to the front, unless a modal dialog is open. */
+/** True when `document.activeElement` is inside an actively open popup (e.g. model picker search bar). */
+export function isFocusInOpenPopup(): boolean {
+  if (typeof document === 'undefined') return false;
+  const at = document.activeElement;
+  if (!(at instanceof HTMLElement)) return false;
+  const popup = at.closest(POPUP_SELECTOR);
+
+  return popup !== null && isActiveOverlayElement(popup);
+}
+
+/** True when a modal dialog is open or focus is currently inside an open popup. */
+export function hasFocusProtectedOverlay(): boolean {
+  return hasOpenModal() || isFocusInOpenPopup();
+}
+
+/** Focuses a pane or tab element when it comes to the front, unless a modal or focused popup is open. */
 export function focusPaneElement(el: HTMLElement | null | undefined): void {
-  if (el && !hasOpenModal()) el.focus({preventScroll: true});
+  if (el && !hasFocusProtectedOverlay()) el.focus({preventScroll: true});
 }
 
 /**
@@ -65,6 +87,7 @@ export function focusComposerIn(box: Element | null | undefined): boolean {
  */
 function workingElsewhere(within: Element | null): boolean {
   if (hasOpenModal() && !within?.closest(MODAL_SELECTOR)) return true;
+  if (isFocusInOpenPopup() && !within?.closest(POPUP_SELECTOR)) return true;
 
   const at = document.activeElement;
   if (!(at instanceof HTMLElement) || within?.contains(at)) return false;

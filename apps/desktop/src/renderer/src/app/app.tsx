@@ -285,7 +285,7 @@ import {
   clearSteppedSidebarRow,
   COMPOSER_INPUT,
   focusComposerIn,
-  hasOpenModal,
+  hasFocusProtectedOverlay,
   isSteppedSidebarRowFocused,
   isSteppingSidebarRow,
   paneContentOf,
@@ -1413,7 +1413,8 @@ export function App() {
   // strip it was in, or nowhere. It goes to the composer, as a tab that moves takes it into its own panel.
   const chatMoved = panes.refocusing === CHAT;
   useEffect(() => {
-    if (chatMoved && !hasOpenModal()) focusComposerIn(chatBox.current);
+    if (chatMoved && !hasFocusProtectedOverlay())
+      focusComposerIn(chatBox.current);
   }, [chatMoved]);
 
   // A press inside a frame (an artifact's page, an HTML or PDF preview) never reaches this document, so its pane
@@ -1684,7 +1685,7 @@ export function App() {
       return;
 
     const focus = () => {
-      if (isSteppedSidebarRowFocused() || hasOpenModal()) return;
+      if (isSteppedSidebarRowFocused() || hasFocusProtectedOverlay()) return;
       const box = chatBox.current;
       const at = document.activeElement;
       if (
@@ -2575,7 +2576,7 @@ export function App() {
     wantNewThreadFocus.current = false;
 
     const focus = () => {
-      if (isSteppedSidebarRowFocused() || hasOpenModal()) return;
+      if (isSteppedSidebarRowFocused() || hasFocusProtectedOverlay()) return;
       const box = chatBox.current;
       const at = document.activeElement;
       if (

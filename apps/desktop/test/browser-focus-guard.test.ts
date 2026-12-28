@@ -83,6 +83,7 @@ function makeMainWindow(
   let windowFocused = opts.windowFocused ?? true;
   let pageFocused = opts.pageFocused ?? true;
   let focusPageCalls = 0;
+  const pageFocusListeners = new Set<() => void>();
 
   const fakeWin = {
     isDestroyed: () => false,
@@ -102,10 +103,18 @@ function makeMainWindow(
     push() {},
     isWindowFocused: () => windowFocused,
     isPageFocused: () => pageFocused,
+    onPageFocus(listener: () => void) {
+      pageFocusListeners.add(listener);
+
+      return () => {
+        pageFocusListeners.delete(listener);
+      };
+    },
     focusPage() {
       focusPageCalls++;
       pageFocused = true;
       for (const v of createdViews) v.webContents.focused = false;
+      for (const listener of pageFocusListeners) listener();
     },
     takeWindowKeys: () => false,
   } as unknown as MainWindow;
@@ -120,6 +129,10 @@ function makeMainWindow(
     },
     setPageFocused(v: boolean) {
       pageFocused = v;
+
+      if (v) {
+        for (const listener of pageFocusListeners) listener();
+      }
     },
   };
 }
@@ -151,26 +164,65 @@ test('hidden view stealing focus bounces back to main renderer when window is ac
   browser.close(id);
 });
 
-test('visible unlocked view allows user focus, but agent-driven view bounces focus back', async () => {
+test('visible unlocked view allows user click focus, but bounces unsolicited page focus back', async () => {
   createdViews.length = 0;
   const {AppBrowser} = await import('../src/main/browser.ts');
   const host = makeMainWindow({windowFocused: true, pageFocused: true});
   const browser = new AppBrowser(host.mainWindow);
   const {id} = browser.open('t2');
 
-  // Make the view visible and idle
+  // Showing from hidden while main page is focused guards against immediate OS/Electron focus theft
   browser.setBounds(id, {x: 400, y: 0, width: 600, height: 600});
   const view = createdViews[0]!;
   assert.ok(view);
 
-  // User clicks into visible unlocked view -> must NOT bounce focus back
   view.webContents.focus();
-  assert.equal(host.focusPageCalls, 0);
+  assert.equal(
+    host.focusPageCalls,
+    1,
+    'show-from-hidden focus theft must bounce immediately',
+  );
+
+  // Wait for show guard to expire, then simulate unsolicited page JS autofocus/focus()
+  await new Promise(r => setTimeout(r, 120));
+  view.webContents.focus();
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(
+    host.focusPageCalls,
+    2,
+    'unsolicited focus in visible view must bounce back',
+  );
+  assert.equal(view.webContents.isFocused(), false);
+
+  // User clicks into visible unlocked view (macOS order: focus arrives just before mouseDown)
+  view.webContents.focus();
+  view.webContents.emit('input-event', {}, {type: 'mouseDown'});
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(
+    host.focusPageCalls,
+    2,
+    'explicit user click must keep focus in browser view',
+  );
   assert.equal(view.webContents.isFocused(), true);
 
-  // Hiding the view (e.g. a modal dialog opens over it) returns focus to main renderer
+  // After the user returns to the main renderer, another unsolicited page focus is blocked again
+  host.setPageFocused(true);
+  view.webContents.focused = false;
+  view.webContents.focus();
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(
+    host.focusPageCalls,
+    3,
+    'unsolicited focus after returning to chat must bounce back',
+  );
+
+  // User clicks in again, then hiding the view (e.g. popup overlaps it) returns focus to main renderer
+  view.webContents.focus();
+  view.webContents.emit('before-mouse-event', {}, {type: 'mouseDown'});
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(view.webContents.isFocused(), true);
   browser.setBounds(id, null);
-  assert.equal(host.focusPageCalls, 1);
+  assert.equal(host.focusPageCalls, 4);
 
   browser.close(id);
 });

@@ -7,7 +7,7 @@ import {
   setActiveEditorSelection,
 } from '@/features/voice/active-selection';
 import {describeQuote} from '@/lib/comments-message';
-import {hasOpenModal} from '@/lib/focus';
+import {hasFocusProtectedOverlay} from '@/lib/focus';
 import {IS_MAC} from '@/lib/platform';
 
 import {type ShortcutId, shortcutChords} from '../../../../shared/shortcuts';
@@ -102,7 +102,7 @@ export function FileEditor({
     });
 
     editor.current = e;
-    if (focusFirst.current && !hasOpenModal()) e.focus();
+    if (focusFirst.current && !hasFocusProtectedOverlay()) e.focus();
     e.addCommand(monacoKeys('save-file'), () => on.current.onSave());
 
     const sub = model.onDidChangeContent(() =>
