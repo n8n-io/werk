@@ -17,7 +17,7 @@ import {TOOL_OUTPUT_DIR} from './tool-output.ts';
 /**
  * Commands that outlive the tool call that started them: a dev server, a release, a long test run. The app owns each
  * one (it has an id, a status and a log, and can be stopped), its output keeps streaming to the call's row, and the
- * agent waits on it with `command_output` instead of detaching it with `nohup` and polling a log file.
+ * agent waits on it with `bg.wait` inside `run_script` instead of detaching it with `nohup` and polling a log file.
  *
  * A thread has one `Jobs`, kept by the host across the sessions it builds, so changing settings mid-job doesn't lose it.
  */
@@ -56,8 +56,6 @@ export interface StartJob {
   unsandboxed?: boolean;
   /** True when the caller is explicitly starting a background job (checked against MAX_RUNNING_JOBS). */
   background?: boolean;
-  /** Formats cap errors with script-mode tool names (`bg.stop` / `bg.wait`) when true. */
-  scriptMode?: boolean;
   /** Gets its output while its call is still running; after that it goes to the thread as `tool.output`. */
   onOutput?: (chunk: string) => void;
 }
@@ -211,6 +209,14 @@ export class Job {
     return forModel(safeSlice(this.tail, -Math.min(chars, TAIL_CHARS)));
   }
 
+  /** @internal Releases large in-memory output buffers once a job is no longer needed. */
+  releaseBuffers(): void {
+    this.full = '';
+    this.unread = '';
+    this.unreadDropped = 0;
+    this.result = undefined;
+  }
+
   /** Drops the start of the unread output past MAX_UNREAD_CHARS. */
   private trimUnread(): void {
     if (this.unread.length <= MAX_UNREAD_CHARS) return;
@@ -314,13 +320,10 @@ export class Jobs {
   }
 
   /** Explains why another background job cannot be kept running. */
-  backgroundLimitMessage(scriptMode = false): string {
+  backgroundLimitMessage(): string {
     const running = this.runningBackground();
-    const stopHint = scriptMode
-      ? 'Stop one with bg.stop(id), or wait for one to end with bg.wait(id),'
-      : 'Stop one with command_stop, or wait for one to end,';
 
-    return `${running.length} commands are already running in the background:\n${describeJobs(running)}\n${stopHint} before starting another.`;
+    return `${running.length} commands are already running in the background:\n${describeJobs(running)}\nStop one with bg.stop(id), or wait for one to end with bg.wait(id), before starting another.`;
   }
 
   /**
@@ -329,7 +332,7 @@ export class Jobs {
    */
   start(sandbox: Sandbox, opts: StartJob): Job {
     if (opts.background && this.atBackgroundLimit()) {
-      throw new Error(this.backgroundLimitMessage(opts.scriptMode));
+      throw new Error(this.backgroundLimitMessage());
     }
 
     const job = new Job(this, sandbox, opts);
@@ -391,6 +394,19 @@ export class Jobs {
       this.lostJobs.set(job.id, {...job, reported: false});
   }
 
+  /** Whether any job is still running or has an unreported ending/loss waiting for the next turn. */
+  hasPending(): boolean {
+    for (const j of this.jobs.values()) {
+      if (j.running || (j.background && !j.reported)) return true;
+    }
+
+    for (const l of this.lostJobs.values()) {
+      if (!l.reported) return true;
+    }
+
+    return false;
+  }
+
   /** Background jobs that ended without the agent being told, which it is then told about once. */
   takeUnreported(): {jobs: Job[]; lost: LostJob[]} {
     const jobs = [...this.jobs.values()].filter(
@@ -400,6 +416,7 @@ export class Jobs {
     const lost = [...this.lostJobs.values()].filter(j => !j.reported);
     for (const j of jobs) j.reported = true;
     for (const j of lost) j.reported = true;
+    if (jobs.length > 0) this.pruneFinished(new Set(jobs.map(j => j.id)));
 
     return {jobs, lost};
   }
@@ -439,6 +456,41 @@ export class Jobs {
   /** @internal */
   ended(job: Job): void {
     this.update(job);
+
+    // Reclaim finished foreground job buffers shortly after completion so long sessions don't retain 16+ MB per command.
+    if (!job.background) {
+      setTimeout(() => {
+        if (!job.background && !job.running) {
+          job.releaseBuffers();
+          this.jobs.delete(job.id);
+        }
+      }, 5_000).unref();
+    } else {
+      this.pruneFinished();
+    }
+  }
+
+  private pruneFinished(exclude?: ReadonlySet<string>): void {
+    const MAX_FINISHED_JOBS = 32;
+    let finished = 0;
+
+    for (const j of this.jobs.values()) {
+      if (!j.running) finished++;
+    }
+
+    if (finished <= MAX_FINISHED_JOBS) return;
+
+    for (const [id, j] of this.jobs) {
+      if (finished <= MAX_FINISHED_JOBS) break;
+
+      if (exclude?.has(id) || j.running || (j.background && !j.reported)) {
+        continue;
+      }
+
+      j.releaseBuffers();
+      this.jobs.delete(id);
+      finished--;
+    }
   }
 }
 

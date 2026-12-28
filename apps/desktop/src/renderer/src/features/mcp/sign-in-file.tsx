@@ -12,6 +12,8 @@ const NAMES: Record<McpSignInClient, string> = {
   google: 'Google',
   slack: 'Slack',
   github: 'GitHub',
+  hubspot: 'HubSpot',
+  asana: 'Asana',
 };
 
 function formatNames(clients: readonly McpSignInClient[]): string {
@@ -23,8 +25,8 @@ function formatNames(clients: readonly McpSignInClient[]): string {
 }
 
 /**
- * Asks for the n8n sign-in file, which holds the Google, Slack and GitHub clients n8n made for its colleagues, for a
- * server that signs in with one. Once imported it says so, with a way to replace it.
+ * Asks for the n8n sign-in file, which holds the OAuth clients n8n made (Google, Slack, GitHub, HubSpot and Asana), for
+ * a server that signs in with one. Once imported it says so, with a way to replace it.
  */
 export function SignInFileField({
   client,
@@ -119,8 +121,8 @@ export function SignInFileField({
         <div className="min-w-0 flex-1">
           <p className="type-small text-ink">n8n sign-in file</p>
           <p className="type-caption text-muted-ink">
-            Signs you in to GitHub, Slack and Google (Gmail, Drive, Calendar,
-            Docs, Sheets). Choose it or drop it here.
+            Signs you in to GitHub, Slack, HubSpot, Asana and Google (Gmail,
+            Drive, Calendar, Docs, Sheets). Choose it or drop it here.
           </p>
         </div>
         <Button

@@ -49,7 +49,7 @@ export function QuickOpen({
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
-  onSwitchProject?: (projectId: string) => void;
+  onSwitchProject?: (workspaceId: string) => void;
   /** The current project's local checkouts (main branch + local worktrees), when it has worktrees to switch between. */
   places?: readonly QuickOpenPlace[];
   /** The active checkout's worktree id, or null for the project's main local checkout. */
@@ -241,7 +241,10 @@ export function QuickOpen({
             const input = e.currentTarget;
             const dialog = input.closest('[role="dialog"]');
             if (!dialog?.contains(e.relatedTarget as Node | null))
-              requestAnimationFrame(() => input.isConnected && input.focus());
+              requestAnimationFrame(() => {
+                if (input.isConnected && !dialog?.hasAttribute('data-closed'))
+                  input.focus();
+              });
           }}
           value={query}
           onChange={e => {

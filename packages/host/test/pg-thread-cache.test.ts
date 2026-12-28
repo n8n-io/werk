@@ -78,6 +78,8 @@ test('reading a thread again, and checking its versions, does not reach the data
   const log = new PgThreadLog(db.sql);
   await log.write('t', {history: [], events: events(20)});
 
+  // Who runs it is read once, then held too.
+  await log.eventsVersion('t');
   const before = db.queries();
   assert.equal((await log.read('t')).events.length, 20);
   assert.equal((await log.read('t')).events.length, 20);

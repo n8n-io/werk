@@ -94,9 +94,9 @@ const cand = (
   extra: Partial<WatchCandidate> = {},
 ): WatchCandidate => ({
   source: 'observer',
-  projectId: 'p1',
+  workspaceId: 'p1',
   threadId: 't1',
-  scope: 'project',
+  scope: 'workspace',
   text,
   confidence: 'observed',
   reason: 'test',
@@ -412,8 +412,8 @@ test('a redirection is reviewed with its moment, and the suggestions go through 
 
     return {
       candidates: [
-        {scope: 'project', text: 'The repo uses pnpm, never npm'},
-        {scope: 'project', text: 'Always run installs without asking first'},
+        {scope: 'workspace', text: 'The repo uses pnpm, never npm'},
+        {scope: 'workspace', text: 'Always run installs without asking first'},
       ],
       usage: {inputTokens: 1, outputTokens: 1},
     };
@@ -459,7 +459,10 @@ test('what the user said saves to their own memory; a guessed preference waits',
         text: 'Prefers pnpm over npm in every project',
         userSaid: true,
       },
-      {scope: 'project', text: 'Installs here tend to run without a lockfile'},
+      {
+        scope: 'workspace',
+        text: 'Installs here tend to run without a lockfile',
+      },
     ],
     usage: {inputTokens: 1, outputTokens: 1},
   });
@@ -531,9 +534,9 @@ test('no review is asked for without a reason', async () => {
 // The agent's memory tool
 
 const agentWrite = (text: string, extra: Partial<WatchCandidate> = {}) => ({
-  projectId: 'p1',
+  workspaceId: 'p1',
   threadId: 't1',
-  scope: 'project' as const,
+  scope: 'workspace' as const,
   text,
   confidence: 'observed' as const,
   reason: 'test',
@@ -621,7 +624,7 @@ test('cleanup proposes removing duplicates, and never saves on its own', async (
 
 test('the inbox only counts the watch’s own suggestions for this project', async () => {
   const {memory, watch} = await fresh();
-  const other: MemoryScope = {kind: 'project', projectId: 'elsewhere'};
+  const other: MemoryScope = {kind: 'workspace', workspaceId: 'elsewhere'};
 
   for (let i = 0; i < 20; i++) {
     await memory.propose({

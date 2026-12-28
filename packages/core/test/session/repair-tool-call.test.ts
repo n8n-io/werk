@@ -21,6 +21,7 @@ import {
   ok,
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
+import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {
   createRepairToolCall,
@@ -192,6 +193,7 @@ test('Session repairs malformed JSON tool calls deterministically, including har
   };
 
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         // Trailing comma + harness-renamed tool name

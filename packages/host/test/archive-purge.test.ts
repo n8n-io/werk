@@ -75,7 +75,7 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({
+      const project = store.createWorkspace({
         name: 'Test Project',
         sources: [
           {kind: 'folder', path: folderA},
@@ -272,7 +272,7 @@ describe('archived thread auto-purge', () => {
       // Dirty orphaned worktree removed; worktree with recent archived thread kept.
       assert.equal(existsSync(wtExpiredDir), false);
       assert.equal(existsSync(wtKeptDir), true);
-      const updatedProject = store.project(project.id);
+      const updatedProject = store.workspace(project.id);
       assert.deepEqual(
         updatedProject?.worktrees?.map(w => w.id),
         ['wt-kept'],
@@ -307,7 +307,7 @@ describe('archived thread auto-purge', () => {
     });
 
     try {
-      const project = host.context.store.createProject({
+      const project = host.context.store.createWorkspace({
         name: 'Manual',
         sources: [],
       });
@@ -326,16 +326,29 @@ describe('archived thread auto-purge', () => {
 
       host.handlers.deleteThread(thread.id);
 
-      // Wait briefly for fire-and-forget async cleanup.
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // Poll for fire-and-forget async cleanup under CI load.
+      const deadline = Date.now() + 2000;
+      let viewState: {drafts: Record<string, string>} = {drafts: {}};
+
+      while (Date.now() < deadline) {
+        viewState = JSON.parse(
+          (await host.context.storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
+        ) as {drafts: Record<string, string>};
+
+        const remaining = await blobs.list(`threads/${thread.id}`);
+
+        if (
+          remaining.length === 0 &&
+          viewState.drafts[thread.id] === undefined
+        ) {
+          break;
+        }
+
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
 
       assert.equal(host.context.store.thread(thread.id), undefined);
       assert.deepEqual(await blobs.list(`threads/${thread.id}`), []);
-
-      const viewState = JSON.parse(
-        (await host.context.storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
-      ) as {drafts: Record<string, string>};
-
       assert.equal(viewState.drafts[thread.id], undefined);
     } finally {
       await host.dispose();
@@ -359,7 +372,7 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({name: 'Sweep', sources: []});
+      const project = store.createWorkspace({name: 'Sweep', sources: []});
       const liveThread = store.createThread(project.id, 'Live');
 
       const orphanOldId = randomUUID();
@@ -465,7 +478,7 @@ describe('archived thread auto-purge', () => {
     });
 
     try {
-      const project = cloudHost.context.store.createProject({
+      const project = cloudHost.context.store.createWorkspace({
         name: 'SyncProj',
         sources: [],
       });
@@ -609,7 +622,7 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store} = host.context;
-      const project = store.createProject({name: 'Doomed', sources: []});
+      const project = store.createWorkspace({name: 'Doomed', sources: []});
       const thread = store.createThread(project.id, 'Child');
       const wtDir = join(dataDir, 'worktrees', project.id, 'wt-1');
       mkdirSync(wtDir, {recursive: true});
@@ -632,7 +645,7 @@ describe('archived thread auto-purge', () => {
         JSON.stringify({drafts: {[thread.id]: 'unsent'}}),
       );
 
-      host.handlers.deleteProject(project.id);
+      host.handlers.deleteWorkspace(project.id);
       // Wait briefly for fire-and-forget async blob/draft cleanup in deleteProject.
       await new Promise(resolve => setTimeout(resolve, 100));
 
@@ -664,7 +677,11 @@ describe('archived thread auto-purge', () => {
 
     try {
       const {store, settings} = host.context;
-      const project = store.createProject({name: 'Setting Test', sources: []});
+      const project = store.createWorkspace({
+        name: 'Setting Test',
+        sources: [],
+      });
+
       const now = 1_800_000_000_000;
       const fiveDaysAgo = now - 5 * 86_400_000;
 

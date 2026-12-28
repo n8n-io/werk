@@ -99,9 +99,9 @@ INSTALL_DIR="${N8N_WERK_INSTALL_DIR:-$HOME/.local/bin}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 DESKTOP_DIR="$XDG_DATA_HOME/applications"
 ICON_DIR="$XDG_DATA_HOME/icons/hicolor/512x512/apps"
-TARGET="$INSTALL_DIR/n8n-werk"
-
 mkdir -p "$INSTALL_DIR" "$DESKTOP_DIR" "$ICON_DIR"
+INSTALL_DIR=$(unset CDPATH; cd -- "$INSTALL_DIR" && pwd -P)
+TARGET="$INSTALL_DIR/n8n-werk"
 
 TMP_FILE="$(mktemp "$INSTALL_DIR/.n8n-werk.XXXXXX")"
 cleanup() {
@@ -120,7 +120,13 @@ chmod 755 "$TMP_FILE"
 mv -f "$TMP_FILE" "$TARGET"
 trap - EXIT INT TERM
 
-download "$ICON_URL" "$ICON_DIR/n8n-werk.png" 2>/dev/null || true
+if TMP_ICON="$(mktemp "$ICON_DIR/.n8n-werk.png.XXXXXX" 2>/dev/null)"; then
+  if download "$ICON_URL" "$TMP_ICON" 2>/dev/null && [ -s "$TMP_ICON" ]; then
+    mv -f "$TMP_ICON" "$ICON_DIR/n8n-werk.png" 2>/dev/null || rm -f "$TMP_ICON"
+  else
+    rm -f "$TMP_ICON"
+  fi
+fi
 
 cat > "$DESKTOP_DIR/n8n-werk.desktop" <<EOF
 [Desktop Entry]
@@ -128,6 +134,7 @@ Name=n8n Werk
 Comment=An open-source agent workspace for work
 Exec="$TARGET" %U
 Icon=n8n-werk
+StartupWMClass=n8n-werk
 Terminal=false
 Type=Application
 Categories=Development;

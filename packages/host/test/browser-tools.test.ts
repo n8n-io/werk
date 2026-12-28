@@ -478,3 +478,27 @@ test('browser_run supports page.frames() and page.evalInFrame()', async () => {
     ['eval', 'document.title', 'claudeusercontent'],
   ]);
 });
+
+test('browser_run supports page.evaluate as an alias for page.eval', async () => {
+  const {browser, calls} = fakeBrowser();
+  const run = tool(browser, 'browser_run');
+
+  const res = await runTool(run, {
+    script: `
+      const fnResult = await page.evaluate((p) => document.title + p, 2);
+      const strResult = await page.evaluate('document.title');
+      return {fnResult, strResult};
+    `,
+  });
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(calls, [
+    ['eval', '((p) => document.title + p)(...[2])'],
+    ['eval', 'document.title'],
+  ]);
+
+  assert.equal(
+    outputText(res),
+    JSON.stringify({fnResult: 'eval-ok', strResult: 'eval-ok'}, null, 2),
+  );
+});

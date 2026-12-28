@@ -36,7 +36,7 @@ export function BranchPicker({
   triggerClassName,
   triggerTitle,
   side,
-  projectId,
+  workspaceId,
   placement,
   repo,
   repoCount = 1,
@@ -58,7 +58,7 @@ export function BranchPicker({
   /** Native tooltip text; pass `null` when a custom `<Tooltip>` wraps the trigger. */
   triggerTitle?: string | null;
   side?: 'top' | 'bottom';
-  projectId: string;
+  workspaceId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
   /** The one repository it lists and switches, by folder name; all of them when absent. */
@@ -247,7 +247,7 @@ export function BranchPicker({
         setPending(null);
         setBranches(null);
         void host
-          .listLocalBranches(projectId, placement, repo)
+          .listLocalBranches(workspaceId, placement, repo)
           .then(setBranches)
           .catch(() => setBranches([]));
       }}
@@ -276,15 +276,21 @@ export function BranchPicker({
         </PopoverTrigger>
       ) : (
         <PopoverTrigger
-          title={repo ? `${repo}'s branches` : 'Branches'}
+          title={triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')}
           className={cn(
             BRANCH_LINE,
-            '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
+            '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-floor-hover hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
           )}
         >
           <GitBranchIcon size={10} className="shrink-0" />
           {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
           <span className="truncate">{current ?? 'detached HEAD'}</span>
+          {repo && dirty > 0 && (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-attention-ink"
+              aria-label={`${dirty} uncommitted ${dirty === 1 ? 'change' : 'changes'}`}
+            />
+          )}
           {repoCount > 1 && (
             <span className="shrink-0 text-muted-soft">
               · {repoCount} repos

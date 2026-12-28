@@ -42,7 +42,7 @@ export function MemoryDivider({
         // Hidden until the turn is hovered, like the time; kept while observing, and after a failure.
         item.phase !== 'observing' &&
           item.phase !== 'failed' &&
-          'opacity-0 group-hover/turn:opacity-100',
+          'opacity-0 group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100',
         item.phase === 'failed' && 'text-danger',
       )}
     >
@@ -119,7 +119,8 @@ export function MemoryChip({
                 ? 'underline decoration-hairline-strong decoration-dotted underline-offset-3 hover:decoration-ink'
                 : cn(
                     'type-caption',
-                    !observing && 'opacity-0 group-hover/turn:opacity-100',
+                    !observing &&
+                      'opacity-0 group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100',
                   ),
             )}
           />

@@ -136,8 +136,9 @@ export function UserMessageText({
     <div className="flex max-w-full flex-col items-end">
       <div
         ref={ref}
+        dir="auto"
         className={cn(
-          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
+          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink [unicode-bidi:plaintext]',
           tint ? 'bg-(--bubble)' : 'bg-surface-card dark:bg-surface-strong',
           overflows && 'pb-10',
         )}
@@ -154,6 +155,7 @@ export function UserMessageText({
           // The faded bottom edge is the toggle, so the whole strip is clickable.
           <button
             type="button"
+            dir="ltr"
             aria-expanded={open}
             onClick={() => setOpen(!open)}
             className={cn(

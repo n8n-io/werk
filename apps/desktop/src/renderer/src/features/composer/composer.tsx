@@ -24,7 +24,11 @@ import {
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import type {MentionScope} from '@/features/mentions';
-import {COMPOSER_INPUT} from '@/lib/focus';
+import {
+  COMPOSER_INPUT,
+  dismissFocusedPopup,
+  hasFocusProtectedOverlay,
+} from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -185,6 +189,7 @@ export function Composer({
   bot = false,
   tray,
   comments = 0,
+  pinned = false,
   onComposingChange,
   suggestion = null,
 }: {
@@ -194,6 +199,8 @@ export function Composer({
   tray?: React.ReactNode;
   /** How many comments wait in the tray: the box can send with no text, which is then their note. */
   comments?: number;
+  /** True when a pinned item (e.g. a task) waits in the tray and can be sent with or without extra instructions. */
+  pinned?: boolean;
   /** In a bot's conversation, where the dock lines up with its chat (see ComposerDock). */
   bot?: boolean;
   /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
@@ -339,7 +346,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const btwQuestion = onBtw ? parseBtw(text) : null;
   const canSend = Boolean(
-    text.trim() || attachments.items.length || comments > 0,
+    text.trim() || attachments.items.length || comments > 0 || pinned,
   );
 
   const queueing = running && onQueue !== undefined;
@@ -353,7 +360,7 @@ export function Composer({
   const focused = !disabled && focusKey === draftKey;
   const wasFocused = useRef(false);
   useEffect(() => {
-    if (wasFocused.current && !focused) {
+    if (wasFocused.current && !focused && !hasFocusProtectedOverlay()) {
       input.current?.focus();
     }
 
@@ -385,6 +392,7 @@ export function Composer({
         const target = e.target as HTMLElement | null;
         if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
         e.preventDefault();
+        dismissFocusedPopup();
         setFocused(v => !v);
       }
     };
@@ -486,15 +494,17 @@ export function Composer({
           ? 'Starting the agent…'
           : comments > 0
             ? 'Add a note for these comments…'
-            : sameHint
-              ? placeholder
-              : queueing && awaiting
-                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                : queueing
-                  ? mode.placeholder
-                  : sending
-                    ? 'Starting…'
-                    : placeholder)
+            : pinned
+              ? 'Add instructions for this task, or send as is…'
+              : sameHint
+                ? placeholder
+                : queueing && awaiting
+                  ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                  : queueing
+                    ? mode.placeholder
+                    : sending
+                      ? 'Starting…'
+                      : placeholder)
       }
       onChange={onInputChange}
       onSubmit={submit}

@@ -41,6 +41,9 @@ export function signInNote(client: McpSignInClient, name: string): string {
       return "Once it's added, sign in with your n8n Google account. One sign-in covers Gmail, Drive, Calendar, Docs and Sheets.";
     case 'github':
       return "Once it's added, sign in with your GitHub account, then choose the repositories it can use.";
+    case 'hubspot':
+    case 'asana':
+      return `Once it's added, sign in with your ${name} account.`;
     default:
       return `Once it's added, sign in to ${name} with your n8n account.`;
   }

@@ -12,7 +12,7 @@ import type {AppContext} from '../app-context';
 import {gitRoots} from '../git/branch-sync';
 import {type Git, localRepos} from '../git/git';
 import {logger} from '../log';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {parseWslUncPath, toWslUncPath} from '../wsl/wsl';
 import type {WorktreeDir} from './worktrees';
 
@@ -35,7 +35,7 @@ export interface PlaceMachine {
 /** The machine for a placement in a project. Cloud's needs the project's Cloud set up. */
 export function placeMachine(
   ctx: Pick<AppContext, 'env' | 'cloud' | 'settings'>,
-  p: StoredProject,
+  p: StoredWorkspace,
   placement: Placement = 'local',
 ): PlaceMachine {
   const copy = worktreeCopyPatterns(ctx.settings.worktreeCopy, p.worktreeCopy);
@@ -89,7 +89,7 @@ function uniqueRepoName(base: string, used: Set<string>): string {
 
 function localPlace(
   dataDir: string,
-  p: StoredProject,
+  p: StoredWorkspace,
   id: string,
   branch: string,
 ): WorktreeDir {

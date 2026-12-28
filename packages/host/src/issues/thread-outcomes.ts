@@ -26,7 +26,8 @@ function evidence(events: readonly CoreEvent[], secrets: string[]) {
   if (
     start?.type !== 'turn.started' ||
     (start.intent &&
-      !['resume', 'commit', 'resolve'].includes(start.intent.kind))
+      !['resume', 'commit', 'resolve'].includes(start.intent.kind) &&
+      !(start.intent.kind === 'thread' && start.intent.started))
   )
     return;
 
@@ -120,9 +121,9 @@ export function createThreadOutcomes(
       !t.imported &&
       !ctx.cloudHidden(t) &&
       (!t.owner || t.owner.hostId === ctx.store.hostId) &&
-      !ctx.bots.ofProject(t.projectId) &&
+      !ctx.bots.ofWorkspace(t.workspaceId) &&
       !ctx.bots.ofThread(t.id) &&
-      ctx.store.project(t.projectId)?.cloud?.setupThreadId !== t.id
+      ctx.store.workspace(t.workspaceId)?.cloud?.setupThreadId !== t.id
     );
   }
 

@@ -128,7 +128,7 @@ function memory(entries: Partial<MemoryEntry>[] = []) {
   return {
     store,
     applied,
-    scope: {kind: 'project', projectId: 'p'} as MemoryScope,
+    scope: {kind: 'workspace', workspaceId: 'p'} as MemoryScope,
   };
 }
 

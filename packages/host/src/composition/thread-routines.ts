@@ -13,12 +13,23 @@ export function composeThreadRoutines(
       ctx.threads.lastTurnStatus(threadId) === 'context-full',
     paused: threadId => Boolean(ctx.store.thread(threadId)?.archivedAt),
     send: (threadId, message) => {
-      void ctx.startTurn(threadId, message).catch(err => {
-        console.error(
-          `[thread-routines] Couldn't start turn for ${threadId}:`,
-          err,
-        );
-      });
+      void ctx
+        .startTurn(threadId, message)
+        .then(() => {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'send',
+            intent: message.intent,
+            external: message.external,
+            explicitSource: message.telemetrySource,
+            hasAttachments: message.attachments.length > 0,
+          });
+        })
+        .catch(err => {
+          console.error(
+            `[thread-routines] Couldn't start turn for ${threadId}:`,
+            err,
+          );
+        });
 
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },

@@ -46,19 +46,19 @@ import {cn} from '@/lib/utils';
 type Fetch = 'fetching' | 'done' | 'failed';
 
 /** Fetches the remotes once, when the dialog opens, so branches pushed since the last fetch show up. */
-function useFetch(projectId: string, placement: Placement): Fetch {
+function useFetch(workspaceId: string, placement: Placement): Fetch {
   const [state, setState] = useState<Fetch>('fetching');
   useEffect(() => {
     let live = true;
     host
-      .fetchBranches(projectId, placement)
+      .fetchBranches(workspaceId, placement)
       .catch(() => false)
       .then(ok => live && setState(ok ? 'done' : 'failed'));
 
     return () => {
       live = false;
     };
-  }, [projectId, placement]);
+  }, [workspaceId, placement]);
 
   return state;
 }
@@ -68,7 +68,7 @@ function useFetch(projectId: string, placement: Placement): Fetch {
  * asking git again: in a repository with thousands of branches each read takes a noticeable moment.
  */
 function useBranches(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
   fetched: Fetch,
 ): BranchChoice[] | null {
@@ -76,20 +76,20 @@ function useBranches(
   useEffect(() => {
     let live = true;
     host
-      .listBranches(projectId, '', placement)
+      .listBranches(workspaceId, '', placement)
       .then(list => live && setBranches(list))
       .catch(() => live && setBranches(b => b ?? []));
 
     return () => {
       live = false;
     };
-  }, [projectId, placement, fetched]);
+  }, [workspaceId, placement, fetched]);
 
   return branches;
 }
 
 function usePullRequests(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
 ): PullRequestChoice[] | null {
   const [prs, setPrs] = useState<PullRequestChoice[] | null>(null);
@@ -98,14 +98,14 @@ function usePullRequests(
 
     let live = true;
     host
-      .listPullRequests(projectId, placement)
+      .listPullRequests(workspaceId, placement)
       .then(list => live && setPrs(list))
       .catch(() => live && setPrs(prev => prev ?? []));
 
     return () => {
       live = false;
     };
-  }, [projectId, placement]);
+  }, [workspaceId, placement]);
 
   return placement === 'local' ? prs : [];
 }
@@ -235,13 +235,13 @@ type Row =
  * branch. A branch only on the remote shows as the local branch it becomes, which is made to track it.
  */
 export function NewWorktreeDialog({
-  projectId,
+  workspaceId,
   placement = 'local',
   current,
   onClose,
   onCreate,
 }: {
-  projectId: string;
+  workspaceId: string;
   /** The machine it's made on: this computer, or the project's cloud machine. */
   placement?: Placement;
   /** Local's branch, which a new branch starts from. */
@@ -260,9 +260,9 @@ export function NewWorktreeDialog({
 
   const list = useRef<HTMLDivElement>(null);
 
-  const fetched = useFetch(projectId, placement);
-  const found = useBranches(projectId, placement, fetched);
-  const prs = usePullRequests(projectId, placement);
+  const fetched = useFetch(workspaceId, placement);
+  const found = useBranches(workspaceId, placement, fetched);
+  const prs = usePullRequests(workspaceId, placement);
   const hasPrs = placement === 'local' && (prs?.length ?? 0) > 0;
   const tab: PickerTab = hasPrs ? savedTab : 'all';
   const all = useMemo(() => merge(found ?? []), [found]);

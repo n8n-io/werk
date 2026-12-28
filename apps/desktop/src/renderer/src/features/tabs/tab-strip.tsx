@@ -26,6 +26,7 @@ import {shortcutHint} from '@/lib/shortcuts';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
+import {NewTabMenu, type NewTabMenuProps} from './new-tab-menu';
 import {tabColorValue} from './tab-marks';
 import {type StripMenuTarget, type TabActions, WithTabMenu} from './tab-menu';
 import {RenameField} from './tab-path';
@@ -83,6 +84,7 @@ export function TabStrip({
   focused,
   drag,
   actionsOf,
+  newTabMenu,
   onChat,
   onSelect,
   onNewArtifact,
@@ -104,9 +106,11 @@ export function TabStrip({
    * was set on it; the chat goes by `CHAT`.
    */
   actionsOf?: (id: string) => TabActions | undefined;
+  /** Dropdown shown when the + button is clicked. */
+  newTabMenu?: NewTabMenuProps;
   onChat: () => void;
   onSelect: (id: string) => void;
-  onNewArtifact: () => void;
+  onNewArtifact?: () => void;
   onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
 }) {
@@ -292,27 +296,31 @@ export function TabStrip({
           />
         ))}
       </div>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              aria-label="New artefact"
-              onClick={onNewArtifact}
-              className={cn(
-                'grid w-9 shrink-0 cursor-pointer place-items-center text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover',
-                LINE,
-              )}
-            >
-              <PlusIcon size={14} />
-            </button>
-          }
-        />
-        <TooltipContent side="bottom" sideOffset={6} className="gap-2">
-          <span>New tab</span>
-          <TooltipShortcut>{NEW_TAB_KEY}</TooltipShortcut>
-        </TooltipContent>
-      </Tooltip>
+      {newTabMenu ? (
+        <NewTabMenu {...newTabMenu} triggerClassName={LINE} />
+      ) : (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label="New tab"
+                onClick={onNewArtifact}
+                className={cn(
+                  'grid w-9 shrink-0 cursor-pointer place-items-center text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover',
+                  LINE,
+                )}
+              >
+                <PlusIcon size={14} />
+              </button>
+            }
+          />
+          <TooltipContent side="bottom" sideOffset={6} className="gap-2">
+            <span>New tab</span>
+            <TooltipShortcut>{NEW_TAB_KEY}</TooltipShortcut>
+          </TooltipContent>
+        </Tooltip>
+      )}
       <div className={cn('min-w-0 flex-1', LINE)} />
     </div>
   );
@@ -531,7 +539,7 @@ function Tab({
             'focus-visible:opacity-100',
             !selected &&
               !unsaved &&
-              'opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 max-md:opacity-100',
+              'opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         />
       )}

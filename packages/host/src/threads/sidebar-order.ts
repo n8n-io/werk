@@ -20,7 +20,7 @@ export function threadAfterArchive(
           !t.automationId &&
           !t.reviewOf &&
           !t.privateTo &&
-          t.projectId === thread.projectId),
+          t.workspaceId === thread.workspaceId),
     )
     .toSorted((a, b) => b.updatedAt - a.updatedAt);
 
@@ -32,11 +32,11 @@ export function threadAfterArchive(
 
 type SubthreadNode = Pick<
   ThreadMeta,
-  'id' | 'startedBy' | 'archivedAt' | 'projectId' | 'worktreeId' | 'placement'
+  'id' | 'startedBy' | 'archivedAt' | 'workspaceId' | 'worktreeId' | 'placement'
 >;
 
 const sameThreadPlace = (a: SubthreadNode, b: SubthreadNode) =>
-  a.projectId === b.projectId &&
+  a.workspaceId === b.workspaceId &&
   (a.worktreeId ?? null) === (b.worktreeId ?? null) &&
   (a.placement ?? 'local') === (b.placement ?? 'local');
 

@@ -15,6 +15,7 @@ import {
   Session,
   type Tool,
   tokenBudget,
+  tools as builtinTools,
 } from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -79,6 +80,7 @@ test("a gate middleware can make a tool ask, but can't loosen a deny", async () 
   const {sandbox} = tempSandbox();
   const events: CoreEvent[] = [];
   const session: Session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         callsStep(

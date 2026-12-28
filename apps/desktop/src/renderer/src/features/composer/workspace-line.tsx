@@ -1,6 +1,6 @@
 import type {
   Placement,
-  Project,
+  Workspace,
   WorktreeResult,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
@@ -23,7 +23,6 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import {SourceIcon, sourceDetail} from '@/features/projects';
 import {
   BranchPicker,
   GitNotice,
@@ -33,6 +32,7 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
+import {SourceIcon, sourceDetail} from '@/features/workspaces';
 import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -50,9 +50,9 @@ export function WorkspaceLine({
   worktreeId,
   placement = 'local',
   placements,
-  inProject = false,
   onPlacement,
   onPlace,
+  groupId,
   onNewWorktree,
   onGoToWorktree,
   onOpenTerminal,
@@ -62,7 +62,7 @@ export function WorkspaceLine({
   indicator,
   sourceNames,
 }: {
-  project: Project;
+  project: Workspace;
   /** Names to show instead of a source's own, by source id: a bot's folder is named by its id on disk. */
   sourceNames?: ReadonlyMap<string, string>;
   /** The worktree the thread works in, or null for Local. */
@@ -70,11 +70,11 @@ export function WorkspaceLine({
   placement?: Placement;
   /** Where the thread could run instead; given only while it can still change, i.e. before it starts. */
   placements?: Placement[];
-  /** The blank thread was started in a project with no worktree: it stays in the main checkout, so none is made for it. */
-  inProject?: boolean;
   onPlacement?: (placement: Placement) => void;
-  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. */
-  onPlace?: (worktreeId: string | null) => void;
+  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace?: (worktreeId: string | null, fresh?: boolean) => boolean;
+  /** The named project a blank thread is in, which a new worktree made for it joins; absent in none. */
+  groupId?: string;
   /** Opens the new worktree dialog from the place or branch picker; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** Goes to a worktree by id when picking a branch already held by one in the active-thread branch picker. */
@@ -93,7 +93,7 @@ export function WorkspaceLine({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const cloud = placement === 'cloud';
-  const freshPicked = useFreshWorktree(project.id, placement);
+  const freshPicked = useFreshWorktree(project.id, placement, groupId);
 
   const loadStatus = useCallback(() => {
     return host
@@ -253,7 +253,7 @@ export function WorkspaceLine({
 
     try {
       await host.pullChanges(
-        {projectId: project.id, worktreeId: wtId, placement},
+        {workspaceId: project.id, worktreeId: wtId, placement},
         [],
       );
 
@@ -281,7 +281,7 @@ export function WorkspaceLine({
 
     try {
       await host.pushChanges(
-        {projectId: project.id, worktreeId: wtId, placement},
+        {workspaceId: project.id, worktreeId: wtId, placement},
         [],
       );
 
@@ -334,19 +334,20 @@ export function WorkspaceLine({
       : null;
 
   // A blank thread can start in a new worktree of its own in any git workspace, even when the sidebar is collapsed.
-  const freshOffered = !!onPlace && isGit && !inProject;
+  const freshOffered = !!onPlace && isGit;
   const fresh = freshOffered
     ? {
         on: freshPicked.on,
         base: defaultBranch,
         first: freshPicked.byDefault,
-        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+        onPick: (on: boolean) =>
+          pickFreshWorktree(project.id, placement, on, groupId),
       }
     : undefined;
 
   const freshNow = !!fresh?.on && !worktreeId;
 
-  const stuckWorktree = (w: Project['worktrees'][number]) =>
+  const stuckWorktree = (w: Workspace['worktrees'][number]) =>
     !!defaultBranch &&
     currentBranch !== defaultBranch &&
     !w.problem &&
@@ -464,7 +465,7 @@ export function WorkspaceLine({
       </PlaceMenu>
     ) : canPickBranch ? (
       <BranchPicker
-        projectId={project.id}
+        workspaceId={project.id}
         placement={placement}
         current={currentBranch}
         dirty={localDirty}
@@ -533,7 +534,7 @@ export function WorkspaceLine({
 
   return (
     <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft max-md:gap-2 max-md:px-1">
-      <p className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-hidden max-md:gap-2.5 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:[scrollbar-width:none]">
+      <p className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto whitespace-nowrap [scrollbar-width:none] max-md:gap-2.5">
         {project.sources.map(a => (
           <span
             key={a.id}

@@ -102,10 +102,10 @@ export interface RemoteSkillSource {
 }
 
 const LEARNED_BODY = [
-  `Skills you learned for this project are listed as (learned): n8n Werk keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
+  `Skills you learned for this workspace are listed as (learned): n8n Werk keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
   `- note: after verifying a workaround, record what failed, what worked and how you checked it in one or two sentences. Works on any listed skill.`,
   `- update: fold a repeatable fix into a learned skill when verified across uses, or when the user asks. Say why in reason.`,
-  `- create: when you finished a multi-step procedure for this project that will come up again, especially one with a script that took work to get right. A single fact goes to ${APP_TOOLS.memory} instead; a procedure goes here.`,
+  `- create: when you finished a multi-step procedure for this workspace that will come up again, especially one with a script that took work to get right. A single fact goes to ${APP_TOOLS.memory} instead; a procedure goes here.`,
   `A failed command, an interruption or a one-off exception alone is not a lesson. Finish the task first. Every change is kept in its history and can be undone. A skill's scripts may keep what they need between runs in its state folder, which ${LOAD_SKILL} names.`,
 ].join('\n');
 
@@ -266,9 +266,12 @@ export async function skillsForSession(
 
         if (!isApproved(ctx, loaded.approvalKey)) {
           if (!ctx.askApproval) {
-            return fail(
-              `Loading remote skill "${loaded.name}" from ${loaded.server} requires user approval.`,
-            );
+            return {
+              ...fail(
+                `Loading remote skill "${loaded.name}" from ${loaded.server} requires user approval.`,
+              ),
+              meta: {denied: true},
+            };
           }
 
           const decision = await ctx.askApproval({
@@ -290,11 +293,14 @@ export async function skillsForSession(
           });
 
           if (!decision.approved) {
-            return fail(
-              decision.note
-                ? `User declined loading skill "${loaded.name}": ${decision.note}`
-                : `User declined loading skill "${loaded.name}".`,
-            );
+            return {
+              ...fail(
+                decision.note
+                  ? `User declined loading skill "${loaded.name}": ${decision.note}`
+                  : `User declined loading skill "${loaded.name}".`,
+              ),
+              meta: {denied: true},
+            };
           }
         }
 
@@ -333,7 +339,7 @@ export async function skillsForSession(
       const {skill} = resolved;
       // As listed, so notes and the state folder are the same whichever way the agent named it.
       const name = skill.name;
-      const inSandbox = skill.scope === 'project' && sandbox !== undefined;
+      const inSandbox = skill.scope === 'workspace' && sandbox !== undefined;
       const dir = inSandbox
         ? path.posix.dirname(skill.file)
         : await realpath(path.dirname(skill.file));
@@ -539,7 +545,7 @@ const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
   app: ' (built in)',
   global: '',
   learned: ' (learned)',
-  project: ' (this project)',
+  workspace: ' (this workspace)',
   runner: ' (runner)',
   mcp: ' (mcp)',
 };
@@ -549,7 +555,7 @@ const PRECEDENCE: Record<SkillInfo['scope'], number> = {
   app: 0,
   global: 1,
   learned: 2,
-  project: 3,
+  workspace: 3,
   runner: 4,
 };
 

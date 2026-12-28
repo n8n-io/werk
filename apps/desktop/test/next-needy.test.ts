@@ -11,7 +11,7 @@ import {
 const thread = (id: string, over: Partial<ThreadSummary> = {}) =>
   ({
     id,
-    projectId: 'p',
+    workspaceId: 'p',
     title: id,
     updatedAt: 0,
     status: 'idle',

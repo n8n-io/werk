@@ -31,7 +31,11 @@ function fakeEntry(
 
 test('buildMemorySnapshot counts entries by scope kind and creator with zero PII', async () => {
   const userScope: MemoryScope = {kind: 'user'};
-  const projectScope: MemoryScope = {kind: 'project', projectId: 'proj-secret'};
+  const projectScope: MemoryScope = {
+    kind: 'workspace',
+    workspaceId: 'proj-secret',
+  };
+
   const systemScope: MemoryScope = {kind: 'system', name: 'linear'};
 
   const entries: MemoryEntry[] = [
@@ -139,7 +143,7 @@ test('buildMemorySnapshot counts entries by scope kind and creator with zero PII
 });
 
 test('memoryTools onUsage reports search and write counts without leaking text or queries', async () => {
-  const projectScope: MemoryScope = {kind: 'project', projectId: 'p1'};
+  const projectScope: MemoryScope = {kind: 'workspace', workspaceId: 'p1'};
   const stored: MemoryEntry[] = [
     fakeEntry({
       id: 'm1',
@@ -177,7 +181,7 @@ test('memoryTools onUsage reports search and write counts without leaking text o
   };
 
   await tool.run(
-    {action: 'search', query: 'my secret query', scope: 'project'},
+    {action: 'search', query: 'my secret query', scope: 'workspace'},
     execCtx as never,
   );
 
@@ -206,7 +210,7 @@ test('memoryTools onUsage reports search and write counts without leaking text o
   } as never);
 
   assert.deepEqual(events, [
-    {kind: 'search', action: 'search', scopeKind: 'project', resultCount: 1},
+    {kind: 'search', action: 'search', scopeKind: 'workspace', resultCount: 1},
     {kind: 'search', action: 'open', scopeKind: 'all', resultCount: 1},
     {kind: 'update', action: 'remember', scopeKind: 'user'},
   ]);

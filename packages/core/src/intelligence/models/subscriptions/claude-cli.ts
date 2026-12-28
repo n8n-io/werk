@@ -26,7 +26,7 @@ import {
 } from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir, userInfo} from 'node:os';
-import {delimiter, dirname, join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {PassThrough, Readable} from 'node:stream';
 
@@ -37,6 +37,8 @@ import {
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {z} from 'zod';
 
+import {MODEL_SILENCE_TIMEOUT_MS} from '../../../control/loop/model-retry.ts';
+import {modelWait} from '../../../control/loop/model-wait.ts';
 import type {Catalog, CatalogModel} from '../catalog.ts';
 
 /**
@@ -61,8 +63,13 @@ function loginDetail(code: number | null, output: string): string {
     .join('\n');
 }
 
-const INSTALL_HINT =
-  'n8n Werk could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
+export function claudeInstallHint(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === 'win32'
+    ? 'n8n Werk could not find Claude Code on this computer. Install it in PowerShell with Anthropic’s installer: `irm https://claude.ai/install.ps1 | iex`. Then run `claude auth login` and connect again.'
+    : 'n8n Werk could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
+}
 
 const LOGIN_HINT =
   'Claude Code is not signed in to a Claude plan. Run `claude auth login`, then connect again.';
@@ -78,7 +85,9 @@ const POSIX_HOME_PREFIXES = [
   '.bun/bin',
   '.volta/bin',
   'Library/pnpm',
+  'Library/pnpm/bin',
   '.local/share/pnpm',
+  '.local/share/pnpm/bin',
   '.nvm/versions/node/*/bin',
   '.local/share/fnm/node-versions/*/installation/bin',
   'Library/Application Support/fnm/node-versions/*/installation/bin',
@@ -92,15 +101,23 @@ const WINDOWS_HOME_PREFIXES = [
   'bin',
   '.bun/bin',
   '.volta/bin',
+  'scoop/shims',
   'AppData/Roaming/npm',
   'AppData/Local/pnpm',
+  'AppData/Local/pnpm/bin',
+  'AppData/Local/Microsoft/WinGet/Links',
   'AppData/Roaming/nvm/*',
   'AppData/Roaming/fnm/node-versions/*/installation',
   'AppData/Local/fnm/node-versions/*/installation',
   'AppData/Local/mise/installs/node/*',
 ];
 
-const SYSTEM_PREFIXES = ['/opt/homebrew/bin', '/usr/local/bin'];
+const SYSTEM_PREFIXES = [
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+  '/home/linuxbrew/.linuxbrew/bin',
+];
+
 const METERED_AUTH = new Set(['api_key', 'api_key_helper', 'third_party']);
 const PLAN_AUTH = new Set(['claude.ai', 'oauth_token', 'oauth']);
 const MAX_RELAY_BODY_BYTES = 64 * 1024 * 1024;
@@ -178,17 +195,18 @@ function cliVersion(command: string): number[] | undefined {
     let version: number[] | undefined;
 
     try {
-      const invocation = claudeInvocation(command);
-      const out = execFileSync(
-        invocation.file,
-        [...invocation.args, '--version'],
-        {
-          env: launchEnv(invocation, claudeChildEnv()),
-          timeout: 8000,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        },
-      ) as string;
+      const invocation = claudeInvocation(command, process.platform, [
+        '--version',
+      ]);
+
+      const out = execFileSync(invocation.file, invocation.args, {
+        env: launchEnv(invocation, claudeChildEnv()),
+        timeout: 8000,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+        ...(invocation.verbatim ? {windowsVerbatimArguments: true} : {}),
+      }) as string;
 
       const match = /(\d+)\.(\d+)\.(\d+)/.exec(out);
       version = match ? match.slice(1, 4).map(Number) : undefined;
@@ -241,11 +259,14 @@ function atLeast(version: number[], floor: readonly number[]): boolean {
   return true;
 }
 
-function executable(candidate: string): boolean {
+function executable(
+  candidate: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   try {
     accessSync(
       candidate,
-      process.platform === 'win32' ? constants.R_OK : constants.X_OK,
+      platform === 'win32' ? constants.R_OK : constants.X_OK,
     );
 
     return statSync(candidate).isFile();
@@ -274,14 +295,32 @@ function shebang(path: string): string | undefined {
 
 const NODE_SHEBANG = /^#!.*\bnode(?:js|\d+(?:\.\d+)*)?\b/;
 
+interface ClaudeInvocation {
+  file: string;
+  args: string[];
+  /** Pass `windowsVerbatimArguments: true` when invoking `cmd.exe /d /s /c`. */
+  verbatim?: boolean;
+}
+
+/** Quotes a single argument for `cmd.exe /d /s /c "..."` with `windowsVerbatimArguments: true`. */
+function quoteWinCmdArg(arg: string, forceQuote = false): string {
+  if (arg.length === 0) return '""';
+  if (!forceQuote && !/[\s"&|<>^()%!]/.test(arg)) return arg;
+
+  const escaped = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+
+  return `"${escaped}"`;
+}
+
 export function claudeInvocation(
   command: string,
   platform: NodeJS.Platform = process.platform,
-): {file: string; args: string[]} {
+  extraArgs: readonly string[] = [],
+): ClaudeInvocation {
   if (platform !== 'win32') {
     return NODE_SHEBANG.test(shebang(command) ?? '')
-      ? {file: process.execPath, args: [command]}
-      : {file: command, args: []};
+      ? {file: process.execPath, args: [command, ...extraArgs]}
+      : {file: command, args: [...extraArgs]};
   }
 
   let target = command;
@@ -300,17 +339,23 @@ export function claudeInvocation(
   }
 
   if (NODE_SHEBANG.test(shebang(target) ?? '')) {
-    return {file: process.execPath, args: [target]};
+    return {file: process.execPath, args: [target, ...extraArgs]};
   }
 
   if (/\.(cmd|bat)$/i.test(target)) {
+    const cmdLine = [
+      quoteWinCmdArg(target, true),
+      ...extraArgs.map(arg => quoteWinCmdArg(arg)),
+    ].join(' ');
+
     return {
-      file: process.env.ComSpec || 'cmd.exe',
-      args: ['/d', '/s', '/c', target],
+      file: process.env.ComSpec || process.env.COMSPEC || 'cmd.exe',
+      args: ['/d', '/s', '/c', `"${cmdLine}"`],
+      verbatim: true,
     };
   }
 
-  return {file: target, args: []};
+  return {file: target, args: [...extraArgs]};
 }
 
 function launchEnv(
@@ -327,11 +372,12 @@ function claudeSpawn(
   args: string[],
   options: Parameters<typeof spawn>[2],
 ): ChildProcess {
-  const invocation = claudeInvocation(command);
+  const invocation = claudeInvocation(command, process.platform, args);
 
-  return spawn(invocation.file, [...invocation.args, ...args], {
+  return spawn(invocation.file, invocation.args, {
     ...options,
     env: launchEnv(invocation, options.env),
+    ...(invocation.verbatim ? {windowsVerbatimArguments: true} : {}),
   });
 }
 
@@ -363,10 +409,15 @@ function envManagedPrefixes(
   };
 
   add(env.PNPM_HOME);
+  add(env.PNPM_HOME, 'bin');
 
   if (platform === 'win32') {
     add(env.APPDATA, 'npm');
     add(env.LOCALAPPDATA, 'pnpm');
+    add(env.LOCALAPPDATA, 'pnpm/bin');
+    add(env.LOCALAPPDATA, 'Microsoft/WinGet/Links');
+    add(env.SCOOP, 'shims');
+    add(env.ProgramData ?? env.PROGRAMDATA, 'chocolatey/bin');
     add(env.NVM_HOME, '*');
     add(env.FNM_DIR, 'node-versions/*/installation');
     add(env.APPDATA, 'fnm/node-versions/*/installation');
@@ -377,6 +428,7 @@ function envManagedPrefixes(
     add(env.NVM_DIR, 'versions/node/*/bin');
     add(env.FNM_DIR, 'node-versions/*/installation/bin');
     add(env.XDG_DATA_HOME, 'pnpm');
+    add(env.XDG_DATA_HOME, 'pnpm/bin');
     add(env.XDG_DATA_HOME, 'fnm/node-versions/*/installation/bin');
     add(env.MISE_DATA_DIR, 'installs/node/*/bin');
     add(env.XDG_DATA_HOME, 'mise/installs/node/*/bin');
@@ -394,9 +446,13 @@ function candidateClaudePaths(
   const homeList =
     platform === 'win32' ? WINDOWS_HOME_PREFIXES : POSIX_HOME_PREFIXES;
 
+  const pathSep = platform === 'win32' ? ';' : ':';
+  const rawPath =
+    platform === 'win32' ? (env.PATH ?? env.Path ?? '') : (env.PATH ?? '');
+
   const prefixes = [
     ...new Set([
-      ...(env.PATH ?? '').split(delimiter).filter(Boolean),
+      ...rawPath.split(pathSep).filter(Boolean),
       ...envManagedPrefixes(env, platform),
       ...(home ? homeList.flatMap(prefix => expandFolders(home, prefix)) : []),
       ...(platform === 'win32' ? [] : SYSTEM_PREFIXES),
@@ -411,7 +467,7 @@ function candidateClaudePaths(
   for (const prefix of prefixes) {
     for (const name of names) {
       const candidate = join(prefix, name);
-      if (executable(candidate)) candidates.push(candidate);
+      if (executable(candidate, platform)) candidates.push(candidate);
     }
   }
 
@@ -423,7 +479,7 @@ export function resolveClaudeCli(
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
-  if (override) return executable(override) ? override : undefined;
+  if (override) return executable(override, platform) ? override : undefined;
 
   let fallback: string | undefined;
 
@@ -442,7 +498,7 @@ async function resolveClaudeCliAsync(
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
-  if (override) return executable(override) ? override : undefined;
+  if (override) return executable(override, platform) ? override : undefined;
 
   const useCache = env === process.env && platform === process.platform;
 
@@ -561,10 +617,10 @@ function runClaude(
   }
 
   return new Promise((resolve, reject) => {
-    const invocation = claudeInvocation(command);
+    const invocation = claudeInvocation(command, process.platform, args);
     const child = execFile(
       invocation.file,
-      [...invocation.args, ...args],
+      invocation.args,
       {
         ...(cwd ? {cwd} : {}),
         env: launchEnv(invocation, env),
@@ -573,6 +629,7 @@ function runClaude(
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
+        ...(invocation.verbatim ? {windowsVerbatimArguments: true} : {}),
       },
       (error, stdout, stderr) => {
         if (signal?.aborted) {
@@ -799,9 +856,18 @@ function isPlanAuthStatus(status: AuthStatus): boolean {
   );
 }
 
-function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
+function planCredential(
+  status: AuthStatus,
+  configDir?: string,
+  remote = false,
+): ClaudeCliAuth {
   if (status.loggedIn !== true) {
-    throw new ClaudeCliError('signed-out', LOGIN_HINT);
+    throw new ClaudeCliError(
+      'signed-out',
+      remote
+        ? 'Claude Code is not signed in to a Claude plan. Run `claude auth login` where n8n Werk runs, then connect again.'
+        : LOGIN_HINT,
+    );
   }
 
   if (!isPlanAuthStatus(status)) {
@@ -908,7 +974,14 @@ export async function claudeSignIn(input: {
   signal: AbortSignal;
   previous?: ClaudeCliAuth;
   command?: string;
+  /**
+   * Whether Claude Code may run `claude auth login`, which opens a browser where the host runs. Default true; a host
+   * with no screen of its own (a server) passes false, and then only takes a session Claude Code already has there.
+   */
+  login?: boolean;
 }): Promise<ClaudeCliAuth> {
+  const login = input.login ?? true;
+
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
   }
@@ -921,7 +994,7 @@ export async function claudeSignIn(input: {
     throw new Error('Claude sign-in was canceled.');
   }
 
-  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
 
   await assertMinimumVersion(command, input.signal);
 
@@ -930,9 +1003,10 @@ export async function claudeSignIn(input: {
   }
 
   const configDir = input.previous?.configDir;
-  const status = input.previous
-    ? undefined
-    : await readAuthStatus(command, configDir, input.signal);
+  const status =
+    input.previous && login
+      ? undefined
+      : await readAuthStatus(command, configDir, input.signal);
 
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
@@ -958,6 +1032,24 @@ export async function claudeSignIn(input: {
         verified.detail,
       );
     }
+
+    if (!login) {
+      throw new ClaudeCliError(
+        'login-failed',
+        'Claude Code’s session was rejected. Run `claude auth login` where n8n Werk runs, then connect again.',
+        verified.detail,
+      );
+    }
+  }
+
+  if (!login) {
+    // No browser to sign in with here: say why Claude Code's own session can't be used instead.
+    if (status) planCredential(status, configDir, true);
+
+    throw new ClaudeCliError(
+      'no-status',
+      'Claude Code didn’t say whether it’s signed in. Run `claude auth status` where n8n Werk runs, then connect again.',
+    );
   }
 
   return new Promise<ClaudeCliAuth>((resolve, reject) => {
@@ -1146,7 +1238,7 @@ export async function claudeCliRefresh(
     commandOverride ??
     (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
-  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
   await assertMinimumVersion(command, signal);
   const status = await readAuthStatus(command, credential.configDir, signal);
 
@@ -1841,9 +1933,13 @@ function acquireTurn(signal: AbortSignal, limit: number): Promise<() => void> {
     return Promise.resolve(releaseTurn);
   }
 
+  const wait = modelWait.getStore();
+  wait?.queued();
+
   return new Promise<() => void>((resolve, reject) => {
     const entry = {
       admit: () => {
+        wait?.started();
         signal.removeEventListener('abort', abort);
         resolve(releaseTurn);
       },
@@ -2358,7 +2454,7 @@ export function createClaudeCodeFetch(
       (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
     if (signal.aborted) throw new Error('Request was aborted');
-    if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
+    if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
 
     await assertMinimumVersion(command, signal);
     if (signal.aborted) throw new Error('Request was aborted');
@@ -2588,7 +2684,7 @@ export function createClaudeCodeFetch(
         finishTimer.unref();
       };
 
-      const startTimeout = options.startTimeoutMs ?? 90_000;
+      const startTimeout = options.startTimeoutMs ?? MODEL_SILENCE_TIMEOUT_MS;
       let headerDeadline = Date.now() + startTimeout;
 
       const extraBetas = extractAllowedAnthropicBetas(init?.headers);

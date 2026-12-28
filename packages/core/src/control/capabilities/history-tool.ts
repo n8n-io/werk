@@ -793,10 +793,7 @@ export function createHistoryApi(
         opts.includeToolResults ?? opts.include_tool_results ?? hasSteps;
 
       return selected
-        .map(
-          m =>
-            `[${m.role}]\n${renderMessageCompact(m, includeToolResults, true)}`,
-        )
+        .map(m => `[${m.role}]\n${renderMessageCompact(m, includeToolResults)}`)
         .join('\n\n');
     },
   };
@@ -983,7 +980,6 @@ function page(text: string, offset: number, summary: string): ToolResult {
 function renderMessageCompact(
   message: ModelMessage,
   includeToolResults: boolean,
-  scriptMode = false,
 ): string {
   if (includeToolResults || typeof message.content === 'string') {
     return renderMessage(message, {
@@ -1006,7 +1002,7 @@ function renderMessageCompact(
 
       if (rendered.length > 240) {
         parts.push(
-          `[tool-result ${name}${id ? ` id=${id}` : ''}: ${rendered.length} chars omitted; pass ${scriptMode ? 'includeToolResults: true' : 'include_tool_results=true'} or toolCallId="${id}" to inspect]`,
+          `[tool-result ${name}${id ? ` id=${id}` : ''}: ${rendered.length} chars omitted; pass includeToolResults: true or toolCallId="${id}" to inspect]`,
         );
       } else {
         parts.push(rendered);

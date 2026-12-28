@@ -1,6 +1,7 @@
 import {TriangleAlertIcon} from 'lucide-react';
 
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 
 import type {N8nOnlyClient} from './sign-in-clients';
 
@@ -9,23 +10,27 @@ const COPY: Record<N8nOnlyClient, {title: string; body: string; tip: string}> =
     google: {
       title: 'Coming soon for external accounts',
       body: 'Public Google access is on the way. Right now, sign-in only works with @n8n.io accounts.',
-      tip: 'Coming soon for external accounts — currently @n8n.io only',
+      tip: 'Coming soon for external accounts. Currently @n8n.io only.',
     },
     slack: {
       title: 'Coming soon for external workspaces',
       body: 'Public Slack access is on the way. Right now, sign-in only works in the n8n Slack workspace.',
-      tip: 'Coming soon for external workspaces — currently n8n workspace only',
+      tip: 'Coming soon for external workspaces. Currently n8n workspace only.',
     },
   };
 
 export function N8nOnlyBadge({client}: {client: N8nOnlyClient}) {
   return (
-    <span
-      title={COPY[client].tip}
-      className="inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-warning-ink/20 bg-warning-soft px-1.5 py-px text-[10px] leading-[14px] font-medium text-warning-ink"
-    >
-      Coming soon
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-warning-ink/20 bg-warning-soft px-1.5 py-px text-[10px] leading-[14px] font-medium text-warning-ink" />
+        }
+      >
+        Coming soon
+      </TooltipTrigger>
+      <TooltipContent side="top">{COPY[client].tip}</TooltipContent>
+    </Tooltip>
   );
 }
 

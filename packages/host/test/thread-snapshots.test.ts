@@ -35,7 +35,7 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   );
 
   const store = await WorkspaceStore.open(null, dataDir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: repo}],
   });
@@ -86,7 +86,7 @@ test('a Local thread records each turn, and its history rebuilds it in a fresh c
   const base = git(repo, 'rev-parse', 'HEAD');
 
   const store = await WorkspaceStore.open(null, dataDir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: repo}],
   });
@@ -154,7 +154,7 @@ test('turn history over its cap squashes the oldest turns into one patch', async
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'i');
 
   const store = await WorkspaceStore.open(null, dataDir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: repo}],
   });

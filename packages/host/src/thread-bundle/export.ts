@@ -68,8 +68,8 @@ export async function buildThreadExport(
   const {store} = deps;
   const meta = store.thread(threadId);
   if (!meta) throw new Error('Thread not found.');
-  const project = store.project(meta.projectId);
-  const mounts = store.mounts(meta.projectId, threadId).map(m => m.path);
+  const project = store.workspace(meta.workspaceId);
+  const mounts = store.mounts(meta.workspaceId, threadId).map(m => m.path);
   const sourceFolders =
     project?.sources.flatMap(s => (s.kind === 'folder' ? [s.path] : [])) ?? [];
 

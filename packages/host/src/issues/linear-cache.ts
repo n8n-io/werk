@@ -85,8 +85,8 @@ function keepUnlisted(snapshot: LinearSnapshot, previous: LinearSnapshot) {
   order(snapshot.extraIssues, previous.extraIssues, i => i.id);
 }
 
-const cacheFile = (projectId: string, groupId: string) =>
-  'linear-cache/' + hash([projectId, groupId]) + '.json';
+const cacheFile = (workspaceId: string, groupId: string) =>
+  'linear-cache/' + hash([workspaceId, groupId]) + '.json';
 
 const hash = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -114,8 +114,8 @@ export function createLinearCache(
 
   const documents = ctx.storage.documents;
 
-  function identity(projectId: string, groupId: string) {
-    const project = ctx.store.project(projectId);
+  function identity(workspaceId: string, groupId: string) {
+    const project = ctx.store.workspace(workspaceId);
     const group = project?.groups?.find(g => g.id === groupId);
     if (!project || (!group && groupId !== 'default'))
       throw new Error('Project not found.');
@@ -125,7 +125,7 @@ export function createLinearCache(
     return {
       key: hash([
         1,
-        projectId,
+        workspaceId,
         groupId,
         server,
         account,
@@ -139,23 +139,23 @@ export function createLinearCache(
   }
 
   async function read(
-    projectId: string,
+    workspaceId: string,
     groupId: string,
     mode?: Mode,
   ): Promise<ProjectLinearView> {
-    const {key, account, server, linked} = identity(projectId, groupId);
-    const file = cacheFile(projectId, groupId);
+    const {key, account, server, linked} = identity(workspaceId, groupId);
+    const file = cacheFile(workspaceId, groupId);
 
     const project = (
       entry: Entry,
       warning?: string,
       refreshing = false,
     ): ProjectLinearView => {
-      if (identity(projectId, groupId).key !== key)
+      if (identity(workspaceId, groupId).key !== key)
         throw new Error(
           'Linear links or account changed. Refresh the project.',
         );
-      const plan = planFromSnapshot(ctx, projectId, groupId, entry.snapshot);
+      const plan = planFromSnapshot(ctx, workspaceId, groupId, entry.snapshot);
 
       return {
         plan,
@@ -167,7 +167,7 @@ export function createLinearCache(
     };
 
     if (!account || !linked) {
-      const snapshot = await load(ctx, projectId, groupId);
+      const snapshot = await load(ctx, workspaceId, groupId);
 
       return project({key, at: now(), snapshot}, snapshot.warnings[0]);
     }
@@ -215,7 +215,7 @@ export function createLinearCache(
       const previous = last?.key === key ? last : undefined;
 
       try {
-        const snapshot = await load(ctx, projectId, groupId);
+        const snapshot = await load(ctx, workspaceId, groupId);
         const next = {key, at: now(), snapshot};
         const empty = nothingRead(snapshot);
 
@@ -263,7 +263,7 @@ export function createLinearCache(
       if (saved) {
         void request
           .then(() =>
-            ctx.events.push('projectLinearChanged', {projectId, groupId}),
+            ctx.events.push('projectLinearChanged', {workspaceId, groupId}),
           )
           .catch(() => {});
       }
@@ -279,16 +279,20 @@ export function createLinearCache(
 }
 
 interface LinearCache {
-  (projectId: string, groupId: string, mode?: Mode): Promise<ProjectLinearView>;
+  (
+    workspaceId: string,
+    groupId: string,
+    mode?: Mode,
+  ): Promise<ProjectLinearView>;
   forget(file: string): boolean;
 }
 
 export async function forgetLinearGroup(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ): Promise<void> {
-  const file = cacheFile(projectId, groupId);
+  const file = cacheFile(workspaceId, groupId);
   caches.get(ctx)?.forget(file);
   if (await ctx.storage.documents.version(file))
     await ctx.storage.documents.write(file, 'null');
@@ -298,7 +302,7 @@ const caches = new WeakMap<AppContext, ReturnType<typeof createLinearCache>>();
 
 export function projectLinear(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   mode?: Mode,
 ): Promise<ProjectLinearView> {
@@ -309,17 +313,17 @@ export function projectLinear(
     caches.set(ctx, cache);
   }
 
-  return cache(projectId, groupId, mode);
+  return cache(workspaceId, groupId, mode);
 }
 
 /** Loop just moved a ticket: reread every linked group of the project so no page shows the old status. */
 export async function refreshLinearAfterProgress(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
 ): Promise<void> {
-  for (const group of ctx.store.project(projectId)?.groups ?? []) {
+  for (const group of ctx.store.workspace(workspaceId)?.groups ?? []) {
     if (!group.issueIds.length && !group.linearProjectIds.length) continue;
-    await projectLinear(ctx, projectId, group.id, 'refresh').catch(() => {});
-    ctx.events.push('projectLinearChanged', {projectId, groupId: group.id});
+    await projectLinear(ctx, workspaceId, group.id, 'refresh').catch(() => {});
+    ctx.events.push('projectLinearChanged', {workspaceId, groupId: group.id});
   }
 }

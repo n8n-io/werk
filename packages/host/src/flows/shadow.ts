@@ -61,8 +61,8 @@ export class Shadow {
     private readonly evaluate: Evaluate = withModel,
   ) {}
 
-  private settings(projectId: string) {
-    const flow = this.ctx.store.project(projectId)?.board?.flow;
+  private settings(workspaceId: string) {
+    const flow = this.ctx.store.workspace(workspaceId)?.board?.flow;
 
     return flow?.evaluator?.enabled && !flow.paused
       ? flow.evaluator
@@ -79,7 +79,7 @@ export class Shadow {
   /** Starts on a question that was just asked. Runs inside the item's lock, and returns before the model answers. */
   async consider(record: FlowRecord): Promise<void> {
     const {item, evidence, evaluations, decisions} = record;
-    const settings = this.settings(item.projectId);
+    const settings = this.settings(item.workspaceId);
     const about = evidence.find(e => e.id === item.request?.evidenceId);
 
     // The work changed before anyone decided on it, so there will be nothing to compare that answer with. One that was
@@ -103,12 +103,12 @@ export class Shadow {
 
     // Counted and written down as one step for the project, so two cards can't both take the day's last one.
     const evaluation = await this.store.exclusive(
-      `evaluator:${item.projectId}`,
+      `evaluator:${item.workspaceId}`,
       async () => {
         const now = Date.now();
         const today = this.store
           .all()
-          .filter(r => r.item.projectId === item.projectId)
+          .filter(r => r.item.workspaceId === item.workspaceId)
           .flatMap(r => r.evaluations)
           .filter(
             v => v.status !== 'skipped' && v.startedAt > now - DAY,
@@ -134,7 +134,7 @@ export class Shadow {
     if (evaluation.status !== 'running') return;
 
     // Turned off while that was being saved: nothing is sent.
-    if (!this.settings(item.projectId))
+    if (!this.settings(item.workspaceId))
       await this.store.addEvaluation(item.id, {
         ...evaluation,
         status: 'stopped',
@@ -257,8 +257,8 @@ export class Shadow {
   }
 
   /** Lets go of what's running for a project, e.g. because the user turned the evaluator off. */
-  stopProject(projectId: string): void {
-    this.stop(run => run.item.projectId === projectId);
+  stopProject(workspaceId: string): void {
+    this.stop(run => run.item.workspaceId === workspaceId);
   }
 
   /** An evaluation the last run of the app didn't finish is over. It isn't made again: the person may have decided. */

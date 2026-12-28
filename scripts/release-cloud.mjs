@@ -19,7 +19,7 @@ import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {deployCloudRun} from './release-cloud-run.mjs';
+import {buildCloudRunImage, deployCloudRun} from './release-cloud-run.mjs';
 import {resolveVersion} from './release-version.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,6 +27,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const positional = [];
 let dryRun = false;
+let buildOnly = false;
 let skipInfraPr = false;
 let targetArg = null;
 
@@ -35,6 +36,8 @@ for (let i = 0; i < args.length; i++) {
 
   if (arg === '--dry-run') {
     dryRun = true;
+  } else if (arg === '--build-only') {
+    buildOnly = true;
   } else if (arg === '--no-infra-pr') {
     skipInfraPr = true;
   } else if (arg === '--target' || arg.startsWith('--target=')) {
@@ -357,6 +360,12 @@ const {version: current} = JSON.parse(
 
 const version = resolveVersion(current, positional[0] ?? current);
 const source = process.env.WERK_CLOUD_SOURCE;
+const prebuiltDigest = process.env.WERK_CLOUD_DIGEST || undefined;
+
+if (buildOnly && (!isCloudRun || skipInfraPr || positional.length)) {
+  console.error('--build-only is only supported for --target=cloud-run.');
+  process.exit(1);
+}
 
 if (isCloudRun && !dryRun && (!source || positional.length)) {
   throw new Error(
@@ -365,7 +374,9 @@ if (isCloudRun && !dryRun && (!source || positional.length)) {
 }
 
 // Preflight checks.
-if (!works('docker', ['buildx', 'version'])) {
+const needsDocker = !isCloudRun || buildOnly || !prebuiltDigest;
+
+if (needsDocker && !works('docker', ['buildx', 'version'])) {
   console.error('Docker buildx is not available. Start Docker Desktop first.');
   process.exit(1);
 }
@@ -429,6 +440,25 @@ if (dryRun) {
   process.exit(0);
 }
 
+if (isCloudRun && buildOnly) {
+  const {digest, reused} = buildCloudRunImage({
+    project: GCP_PROJECT,
+    region: GCP_REGION,
+    image: IMAGE_NAME,
+    source,
+    run,
+    capture,
+    output: process.env.GITHUB_OUTPUT,
+    reuseExisting: true,
+  });
+
+  console.log(
+    `\n${reused ? 'Reused' : 'Built and pushed'} ${IMAGE_NAME}@${digest}`,
+  );
+
+  process.exit(0);
+}
+
 if (isCloudRun) {
   await deployCloudRun({
     project: GCP_PROJECT,
@@ -442,6 +472,7 @@ if (isCloudRun) {
     waitForHealth: waitForHealthz,
     summary: process.env.GITHUB_STEP_SUMMARY,
     output: process.env.GITHUB_OUTPUT,
+    prebuiltDigest,
   });
 
   process.exit(0);

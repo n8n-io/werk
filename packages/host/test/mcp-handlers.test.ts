@@ -1,37 +1,37 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {McpProject, McpView} from '@n8n-werk/mcp';
+import type {McpWorkspace, McpView} from '@n8n-werk/mcp';
 import type {McpRequest} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../src/app-context';
 import {mcpHandlers} from '../src/handlers/mcp-handlers';
 
 function setup() {
-  const project: McpProject = {
+  const project: McpWorkspace = {
     id: 'p1',
     worktreeId: 'w1',
     dirs: ['/worktrees/one'],
   };
 
-  const calls: Array<{req: McpRequest; project?: McpProject}> = [];
-  const views: (McpProject | undefined)[] = [];
+  const calls: Array<{req: McpRequest; project?: McpWorkspace}> = [];
+  const views: (McpWorkspace | undefined)[] = [];
   let invalidations = 0;
-  const view = {projectId: project.id} as McpView;
+  const view = {workspaceId: project.id} as McpView;
   const ctx = {
-    projectAt: (projectId: string, worktreeId?: string) =>
-      projectId === project.id && worktreeId === project.worktreeId
+    projectAt: (workspaceId: string, worktreeId?: string) =>
+      workspaceId === project.id && worktreeId === project.worktreeId
         ? project
         : undefined,
     threads: {invalidateAll: () => void invalidations++},
     telemetry: {track: () => {}},
     mcpService: {
       catalog: () => ({entries: []}),
-      handle: async (req: McpRequest, scoped?: McpProject) => {
+      handle: async (req: McpRequest, scoped?: McpWorkspace) => {
         calls.push({req, ...(scoped && {project: scoped})});
       },
       signIn: async () => {},
-      view: (scoped?: McpProject) => {
+      view: (scoped?: McpWorkspace) => {
         views.push(scoped);
 
         return view;
@@ -53,7 +53,7 @@ test('MCP handlers resolve the exact worktree and invalidate sessions after trus
   const {project, calls, view, invalidations, handlers} = setup();
   const req: McpRequest = {
     type: 'mcp.trust',
-    projectId: project.id,
+    workspaceId: project.id,
     worktreeId: project.worktreeId,
     files: [{file: '/worktrees/one/.mcp.json', hash: 'a'.repeat(64)}],
   };
@@ -67,8 +67,8 @@ test('MCP handlers scope draft folders without launching into a saved checkout',
   const {calls, views, handlers} = setup();
   const req: McpRequest = {
     type: 'mcp.list',
-    projectId: 'draft',
-    projectDirs: ['/new-workspace'],
+    workspaceId: 'draft',
+    workspaceDirs: ['/new-workspace'],
   };
 
   await handlers.mcp(req);
@@ -92,7 +92,7 @@ test('MCP handlers reject a project checkout that does not exist', async () => {
   const {calls, handlers} = setup();
 
   await assert.rejects(
-    async () => handlers.mcp({type: 'mcp.list', projectId: 'missing'}),
+    async () => handlers.mcp({type: 'mcp.list', workspaceId: 'missing'}),
     /Project not found/,
   );
 
@@ -100,20 +100,20 @@ test('MCP handlers reject a project checkout that does not exist', async () => {
 });
 
 test('MCP handlers reject a stale worktree even when projectAt falls back to the main checkout', async () => {
-  const main: McpProject = {id: 'p1', dirs: ['/main']};
-  const calls: Array<{req: McpRequest; project?: McpProject}> = [];
+  const main: McpWorkspace = {id: 'p1', dirs: ['/main']};
+  const calls: Array<{req: McpRequest; project?: McpWorkspace}> = [];
   const ctx = {
-    projectAt: (projectId: string) =>
-      projectId === main.id ? main : undefined,
+    projectAt: (workspaceId: string) =>
+      workspaceId === main.id ? main : undefined,
     threads: {invalidateAll: () => {}},
     telemetry: {track: () => {}},
     mcpService: {
       catalog: () => ({entries: []}),
-      handle: async (req: McpRequest, scoped?: McpProject) => {
+      handle: async (req: McpRequest, scoped?: McpWorkspace) => {
         calls.push({req, ...(scoped && {project: scoped})});
       },
       signIn: async () => {},
-      view: () => ({projectId: main.id}) as McpView,
+      view: () => ({workspaceId: main.id}) as McpView,
     },
   };
 
@@ -123,7 +123,7 @@ test('MCP handlers reject a stale worktree even when projectAt falls back to the
     async () =>
       handlers.mcp({
         type: 'mcp.list',
-        projectId: main.id,
+        workspaceId: main.id,
         worktreeId: 'stale-worktree',
       }),
     /Project not found/,

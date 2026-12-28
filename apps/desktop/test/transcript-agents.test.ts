@@ -184,7 +184,7 @@ const start = (id: string, ok = true) => [
         threadId: `t-${id}`,
         title: id,
         prompt: 'go',
-        projectId: 'p',
+        workspaceId: 'p',
         worktreeId: null,
         placement: 'local',
         places: [],
@@ -309,7 +309,7 @@ test('a finished subagent keeps how long it ran', () => {
 
 test("usage by day includes subagents' model calls", () => {
   const [entry] = threadUsage(
-    {id: 't1', projectId: 'p', createdAt: 0, updatedAt: 0},
+    {id: 't1', workspaceId: 'p', createdAt: 0, updatedAt: 0},
     events,
   );
 

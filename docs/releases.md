@@ -21,27 +21,44 @@ pnpm release:now
 
 The preview prints the dispatch command without calling GitHub. The actual command dispatches the workflow on `main`, regardless of your local branch. Leave `build_run` empty in the Actions UI. A failed CI check stops the run. If `main` changes while the planner waits, dispatch again. A commit that has already shipped is skipped.
 
-Both normal entry points choose a patch above the higher of the desktop package version and the highest stable `vX.Y.Z` release. The build jobs set the version in their temporary checkouts. The published tag and assets record the shipped version, so `apps/desktop/package.json` on `main` can lag behind. The workflow never pushes version commits. It generates public notes from up to 50 relevant commit subjects and links to the full comparison.
+Both normal entry points choose a patch above the higher of the desktop package version and the highest stable `vX.Y.Z` release. The build jobs set the version in their temporary checkouts. The published tag and assets record the shipped version, so `apps/desktop/package.json` on `main` can lag behind. The workflow never pushes version commits. When `GEMINI_API_KEY` is configured as a repository Actions secret, it summarizes up to 50 relevant commits and linked pull requests with Gemini (`gemini-4-neon`, overridable via `WERK_RELEASE_NOTES_MODEL`) into user-facing release notes plus a full comparison link, falling back to the raw commit list if the API is unavailable.
 
-The [workflow](../.github/workflows/release.yml) serializes release operations. It checks `check`, `test-host`, `test-workspaces`, `macos-tests`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres` on the selected SHA. It signs and notarizes the Mac build, tests the Linux AppImage and installed CLI, and checks all 11 files and both updater manifests before publication. It binds the plan, notes, file hashes and tested SHA to the original run. Conflicting drafts or tags block the version.
+The [workflow](../.github/workflows/release.yml) serializes release operations. It checks `check`, `test-host`, `test-workspaces`, `macos-tests`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres` on the selected SHA. It signs and notarizes the Mac build, signs the Windows build, tests the Linux AppImage and installed CLI, and checks all 11 files and both updater manifests before publication. It binds the plan, notes, file hashes and tested SHA to the original run. Conflicting drafts or tags block the version.
 
 ## Configure GitHub once
 
 Protect `main` with review and the nine [CI jobs](../.github/workflows/ci.yml) (`check`, `test-host`, `test-workspaces`, `macos-tests`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres`). Require reviewed changes to be current with `main`. Protect `v*` tags against updates and deletion, and allow the publisher to create them. Use read-only default Actions permissions. Restrict these [environments](https://github.com/n8n-io/werk/settings/environments) to `main` **before** enabling the workflow. GitHub can create missing environments without protection rules.
 
-| Environment       | Access and approvals                                                                                                                                                                                                                         |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-signing` | Set `MAC_CERTIFICATE_P12_BASE64`, `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` here. Keep the n8n Developer ID team and `com.riqwan.rokura` bundle identity. `POSTHOG_CLI_API_KEY` is optional. |
-| `release-draft`   | Protect both the initial draft lookup and the staging job. Both need `contents: write`, which also permits publication. The lookup checks push access and passes only reserved draft tags to the read-only planner.                          |
-| `release-nightly` | Publishes verified scheduled builds only. Restrict to `main` and leave off manual approvals for unattended runs.                                                                                                                             |
-| `release`         | Require a release owner to approve on-demand publication and manual promotions. Prevent self-review where available.                                                                                                                         |
-| `release-cloud`   | Require production approval. Restrict Google workload identity to this repository, workflow, environment and `main`. Set repository variables `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_RELEASE_SERVICE_ACCOUNT` for cloud deployment.       |
+| Environment       | Access and approvals                                                                                                                                                                                                                                                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-signing` | Set `MAC_CERTIFICATE_P12_BASE64`, `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` here. Keep the n8n Developer ID team and `com.riqwan.rokura` bundle identity. `POSTHOG_CLI_API_KEY` is optional. The Windows job also runs here: Azure accepts signing requests from this environment only, so don't rename it. |
+| `release-draft`   | Protect both the initial draft lookup and the staging job. Both need `contents: write`, which also permits publication. The lookup checks push access and passes only reserved draft tags to the read-only planner.                                                                                                                                         |
+| `release-nightly` | Publishes verified scheduled builds only. Restrict to `main` and leave off manual approvals for unattended runs.                                                                                                                                                                                                                                            |
+| `release`         | Require a release owner to approve on-demand publication and manual promotions. Prevent self-review where available.                                                                                                                                                                                                                                        |
+| `release-cloud`   | Require production approval. Restrict Google workload identity to this repository, workflow, environment and `main`. Set repository variables `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_RELEASE_SERVICE_ACCOUNT` for cloud deployment.                                                                                                                      |
+
+Set the repository Actions secret `GEMINI_API_KEY` to enable LLM-generated release notes in the `plan` job (optional: set repository variable `WERK_RELEASE_NOTES_MODEL` to override `gemini-4-neon`). If unset or unavailable, releases fall back to the commit list.
 
 For unattended nightlies, `release-signing` and `release-draft` also need to run without a manual reviewer. Review changes to workflows, packaging and release scripts carefully. Draft and publish jobs use the short-lived `GITHUB_TOKEN`. No `RELEASES_REPO_TOKEN` is needed. Signing and build jobs have read-only repository access. Only the cloud job can obtain a Google identity.
 
+### Sign Windows builds
+
+Azure Artifact Signing signs Windows releases as **n8n GmbH**. Microsoft keeps the key, and GitHub stores no secret for it: the Windows job signs in to Azure with its own short-lived GitHub identity. Pull request builds can't sign and stay unsigned.
+
+| Azure resource      | Name                                                              |
+| ------------------- | ----------------------------------------------------------------- |
+| Subscription        | n8n Labs                                                          |
+| Signing account     | `n8n-signing`, West Europe, Basic plan (5,000 signatures a month) |
+| Certificate profile | `n8n-windows`, Public Trust                                       |
+| App registration    | `werk-release-signing`, which can sign with that profile only     |
+
+[`sign-win.mjs`](../apps/desktop/scripts/sign-win.mjs) signs the files that have no signature yet. Postgres and Microsoft files keep their own. The job then installs the app and fails if Windows rejects any signature.
+
+Installed apps accept updates only from the `publisherName` in [`electron-builder.signed.yml`](../apps/desktop/electron-builder.signed.yml). Never ship an unsigned Windows release after a signed one, and keep that publisher if the certificate changes. Otherwise those apps stop updating until people reinstall.
+
 ## Rehearse and launch
 
-Keep `WERK_NIGHTLY_RELEASES` unset. The default manual operation signs and notarizes a real Mac build at the source version, builds Linux and tests the staged CLI. It skips source map uploads, drafts, tags, cloud and publication. Actions keeps build artifacts for seven days.
+Keep `WERK_NIGHTLY_RELEASES` unset. The default manual operation signs and notarizes a real Mac build and signs a real Windows build at the source version, builds Linux and tests the staged CLI. It skips source map uploads, drafts, tags, cloud and publication. Actions keeps build artifacts for seven days.
 
 ```sh
 gh workflow run release.yml --repo n8n-io/werk --ref main -f operation=rehearse
@@ -120,7 +137,7 @@ Test both update steps from an older Mac install with `WERK_UPDATE_FEED` and `LO
 
 `pnpm release:cloud` or `pnpm release --cloud-only` dispatches a protected deployment of tested `main`. Use `--dry-run` to preview it. Cloud-only deployments do not change the desktop version, tags or downloads. The legacy GKE path still requires explicit `--cloud-only --target=gke` and runs locally.
 
-`pnpm release --notes /path/to/highlights.md` prepares a combined release. Follow the [reviewed release steps](#prepare-a-reviewed-release) with that command, then dispatch `prepared` and `publish`. Nightly and `release` dispatches never deploy Cloud Run. Leave `WERK_COMBINED_RELEASES` unset until the cloud owner has tested migrations, compatibility with both client versions and recovery on disposable Postgres. Set this repository variable to `true` to allow combined promotion. Approve cloud first, then desktop. The job records the previous revision, deploys an image by digest at the desktop SHA and verifies serving traffic, health, OAuth metadata and the client API challenge. See [GCP operations](../infra/gcp/README.md).
+`pnpm release --notes /path/to/highlights.md` prepares a combined release. Follow the [reviewed release steps](#prepare-a-reviewed-release) with that command, then dispatch `prepared` and `publish`. Leave `WERK_COMBINED_RELEASES` unset until the cloud owner has tested migrations, compatibility with both client versions and recovery on disposable Postgres. When `WERK_COMBINED_RELEASES` is set to `true`, `release`, `nightly` and combined `publish` runs all deploy Cloud Run at the release SHA before publishing the desktop release, recording the revision and digest in the release receipt. The job records the previous revision, deploys an image by digest at the desktop SHA and verifies serving traffic, health, OAuth metadata and the client API challenge. See [GCP operations](../infra/gcp/README.md).
 
 ## Recover safely
 

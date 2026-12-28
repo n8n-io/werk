@@ -119,11 +119,11 @@ export async function repoIdentity(
 /** Looks at every folder of the projects (all, or one) and records which repository it is. Never throws. */
 export async function refreshRepoIdentities(
   store: WorkspaceStore,
-  projectId?: string,
+  workspaceId?: string,
 ): Promise<void> {
-  const projects = projectId
-    ? store.projects.filter(p => p.id === projectId)
-    : store.projects;
+  const projects = workspaceId
+    ? store.workspaces.filter(p => p.id === workspaceId)
+    : store.workspaces;
 
   for (const project of projects) {
     const found = new Map<string, RepoIdentity | undefined>();

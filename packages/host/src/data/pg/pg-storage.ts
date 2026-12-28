@@ -1,4 +1,5 @@
 import type {DataBackend} from '../backend';
+import {withDocSyncTracking} from '../doc-sync-meta';
 import type {DocumentStore, Storage} from '../storage';
 import {LOCAL_ACCOUNT_ID} from './pg-helpers';
 import {PgMemoryStore} from './pg-memory-store';
@@ -47,11 +48,8 @@ export function pgStorage(
   const accountId = options.accountId ?? LOCAL_ACCOUNT_ID;
   const sharedWriter = options.sharedWriter ?? false;
   const records = new PgRecords(sql, accountId);
-  const documents = new PgDocuments(
-    sql,
-    options.mirror,
-    accountId,
-    sharedWriter,
+  const documents = withDocSyncTracking(
+    new PgDocuments(sql, options.mirror, accountId, sharedWriter),
   );
 
   const logs = new PgEntryLog(sql, accountId);
@@ -74,8 +72,8 @@ export function pgStorage(
     async compact(mode = 'standard') {
       const cmd =
         mode === 'full' && options.canFullVacuum
-          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries'
-          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries';
+          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, thread_runs, thread_log_entries, thread_inbox, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries'
+          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, thread_runs, thread_log_entries, thread_inbox, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries';
 
       try {
         await sql.query(cmd);

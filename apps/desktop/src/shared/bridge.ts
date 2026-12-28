@@ -55,15 +55,20 @@ export type ServerPush =
   | 'notify'
   | 'agentsWorking'
   | 'closePlace'
-  | 'closeProject'
+  | 'closeWorkspace'
   | 'accountUnauthorized'
+  | 'accountSyncProgress'
+  | 'accountSyncState'
   | 'telemetryEnabled';
 
 /** Calls main makes to the server. */
 export type ServerCall =
   | 'placeFolders'
   | 'runningJobs'
+  | 'runningWork'
+  | 'keepForRestart'
   | 'projectCount'
+  | 'setAccount'
   | 'dispose';
 
 /** Pushes from main to the server. */

@@ -20,13 +20,14 @@ import {
   truncateMiddle,
 } from './history.ts';
 import {
+  BACKOFF_MS,
   decideModelRetry,
-  FIRST_RESPONSE_TIMEOUT_MS,
   MAX_MODEL_TRIES,
   midStreamContinuationHint,
   SLOW_WAIT_MS,
-  STREAM_STALL_TIMEOUT_MS,
+  MODEL_SILENCE_TIMEOUT_MS,
 } from './model-retry.ts';
+import {modelWait} from './model-wait.ts';
 import {createRepairToolCall} from './repair-tool-call.ts';
 import {isSafetyFinishReason} from './safety.ts';
 import type {SessionOptions} from './session-options.ts';
@@ -228,26 +229,26 @@ export async function runModelStep(
   const callStart = Date.now();
   const overallStart = firstStart ?? callStart;
   const subKind = subscriptionKindOf(params.model);
-  // claude-cli spends time in acquireTurn (cap 6), CLI+MCP spawn, and history replay before upstream HTTP starts;
-  // its own startTimeoutMs (90s) bounds hung spawns and silent upstreams, so give the outer timer headroom.
   const responseCapMs =
-    ctx.opts.firstResponseTimeoutMs ??
-    (subKind === 'claude-cli'
-      ? Math.max(FIRST_RESPONSE_TIMEOUT_MS, 240_000)
-      : FIRST_RESPONSE_TIMEOUT_MS);
+    ctx.opts.firstResponseTimeoutMs ?? MODEL_SILENCE_TIMEOUT_MS;
 
-  const stallCapMs = ctx.opts.streamStallTimeoutMs ?? STREAM_STALL_TIMEOUT_MS;
+  const stallCapMs = ctx.opts.streamStallTimeoutMs ?? MODEL_SILENCE_TIMEOUT_MS;
 
   const responseAbort = new AbortController();
   let timedOutOnFirstResponse = false;
   let timedOutOnStall = false;
-  let responseTimer: ReturnType<typeof setTimeout> | undefined =
-    responseCapMs > 0
-      ? setTimeout(() => {
-          timedOutOnFirstResponse = true;
-          responseAbort.abort();
-        }, responseCapMs)
-      : undefined;
+  let responseTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const startResponseTimer = () => {
+    clearTimeout(responseTimer);
+    if (responseCapMs <= 0) return;
+    responseTimer = setTimeout(() => {
+      timedOutOnFirstResponse = true;
+      responseAbort.abort();
+    }, responseCapMs);
+  };
+
+  startResponseTimer();
 
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -313,15 +314,22 @@ export async function runModelStep(
 
   const callSignal = AbortSignal.any([signal, responseAbort.signal]);
 
-  const result = streamText({
-    ...params,
-    maxRetries: 0,
-    repairToolCall: createRepairToolCall({
-      deferred: () => ctx.currentDeferred(),
-      names,
-    }),
-    abortSignal: callSignal,
-  });
+  const result = modelWait.run(
+    {
+      queued: () => clearTimeout(responseTimer),
+      started: startResponseTimer,
+    },
+    () =>
+      streamText({
+        ...params,
+        maxRetries: 0,
+        repairToolCall: createRepairToolCall({
+          deferred: () => ctx.currentDeferred(),
+          names,
+        }),
+        abortSignal: callSignal,
+      }),
+  );
 
   const calls: PendingCall[] = [];
   // Call IDs that emitted `tool.started` during `tool-input-start`, so every started call gets a matching
@@ -732,6 +740,8 @@ export async function runModelStep(
       received,
       quietMs: now - (lastPartAt ?? callStart),
       tries,
+      modelId:
+        typeof params.model === 'string' ? params.model : params.model.modelId,
       ...(subKind ? {subscription: true} : {}),
       ...(timedOutOnFirstResponse && lastPartAt === undefined
         ? {firstResponseTimeoutMs: responseCapMs}
@@ -748,7 +758,7 @@ export async function runModelStep(
     accumulated.trim() &&
     tries < maxAttempts
   ) {
-    const schedule = ctx.opts.retryBackoffMs ?? [2_000, 4_000];
+    const schedule = ctx.opts.retryBackoffMs ?? BACKOFF_MS;
     const delayMs = schedule[tries - 1] ?? schedule.at(-1) ?? 0;
 
     return retryStep({

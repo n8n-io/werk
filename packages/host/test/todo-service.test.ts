@@ -56,7 +56,7 @@ function makeMockCtx() {
     string,
     {
       id: string;
-      projectId: string;
+      workspaceId: string;
       title: string;
       worktreeId: string | null;
       workspaceGroupId?: string;
@@ -181,17 +181,17 @@ function makeMockCtx() {
       },
     },
     store: {
-      projects,
-      activeProjectId: 'proj-a',
+      workspaces: projects,
+      activeWorkspaceId: 'proj-a',
       activeThreadId: null as string | null,
-      project(id: string) {
+      workspace(id: string) {
         return projects.find(p => p.id === id);
       },
       thread(id: string) {
         return threads.get(id);
       },
       createThread(
-        projectId: string,
+        workspaceId: string,
         title: string,
         _model?: string,
         worktreeId = null,
@@ -201,7 +201,7 @@ function makeMockCtx() {
         const id = `thread-${nextThreadNum++}`;
         const meta = {
           id,
-          projectId,
+          workspaceId,
           title,
           worktreeId,
           ...(run?.workspaceGroupId && {
@@ -219,9 +219,9 @@ function makeMockCtx() {
       updateThread(threadId: string, patch: Record<string, unknown>) {
         Object.assign(threads.get(threadId) ?? {}, patch);
       },
-      setThreadProject(threadId: string, projectId: string) {
+      setThreadWorkspace(threadId: string, workspaceId: string) {
         const t = threads.get(threadId);
-        if (t) t.projectId = projectId;
+        if (t) t.workspaceId = workspaceId;
       },
     },
     threads: {
@@ -259,6 +259,7 @@ function makeMockCtx() {
       return 'local' as const;
     },
     broadcastWorkspace() {},
+    trackMessageSent() {},
     broadcastSession() {},
     activate() {},
   } as unknown as AppContext;
@@ -286,7 +287,7 @@ describe('TodoService', () => {
     const created = await svc.create({
       title: 'Draft launch notes',
       plannedFor: 'today',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
     });
 
     assert.equal(created.source, 'local');
@@ -420,7 +421,7 @@ describe('TodoService', () => {
 
     threads.set('thread-old', {
       id: 'thread-old',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
       title: '#10: Review me',
       worktreeId: null,
       placement: 'local',
@@ -458,7 +459,7 @@ describe('TodoService', () => {
             dismissed: true,
             linkedThreadId: 'thread-old',
             plannedFor: 'today',
-            projectId: 'proj-a',
+            workspaceId: 'proj-a',
             checklist: [{id: 'c1', text: 'Check tests', done: true}],
           },
           'github:11': {
@@ -483,7 +484,7 @@ describe('TodoService', () => {
     assert.equal(reviewMe.dismissed, true);
     assert.equal(reviewMe.linkedThreadId, 'thread-old');
     assert.equal(reviewMe.plannedFor, 'today');
-    assert.equal(reviewMe.projectId, 'proj-a');
+    assert.equal(reviewMe.workspaceId, 'proj-a');
     assert.deepEqual(reviewMe.checklist, [
       {id: 'c1', text: 'Check tests', done: true},
     ]);
@@ -540,17 +541,17 @@ describe('TodoService', () => {
 
     const task = await svc.create({
       title: 'Audit auth middleware',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
     });
 
     const started = await svc.runInLoop(task.id);
     assert.ok(started.thread);
-    assert.equal(started.thread.projectId, 'proj-a');
+    assert.equal(started.thread.workspaceId, 'proj-a');
     assert.equal(queued.length, 1);
 
     // Inline workspace edit is blocked while thread is attached
     await assert.rejects(
-      () => svc.update({id: task.id, projectId: 'proj-b'}),
+      () => svc.update({id: task.id, workspaceId: 'proj-b'}),
       /locked/i,
     );
 
@@ -570,13 +571,13 @@ describe('TodoService', () => {
     // Moving while idle without a worktree succeeds
     threads.get(started.thread.id)!.worktreeId = null;
     const moved = await svc.moveThread(task.id, 'proj-b');
-    assert.equal(moved.thread?.projectId, 'proj-b');
+    assert.equal(moved.thread?.workspaceId, 'proj-b');
 
     // Unlinking detaches thread and unlocks workspace
     const unlinked = await svc.unlinkThread(task.id);
     assert.equal(unlinked.thread, null);
-    const repicked = await svc.update({id: task.id, projectId: 'proj-a'});
-    assert.equal(repicked.projectId, 'proj-a');
+    const repicked = await svc.update({id: task.id, workspaceId: 'proj-a'});
+    assert.equal(repicked.workspaceId, 'proj-a');
   });
 
   it('starts local and synced tasks directly in a named project or Default', async () => {
@@ -592,8 +593,8 @@ describe('TodoService', () => {
 
     const synced = todos.snapshot().tasks.find(t => t.source === 'github');
     assert.ok(synced);
-    Object.assign(ctx, {todos, bots: {ofProject: () => false}});
-    const project = ctx.store.project('proj-a');
+    Object.assign(ctx, {todos, bots: {ofWorkspace: () => false}});
+    const project = ctx.store.workspace('proj-a');
     assert.ok(project);
     Object.assign(project, {
       groups: [
@@ -643,9 +644,9 @@ describe('TodoService', () => {
 
   it('rechecks a Linear ticket before creating its linked direct thread', async () => {
     const {ctx, queued, threads} = makeMockCtx();
-    Object.assign(ctx, {bots: {ofProject: () => false}});
+    Object.assign(ctx, {bots: {ofWorkspace: () => false}});
     const issueId = 'ENG-412';
-    const project = ctx.store.project('proj-a');
+    const project = ctx.store.workspace('proj-a');
     assert.ok(project);
     Object.assign(project, {
       groups: [{id: 'g', issueIds: [issueId], linearProjectIds: []}],
@@ -711,8 +712,8 @@ describe('TodoService', () => {
     const task = await todos.create({title: 'Draft notes', notes: 'Keep me'});
     const other = await todos.create({title: 'Other'});
     const taskIds = [task.id];
-    Object.assign(ctx, {todos, bots: {ofProject: () => false}});
-    const project = ctx.store.project('proj-a');
+    Object.assign(ctx, {todos, bots: {ofWorkspace: () => false}});
+    const project = ctx.store.workspace('proj-a');
     assert.ok(project);
     Object.assign(project, {groups: [{id: 'g', taskIds}]});
     const moves: unknown[] = [];
@@ -723,9 +724,9 @@ describe('TodoService', () => {
     let creates = 0;
     const start = projectTaskStarter(ctx, {
       status: () => assert.fail('Unexpected status check'),
-      async create(projectId, input, activate) {
+      async create(workspaceId, input, activate) {
         creates++;
-        assert.equal(projectId, 'proj-a');
+        assert.equal(workspaceId, 'proj-a');
         assert.equal(input.branch, 'draft');
         assert.equal(activate, false);
 
@@ -773,6 +774,43 @@ describe('TodoService', () => {
 
     assert.deepEqual(queued, []);
     assert.deepEqual(mcpCalls, []);
+  });
+
+  it('offers no status change for a Notion task cached without its status property', async () => {
+    const {ctx} = makeMockCtx();
+    const notStarted = {id: 'not-started', label: 'Not started'};
+
+    // Older versions cached Notion pages with the default statuses and no property to write.
+    await ctx.storage.documents.write(
+      'todos.json',
+      JSON.stringify({
+        version: 1,
+        localTasks: [],
+        sources: {notion: {id: 'notion', enabled: true}},
+        remoteCache: {
+          notion: [
+            {
+              externalId: 'n1',
+              title: 'Cached page',
+              remoteStatus: {...notStarted, type: 'unstarted'},
+              completed: false,
+              statusOptions: [
+                {...notStarted, type: 'unstarted'},
+                {id: 'done', label: 'Done', type: 'completed'},
+              ],
+              updatedAt: 1,
+            },
+          ],
+        },
+        overlays: {},
+      }),
+    );
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const task = svc.snapshot().tasks.find(t => t.id === 'notion:n1');
+    assert.deepEqual(task?.capabilities.statusOptions, []);
   });
 
   it('refuses todo handlers when the todos feature flag is off', async () => {

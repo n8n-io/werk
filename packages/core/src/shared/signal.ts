@@ -10,3 +10,25 @@ export function withTimeout(
 
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
+
+/** Waits for `work`, or until `signal` aborts. */
+export async function untilAborted(
+  work: Promise<unknown> | undefined,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (!work || !signal) return void (await work);
+  if (signal.aborted) return;
+
+  let stop = () => {};
+
+  const stopped = new Promise<void>(resolve => {
+    stop = resolve;
+    signal.addEventListener('abort', stop, {once: true});
+  });
+
+  try {
+    await Promise.race([work, stopped]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}

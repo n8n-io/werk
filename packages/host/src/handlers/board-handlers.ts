@@ -48,7 +48,7 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     enableBoard: input => s.enableBoard(input),
     deleteBoard: async input => {
       const res = s.deleteBoard(input);
-      await ctx.flows.cancelProject(input.projectId);
+      await ctx.flows.cancelWorkspace(input.workspaceId);
 
       return res;
     },
@@ -74,6 +74,6 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     pauseFlowItem: input => ctx.flows.pause(input),
     retryFlowItem: input => ctx.flows.retry(input),
     getFlowItem: itemId => ctx.flows.view(itemId),
-    getFlowComparisons: projectId => ctx.flows.comparisons(projectId),
+    getFlowComparisons: workspaceId => ctx.flows.comparisons(workspaceId),
   };
 }

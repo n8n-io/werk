@@ -125,4 +125,6 @@ export interface Sandbox {
   readonly longRunning?: boolean;
   /** Commands run under OS isolation that `ExecOptions.unsandboxed` can lift. */
   readonly canEscalate?: boolean;
+  /** Paths live on a remote machine rather than this host's filesystem (e.g. a cloud sandbox). */
+  readonly remote?: boolean;
 }

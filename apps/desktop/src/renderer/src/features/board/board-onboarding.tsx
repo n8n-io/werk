@@ -5,7 +5,7 @@ import {
   RECOMMENDED_BOARD_EFFORT,
   RECOMMENDED_BOARD_MODEL_LABEL,
 } from '@n8n-werk/protocol/host-api/board';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowRightIcon,
   CheckCircle2Icon,
@@ -38,7 +38,7 @@ export function BoardOnboarding({
   onEnable,
   onOpenModelSettings,
 }: {
-  project: Project;
+  project: Workspace;
   onEnable: () => Promise<void>;
   onOpenModelSettings?: () => void;
 }): React.JSX.Element {

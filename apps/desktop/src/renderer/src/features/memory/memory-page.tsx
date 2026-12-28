@@ -10,7 +10,7 @@ import {
 import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AppSettings,
-  Project,
+  Workspace,
   ThreadSummary,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
@@ -70,7 +70,7 @@ import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {usePage} from '@/components/use-page';
-import {ProjectGlyph} from '@/features/projects';
+import {ProjectGlyph} from '@/features/workspaces';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -295,10 +295,10 @@ export function ScopeMemory({
   actions,
 }: {
   /** The workspace the project is in. */
-  project: Project;
+  project: Workspace;
   group: Pick<WorkspaceGroup, 'id' | 'name'>;
   /** Every workspace, to name the one a thread ran in. */
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** To name the thread a memory came from. */
   threads: readonly ThreadSummary[];
   /** More the page offers for this memory, in the toolbar left of "Add memory" and in the empty state. */
@@ -368,7 +368,7 @@ export type ScopeActions = (where: 'toolbar' | 'empty') => ReactNode;
 interface ThreadLookup {
   title: (id: string) => string | undefined;
   /** The project the thread ran in, when it still exists. */
-  projectOf: (id: string) => Project | undefined;
+  projectOf: (id: string) => Workspace | undefined;
   open: (id: string) => void;
 }
 
@@ -376,13 +376,15 @@ const ThreadsContext = createContext<ThreadLookup | null>(null);
 
 function useThreadLookup(
   threads: readonly ThreadSummary[],
-  projects: readonly Project[],
+  projects: readonly Workspace[],
   onOpenThread: (threadId: string) => void,
 ): ThreadLookup {
   return useMemo(() => {
     const titles = new Map(threads.map(t => [t.id, t.title]));
     const byId = new Map(projects.map(p => [p.id, p]));
-    const projectOf = new Map(threads.map(t => [t.id, byId.get(t.projectId)]));
+    const projectOf = new Map(
+      threads.map(t => [t.id, byId.get(t.workspaceId)]),
+    );
 
     return {
       title: id => titles.get(id),
@@ -646,7 +648,7 @@ function PlaceView({
         />
         {embedded && place.group && place.project && total >= 2 && (
           <TidyGroup
-            projectId={place.project.id}
+            workspaceId={place.project.id}
             groupId={place.group.id}
             onError={setError}
           />
@@ -730,11 +732,11 @@ function PlaceView({
  * "Needs your review" above the list; rewordings are made directly and can be undone from an entry's history.
  */
 function TidyGroup({
-  projectId,
+  workspaceId,
   groupId,
   onError,
 }: {
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   /** Shown with the list's own errors. */
   onError: (error: string | null) => void;
@@ -746,7 +748,7 @@ function TidyGroup({
     onError(null);
 
     try {
-      const r = await host.memoryCleanup(projectId, groupId);
+      const r = await host.memoryCleanup(workspaceId, groupId);
       const tidied = r.tidied
         ? ` Tidied ${r.tidied} (undo from each memory's history).`
         : '';
@@ -782,8 +784,8 @@ function TidyGroup({
         {busy ? 'Tidying…' : 'Tidy up'}
       </TooltipTrigger>
       <TooltipContent>
-        Merge duplicates and flag what's outdated in this project's memory, for
-        your review.
+        Merge duplicates and flag what's outdated in this workspace's memory,
+        for your review.
       </TooltipContent>
     </Tooltip>
   );
@@ -1014,8 +1016,8 @@ function EntryRow({
 
   return (
     <div className="group/entry relative flex flex-col gap-2 border-b border-hairline-soft py-4 last:border-b-0">
-      <div className="flex items-start gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <div className="flex items-start gap-4 [@media(hover:none)]:flex-wrap [@media(hover:none)]:gap-y-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 [@media(hover:none)]:basis-48">
           {editing ? (
             <Textarea
               autoFocus
@@ -1072,16 +1074,6 @@ function EntryRow({
           </div>
         </div>
 
-        {!editing && (
-          <span
-            className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 group-has-data-popup-open/entry:opacity-0"
-            title={`${entry.version > 1 ? 'Edited' : 'Added'} ${day(entry.updatedAt)}`}
-          >
-            {shortDay(entry.updatedAt)}
-            {entry.version > 1 && ' · edited'}
-          </span>
-        )}
-
         {editing ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
@@ -1103,108 +1095,117 @@ function EntryRow({
             </Button>
           </div>
         ) : (
-          // Quiet until the row is hovered or focused, so a long list reads as text.
-          // Sits over the date, which fades out as these fade in.
-          <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Edit"
-              title="Edit"
-              onClick={() => setEditing(true)}
+          <div className="flex shrink-0 items-center gap-2 [@media(hover:none)]:ml-auto">
+            <span
+              className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 group-has-data-popup-open/entry:opacity-0 [@media(hover:none)]:pt-0 [@media(hover:none)]:opacity-100!"
+              title={`${entry.version > 1 ? 'Edited' : 'Added'} ${day(entry.updatedAt)}`}
             >
-              <PencilIcon size={14} />
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="More"
-                    title="More"
-                  />
-                }
+              {shortDay(entry.updatedAt)}
+              {entry.version > 1 && ' · edited'}
+            </span>
+            {/* Quiet until the row is hovered or focused, so a long list reads as text.
+                Sits over the date, which fades out as these fade in; on touch, sits beside the date so neither overlaps. */}
+            <div className="absolute top-3 -right-1.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:-mr-1.5 [@media(hover:none)]:opacity-100">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Edit"
+                title="Edit"
+                onClick={() => setEditing(true)}
               >
-                <MoreIcon size={14} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-44">
-                <DropdownMenuItem
-                  onClick={() =>
-                    void update(
-                      {
-                        kind: 'update',
-                        entryId: entry.id,
-                        fields: {pinned: !entry.pinned},
-                      },
-                      entry.pinned ? 'Unpinned' : 'Pinned to top',
-                    )
+                <PencilIcon size={14} />
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="More"
+                      title="More"
+                    />
                   }
                 >
-                  {entry.pinned ? (
-                    <PinOffIcon size={14} />
-                  ) : (
-                    <PinIcon size={14} />
-                  )}
-                  {entry.pinned ? 'Unpin' : 'Pin to top'}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() =>
-                    void update(
-                      {
-                        kind: 'update',
-                        entryId: entry.id,
-                        fields: {},
-                        status: entry.status === 'stale' ? 'active' : 'stale',
-                      },
-                      entry.status === 'stale'
-                        ? 'Memory restored'
-                        : 'Memory archived',
-                    )
-                  }
-                >
-                  {entry.status === 'stale' ? (
-                    <ArchiveRestoreIcon size={14} />
-                  ) : (
-                    <ArchiveIcon size={14} />
-                  )}
-                  {entry.status === 'stale' ? 'Restore' : 'Archive'}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() =>
-                    history
-                      ? setHistory(null)
-                      : void run(async () =>
-                          setHistory(await host.memoryHistory(entry.id)),
-                        )
-                  }
-                >
-                  <HistoryIcon size={14} />
-                  {history ? 'Hide history' : 'Show history'}
-                </DropdownMenuItem>
-                {isThread(entry.source) && (
+                  <MoreIcon size={14} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-44">
                   <DropdownMenuItem
-                    onClick={() => onOpenThread(threadIdOf(entry.source)!)}
+                    onClick={() =>
+                      void update(
+                        {
+                          kind: 'update',
+                          entryId: entry.id,
+                          fields: {pinned: !entry.pinned},
+                        },
+                        entry.pinned ? 'Unpinned' : 'Pinned to top',
+                      )
+                    }
                   >
-                    <MessageSquareTextIcon size={14} />
-                    Open the thread it came from
+                    {entry.pinned ? (
+                      <PinOffIcon size={14} />
+                    ) : (
+                      <PinIcon size={14} />
+                    )}
+                    {entry.pinned ? 'Unpin' : 'Pin to top'}
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() =>
-                    void update(
-                      {kind: 'remove', entryId: entry.id},
-                      'Memory forgotten',
-                    )
-                  }
-                >
-                  <TrashIcon size={14} />
-                  Forget
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      void update(
+                        {
+                          kind: 'update',
+                          entryId: entry.id,
+                          fields: {},
+                          status: entry.status === 'stale' ? 'active' : 'stale',
+                        },
+                        entry.status === 'stale'
+                          ? 'Memory restored'
+                          : 'Memory archived',
+                      )
+                    }
+                  >
+                    {entry.status === 'stale' ? (
+                      <ArchiveRestoreIcon size={14} />
+                    ) : (
+                      <ArchiveIcon size={14} />
+                    )}
+                    {entry.status === 'stale' ? 'Restore' : 'Archive'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      history
+                        ? setHistory(null)
+                        : void run(async () =>
+                            setHistory(await host.memoryHistory(entry.id)),
+                          )
+                    }
+                  >
+                    <HistoryIcon size={14} />
+                    {history ? 'Hide history' : 'Show history'}
+                  </DropdownMenuItem>
+                  {isThread(entry.source) && (
+                    <DropdownMenuItem
+                      onClick={() => onOpenThread(threadIdOf(entry.source)!)}
+                    >
+                      <MessageSquareTextIcon size={14} />
+                      Open the thread it came from
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() =>
+                      void update(
+                        {kind: 'remove', entryId: entry.id},
+                        'Memory forgotten',
+                      )
+                    }
+                  >
+                    <TrashIcon size={14} />
+                    Forget
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         )}
       </div>
@@ -1474,8 +1475,8 @@ function PendingRow({
   const meta = <SourceLine place={place} thread={thread} origin={from} />;
 
   return (
-    <div className="group/entry relative flex items-start gap-4 border-b border-hairline-soft py-4 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+    <div className="group/entry relative flex items-start gap-4 border-b border-hairline-soft py-4 last:border-b-0 [@media(hover:none)]:flex-wrap [@media(hover:none)]:gap-y-2">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 [@media(hover:none)]:basis-48">
         {editing ? (
           <Textarea
             autoFocus
@@ -1553,16 +1554,16 @@ function PendingRow({
       ) : (
         // The date and the actions share one cell, so the row keeps room for the wider actions and the text
         // truncates before them instead of running under them.
-        <div className="grid shrink-0 justify-items-end *:col-start-1 *:row-start-1">
+        <div className="grid shrink-0 justify-items-end *:col-start-1 *:row-start-1 [@media(hover:none)]:ml-auto [@media(hover:none)]:flex [@media(hover:none)]:items-center [@media(hover:none)]:gap-2">
           <span
-            className="pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0"
+            className="pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 [@media(hover:none)]:opacity-100!"
             title={day(proposal.createdAt)}
           >
             {shortDay(proposal.createdAt)}
           </span>
           {/* Quiet until the row is hovered or focused, over the date, like the memory lists. `relative` keeps it above
               the faded date: at opacity 0 the date paints in the positioned layer and would otherwise take the clicks. */}
-          <div className="relative -mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
+          <div className="relative -mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 [@media(hover:none)]:mt-0 [@media(hover:none)]:opacity-100">
             {change.kind !== 'remove' && !unworded && (
               <Button
                 size="icon-sm"

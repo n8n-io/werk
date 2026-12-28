@@ -12,7 +12,8 @@ export type TelemetryRuntime =
   | 'desktop-server'
   | 'desktop-renderer'
   | 'web'
-  | 'cloud-server';
+  | 'cloud-server'
+  | 'cli';
 
 export type TelemetryEnvironment = 'production' | 'development' | 'test';
 
@@ -42,7 +43,7 @@ export interface TelemetrySuperProperties {
   env?: TelemetryEnvironment;
   feature_flags?: Record<string, boolean>;
   /** Renderer only: the sidebar view in front, Recent (Home), a project's threads, or Bots. */
-  sidebar_view?: 'recent' | 'project' | 'bots';
+  sidebar_view?: 'recent' | 'workspace' | 'project' | 'bots';
   /**
    * Desktop only: the persistent install id (`host_<uuid>`). Sent on every event because
    * `identify()` moves the distinct id to the cloud account, and this is what keeps a signed-in
@@ -138,7 +139,15 @@ export interface TelemetryEventMap {
   };
   // Core agent & threads
   thread_created: {
-    source: 'user' | 'agent' | 'bot' | 'board' | 'import';
+    source:
+      | 'user'
+      | 'agent'
+      | 'bot'
+      | 'board'
+      | 'import'
+      | 'cli'
+      | 'mod'
+      | 'system';
     has_worktree: boolean;
     is_cloud_sandbox: boolean;
   };
@@ -152,7 +161,17 @@ export interface TelemetryEventMap {
     context_window?: number;
     has_attachments: boolean;
     is_bot: boolean;
-    source: 'user' | 'bot' | 'agent' | 'schedule' | 'event';
+    thread_type: 'standard' | 'bot' | 'board' | 'review';
+    source:
+      | 'user'
+      | 'bot'
+      | 'agent'
+      | 'schedule'
+      | 'trigger'
+      | 'board'
+      | 'system'
+      | 'cli'
+      | 'mod';
   };
   turn_completed: {
     provider: string;
@@ -169,17 +188,70 @@ export interface TelemetryEventMap {
     billing: 'plan' | 'api';
     is_bot: boolean;
   };
-  /** A message the user typed and sent from the composer (renderer). */
+  /** Any message accepted by the host into a thread (user-driven or automated). */
   message_sent: {
+    source:
+      | 'user'
+      | 'bot'
+      | 'agent'
+      | 'schedule'
+      | 'trigger'
+      | 'board'
+      | 'system'
+      | 'cli'
+      | 'mod';
+    delivery: 'send' | 'queue' | 'steer' | 'interrupt' | 'edit' | 'btw';
+    input_method: 'composer_typed' | 'ui_action' | 'cli' | 'automated';
+    thread_type: 'standard' | 'bot' | 'board' | 'review';
+    intent_kind:
+      | 'none'
+      | 'commit'
+      | 'resolve'
+      | 'resume'
+      | 'routine'
+      | 'trigger'
+      | 'bot'
+      | 'bot-reply'
+      | 'task'
+      | 'thread'
+      | 'task-reply'
+      | 'board';
     is_new_thread: boolean;
     has_attachments: boolean;
   };
   turn_steered: {
     mode: 'steer' | 'interrupt' | 'cancel';
   };
+  tool_called: {
+    /** Allowlisted built-in tool name, `'mcp_tool'`, `'mod_tool'`, or `'unknown'`. Never raw custom/private names. */
+    tool_name: string;
+    tool_category: 'builtin' | 'mcp' | 'mod' | 'unknown';
+    /** How the tool was invoked: directly by the model, via `call_tool`, or via `call()` inside `run_script`. */
+    invocation: 'direct' | 'call_tool' | 'run_script';
+    /** Curated MCP catalog server ID, or `'custom'` for user-defined servers. Omitted for non-MCP tools. */
+    mcp_server?: string;
+    outcome: 'ok' | 'error' | 'denied';
+    /** Classified error bucket when `outcome === 'error'`. */
+    error_type?: 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception';
+    duration_ms?: number;
+    /** Public model provider ID (omitted for subagents, which may run on a different model). */
+    provider?: string;
+    /** Public model ID (omitted for subagents, which may run on a different model). */
+    model?: string;
+    is_bot: boolean;
+    is_subagent: boolean;
+    /** Total operations executed inside a `run_script` run (`fs.*`, `sh`, `call`, etc.), when > 0. */
+    script_step_count?: number;
+    /** Number of catalog/MCP `call(...)` invocations inside a `run_script` run, when > 0. */
+    script_call_tool_count?: number;
+  };
   tool_failed: {
     tool_name: string;
+    tool_category?: 'builtin' | 'mcp' | 'mod' | 'unknown';
+    invocation?: 'direct' | 'call_tool' | 'run_script';
     mcp_server?: string;
+    provider?: string;
+    model?: string;
     error_type: 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception';
   };
   approval_responded: {
@@ -254,6 +326,7 @@ export interface TelemetryEventMap {
     source: 'user' | 'agent' | 'dream' | 'observer' | 'watch';
     scope_kind?:
       | 'user'
+      | 'workspace'
       | 'project'
       | 'group'
       | 'repo'
@@ -264,7 +337,13 @@ export interface TelemetryEventMap {
   };
   memory_searched: {
     action: 'search' | 'open' | 'sql';
-    scope_kind?: 'all' | 'user' | 'project' | 'named-project' | 'system';
+    scope_kind?:
+      | 'all'
+      | 'user'
+      | 'workspace'
+      | 'project'
+      | 'named-project'
+      | 'system';
     result_count: number;
     thread_hit_count?: number;
   };
@@ -275,6 +354,7 @@ export interface TelemetryEventMap {
     view:
       | 'pending'
       | 'user'
+      | 'workspace'
       | 'project'
       | 'group'
       | 'repo'
@@ -366,7 +446,9 @@ export interface TelemetryEventMap {
       | 'group_toggled'
       | 'group_deleted'
       | 'ui_action'
-      | 'rpc';
+      | 'rpc'
+      | 'exported'
+      | 'imported';
   };
   comment_created: {
     kind: 'page' | 'quote' | 'diff';
@@ -425,9 +507,25 @@ export interface TelemetryEventMap {
   };
   update_installed: {
     version: string;
+    /** Where the user triggered the restart to install the update. */
+    source?: 'navbar' | 'notice' | 'settings';
+    /** `'now'` for "Restart now"; `'idle'` for "Restart when done" (or immediate restart when already idle). */
+    mode?: 'now' | 'idle';
   };
   update_failed: {
     stage: 'check' | 'download' | 'install';
+  };
+  /** User clicked the update button in the title bar to view release notes and restart options. */
+  update_button_clicked: {
+    version: string;
+    /** Published releases behind the ready update, when known from the release feed. */
+    releases_behind?: number;
+    /** True when the user is further behind than the release feed covers (e.g. `5+ behind`). */
+    releases_behind_capped?: boolean;
+  };
+  /** User dismissed the ready-to-install update notice without restarting. */
+  update_notice_dismissed: {
+    version: string;
   };
   // User interview sign-up. Sent unlinked, see `isUnlinkedEvent`.
   user_interview_prompt_shown: Record<string, never>;

@@ -1,18 +1,15 @@
-import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CommandIcon,
   CornerDownLeftIcon,
   FileIcon,
   FolderOpenIcon,
-  Loader2Icon,
-  LogOutIcon,
   MonitorIcon,
   MoonIcon,
   PlusIcon,
   SunIcon,
 } from 'lucide-react';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 
 import {
   SettingsCard,
@@ -24,7 +21,7 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {openKeymapFile, useUserKeymap} from '@/features/vim/user-keymap';
-import {accountInitial} from '@/lib/account';
+import {setFinishChime, useFinishChime} from '@/lib/finish-chime';
 import {local} from '@/lib/host';
 import {
   BUILT_IN_ICON_THEME,
@@ -37,7 +34,6 @@ import {
   subscribeIconTheme,
 } from '@/lib/icon-theme';
 import {IS_MAC} from '@/lib/platform';
-import {setRailBots, useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
@@ -54,10 +50,9 @@ import {
   subscribeTheme,
   themeMode,
 } from '@/lib/theme';
-import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {setVimMode, useVimMode} from '@/lib/vim-mode';
-import {markExplicitWebSignOut} from '@/lib/web-session';
+import {linkTarget, setLinkTarget} from '@/lib/web-links';
 
 import type {Save} from './agent-tab';
 
@@ -206,7 +201,7 @@ function ThemePicker() {
           The app's colours and surfaces.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {tiles.map(t => {
           const on = t.id === themeId;
 
@@ -327,7 +322,7 @@ function FileIconThemePicker() {
           Icons for files and folders in the explorer and quick open.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {tiles.map(t => {
           const on = t.id === iconThemeId;
 
@@ -466,7 +461,7 @@ function RailPicker() {
           Show just the icons, or each workspace's name under its icon.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {railOptions.map(option => {
           const on = option.names === railNames;
 
@@ -500,101 +495,6 @@ function RailPicker() {
   );
 }
 
-const TOKEN_KEY = 'rokura.deviceToken';
-
-interface WebAccount {
-  id: string;
-  email: string;
-  name: string;
-}
-
-/** Signed-in account info and Sign out button when running in the web client. */
-function WebAccountSection() {
-  const [account, setAccount] = useState<WebAccount | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void fetch(API_ROUTES.me, {credentials: 'same-origin'})
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: {account?: WebAccount} | null) => {
-        if (!live) return;
-        setAccount(data?.account ?? null);
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (live) setLoaded(true);
-      });
-
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  if (!loaded || !account) return null;
-
-  const signOut = async () => {
-    setSigningOut(true);
-    markExplicitWebSignOut();
-
-    try {
-      await fetch(API_ROUTES.signOut, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {'content-type': 'application/json'},
-      });
-    } finally {
-      try {
-        localStorage.removeItem(TOKEN_KEY);
-      } catch {
-        // Ignore storage errors.
-      }
-
-      location.reload();
-    }
-  };
-
-  return (
-    <SettingsSection title="Account" hint="Your signed-in cloud account.">
-      <SettingsCard>
-        <SettingsRow
-          icon={
-            <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
-              {accountInitial(account)}
-            </span>
-          }
-          title={signingOut ? 'Signing out' : account.name || account.email}
-          description={
-            signingOut
-              ? 'Ending your session on this browser…'
-              : account.name
-                ? account.email
-                : 'Signed in on this browser.'
-          }
-        >
-          {signingOut ? (
-            <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
-              <Loader2Icon size={13} className="animate-spin" />
-              Signing out…
-            </span>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 px-3"
-              onClick={() => void signOut()}
-            >
-              <LogOutIcon size={13} />
-              Sign out
-            </Button>
-          )}
-        </SettingsRow>
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
 export function EditorTab({
   settings,
   blurb,
@@ -610,8 +510,8 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
-  const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
+  const finishChime = useFinishChime();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
@@ -621,8 +521,6 @@ export function EditorTab({
   return (
     <>
       <SettingsHeader title="Editor" description={blurb} />
-
-      {!local() && <WebAccountSection />}
 
       <SettingsSection
         title="Appearance"
@@ -661,16 +559,6 @@ export function EditorTab({
       >
         <SettingsCard>
           <RailPicker />
-          <SettingsRow
-            title="Show Bots in rail"
-            description="Show the Bots overview icon in the left rail for managing your bots and routines."
-          >
-            <Switch
-              aria-label="Show Bots in rail"
-              checked={showBots}
-              onCheckedChange={setRailBots}
-            />
-          </SettingsRow>
           <SettingsRow
             title="Show Scratchpad in rail"
             description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."
@@ -784,6 +672,24 @@ export function EditorTab({
           </SettingsCard>
         </SettingsSection>
       )}
+
+      <SettingsSection
+        title="Notifications"
+        hint="How n8n Werk gets your attention while you're away."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Play sound when a turn finishes"
+            description="Play a chime when a thread or bot finishes or fails while you're not looking at it."
+          >
+            <Switch
+              aria-label="Play sound when a turn finishes"
+              checked={finishChime}
+              onCheckedChange={setFinishChime}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection
         title="Privacy"

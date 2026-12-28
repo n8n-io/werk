@@ -26,8 +26,13 @@ test("a named project's memory stays out of the SQL view and is deleted with the
   try {
     const {storage} = await openStorage(dir, true);
     const pgMem = storage.memories!(() => []) as PgMemoryStore;
-    const group: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
-    const sibling: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'ab'};
+    const group: MemoryScope = {kind: 'group', workspaceId: 'p', groupId: 'a'};
+    const sibling: MemoryScope = {
+      kind: 'group',
+      workspaceId: 'p',
+      groupId: 'ab',
+    };
+
     const add = (text: string) =>
       ({kind: 'add', fields: {text, confidence: 'observed'}}) as const;
 
@@ -432,7 +437,7 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
 
     // Re-running migrate() must scrub \u0000 before creating migrations 15 & 16 partial indexes.
     const ran = await migrate(pg.sql);
-    assert.deepEqual(ran, [15, 16, 17, 18]);
+    assert.deepEqual(ran, [15, 16, 17, 18, 19, 20, 21]);
 
     const events = await pg.sql.query<{
       idx: number;

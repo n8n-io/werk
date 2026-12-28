@@ -147,12 +147,14 @@ export function Form({
             <span className="type-caption text-muted-soft">{f.label}</span>
             {f.multiline ? (
               <textarea
+                dir="auto"
                 rows={3}
                 {...bind(f)}
                 className="resize-none rounded-[8px] border border-hairline-soft bg-surface-card px-2 py-1.5 type-small text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong"
               />
             ) : (
               <input
+                dir="auto"
                 {...bind(f)}
                 className="h-7 rounded-[8px] border border-hairline-soft bg-surface-card px-2 type-small text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong"
               />
@@ -175,6 +177,7 @@ export function Form({
                 {f.label}
               </span>
               <input
+                dir="auto"
                 {...bind(f)}
                 className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-muted-soft"
               />
@@ -188,6 +191,7 @@ export function Form({
           className="border-t border-hairline-soft px-3 py-2.5 first:border-t-0"
         >
           <textarea
+            dir="auto"
             aria-label={f.label}
             rows={Math.min(
               10,

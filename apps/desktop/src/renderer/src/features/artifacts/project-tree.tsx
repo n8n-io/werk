@@ -881,7 +881,7 @@ export function ProjectTree({
         </ContextMenu>
         {/* A folder's own New file, shown on hover or when its row has keyboard focus. */}
         {e.dir && onCreate && (
-          <span className="absolute inset-y-0 right-1 hidden items-center group-hover/tree:flex group-has-[:focus-visible]/tree:flex">
+          <span className="absolute inset-y-0 right-1 hidden items-center group-hover/tree:flex [@media(hover:none)]:flex group-has-[:focus-visible]/tree:flex">
             <Tooltip>
               <TooltipTrigger
                 render={

@@ -27,8 +27,8 @@ export class GitLocks {
   }
 
   /** The key a project's worktree operations on a machine hold. */
-  static project(projectId: string, placement: 'local' | 'cloud'): string {
-    return placement === 'local' ? projectId : `${projectId}:cloud`;
+  static project(workspaceId: string, placement: 'local' | 'cloud'): string {
+    return placement === 'local' ? workspaceId : `${workspaceId}:cloud`;
   }
 
   /** The key for a repository folder: its real path, so two spellings of one folder share a lock. */
@@ -41,8 +41,8 @@ export class GitLocks {
   }
 
   /** The key for a repository folder on a project's cloud machine: paths there aren't this computer's. */
-  static cloudRepo(projectId: string, root: string): string {
-    return `cloud:${projectId}:${root}`;
+  static cloudRepo(workspaceId: string, root: string): string {
+    return `cloud:${workspaceId}:${root}`;
   }
 
   /** Whether work holds or waits for the key. */

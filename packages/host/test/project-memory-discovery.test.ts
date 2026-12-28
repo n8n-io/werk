@@ -34,7 +34,7 @@ const talk = (user: string, answer: string) => [
 function fixture(
   opts: {more?: object[]; events?: Record<string, object[]>} = {},
 ) {
-  const base = {projectId: 'p', workspaceGroupId: 'g', title: 'Planning'};
+  const base = {workspaceId: 'p', workspaceGroupId: 'g', title: 'Planning'};
   const threads: Record<string, unknown>[] = [
     {...base, id: 'old', title: 'Old plan', updatedAt: 10},
     {...base, id: 'new', title: 'New plan', updatedAt: 30},
@@ -49,7 +49,7 @@ function fixture(
     {...base, id: 'early', title: 'Early plan', updatedAt: 5},
     {...base, id: 'silent', title: 'Never answered', updatedAt: 40},
     // None of these may be read.
-    {...base, id: 'elsewhere', projectId: 'other', updatedAt: 50},
+    {...base, id: 'elsewhere', workspaceId: 'other', updatedAt: 50},
     {...base, id: 'other-group', workspaceGroupId: 'h', updatedAt: 50},
     {...base, id: 'other-tree', worktreeId: 'tree-h', updatedAt: 50},
     {...base, id: 'no-project', workspaceGroupId: undefined, updatedAt: 50},
@@ -142,7 +142,7 @@ function fixture(
       return {memoryModel: model};
     },
     store: {
-      project: (id: string) => (id === 'p' ? project : undefined),
+      workspace: (id: string) => (id === 'p' ? project : undefined),
       thread: (id: string) => threads.find(t => t.id === id),
       get threads() {
         return threads;
@@ -241,7 +241,7 @@ function fixture(
     replies,
     entries,
     proposals,
-    scope: {kind: 'group', projectId: 'p', groupId: 'g'},
+    scope: {kind: 'group', workspaceId: 'p', groupId: 'g'},
     noModel: () => (model = undefined),
   };
 }
@@ -276,7 +276,7 @@ test("only the project's visible threads are read, oldest first for the model", 
   assert.deepEqual(result.candidates, []);
   assert.deepEqual(f.pushes.at(-1), [
     'projectMemoryDiscoveryProgress',
-    {projectId: 'p', groupId: 'g', done: 4, total: 4},
+    {workspaceId: 'p', groupId: 'g', done: 4, total: 4},
   ]);
 
   assert.deepEqual(f.entries, []);
@@ -341,7 +341,7 @@ test('candidates carry their thread, and a reversal only by a later thread of th
 
 test('what memory has, what waits, what was dismissed and near copies are dropped', async () => {
   const f = fixture();
-  const other = {kind: 'group', projectId: 'p', groupId: 'h'};
+  const other = {kind: 'group', workspaceId: 'p', groupId: 'h'};
   const add = (text: string) => ({
     kind: 'add',
     fields: {text, confidence: 'inferred'},
@@ -422,7 +422,7 @@ test('what memory has, what waits, what was dismissed and near copies are droppe
 
 test('a long project is reviewed in bounded batches, with reversals carried across them', async () => {
   const more = Array.from({length: 40}, (_, i) => ({
-    projectId: 'p',
+    workspaceId: 'p',
     workspaceGroupId: 'g',
     id: `long-${i}`,
     title: `Long ${i}`,
@@ -491,7 +491,7 @@ test('a long project is reviewed in bounded batches, with reversals carried acro
 
 test('candidates are capped, and the review stops asking once it has enough', async () => {
   const more = Array.from({length: 12}, (_, i) => ({
-    projectId: 'p',
+    workspaceId: 'p',
     workspaceGroupId: 'g',
     id: `long-${i}`,
     title: `Long ${i}`,

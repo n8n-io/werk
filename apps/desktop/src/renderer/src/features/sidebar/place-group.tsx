@@ -1,9 +1,16 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
-import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {useHasDraft} from '@/features/composer/kept-drafts';
 import {reducedMotion} from '@/lib/accessibility';
 import {host} from '@/lib/host';
+import {pageSlice} from '@/lib/page-slice';
 import {newThreadKey} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
@@ -50,7 +57,7 @@ export function PlaceGroup({
   onOpenThread,
   header,
 }: {
-  project: Project;
+  project: Workspace;
   /** 'local', 'cloud' or the worktree's id. */
   place: string;
   /** The place's threads. */
@@ -82,8 +89,6 @@ export function PlaceGroup({
     else folded = defaultFolded ? !openedHere : folds.has(key);
   }
 
-  // A project's Threads group has neither the line nor the indent: it isn't a checkout its threads hang from.
-  const guide = cn(GUIDE, groupId && 'place-threads-plain');
   const own = [...threads].sort(pinnedThenRecent);
   // Folded, a checkout keeps the open thread in view under its row; a project's Threads group folds it away too, as
   // its own row is the only sign of the fold when the project has few threads.
@@ -111,7 +116,16 @@ export function PlaceGroup({
   const hasDraft = useHasDraft(draftKey);
   const subDrafting = drafting && draftParentId !== null;
   const ownDrafting = drafting && !subDrafting;
-  const peekingDraft = !forceFolded && folded && ownDrafting && hasDraft;
+  const peekingDraft = !forceFolded && folded && ownDrafting;
+
+  // Left empty while folded, the peeked draft row stays until it has folded shut, as an archived row does.
+  const [peekHeld, setPeekHeld] = useState(false);
+  const [prevPeeking, setPrevPeeking] = useState(peekingDraft);
+
+  if (peekingDraft !== prevPeeking) {
+    setPrevPeeking(peekingDraft);
+    setPeekHeld(!peekingDraft && !hasDraft);
+  }
 
   const startNewThread = () => {
     onOpenThread?.();
@@ -121,19 +135,24 @@ export function PlaceGroup({
   };
 
   const groups = groupPlaceThreads(own);
-  const within = (n: number) =>
-    groups.filter(
-      (g, i) =>
-        i < n ||
-        // More never hides a pinned thread.
-        g.root.pinned ||
-        groupContains(g, activeThreadId) ||
-        (subDrafting && groupContains(g, draftParentId)),
-    );
-
   // Rows stay rendered while folded, so folding can slide them shut rather than drop them. The threads that peek
   // above the fold stay visible without rendering twice during the transition.
-  const shownGroups = within(limit);
+  const {
+    firstPage: firstPageGroups,
+    shown: shownGroups,
+    more,
+    fewer,
+  } = pageSlice(
+    groups,
+    limit,
+    PAGE,
+    g =>
+      // More never hides a pinned thread.
+      Boolean(g.root.pinned) ||
+      groupContains(g, activeThreadId) ||
+      (subDrafting && groupContains(g, draftParentId)),
+  );
+
   const bodyShownGroups = peekIds.size
     ? shownGroups.flatMap(g =>
         peekIds.has(g.root.id)
@@ -149,8 +168,6 @@ export function PlaceGroup({
   const offscreen = folded
     ? own.filter(t => !peekIds.has(t.id))
     : own.filter(t => !listed.has(t.id));
-
-  const rest = groups.length - shownGroups.length;
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
   const hasRows = bodyShownGroups.length > 0;
@@ -179,7 +196,7 @@ export function PlaceGroup({
 
   const showFewer = () => {
     const ul = listRef.current;
-    const keep = new Set(within(PAGE).map(g => g.root.id));
+    const keep = new Set(firstPageGroups.map(g => g.root.id));
     const cut = shownGroups.findIndex(g => !keep.has(g.root.id));
     const tailOnly =
       cut >= 0 && shownGroups.slice(cut).every(g => !keep.has(g.root.id));
@@ -201,6 +218,10 @@ export function PlaceGroup({
   const showMore = () => {
     if (clip === null) setLimit(limit + PAGE);
   };
+
+  useEffect(() => {
+    if (limit > PAGE && !fewer && clip === null) setLimit(null);
+  }, [limit, fewer, clip, setLimit]);
 
   const finishFewer = () => {
     if (clip === null) return;
@@ -225,10 +246,12 @@ export function PlaceGroup({
         project={project}
         place={place}
         groupId={groupId}
-        draft={peekingDraft}
+        draft={peekingDraft || peekHeld}
+        draftActive={peekingDraft}
+        onDraftGone={() => setPeekHeld(false)}
         threads={peeking}
         activeThreadId={activeThreadId}
-        className={header && guide}
+        className={header && GUIDE}
         onOpenThread={onOpenThread}
       />
       {/* Folding slides the place's contents shut; folded, they are out of reach of the keyboard and screen readers. */}
@@ -240,11 +263,11 @@ export function PlaceGroup({
         )}
       >
         <div
-          className={cn('min-h-0 overflow-hidden', header && guide)}
+          className={cn('min-h-0 overflow-hidden', header && GUIDE)}
           inert={folded}
         >
           {/* A new thread being shaped here, above the threads already started. */}
-          {!peekingDraft && (
+          {!peekingDraft && !peekHeld && (
             <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
               <DraftItem
                 project={project}
@@ -256,13 +279,20 @@ export function PlaceGroup({
             </ul>
           )}
           {/* Open with nothing under it, it says so and offers a quiet inline trigger to start the first thread here. */}
-          {own.length === 0 && !hasDraft && (
-            <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
-              <span>No threads yet ·</span>
+          {own.length === 0 && !hasDraft && !ownDrafting && (
+            // In a project's tree it only says so: the place's row starts the thread (its + or its menu).
+            <p
+              data-place-empty=""
+              className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft"
+            >
+              <span>
+                No threads
+                <span className="in-[.project-tree]:hidden"> yet ·</span>
+              </span>
               <button
                 type="button"
                 onClick={startNewThread}
-                className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors duration-(--duration-fast) hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+                className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors duration-(--duration-fast) hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring in-[.project-tree]:hidden"
               >
                 New thread
               </button>
@@ -293,8 +323,8 @@ export function PlaceGroup({
           )}
           {/* More stays put while Fewer closes, so Fewer doesn't slide out from under the pointer. */}
           <MoreFewer
-            more={Math.min(PAGE, rest)}
-            fewer={limit > PAGE}
+            more={more}
+            fewer={fewer}
             onMore={showMore}
             onFewer={showFewer}
             className="px-2"
@@ -313,15 +343,20 @@ function FoldedActivePeek({
   place,
   groupId,
   draft,
+  draftActive,
+  onDraftGone,
   threads,
   activeThreadId,
   className,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   place: string;
   groupId?: string;
   draft: boolean;
+  /** Whether the draft's page is open; a draft shown but not open is folding shut. */
+  draftActive: boolean;
+  onDraftGone: () => void;
   threads: ThreadSummary[];
   activeThreadId: string | null;
   className?: string | false;
@@ -332,13 +367,20 @@ function FoldedActivePeek({
   return (
     <div className={cn(className)}>
       {draft && (
-        <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
+        // Spaced as the threads' list is, so the thread it becomes takes its place without a shift.
+        <ul
+          className={cn(
+            'mt-0.5 flex flex-col gap-px empty:hidden',
+            threads.length === 0 && 'mb-1',
+          )}
+        >
           <DraftItem
             project={project}
             place={place}
             groupId={groupId}
-            active
+            active={draftActive}
             onOpen={onOpenThread}
+            onGone={onDraftGone}
           />
         </ul>
       )}

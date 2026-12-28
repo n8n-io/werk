@@ -29,7 +29,7 @@ type BoardStateSnapshot = NonNullable<BoardMessageIntent['boardState']>;
 
 export function buildBoardStateSnapshot(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   stages: readonly Pick<BoardStage, 'id' | 'name'>[],
   currentStageId: string,
   status: string,
@@ -40,7 +40,7 @@ export function buildBoardStateSnapshot(
     stages: stages.map(s => ({
       id: s.id,
       name: s.name,
-      bots: stageBotsFor(ctx, projectId, s.id).map(b => b.name),
+      bots: stageBotsFor(ctx, workspaceId, s.id).map(b => b.name),
     })),
   };
 }
@@ -160,7 +160,7 @@ export function checkInMessage(
 /** Enabled bots configured to review completed work in a project's stage. */
 export function stageBotsFor(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   stageId: string,
 ): {id: string; name: string}[] {
   if (!ctx.bots) return [];
@@ -169,7 +169,7 @@ export function stageBotsFor(
     source: 'loop',
     type: 'board.stage.finished',
     at: 0,
-    fields: {stage: stageId, project: projectId},
+    fields: {stage: stageId, workspace: workspaceId},
     summary: '',
     details: [],
   };
@@ -189,11 +189,28 @@ export function queueStagePrompt(
   threadId: string,
   text: string | null,
   intent?: MessageIntent,
+  isNewThread = false,
 ): void {
   if (!text) return;
-  ctx.queue.add(
+  const explicitSource = intent ? undefined : ('board' as const);
+  const queuedId = ctx.queue.add(
     threadId,
-    {text, attachments: [], ...(intent && {intent})},
+    {
+      text,
+      attachments: [],
+      ...(intent && {intent}),
+      ...(explicitSource && {telemetrySource: explicitSource}),
+      ...(isNewThread && {telemetryIsNewThread: true}),
+    },
     {hold: ctx.threads.lastTurnStatus(threadId) === 'context-full'},
   );
+
+  if (queuedId) {
+    ctx.trackMessageSent?.(threadId, {
+      delivery: 'queue',
+      intent,
+      explicitSource,
+      isNewThread,
+    });
+  }
 }

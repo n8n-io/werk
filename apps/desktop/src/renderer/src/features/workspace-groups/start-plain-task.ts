@@ -4,12 +4,12 @@ import type {LinearIssue} from '@n8n-werk/protocol/host-api/types';
 import {host} from '@/lib/host';
 
 export function startPlainTask(
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   task: TodoItem | LinearIssue,
 ): Promise<string> {
   return host.startProjectTask(
-    projectId,
+    workspaceId,
     groupId,
     'source' in task ? task.id : {issueId: task.id},
     null,

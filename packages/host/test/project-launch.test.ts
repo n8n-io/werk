@@ -19,8 +19,8 @@ async function setup(t: TestContext) {
     rmSync(dir, {recursive: true, force: true});
   });
 
-  const projectId = store.projects[0]?.id;
-  assert.ok(projectId);
+  const workspaceId = store.workspaces[0]?.id;
+  assert.ok(workspaceId);
   const tickets: ProjectTicket[] = [
     'ENG-1',
     'ENG-2',
@@ -49,7 +49,7 @@ async function setup(t: TestContext) {
     revision,
   }));
 
-  store.saveWorkspaceGroup(projectId, {
+  store.saveWorkspaceGroup(workspaceId, {
     id: 'g',
     name: 'Goal',
     description: '',
@@ -63,7 +63,7 @@ async function setup(t: TestContext) {
   const ctx = {
     store,
     env: {},
-    bots: {ofProject: () => null},
+    bots: {ofWorkspace: () => null},
     settings: {
       featureFlag: (id: string) => id === 'projects',
       modelFor: () => ({id: 'm', contextWindow: 1000}),
@@ -104,14 +104,14 @@ async function setup(t: TestContext) {
     tickets,
     selections,
     store,
-    projectId,
+    workspaceId,
     turns,
-    run: (selection: typeof selections) => launch(projectId, 'g', selection),
+    run: (selection: typeof selections) => launch(workspaceId, 'g', selection),
   };
 }
 
 test('stale or ambiguous reviews cannot create worktrees', async t => {
-  const {store, projectId, tickets, selections, run} = await setup(t);
+  const {store, workspaceId, tickets, selections, run} = await setup(t);
   const [first, second, third, fourth] = tickets;
   const selection = selections[0];
   const last = selections[4];
@@ -126,11 +126,11 @@ test('stale or ambiguous reviews cannot create worktrees', async t => {
   const errors = await run(selections);
   assert.equal(errors.length, 5);
   assert.ok(errors.every(r => r.error && !r.threadId));
-  assert.equal(store.project(projectId)?.worktrees?.length ?? 0, 0);
+  assert.equal(store.workspace(workspaceId)?.worktrees?.length ?? 0, 0);
 });
 
 test('overlapping launches and retries cannot duplicate work; failed turns do not prevent independent tickets starting', async t => {
-  const {store, projectId, tickets, selections, run, turns} = await setup(t);
+  const {store, workspaceId, tickets, selections, run, turns} = await setup(t);
   const selection = selections[0];
   assert.ok(tickets[0] && selection);
   tickets[0].blockers = ['ENG-99']; // Closed prerequisite: still ready.
@@ -160,7 +160,7 @@ test('overlapping launches and retries cannot duplicate work; failed turns do no
     ],
   );
 
-  assert.deepEqual(store.project(projectId)?.groups?.[0]?.worktreeIds, [
+  assert.deepEqual(store.workspace(workspaceId)?.groups?.[0]?.worktreeIds, [
     'local:loop/eng-1',
     'local:loop/eng-2',
     'local:loop/eng-3',

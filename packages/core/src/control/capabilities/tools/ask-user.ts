@@ -24,7 +24,7 @@ const schema = z.object({
 
 const DESCRIPTION = `Ask the user one or more questions on a card and wait for their answers. Question types:
 - choice: pick one option, or several with multiple; mark the option you'd pick as recommended (the card labels it, so don't repeat it in the prompt). The user can always type their own answer instead.
-- confirm: yes or no, with optional custom button labels.
+- confirm: yes or no, with optional custom button labels. The user can type their own answer here too.
 - text: a typed answer, one line or multiline, with an optional placeholder or default.
 Keep prompt to the question alone. When the user must read or do something first (steps, links, logins, values to copy), put it in details as markdown: a numbered list for steps, \`code\` for URLs, paths and values, so the card stays easy to scan.
 The user may skip the card; then decide yourself and say what you assumed.`;
@@ -99,7 +99,11 @@ function checkAnswer(
 
   switch (q.type) {
     case 'confirm':
-      return a.yes === undefined ? null : {yes: a.yes};
+      if (a.yes !== undefined && text?.trim())
+        throw new Error('This question takes one answer.');
+      if (a.yes !== undefined) return {yes: a.yes};
+
+      return text?.trim() ? {text: text.trim()} : null;
     case 'text':
       return text?.trim() ? {text} : null;
 
@@ -131,7 +135,7 @@ function formatAnswers(
       const a = answers[i];
       let answer = describeAnswer(q, a);
 
-      if (q.type === 'choice' && a?.text) {
+      if (q.type !== 'text' && a?.text) {
         // Typed instead of (or as well as) picking an option, so the agent knows it isn't one of its own.
         const picked = a.choices?.length ? `${a.choices.join(', ')}; ` : '';
         answer = `${picked}their own answer: ${a.text}`;

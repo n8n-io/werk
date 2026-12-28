@@ -151,7 +151,8 @@ export function UnexpectedSignOutDialog(): React.JSX.Element | null {
             <DialogTitle className="pr-6">You were signed out</DialogTitle>
           </div>
           <DialogDescription className="pt-2">
-            {notice.reason}
+            {notice.reason ||
+              'Your cloud session expired. Your local threads and settings stay on this computer — sign in again to resume cloud sync and sandboxes.'}
           </DialogDescription>
         </DialogHeader>
 

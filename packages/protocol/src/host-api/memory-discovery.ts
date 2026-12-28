@@ -33,7 +33,7 @@ export interface ProjectMemoryDiscovery {
 
 /** How far a running review is; sent before each model call and once at the end. */
 export interface ProjectMemoryDiscoveryProgress {
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   /** Threads reviewed so far. */
   done: number;

@@ -1,0 +1,11 @@
+# The Windows release build: electron-builder.yml, signed as n8n GmbH. Only the release workflow can sign (docs/releases.md).
+extends: ./electron-builder.yml
+npmRebuild: false
+forceCodeSigning: true
+win:
+  signExts: [.dll, .node]
+  signtoolOptions:
+    sign: scripts/sign-win.mjs
+    signingHashAlgorithms: [sha256]
+    # Installed apps refuse updates from any other publisher. The certificate's city is left out so a move can't strand them.
+    publisherName: CN=n8n GmbH, O=n8n GmbH, C=DE

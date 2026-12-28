@@ -14,7 +14,7 @@ export const BRANCH_LINE =
  * the overhang taken back by negative margins, so its hover fill has room without moving the name.
  */
 export const PLACE_ICON_BUTTON =
-  '-mx-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-inherit hover:bg-hairline-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring disabled:cursor-default data-popup-open:bg-hairline-soft data-popup-open:text-ink';
+  '-mx-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-inherit hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring disabled:cursor-default data-popup-open:bg-hairline-soft data-popup-open:text-ink';
 
 /** A repository's folder name, from its path. */
 export const repoName = (r: {path: string}): string =>

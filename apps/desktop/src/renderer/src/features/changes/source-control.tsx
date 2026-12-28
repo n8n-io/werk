@@ -2,7 +2,7 @@ import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchLog,
   ChangeStage,
-  Project,
+  Workspace,
   StagedChange,
   UnstagedChange,
 } from '@n8n-werk/protocol/host-api/types';
@@ -61,7 +61,11 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
 import {fileTabId} from '@/features/artifacts/file-tabs';
 import {useChecks} from '@/features/checks/use-checks';
-import {ModMenuItems, useModUiContext} from '@/features/mods';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  useModUiContext,
+} from '@/features/mods';
 import {
   type Edge,
   SplitContextSubmenu,
@@ -238,7 +242,7 @@ export const SourceControl = memo(function SourceControl({
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
   /** The project this checkout belongs to, so the branch menu can offer unified sync and branch actions. */
-  project?: Project;
+  project?: Workspace;
   /** The thread's project and worktree, so the remote can be fetched; the branch row shows no Fetch button without it. */
   place?: Place;
   changes: FileChange[];
@@ -331,17 +335,17 @@ export const SourceControl = memo(function SourceControl({
   const [stagedMenuPath, setStagedMenuPath] = useState<string | null>(null);
   const [workingMenuPath, setWorkingMenuPath] = useState<string | null>(null);
   const [base, setBase] = useStoredState<string | null>(
-    `sourceControlBase:${place?.projectId ?? ''}`,
+    `sourceControlBase:${place?.workspaceId ?? ''}`,
     null,
     isNullableString,
   );
 
   const checkoutKey = place
-    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
+    ? `${place.workspaceId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
     : at
       ? typeof at === 'string'
         ? at
-        : `${at.projectId}:${at.worktreeId ?? ''}`
+        : `${at.workspaceId}:${at.worktreeId ?? ''}`
       : null;
 
   const {log, pr: branchPr} = useBranchComparison(
@@ -412,7 +416,7 @@ export const SourceControl = memo(function SourceControl({
     setFetching(true);
 
     try {
-      const ok = await host.fetchBranches(place.projectId, place.placement);
+      const ok = await host.fetchBranches(place.workspaceId, place.placement);
       setNote(
         ok ? null : "Couldn't fetch: offline, or the remote wants a sign-in.",
       );
@@ -570,7 +574,12 @@ export const SourceControl = memo(function SourceControl({
     : [];
 
   // Beside the app's own actions, never in place of one: a mod can't hold up a commit.
-  const modMenus = useModUiContext().snapshot.sourceControlMenus;
+  const {snapshot: modUi} = useModUiContext();
+  const modWorkspaceId = place?.workspaceId ?? project?.id;
+  const modMenus = modUi.sourceControlMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, modWorkspaceId),
+  );
+
   const hasMenu = menuItems.length > 0 || modMenus.length > 0;
   const modMenuItems = modMenus.length > 0 && (
     <>
@@ -580,7 +589,8 @@ export const SourceControl = memo(function SourceControl({
         kind="source-control-menu"
         context={{
           threadId: threadId ?? undefined,
-          projectId: place?.projectId,
+          workspaceId: modWorkspaceId,
+          projectId: modWorkspaceId,
           branch: log?.branch ?? undefined,
         }}
         icons={false}
@@ -648,7 +658,7 @@ export const SourceControl = memo(function SourceControl({
     const w = worktrees.find(x => x.name === name);
     if (place && w)
       void host
-        .newThread(place.projectId, w.id)
+        .newThread(place.workspaceId, w.id)
         .catch(err => setActionNotice({error: ipcErrorMessage(err)}));
   };
 
@@ -657,7 +667,7 @@ export const SourceControl = memo(function SourceControl({
 
     try {
       const result = await host.checkoutLocal(
-        local.projectId,
+        local.workspaceId,
         branch,
         pl,
         undefined,
@@ -677,7 +687,7 @@ export const SourceControl = memo(function SourceControl({
 
     try {
       const result = await host.checkoutLocal(
-        local.projectId,
+        local.workspaceId,
         branch,
         pl,
         undefined,
@@ -699,7 +709,7 @@ export const SourceControl = memo(function SourceControl({
 
     try {
       if (!project?.botId) {
-        await host.newThread(local.projectId, undefined, pl);
+        await host.newThread(local.workspaceId, undefined, pl);
       }
 
       await host.sendMessage({text, attachments: []});
@@ -1107,7 +1117,7 @@ export const SourceControl = memo(function SourceControl({
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 {local && local.worktreeId === null ? (
                   <BranchPicker
-                    projectId={local.projectId}
+                    workspaceId={local.workspaceId}
                     placement={pl}
                     current={log.branch}
                     dirty={dirty}
@@ -1135,7 +1145,7 @@ export const SourceControl = memo(function SourceControl({
                     onAgent={text => void askAgent(text)}
                     onWorktree={branch =>
                       void host
-                        .createWorktree(local.projectId, {
+                        .createWorktree(local.workspaceId, {
                           existing: branch,
                           placement: pl,
                         })
@@ -1146,7 +1156,7 @@ export const SourceControl = memo(function SourceControl({
                     onGoTo={goTo}
                     onNewWorktree={() =>
                       void host
-                        .createWorktree(local.projectId, {placement: pl})
+                        .createWorktree(local.workspaceId, {placement: pl})
                         .catch(err =>
                           setActionNotice({error: ipcErrorMessage(err)}),
                         )
@@ -1198,7 +1208,7 @@ export const SourceControl = memo(function SourceControl({
                 <span className="shrink-0">from</span>
                 {place ? (
                   <CompareBase
-                    projectId={place.projectId}
+                    workspaceId={place.workspaceId}
                     placement={pl}
                     log={log}
                     value={base}
@@ -1281,7 +1291,7 @@ export const SourceControl = memo(function SourceControl({
               <button
                 type="button"
                 onClick={openHereConflicts}
-                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-attention px-2 py-0.5 text-[11.5px] font-medium text-on-attention transition-opacity hover:opacity-90"
+                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-ink px-2 py-0.5 text-[11.5px] font-medium text-surface transition-colors hover:bg-ink/85"
               >
                 Resolve
               </button>
@@ -1310,6 +1320,7 @@ export const SourceControl = memo(function SourceControl({
         {!cloud && hasChanges && (
           <div className="mt-2.5 rounded-(--radius-sm) bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
             <textarea
+              dir="auto"
               aria-label="Commit message"
               placeholder="Write a commit message…"
               rows={4}
@@ -1694,7 +1705,7 @@ export const SourceControl = memo(function SourceControl({
                           <button
                             type="button"
                             onClick={onViewAll}
-                            className="inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium whitespace-nowrap text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+                            className="inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium whitespace-nowrap text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                           >
                             View all
                           </button>
@@ -1796,7 +1807,7 @@ export const SourceControl = memo(function SourceControl({
                         <button
                           type="button"
                           onClick={() => onReviewBranch(base)}
-                          className="-mr-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1 text-[11px] font-medium text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+                          className="-mr-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1 text-[11px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                         >
                           <SparklesIcon
                             size={11}
@@ -1808,7 +1819,7 @@ export const SourceControl = memo(function SourceControl({
                         <button
                           type="button"
                           onClick={onViewAll}
-                          className="-mr-1.5 inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+                          className="-mr-1.5 inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                         >
                           View all
                         </button>
@@ -1890,7 +1901,7 @@ export const SourceControl = memo(function SourceControl({
               place && log ? (
                 <CompareBase
                   variant="field"
-                  projectId={place.projectId}
+                  workspaceId={place.workspaceId}
                   placement={pl}
                   log={log}
                   value={base}
@@ -1916,7 +1927,7 @@ export const SourceControl = memo(function SourceControl({
             onOpenConflicts && local
               ? () =>
                   onOpenConflicts({
-                    projectId: local.projectId,
+                    workspaceId: local.workspaceId,
                     worktreeId: actionNotice.inLocal
                       ? null
                       : (actionNotice.worktreeId ?? local.worktreeId),
@@ -2195,7 +2206,7 @@ const FileRow = memo(function FileRow({
         </span>
       )}
       {hasActions && (
-        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100">
+        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
           {onStage && (
             <SidebarAction
               title="Stage"
@@ -2242,7 +2253,7 @@ const FileRow = memo(function FileRow({
           className={cn(
             'shrink-0 transition-opacity',
             hasActions &&
-              'group-focus-within/file:opacity-0 group-hover/file:opacity-0',
+              'group-focus-within/file:opacity-0 group-hover/file:opacity-0 [@media(hover:none)]:opacity-100!',
           )}
         >
           <DiffMeter

@@ -235,6 +235,27 @@ export class PgDocuments implements DocumentStore {
     return (await this.get(name))?.version ?? 0;
   }
 
+  async withLock<T>(fn: (docs: DocumentStore) => Promise<T>): Promise<T> {
+    const acct = this.accountId;
+    const mirror = this.mirror;
+    const sharedWriter = this.sharedWriter;
+
+    const result = await this.sql.transaction(async tx => {
+      await tx.query(
+        "select pg_advisory_xact_lock(hashtext('n8n_loop_doc_sync'), hashtext($1))",
+        [acct],
+      );
+
+      const txDocs = new PgDocuments(tx, mirror, acct, true);
+
+      return fn(txDocs);
+    });
+
+    if (!sharedWriter) this.cache.clear();
+
+    return result;
+  }
+
   async setAside(name: string, reason: string): Promise<void> {
     const aside = `${name}.corrupt-${Date.now()}`;
     console.error(

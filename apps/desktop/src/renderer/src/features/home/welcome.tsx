@@ -24,9 +24,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {ImportPanel} from '@/features/onboarding/import-panel';
 import type {FinishedImport} from '@/features/onboarding/import-step';
-import {useWslDistros, type WslDistroOption} from '@/features/projects/sources';
-import {sortWslDistros} from '@/features/projects/wsl-picker-pure';
-import {host, local} from '@/lib/host';
+import {
+  useWslDistros,
+  type WslDistroOption,
+} from '@/features/workspaces/sources';
+import {sortWslDistros} from '@/features/workspaces/wsl-picker-pure';
+import {host, local, serverFolders} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
@@ -150,7 +153,9 @@ function WorkspacePanel({
       <p className="mt-1 max-w-[330px] text-[13px] text-muted-soft">
         {isLocal
           ? 'n8n Werk reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
-          : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
+          : serverFolders()
+            ? 'Add folders on the server, or git repositories. n8n Werk reads and changes files only inside them.'
+            : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
       </p>
       {isLocal && sortedWsl.length > 0 ? (
         <div className="mt-5 inline-flex items-stretch overflow-hidden rounded-lg bg-ink text-canvas">
@@ -297,7 +302,7 @@ export function Welcome({
           .filter(Boolean)
           .pop() ?? 'Workspace';
 
-      await host.createProject({
+      await host.createWorkspace({
         name,
         sources: paths.map(path => ({kind: 'folder' as const, path})),
       });
@@ -311,15 +316,15 @@ export function Welcome({
   /** Starts a thread in an imported workspace, the way opening a folder does. */
   const openImported = async ({selection, result}: FinishedImport) => {
     if (result.projects === 0) return;
-    const ws = await host.getWorkspace();
+    const ws = await host.getAppState();
     const imported =
-      ws.projects.find(p =>
+      ws.workspaces.find(p =>
         p.sources.some(
           s => s.kind === 'folder' && selection.projects.includes(s.path),
         ),
-      ) ?? ws.projects[0];
+      ) ?? ws.workspaces[0];
 
-    if (!ws.activeProjectId && imported) await host.newThread(imported.id);
+    if (!ws.activeWorkspaceId && imported) await host.newThread(imported.id);
   };
 
   const tabs: {id: TabId; label: string; icon: typeof FolderOpenIcon}[] = [
@@ -432,7 +437,7 @@ export function Welcome({
             {tab === 'bot' && <BotPanel onCreateBot={onCreateBot} />}
 
             {error && (
-              <div className="mt-3 rounded-md bg-danger-soft px-3 py-2 text-[12px] text-danger">
+              <div className="mt-3 rounded-md bg-error-soft px-3 py-2 text-[12px] text-danger">
                 {error}
               </div>
             )}

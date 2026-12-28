@@ -1,3 +1,5 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+
 import {
   isSafeSyncBlobKey,
   JSON_ONLY_STORAGE_RPC_OPS,
@@ -13,7 +15,12 @@ import {
   type SyncThreadBatch,
 } from '@n8n-werk/host';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
+import {
+  API_VERSION_HEADER,
+  decodeWire,
+  encodeWire,
+  HOST_API_VERSION,
+} from '@n8n-werk/protocol/host-api/wire';
 import {
   type BoxExecOptions,
   CLOUD_PROVIDER_EXEC_STREAM_PATH,
@@ -39,9 +46,12 @@ import {
   requestToken,
   send,
   sendHtml,
+  sendRawJson,
   sessionCookieHeader,
 } from './respond';
 import {type SignIn, SignInError} from './sign-in';
+
+const BUSY_WAIT_MS = 15_000;
 
 /** Caps concurrent bulk sync writes so background uploads never starve live chat RPCs on the shared pool. */
 function createSemaphore(limit: number) {
@@ -248,7 +258,13 @@ export function accountGate(
 
       if (method === 'GET' && path === API_ROUTES.syncMeta) {
         const found = await session(req);
-        const meta = await hosts.exportSyncMeta(found.accountId);
+        const rawHostId = req.headers['x-werk-host-id'];
+        const clientHostId =
+          typeof rawHostId === 'string' && rawHostId.trim()
+            ? rawHostId.trim()
+            : undefined;
+
+        const meta = await hosts.exportSyncMeta(found.accountId, clientHostId);
         send(res, 200, meta, req);
 
         return true;
@@ -262,6 +278,7 @@ export function accountGate(
           128 * 1024 * 1024,
         )) as SyncMeta & {
           mode?: 'merge' | 'replace';
+          preferIncoming?: boolean;
         };
 
         if (
@@ -280,8 +297,20 @@ export function accountGate(
             ? (body as {hostId?: string}).hostId!.trim()
             : undefined;
 
+        const origin =
+          typeof req.headers['x-werk-origin'] === 'string'
+            ? req.headers['x-werk-origin']
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncMeta(found.accountId, body, mode, clientHostId),
+          hosts.importSyncMeta(
+            found.accountId,
+            body,
+            mode,
+            clientHostId,
+            origin,
+            Boolean(body.preferIncoming),
+          ),
         );
 
         send(res, 200, result, req);
@@ -291,18 +320,27 @@ export function accountGate(
 
       if (method === 'POST' && path === API_ROUTES.syncThreadsFetch) {
         const found = await session(req);
-        const body = (await readJson(req, 1024 * 1024)) as {ids?: unknown};
+        const body = (await readJson(req, 1024 * 1024)) as {
+          ids?: unknown;
+          markIds?: unknown;
+        };
 
-        if (!Array.isArray(body?.ids) || body.ids.length > 500) {
+        const asked = body?.ids ?? body?.markIds;
+
+        if (!Array.isArray(asked) || asked.length > 500) {
           throw new HttpError(400, 'Expected ids array (max 500).');
         }
 
-        const ids = body.ids.filter(
-          (id): id is string => typeof id === 'string',
-        );
+        const ids = asked.filter((id): id is string => typeof id === 'string');
 
-        const threads = await hosts.exportSyncThreads(found.accountId, ids);
-        send(res, 200, {version: 1, threads}, req);
+        send(
+          res,
+          200,
+          body.ids
+            ? await hosts.exportSyncThreads(found.accountId, ids)
+            : await hosts.syncThreadMarks(found.accountId, ids),
+          req,
+        );
 
         return true;
       }
@@ -324,15 +362,41 @@ export function accountGate(
           throw new HttpError(400, 'Invalid thread batch.');
         }
 
+        const baseEventCounts =
+          body.baseEventCounts &&
+          typeof body.baseEventCounts === 'object' &&
+          !Array.isArray(body.baseEventCounts)
+            ? Object.fromEntries(
+                Object.entries(body.baseEventCounts).filter(
+                  (entry): entry is [string, number] =>
+                    typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+                ),
+              )
+            : undefined;
+
         const batch: SyncThreadBatch = {
           version: 1,
           mode: body.mode === 'replace' ? 'replace' : 'merge',
+          ...(body.preferIncoming === true && {preferIncoming: true}),
+          ...(baseEventCounts &&
+            Object.keys(baseEventCounts).length > 0 && {baseEventCounts}),
+          ...(body.baseTurns &&
+            typeof body.baseTurns === 'object' && {baseTurns: body.baseTurns}),
           threads: body.threads,
         };
 
+        const origin =
+          typeof req.headers['x-werk-origin'] === 'string'
+            ? req.headers['x-werk-origin']
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncThreads(found.accountId, batch),
+          hosts.importSyncThreads(found.accountId, batch, origin),
         );
+
+        // An older app sends a busy thread again as soon as it has the answer, for as long as the turn is open.
+        if (result.busyIds?.length && !body.knowsBusy)
+          await sleep(BUSY_WAIT_MS);
 
         send(res, 200, result, req);
 
@@ -358,6 +422,7 @@ export function accountGate(
             'content-type': 'application/octet-stream',
             'content-length': String(bytes.byteLength),
             'cache-control': 'no-store',
+            [API_VERSION_HEADER]: String(HOST_API_VERSION),
           });
 
           res.end(bytes);
@@ -440,6 +505,7 @@ export function accountGate(
           'cache-control': 'no-store',
           connection: 'keep-alive',
           'x-accel-buffering': 'no',
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
         });
 
         res.write(': connected\n\n');
@@ -502,10 +568,26 @@ export function accountGate(
         }
 
         try {
+          const decodedArgs = decodeWire(body.args) as unknown[];
+
+          if (body.op === 'threadLog.readEventTail') {
+            const rawJson = await hosts.storageRpcRaw(
+              found.accountId,
+              body.op,
+              decodedArgs,
+            );
+
+            if (rawJson !== null) {
+              sendRawJson(res, 200, `{"ok":true,"value":${rawJson}}`, req);
+
+              return true;
+            }
+          }
+
           const value = await hosts.storageRpc(
             found.accountId,
             body.op,
-            decodeWire(body.args) as unknown[],
+            decodedArgs,
             origin,
           );
 

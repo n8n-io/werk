@@ -13,8 +13,9 @@ export function QuoteExcerpt({
 }) {
   return (
     <p
+      dir={code ? 'ltr' : 'auto'}
       className={cn(
-        'border-l-2 border-hairline pl-2.5 whitespace-pre-wrap wrap-break-word text-muted-ink',
+        'border-s-2 border-hairline ps-2.5 whitespace-pre-wrap wrap-break-word text-muted-ink',
         code ? 'font-mono text-[12px] leading-[1.5]' : 'type-small',
         clamp && 'line-clamp-2',
       )}

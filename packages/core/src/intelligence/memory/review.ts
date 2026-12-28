@@ -22,7 +22,7 @@ Learn mainly from what the user says: their lines ("User:") carry the most weigh
 
 A way of working the user shows without stating it (how they correct the agent, what they pick when offered options, what they ask for again) may be kept as a scope "user" fact with userSaid false. It is only a hint: it becomes memory when other conversations show it too, so word it as the general habit, not this conversation's instance of it.
 
-Keep only stable facts: the user's preferences and ways of working (scope "user"), and conventions, commands, gotchas and structure of their codebase (scope "project"). Never keep one-off task details, measurements, anything that looks like a secret or personal data, or anything memory already has.
+Keep only stable facts: the user's preferences and ways of working (scope "user"), and conventions, commands, gotchas and structure of their codebase (scope "workspace"). Never keep one-off task details, measurements, anything that looks like a secret or personal data, or anything memory already has.
 
 Write the lasting rule, not the request: when the user asks for something about this conversation's work ("rewrite this plan with X"), keep only the general way they want things ("Plans should include X"), and only when it reads as how they always want it.
 
@@ -63,7 +63,10 @@ const Schema = z.object({
   facts: z
     .array(
       z.object({
-        scope: z.enum(['user', 'project']),
+        scope: z.preprocess(
+          v => (v === 'project' ? 'workspace' : v),
+          z.enum(['user', 'workspace']),
+        ),
         text: z.string(),
         userSaid: z
           .boolean()

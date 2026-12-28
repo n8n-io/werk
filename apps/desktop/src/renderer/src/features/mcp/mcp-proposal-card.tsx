@@ -116,7 +116,7 @@ function ServerProposalCard({
   onAnswer,
 }: ProposalCardProps<McpProposal> & {request: McpRequest}) {
   const {view, run, send} = useMcpView({
-    projectId: request.projectId,
+    workspaceId: request.workspaceId,
     worktreeId: request.worktreeId,
   });
 
@@ -562,10 +562,10 @@ function PendingSignIn({
   const server = view.servers.find(s => s.name === request.name);
 
   const connected = server?.state === 'connected';
-  const projectServer = server?.scope === 'project';
+  const projectServer = server?.scope === 'workspace';
   const ref = {
     name: request.name,
-    ...(request.projectId ? {projectId: request.projectId} : {}),
+    ...(request.workspaceId ? {workspaceId: request.workspaceId} : {}),
     ...(request.worktreeId ? {worktreeId: request.worktreeId} : {}),
   };
 
@@ -888,7 +888,7 @@ function PendingTrust({
     file.servers ??
     viewByFile.get(file.file)?.servers ??
     view.servers
-      .filter(s => s.scope === 'project' && s.file === file.file)
+      .filter(s => s.scope === 'workspace' && s.file === file.file)
       .map(s => ({name: s.name, config: s.config, shadowed: false}));
 
   const allEntries = request.files.flatMap(entriesFor);

@@ -300,6 +300,7 @@ export function ChangesBar({
             className="flex items-center gap-1.5 border-t border-hairline py-1 pr-2 pl-4"
           >
             <input
+              dir="auto"
               ref={messageInput}
               value={message}
               onChange={e => setMessage(e.target.value)}

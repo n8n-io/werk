@@ -46,15 +46,15 @@ export function threadStarterHost(
   const {store} = ctx;
   const {exclusive, machineFor} = worktreePlaces(ctx);
 
-  /** The branch a new worktree for a thread in `projectId` is cut from (or null for an existing branch), checked against the project's repositories. */
+  /** The branch a new worktree for a thread in `workspaceId` is cut from (or null for an existing branch), checked against the project's repositories. */
   async function baseFor(
-    projectId: string,
+    workspaceId: string,
     branch: string,
     from: string | undefined,
     existing: boolean,
     placement: 'local' | 'cloud',
   ): Promise<string | null> {
-    const m = machineFor(projectId, placement);
+    const m = machineFor(workspaceId, placement);
     const roots = await requireRoots(m);
     const first = roots[0]!;
     const {g} = m;
@@ -99,7 +99,7 @@ export function threadStarterHost(
 
   /** Makes the approved new worktree, under the project's git lock so handoffs side by side take turns. */
   function makeWorktree(
-    projectId: string,
+    workspaceId: string,
     {
       branch,
       base,
@@ -108,8 +108,8 @@ export function threadStarterHost(
     placement: 'local' | 'cloud',
     source: 'agent' | 'bot',
   ) {
-    return exclusive(projectId, placement, async () => {
-      const m = machineFor(projectId, placement);
+    return exclusive(workspaceId, placement, async () => {
+      const m = machineFor(workspaceId, placement);
       const roots = await requireRoots(m);
       const id = randomUUID();
 
@@ -136,7 +136,7 @@ export function threadStarterHost(
           );
 
       store.addWorktree(
-        projectId,
+        workspaceId,
         {
           id,
           createdAt: Date.now(),
@@ -151,24 +151,24 @@ export function threadStarterHost(
   }
 
   /** A bot's place holds its one conversation and nothing else, so no thread starts there. */
-  const isBotPlace = (projectId: string) =>
-    Boolean(ctx.bots.ofProject(projectId));
+  const isBotPlace = (workspaceId: string) =>
+    Boolean(ctx.bots.ofWorkspace(workspaceId));
 
   const places = (): ThreadPlace[] => {
     const cloudReady = ctx.placements().includes('cloud');
 
     // The projects as clients see them: worktrees with their names and what's wrong with them.
-    return store.projects
+    return store.workspaces
       .filter(p => !isBotPlace(p.id))
-      .map(p => store.toPublicProject(p))
+      .map(p => store.toPublicWorkspace(p))
       .flatMap(p => {
         // The main checkout goes by its repository's default branch, e.g. "main"; a project outside git by its folder.
         const branch = p.sources.find(s => s.repo?.defaultBranch)?.repo
           ?.defaultBranch;
 
         const main = (placement: 'local' | 'cloud'): ThreadPlace => ({
-          projectId: p.id,
-          projectName: p.name,
+          workspaceId: p.id,
+          workspaceName: p.name,
           worktreeId: null,
           placement,
           name: branch ?? 'Project folder',
@@ -178,8 +178,8 @@ export function threadStarterHost(
           p.worktrees
             .filter(w => w.placement === placement && !w.problem)
             .map(w => ({
-              projectId: p.id,
-              projectName: p.name,
+              workspaceId: p.id,
+              workspaceName: p.name,
               worktreeId: w.id,
               placement,
               name: w.name,
@@ -311,20 +311,20 @@ export function threadStarterHost(
         throw new Error('There is nowhere to run a new thread on this host.');
 
       const named = project?.trim().toLowerCase();
-      const projects = store.projects.filter(p => !isBotPlace(p.id));
+      const projects = store.workspaces.filter(p => !isBotPlace(p.id));
       const names = projects.map(p => p.name).join(', ');
       // A bot names one of the user's projects: its own place keeps only its conversation.
-      if (!named && isBotPlace(parent.projectId))
+      if (!named && isBotPlace(parent.workspaceId))
         throw new Error(
           `Name the project to start it in. Projects: ${names || 'none yet'}.`,
         );
 
-      const projectId = named
+      const workspaceId = named
         ? projects.find(p => p.id === project || p.name.toLowerCase() === named)
             ?.id
-        : parent.projectId;
+        : parent.workspaceId;
 
-      if (!projectId)
+      if (!workspaceId)
         throw new Error(
           `There is no workspace called ${project}. Workspaces: ${names}.`,
         );
@@ -334,13 +334,13 @@ export function threadStarterHost(
       const place =
         all.find(
           p =>
-            p.projectId === projectId &&
-            projectId === parent.projectId &&
+            p.workspaceId === workspaceId &&
+            workspaceId === parent.workspaceId &&
             p.placement === placement &&
             p.worktreeId === parent.worktreeId,
         ) ??
-        all.find(p => p.projectId === projectId && p.worktreeId === null) ??
-        all.find(p => p.projectId === projectId);
+        all.find(p => p.workspaceId === workspaceId && p.worktreeId === null) ??
+        all.find(p => p.workspaceId === workspaceId);
 
       if (!place)
         throw new Error(
@@ -350,7 +350,7 @@ export function threadStarterHost(
       // The project the child would be in, for the card and for start(): its worktree's when it starts in one, else
       // the one asked for, else (in this workspace, and not from a bot) the one this thread is in.
       if (inProject !== undefined) requireProjects(ctx);
-      const workspace = store.project(projectId);
+      const workspace = store.workspace(workspaceId);
       let dest: ReturnType<typeof groupOfThread> | undefined;
 
       if (workspace && projectsEnabled(ctx)) {
@@ -370,7 +370,7 @@ export function threadStarterHost(
         dest =
           held ??
           asked ??
-          (!bot && projectId === parent.projectId
+          (!bot && workspaceId === parent.workspaceId
             ? groupOfThread(workspace, parent)
             : groups[0]);
       }
@@ -386,11 +386,11 @@ export function threadStarterHost(
         const main =
           all.find(
             p =>
-              p.projectId === projectId &&
+              p.workspaceId === workspaceId &&
               p.worktreeId === null &&
               p.placement === targetPlacement,
           ) ??
-          all.find(p => p.projectId === projectId && p.worktreeId === null);
+          all.find(p => p.workspaceId === workspaceId && p.worktreeId === null);
 
         if (!main)
           throw new Error(
@@ -401,7 +401,7 @@ export function threadStarterHost(
           threadId: randomUUID(),
           title,
           prompt,
-          projectId,
+          workspaceId,
           worktreeId: null,
           placement: main.placement,
           places: all,
@@ -409,7 +409,7 @@ export function threadStarterHost(
           newWorktree: {
             branch,
             base: await baseFor(
-              projectId,
+              workspaceId,
               branch,
               from,
               Boolean(existing),
@@ -425,7 +425,7 @@ export function threadStarterHost(
         threadId: randomUUID(),
         title,
         prompt,
-        projectId: place.projectId,
+        workspaceId: place.workspaceId,
         worktreeId: place.worktreeId,
         placement: place.placement,
         places: all,
@@ -445,7 +445,7 @@ export function threadStarterHost(
 
       const place = places().find(
         x =>
-          x.projectId === p.projectId &&
+          x.workspaceId === p.workspaceId &&
           (p.newWorktree
             ? x.worktreeId === null && x.placement === worktreePlacement
             : x.worktreeId === p.worktreeId && x.placement === p.placement),
@@ -469,11 +469,11 @@ export function threadStarterHost(
 
       if (!model) throw new Error('There is no model to run it on.');
       // Throws, saying why, when the project has no folder or the model has no key.
-      ctx.runtime(p.projectId, null);
+      ctx.runtime(p.workspaceId, null);
 
       const made = p.newWorktree
         ? await makeWorktree(
-            p.projectId,
+            p.workspaceId,
             p.newWorktree,
             place.placement,
             isBotWork(ctx, parentId) ? 'bot' : 'agent',
@@ -483,9 +483,9 @@ export function threadStarterHost(
       // Made just for this thread and still empty, so it goes again when the thread can't start.
       const unmake = async () => {
         if (!made) return;
-        const m = machineFor(p.projectId, place.placement);
-        await ctx.mcp?.closeWorktree?.(p.projectId, made.id);
-        store.removeWorktree(p.projectId, made.id);
+        const m = machineFor(p.workspaceId, place.placement);
+        await ctx.mcp?.closeWorktree?.(p.workspaceId, made.id);
+        store.removeWorktree(p.workspaceId, made.id);
         await wt
           .removeWorktrees(
             made.repos,
@@ -497,7 +497,7 @@ export function threadStarterHost(
 
       const childWorktreeId = made?.id ?? p.worktreeId ?? null;
       const samePlace =
-        p.projectId === parent.projectId &&
+        p.workspaceId === parent.workspaceId &&
         childWorktreeId === (parent.worktreeId ?? null) &&
         place.placement === (parent.placement ?? 'local');
 
@@ -505,7 +505,7 @@ export function threadStarterHost(
 
       // The project a child with a new worktree or none joins: the one the card named. Read now, after Git, so one
       // deleted meanwhile leaves the child in No project. One in an existing worktree stays in that worktree's project.
-      const workspace = store.project(p.projectId);
+      const workspace = store.workspace(p.workspaceId);
       let joins: ReturnType<typeof groupOfThread> | undefined;
       let groupGone = false;
 
@@ -524,10 +524,10 @@ export function threadStarterHost(
         if (!own()) throw new Error('This thread is gone.');
 
         if (joins && joins.id !== 'default' && made)
-          store.moveWorktreesToGroup(p.projectId, joins.id, [made.id]);
+          store.moveWorktreesToGroup(p.workspaceId, joins.id, [made.id]);
 
         const thread = store.createThread(
-          p.projectId,
+          p.workspaceId,
           p.title,
           model.id,
           childWorktreeId ?? undefined,
@@ -563,22 +563,55 @@ export function threadStarterHost(
         );
 
         threadId = thread.id;
+        const source = isBotWork(ctx, parentId)
+          ? ('bot' as const)
+          : ('agent' as const);
+
         const message = {
           text: p.prompt,
           attachments: [],
-          // So its answer goes back to the bot, and the thread shows who asked.
-          ...(bot && {
-            intent: {
-              kind: 'task' as const,
-              fromId: bot.id,
-              fromName: bot.name,
-            },
-          }),
+          telemetrySource: source,
+          // A bot's thread carries `task` so its answer goes back to the bot; any other thread's child carries
+          // `thread` (`started: true`) so the transcript shows the handoff card and links back to the parent,
+          // even when the child runs in a different worktree or workspace.
+          intent: bot
+            ? {
+                kind: 'task' as const,
+                fromId: bot.id,
+                fromName: bot.name,
+              }
+            : {
+                kind: 'thread' as const,
+                threadId: parentId,
+                title: (parent.title || 'Untitled').slice(0, 200),
+                started: true as const,
+              },
         };
 
         // A git change waiting to run in its place goes first; the message waits for it.
-        if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
-        else await ctx.startTurn(thread.id, message);
+        if (ctx.gitQueue.holds(thread.id)) {
+          const queuedId = ctx.queue.add(thread.id, {
+            ...message,
+            telemetryIsNewThread: true,
+          });
+
+          if (queuedId) {
+            ctx.trackMessageSent?.(thread.id, {
+              delivery: 'queue',
+              intent: message.intent,
+              explicitSource: source,
+              isNewThread: true,
+            });
+          }
+        } else {
+          await ctx.startTurn(thread.id, message);
+          ctx.trackMessageSent?.(thread.id, {
+            delivery: 'send',
+            intent: message.intent,
+            explicitSource: source,
+            isNewThread: true,
+          });
+        }
       } catch (err) {
         if (threadId) {
           ctx.threads.discard(threadId);
@@ -604,9 +637,9 @@ export function threadStarterHost(
           : '';
 
       const where =
-        (place.projectId === parent.projectId
+        (place.workspaceId === parent.workspaceId
           ? name
-          : `${place.projectName}, ${name}`) + inProject;
+          : `${place.workspaceName}, ${name}`) + inProject;
 
       const meta = store.thread(threadId!);
       const on = `${model.name}${meta?.effort ? ` at ${meta.effort} effort` : ''}`;
@@ -622,7 +655,7 @@ export function threadStarterHost(
     list(project?: string) {
       const self = ctx.bots.ofThread(parentId);
       const named = project?.toLowerCase();
-      const projects = store.projects.filter(
+      const projects = store.workspaces.filter(
         p =>
           !isBotPlace(p.id) &&
           (!named || p.id === project || p.name.toLowerCase() === named),
@@ -635,7 +668,7 @@ export function threadStarterHost(
         .filter(
           t =>
             t.id !== parentId &&
-            names.has(t.projectId) &&
+            names.has(t.workspaceId) &&
             !t.archivedAt &&
             !t.automationId &&
             !t.reviewOf &&
@@ -653,7 +686,7 @@ export function threadStarterHost(
       return threads
         .map(
           t =>
-            `- ${t.title} (id ${t.id}), in ${names.get(t.projectId)}: ${ctx.threads.status(t.id) === 'idle' ? 'idle' : 'working'}`,
+            `- ${t.title} (id ${t.id}), in ${names.get(t.workspaceId)}: ${ctx.threads.status(t.id) === 'idle' ? 'idle' : 'working'}`,
         )
         .join('\n');
     },
@@ -666,7 +699,7 @@ export function threadStarterHost(
         );
 
       if (threadId === parentId) throw new Error('That is this conversation.');
-      if (isBotPlace(t.projectId))
+      if (isBotPlace(t.workspaceId))
         throw new Error(
           ctx.bots.ofThread(parentId)
             ? "That is a bot's conversation: hand it work with message_bot."
@@ -681,7 +714,7 @@ export function threadStarterHost(
 
       const place = places().find(
         p =>
-          p.projectId === t.projectId &&
+          p.workspaceId === t.workspaceId &&
           p.worktreeId === (t.worktreeId ?? null) &&
           p.placement === t.placement,
       );
@@ -690,7 +723,7 @@ export function threadStarterHost(
         threadId: t.id,
         title: t.title,
         prompt: text,
-        projectId: t.projectId,
+        workspaceId: t.workspaceId,
         worktreeId: t.worktreeId ?? null,
         placement: t.placement,
         places: place ? [place] : [],
@@ -706,7 +739,7 @@ export function threadStarterHost(
         );
 
       if (threadId === parentId) throw new Error('That is this conversation.');
-      if (isBotPlace(t.projectId))
+      if (isBotPlace(t.workspaceId))
         throw new Error(
           bot
             ? "That is a bot's conversation: hand it work with message_bot."
@@ -744,6 +777,13 @@ export function threadStarterHost(
       const queuedId = paused
         ? ctx.queue.addBotMessage(threadId, message)
         : ctx.queue.add(threadId, message);
+
+      if (queuedId) {
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'queue',
+          intent: message.intent,
+        });
+      }
 
       if (bot && t.board) {
         const prevReview = t.board.botReview;
@@ -924,7 +964,7 @@ export function threadStarterHost(
 
       const place = places().find(
         p =>
-          p.projectId === t.projectId &&
+          p.workspaceId === t.workspaceId &&
           p.worktreeId === (t.worktreeId ?? null) &&
           p.placement === t.placement,
       );
@@ -933,7 +973,7 @@ export function threadStarterHost(
         threadId: t.id,
         title: nextTitle,
         prompt: '',
-        projectId: t.projectId,
+        workspaceId: t.workspaceId,
         worktreeId: t.worktreeId ?? null,
         placement: t.placement,
         places: place ? [place] : [],
@@ -969,8 +1009,7 @@ export function threadStarterHost(
 
           if (p.archived && id !== parentId) {
             if (ctx.threads.status?.(id) !== 'idle') {
-              const live = ctx.threads.liveSession?.(id);
-              if (live) void live.handle({type: 'session.cancel'});
+              ctx.stop(id);
             }
 
             ctx.threads.stopJobs?.(id);
@@ -1021,7 +1060,7 @@ export function threadStarterHost(
 
       const place = places().find(
         p =>
-          p.projectId === t.projectId &&
+          p.workspaceId === t.workspaceId &&
           p.worktreeId === (t.worktreeId ?? null) &&
           p.placement === t.placement,
       );
@@ -1030,7 +1069,7 @@ export function threadStarterHost(
         threadId: t.id,
         title: t.title,
         prompt: call.prompt ?? had?.prompt ?? '',
-        projectId: t.projectId,
+        workspaceId: t.workspaceId,
         worktreeId: t.worktreeId ?? null,
         placement: t.placement,
         places: place ? [place] : [],

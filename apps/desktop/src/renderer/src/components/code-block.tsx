@@ -7,9 +7,14 @@ import {cn} from '@/lib/utils';
  * A bordered, scrollable block of monospace text that wraps long lines. The code surface the Changes page, the
  * conflict editor and the terminal share: same background, border, corner and type.
  */
-export function CodePre({className, ...props}: ComponentProps<'pre'>) {
+export function CodePre({
+  className,
+  dir = 'ltr',
+  ...props
+}: ComponentProps<'pre'>) {
   return (
     <pre
+      dir={dir}
       className={cn(
         'max-h-[360px] overflow-auto rounded-(--radius-card) border border-hairline bg-code-bg px-3.5 py-3 type-code whitespace-pre-wrap text-body-strong [word-break:break-word]',
         className,

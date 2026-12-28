@@ -19,7 +19,7 @@
   // The page's way out of its frame: the app opens a project file beside the chat, or starts a question in the composer.
   const post = msg => {
     if (parent !== window)
-      parent.postMessage(Object.assign({source: 'rokura-preview'}, msg), '*');
+      parent.postMessage(Object.assign({source: 'werk-preview'}, msg), '*');
   };
 
   /** open("src/file.ts:12"): shows that project file in the app. Any element with data-open does the same on click. */
@@ -756,14 +756,25 @@
       .createElement('canvas')
       .getContext('2d', {willReadFrequently: true});
 
-    return name => {
+    const resolveCss = name => {
       const probe = document.createElement('i');
       probe.style.color = 'var(--' + name + ')';
       document.body.appendChild(probe);
       const css = getComputedStyle(probe).color;
       probe.remove();
+
+      return css;
+    };
+
+    return (name, backdrop = 'color-surface') => {
+      const css = resolveCss(name);
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#000';
+
+      if (backdrop && backdrop !== name) {
+        ctx.fillStyle = resolveCss(backdrop);
+        ctx.fillRect(0, 0, 1, 1);
+      }
+
       ctx.fillStyle = css;
       ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data;

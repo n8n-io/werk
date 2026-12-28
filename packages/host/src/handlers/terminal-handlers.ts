@@ -30,7 +30,7 @@ export function terminalHandlers(ctx: AppContext): TerminalHandlers {
     place.placement === 'cloud' || Boolean(ctx.env.cloudOnly);
 
   const target = (place: Place, index: number): ShellTarget => {
-    const box = ctx.cloud.place(place.projectId, place.worktreeId);
+    const box = ctx.cloud.place(place.workspaceId, place.worktreeId);
     const folder = box.mounts[index];
     if (!folder) throw new Error("That folder isn't in this project anymore.");
 
@@ -45,7 +45,7 @@ export function terminalHandlers(ctx: AppContext): TerminalHandlers {
   const indexOf = (place: Place, id: string) => {
     const tab = terminals.list(place).find(t => t.id === id);
     if (!tab) throw new Error('Tab not found.');
-    const box = ctx.cloud.place(place.projectId, place.worktreeId);
+    const box = ctx.cloud.place(place.workspaceId, place.worktreeId);
 
     return Math.max(
       0,

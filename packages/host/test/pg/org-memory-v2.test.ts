@@ -16,7 +16,6 @@ import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import {SharedPgPool} from '../../src/data/pg/server-sql';
 import {
   memoryScriptNamespace,
-  memorySqlTool,
   runMemorySql,
   validateMemorySql,
 } from '../../src/memory/memory-sql-tool';
@@ -166,17 +165,17 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       });
 
       const fakeStore = {
-        projects: [{id: 'p1', name: 'n8n'}],
+        workspaces: [{id: 'p1', name: 'n8n'}],
         threads: [
           {
             id: 't-old',
-            projectId: 'p1',
+            workspaceId: 'p1',
             title: 'P-RLY-1556 kickoff',
             updatedAt: Date.now() - 60 * 86_400_000,
           },
           {
             id: 't-new',
-            projectId: 'p1',
+            workspaceId: 'p1',
             title: 'P-RLY-1556 canceled',
             updatedAt: Date.now() - 2 * 86_400_000,
           },
@@ -232,14 +231,14 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           JSON.stringify({
             id: 't-new',
             title: 'P-RLY-1556 canceled',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: Date.now() - 2 * 86_400_000,
             visibility: 'org',
           }),
           JSON.stringify({
             id: 't-secret',
             title: 'Staff-only Meridian thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: Date.now() - 1 * 86_400_000,
             visibility: 'team:coreex-staff',
           }),
@@ -463,7 +462,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         body: 'Session 1 summary: Decided to cancel P-RLY-1556 and move approvals to shared harness.',
         visibility: 'org',
         occurredAt: Date.now() - 2 * 86_400_000,
-        metadata: {projectId: 'p1'},
+        metadata: {workspaceId: 'p1'},
       });
 
       await orgEvents.upsert({
@@ -474,7 +473,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         body: 'Session 2 summary: Confidential Meridian headcount plan.',
         visibility: 'team:coreex-staff',
         occurredAt: Date.now() - 1 * 86_400_000,
-        metadata: {projectId: 'p1'},
+        metadata: {workspaceId: 'p1'},
       });
 
       const summaryOrgSql = await runMemorySql(
@@ -494,13 +493,17 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
 
       // Telemetry hook fires on both success and SQL errors.
       const telemetryEvents: Array<{ok: boolean; rows: number}> = [];
-      const qTool = memorySqlTool({
-        sql: pgStorage.sql,
-        accountId: pgStorage.accountId,
-        visibilities: ['org'],
-        onQuery: s => telemetryEvents.push({ok: s.ok, rows: s.rows}),
-      });
+      const memNs = memoryScriptNamespace(
+        {
+          sql: pgStorage.sql,
+          accountId: pgStorage.accountId,
+          visibilities: ['org'],
+          onQuery: s => telemetryEvents.push({ok: s.ok, rows: s.rows}),
+        },
+        {loadFull: async () => null},
+      );
 
+      const qTool = memNs.tools.query!;
       const okRes = await qTool.run(
         {sql: 'SELECT count(*)::int AS n FROM events'},
         {} as never,
@@ -517,7 +520,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.equal(telemetryEvents[0]?.ok, true);
       assert.equal(telemetryEvents[1]?.ok, false);
 
-      // Single wide row (> 20k chars) must still emit 1 truncated row rather than 0 rows.
+      // Single wide row (> 20k chars) returns the row intact in JSON payload.
       const wideRes = await qTool.run(
         {
           sql: "SELECT repeat('a', 4000) AS c1, repeat('b', 4000) AS c2, repeat('c', 4000) AS c3, repeat('d', 4000) AS c4, repeat('e', 4000) AS c5, repeat('f', 4000) AS c6 FROM events LIMIT 1",
@@ -526,8 +529,13 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       );
 
       assert.equal(wideRes.ok, true);
-      assert.match(wideRes.output, /"c1":"aaaa/);
-      assert.match(wideRes.output, /truncated at 1 row/);
+      const widePayload = JSON.parse(wideRes.output) as {
+        rows: Array<{c1: string}>;
+        truncated: boolean;
+      };
+
+      assert.equal(widePayload.rows.length, 1);
+      assert.match(widePayload.rows[0]!.c1, /^aaaa/);
     } finally {
       await storage.close?.();
       rmSync(dir, {recursive: true, force: true});
@@ -698,14 +706,14 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           JSON.stringify({
             id: 't-multiday',
             title: 'Multi-day thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: threadUpdated,
             visibility: 'org',
           }),
           JSON.stringify({
             id: 't-legacy',
             title: 'Legacy null timestamp thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: mar1,
             visibility: 'org',
           }),
@@ -800,7 +808,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           JSON.stringify({
             id: 't-private-secret',
             title: 'Private secret thread',
-            projectId: 'p1',
+            workspaceId: 'p1',
             updatedAt: jun1,
             visibility: 'team:restricted-only',
           }),

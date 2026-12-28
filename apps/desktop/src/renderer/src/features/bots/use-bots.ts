@@ -1,5 +1,5 @@
 import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useMemo, useState} from 'react';
 
 import {host, HOST_RECONNECTED_EVENT} from '@/lib/host';
@@ -99,7 +99,7 @@ export {collectBotProjectIds};
 /** The projects that are bots' places, which project lists leave out. Stable while bots and projects don't change. */
 export function useBotProjectIds(
   view: BotsView | null,
-  projects?: readonly Pick<Project, 'id' | 'botId'>[],
+  projects?: readonly Pick<Workspace, 'id' | 'botId'>[],
 ): ReadonlySet<string> {
   return useMemo(() => collectBotProjectIds(view, projects), [view, projects]);
 }

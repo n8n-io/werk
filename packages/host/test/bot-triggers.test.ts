@@ -45,7 +45,7 @@ const failed: TriggerEvent = {
   source: 'loop',
   type: 'thread.finished',
   at: 1000,
-  fields: {status: 'failed', project: 'web'},
+  fields: {status: 'failed', workspace: 'web'},
   summary: '"Fix login" failed',
   details: [{label: 'Thread', value: '[Fix login](loop://thread/th1)'}],
   threadId: 'th1',
@@ -83,7 +83,7 @@ async function makeBots(
     makePlace: () => {
       n++;
 
-      return {projectId: `p${n}`, threadId: `t${n}`};
+      return {workspaceId: `p${n}`, threadId: `t${n}`};
     },
     syncPlace: () => {},
     removePlace: () => {},
@@ -302,12 +302,12 @@ test('the Loop source skips bots, reviews and cut-off turns, and the hub hands t
   const loop = new LoopTriggerSource({
     thread: id =>
       ({
-        th1: {title: 'Fix login', projectId: 'web'},
-        cut: {title: 'Cut', projectId: 'web'},
-        review: {title: 'Review', projectId: 'web', reviewOf: 'th1'},
-        bot: {title: 'Watcher', projectId: 'p1'},
+        th1: {title: 'Fix login', workspaceId: 'web'},
+        cut: {title: 'Cut', workspaceId: 'web'},
+        review: {title: 'Review', workspaceId: 'web', reviewOf: 'th1'},
+        bot: {title: 'Watcher', workspaceId: 'p1'},
       })[id],
-    projectName: id => (id === 'web' ? 'Website' : undefined),
+    workspaceName: id => (id === 'web' ? 'Website' : undefined),
     ofBot: id => id === 'bot',
     events: id => events[id] ?? [],
     now: () => 7,
@@ -321,7 +321,7 @@ test('the Loop source skips bots, reviews and cut-off turns, and the hub hands t
   for (const id of ['th1', 'cut', 'review', 'bot']) loop.turnFinished(id);
 
   assert.equal(got.length, 1);
-  assert.deepEqual(got[0]!.fields, {status: 'failed', project: 'web'});
+  assert.deepEqual(got[0]!.fields, {status: 'failed', workspace: 'web'});
   assert.equal(got[0]!.summary, '"Fix login" failed');
   assert.deepEqual(
     got[0]!.details.map(d => d.label),
@@ -340,7 +340,7 @@ test('the Loop source skips bots, reviews and cut-off turns, and the hub hands t
   loop.gitFinished({
     job: {
       id: 'j',
-      projectId: 'web',
+      workspaceId: 'web',
       worktreeId: null,
       placement: 'local',
       kind: 'pull',
@@ -373,11 +373,11 @@ test("the Loop source reports a thread's first turn as it starting, and archivin
   const loop = new LoopTriggerSource({
     thread: id =>
       ({
-        th1: {title: 'Add SSO', projectId: 'web'},
-        old: {title: 'Old', projectId: 'web'},
-        bot: {title: 'Watcher', projectId: 'p1'},
+        th1: {title: 'Add SSO', workspaceId: 'web'},
+        old: {title: 'Old', workspaceId: 'web'},
+        bot: {title: 'Watcher', workspaceId: 'p1'},
       })[id],
-    projectName: () => 'Website',
+    workspaceName: () => 'Website',
     ofBot: id => id === 'bot',
     events: id => events[id] ?? [],
     now: () => 7,
@@ -401,7 +401,7 @@ test("the Loop source reports a thread's first turn as it starting, and archivin
   loop.archived(['th1', 'bot', 'gone']);
   assert.equal(got.length, 2);
   assert.equal(got[1]!.type, 'thread.archived');
-  assert.deepEqual(got[1]!.fields, {project: 'web'});
+  assert.deepEqual(got[1]!.fields, {workspace: 'web'});
 });
 
 test('a gathering trigger holds events and sends them as one message when its window closes', async () => {
@@ -409,7 +409,7 @@ test('a gathering trigger holds events and sends them as one message when its wi
   const posted: OutgoingMessage[] = [];
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    makePlace: () => ({workspaceId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => false,
@@ -470,8 +470,8 @@ test('the Loop source formats git.committed events with commit details and optio
   const hub = new TriggerHub(e => got.push(e));
   const loop = new LoopTriggerSource({
     thread: id =>
-      id === 'th1' ? {title: 'Fix login', projectId: 'web'} : undefined,
-    projectName: id => (id === 'web' ? 'Website' : undefined),
+      id === 'th1' ? {title: 'Fix login', workspaceId: 'web'} : undefined,
+    workspaceName: id => (id === 'web' ? 'Website' : undefined),
     ofBot: () => false,
     events: () => [],
     now: () => 42,
@@ -481,7 +481,7 @@ test('the Loop source formats git.committed events with commit details and optio
   hub.start();
 
   loop.committed({
-    projectId: 'web',
+    workspaceId: 'web',
     folderPath: '/tmp/web',
     branch: 'main',
     hash: 'abcdef1234567890',
@@ -492,7 +492,7 @@ test('the Loop source formats git.committed events with commit details and optio
   assert.equal(got.length, 1);
   assert.equal(got[0]?.type, 'git.committed');
   assert.equal(got[0]?.threadId, undefined);
-  assert.deepEqual(got[0]?.fields, {project: 'web'});
+  assert.deepEqual(got[0]?.fields, {workspace: 'web'});
   assert.equal(got[0]?.summary, 'Committed "Fix login redirect" on main');
   assert.deepEqual(got[0]?.details, [
     {label: 'Project', value: 'Website'},
@@ -503,7 +503,7 @@ test('the Loop source formats git.committed events with commit details and optio
   ]);
 
   loop.committed({
-    projectId: 'web',
+    workspaceId: 'web',
     folderPath: '/tmp/web',
     branch: 'feat/login',
     hash: '1234567890abcdef',
@@ -654,7 +654,7 @@ test('GitCommitWatcher emits on commits, amends and worktree commits, and ignore
   let isActive = false;
 
   const watcher = new GitCommitWatcher({
-    listRepos: () => [{projectId: 'p1', folderPath: repo}],
+    listRepos: () => [{workspaceId: 'p1', folderPath: repo}],
     active: () => isActive,
     onCommit: info => got.push(info),
     debounceMs: 30,
@@ -688,7 +688,7 @@ test('GitCommitWatcher emits on commits, amends and worktree commits, and ignore
     assert.equal(got[0]?.branch, 'main');
     assert.equal(got[0]?.subject, 'Add feature');
     assert.equal(got[0]?.author, 'Ada');
-    assert.equal(got[0]?.projectId, 'p1');
+    assert.equal(got[0]?.workspaceId, 'p1');
 
     // Creating a branch does not fire.
     await git(repo, ['checkout', '-b', 'feat/sub']);
@@ -737,8 +737,8 @@ test('GitCommitWatcher caps native fs.watch handles and polls overflow repos', a
 
   const watcher = new GitCommitWatcher({
     listRepos: () => [
-      {projectId: 'p1', folderPath: repo1},
-      {projectId: 'p2', folderPath: repo2},
+      {workspaceId: 'p1', folderPath: repo1},
+      {workspaceId: 'p2', folderPath: repo2},
     ],
     onCommit: info => got.push(info),
     debounceMs: 30,
@@ -771,11 +771,11 @@ test('GitCommitWatcher caps native fs.watch handles and polls overflow repos', a
     await waitFor(() => got.length === 2);
     assert.deepEqual(
       got
-        .map(g => ({projectId: g.projectId, subject: g.subject}))
-        .sort((a, b) => a.projectId.localeCompare(b.projectId)),
+        .map(g => ({workspaceId: g.workspaceId, subject: g.subject}))
+        .sort((a, b) => a.workspaceId.localeCompare(b.workspaceId)),
       [
-        {projectId: 'p1', subject: 'Native repo commit'},
-        {projectId: 'p2', subject: 'Overflow repo commit'},
+        {workspaceId: 'p1', subject: 'Native repo commit'},
+        {workspaceId: 'p2', subject: 'Overflow repo commit'},
       ],
     );
   } finally {

@@ -19,7 +19,7 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
 
   return {
     listScripts(place) {
-      const project = store.project(place.projectId);
+      const project = store.workspace(place.workspaceId);
 
       return {
         scripts: project?.scripts ?? [],
@@ -28,9 +28,9 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
       };
     },
 
-    createScript(projectId, input) {
-      const created = store.addProjectScript(projectId, input);
-      ctx.events.push('scriptsChanged', {projectId});
+    createScript(workspaceId, input) {
+      const created = store.addWorkspaceScript(workspaceId, input);
+      ctx.events.push('scriptsChanged', {workspaceId});
       ctx.telemetry?.track('workspace_script_used', {
         kind: 'script',
         action: 'created',
@@ -39,9 +39,9 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
       return created;
     },
 
-    updateScript(projectId, input) {
-      const updated = store.updateProjectScript(projectId, input);
-      ctx.events.push('scriptsChanged', {projectId});
+    updateScript(workspaceId, input) {
+      const updated = store.updateWorkspaceScript(workspaceId, input);
+      ctx.events.push('scriptsChanged', {workspaceId});
       ctx.telemetry?.track('workspace_script_used', {
         kind: 'script',
         action: 'updated',
@@ -50,18 +50,18 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
       return updated;
     },
 
-    deleteScript(projectId, scriptId) {
-      store.removeProjectScript(projectId, scriptId);
-      scripts.removeItem(projectId, scriptId);
+    deleteScript(workspaceId, scriptId) {
+      store.removeWorkspaceScript(workspaceId, scriptId);
+      scripts.removeItem(workspaceId, scriptId);
       ctx.telemetry?.track('workspace_script_used', {
         kind: 'script',
         action: 'deleted',
       });
     },
 
-    createHook(projectId, input) {
-      const created = store.addProjectHook(projectId, input);
-      ctx.events.push('scriptsChanged', {projectId});
+    createHook(workspaceId, input) {
+      const created = store.addWorkspaceHook(workspaceId, input);
+      ctx.events.push('scriptsChanged', {workspaceId});
       void ctx.commitWatch?.refresh();
       ctx.telemetry?.track('workspace_script_used', {
         kind: 'hook',
@@ -71,9 +71,9 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
       return created;
     },
 
-    updateHook(projectId, input) {
-      const updated = store.updateProjectHook(projectId, input);
-      ctx.events.push('scriptsChanged', {projectId});
+    updateHook(workspaceId, input) {
+      const updated = store.updateWorkspaceHook(workspaceId, input);
+      ctx.events.push('scriptsChanged', {workspaceId});
       void ctx.commitWatch?.refresh();
       ctx.telemetry?.track('workspace_script_used', {
         kind: 'hook',
@@ -83,9 +83,9 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
       return updated;
     },
 
-    deleteHook(projectId, hookId) {
-      store.removeProjectHook(projectId, hookId);
-      scripts.removeItem(projectId, hookId);
+    deleteHook(workspaceId, hookId) {
+      store.removeWorkspaceHook(workspaceId, hookId);
+      scripts.removeItem(workspaceId, hookId);
       void ctx.commitWatch?.refresh();
       ctx.telemetry?.track('workspace_script_used', {
         kind: 'hook',

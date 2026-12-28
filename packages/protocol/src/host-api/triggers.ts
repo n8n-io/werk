@@ -2,9 +2,10 @@ import {z} from 'zod';
 
 import {McpFollow, McpSnapshot} from '../mcp.ts';
 import {Id} from './inputs.ts';
+import {ModId, ModTriggerEventId, type ModTriggerFieldSpec} from './mods.ts';
 
-/** Static sources handled by the Werk trigger hub. MCP subscriptions use the app's own event catalog. */
-export const TRIGGER_SOURCES = ['loop'] as const;
+/** Sources handled by the Werk trigger hub. MCP subscriptions use the app's own event catalog. */
+export const TRIGGER_SOURCES = ['loop', 'mod'] as const;
 export const TriggerSource = z.enum(TRIGGER_SOURCES);
 export type TriggerSource = z.infer<typeof TriggerSource>;
 
@@ -44,7 +45,7 @@ export interface TriggerFieldSpec {
     description?: string;
   }[];
   /** The values are the user's projects, by id. */
-  projects?: boolean;
+  workspaces?: boolean;
 }
 
 /**
@@ -65,7 +66,7 @@ export const subjectLabel = (id: TriggerSubject): string =>
 /** One kind of event, as the settings page and the bot's own settings tool describe it. */
 export interface TriggerEventSpec {
   type: TriggerEventType;
-  source: TriggerSource;
+  source: 'loop';
   subject: TriggerSubject;
   /** What happens to the subject, e.g. "finishes". */
   action: string;
@@ -78,11 +79,11 @@ export interface TriggerEventSpec {
   example: string;
 }
 
-const PROJECT_FIELD: TriggerFieldSpec = {
-  key: 'project',
-  label: 'Project',
-  any: 'Any project',
-  projects: true,
+const WORKSPACE_FIELD: TriggerFieldSpec = {
+  key: 'workspace',
+  label: 'Workspace',
+  any: 'Any workspace',
+  workspaces: true,
 };
 
 const STAGE_FIELD: TriggerFieldSpec = {
@@ -110,7 +111,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'starts',
     description:
       'You start a new thread in one of your projects: its first message is sent.',
-    fields: [PROJECT_FIELD],
+    fields: [WORKSPACE_FIELD],
     example: 'Make sure there is a Linear issue for it, and create one if not.',
   }),
   event({
@@ -156,7 +157,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
           },
         ],
       },
-      PROJECT_FIELD,
+      WORKSPACE_FIELD,
     ],
     example:
       'Read what went wrong and tell me in two lines whether it needs me.',
@@ -190,7 +191,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
           },
         ],
       },
-      PROJECT_FIELD,
+      WORKSPACE_FIELD,
     ],
     example: 'Remind me on Slack if nobody answers within the hour.',
   }),
@@ -223,7 +224,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
           },
         ],
       },
-      PROJECT_FIELD,
+      WORKSPACE_FIELD,
     ],
     example: 'If it failed, look at the conflict and suggest how to fix it.',
   }),
@@ -234,7 +235,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'is made',
     description:
       'A new commit is made on any branch in one of your local projects.',
-    fields: [PROJECT_FIELD],
+    fields: [WORKSPACE_FIELD],
     example:
       'Review the diff for bugs or missing tests and tell me if anything needs fixing.',
   }),
@@ -245,7 +246,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'is archived',
     description:
       'A thread in one of your projects is archived, by hand or with its worktree.',
-    fields: [PROJECT_FIELD],
+    fields: [WORKSPACE_FIELD],
     example: 'Move its Linear issue to Done if the work landed.',
   }),
   event({
@@ -255,7 +256,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'enters a stage',
     description:
       'A thread on a project board moves into a stage (Prepare, Build, or Proof).',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example:
       'Challenge the work in this stage and message the thread with concrete gaps or fixes.',
   }),
@@ -266,7 +267,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'finishes a turn in a stage',
     description:
       'A thread on a project board completes a turn in a stage (Prepare, Build, or Proof).',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example:
       'Review the completed work in this stage and message the thread only if concrete gaps remain.',
   }),
@@ -277,7 +278,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'leaves a stage',
     description:
       'A thread on a project board moves out of a stage into another stage.',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example: 'Post a quick update to Slack when work leaves Review.',
   }),
   event({
@@ -287,7 +288,7 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     action: 'is sent back',
     description:
       'A thread on a project board is sent back to an earlier stage with a reason.',
-    fields: [STAGE_FIELD, PROJECT_FIELD],
+    fields: [STAGE_FIELD, WORKSPACE_FIELD],
     example: 'Summarize why it was sent back and help fix the issue.',
   }),
 ];
@@ -379,7 +380,7 @@ export function triggerPhrase(when: LoopWhen): string | undefined {
  * with no values, matches anything.
  */
 export const LoopWhen = z.object({
-  source: TriggerSource,
+  source: z.literal('loop'),
   event: TriggerEventType,
   match: z
     .record(z.string().min(1).max(60), z.array(z.string().max(200)).max(50))
@@ -387,6 +388,28 @@ export const LoopWhen = z.object({
 });
 
 export type LoopWhen = z.infer<typeof LoopWhen>;
+
+/** What a mod-backed trigger waits for: a registered event from an installed host mod, optionally narrowed by fields. */
+export const ModWhen = z.object({
+  source: z.literal('mod'),
+  modId: ModId,
+  event: ModTriggerEventId,
+  match: z
+    .record(z.string().min(1).max(60), z.array(z.string().max(200)).max(50))
+    .optional(),
+});
+export type ModWhen = z.infer<typeof ModWhen>;
+
+/** One mod trigger event exposed to bots during discovery (`werk_bots` action `events`). */
+export interface BotModTriggerEvent {
+  modId: string;
+  modName: string;
+  event: string;
+  label: string;
+  description?: string;
+  fields?: readonly ModTriggerFieldSpec[];
+  example?: string;
+}
 
 export const McpTriggerWhen = McpFollow.pick({
   name: true,
@@ -421,6 +444,7 @@ export interface BotAppEvent extends Pick<
 export const TriggerWhen = z.discriminatedUnion('source', [
   LoopWhen,
   McpTriggerWhen,
+  ModWhen,
 ]);
 export type TriggerWhen = z.infer<typeof TriggerWhen>;
 
@@ -483,10 +507,7 @@ export function gatherWords(minutes: number): string {
   return minutes === 1 ? 'a minute' : `${minutes} minutes`;
 }
 
-/** A happening a source reports, for triggers to match. */
-export interface TriggerEvent {
-  source: TriggerSource;
-  type: TriggerEventType;
+interface TriggerEventBase {
   at: number;
   /** The values triggers narrow by, by field key, e.g. `{status: 'failed', project: '<id>'}`. */
   fields: Record<string, string>;
@@ -500,17 +521,46 @@ export interface TriggerEvent {
   botIds?: readonly string[];
 }
 
+export interface LoopTriggerEvent extends TriggerEventBase {
+  source: 'loop';
+  type: TriggerEventType;
+}
+
+export interface ModTriggerEvent extends TriggerEventBase {
+  source: 'mod';
+  modId: string;
+  type: string;
+}
+
+/** A happening a source reports, for triggers to match. */
+export type TriggerEvent = LoopTriggerEvent | ModTriggerEvent;
+
 /** Whether a trigger waits for this event. */
 export function triggerMatches(
   when: TriggerWhen,
   event: TriggerEvent,
 ): boolean {
+  if (when.source === 'mcp') return false;
   if (when.source !== event.source || when.event !== event.type) return false;
+
+  if (when.source === 'mod' && event.source === 'mod') {
+    if (when.modId !== event.modId) return false;
+  }
 
   return Object.entries(when.match ?? {}).every(
     ([key, values]) =>
       values.length === 0 ||
-      (event.fields[key] !== undefined && values.includes(event.fields[key])),
+      (() => {
+        const fieldVal =
+          (Object.hasOwn(event.fields, key) ? event.fields[key] : undefined) ??
+          (key === 'project' && Object.hasOwn(event.fields, 'workspace')
+            ? event.fields.workspace
+            : key === 'workspace' && Object.hasOwn(event.fields, 'project')
+              ? event.fields.project
+              : undefined);
+
+        return fieldVal !== undefined && values.includes(fieldVal);
+      })(),
   );
 }
 
@@ -547,24 +597,61 @@ function appEventSummary(when: McpTriggerWhen) {
     .join(' · ');
 }
 
+export interface ModTriggerDisplay {
+  modName?: string;
+  eventLabel?: string;
+  fields?: readonly ModTriggerFieldSpec[];
+}
+
 /**
- * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id.
+ * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id,
+ * and `modEvent` optionally resolves display names for mod-sourced triggers.
  */
 export function describeTrigger(
   when: TriggerWhen,
-  project: (id: string) => string | undefined = id => id,
+  workspace: (id: string) => string | undefined = id => id,
+  modEvent?: (modId: string, event: string) => ModTriggerDisplay | undefined,
 ): string {
   if (when.source === 'mcp') return appEventSummary(when);
+
+  if (when.source === 'mod') {
+    const info = modEvent?.(when.modId, when.event);
+    const modName = info?.modName ?? fieldLabel(when.modId);
+    const eventLabel = info?.eventLabel ?? fieldLabel(when.event);
+    const fieldSpecs = new Map((info?.fields ?? []).map(f => [f.key, f]));
+    const narrowed = Object.entries(when.match ?? {}).flatMap(
+      ([key, values]) => {
+        if (!values.length) return [];
+        const spec = fieldSpecs.get(key);
+        const words = values.map(v =>
+          spec?.projects
+            ? (workspace(v) ?? 'a removed workspace')
+            : (spec?.options?.find(o => o.value === v)?.label ?? v),
+        );
+
+        const label = spec?.label ?? fieldLabel(key);
+
+        return [`${label}: ${words.join(' or ')}`];
+      },
+    );
+
+    return ['When ' + modName + ' · ' + eventLabel, ...narrowed].join(' · ');
+  }
+
   const spec = triggerEventSpec(when.event);
   const phrase = triggerPhrase(when);
   const lead = phrase ? leadField(spec) : undefined;
   const head = phrase ?? spec.label;
   const narrowed = spec.fields.flatMap(f => {
-    const values = when.match?.[f.key] ?? [];
+    const values =
+      when.match?.[f.key] ??
+      (f.key === 'workspace' ? when.match?.project : undefined) ??
+      [];
+
     if (!values.length || f === lead) return [];
     const words = values.map(v =>
-      f.projects
-        ? (project(v) ?? 'a removed project')
+      f.workspaces
+        ? (workspace(v) ?? 'a removed workspace')
         : (f.options?.find(o => o.value === v)?.label ?? v),
     );
 

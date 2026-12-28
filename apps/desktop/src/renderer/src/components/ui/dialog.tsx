@@ -30,7 +30,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-ink/10 duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-overlay duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -181,6 +181,7 @@ function DialogField({
     <div className="flex items-center gap-2.5 border-y border-hairline-soft px-5 text-muted-soft [&_svg]:size-3.75 [&_svg]:shrink-0">
       {icon}
       <input
+        dir="auto"
         spellCheck={false}
         autoComplete="off"
         className={cn(

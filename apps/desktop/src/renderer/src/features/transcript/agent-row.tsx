@@ -51,6 +51,7 @@ const CALL_VERBS: Record<string, [string, string]> = {
   list_files: ['Listing', 'Listed'],
   search: ['Searching for', 'Searched for'],
   run_command: ['Running', 'Ran'],
+  run_script: ['Running', 'Ran'],
 };
 
 /** Calls listed before the rest fold behind "Show earlier". */

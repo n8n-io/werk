@@ -18,7 +18,7 @@ const thread = (
   extra: Partial<ThreadMeta> = {},
 ): ThreadMeta => ({
   id,
-  projectId: 'p',
+  workspaceId: 'p',
   title: id,
   createdAt: 0,
   updatedAt,
@@ -28,7 +28,7 @@ const thread = (
 });
 
 const skipped = [
-  thread('other-project', 2.5, {projectId: 'q'}),
+  thread('other-project', 2.5, {workspaceId: 'q'}),
   thread('archived', 2.2, {archivedAt: 1}),
   thread('run', 2.1, {automationId: 'a'}),
   thread('review', 2.05, {reviewOf: 'x'}),
@@ -104,7 +104,7 @@ test('archiveThreads cascades to subthreads and leaves already-archived or unrel
 
   try {
     const {store} = host.context;
-    const project = store.createProject({
+    const project = store.createWorkspace({
       name: 'App',
       sources: [{kind: 'folder', path: projectDir}],
     });

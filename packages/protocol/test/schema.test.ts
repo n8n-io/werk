@@ -280,7 +280,7 @@ test('repository MCP trust proposals carry the checkout and exact file hashes', 
       domain: 'mcp',
       request: {
         type: 'mcp.trust',
-        projectId: 'p1',
+        workspaceId: 'p1',
         worktreeId: 'w1',
         files: [{file: '/repo/.mcp.json', hash: 'a'.repeat(64)}],
       },
@@ -595,7 +595,7 @@ test('a proposal names the project a new thread or worktree goes to, within the 
     threadId: 't1',
     title: 'Fix it',
     prompt: 'Fix.',
-    projectId: 'p1',
+    workspaceId: 'p1',
     worktreeId: null,
     placement: 'local',
     places: [],
@@ -623,4 +623,66 @@ test('a proposal names the project a new thread or worktree goes to, within the 
   });
 
   assert.match(describeProposal(worktree), /in the project P+$/);
+});
+
+test('AppProposal normalizes legacy pre-rename project proposals and places', () => {
+  const legacyWs = AppProposal.parse({
+    domain: 'project',
+    action: 'move',
+    projectId: 'ws-1',
+    from: 'Alpha',
+    to: 'Beta',
+    folders: ['/tmp/beta'],
+  });
+
+  assert.equal(legacyWs.domain, 'workspace');
+  assert.equal(legacyWs.workspaceId, 'ws-1');
+  assert.match(
+    describeProposal(legacyWs),
+    /Move this thread to the Beta workspace/,
+  );
+
+  const legacyThread = AppProposal.parse({
+    domain: 'thread',
+    action: 'start',
+    threadId: 't-1',
+    title: 'Investigate',
+    prompt: 'Check logs',
+    projectId: 'ws-1',
+    worktreeId: null,
+    placement: 'local',
+    places: [
+      {
+        projectId: 'ws-1',
+        projectName: 'Alpha',
+        worktreeId: null,
+        placement: 'local',
+        name: 'main',
+      },
+    ],
+  });
+
+  assert.equal(legacyThread.domain, 'thread');
+  assert.equal(legacyThread.workspaceId, 'ws-1');
+  assert.equal(legacyThread.places[0]?.workspaceId, 'ws-1');
+  assert.equal(legacyThread.places[0]?.workspaceName, 'Alpha');
+
+  const legacyMoveGroup = AppProposal.parse({
+    domain: 'worktree',
+    action: 'move_to_project',
+    projectId: 'ws-1',
+    worktreeId: 'wt-1',
+    worktreeName: 'feat-x',
+    branches: ['feat-x'],
+    fromGroupId: 'default',
+    groupId: 'grp-1',
+    from: 'No project',
+    to: 'v2 Rewrite',
+  });
+
+  assert.equal(legacyMoveGroup.domain, 'worktree');
+
+  if (legacyMoveGroup.action === 'move_to_project') {
+    assert.equal(legacyMoveGroup.workspaceId, 'ws-1');
+  }
 });

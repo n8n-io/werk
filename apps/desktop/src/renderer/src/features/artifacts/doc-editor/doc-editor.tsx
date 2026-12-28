@@ -176,7 +176,10 @@ export function DocEditor({
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
-        heading: {levels: [1, 2, 3, 4, 5, 6]},
+        paragraph: {HTMLAttributes: {dir: 'auto'}},
+        heading: {levels: [1, 2, 3, 4, 5, 6], HTMLAttributes: {dir: 'auto'}},
+        code: {HTMLAttributes: {dir: 'ltr'}},
+        codeBlock: {HTMLAttributes: {dir: 'ltr'}},
         link: {
           openOnClick: false,
           autolink: true,
@@ -509,6 +512,7 @@ export function DocEditor({
                   />
                 </div>
                 <input
+                  dir="auto"
                   type="text"
                   value={imageAlt}
                   onChange={e => setImageAlt(e.target.value)}
@@ -523,7 +527,7 @@ export function DocEditor({
                 />
               </div>
               {imageError && (
-                <p className="type-caption text-danger-ink">{imageError}</p>
+                <p className="type-caption text-error-ink">{imageError}</p>
               )}
             </div>
             <DialogFooter>

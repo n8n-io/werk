@@ -182,3 +182,36 @@ test('read_history supports thread_id to list turns, read a turn, or regex-searc
   assert.equal(curTurn.ok, true);
   assert.match(curTurn.output, /Current thread turn 1/);
 });
+
+test('memory search accepts workspace filter as canonical alias for project', async () => {
+  let receivedProject: string | undefined;
+  const provider = await memoryTools({
+    store: fakeStore([]),
+    threadId: 't_cur',
+    project: {kind: 'workspace', workspaceId: 'ws-1'},
+    searchThreads: async q => {
+      receivedProject = q.project;
+
+      return [
+        {
+          threadId: 't_ws',
+          title: 'Workspace rollout',
+          project: 'My Workspace',
+          updatedAt: '2026-11-10T10:00:00Z',
+          snippet: 'Rollout plan',
+          turn: 1,
+        },
+      ];
+    },
+  });
+
+  const tool = provider.tools.memory!;
+  const res = await tool.run(
+    {action: 'search', workspace: 'My Workspace'},
+    {} as never,
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(receivedProject, 'My Workspace');
+  assert.match(res.output, /Workspace rollout/);
+});

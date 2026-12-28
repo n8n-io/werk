@@ -17,8 +17,8 @@ import {
   BINDINGS,
   BindingBackend,
   type HostBinding,
-  mergeProjectRecord,
-  preserveProjectPaths,
+  mergeWorkspaceRecord,
+  preserveWorkspacePaths,
 } from '../src/data/host-bindings.ts';
 import {MemoryBackend} from '../src/data/memory-backend.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
@@ -67,18 +67,18 @@ test('a checkout of a repository the account already has joins its project on th
     laptop.events,
   );
 
-  await onLaptop.invoke('createProject', {
+  await onLaptop.invoke('createWorkspace', {
     name: 'api',
     sources: [{kind: 'folder', path: mine}],
   });
 
-  const project = laptop.context.store.projects[0]!;
+  const project = laptop.context.store.workspaces[0]!;
   await refreshRepoIdentities(laptop.context.store, project.id);
   onLaptop.close();
   await laptop.dispose(1000);
 
   const desktop = await computer(rows);
-  const theirs = desktop.context.store.projects;
+  const theirs = desktop.context.store.workspaces;
   assert.equal(theirs.length, 1);
   const folder = theirs[0]!.sources[0]!;
   assert.equal(
@@ -93,14 +93,14 @@ test('a checkout of a repository the account already has joins its project on th
     desktop.events,
   );
 
-  await onDesktop.invoke('createProject', {
+  await onDesktop.invoke('createWorkspace', {
     name: 'api copy',
     sources: [{kind: 'folder', path: other}],
   });
 
-  assert.equal(desktop.context.store.projects.length, 1, 'no second project');
-  assert.equal(desktop.context.store.activeProjectId, project.id);
-  const bound = desktop.context.store.projects[0]!.sources[0]!;
+  assert.equal(desktop.context.store.workspaces.length, 1, 'no second project');
+  assert.equal(desktop.context.store.activeWorkspaceId, project.id);
+  const bound = desktop.context.store.workspaces[0]!.sources[0]!;
   assert.equal(bound.kind === 'folder' && bound.path, other);
 
   // Each computer keeps its own folder for the project, and its own selection.
@@ -114,12 +114,12 @@ test('a checkout of a repository the account already has joins its project on th
 
   // A folder of another repository still makes its own project.
   const unrelated = clone('git@github.com:acme/web.git');
-  await onDesktop.invoke('createProject', {
+  await onDesktop.invoke('createWorkspace', {
     name: 'web',
     sources: [{kind: 'folder', path: unrelated}],
   });
 
-  assert.equal(desktop.context.store.projects.length, 2);
+  assert.equal(desktop.context.store.workspaces.length, 2);
 
   onDesktop.close();
   await desktop.dispose(1000);
@@ -129,7 +129,7 @@ test('a checkout of a repository the account already has joins its project on th
 test('only the host that owns a thread writes its conversation', async () => {
   const rows = new MemoryBackend();
   const laptop = await computer(rows);
-  const project = laptop.context.store.createProject({
+  const project = laptop.context.store.createWorkspace({
     name: 'notes',
     sources: [
       {
@@ -141,18 +141,11 @@ test('only the host that owns a thread writes its conversation', async () => {
 
   const thread = laptop.context.store.createThread(project.id, 'Plan', 'm');
   assert.equal(thread.owner?.hostId, laptop.context.store.file.hostId);
-  const entry = {kind: 'step', events: []} as never;
-  await laptop.context.store.appendJournal(thread.id, entry);
   await laptop.dispose(1000);
 
   const desktop = await computer(rows);
   const store = desktop.context.store;
   assert.ok(store.thread(thread.id), 'the desktop sees the thread');
-  await assert.rejects(
-    () => store.appendJournal(thread.id, entry),
-    NotThreadOwner,
-  );
-
   await assert.rejects(
     () => store.saveThread(thread.id, {history: [], events: []}),
     NotThreadOwner,
@@ -165,11 +158,10 @@ test('only the host that owns a thread writes its conversation', async () => {
   }));
 
   assert.equal(fork.owner?.hostId, store.file.hostId);
-  await store.appendJournal(fork.id, entry);
   await desktop.dispose(1000);
 });
 
-test('mergeProjectRecord copies incoming local paths and worktree paths onto unbound slots while keeping existing paths', () => {
+test('mergeWorkspaceRecord copies incoming local paths and worktree paths onto unbound slots while keeping existing paths', () => {
   const existing: {
     id: string;
     sources: {
@@ -214,7 +206,7 @@ test('mergeProjectRecord copies incoming local paths and worktree paths onto unb
     ],
   };
 
-  const merged = mergeProjectRecord(incoming, existing);
+  const merged = mergeWorkspaceRecord(incoming, existing);
   assert.ok(merged);
   assert.equal(merged.sources[0]?.path, '/mac-b/app');
   assert.equal(merged.sources[0]?.repo?.remote, 'https://github.com/acme/app');
@@ -223,7 +215,7 @@ test('mergeProjectRecord copies incoming local paths and worktree paths onto unb
   assert.equal(merged.worktrees?.[0]?.repos[0]?.path, '/mac-b/wt/feat');
 });
 
-test('mergeProjectRecord deduplicates folder sources with the same name across hosts and cleans existing duplicates', () => {
+test('mergeWorkspaceRecord deduplicates folder sources with the same name across hosts and cleans existing duplicates', () => {
   const existing = {
     id: 'p-bot',
     sources: [
@@ -249,7 +241,7 @@ test('mergeProjectRecord deduplicates folder sources with the same name across h
     ],
   };
 
-  const merged = mergeProjectRecord(incoming, existing);
+  const merged = mergeWorkspaceRecord(incoming, existing);
   assert.ok(merged);
   assert.equal(merged.sources.length, 1);
   assert.equal(merged.sources[0]?.id, 's1');
@@ -257,7 +249,7 @@ test('mergeProjectRecord deduplicates folder sources with the same name across h
   assert.equal(merged.sources[0]?.path, '/mac-a/bots/bot-1');
 });
 
-test('preserveProjectPaths deduplicates incoming folder sources and preserves local paths across remapped ids', () => {
+test('preserveWorkspacePaths deduplicates incoming folder sources and preserves local paths across remapped ids', () => {
   const incoming = {
     id: 'p1',
     sources: [
@@ -278,7 +270,7 @@ test('preserveProjectPaths deduplicates incoming folder sources and preserves lo
     ],
   };
 
-  const preserved = preserveProjectPaths(incoming, existing);
+  const preserved = preserveWorkspacePaths(incoming, existing);
   assert.equal(preserved.sources.length, 1);
   assert.equal(preserved.sources[0]?.id, 's1');
   assert.equal(preserved.sources[0]?.path, '/mac-b/rokura');
@@ -286,7 +278,7 @@ test('preserveProjectPaths deduplicates incoming folder sources and preserves lo
 
 test('BindingBackend heals duplicate folder sources on load and rebinds orphaned host bindings when another host collapsed them', async () => {
   const seed = {
-    projects: [
+    workspaces: [
       {
         id: 'p-bot',
         sources: [
@@ -300,14 +292,14 @@ test('BindingBackend heals duplicate folder sources on load and rebinds orphaned
       {
         id: 'host-a:p-bot',
         hostId: 'host-a',
-        projectId: 'p-bot',
+        workspaceId: 'p-bot',
         sources: {s2: '/mac-a/bots/bot-1'},
         worktrees: {},
       },
       {
         id: 'host-b:p-bot',
         hostId: 'host-b',
-        projectId: 'p-bot',
+        workspaceId: 'p-bot',
         sources: {s3: '/mac-b/bots/bot-1'},
         worktrees: {},
       },
@@ -317,7 +309,7 @@ test('BindingBackend heals duplicate folder sources on load and rebinds orphaned
   const rows = new MemoryBackend(seed);
 
   const hostA = new BindingBackend(rows, 'host-a');
-  const loadedA = (await hostA.load('projects')) as {
+  const loadedA = (await hostA.load('workspaces')) as {
     id: string;
     sources: {id: string; name: string; path: string}[];
   }[];
@@ -328,7 +320,7 @@ test('BindingBackend heals duplicate folder sources on load and rebinds orphaned
   ]);
 
   // Underlying account project record is now clean.
-  const rawProjects = (await rows.load('projects')) as {
+  const rawProjects = (await rows.load('workspaces')) as {
     id: string;
     sources: {id: string; name: string}[];
   }[];
@@ -338,7 +330,7 @@ test('BindingBackend heals duplicate folder sources on load and rebinds orphaned
 
   // Host B loads after Host A already cleaned the account record: its orphaned s3 binding rebinds onto s1.
   const hostB = new BindingBackend(rows, 'host-b');
-  const loadedB = (await hostB.load('projects')) as {
+  const loadedB = (await hostB.load('workspaces')) as {
     id: string;
     sources: {id: string; name: string; path: string}[];
   }[];
@@ -433,7 +425,7 @@ test('BindingBackend normalizes legacy n8n Loop worktree and bot paths on load a
 
   try {
     await rows.write({
-      projects: {
+      workspaces: {
         put: [
           {
             id: 'p1',
@@ -457,7 +449,7 @@ test('BindingBackend normalizes legacy n8n Loop worktree and bot paths on load a
           {
             id: 'host-a:p1',
             hostId: 'host-a',
-            projectId: 'p1',
+            workspaceId: 'p1',
             sources: {
               's-repo': '/Users/me/code/api',
               's-bot': join(loopData, 'bots', 'b1'),
@@ -474,7 +466,7 @@ test('BindingBackend normalizes legacy n8n Loop worktree and bot paths on load a
           {
             id: 'host-b:p1',
             hostId: 'host-b',
-            projectId: 'p1',
+            workspaceId: 'p1',
             sources: {
               's-repo': '/Users/other/code/api',
               's-bot': join(loopData, 'bots', 'b1'),
@@ -501,7 +493,7 @@ test('BindingBackend normalizes legacy n8n Loop worktree and bot paths on load a
       werkData,
     );
 
-    const projects = (await backend.load('projects')) as {
+    const projects = (await backend.load('workspaces')) as {
       id: string;
       sources: {id: string; path: string}[];
       worktrees: {id: string; repos: {repoRoot: string; path: string}[]}[];
@@ -547,7 +539,7 @@ test('BindingBackend retries persisting normalized legacy bindings after a trans
 
   try {
     await inner.write({
-      projects: {
+      workspaces: {
         put: [{id: 'p1', sources: [{id: 's-bot', kind: 'folder'}]}],
         delete: [],
       },
@@ -556,7 +548,7 @@ test('BindingBackend retries persisting normalized legacy bindings after a trans
           {
             id: 'host-a:p1',
             hostId: 'host-a',
-            projectId: 'p1',
+            workspaceId: 'p1',
             sources: {'s-bot': join(loopData, 'bots', 'b1')},
             worktrees: {},
           },
@@ -590,7 +582,7 @@ test('BindingBackend retries persisting normalized legacy bindings after a trans
     );
 
     // First load normalizes in memory even though persist fails.
-    const first = (await backend.load('projects')) as {
+    const first = (await backend.load('workspaces')) as {
       sources: {path: string}[];
     }[];
 
@@ -602,7 +594,7 @@ test('BindingBackend retries persisting normalized legacy bindings after a trans
     );
 
     // Second load retries and persists.
-    await backend.load('projects');
+    await backend.load('workspaces');
     assert.equal(writeCalls, 2);
     assert.equal(
       ((await inner.load(BINDINGS)) as HostBinding[])[0]!.sources['s-bot'],
@@ -610,7 +602,7 @@ test('BindingBackend retries persisting normalized legacy bindings after a trans
     );
 
     // Third load sees nothing left to rewrite.
-    await backend.load('projects');
+    await backend.load('workspaces');
     assert.equal(writeCalls, 2);
   } finally {
     rmSync(base, {recursive: true, force: true});

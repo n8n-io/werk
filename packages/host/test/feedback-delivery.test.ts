@@ -353,7 +353,7 @@ describe('feedbackHandlers', () => {
           problems: [],
         }),
       },
-      store: {projects: [{id: 'p1'}], threads: [{id: 't1'}, {id: 't2'}]},
+      store: {workspaces: [{id: 'p1'}], threads: [{id: 't1'}, {id: 't2'}]},
     } as unknown as AppContext;
 
     const handlers = feedbackHandlers(ctx, {});

@@ -19,6 +19,7 @@ import {
   closeUnansweredCalls,
   Session,
   type Tool,
+  tools as builtinTools,
 } from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -28,6 +29,7 @@ test("checkpoints after every step rebuild exactly the session's history", async
   writeFileSync(path.join(dir, 'b.txt'), 'beta\n');
   const checkpoints: Checkpoint[] = [];
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         callsStep(
@@ -174,6 +176,7 @@ test('a cancelled turn keeps finished results and tells the model which calls we
 
   const events: CoreEvent[] = [];
   const session: Session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [callsStep(['list_files', {}, 'c1'], ['hang', {}, 'c2'])],
     }),

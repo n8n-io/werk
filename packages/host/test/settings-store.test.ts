@@ -827,6 +827,87 @@ test('a custom model keeps the price it was given, which can be changed or clear
   assert.equal(summary('openai/gpt-5.5').price, null);
 });
 
+test("a discovered model is priced only from its connection's current listing, never a price saved from an earlier one", async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const {modelPrice} = await import('../src/model-price.ts');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const store = await SettingsStore.open(env);
+  const id = store.addCredential(
+    {
+      name: 'LiteLLM',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: 'https://litellm-a.example.com/v1',
+      apiKey: 'k',
+    },
+    providers,
+  );
+
+  const listed = (cost?: {input: number; output: number}) => ({
+    id: 'house-alias',
+    name: 'house-alias',
+    providerId: 'custom',
+    contextWindow: 100_000,
+    maxOutput: 0,
+    reasoning: null,
+    releaseDate: '',
+    input: [],
+    ...(cost && {cost}),
+  });
+
+  const discover = (cost?: {input: number; output: number}) =>
+    store.setDiscoveredModels(
+      id,
+      [listed(cost)],
+      store.credentialDiscoveryTarget(id)!.fingerprint,
+    );
+
+  discover({input: 2.5, output: 10});
+  const [model] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        credentialId: id,
+        providerId: 'custom',
+        modelId: 'house-alias',
+      },
+    ],
+    catalog,
+  );
+
+  const price = () => modelPrice(catalog, store.model(model!)!);
+  assert.deepEqual(price(), {input: 2.5, output: 10});
+
+  // Pointed at another endpoint serving the same alias without a price, the old rates don't carry over.
+  store.updateCredential(id, {
+    baseURL: 'https://litellm-b.example.com/v1',
+    apiKey: 'k2',
+  });
+
+  assert.equal(price(), null);
+  discover();
+  assert.equal(price(), null);
+
+  // Nor after a restart, whatever was saved with the model.
+  await store.flush();
+  const reopened = await SettingsStore.open(env);
+  assert.equal(modelPrice(catalog, reopened.model(model!)!), null);
+
+  // A new listing with rates prices it again.
+  discover({input: 1, output: 4});
+  assert.deepEqual(price(), {input: 1, output: 4});
+});
+
 test('an unreadable settings or auth file is set aside, not overwritten by the next save', async () => {
   const {SettingsStore} = await load();
   const own = mkdtempSync(path.join(tmpdir(), 'loop-settings-corrupt-'));
@@ -2682,7 +2763,7 @@ test('credentialProbe picks the latest everyday OpenAI model instead of gpt-5.5 
 
     const probe = store.credentialProbe(chatgptId, catalog);
     assert.ok(probe);
-    assert.equal(probe.config.modelId, 'gpt-6.3-astra');
+    assert.equal(probe.config.modelId, 'gpt-6-luna');
   } finally {
     rmSync(tmp, {recursive: true, force: true});
   }
@@ -2775,6 +2856,7 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-6-sol'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-5.6-luna'), true);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.3-codex'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra-healthcare'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.6'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.5'), false);

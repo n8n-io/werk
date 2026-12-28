@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {CloudIcon, GitBranchIcon, GitForkIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
@@ -8,7 +8,7 @@ import type {ReactNode} from 'react';
  */
 export function threadPlace(
   thread: Pick<ThreadSummary, 'worktreeId' | 'placement'>,
-  project: Project | undefined,
+  project: Workspace | undefined,
   localBranch: string | null,
   cloudBranch: string | null = null,
 ): {icon: ReactNode; label: string} | null {

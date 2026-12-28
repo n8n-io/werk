@@ -1,16 +1,22 @@
-import type {MessageIntent} from '@n8n-werk/protocol';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {
+  MAX_ATTACHMENTS,
+  type MessageIntent,
+  parseConfirmAnswer,
+  type ScratchpadLinkTarget,
+} from '@n8n-werk/protocol';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {ModRenderContext} from '@n8n-werk/protocol/host-api/mods';
 import type {
   BranchPr,
   ChangeStage,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 import {
+  BotIcon,
   CircleAlertIcon,
   FileDiffIcon,
   GaugeIcon,
@@ -23,7 +29,7 @@ import {
   PanelTopIcon,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import type {CSSProperties, ReactNode} from 'react';
+import type {CSSProperties, ReactNode, SetStateAction} from 'react';
 import {flushSync} from 'react-dom';
 
 import {AppContextMenu} from '@/components/app-context-menu';
@@ -49,6 +55,7 @@ import {
   botPeers,
   BotRequestsScope,
   BotsOverviewNav,
+  BotsOverviewPages,
   confirmDeleteBot,
   FoldersPanel,
   lastBot,
@@ -59,9 +66,9 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
-import {computeBotWaitingMap} from '@/features/bots/bot-tree';
-import {BrowserPeek} from '@/features/browser/browser-peek';
-import {isBrowserTabId} from '@/features/browser/browser-tabs';
+import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {countRelayedAsks} from '@/features/browser/agent-ask';
+import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
   ChangesBar,
@@ -112,8 +119,11 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
+import {clearFreshWorktree} from '@/features/composer/fresh-worktree';
 import {
+  fillDraft,
   keptDrafts,
+  replaceDraft,
   resetNewThread,
   useHasDraft,
 } from '@/features/composer/kept-drafts';
@@ -126,7 +136,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {useFeatureFlag} from '@/features/feature-flags';
+import {FEATURE_FLAGS, useFeatureFlag} from '@/features/feature-flags';
 import {
   FeedbackDialog,
   openFeedback,
@@ -150,7 +160,9 @@ import {
   useMentionApps,
 } from '@/features/mentions';
 import {
+  isModEnabledForWorkspace,
   ModComposerBanner,
+  modIcon,
   ModRightSidebar,
   ModUiContext,
   openModTab,
@@ -160,6 +172,7 @@ import {
   useModUi,
 } from '@/features/mods';
 import {ModPromptDialog} from '@/features/mods/mod-prompt-dialog';
+import {ModRailSidebar} from '@/features/mods/mod-rail-sidebar';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -172,7 +185,6 @@ import {
   type TabDrag,
   usePaneLayout,
 } from '@/features/panes';
-import type {ProjectTabId} from '@/features/projects';
 import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
@@ -205,6 +217,8 @@ import {
 import {useSkills} from '@/features/skills';
 import {
   ArchivedThreadBar,
+  type NewTabMenuProps,
+  type OpenTabChoice,
   type PaneAction,
   pinnedFirst,
   type StripPage,
@@ -222,9 +236,14 @@ import {
   openImport,
 } from '@/features/thread-bundle';
 import {
+  clearPinnedTask,
+  formatPinnedTaskMessage,
+  setPinnedTask,
+  TaskDraftPin,
   TodoRightSidebar,
   TodosNav,
   type TodosView,
+  usePinnedTask,
   useTodos,
 } from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
@@ -255,13 +274,19 @@ import {
   useGroupPage,
   useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
-import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
+import type {ProjectTabId} from '@/features/workspaces';
+import {
+  archiveThreads,
+  markDraftSent,
+  useArchiveWorkspace,
+} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {
   clearSteppedSidebarRow,
   COMPOSER_INPUT,
   focusComposerIn,
+  hasFocusProtectedOverlay,
   isSteppedSidebarRowFocused,
   isSteppingSidebarRow,
   paneContentOf,
@@ -269,6 +294,7 @@ import {
 import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
+  subscriptionSignIn,
   local as localApi,
   NEW_THREAD_EVENT,
   OPEN_BOARD_EVENT,
@@ -287,14 +313,18 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
-import {useRailBots} from '@/lib/rail-bots';
 import {useRailNames} from '@/lib/rail-names';
+import {
+  getPinnedWorkspaces,
+  orderProjectsWithPins,
+} from '@/lib/rail-workspaces';
 import {telemetry} from '@/lib/telemetry';
 import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
+import {WebLinkContext} from '@/lib/web-link-context';
 
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
@@ -304,18 +334,24 @@ import type {PanelShortcut} from './panel-shortcut';
 import {
   BAR_POSITIONS,
   type BarPosition,
-  BOT_PANEL_TABS,
   type BotPanelTab,
+  fitMinPanelWidth,
+  fitPanelDock,
   fitPanelHeight,
+  fitPanelWidth,
+  isBotPanelTab,
+  modPanelSurface,
   modPanelTabId,
   PANEL_DOCKS,
   isModPanelTab,
   PANEL_TABS,
   type PanelDock,
   type PanelTab,
+  resolveBotPanelTab,
   resolvePanelTab,
   usePanelHeight,
   usePanelWidth,
+  visibleBotPanelTabs,
   visiblePanelTabs,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
@@ -323,6 +359,7 @@ import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
 import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
+import {useAgentPanes} from './use-agent-panes';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
 import {useCheckoutGit} from './use-checkout-git';
@@ -348,16 +385,17 @@ import {
 import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
+import {useWebLinkOpener} from './use-web-link-opener';
 import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
-function paletteNames(projects: Project[]) {
+function paletteNames(projects: Workspace[]) {
   const byId = new Map(projects.map(p => [p.id, p]));
   const branches = new Map<string, string>();
 
   return {
     projectName: (id: string) => byId.get(id)?.name,
     placeName: (thread: ThreadSummary) => {
-      const project = byId.get(thread.projectId);
+      const project = byId.get(thread.workspaceId);
       if (!project) return undefined;
       if (thread.worktreeId)
         return project.worktrees.find(w => w.id === thread.worktreeId)?.name;
@@ -390,22 +428,34 @@ export function App() {
   const isMobile = useIsMobile();
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [mobileBotSheetOpen, setMobileBotSheetOpen] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
   const [view, dispatch] = useView();
-  const rail = coverOf(view, 'rail');
+  const front = frontCover(view);
+  // Usage keeps the page underneath in the stack so closing it returns there, but only Usage is visible meanwhile.
+  const usageInFront = front?.kind === 'usage';
+  const railCover = coverOf(view, 'rail');
+  const rail = usageInFront ? undefined : railCover;
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
-  const showBotsInRail = useRailBots();
-  const showingBots = showBotsInRail && rail?.page === 'bots';
+  const showingBots = rail?.page === 'bots';
+  const showingThreads = rail?.page === 'threads';
   const showingMemory = rail?.page === 'memory';
   const showingScratchpad = rail?.page === 'scratchpad';
   const scratchpad = useScratchpad(showingScratchpad);
+  const openScratchpadTarget = useStableCallback(
+    (target: ScratchpadLinkTarget) => {
+      scratchpad.openTarget(target);
+      dispatch({type: 'cover', cover: {kind: 'rail', page: 'scratchpad'}});
+    },
+  );
+
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
-  const editor = coverOf(view, 'project')?.editor;
+  const editor = usageInFront ? undefined : coverOf(view, 'workspace')?.editor;
   // The thread's open pages: the one in front, and code review kept open under another.
   const pageOf = <K extends ThreadPage['kind']>(kind: K) =>
     [view.page, view.under].find(
@@ -446,10 +496,11 @@ export function App() {
   const voiceControlOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
+  const availableSettingsTabs = useSettingsTabs();
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
-    useSettingsTabs(),
+    availableSettingsTabs,
     'flags',
   );
 
@@ -466,6 +517,11 @@ export function App() {
     isNullableString,
   );
 
+  const [settingsSection, setSettingsSection] = useState<string | null>(null);
+  const [updatesSource, setUpdatesSource] = useState<
+    'navbar' | 'notice' | 'settings'
+  >('settings');
+
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
     'rokura.memoryView',
     'scope:user',
@@ -474,8 +530,15 @@ export function App() {
   );
 
   const [contextOpen, setContextOpen] = useState(false);
-  // A finished browser task's panel the user closed; a new task shows again.
-  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
+  // Finished browser tasks' panels the user closed; new tasks show again.
+  const [hiddenAskIds, setHiddenAskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const dismissAsk = useCallback((id: string) => {
+    setHiddenAskIds(prev => (prev.has(id) ? prev : new Set([...prev, id])));
+  }, []);
+
   // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
   const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
@@ -546,6 +609,29 @@ export function App() {
     oneOf(PANEL_DOCKS),
   );
 
+  // The rail and, when it's open, the sidebar: what the page and the panel can't use.
+  const leftWidth = railWidth + (isSidebarOpen('main') ? sidebarDrawnWidth : 0);
+  const panelDrawnDock = useWindowWidth(windowWidth =>
+    fitPanelDock(panelDock, windowWidth, leftWidth),
+  );
+
+  // With room only at the bottom, there's nowhere to move it to.
+  const canMovePanel = useWindowWidth(
+    windowWidth => fitPanelDock('right', windowWidth, leftWidth) === 'right',
+  );
+
+  const panelDrawnWidth = useWindowWidth(windowWidth =>
+    fitPanelWidth(panelWidth.width, windowWidth, leftWidth),
+  );
+
+  const todoPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 320, windowWidth, leftWidth),
+  );
+
+  const modPanelDrawnWidth = useWindowWidth(windowWidth =>
+    fitMinPanelWidth(panelDrawnWidth, 340, windowWidth, leftWidth),
+  );
+
   const panelHeight = usePanelHeight();
   // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
   const panelDrawnHeight = useWindowHeight(windowHeight =>
@@ -566,11 +652,11 @@ export function App() {
     isBoolean,
   );
 
-  // Beside the requests, the folders the bot works in.
+  // Beside the requests, the folders the bot works in and the panels mods add to bot chats.
   const [botPanelTab, setBotPanelTab] = useStoredState<BotPanelTab>(
     'rokura.bot.panel.tab',
     'requests',
-    oneOf(BOT_PANEL_TABS),
+    isBotPanelTab,
   );
 
   // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
@@ -677,7 +763,7 @@ export function App() {
 
       if (
         artifactsAfterSwitch.current &&
-        artifactsAfterSwitch.current === info.projectId
+        artifactsAfterSwitch.current === info.workspaceId
       ) {
         artifactsAfterSwitch.current = null;
         dispatch({type: 'open-page', page: {kind: 'new-artifact'}});
@@ -685,7 +771,7 @@ export function App() {
 
       if (
         prReviewAfterSwitch.current &&
-        prReviewAfterSwitch.current === info.projectId
+        prReviewAfterSwitch.current === info.workspaceId
       ) {
         prReviewAfterSwitch.current = null;
         setSavedChangesScope('branch');
@@ -712,7 +798,7 @@ export function App() {
   );
 
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
-  const botProjectIds = useBotProjectIds(botsView, workspace?.projects);
+  const botProjectIds = useBotProjectIds(botsView, workspace?.workspaces);
   // Bots' places and conversations live under Bots, not in the project lists. Kept from one render to the next, so the
   // sidebar's lists re-render when the workspace changes and not with every update of the transcript.
   const listed = useMemo(
@@ -721,9 +807,11 @@ export function App() {
         ? workspace
         : {
             ...workspace,
-            projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+            workspaces: workspace.workspaces.filter(
+              p => !botProjectIds.has(p.id),
+            ),
             threads: workspace.threads.filter(
-              t => !botProjectIds.has(t.projectId),
+              t => !botProjectIds.has(t.workspaceId),
             ),
           },
     [workspace, botProjectIds],
@@ -734,7 +822,7 @@ export function App() {
     () =>
       listed && {
         ...listed,
-        activeProjectId: null,
+        activeWorkspaceId: null,
         activeThreadId: null,
         overview: false,
         board: false,
@@ -752,14 +840,14 @@ export function App() {
     for (const t of workspace?.threads ?? []) {
       if (t.archivedAt || t.reviewOf || t.privateTo) continue;
 
-      if (botProjectIds.has(t.projectId)) {
+      if (botProjectIds.has(t.workspaceId)) {
         ofBots.push(t);
         continue;
       }
 
-      const list = byProject.get(t.projectId);
+      const list = byProject.get(t.workspaceId);
       if (list) list.push(t);
-      else byProject.set(t.projectId, [t]);
+      else byProject.set(t.workspaceId, [t]);
     }
 
     return {threadsByProject: byProject, botThreads: ofBots};
@@ -767,10 +855,14 @@ export function App() {
 
   const draftPlace = useMemo(
     () =>
-      session?.projectId && !session.threadId
-        ? {projectId: session.projectId, worktreeId: placeWorktreeId, placement}
+      session?.workspaceId && !session.threadId
+        ? {
+            workspaceId: session.workspaceId,
+            worktreeId: placeWorktreeId,
+            placement,
+          }
         : null,
-    [session?.projectId, session?.threadId, placeWorktreeId, placement],
+    [session?.workspaceId, session?.threadId, placeWorktreeId, placement],
   );
 
   const column = useSidebarSection(
@@ -783,16 +875,10 @@ export function App() {
   const activeThreadIsBot = Boolean(
     workspace?.activeThreadId &&
     workspace.threads.some(
-      t => t.id === workspace.activeThreadId && botProjectIds.has(t.projectId),
+      t =>
+        t.id === workspace.activeThreadId && botProjectIds.has(t.workspaceId),
     ),
   );
-
-  // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
-  useEffect(() => {
-    if (showBotsInRail) return;
-    if (column.bots) column.leaveBots();
-    if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
-  }, [showBotsInRail, column, rail?.page, dispatch]);
 
   const isBotHubOpen = coverOf(view, 'hub')?.hub.page === 'bot';
   // Leaving Bots (e.g. via Back, even through Settings → Bots → Back → Back) over a non-bot conversation gives the
@@ -802,15 +888,15 @@ export function App() {
       workspace !== null &&
       botsView !== null &&
       column.bots &&
-      !rail &&
+      !railCover &&
       !isBotHubOpen &&
       !activeThreadIsBot
     ) {
       column.leaveBots();
     }
-  }, [workspace, botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
+  }, [workspace, botsView, column, railCover, isBotHubOpen, activeThreadIsBot]);
 
-  const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
+  const sidebarView = column.bots
     ? 'bots'
     : column.section.kind === 'home'
       ? 'recent'
@@ -821,9 +907,9 @@ export function App() {
   }, [sidebarView]);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
-  const blankKey = session?.projectId
+  const blankKey = session?.workspaceId
     ? newThreadKey(
-        session.projectId,
+        session.workspaceId,
         placeWorktreeId,
         placement,
         session.threadId ? null : (workspace?.activeDraftParentId ?? null),
@@ -833,8 +919,11 @@ export function App() {
 
   const send: typeof sendMessage = useCallback(
     (...args) => {
-      if (blankKey && !session?.threadId)
+      if (blankKey && !session?.threadId) {
         startedFrom.current = {key: blankKey, at: Date.now()};
+        // Its row in the sidebar holds still until the thread it becomes takes its place.
+        markDraftSent(blankKey);
+      }
 
       return sendMessage(...args);
     },
@@ -856,6 +945,11 @@ export function App() {
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
   const hasComposerDraft = useHasDraft(draftKey);
+  const pinnedTask = usePinnedTask(draftKey);
+  const pendingTaskLinkRef = useRef<{
+    key: string;
+    task: NonNullable<typeof pinnedTask>;
+  } | null>(null);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -864,20 +958,20 @@ export function App() {
   const mentionApps = useMentionApps();
   const mentionDirectory = useMemo(
     (): MentionDirectory =>
-      workspace
+      listed
         ? {
             bots: botsView?.bots ?? [],
-            projects: workspace.projects,
-            threads: workspace.threads,
+            projects: listed.workspaces,
+            threads: listed.threads,
             apps: mentionApps,
           }
         : EMPTY_DIRECTORY,
-    [workspace, botsView?.bots, mentionApps],
+    [listed, botsView?.bots, mentionApps],
   );
 
-  const projectId = session?.projectId ?? null;
+  const workspaceId = session?.workspaceId ?? null;
   useGroupNavigation(workspace, projectsOn);
-  const currentProject = workspace?.projects.find(p => p.id === projectId);
+  const currentProject = workspace?.workspaces.find(p => p.id === workspaceId);
   const thread = workspace?.threads.find(t => t.id === session?.threadId);
   const rawGroupPage = useGroupPage(currentProject?.id);
   const groupPage = projectsOn ? rawGroupPage : null;
@@ -914,13 +1008,13 @@ export function App() {
 
   const usage = useUsage(workspace, showUsage);
   const memoryProjects = useMemo(
-    () => workspace?.projects ?? [],
-    [workspace?.projects],
+    () => listed?.workspaces ?? [],
+    [listed?.workspaces],
   );
 
   const memory = useMemory({
     projects: memoryProjects,
-    projectId: session?.projectId ?? null,
+    workspaceId: session?.workspaceId ?? null,
     active: showingMemory,
   });
 
@@ -1002,7 +1096,7 @@ export function App() {
   const cloudHere = cloudThread || placement === 'cloud';
   // A synced desktop thread viewed on a cloud-only host is read-only (no sandbox, no edits, no sends).
   const readOnlyLocal =
-    where.localOnCloud && !(projectId && botProjectIds.has(projectId));
+    where.localOnCloud && !(workspaceId && botProjectIds.has(workspaceId));
 
   // Terminals for this checkout: on the cloud machine from any app, on this computer only in the desktop app.
   const shells = readOnlyLocal ? null : terminals(placement);
@@ -1046,27 +1140,182 @@ export function App() {
       ? workspace?.threads.find(t => t.id === threadId)
       : undefined;
 
-  // The open thread again, for the Issue tab, while it's linked to an issue.
-  const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
+  // The bot whose conversation is open, if one is.
+  const openBotOf =
+    thread && botProjectIds.has(thread.workspaceId)
+      ? botsView?.bots.find(b => b.threadId === thread.id)
+      : undefined;
+
+  // The open thread again, for the Issue/Task tab, while it's linked to any issue or task.
+  const issueThread =
+    scheduleThread &&
+    (scheduleThread.issue?.id ||
+      (scheduleThread.links?.some(l => !l.unlinked) ?? false))
+      ? scheduleThread
+      : null;
+
+  const currentFrontCover = frontCover(view);
+  const activeWorkspaceId = currentProject?.id ?? null;
+
+  // A bot can be listed in only some workspaces' sidebars; Bots in the rail always lists every one. The column's
+  // workspace decides, not the open thread's, so a bot's own conversation (in its own place) keeps the same list.
+  const sidebarWorkspaceId =
+    column.section.kind === 'workspace' ? column.section.workspaceId : null;
+
+  const sidebarBots = useMemo(
+    () =>
+      botsInWorkspace(
+        botsView?.bots ?? [],
+        sidebarWorkspaceId,
+        new Set((listed ?? workspace)?.workspaces.map(w => w.id)),
+      ),
+    [botsView?.bots, sidebarWorkspaceId, listed, workspace],
+  );
+
+  const workspaceModPanels = useMemo(
+    () =>
+      modUi.snapshot.panels.filter(p =>
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModRailPages = useMemo(
+    () =>
+      modUi.snapshot.railPages.filter(p =>
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModArtifacts = useMemo(
+    () =>
+      (modUi.snapshot.artifacts ?? []).filter(a =>
+        isModEnabledForWorkspace(modUi.snapshot, a.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModCommands = useMemo(
+    () =>
+      modUi.snapshot.commands.filter(c =>
+        isModEnabledForWorkspace(modUi.snapshot, c.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const railCoverForPanels =
+    currentFrontCover?.kind === 'mod' ? currentFrontCover : null;
+
+  const activeModRailForPanels = railCoverForPanels
+    ? (workspaceModRailPages.find(
+        p =>
+          p.modId === railCoverForPanels.modId &&
+          p.id === railCoverForPanels.pageId,
+      ) ?? null)
+    : null;
 
   const shownPanelTabs = visiblePanelTabs(
     workspaceHasGit,
     scheduleThread !== undefined,
     issueThread !== null,
-    modUi.snapshot.panels,
+    workspaceModPanels,
     Boolean(
       projectsOn &&
       currentProject &&
       workspaceHasGit &&
-      !usesProjectThreads(currentProject),
+      !usesWorkspaceThreads(currentProject),
     ),
+    activeModRailForPanels
+      ? {modId: activeModRailForPanels.modId, id: activeModRailForPanels.id}
+      : null,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
 
-  const openableModPanels = modUi.snapshot.panels.filter(p =>
-    shownPanelTabs.includes(modPanelTabId(p.modId, p.id)),
+  const shownBotPanelTabs = visibleBotPanelTabs(
+    workspaceHasGit,
+    workspaceModPanels,
   );
+
+  const activeBotPanelTab = resolveBotPanelTab(botPanelTab, shownBotPanelTabs);
+
+  // Whether the panel in front is a bot chat's. A mod's page over the chat has a panel of its own.
+  const botPanelInFront = Boolean(openBotOf) && !activeModRailForPanels;
+  const frontPanelTabs: readonly (PanelTab | BotPanelTab)[] = botPanelInFront
+    ? shownBotPanelTabs
+    : shownPanelTabs;
+
+  const openableModPanels = workspaceModPanels.filter(p =>
+    frontPanelTabs.includes(modPanelTabId(p.modId, p.id)),
+  );
+
+  // A thread a mod asked to open that isn't in front yet, so what it does to the panel right after goes with that thread.
+  const modOpeningThread = useRef<string | null>(null);
+  useEffect(() => {
+    modOpeningThread.current = null;
+  }, [threadId]);
+
+  const isBotChat = (id: string | null) =>
+    Boolean(botsView?.bots.some(b => b.threadId === id));
+
+  const targetWorkspaceForOpening = () => {
+    const opening = modOpeningThread.current;
+    if (!opening) return activeWorkspaceId;
+
+    return (
+      workspace?.threads.find(t => t.id === opening)?.workspaceId ??
+      botsView?.bots.find(b => b.threadId === opening)?.workspaceId ??
+      activeWorkspaceId
+    );
+  };
+
+  /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
+  const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
+    (bot ? setMobileBotSheetOpen : setMobileToolsOpen)(next);
+    (bot ? setMobileToolsOpen : setMobileBotSheetOpen)(false);
+  };
+
+  /** Opens or closes the panel in front, or of the thread a mod is opening: a thread's, or a bot chat's. */
+  const setFrontPanelOpen = (next: SetStateAction<boolean>) => {
+    const opening = modOpeningThread.current;
+    const bot = opening ? isBotChat(opening) : botPanelInFront;
+
+    if (isMobile) setMobileSheet(bot, next);
+    else (bot ? setRequestsOpen : setPanelOpen)(next);
+  };
+
+  /** Brings a mod's panel to the front of the conversation it shows in. */
+  const showModPanel = (modId: string, panelId: string) => {
+    const targetWorkspaceId = targetWorkspaceForOpening();
+    const panel = modUi.snapshot.panels.find(
+      p =>
+        p.modId === modId &&
+        p.id === panelId &&
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, targetWorkspaceId),
+    );
+
+    if (!panel) return;
+
+    const tab = modPanelTabId(modId, panelId);
+    const open = isBotChat(modOpeningThread.current ?? threadId)
+      ? 'bot'
+      : 'thread';
+
+    const surface = panel?.railPage ? 'thread' : modPanelSurface(panel, open);
+
+    if (surface === 'bot') {
+      setBotPanelTab(tab);
+      setRequestsOpen(true);
+    } else {
+      setPanelTab(tab);
+      setPanelOpen(true);
+    }
+
+    // The mobile sheets don't wait for the conversation they belong to, so only the one in front opens.
+    if (isMobile && (panel?.railPage || surface === open))
+      setMobileSheet(surface === 'bot', true);
+  };
 
   const reviewBehind = !pageInFront('changes');
   useEffect(() => {
@@ -1079,17 +1328,24 @@ export function App() {
     else openReviews.current.delete(threadId);
   }, [threadId, showChanges, reviewBehind, reviewMode]);
 
+  const onAgentBrowserOpenRef = useRef<((id: string) => void) | null>(null);
+  const handleAgentBrowserOpen = useCallback((id: string) => {
+    onAgentBrowserOpenRef.current?.(id);
+  }, []);
+
   const tabs = useThreadTabs({
     threadId,
     explorerKey,
     place,
     placeKnown: where.known && place !== null,
-    projectId,
+    workspaceId,
     worktreeId: placeWorktreeId,
     artifacts,
+    modArtifacts: workspaceModArtifacts,
     items: transcript.items,
     running: transcript.running,
     setActiveTabId,
+    onAgentBrowserOpen: handleAgentBrowserOpen,
   });
 
   const {
@@ -1165,7 +1421,8 @@ export function App() {
   // strip it was in, or nowhere. It goes to the composer, as a tab that moves takes it into its own panel.
   const chatMoved = panes.refocusing === CHAT;
   useEffect(() => {
-    if (chatMoved) focusComposerIn(chatBox.current);
+    if (chatMoved && !hasFocusProtectedOverlay())
+      focusComposerIn(chatBox.current);
   }, [chatMoved]);
 
   // A press inside a frame (an artifact's page, an HTML or PDF preview) never reaches this document, so its pane
@@ -1268,7 +1525,7 @@ export function App() {
       thread &&
       started.key ===
         newThreadKey(
-          thread.projectId,
+          thread.workspaceId,
           thread.worktreeId ?? null,
           thread.placement ?? 'local',
           thread.startedBy ?? null,
@@ -1279,6 +1536,19 @@ export function App() {
       adoptTabs(started.key, threadId);
       adoptPanes(started.key, threadId);
       adoptMarks(started.key, threadId);
+
+      const pendingTask = pendingTaskLinkRef.current;
+
+      if (pendingTask && pendingTask.key === started.key) {
+        pendingTaskLinkRef.current = null;
+        void host
+          .linkThreadTask(threadId, {
+            source: pendingTask.task.source,
+            ref: pendingTask.task.id,
+            ...(pendingTask.task.key ? {key: pendingTask.task.key} : {}),
+          })
+          .catch(() => {});
+      }
     }
     // Once per thread shown; the tabs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1304,6 +1574,14 @@ export function App() {
     },
     [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
   );
+
+  const leavePage = useCallback(() => dispatch({type: 'leave'}), [dispatch]);
+  const openWebLink = useWebLinkOpener({
+    canOpenTab: Boolean(local && threadId),
+    modPageOpen: frontCover(view)?.kind === 'mod',
+    leavePage,
+    openTab: openInBrowserTab,
+  });
 
   const activeLocalThread = useLatest(
     local && !cloudHere && workspace?.activeThreadId === threadId
@@ -1355,11 +1633,14 @@ export function App() {
   );
 
   const modUiValue = useMemo(
-    () => ({...modUi, openBrowserTab: openModBrowserTab}),
-    [modUi, openModBrowserTab],
+    () => ({
+      ...modUi,
+      activeWorkspaceId,
+      openBrowserTab: openModBrowserTab,
+    }),
+    [modUi, activeWorkspaceId, openModBrowserTab],
   );
 
-  const front = frontCover(view);
   // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
   const overviewOpen =
     Boolean(currentProject && workspace?.overview) && !session?.threadId;
@@ -1412,7 +1693,7 @@ export function App() {
       return;
 
     const focus = () => {
-      if (isSteppedSidebarRowFocused()) return;
+      if (isSteppedSidebarRowFocused() || hasFocusProtectedOverlay()) return;
       const box = chatBox.current;
       const at = document.activeElement;
       if (
@@ -1505,6 +1786,7 @@ export function App() {
         local && threadId && showingThreadArea
           ? (url, split) => void openInBrowserTab(url, false, split)
           : undefined,
+      openScratchpad: openScratchpadTarget,
     }),
     [
       threadId,
@@ -1527,6 +1809,7 @@ export function App() {
       local,
       showingThreadArea,
       openInBrowserTab,
+      openScratchpadTarget,
     ],
   );
 
@@ -1596,16 +1879,23 @@ export function App() {
 
   const warnShared = Boolean(currentProject?.warnSharedCommits);
   // What git works on: the thread, or before a new thread starts, the checkout it will work in.
-  const draftProjectId = threadId ? null : session?.projectId;
+  const draftProjectId = threadId ? null : session?.workspaceId;
   const gitAt = useMemo<Checkout | null>(
     () =>
       readOnlyLocal
         ? null
         : (threadId ??
-          (draftProjectId && !cloudHere
-            ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
+          (draftProjectId && !cloudHere && where.validWorktree
+            ? {workspaceId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
-    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
+    [
+      readOnlyLocal,
+      threadId,
+      draftProjectId,
+      cloudHere,
+      where.validWorktree,
+      placeWorktreeId,
+    ],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -1643,7 +1933,7 @@ export function App() {
   const branchCheckoutKey = gitAt
     ? typeof gitAt === 'string'
       ? `thread:${gitAt}`
-      : `place:${gitAt.projectId}:${gitAt.worktreeId ?? ''}`
+      : `place:${gitAt.workspaceId}:${gitAt.worktreeId ?? ''}`
     : null;
 
   const {log: branchLog, pr: branchPr} = useBranchComparison(
@@ -1699,7 +1989,7 @@ export function App() {
     [effectiveChangesScope, branchLog?.base, branchLog?.head],
   );
 
-  const diffs = useFileDiffs(
+  const {diffs, ready: diffsReady} = useFileDiffs(
     readOnlyLocal
       ? null
       : (session?.threadId ?? (activeDiffScope ? gitAt : null)),
@@ -1720,6 +2010,7 @@ export function App() {
       [effectiveChangesScope, branchChanges, changes],
     ),
     activeDiffScope,
+    diffsReady,
   );
 
   const review = reviewState.comments;
@@ -1741,9 +2032,9 @@ export function App() {
 
   // A project page closes when its project is removed.
   useEffect(() => {
-    if (!workspace || !editor?.projectId) return;
-    if (!workspace.projects.some(p => p.id === editor.projectId))
-      dispatch({type: 'uncover', kind: 'project'});
+    if (!workspace || !editor?.workspaceId) return;
+    if (!workspace.workspaces.some(p => p.id === editor.workspaceId))
+      dispatch({type: 'uncover', kind: 'workspace'});
   }, [workspace, editor, dispatch]);
 
   const navHistoryRef = useRef<ReturnType<typeof useNavHistory> | null>(null);
@@ -1754,12 +2045,12 @@ export function App() {
       thread: session?.threadId ?? null,
       overview:
         workspace?.overview && !session?.threadId
-          ? (workspace.activeProjectId ?? null)
+          ? (workspace.activeWorkspaceId ?? null)
           : null,
       groupId: overviewOpen && groupPage ? overviewGroup.id : null,
       board:
         boardOn && workspace?.board && !session?.threadId
-          ? (workspace.activeProjectId ?? null)
+          ? (workspace.activeWorkspaceId ?? null)
           : null,
       view,
       settingsTab,
@@ -1769,10 +2060,7 @@ export function App() {
     },
     (l: NavLocation) => {
       const tab = l.view.tab;
-      const projectEditor = coverOf(l.view, 'project')?.editor;
-      const railPage = coverOf(l.view, 'rail')?.page;
-
-      if (railPage === 'bots' && !showBotsInRail) return false;
+      const projectEditor = coverOf(l.view, 'workspace')?.editor;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
       // Bots pages don't need theirs: they come back over whatever thread is open. Overview and Board reopen while
@@ -1780,7 +2068,7 @@ export function App() {
       return (
         (isHubPage(l) ||
           (l.overview
-            ? (workspace?.projects.some(
+            ? (workspace?.workspaces.some(
                 p =>
                   p.id === l.overview &&
                   (!l.groupId ||
@@ -1790,7 +2078,7 @@ export function App() {
               ) ?? false)
             : l.board
               ? boardOn &&
-                (workspace?.projects.some(p => p.id === l.board) ?? false)
+                (workspace?.workspaces.some(p => p.id === l.board) ?? false)
               : l.thread === null
                 ? !session?.threadId &&
                   !workspace?.overview &&
@@ -1798,8 +2086,10 @@ export function App() {
                 : (workspace?.threads.some(t => t.id === l.thread) ??
                   false))) &&
         (tab === null || l.thread !== session?.threadId || tabs.tabOpen(tab)) &&
-        (!projectEditor?.projectId ||
-          (workspace?.projects.some(p => p.id === projectEditor.projectId) ??
+        (!projectEditor?.workspaceId ||
+          (workspace?.workspaces.some(
+            p => p.id === projectEditor.workspaceId,
+          ) ??
             false))
       );
     },
@@ -1808,11 +2098,12 @@ export function App() {
         restoreGroupPage(l.overview, projectsOn ? l.groupId : null);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
+      setUpdatesSource('settings');
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
-      if (coverOf(l.view, 'rail')?.page === 'bots' && showBotsInRail)
-        column.openBots();
+      if (coverOf(l.view, 'rail')?.page === 'bots') column.openBots();
+      if (coverOf(l.view, 'rail')?.page === 'threads') column.openHome();
       dispatch({type: 'restore', view: {...l.view, tab}});
 
       if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
@@ -1832,6 +2123,7 @@ export function App() {
     newSubThread(): void;
     archiveThread(): void;
     newTab(): void;
+    newBrowser(): void;
     split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
@@ -1839,6 +2131,9 @@ export function App() {
     nextNeedy(): void;
     panel(action: PanelShortcut): boolean;
     newWorktree(): void;
+    manageWorktrees(): void;
+    workspaceSettings(): void;
+    escape(): boolean;
     modContext(): ModRenderContext;
   }>({
     toggleTerminal: () => {},
@@ -1847,6 +2142,7 @@ export function App() {
     newSubThread: () => {},
     archiveThread: () => {},
     newTab: () => {},
+    newBrowser: () => {},
     split: () => {},
     settings: () => {},
     cycleTab: () => {},
@@ -1854,25 +2150,37 @@ export function App() {
     nextNeedy: () => {},
     panel: () => false,
     newWorktree: () => {},
+    manageWorktrees: () => {},
+    workspaceSettings: () => {},
+    escape: () => false,
     modContext: () => ({}),
   });
 
   const {palette, quickOpen, setQuickOpen} = useAppShortcuts({
     local,
     canQuickOpen,
+    canToggleSidebar: !isMobile,
     onToggleTerminal: () => keys.current.toggleTerminal(),
     // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
     onCloseKey: () => {
       flushSync(followFrame);
       keys.current.close();
     },
+    onToggleSidebar: () => toggleSidebarIn('main'),
     onPanelKey: action => keys.current.panel(action),
     onNewKey: () => keys.current.newThread(),
     onNewSubThreadKey: () => keys.current.newSubThread(),
     onArchiveThreadKey: () => keys.current.archiveThread(),
+    onNewWorktreeKey: () => keys.current.newWorktree(),
+    onManageWorktreesKey: () => keys.current.manageWorktrees(),
+    onWorkspaceSettingsKey: () => keys.current.workspaceSettings(),
     onNewTabKey: () => {
       flushSync(followFrame);
       keys.current.newTab();
+    },
+    onNewBrowserKey: () => {
+      flushSync(followFrame);
+      keys.current.newBrowser();
     },
     onSplitKey: edge => {
       flushSync(followFrame);
@@ -1885,6 +2193,7 @@ export function App() {
     },
     onNextNeedy: () => keys.current.nextNeedy(),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
+    onEscapeKey: () => keys.current.escape(),
   });
 
   // Vim-style navigation, off unless chosen in Settings. Set up after the shortcuts above, so theirs run first.
@@ -1917,9 +2226,8 @@ export function App() {
     },
     {
       title: (modId, commandId) =>
-        modUi.snapshot.commands.find(
-          c => c.modId === modId && c.id === commandId,
-        )?.title,
+        workspaceModCommands.find(c => c.modId === modId && c.id === commandId)
+          ?.title,
       run: (modId, commandId) =>
         runModCommand(
           modUi.snapshot,
@@ -1939,7 +2247,7 @@ export function App() {
     rail?.page ?? 'settings',
     showUsage,
     showChanges,
-    editor ? [editor.projectId, editor.tab] : null,
+    editor ? [editor.workspaceId, editor.tab] : null,
   ]);
 
   useFindShortcut(findView);
@@ -1950,18 +2258,42 @@ export function App() {
   );
 
   // Settings overlays the current view, so closing it returns to where the user was.
-  const openSettings = (tab?: SettingsTabId) => {
+  const selectSettingsTab = (tab: SettingsTabId) => {
+    setSettingsProvider(null);
+    setUpdatesSource('settings');
+    setSettingsTab(tab);
+  };
+
+  const openSettings = (
+    tab?: SettingsTabId,
+    opts?: {
+      provider?: string | null;
+      section?: string | null;
+      updatesSource?: 'navbar' | 'notice' | 'settings';
+    },
+  ) => {
     if (tab) setSettingsTab(tab);
+    setSettingsProvider(opts?.provider ?? null);
+    setSettingsSection(opts?.section ?? null);
+    setUpdatesSource(opts?.updatesSource ?? 'settings');
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
-  useUpdateNotice(local, () => openSettings('updates'));
+  const updateBadge = useUpdateNotice(local, () =>
+    openSettings('updates', {updatesSource: 'notice'}),
+  );
+
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
       openThread: id => {
         dispatch({type: 'leave'});
-        void host.openThread(id);
+        // Already in front: nothing will change to clear it.
+        modOpeningThread.current = id === threadId ? null : id;
+        void host.openThread(id).catch((err: unknown) => {
+          if (modOpeningThread.current === id) modOpeningThread.current = null;
+          throw err;
+        });
       },
       openFile: (path, line) => {
         dispatch({type: 'leave'});
@@ -1970,12 +2302,116 @@ export function App() {
         if (line !== undefined) revealFileLine(id, line);
       },
       openModPanel: (modId, panelId) => {
-        dispatch({type: 'leave'});
-        setPanelTab(modPanelTabId(modId, panelId));
-        setPanelOpen(true);
+        const targetWorkspaceId = targetWorkspaceForOpening();
+        const panel = modUi.snapshot.panels.find(
+          p =>
+            p.modId === modId &&
+            p.id === panelId &&
+            isModEnabledForWorkspace(
+              modUi.snapshot,
+              p.modId,
+              targetWorkspaceId,
+            ),
+        );
+
+        if (!panel) return;
+
+        if (panel.railPage) {
+          dispatch({
+            type: 'cover',
+            cover: {kind: 'mod', modId, pageId: panel.railPage},
+          });
+        } else {
+          dispatch({type: 'leave'});
+        }
+
+        showModPanel(modId, panelId);
       },
+      closePanel: () => setFrontPanelOpen(false),
       openModRail: (modId, pageId) => {
+        const page = workspaceModRailPages.find(
+          p => p.modId === modId && p.id === pageId,
+        );
+
+        if (!page) return;
+        const seq = ++modRailOpenSeqRef.current;
+
+        setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+
+        const tid = page?.activeThread?.threadId;
+
+        if (tid) {
+          void host
+            .openThread(tid)
+            .then(() => {
+              const cur = frontCover(modRailNavRef.current.view);
+
+              if (
+                modRailOpenSeqRef.current !== seq ||
+                (cur != null &&
+                  (cur.kind !== 'mod' ||
+                    cur.modId !== modId ||
+                    cur.pageId !== pageId))
+              ) {
+                return;
+              }
+
+              setPinnedModRail({modId, pageId, threadId: tid});
+              dispatch({type: 'leave'});
+            })
+            .catch(() => {});
+        }
+      },
+      openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+        if (
+          !workspaceModRailPages.some(p => p.modId === modId && p.id === pageId)
+        ) {
+          return;
+        }
+
+        const seq = ++modRailOpenSeqRef.current;
+
+        if (targetThreadId === null) {
+          setPinnedModRail(null);
+          dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+        } else {
+          void host
+            .openThread(targetThreadId)
+            .then(() => {
+              if (modRailOpenSeqRef.current !== seq) return;
+              setPinnedModRail({modId, pageId, threadId: targetThreadId});
+              dispatch({type: 'leave'});
+            })
+            .catch(() => {});
+        }
+      },
+      openModArtifact: input => {
+        const targetWorkspaceId = targetWorkspaceForOpening();
+
+        if (
+          !(modUi.snapshot.artifacts ?? []).some(
+            a =>
+              a.modId === input.modId &&
+              a.id === input.artifactId &&
+              isModEnabledForWorkspace(
+                modUi.snapshot,
+                a.modId,
+                targetWorkspaceId,
+              ),
+          )
+        ) {
+          return;
+        }
+
+        dispatch({type: 'leave'});
+        const id = tabs.modArtifactTabs.open(input);
+
+        if (input.split === false) {
+          setActiveTabId(id);
+        } else {
+          panes.placeTab(id, {focus: true});
+        }
       },
     });
 
@@ -1992,6 +2428,38 @@ export function App() {
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
   useMcpInstallListener(local, openMcpSettings);
+
+  useEffect(() => {
+    if (!local) return;
+    let checking = false;
+    let queued = false;
+
+    const drain = () => {
+      if (checking) {
+        queued = true;
+
+        return;
+      }
+
+      checking = true;
+      queued = false;
+      void local
+        .takePendingScratchpadLink()
+        .then(target => {
+          if (target) openScratchpadTarget(target);
+        })
+        .catch(() => {})
+        .finally(() => {
+          checking = false;
+          if (queued) drain();
+        });
+    };
+
+    const unsubscribe = local.onScratchpadLinkRequested(drain);
+    drain();
+
+    return unsubscribe;
+  }, [local, openScratchpadTarget]);
 
   // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
   // brings the conversation in front of any open tab, and moves focus into the prompt box.
@@ -2042,6 +2510,84 @@ export function App() {
     void host.coverThread(threadCovered);
   }, [threadCovered]);
 
+  const closeTabNowRef = useRef<(id: string) => void>(() => {});
+  const marksOf = marks.of;
+  const isPinnedTab = useCallback(
+    (id: string) => Boolean(marksOf(id)?.pinned),
+    [marksOf],
+  );
+
+  const openAgentBrowserUrl = useCallback(
+    async (url: string, targetThreadId: string): Promise<string | null> => {
+      if (!local) return null;
+      const id = await browserTabs.open('mod', targetThreadId);
+      if (!id) return null;
+      await local.browserNavigate(id, url);
+
+      return id;
+    },
+    [local, browserTabs],
+  );
+
+  const closeTabFromAgent = useCallback((id: string) => {
+    closeTabNowRef.current(id);
+  }, []);
+
+  const runningThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.status !== 'idle') ids.add(t.id);
+    }
+
+    if (transcript.running && threadId) ids.add(threadId);
+
+    return ids;
+  }, [workspace?.threads, transcript.running, threadId]);
+
+  const agentPanes = useAgentPanes({
+    threadId,
+    running: transcript.running,
+    runningThreadIds,
+    cloudThread,
+    targetWorkspaceId: targetWorkspaceForOpening(),
+    canSplit: !isMobile,
+    leftSidebarOpen: isSidebarOpen('main'),
+    rightSidebarOpen: Boolean(
+      panelOpen || requestsOpen || todos.inspectorOpen || mods.inspectorOpen,
+    ),
+    panes: panes.panes,
+    chatPane: panes.chatPane,
+    focusedPane: panes.focus,
+    activeTabId,
+    artifacts,
+    artifactTabs: artifactTabs.tabs,
+    modArtifactTabs: tabs.modArtifactTabs.tabs,
+    fileTabs: fileTabs.tabs,
+    commandTabs: commandTabs.tabs,
+    browserTabs: browserTabs.tabs,
+    allBrowserTabs: browserTabs.allTabs,
+    toolTabs: tabs.toolTabs,
+    modSnapshot: modUi.snapshot,
+    isPinned: isPinnedTab,
+    paneOf: panes.paneOf,
+    placeTab: panes.placeTab,
+    openArtifactTab,
+    openFileTab,
+    openProjectFile,
+    revealFileLine,
+    openModArtifactTab: tabs.modArtifactTabs.open,
+    canOpenBrowser: Boolean(local),
+    openBrowserUrl: openAgentBrowserUrl,
+    closeBrowserTab: browserTabs.close,
+    closeTabNow: closeTabFromAgent,
+    leaveOverlay: leavePage,
+  });
+
+  useEffect(() => {
+    onAgentBrowserOpenRef.current = agentPanes.onAgentBrowserOpen;
+  }, [agentPanes.onAgentBrowserOpen]);
+
   const botConversations = useMemo(
     () => new Map(botsView?.bots.map(b => [b.id, b.threadId])),
     [botsView?.bots],
@@ -2077,7 +2623,7 @@ export function App() {
     wantNewThreadFocus.current = false;
 
     const focus = () => {
-      if (isSteppedSidebarRowFocused()) return;
+      if (isSteppedSidebarRowFocused() || hasFocusProtectedOverlay()) return;
       const box = chatBox.current;
       const at = document.activeElement;
       if (
@@ -2131,9 +2677,9 @@ export function App() {
   );
 
   // Along the axis the panel resizes on: its width on the right, its height (as drawn) at the bottom.
-  const panelAxis = panelDock === 'bottom' ? panelHeight : panelWidth;
+  const panelAxis = panelDrawnDock === 'bottom' ? panelHeight : panelWidth;
   const panelAxisSize =
-    panelDock === 'bottom' ? panelDrawnHeight : panelWidth.width;
+    panelDrawnDock === 'bottom' ? panelDrawnHeight : panelDrawnWidth;
 
   const panelSize = useMemo(
     () => ({
@@ -2291,9 +2837,19 @@ export function App() {
     [openInBrowserTab],
   );
 
+  const [pinnedModRail, setPinnedModRail] = useState<{
+    modId: string;
+    pageId: string;
+    threadId: string;
+  } | null>(null);
+
+  const modRailOpenSeqRef = useRef(0);
+  const modRailNavRef = useRef({view, threadId});
+  modRailNavRef.current = {view, threadId};
+
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
-    ? (modUi.snapshot.railPages.find(
+    ? (workspaceModRailPages.find(
         p => p.modId === activeModCover.modId && p.id === activeModCover.pageId,
       ) ?? null)
     : null;
@@ -2317,7 +2873,7 @@ export function App() {
   const localTerminalRunner =
     local && !cloudHere ? onRunCommandInTerminal : undefined;
 
-  const localPlace = cloudHere ? null : place;
+  const localPlace = cloudHere || !where.validWorktree ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
   // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
   // this render defines further down.
@@ -2336,7 +2892,7 @@ export function App() {
     panelBadges,
     barPosition,
     setBarPosition,
-    panelDock,
+    panelDock: canMovePanel ? panelDock : undefined,
     setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
@@ -2377,9 +2933,10 @@ export function App() {
       workspace?.activeThreadId === scheduleThread.id,
     ),
     issueThread,
-    modPanels: modUi.snapshot.panels,
+    modPanels: workspaceModPanels,
     modContext: {
       threadId: threadId ?? undefined,
+      workspaceId: currentProject?.id,
       projectId: currentProject?.id,
       workspacePath:
         currentProject?.sources[0]?.kind === 'folder'
@@ -2396,6 +2953,19 @@ export function App() {
     inputMode: settings?.voiceInputMode,
     credentials: settings?.credentials,
     availableProviders: settings?.voiceAvailableProviders,
+    onPrefsChange: patch => {
+      void host
+        .updateSettings({
+          ...(patch.inputMode !== undefined
+            ? {voiceInputMode: patch.inputMode}
+            : {}),
+          ...(patch.spokenReplies !== undefined
+            ? {voiceSpokenReplies: patch.spokenReplies}
+            : {}),
+        })
+        .then(setSettings)
+        .catch(() => {});
+    },
   });
 
   const voicePendingApprovalsRef = useRef(
@@ -2422,28 +2992,33 @@ export function App() {
       />
     );
 
-  const editingProject: Project | null | undefined = !editor
+  const editingProject: Workspace | null | undefined = !editor
     ? undefined
-    : editor.projectId === null
+    : editor.workspaceId === null
       ? null
-      : workspace.projects.find(p => p.id === editor.projectId);
+      : workspace.workspaces.find(p => p.id === editor.workspaceId);
 
   const projectTab = editor?.tab ?? 'general';
 
   const project = currentProject;
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
-  const showingUsage = front?.kind === 'usage';
+  const showingUsage = usageInFront;
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
 
   const listedWorkspace = listed ?? workspace;
   const activeIsBot = Boolean(
-    workspace.activeProjectId && botProjectIds.has(workspace.activeProjectId),
+    workspace.activeWorkspaceId &&
+    botProjectIds.has(workspace.activeWorkspaceId),
   );
 
   const sidebarWorkspace =
-    (hubPage || showingUsage || editingProject === null || activeIsBot
+    (hubPage ||
+    showingUsage ||
+    showingThreads ||
+    editingProject === null ||
+    activeIsBot
       ? listedCovered
       : listed) ?? workspace;
 
@@ -2524,6 +3099,7 @@ export function App() {
     if (showingBots) return 'bots';
     if (showingMemory) return 'memory';
     if (showingScratchpad) return 'scratchpad';
+    if (showingThreads) return 'threads';
     if (showingModPage) return 'mod';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
@@ -2552,12 +3128,6 @@ export function App() {
   })();
 
   const {threadsByProject, botThreads} = threadLists;
-
-  // The bot whose conversation is open, if one is.
-  const openBotOf =
-    thread && botProjectIds.has(thread.projectId)
-      ? botsView?.bots.find(b => b.threadId === thread.id)
-      : undefined;
 
   const restoreArchivedThread =
     isArchived && thread
@@ -2591,15 +3161,48 @@ export function App() {
       : undefined;
 
   // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
+  // A full-page mod rail view gets a right sidebar whenever it registers panels scoped to that rail page.
+  const modRailHasRightPanels =
+    showingModPage && Boolean(activeModRailPage) && shownPanelTabs.length > 0;
+
   const panelAllowed =
-    (showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
-    !openBotOf;
+    ((showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
+      !openBotOf) ||
+    modRailHasRightPanels;
 
   // Its panel lists the requests it handed other bots instead.
   const requestsAllowed = showingThreadArea && Boolean(openBotOf);
   const botRequests = openBotOf
     ? botsView?.requests?.[openBotOf.id]
     : undefined;
+
+  const botPanelHeader = (
+    <BotPanelTabs
+      tab={activeBotPanelTab}
+      onTab={setBotPanelTab}
+      tabs={shownBotPanelTabs}
+      modPanels={workspaceModPanels}
+    />
+  );
+
+  const botPanelContents: Partial<Record<PanelTab | BotPanelTab, ReactNode>> =
+    openBotOf && workspace
+      ? {
+          ...panelContents,
+          requests: (
+            <BotRequestsScope
+              bot={openBotOf}
+              view={botsView}
+              threads={workspace.threads}
+            >
+              <RequestsPanel requests={botRequests} />
+            </BotRequestsScope>
+          ),
+          folders: (
+            <FoldersPanel bot={openBotOf} sources={project?.sources ?? []} />
+          ),
+        }
+      : {};
 
   const selectedTodo =
     showingTodos && todos.selectedId
@@ -2618,7 +3221,7 @@ export function App() {
   function askLoopAboutMod(prompt: string) {
     const targetProjectId =
       (project && !botProjectIds.has(project.id) ? project.id : undefined) ??
-      listedWorkspace.projects[0]?.id;
+      listedWorkspace.workspaces[0]?.id;
 
     if (!targetProjectId) return;
     dispatch({type: 'uncover', kind: 'rail'});
@@ -2644,7 +3247,7 @@ export function App() {
   // bot's name instead. Folders the bot was given to work in keep theirs.
   const placeBot =
     project && botProjectIds.has(project.id)
-      ? botsView?.bots.find(b => b.projectId === project.id)
+      ? botsView?.bots.find(b => b.workspaceId === project.id)
       : undefined;
 
   const sourceNames =
@@ -2659,6 +3262,7 @@ export function App() {
       : undefined;
 
   const columnShown = isSidebarOpen('main');
+
   const toggleSidebar = () => toggleSidebarIn('main');
 
   // The bot currently open in the main pane (its conversation or settings), highlighted in the Bots section.
@@ -2679,13 +3283,44 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
+    const page = workspaceModRailPages.find(
+      p => p.modId === modId && p.id === pageId,
+    );
+
+    if (!page) return;
+    const seq = ++modRailOpenSeqRef.current;
+
+    setPinnedModRail(null);
     dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+
+    const tid = page?.activeThread?.threadId;
+
+    if (tid) {
+      void host
+        .openThread(tid)
+        .then(() => {
+          const cur = frontCover(modRailNavRef.current.view);
+
+          if (
+            modRailOpenSeqRef.current !== seq ||
+            (cur != null &&
+              (cur.kind !== 'mod' ||
+                cur.modId !== modId ||
+                cur.pageId !== pageId))
+          ) {
+            return;
+          }
+
+          setPinnedModRail({modId, pageId, threadId: tid});
+          dispatch({type: 'leave'});
+        })
+        .catch(() => {});
+    }
   };
 
   const openModPanel = (modId: string, panelId: string) => {
     toThread();
-    setPanelTab(modPanelTabId(modId, panelId));
-    setPanelOpen(true);
+    showModPanel(modId, panelId);
   };
 
   // What the rail marks: the page in front, else what the workspace column lists.
@@ -2697,31 +3332,32 @@ export function App() {
       }
     : rail
       ? {
+          // The Overview of every thread belongs to Recent, under the Threads button.
           kind:
-            (rail.page === 'todos' && !todosOn) ||
-            (rail.page === 'bots' && !showBotsInRail)
-              ? 'settings'
-              : rail.page,
+            rail.page === 'threads'
+              ? 'home'
+              : rail.page === 'todos' && !todosOn
+                ? 'settings'
+                : rail.page,
         }
       : showingUsage || editingProject !== undefined
         ? {kind: 'none'}
-        : showBotsInRail && column.bots
+        : column.bots
           ? {kind: 'bots'}
           : column.section.kind === 'home'
             ? {kind: 'home'}
-            : {kind: 'project', projectId: column.section.projectId};
+            : {kind: 'workspace', workspaceId: column.section.workspaceId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
-  // A thread opened from a page over the thread view, e.g. Bots.
+  // A thread opened from a page over the thread view, e.g. Bots or Usage.
   const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the thread, so Back would land there instead of on the page.
     if (id === session?.threadId) {
-      dispatch({type: 'uncover', kind: 'hub'});
-      dispatch({type: 'uncover', kind: 'mod'});
+      dispatch({type: 'leave'});
     }
 
     void host.openThread(id);
@@ -2739,23 +3375,17 @@ export function App() {
   };
 
   const openBotsOverview = () => {
-    if (!showBotsInRail) return;
     column.openBots();
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
   };
 
-  // Bots opens on the overview when Bots is in the rail; otherwise on a conversation or a new bot.
-  const openBots = () => {
-    if (showBotsInRail) {
-      openBotsOverview();
+  // Bots opens on its overview.
+  const openBots = openBotsOverview;
 
-      return;
-    }
-
-    if (!botsView) return;
-    const bot = openBotOf ?? lastBot(botsView);
-    if (bot) openBot(bot);
-    else openHub({page: 'bot', id: null});
+  // Recent's Overview: every thread, across workspaces.
+  const openThreadsOverview = () => {
+    column.openHome();
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'threads'}});
   };
 
   const openBotFromRail = (bot: Bot) => {
@@ -2796,7 +3426,7 @@ export function App() {
       openBotOf && openBotOf.id !== gone ? openBotOf : lastBot(botsView, gone);
 
     if (bot) openBot(bot);
-    else if (showBotsInRail && column.bots) openBotsOverview();
+    else if (column.bots) openBotsOverview();
     else dispatch({type: 'uncover', kind: 'hub'});
   };
 
@@ -2823,9 +3453,13 @@ export function App() {
                     s => `source:${s.id}` === todos.view,
                   )?.label ?? 'Tasks');
 
-  const openMemory = () => {
-    if (!showingMemory)
+  const openMemory = (scope?: MemoryView) => {
+    if (scope !== undefined) {
+      setMemoryView(scope);
+    } else if (!showingMemory) {
       setMemoryView(memory.pending.length ? 'pending' : memoryView);
+    }
+
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
@@ -2839,75 +3473,76 @@ export function App() {
       : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
         'You');
 
-  const botsRailNeed = showBotsInRail
-    ? (() => {
-        const bots = botsView?.bots ?? [];
-        const byId = new Map(botThreads.map(th => [th.id, th]));
-        let waiting = 0;
-        let working = 0;
-        let failed = 0;
-        let interrupted = 0;
-        let unread = 0;
+  const botsRailNeed = (() => {
+    const bots = botsView?.bots ?? [];
+    const byId = new Map(botThreads.map(th => [th.id, th]));
+    let waiting = 0;
+    let working = 0;
+    let failed = 0;
+    let interrupted = 0;
+    let unread = 0;
 
-        for (const b of bots) {
-          const w = botWaitingMap.get(b.id);
-          const t = byId.get(b.threadId);
-          if (w?.directWaiting || t?.status === 'waiting') waiting++;
-          else if (t?.status === 'running') working++;
-          else if (t?.failed) failed++;
-          else if (t?.interrupted) interrupted++;
-          else if (t?.unread) unread++;
-        }
+    for (const b of bots) {
+      const w = botWaitingMap.get(b.id);
+      const t = byId.get(b.threadId);
+      if (w?.directWaiting || t?.status === 'waiting') waiting++;
+      else if (t?.status === 'running') working++;
+      else if (t?.failed) failed++;
+      else if (t?.interrupted) interrupted++;
+      // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
+      else if (t?.unread && !b.muted) unread++;
+    }
 
-        if (waiting > 0)
-          return {
-            dot: NEED_DOT.waiting,
-            text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
-          };
-        if (working > 0)
-          return {
-            dot: NEED_DOT.running,
-            text: `${working} working`,
-          };
-        if (failed > 0)
-          return {
-            dot: NEED_DOT.failed,
-            text: `${failed} failed`,
-          };
-        if (interrupted > 0)
-          return {
-            dot: NEED_DOT.interrupted,
-            text: `${interrupted} interrupted`,
-          };
-        if (unread > 0)
-          return {
-            dot: NEED_DOT.unread,
-            text: `${unread} unread`,
-          };
+    if (waiting > 0)
+      return {
+        dot: NEED_DOT.waiting,
+        text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
+      };
+    if (working > 0)
+      return {
+        dot: NEED_DOT.running,
+        text: `${working} working`,
+      };
+    if (failed > 0)
+      return {
+        dot: NEED_DOT.failed,
+        text: `${failed} failed`,
+      };
+    if (interrupted > 0)
+      return {
+        dot: NEED_DOT.interrupted,
+        text: `${interrupted} interrupted`,
+      };
+    if (unread > 0)
+      return {
+        dot: NEED_DOT.unread,
+        text: `${unread} unread`,
+      };
 
-        return null;
-      })()
-    : null;
+    return null;
+  })();
 
   const inBotsSection =
-    showBotsInRail &&
-    (showingBots ||
-      (editingProject === undefined && !showingUsage && !rail && column.bots));
+    showingBots ||
+    (editingProject === undefined && !showingUsage && !rail && column.bots);
 
   const railNav = inBotsSection
     ? {
         title: 'Bots',
+        icon: <BotIcon size={15} strokeWidth={1.9} />,
+        pages: (
+          <BotsOverviewPages active={showingBots} onSelect={openBotsOverview} />
+        ),
         label: showingBots ? 'Overview' : (pickedBot?.name ?? 'Bots'),
         back: false,
+        showUsage: true,
         content: (
           <BotsOverviewNav
             botsView={botsView}
             threads={botThreads}
             maxDepth={settings.botTeamMaxDepth}
             waitingMap={botWaitingMap}
-            overviewActive={showingBots}
             selectedBotId={showingBots ? null : (pickedBot?.id ?? null)}
-            onSelectOverview={openBotsOverview}
             onSelectBot={openBotFromRail}
             onNewBot={openNewBotFromRail}
             onBotSettings={openEditBotFromRail}
@@ -2935,7 +3570,47 @@ export function App() {
               />
             ),
           }
-        : null;
+        : (() => {
+            const sidebarPage =
+              (showingModPage ? activeModRailPage : null) ??
+              (pinnedModRail &&
+              showingThreadArea &&
+              threadId === pinnedModRail.threadId
+                ? (workspaceModRailPages.find(
+                    p =>
+                      p.modId === pinnedModRail.modId &&
+                      p.id === pinnedModRail.pageId,
+                  ) ?? null)
+                : null);
+
+            if (!sidebarPage?.leftSidebar) return null;
+
+            return {
+              title:
+                sidebarPage.leftSidebar.mode === 'nav'
+                  ? (sidebarPage.leftSidebar.nav.title ?? sidebarPage.title)
+                  : (sidebarPage.leftSidebar.title ?? sidebarPage.title),
+              label: sidebarPage.title,
+              back: false,
+              content: (
+                <ModRailSidebar
+                  page={sidebarPage}
+                  context={{
+                    threadId: threadId ?? undefined,
+                    workspaceId: workspaceId ?? undefined,
+                    projectId: workspaceId ?? undefined,
+                    workspacePath:
+                      currentProject?.sources[0]?.kind === 'folder'
+                        ? currentProject.sources[0].path
+                        : undefined,
+                    branch: checkoutGit?.git
+                      ? (checkoutGit.branch ?? undefined)
+                      : undefined,
+                  }}
+                />
+              ),
+            };
+          })();
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -2953,16 +3628,20 @@ export function App() {
       ? (subscriptionLabel(threadCredential) ?? undefined)
       : undefined;
 
-  const desktopApi = localApi();
+  /** Whether Reconnect signs in from here (a pasted callback URL signs in from Settings instead). */
+  const canReconnect =
+    threadSubProvider !== null &&
+    subscriptionSignIn(threadSubProvider) === 'host';
+
   const keyFix = threadModel
     ? {
         provider: threadModel.providerName,
         subscriptionLabel: threadSubLabel,
         reconnectSubscription:
-          threadSubProvider && threadCredential && desktopApi
+          threadSubProvider && threadCredential && canReconnect
             ? async () => {
                 setSettings(
-                  await desktopApi.signInSubscription(
+                  await host.signInSubscription(
                     threadSubProvider,
                     threadCredential.id,
                   ),
@@ -2976,8 +3655,8 @@ export function App() {
               }
             : undefined,
         cancelSubscriptionReconnect:
-          threadSubProvider && desktopApi
-            ? () => desktopApi.cancelSubscriptionSignIn(threadSubProvider)
+          threadSubProvider && canReconnect
+            ? () => host.cancelSubscriptionSignIn(threadSubProvider)
             : undefined,
         openSettings: () => {
           setSettingsTab('models');
@@ -2997,10 +3676,10 @@ export function App() {
   const sessionKeyFix = keyFix && {
     ...keyFix,
     reconnectSubscription:
-      threadSubProvider && threadCredential && desktopApi
+      threadSubProvider && threadCredential && canReconnect
         ? async () => {
             setSettings(
-              await desktopApi.signInSubscription(
+              await host.signInSubscription(
                 threadSubProvider,
                 threadCredential.id,
               ),
@@ -3016,13 +3695,13 @@ export function App() {
     : workspace.activeWorktreeId;
 
   const brokenWorktree =
-    session.errorSource === 'project' && sessionWorktreeId
+    session.errorSource === 'workspace' && sessionWorktreeId
       ? project?.worktrees.find(w => w.id === sessionWorktreeId && w.problem)
       : undefined;
 
   const worktreeCard = project && brokenWorktree && (
     <WorktreeErrorCard
-      projectId={project.id}
+      workspaceId={project.id}
       worktree={brokenWorktree}
       layout={thread ? 'banner' : 'page'}
       threads={
@@ -3033,21 +3712,55 @@ export function App() {
     />
   );
 
-  const newThread = (targetProjectId?: string) => {
+  /** The named project the open place is in: its worktree's, or the blank page's own. */
+  const placeGroupId = !projectsOn
+    ? undefined
+    : placeWorktreeId
+      ? project?.groups?.find(
+          g => g.id !== 'default' && g.worktreeIds?.includes(placeWorktreeId),
+        )?.id
+      : session.threadId
+        ? undefined
+        : workspace.activeDraftGroupId;
+
+  /** `here` keeps the open worktree, whatever Settings › Agent › "Start new threads in" says. */
+  const startThread = (targetProjectId?: string, here = false) => {
     const target =
       typeof targetProjectId === 'string'
-        ? listedWorkspace.projects.find(p => p.id === targetProjectId)
+        ? listedWorkspace.workspaces.find(p => p.id === targetProjectId)
         : project && !botProjectIds.has(project.id)
           ? project
-          : listedWorkspace.projects[0];
+          : listedWorkspace.workspaces[0];
 
     if (!target) return;
     const nextPlacement = workspace.local === false ? 'cloud' : placement;
-    const nextWorktree =
-      target.id === project?.id ? (placeWorktreeId ?? undefined) : undefined;
 
     // The main checkout belongs to the Default project: with another one selected, the thread starts in its worktrees.
     const group = projectsOn ? selectedGroup(target) : defaultGroup;
+
+    // Already on a named project's blank page, which is no worktree's.
+    if (here && placeGroupId && !placeWorktreeId) {
+      dispatch({type: 'to-thread'});
+      void host.newThread(target.id, null, nextPlacement, null, placeGroupId);
+
+      return;
+    }
+
+    // Set to start in a new worktree, it leaves the open one for the main checkout's blank page, which makes it.
+    const fresh = !here && settings?.startThreadsIn === 'worktree';
+
+    const nextWorktree =
+      target.id === project?.id && !fresh
+        ? (placeWorktreeId ?? undefined)
+        : undefined;
+
+    // A place picked on that page before and never sent from doesn't outlive leaving it.
+    const groupId = group.id === 'default' ? undefined : group.id;
+    if (
+      fresh &&
+      (session.threadId || placeWorktreeId || placeGroupId !== groupId)
+    )
+      clearFreshWorktree(target.id, nextPlacement, groupId);
 
     if (!nextWorktree && group.id !== 'default') {
       if (
@@ -3057,7 +3770,7 @@ export function App() {
           workspace.threads,
           nextPlacement,
           workspace.placements,
-          usesProjectThreads(target) &&
+          usesWorkspaceThreads(target) &&
             (target.id !== project?.id || checkoutGit?.git !== true),
         )
       )
@@ -3076,6 +3789,60 @@ export function App() {
     );
   };
 
+  const newThread = (targetProjectId?: string) => startThread(targetProjectId);
+
+  /**
+   * Changes where the blank thread on screen starts: a worktree, or the main checkout for null, `fresh` when that page
+   * is to make it a new worktree. False when it stays where it is.
+   */
+  const placeThread = (id: string | null, fresh = false): boolean => {
+    if (!project) return false;
+
+    if (id !== null) {
+      void host.newThread(project.id, id, placement).catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't switch place",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
+
+      return true;
+    }
+
+    // Picking a new worktree is about this thread, so what's typed for it comes along to the page that makes it.
+    if (
+      placeWorktreeId &&
+      fresh &&
+      !attachments.moveDraft(
+        newThreadKey(project.id, null, placement, null, placeGroupId),
+      )
+    ) {
+      showNotice({
+        id: 'draft-files',
+        tone: 'warning',
+        title: 'Too many files to move this draft',
+        lines: [
+          `Another unsent draft there has files too, and a message takes up to ${MAX_ATTACHMENTS}. Remove some from either draft and try again.`,
+        ],
+      });
+
+      return false;
+    }
+
+    void host
+      .newThread(project.id, null, placement, null, placeGroupId)
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't switch place",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
+
+    return true;
+  };
+
   // The path's place step, for a git checkout only: a project without git never reads of branches.
   const placeWorktree = placeWorktreeId
     ? project?.worktrees.find(w => w.id === placeWorktreeId)
@@ -3091,14 +3858,32 @@ export function App() {
           ? {kind: 'branch' as const, label: checkoutGit.branch}
           : null;
 
-  const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
+  const openProject = (next: Workspace | null, tab: ProjectTabId = 'general') =>
     dispatch({
       type: 'cover',
-      cover: {kind: 'project', editor: {projectId: next?.id ?? null, tab}},
+      cover: {kind: 'workspace', editor: {workspaceId: next?.id ?? null, tab}},
     });
 
-  const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
+  const closeProject = () => dispatch({type: 'uncover', kind: 'workspace'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
+
+  // Matches the takeover sidebars that render a SidebarBackFooter, so pressing Escape closes the active takeover.
+  const sidebarBackAction =
+    showingChanges && reviewMode === 'guide' && reviewState.guide
+      ? () => closePage('changes')
+      : showingContextPage
+        ? () => closePage('context')
+        : showingTodos
+          ? closeRail
+          : railNav
+            ? railNav.back === false
+              ? null
+              : closeRail
+            : railView.kind === 'settings'
+              ? closeRail
+              : editingProject
+                ? closeProject
+                : null;
 
   /** Opens a worktree's PR in the Code Review artefact (branch scope) with Source Control on the PR tab. */
   const openPr = async (target: {
@@ -3117,7 +3902,7 @@ export function App() {
     if (place && samePlace(place, target.place) && (!needsThread || threadId))
       return;
 
-    prReviewAfterSwitch.current = target.place.projectId;
+    prReviewAfterSwitch.current = target.place.workspaceId;
 
     try {
       await (needsThread
@@ -3126,7 +3911,7 @@ export function App() {
     } catch (err) {
       console.error(err);
     } finally {
-      if (prReviewAfterSwitch.current === target.place.projectId)
+      if (prReviewAfterSwitch.current === target.place.workspaceId)
         prReviewAfterSwitch.current = null;
     }
   };
@@ -3136,7 +3921,7 @@ export function App() {
     dispatch({type: 'to-thread'});
     openPage({
       kind: 'conflicts',
-      place: placeKey(target.projectId, target.worktreeId),
+      place: placeKey(target.workspaceId, target.worktreeId),
     });
 
     if (place && samePlace(place, target)) {
@@ -3148,11 +3933,11 @@ export function App() {
     void returnToPlace(workspace.threads, target);
   };
 
-  const selectProjectTab = (tab: ProjectTabId) => {
+  const selectWorkspaceTab = (tab: ProjectTabId) => {
     if (editor)
       dispatch({
         type: 'cover',
-        cover: {kind: 'project', editor: {...editor, tab}},
+        cover: {kind: 'workspace', editor: {...editor, tab}},
       });
   };
 
@@ -3161,6 +3946,7 @@ export function App() {
   /** Where the user is, as a mod's command, panel or page is told. */
   const modContext: ModRenderContext = {
     threadId: session.threadId ?? undefined,
+    workspaceId: project?.id,
     projectId: project?.id,
     workspacePath:
       project?.sources[0]?.kind === 'folder'
@@ -3175,6 +3961,23 @@ export function App() {
       if (!project || !canNewWorktree(project.id)) return;
       dispatch({type: 'to-thread'});
       requestNewWorktree(project.id);
+    },
+    manageWorktrees: () => {
+      if (!project || !canManageWorktrees(project.id)) return;
+      dispatch({type: 'to-thread'});
+      requestManageWorktrees(project.id);
+    },
+    workspaceSettings: () => {
+      if (project && !botProjectIds.has(project.id)) openProject(project);
+    },
+    escape: () => {
+      if (onboarding || voice.status !== 'idle' || !sidebarBackAction) {
+        return false;
+      }
+
+      sidebarBackAction();
+
+      return true;
     },
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {
@@ -3198,9 +4001,10 @@ export function App() {
       )
         newThread();
     },
-    // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
+    // Cmd+N starts a new thread in the open one's project, from wherever the user is: on its branch or worktree, or in
+    // a new worktree when Settings says so.
     newThread: () => {
-      if (listedWorkspace.projects.length > 0) newThread();
+      if (listedWorkspace.workspaces.length > 0) newThread();
     },
     // Cmd+Shift+N starts a sub-thread under the open thread when it can take one.
     newSubThread: () => {
@@ -3215,7 +4019,7 @@ export function App() {
       dispatch({type: 'to-thread'});
       void host
         .newThread(
-          thread.projectId,
+          thread.workspaceId,
           thread.worktreeId,
           thread.placement ?? 'local',
           thread.id,
@@ -3234,20 +4038,44 @@ export function App() {
         !thread ||
         thread.archivedAt ||
         openBotOf ||
-        botProjectIds.has(thread.projectId)
+        botProjectIds.has(thread.workspaceId)
       )
         return;
       void archiveThreads([thread.id]);
     },
-    // Cmd+T opens the new-artefact tab, from the chat or any other tab.
+    // Cmd+T opens the New artefact tab in the focused pane.
     newTab: () => {
       if (!showingStrip) return;
-      const pane =
+      newArtifactIn(
+        showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+          ? newArtifactPane.id
+          : panes.focus,
+      );
+    },
+    // Cmd+Shift+B opens a new built-in browser tab in the focused pane.
+    newBrowser: () => {
+      if (!showingStrip || !local || !session.threadId) return;
+      const targetPane =
         showingNewArtifactInOtherPane && !showingTab && newArtifactPane
           ? newArtifactPane.id
           : panes.focus;
 
-      newArtifactIn(pane);
+      const target =
+        panes.openingIn?.pane === targetPane
+          ? panes.openingIn
+          : panes.key
+            ? {key: panes.key, pane: targetPane}
+            : null;
+
+      if (showingNewArtifact) closePage('new-artifact');
+      void tabs.browserTabs
+        .open()
+        .then(id => {
+          if (!id) return;
+          if (target) panes.putIn(id, target);
+          setActiveTabId(id);
+        })
+        .catch((err: unknown) => console.error(err));
     },
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
     split: edge => splitNewArtifact(edge),
@@ -3260,7 +4088,12 @@ export function App() {
     },
     nextNeedy: openNextNeedy,
     pickWorkspace: n => {
-      const target = listedWorkspace.projects[n - 1];
+      const ordered = orderProjectsWithPins(
+        listedWorkspace.workspaces,
+        getPinnedWorkspaces(),
+      ).ordered;
+
+      const target = ordered[n - 1];
       if (!target) return;
       column.openProject(target.id);
       dispatch({type: 'leave'});
@@ -3299,7 +4132,7 @@ export function App() {
     try {
       openPage({kind: 'new-artifact'});
       if (place && samePlace(place, target)) return;
-      artifactsAfterSwitch.current = target.projectId;
+      artifactsAfterSwitch.current = target.workspaceId;
       await returnToPlace(workspace.threads, target);
     } catch (err) {
       artifactsAfterSwitch.current = null;
@@ -3325,11 +4158,6 @@ export function App() {
         placement={placement}
         // Only a blank thread can still change where it runs.
         placements={session.threadId ? undefined : workspace.placements}
-        inProject={Boolean(
-          !session.threadId &&
-          workspace.activeProjectId === project.id &&
-          workspace.activeDraftGroupId,
-        )}
         onPlacement={p =>
           void host
             .newThread(
@@ -3339,7 +4167,7 @@ export function App() {
               null,
               projectsOn &&
                 !session.threadId &&
-                workspace.activeProjectId === project.id
+                workspace.activeWorkspaceId === project.id
                 ? workspace.activeDraftGroupId
                 : undefined,
             )
@@ -3351,20 +4179,8 @@ export function App() {
               }),
             )
         }
-        onPlace={
-          session.threadId
-            ? undefined
-            : id =>
-                void host
-                  .newThread(project.id, id ?? undefined, placement)
-                  .catch(err =>
-                    showNotice({
-                      tone: 'error',
-                      title: "Couldn't switch place",
-                      lines: [ipcErrorMessage(err)],
-                    }),
-                  )
-        }
+        onPlace={session.threadId ? undefined : placeThread}
+        groupId={placeGroupId}
         onNewWorktree={
           canNewWorktree(project.id)
             ? () => requestNewWorktree(project.id)
@@ -3372,7 +4188,7 @@ export function App() {
         }
         onGoToWorktree={id =>
           void returnToPlace(workspace.threads, {
-            projectId: project.id,
+            workspaceId: project.id,
             worktreeId: id,
             placement,
           })
@@ -3454,7 +4270,7 @@ export function App() {
               running={transcript.running}
               held={where.gitJobs.length > 0}
               threads={workspace.threads}
-              projects={workspace.projects}
+              projects={workspace.workspaces}
               onAction={(id, action) => void actOnQueued(id, action)}
               onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
             />
@@ -3474,7 +4290,7 @@ export function App() {
         skills={skillsView?.skills}
         mentions={{
           chat: openBotOf ? 'bot' : 'project',
-          projectId: session.projectId,
+          workspaceId: session.workspaceId,
           threadId: session.threadId,
         }}
         placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
@@ -3495,9 +4311,24 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files, typed) =>
-          void send(withComments(text), files, undefined, undefined, typed)
-        }
+        onSend={(text, files, typed) => {
+          const base = withComments(text);
+
+          if (pinnedTask && !session.threadId) {
+            const outgoing = formatPinnedTaskMessage(pinnedTask, base);
+
+            if (blankKey) {
+              pendingTaskLinkRef.current = {key: blankKey, task: pinnedTask};
+            }
+
+            clearPinnedTask(draftKey);
+            void send(outgoing, files, undefined, undefined, typed);
+
+            return;
+          }
+
+          void send(base, files, undefined, undefined, typed);
+        }}
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
@@ -3514,13 +4345,24 @@ export function App() {
         }
         onBtw={session.threadId ? askBtw : undefined}
         tray={
-          threadComments && (
-            <ThreadCommentsContext.Provider value={threadComments}>
-              <CommentsTray />
-            </ThreadCommentsContext.Provider>
+          (pinnedTask || threadComments) && (
+            <>
+              {pinnedTask && !session.threadId && (
+                <TaskDraftPin
+                  task={pinnedTask}
+                  onRemove={() => clearPinnedTask(draftKey)}
+                />
+              )}
+              {threadComments && (
+                <ThreadCommentsContext.Provider value={threadComments}>
+                  <CommentsTray />
+                </ThreadCommentsContext.Provider>
+              )}
+            </>
           )
         }
         comments={pendingComments}
+        pinned={Boolean(pinnedTask && !session.threadId)}
         onStop={stop}
         left={
           openBotOf ? undefined : (
@@ -3550,10 +4392,10 @@ export function App() {
                 >
                   <RequestsLine
                     requests={botRequests}
-                    open={requestsOpen && botPanelTab === 'requests'}
+                    open={requestsOpen && activeBotPanelTab === 'requests'}
                     onOpen={() => {
                       const showing =
-                        requestsOpen && botPanelTab === 'requests';
+                        requestsOpen && activeBotPanelTab === 'requests';
 
                       setBotPanelTab('requests');
                       setRequestsOpen(!showing);
@@ -3565,7 +4407,7 @@ export function App() {
                   running={transcript.running}
                   held={false}
                   threads={workspace.threads}
-                  projects={workspace.projects}
+                  projects={workspace.workspaces}
                   onAction={(id, action) => void actOnQueued(id, action)}
                 />
               </>
@@ -3592,7 +4434,7 @@ export function App() {
                   running={transcript.running}
                   held={where.gitJobs.length > 0}
                   threads={workspace.threads}
-                  projects={workspace.projects}
+                  projects={workspace.workspaces}
                   onAction={(id, action) => void actOnQueued(id, action)}
                   onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
                 />
@@ -3600,7 +4442,7 @@ export function App() {
                   !readOnlyLocal &&
                   currentProject && (
                     <StaleBranchTab
-                      projectId={currentProject.id}
+                      workspaceId={currentProject.id}
                       placement={placement}
                       status={checkoutGit}
                       busy={where.gitThreads.some(t => t.status !== 'idle')}
@@ -3641,7 +4483,7 @@ export function App() {
                 {/* Last, so the app's own bars stay stacked together above it. */}
                 <ModComposerBanner
                   threadId={session.threadId}
-                  projectId={session.projectId}
+                  workspaceId={session.workspaceId}
                 />
               </>
             )}
@@ -3698,8 +4540,11 @@ export function App() {
       threadEffort: openThreadId ? session.threadEffort : null,
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
-      ...paletteNames(workspace.projects),
-      projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
+      ...paletteNames(workspace.workspaces),
+      projects: orderProjectsWithPins(
+        workspace?.workspaces.filter(p => !botProjectIds.has(p.id)) ?? [],
+        getPinnedWorkspaces(),
+      ).ordered,
       currentProjectId: project?.id ?? null,
       switchProject: id => {
         if (botProjectIds.has(id)) return;
@@ -3733,9 +4578,9 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
-      modCommands: modUi.snapshot.commands,
+      modCommands: workspaceModCommands,
       modPanels: openableModPanels,
-      modRailPages: modUi.snapshot.railPages,
+      modRailPages: workspaceModRailPages,
       modContext,
       openModPanel,
       openModRail,
@@ -3744,7 +4589,7 @@ export function App() {
           ? step => keys.current.cycleTab(step)
           : undefined,
       newThread:
-        listedWorkspace.projects.length > 0
+        listedWorkspace.workspaces.length > 0
           ? () => {
               toThread();
               newThread();
@@ -3762,7 +4607,7 @@ export function App() {
         thread &&
         !thread.archivedAt &&
         !openBotOf &&
-        !botProjectIds.has(thread.projectId)
+        !botProjectIds.has(thread.workspaceId)
           ? () => keys.current.archiveThread()
           : undefined,
       nextNeedy: needy.next ? openNextNeedy : undefined,
@@ -3787,7 +4632,9 @@ export function App() {
       toggleSidebar,
       // The mobile layout has no docked panel to move.
       panelDock:
-        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
+        !isMobile && canMovePanel && (panelAllowed || requestsAllowed)
+          ? panelDock
+          : undefined,
       setPanelDock: dock => {
         setPanelDock(dock);
         // Moving it shows it, so the user sees where it went.
@@ -3948,17 +4795,8 @@ export function App() {
     terminalCwds,
   });
 
-  // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it:
-  // from another pane it goes back to the chat's, behind it. A file with unsaved edits comes to the front and asks
-  // whether to save them first.
+  // A file with unsaved edits comes to the front and asks whether to save them first.
   const closeStripTab = (id: string) => {
-    if (id === tabs.peekBrowser?.id) {
-      if (panes.paneOf(id)?.id !== panes.chatPane)
-        panes.moveTo(id, panes.chatPane);
-
-      return toChat();
-    }
-
     const file = fileTabs.tabs.find(t => t.id === id);
 
     if (file && !file.pick && unsavedPaths.has(file.path)) {
@@ -3990,7 +4828,9 @@ export function App() {
       closeTab(id);
     });
 
-  const isPinned = (id: string) => Boolean(marks.of(id)?.pinned);
+  // Route agent close commands through closeStripTab so unsaved file edits prompt the user.
+  closeTabNowRef.current = closeStripTab;
+  const isPinned = isPinnedTab;
 
   /** A pane's tabs but the chat, as its strip lists them: the pinned ones first. */
   const tabsOf = (pane: ShownPane) =>
@@ -4001,7 +4841,7 @@ export function App() {
 
   /** Whether a tab's menu may close it along with others: not a pinned tab, nor the page the agent still works in. */
   const closesWithOthers = (id: string) =>
-    !isPinned(id) && id !== tabs.peekBrowser?.id;
+    !isPinned(id) && id !== tabs.agentBrowser?.id;
 
   /** What Close others closes: every closable tab in the pane except `keep`, the tab that was right-clicked. */
   const othersOf = (pane: ShownPane, keep: string) =>
@@ -4083,13 +4923,14 @@ export function App() {
     openPage({kind: 'new-artifact'});
   };
 
-  /** Splits the focused pane on `edge` and opens the new-artefact page inside the new pane. */
-  const splitNewArtifact = (edge: Edge) => {
+  /** Splits `paneId` (or the focused pane) on `edge` and opens the new-artefact page inside the new pane. */
+  const splitNewArtifact = (edge: Edge, paneId?: string) => {
     if (!showingStrip || isMobile) return;
     const beside =
-      showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+      paneId ??
+      (showingNewArtifactInOtherPane && !showingTab && newArtifactPane
         ? newArtifactPane.id
-        : panes.focus;
+        : panes.focus);
 
     const created = panes.openInSplit(NEW_ARTIFACT_TAB, edge, beside, {
       focus: false,
@@ -4128,8 +4969,11 @@ export function App() {
 
   const stripItems = new Map(openItems.map(i => [i.id, i]));
 
-  const voiceSnapshot: VoiceAppSnapshot = (() => {
-    const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+  let cachedVoiceSnapshot: VoiceAppSnapshot | null = null;
+
+  const getVoiceSnapshot = (): VoiceAppSnapshot => {
+    if (cachedVoiceSnapshot) return cachedVoiceSnapshot;
+    const projectMap = new Map(workspace.workspaces.map(p => [p.id, p.name]));
     const pendingItem = [...transcript.items]
       .reverse()
       .find(
@@ -4190,26 +5034,40 @@ export function App() {
               ? 'conversation'
               : mainKind;
 
-    const activeViewDetail =
-      showingTodos && selectedTodo
-        ? `selected task: "${selectedTodo.title}"`
-        : showingConflicts
-          ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
-          : showingModPage && activeModRailPage
-            ? activeModRailPage.title
-            : editingProject
-              ? editingProject.name
-              : editingProject === null
-                ? 'new workspace'
-                : showingChanges
-                  ? `${changes.length + branchChanges.length} files`
-                  : openBotOf
-                    ? `bot: ${openBotOf.name}`
-                    : rightOpen &&
-                        panelTab === 'issue' &&
-                        issueThread?.issue?.id
-                      ? `issue: ${issueThread.issue.id}`
-                      : null;
+    const activeSettingsProviderName =
+      mainKind === 'settings' && settingsTab === 'models' && settingsProvider
+        ? (settings?.credentials.find(c => c.id === settingsProvider)?.name ??
+          settingsProvider)
+        : null;
+
+    const activeViewDetail = activeSettingsProviderName
+      ? `provider: ${activeSettingsProviderName}`
+      : mainKind === 'memory'
+        ? memoryView === 'pending'
+          ? 'pending proposals'
+          : memoryView.replace(/^scope:/, '')
+        : showingScratchpad
+          ? scratchpad.selectedPad.title
+          : showingTodos && selectedTodo
+            ? `selected task: "${selectedTodo.title}"`
+            : showingConflicts
+              ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
+              : showingModPage && activeModRailPage
+                ? activeModRailPage.title
+                : editingProject
+                  ? editingProject.name
+                  : editingProject === null
+                    ? 'new workspace'
+                    : showingChanges
+                      ? `${changes.length + branchChanges.length} files`
+                      : openBotOf
+                        ? `bot: ${openBotOf.name}`
+                        : rightOpen &&
+                            panelTab === 'issue' &&
+                            (issueThread?.issue?.id ||
+                              issueThread?.links?.find(l => !l.unlinked))
+                          ? `task: ${issueThread.issue?.id ?? issueThread.links?.find(l => !l.unlinked)?.key ?? issueThread.links?.find(l => !l.unlinked)?.id}`
+                          : null;
 
     const clip = (s: string, max = 220) => {
       const clean = s.replace(/\s+/g, ' ').trim();
@@ -4362,9 +5220,10 @@ export function App() {
           }
         : null;
 
-    return {
-      activeProjectId: project?.id ?? null,
+    const snapshot: VoiceAppSnapshot = {
+      activeWorkspaceId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
+      activeCheckoutKey: explorerKey ?? null,
       activeThreadId: session.threadId ?? null,
       activeThreadTitle: thread?.title ?? null,
       activeThreadRunning: transcript.running || sending,
@@ -4378,7 +5237,7 @@ export function App() {
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
       panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
-      panelDock,
+      panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,
       effort:
@@ -4416,10 +5275,12 @@ export function App() {
             ).length,
           }
         : null,
+      availableSettingsTabs: availableSettingsTabs.map(t => t.id),
       capabilities: {
         canNewWorktree: Boolean(project && canNewWorktree(project.id)),
         canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
         canOpenChanges: Boolean(session.threadId && changesTotal > 0),
+        canOpenConflicts: Boolean(conflicts.active),
         canOpenTodos: Boolean(todosOn),
         canOpenMods: Boolean(modsOn),
         canOpenTerminal: Boolean(project && shells && explorerKey),
@@ -4429,22 +5290,23 @@ export function App() {
         ),
         hasActiveThread: Boolean(session.threadId),
         isArchived,
+        hasOverlay: view.covers.length > 0,
         canGoBack: Boolean(navHistoryRef.current?.canGoBack),
         canGoForward: Boolean(navHistoryRef.current?.canGoForward),
       },
       pendingApproval,
-      projects: workspace.projects
+      projects: workspace.workspaces
         .filter(p => !botProjectIds.has(p.id))
         .map(p => ({id: p.id, name: p.name})),
       threads: workspace.threads
-        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.workspaceId))
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 30)
         .map(t => ({
           id: t.id,
           title: t.title || 'New thread',
-          projectId: t.projectId,
-          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          workspaceId: t.workspaceId,
+          projectName: projectMap.get(t.workspaceId) ?? 'Workspace',
           status: t.status,
           unread: Boolean(t.unread),
           failed: Boolean(t.failed),
@@ -4466,32 +5328,36 @@ export function App() {
         efforts: m.reasoning?.levels,
       })),
     };
-  })();
+
+    cachedVoiceSnapshot = snapshot;
+
+    return snapshot;
+  };
 
   const voiceBridge: VoiceAppBridge = {
-    getSnapshot: () => voiceSnapshot,
+    getSnapshot: getVoiceSnapshot,
     openThread: async id => {
       toThread();
       await host.openThread(id);
     },
     searchThreads: async query => {
-      const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+      const projectMap = new Map(workspace.workspaces.map(p => [p.id, p.name]));
       const found = await host.searchThreads(query, {limit: 20});
 
       return found
-        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.workspaceId))
         .map(t => ({
           id: t.id,
           title: t.title || 'New thread',
-          projectId: t.projectId,
-          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          workspaceId: t.workspaceId,
+          projectName: projectMap.get(t.workspaceId) ?? 'Workspace',
           status: t.status,
           unread: Boolean(t.unread),
           failed: Boolean(t.failed),
           updatedAt: t.updatedAt,
         }));
     },
-    newThread: async ({projectId, freshWorktree, prompt}) => {
+    newThread: async ({workspaceId, freshWorktree, prompt}) => {
       if (freshWorktree && !prompt) {
         throw new Error(
           'A prompt is required to start a fresh worktree thread. Tell me what you want to work on.',
@@ -4500,10 +5366,10 @@ export function App() {
 
       toThread();
       const targetId =
-        projectId ??
+        workspaceId ??
         (project && !botProjectIds.has(project.id)
           ? project.id
-          : listedWorkspace.projects[0]?.id);
+          : listedWorkspace.workspaces[0]?.id);
 
       if (targetId && botProjectIds.has(targetId)) {
         throw new Error('A bot has just the one conversation.');
@@ -4547,7 +5413,7 @@ export function App() {
         case 'unarchive': {
           if (!targetId) return {ok: false, summary: 'No thread to restore'};
           const archived = workspace.threads.filter(
-            t => Boolean(t.archivedAt) && !botProjectIds.has(t.projectId),
+            t => Boolean(t.archivedAt) && !botProjectIds.has(t.workspaceId),
           );
 
           const q = targetId.toLowerCase();
@@ -4648,41 +5514,41 @@ export function App() {
           return {ok: true, summary: 'Opened thread import'};
       }
     },
-    newWorktree: projectId => {
-      const targetId = projectId ?? project?.id;
+    newWorktree: workspaceId => {
+      const targetId = workspaceId ?? project?.id;
 
       if (!targetId) {
-        throw new Error('No project is selected.');
+        throw new Error('No workspace is selected.');
       }
 
       if (!canNewWorktree(targetId)) {
-        throw new Error('This project is not a git repository.');
+        throw new Error('This workspace is not a git repository.');
       }
 
       toThread();
       requestNewWorktree(targetId);
     },
-    manageWorktrees: projectId => {
-      const targetId = projectId ?? project?.id;
+    manageWorktrees: workspaceId => {
+      const targetId = workspaceId ?? project?.id;
 
       if (!targetId) {
-        throw new Error('No project is selected.');
+        throw new Error('No workspace is selected.');
       }
 
       if (!canManageWorktrees(targetId)) {
-        throw new Error('This project has no git worktrees to manage.');
+        throw new Error('This workspace has no git worktrees to manage.');
       }
 
       toThread();
       requestManageWorktrees(targetId);
     },
-    switchProject: async projectId => {
-      if (botProjectIds.has(projectId)) {
+    switchProject: async workspaceId => {
+      if (botProjectIds.has(workspaceId)) {
         throw new Error('A bot has just the one conversation.');
       }
 
       toThread();
-      await host.newThread(projectId);
+      await host.newThread(workspaceId);
     },
     sendMessage: async ({
       text,
@@ -4822,7 +5688,7 @@ export function App() {
         running: transcript.running || sending,
         status: thread?.status ?? (transcript.running ? 'running' : 'idle'),
         messages: msgs.slice(-limit),
-        pendingApproval: voiceSnapshot.pendingApproval,
+        pendingApproval: getVoiceSnapshot().pendingApproval,
         changesCount: changes.length + branchChanges.length,
       };
     },
@@ -4834,8 +5700,8 @@ export function App() {
         );
 
       const candidates = [
-        ...(voiceSnapshot.visibleTabs ?? []),
-        ...(voiceSnapshot.openTabs ?? []),
+        ...(getVoiceSnapshot().visibleTabs ?? []),
+        ...(getVoiceSnapshot().openTabs ?? []),
       ];
 
       const targetTab = opts?.tab
@@ -4845,7 +5711,7 @@ export function App() {
             t => t.id,
             t => `${t.title} ${t.kind} ${t.detail ?? ''}`,
           )
-        : voiceSnapshot.activeTab;
+        : getVoiceSnapshot().activeTab;
 
       if (!targetTab) {
         if (showingChanges) {
@@ -4858,7 +5724,7 @@ export function App() {
               view: 'changes',
               files: allChanges.slice(0, 20).map(c => c.path),
               totalFiles: allChanges.length,
-              activeSelection: voiceSnapshot.activeSelection ?? null,
+              activeSelection: getVoiceSnapshot().activeSelection ?? null,
             },
           };
         }
@@ -4876,10 +5742,10 @@ export function App() {
 
         return {
           ok: true,
-          summary: `Currently on ${voiceSnapshot.activeView}`,
+          summary: `Currently on ${getVoiceSnapshot().activeView}`,
           data: {
-            activeView: voiceSnapshot.activeView,
-            activeViewDetail: voiceSnapshot.activeViewDetail ?? null,
+            activeView: getVoiceSnapshot().activeView,
+            activeViewDetail: getVoiceSnapshot().activeViewDetail ?? null,
           },
         };
       }
@@ -4892,8 +5758,8 @@ export function App() {
             kind: 'chat',
             threadId: session.threadId ?? null,
             title: thread?.title ?? null,
-            activeThreadContext: voiceSnapshot.activeThreadContext ?? null,
-            composerState: voiceSnapshot.composerState ?? null,
+            activeThreadContext: getVoiceSnapshot().activeThreadContext ?? null,
+            composerState: getVoiceSnapshot().composerState ?? null,
           },
         };
       }
@@ -5089,6 +5955,340 @@ export function App() {
         },
       };
     },
+    readCurrentView: async () => {
+      const snap = getVoiceSnapshot();
+      const openDialog = document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [data-slot="dialog-content"]',
+      );
+
+      const modalTitle =
+        openDialog
+          ?.querySelector('h1, h2, h3, [data-slot="dialog-title"]')
+          ?.textContent?.trim() ?? null;
+
+      if (snap.activeView === 'changes') {
+        const allDiffChanges = [...changes, ...branchChanges];
+
+        return {
+          ok: true,
+          summary: `Changes view (${allDiffChanges.length} files)`,
+          data: {
+            view: 'changes',
+            totalFiles: allDiffChanges.length,
+            files: allDiffChanges.slice(0, 25).map(c => c.path),
+            modalTitle,
+          },
+        };
+      }
+
+      if (snap.activeView === 'conflicts') {
+        return {
+          ok: true,
+          summary: `Merge conflicts (${conflicts.count} remaining)`,
+          data: {
+            view: 'conflicts',
+            count: conflicts.count,
+            modalTitle,
+          },
+        };
+      }
+
+      if (snap.activeView.startsWith('settings:')) {
+        const tabMeta = availableSettingsTabs.find(t => t.id === settingsTab);
+        const sections = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-settings-section]'),
+        )
+          .map(el => el.dataset.settingsSection)
+          .filter((s): s is string => Boolean(s));
+
+        const activeCred = settingsProvider
+          ? settings.credentials.find(c => c.id === settingsProvider)
+          : undefined;
+
+        const tabData: Record<string, unknown> = {};
+
+        if (settingsTab === 'models') {
+          tabData.activeModel = snap.modelName ?? snap.modelId;
+          tabData.voiceInputMode = settings.voiceInputMode ?? 'live';
+          tabData.voiceSpokenReplies = Boolean(settings.voiceSpokenReplies);
+          tabData.voiceModelId = settings.voiceModelId ?? null;
+          tabData.voiceName = settings.voiceName ?? null;
+          tabData.providers = settings.credentials.map(c => ({
+            name: c.name,
+            provider: c.providerName,
+            connected: c.status === 'connected',
+          }));
+        } else if (settingsTab === 'agent') {
+          tabData.policy = settings.policy;
+          tabData.network = settings.network;
+        } else if (settingsTab === 'flags') {
+          const flagEntries = Object.entries(FEATURE_FLAGS) as Array<
+            [
+              keyof typeof FEATURE_FLAGS,
+              (typeof FEATURE_FLAGS)[keyof typeof FEATURE_FLAGS],
+            ]
+          >;
+
+          tabData.flags = flagEntries.map(([id, meta]) => ({
+            id,
+            label: meta.label,
+            enabled: Boolean(settings.featureFlags?.[id]),
+          }));
+        }
+
+        return {
+          ok: true,
+          summary: activeCred
+            ? `Settings · ${tabMeta?.label ?? settingsTab} · ${activeCred.name}`
+            : `Settings · ${tabMeta?.label ?? settingsTab}`,
+          data: {
+            view: snap.activeView,
+            tab: settingsTab,
+            tabLabel: tabMeta?.label ?? settingsTab,
+            provider: activeCred?.name ?? null,
+            availableTabs: availableSettingsTabs.map(t => t.id),
+            sections,
+            ...tabData,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'bots') {
+        return {
+          ok: true,
+          summary: `Bots (${snap.bots.length})`,
+          data: {
+            view: 'bots',
+            bots: snap.bots.map(b => ({name: b.name, status: b.status})),
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'todos') {
+        return {
+          ok: true,
+          summary: selectedTodo ? `Tasks · ${selectedTodo.title}` : 'Tasks',
+          data: {
+            view: 'todos',
+            selectedTask: selectedTodo?.title ?? null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'memory') {
+        return {
+          ok: true,
+          summary: `Memory (${snap.activeViewDetail ?? memoryView})`,
+          data: {
+            view: 'memory',
+            scope: memoryView,
+            scopes: [
+              'pending',
+              ...memory.places.map(p => ({key: p.key, name: p.name})),
+            ],
+            pendingCount: memory.pending.length,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'scratchpad') {
+        return {
+          ok: true,
+          summary: `Scratchpad · ${scratchpad.selectedPad.title}`,
+          data: {
+            view: 'scratchpad',
+            selectedPad: {
+              id: scratchpad.selectedPad.id,
+              title: scratchpad.selectedPad.title,
+              kind: scratchpad.selectedPad.kind,
+            },
+            pads: [...scratchpad.wellKnownPads, ...scratchpad.customPads].map(
+              p => ({
+                id: p.id,
+                title: p.title,
+                kind: p.kind,
+              }),
+            ),
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'usage') {
+        return {
+          ok: true,
+          summary: 'Usage',
+          data: {
+            view: 'usage',
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView === 'context') {
+        return {
+          ok: true,
+          summary: snap.activeThreadTitle
+            ? `Context · ${snap.activeThreadTitle}`
+            : 'Context',
+          data: {
+            view: 'context',
+            threadTitle: snap.activeThreadTitle,
+            model: snap.modelName ?? snap.modelId,
+            effort: snap.effort,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeView.startsWith('project:')) {
+        return {
+          ok: true,
+          summary: editingProject
+            ? `Workspace settings · ${editingProject.name}`
+            : 'New workspace',
+          data: {
+            view: snap.activeView,
+            tab: projectTab,
+            project: editingProject
+              ? {id: editingProject.id, name: editingProject.name}
+              : null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (
+        snap.activeView === 'board' ||
+        snap.activeView === 'overview' ||
+        snap.activeView.startsWith('hub:')
+      ) {
+        return {
+          ok: true,
+          summary: project
+            ? `${snap.activeView} · ${project.name}`
+            : snap.activeView,
+          data: {
+            view: snap.activeView,
+            project: project ? {id: project.id, name: project.name} : null,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      if (snap.activeTab && voiceBridge.readActiveTab) {
+        const tabRes = await voiceBridge.readActiveTab({});
+
+        return {
+          ...tabRes,
+          data: {
+            view: snap.activeView,
+            ...tabRes.data,
+            ...(modalTitle ? {modalTitle} : {}),
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        summary: `Active view: ${snap.activeView}${snap.activeViewDetail ? ` (${snap.activeViewDetail})` : ''}`,
+        data: {
+          view: snap.activeView,
+          detail: snap.activeViewDetail ?? null,
+          panelOpen: snap.panelOpen,
+          panelTab: snap.panelTab,
+          modalTitle,
+        },
+      };
+    },
+    setComposerDraft: ({text, mode = 'replace'}) => {
+      if (mode === 'clear' || !text.trim()) {
+        replaceDraft(draftKey, '');
+
+        return {ok: true, summary: 'Cleared composer draft'};
+      }
+
+      if (mode === 'append') {
+        fillDraft(draftKey, text);
+
+        return {ok: true, summary: 'Appended to composer draft', data: {text}};
+      }
+
+      replaceDraft(draftKey, text);
+
+      return {ok: true, summary: 'Updated composer draft', data: {text}};
+    },
+    gitAction: async ({action, message}) => {
+      if (!git.state) {
+        return {
+          ok: false,
+          summary: 'No git repository for the active thread',
+        };
+      }
+
+      if (action === 'status') {
+        return {
+          ok: true,
+          summary: `${git.state.uncommitted} uncommitted, ${git.state.unpushed} unpushed`,
+          data: {
+            uncommitted: git.state.uncommitted,
+            uncommittedPaths: git.state.uncommittedPaths.slice(0, 25),
+            unpushed: git.state.unpushed,
+            canPush: git.state.canPush,
+            hasRemote: git.state.hasRemote,
+          },
+        };
+      }
+
+      if (action === 'stage_all') {
+        const paths = git.state.uncommittedPaths;
+
+        if (paths.length === 0) {
+          return {ok: true, summary: 'Nothing to stage'};
+        }
+
+        await git.stage(paths);
+
+        return {
+          ok: true,
+          summary: `Staged ${paths.length} file${paths.length === 1 ? '' : 's'}`,
+          data: {staged: paths.length},
+        };
+      }
+
+      if (action === 'commit') {
+        const msg = message?.trim();
+
+        if (!msg) {
+          return {
+            ok: false,
+            summary: 'Missing commit message',
+          };
+        }
+
+        await git.commitStaged(msg);
+
+        return {ok: true, summary: `Committed: ${msg}`};
+      }
+
+      if (action === 'push') {
+        await git.push();
+
+        return {ok: true, summary: 'Pushed commits'};
+      }
+
+      if (action === 'pull') {
+        await git.pull();
+
+        return {ok: true, summary: 'Pulled latest changes'};
+      }
+
+      return {ok: false, summary: `Unsupported git action: ${String(action)}`};
+    },
     respondToApproval: ({requestId, approved, note, remember, threadId}) => {
       const pending =
         transcript.items.find(
@@ -5170,10 +6370,7 @@ export function App() {
         }
 
         if (q.type === 'confirm') {
-          if (typeof val === 'boolean') return {confirmed: val};
-          const s = String(val).trim().toLowerCase();
-
-          return {confirmed: /^(yes|true|y|ok|confirm|approve|sure)/.test(s)};
+          return parseConfirmAnswer(q, String(val));
         }
 
         if (q.type === 'text') {
@@ -5228,7 +6425,13 @@ export function App() {
         answers: normalized as never[],
       });
     },
-    navigateView: async ({view: targetView, settingsTab: sTab, projectId}) => {
+    navigateView: async ({
+      view: targetView,
+      settingsTab: sTab,
+      provider: providerQuery,
+      section: sectionQuery,
+      workspaceId,
+    }) => {
       switch (targetView) {
         case 'conversation':
           toThread();
@@ -5237,6 +6440,17 @@ export function App() {
         case 'changes':
           toThread();
           openChanges();
+          break;
+        case 'conflicts':
+          if (!conflicts.active || !place) {
+            return {
+              ok: false,
+              summary: 'No merge conflicts',
+              detail: 'There are no unresolved merge conflicts right now.',
+            };
+          }
+
+          openConflicts(place);
           break;
         case 'context':
           toThread();
@@ -5248,18 +6462,18 @@ export function App() {
           break;
 
         case 'board': {
-          const pid = projectId ?? project?.id;
+          const pid = workspaceId ?? project?.id;
 
-          if (!pid) throw new Error('No project is selected.');
+          if (!pid) throw new Error('No workspace is selected.');
           toThread();
           await host.openBoard(pid);
           break;
         }
 
         case 'overview': {
-          const pid = projectId ?? project?.id;
+          const pid = workspaceId ?? project?.id;
 
-          if (!pid) throw new Error('No project is selected.');
+          if (!pid) throw new Error('No workspace is selected.');
           toThread();
           await host.openOverview(pid);
           break;
@@ -5274,15 +6488,93 @@ export function App() {
             throw new Error('Tasks is not enabled in Feature flags.');
           openTodos();
           break;
-        case 'memory':
-          openMemory();
+
+        case 'memory': {
+          let requestedScope: MemoryView | undefined;
+
+          if (sectionQuery) {
+            const q = sectionQuery.trim().toLowerCase();
+
+            if (q === 'pending' || q === 'proposals' || q === 'review') {
+              requestedScope = 'pending';
+            } else {
+              const matchedPlace = findBestByName(
+                memory.places,
+                sectionQuery,
+                p => p.key,
+                p => `${p.name} ${p.key}`,
+              );
+
+              if (matchedPlace) {
+                requestedScope = `scope:${matchedPlace.key}`;
+              }
+            }
+          }
+
+          openMemory(requestedScope);
           break;
+        }
+
         case 'scratchpad':
           openScratchpad();
           break;
-        case 'settings':
-          openSettings(sTab as SettingsTabId | undefined);
+
+        case 'settings': {
+          const targetTab = sTab as SettingsTabId | undefined;
+          let matchedProviderId: string | null = null;
+
+          if (providerQuery) {
+            const matched = findBestByName(
+              settings.credentials,
+              providerQuery,
+              c => c.id,
+              c => `${c.name} ${c.providerName} ${c.providerId}`,
+            );
+
+            if (!matched) {
+              const available = settings.credentials.map(c => c.name);
+
+              return {
+                ok: false,
+                summary: `Provider not found: ${providerQuery}`,
+                detail: available.length
+                  ? `Configured providers: ${available.join(', ')}`
+                  : 'No model providers are configured yet.',
+                data: {available},
+              };
+            }
+
+            matchedProviderId = matched.id;
+          }
+
+          openSettings(
+            targetTab ?? (matchedProviderId ? 'models' : undefined),
+            {
+              provider: matchedProviderId,
+              section: sectionQuery ?? null,
+            },
+          );
+
           break;
+        }
+
+        case 'project': {
+          const targetProject = workspaceId
+            ? workspace.workspaces.find(p => p.id === workspaceId)
+            : project;
+
+          if (!targetProject) {
+            return {
+              ok: false,
+              summary: 'No workspace selected',
+              detail: 'Select a workspace first to open its settings.',
+            };
+          }
+
+          openProject(targetProject, 'general');
+          break;
+        }
+
         case 'usage':
           dispatch({type: 'cover', cover: {kind: 'usage'}});
           break;
@@ -5461,7 +6753,7 @@ export function App() {
             return {
               ok: false,
               summary: 'No tab to close',
-              detail: `You are currently on ${voiceSnapshot.activeView}, not a thread tab.`,
+              detail: `You are currently on ${getVoiceSnapshot().activeView}, not a thread tab.`,
             };
           }
 
@@ -5578,13 +6870,13 @@ export function App() {
         }
 
         case 'toggle_panel':
-          setPanelOpen(open => !open);
+          setFrontPanelOpen(open => !open);
           break;
         case 'open_panel':
-          setPanelOpen(true);
+          setFrontPanelOpen(true);
           break;
         case 'close_panel':
-          setPanelOpen(false);
+          setFrontPanelOpen(false);
           break;
         case 'set_panel_tab':
           if (nextPanelTab) {
@@ -5610,8 +6902,8 @@ export function App() {
           if (!explorerKey) {
             return {
               ok: false,
-              summary: 'No project open',
-              detail: 'Open a project thread before opening files.',
+              summary: 'No workspace open',
+              detail: 'Open a workspace thread before opening files.',
             };
           }
 
@@ -5645,8 +6937,8 @@ export function App() {
           if (!explorerKey) {
             return {
               ok: false,
-              summary: 'No project open',
-              detail: 'Open a project thread to create a file.',
+              summary: 'No workspace open',
+              detail: 'Open a workspace thread to create a file.',
             };
           }
 
@@ -5659,7 +6951,7 @@ export function App() {
             return {
               ok: false,
               summary: 'File search unavailable here',
-              detail: 'Open a project thread to search files.',
+              detail: 'Open a workspace thread to search files.',
             };
           }
 
@@ -5668,6 +6960,22 @@ export function App() {
         case 'open_command_palette':
           palette.current?.open();
           break;
+
+        case 'close_overlay': {
+          const topCover = view.covers.at(-1);
+
+          if (!topCover) {
+            return {
+              ok: false,
+              summary: 'No overlay is open',
+              detail: 'You are already on the main view.',
+            };
+          }
+
+          dispatch({type: 'uncover', kind: topCover.kind});
+
+          return {ok: true, summary: 'Closed overlay'};
+        }
       }
     },
     openBot: async (botId, message) => {
@@ -5733,9 +7041,54 @@ export function App() {
         setSettings(updated);
       }
     },
-    updateSettings: async ({policy, network, theme}) => {
+    updateSettings: async ({
+      policy,
+      network,
+      theme,
+      voiceInputMode,
+      voiceSpokenReplies,
+      featureFlag,
+    }) => {
+      // Validate all requested settings up front so a failed request never leaves partial writes behind.
       if (network && !openThreadId) {
         throw new Error('Open a thread to change its network access.');
+      }
+
+      type FlagId = keyof typeof FEATURE_FLAGS;
+      let matchedFlagId: FlagId | undefined;
+
+      if (featureFlag) {
+        const normalizeFlagKey = (s: string) =>
+          s
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_-]+/g, '');
+
+        const queryKey = normalizeFlagKey(featureFlag.id);
+        const flagList = (
+          Object.entries(FEATURE_FLAGS) as Array<
+            [FlagId, (typeof FEATURE_FLAGS)[FlagId]]
+          >
+        ).map(([id, meta]) => ({id, label: meta.label}));
+
+        const matched = flagList.find(
+          f =>
+            normalizeFlagKey(f.id) === queryKey ||
+            normalizeFlagKey(f.label) === queryKey,
+        );
+
+        if (!matched) {
+          const available = flagList.map(f => f.label);
+
+          return {
+            ok: false,
+            summary: `Unknown feature flag: ${featureFlag.id}`,
+            detail: `Available flags: ${available.join(', ')}`,
+            data: {available},
+          };
+        }
+
+        matchedFlagId = matched.id;
       }
 
       if (policy) {
@@ -5763,6 +7116,144 @@ export function App() {
       if (theme) {
         setThemePreference(theme);
       }
+
+      if (
+        voiceInputMode !== undefined ||
+        voiceSpokenReplies !== undefined ||
+        matchedFlagId
+      ) {
+        const updated = await host.updateSettings({
+          ...(voiceInputMode !== undefined ? {voiceInputMode} : {}),
+          ...(voiceSpokenReplies !== undefined ? {voiceSpokenReplies} : {}),
+          ...(matchedFlagId && featureFlag
+            ? {featureFlags: {[matchedFlagId]: featureFlag.enabled}}
+            : {}),
+        });
+
+        setSettings(updated);
+      }
+    },
+    runTerminalCommand: async ({
+      command,
+      submit,
+      tab,
+      newTab,
+      workspaceId: targetProjectId,
+      threadId: targetThreadId,
+      checkoutKey: targetCheckoutKey,
+    }) => {
+      if (!place || !shells || !explorerKey) {
+        return {
+          ok: false,
+          summary: 'Terminal unavailable',
+          detail: 'Open a local project thread to use the terminal.',
+        };
+      }
+
+      if (
+        (targetCheckoutKey && explorerKey !== targetCheckoutKey) ||
+        (targetProjectId && project?.id !== targetProjectId) ||
+        (targetThreadId && session.threadId !== targetThreadId)
+      ) {
+        return {
+          ok: false,
+          summary: 'Active checkout changed before terminal command ran',
+          detail:
+            'Switch back to the original thread or checkout and repeat the terminal command.',
+        };
+      }
+
+      let target = undefined as (typeof tabs.toolTabs)[number] | undefined;
+
+      if (newTab) {
+        target = await shells.openTerminalTab(place, explorerKey);
+      } else if (tab) {
+        const q = tab.trim().toLowerCase();
+        const exactMatches = tabs.toolTabs.filter(
+          t => t.id.toLowerCase() === q || t.title.trim().toLowerCase() === q,
+        );
+
+        if (exactMatches.length === 1) {
+          target = exactMatches[0];
+        } else if (exactMatches.length > 1) {
+          const liveExact = exactMatches.filter(t => !t.exited);
+
+          if (liveExact.length === 1) {
+            target = liveExact[0];
+          } else {
+            return {
+              ok: false,
+              summary: `Multiple terminals named "${tab}"`,
+              detail: 'Focus the exact terminal tab you want to use.',
+            };
+          }
+        } else {
+          const partialMatches = tabs.toolTabs.filter(t =>
+            t.title.trim().toLowerCase().includes(q),
+          );
+
+          if (partialMatches.length === 1) {
+            target = partialMatches[0];
+          } else if (partialMatches.length > 1) {
+            return {
+              ok: false,
+              summary: `Ambiguous terminal name: ${tab}`,
+              detail: `Matching terminals: ${partialMatches.map(t => t.title).join(', ')}`,
+            };
+          }
+        }
+
+        if (!target) {
+          const names = tabs.toolTabs.map(t => t.title);
+
+          return {
+            ok: false,
+            summary: `Terminal not found: ${tab}`,
+            detail: names.length
+              ? `Open terminals: ${names.join(', ')}`
+              : 'No terminal tabs are open.',
+          };
+        }
+
+        if (target.exited) {
+          return {
+            ok: false,
+            summary: `Terminal "${target.title}" has exited`,
+            detail: 'Open a new terminal tab to run commands.',
+          };
+        }
+      } else {
+        target =
+          tabs.toolTabs.find(t => t.id === activeTabId && !t.exited) ??
+          [...tabs.toolTabs].reverse().find(t => !t.exited);
+
+        if (!target) {
+          target = await shells.openTerminalTab(place, explorerKey);
+        }
+      }
+
+      toThread();
+      selectTab(target.id);
+      await shells.terminalWrite(
+        target.terminalId,
+        submit ? `${command}\r` : command,
+      );
+
+      const preview =
+        command.length > 42 ? `${command.slice(0, 42)}...` : command;
+
+      return {
+        ok: true,
+        summary: submit
+          ? `Ran in ${target.title}: "${preview}"`
+          : `Typed in ${target.title}: "${preview}"`,
+        data: {
+          tabId: target.id,
+          title: target.title,
+          command,
+          submitted: submit,
+        },
+      };
     },
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
@@ -5849,6 +7340,152 @@ export function App() {
       };
     };
 
+  /** Options for a pane's + dropdown: new tabs, split pane, open tabs/artefacts, and mod views. */
+  const newTabMenuOf = (pane: ShownPane): NewTabMenuProps => {
+    const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
+    const target =
+      panes.openingIn?.pane === pane.id
+        ? panes.openingIn
+        : panes.key
+          ? {key: panes.key, pane: pane.id}
+          : null;
+
+    const showInPane = (id: string) => {
+      if (showingNewArtifact) closePage('new-artifact');
+      if (target) panes.putIn(id, target);
+      setActiveTabId(id);
+    };
+
+    const open = new Map<string, OpenTabChoice>();
+    for (const t of browserTabs.tabs)
+      open.set(t.id, {id: t.id, title: browserTitle(t), kind: 'browser'});
+    for (const t of fileTabs.tabs)
+      open.set(t.id, {
+        id: t.id,
+        title: t.pick
+          ? t.title
+          : (t.path.split('/').filter(Boolean).at(-1) ?? t.title),
+        kind: t.pick ? 'explorer' : 'file',
+      });
+    for (const t of commandTabs.tabs)
+      open.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+    for (const t of toolTabs)
+      open.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+    const openTabs = tabs.order.flatMap(id => {
+      const t = open.get(id);
+
+      return t ? [t] : [];
+    });
+
+    const hasShell = Boolean(local || where.placement === 'cloud');
+    const folders =
+      project?.sources
+        .filter(a => a.kind === 'folder' || where.placement === 'cloud')
+        .map(a => a.name) ?? [];
+
+    const availableModArtifacts = (modUi.snapshot.artifacts ?? []).filter(a => {
+      if (a.when === 'git') return workspaceHasGit;
+      if (a.when === 'thread') return scheduleThread !== undefined;
+
+      return true;
+    });
+
+    return {
+      onNewThread:
+        listedWorkspace.workspaces.length > 0
+          ? () => {
+              if (showingNewArtifact) closePage('new-artifact');
+              newThread();
+            }
+          : undefined,
+      folders,
+      onNewTerminal: hasShell
+        ? (i?: number) => {
+            if (showingNewArtifact) closePage('new-artifact');
+            void tabs.openTerminalTab(i).then(id => {
+              if (id && target) panes.putIn(id, target);
+            });
+          }
+        : undefined,
+      onNewBrowser:
+        local && session.threadId
+          ? () => {
+              if (showingNewArtifact) closePage('new-artifact');
+              void browserTabs
+                .open()
+                .then(id => id && showInPane(id))
+                .catch((err: unknown) => console.error(err));
+            }
+          : undefined,
+      onOpenExplorer: () => {
+        showInPane(fileTabs.openPicker());
+        showFiles();
+      },
+      onOpenNewArtifact: () => newArtifactIn(pane.id),
+      onSplit: isMobile ? undefined : edge => splitNewArtifact(edge, pane.id),
+      openTabs,
+      onOpenTab: showInPane,
+      artifacts: [...artifacts.byGroup.values()].map(a => {
+        const v = versionAt(a, null);
+
+        return {
+          group: a.group,
+          title: v.title,
+          kind: v.kind,
+          versions: a.versions.length,
+        };
+      }),
+      onOpenArtifact: group => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const existing = artifactTabs.tabs.find(t => t.group === group);
+        if (existing) setActiveTabId(existing.id);
+        else showInPane(artifactTabs.open({group, n: null, page: 0}));
+      },
+      modArtifacts: availableModArtifacts.map(a => {
+        const Icon = modIcon(a.icon);
+
+        return {
+          id: `${a.modId}:${a.id}`,
+          title: a.title,
+          modName: a.modName,
+          icon: <Icon size={14} />,
+        };
+      }),
+      onOpenModArtifact: id => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const artifact = availableModArtifacts.find(
+          a => `${a.modId}:${a.id}` === id,
+        );
+
+        if (artifact) {
+          showInPane(
+            tabs.modArtifactTabs.open({
+              modId: artifact.modId,
+              artifactId: artifact.id,
+              title: artifact.title,
+              icon: artifact.icon,
+            }),
+          );
+        }
+      },
+      modPanels: openableModPanels.map(p => {
+        const Icon = modIcon(p.icon);
+
+        return {
+          id: `${p.modId}:${p.id}`,
+          title: p.title,
+          modName: p.modName,
+          icon: <Icon size={14} />,
+        };
+      }),
+      onOpenModPanel: id => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const panel = openableModPanels.find(p => `${p.modId}:${p.id}` === id);
+        if (panel) openModPanel(panel.modId, panel.id);
+      },
+    };
+  };
+
   /** A pane's tab strip: its tabs, and the chat and the chat's pages in the pane that has them. */
   const paneStrip = (pane: ShownPane, drag: TabDrag | undefined) => {
     const hasChat = pane.tabs.includes(CHAT);
@@ -5873,6 +7510,7 @@ export function App() {
           }
           drag={isMobile ? undefined : drag}
           actionsOf={tabActionsOf(pane)}
+          newTabMenu={newTabMenuOf(pane)}
           onChat={toChat}
           onSelect={selectTab}
           onNewArtifact={() => newArtifactIn(pane.id)}
@@ -5923,10 +7561,6 @@ export function App() {
     };
   };
 
-  // The agent's page is already in view in a pane of its own.
-  const peekInView =
-    tabs.peekBrowser !== undefined && slotOf(tabs.peekBrowser.id).shown;
-
   const mainNav = {
     openHub,
     leaveBotPage,
@@ -5936,11 +7570,12 @@ export function App() {
     openProject,
     closeProject,
     editProject,
-    uncover: (kind: 'project' | 'usage' | 'hub' | 'rail') =>
+    uncover: (kind: 'workspace' | 'usage' | 'hub' | 'rail') =>
       dispatch({type: 'uncover', kind}),
     openPage,
     closePage,
-    newThread: listedWorkspace.projects.length > 0 ? newThread : undefined,
+    newThread: listedWorkspace.workspaces.length > 0 ? newThread : undefined,
+    placeThread,
     showFiles: () => showFiles(),
     openModPanel,
     showTab: setActiveTabId,
@@ -6021,10 +7656,10 @@ export function App() {
                 ref={pageRef}
                 onClick={event => {
                   if (mainKind !== 'transcript' || !local) return;
-                  const link = transcriptLink(event);
-                  if (!link) return;
+                  const url = transcriptLink(event);
+                  if (!url) return;
                   event.preventDefault();
-                  void openInBrowserTab(link.url, link.target === 'side');
+                  openWebLink(url);
                 }}
                 style={
                   projectsOn && mainKind === 'overview' ? undefined : pageFade
@@ -6033,24 +7668,50 @@ export function App() {
                 // from here, and its indicator says so.
                 {...TRANSCRIPT_TARGET}
                 tabIndex={vimMode ? -1 : undefined}
-                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
+                className={cn(
+                  'min-h-0 flex-1 outline-none',
+                  mainKind === 'mod'
+                    ? 'overflow-hidden'
+                    : 'overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]',
+                )}
               >
                 <MainPage
                   kind={mainKind}
                   scroller={pageEl}
                   workspace={workspace}
+                  listedWorkspace={listedWorkspace}
                   settings={settings}
                   setSettings={setSettings}
                   session={session}
                   project={project}
+                  placeGroupId={placeGroupId}
                   thread={thread}
                   editingProject={editingProject}
                   projectTab={projectTab}
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
+                  settingsSection={settingsSection}
+                  updatesSource={updatesSource}
+                  onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
-                  todoProjects={listedWorkspace.projects}
+                  todoProjects={listedWorkspace.workspaces}
+                  onStartTaskDraftThread={async (task, targetProjectId) => {
+                    const nextPlacement =
+                      workspace.local === false ? 'cloud' : placement;
+
+                    const targetDraftKey = newThreadKey(
+                      targetProjectId,
+                      null,
+                      nextPlacement,
+                      null,
+                      undefined,
+                    );
+
+                    setPinnedTask(targetDraftKey, task);
+                    dispatch({type: 'to-thread'});
+                    await host.newThread(targetProjectId, null, nextPlacement);
+                  }}
                   mods={mods}
                   onAskLoopMod={askLoopAboutMod}
                   modPage={
@@ -6099,7 +7760,7 @@ export function App() {
                       basePicker:
                         place && branchLog ? (
                           <CompareBase
-                            projectId={place.projectId}
+                            workspaceId={place.workspaceId}
                             placement={cloudHere ? 'cloud' : 'local'}
                             log={branchLog}
                             value={changesCompareBase}
@@ -6148,7 +7809,7 @@ export function App() {
                   opening={opening}
                   hasEarlierEvents={hasEarlierEvents}
                   loadingEarlierEvents={loadingEarlierEvents}
-                  onLoadEarlierEvents={() => void loadEarlierEvents()}
+                  onLoadEarlierEvents={loadEarlierEvents}
                   readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}
                   hasItems={hasItems}
@@ -6164,30 +7825,17 @@ export function App() {
                   fork={fork}
                   rewind={rewind}
                   modPanels={openableModPanels}
+                  modArtifacts={workspaceModArtifacts.filter(a => {
+                    if (a.when === 'git') return workspaceHasGit;
+                    if (a.when === 'thread')
+                      return scheduleThread !== undefined;
+
+                    return true;
+                  })}
                   nav={mainNav}
                 />
               </div>
             </BackdropHostContext.Provider>
-
-            {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
-              capture the page every second or so, and capturing a page that's on screen makes it blink. */}
-            {tabs.peekBrowser &&
-              !chatCovered &&
-              !peekInView &&
-              !showingProjectPage &&
-              project &&
-              hasItems && (
-                // Lined up with the composer's right edge, just above it.
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
-                  <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
-                    <BrowserPeek
-                      tab={tabs.peekBrowser}
-                      onOpen={() => selectTab(tabs.peekBrowser!.id)}
-                      onClose={tabs.closePeek}
-                    />
-                  </div>
-                </div>
-              )}
           </div>
 
           {!showingProjectPage && project && session.error && hasItems && (
@@ -6205,7 +7853,7 @@ export function App() {
                       <span className="min-w-0 flex-1 wrap-anywhere">
                         {session.error}
                       </span>
-                      {session.errorSource === 'project' && (
+                      {session.errorSource === 'workspace' && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -6228,7 +7876,7 @@ export function App() {
             (hasItems || opening) &&
             (readOnlyLocal ? (
               <ComposerDock bot={false} className="pb-4 max-md:pb-3">
-                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted">
+                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted-ink">
                   <LaptopIcon className="size-4 shrink-0 text-muted-soft" />
                   <div className="min-w-0 flex-1">
                     <p className="type-caption font-medium text-ink">
@@ -6250,6 +7898,7 @@ export function App() {
           place={place}
           tabs={tabs}
           artifacts={artifacts}
+          modContext={modContext}
           slotOf={slotOf}
           onFocusTab={panes.focusOn}
           // An artifact's panel takes the app's sidebar while its tab is the only thing in view; with the area split
@@ -6264,8 +7913,17 @@ export function App() {
           filePulse={filePulse}
           askingClose={askingClose}
           setAskingClose={setAskingClose}
-          hiddenAsk={hiddenAsk}
-          setHiddenAsk={setHiddenAsk}
+          chatCovered={chatCovered || showingProjectPage}
+          relayedAskCount={countRelayedAsks(
+            (botRequests ?? [])
+              .filter(r => r.state === 'needs-you')
+              .map(r => r.toId),
+            openBotOf
+              ? (botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? [])
+              : [],
+          )}
+          hiddenAskIds={hiddenAskIds}
+          onDismissAsk={dismissAsk}
           answer={answer}
           onOpenArtifactTab={openArtifactTab}
           onToChat={toChat}
@@ -6297,6 +7955,12 @@ export function App() {
               place={where}
               local={Boolean(local)}
               modPanels={openableModPanels}
+              modArtifacts={workspaceModArtifacts.filter(a => {
+                if (a.when === 'git') return workspaceHasGit;
+                if (a.when === 'thread') return scheduleThread !== undefined;
+
+                return true;
+              })}
               nav={mainNav}
             />
           </div>
@@ -6305,13 +7969,16 @@ export function App() {
     </main>
   );
 
-  const hubTitle = hubPage
-    ? hubPage.page === 'bot'
-      ? hubPage.id
-        ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
-        : 'New bot'
-      : 'Bots'
-    : null;
+  // On a phone the threads Overview is a page of its own, as Bots is.
+  const hubTitle = showingThreads
+    ? 'Threads'
+    : hubPage
+      ? hubPage.page === 'bot'
+        ? hubPage.id
+          ? (botsView?.bots.find(b => b.id === hubPage.id)?.name ?? 'Bot')
+          : 'New bot'
+        : 'Bots'
+      : null;
 
   const totalSpend = (usage.entries ?? []).reduce(
     (sum, e) =>
@@ -6350,17 +8017,14 @@ export function App() {
                     openBotOf={openBotOf}
                     memoryPendingCount={memory.pending.length}
                     usageTotalLabel={usageTotalLabel}
-                    showSettings={showSettings && !railNav}
+                    showSettings={showSettings && !railNav && !showingThreads}
                     settingsTab={settingsTab}
-                    onSettingsTab={t => {
-                      setSettingsProvider(null);
-                      setSettingsTab(t);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     railNav={rail ? railNav : null}
                     showingUsage={showingUsage}
                     editingProject={editingProject}
                     projectTab={projectTab}
-                    onProjectTab={selectProjectTab}
+                    onProjectTab={selectWorkspaceTab}
                     hubTitle={hubTitle}
                     showingChanges={showingChanges}
                     showingConflicts={showingConflicts}
@@ -6408,26 +8072,10 @@ export function App() {
                     toolsSheetOpen={mobileToolsOpen}
                     onToolsSheetOpenChange={setMobileToolsOpen}
                     botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
-                    botPanelHeader={
-                      <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
-                    }
-                    botPanelBody={
-                      openBotOf &&
-                      (botPanelTab === 'folders' ? (
-                        <FoldersPanel
-                          bot={openBotOf}
-                          sources={project?.sources ?? []}
-                        />
-                      ) : (
-                        <BotRequestsScope
-                          bot={openBotOf}
-                          view={botsView}
-                          threads={workspace.threads}
-                        >
-                          <RequestsPanel requests={botRequests} />
-                        </BotRequestsScope>
-                      ))
-                    }
+                    botPanelHeader={botPanelHeader}
+                    botPanelBody={botPanelContents[activeBotPanelTab]}
+                    botSheetOpen={mobileBotSheetOpen}
+                    onBotSheetOpenChange={setMobileBotSheetOpen}
                     mainContent={mainColumn}
                   />
                 </div>
@@ -6460,10 +8108,27 @@ export function App() {
                   Skip to main content
                 </button>
                 <WindowBar
+                  updateLabel={updateBadge?.label}
+                  onUpdate={() => {
+                    if (updateBadge) {
+                      telemetry.track('update_button_clicked', {
+                        version: updateBadge.version,
+                        ...(updateBadge.releasesBehind !== undefined
+                          ? {
+                              releases_behind: updateBadge.releasesBehind,
+                              releases_behind_capped:
+                                updateBadge.releasesBehindCapped,
+                            }
+                          : {}),
+                      });
+                    }
+
+                    openSettings('updates', {updatesSource: 'navbar'});
+                  }}
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
-                  panelDock={panelDock}
+                  panelDock={panelDrawnDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
@@ -6489,12 +8154,10 @@ export function App() {
                           )?.name
                         : undefined
                     }
-                    onSettingsTab={tab => {
-                      setSettingsProvider(null);
-                      setSettingsTab(tab);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     todos={showingTodos ? todosLabel : null}
                     bots={showingBots ? 'Overview' : null}
+                    threads={showingThreads}
                     memory={showingMemory ? memoryLabel : null}
                     scratchpad={
                       showingScratchpad ? scratchpad.selectedPad.title : null
@@ -6502,8 +8165,11 @@ export function App() {
                     modPage={
                       activeModRailPage
                         ? {
+                            modId: activeModRailPage.modId,
+                            modName: activeModRailPage.modName,
                             title: activeModRailPage.title,
                             icon: activeModRailPage.icon,
+                            headerActions: activeModRailPage.headerActions,
                           }
                         : null
                     }
@@ -6528,24 +8194,25 @@ export function App() {
                             onOpen: () => openBot(editing),
                           },
                           onSection: () =>
-                            showBotsInRail && column.bots
-                              ? openBotsOverview()
-                              : leaveBotPage(),
+                            column.bots ? openBotsOverview() : leaveBotPage(),
                         };
                       })()
                     }
                     // A bot's conversation names Bots rather than its hidden place.
                     bot={Boolean(openBotOf)}
-                    onBotsOverview={
-                      showBotsInRail ? openBotsOverview : undefined
-                    }
+                    onBotsOverview={openBotsOverview}
                     projectTab={editingProject ? projectTab : null}
                     creatingProject={editingProject === null}
                     overview={overviewOpen && !front}
                     board={boardOpen && !front}
                     projectSettings={editingProject ?? undefined}
                     project={project}
-                    place={placeStep && {...placeStep, onNewThread: newThread}}
+                    place={
+                      placeStep && {
+                        ...placeStep,
+                        onNewThread: () => startThread(undefined, true),
+                      }
+                    }
                     tabs={
                       place && (
                         <TabPath
@@ -6565,7 +8232,7 @@ export function App() {
                           boardStages={
                             !boardOn || openBotOf || !project
                               ? undefined
-                              : projectBoardStages(project.board)
+                              : workspaceBoardStages(project.board)
                           }
                           archivable={!openBotOf}
                           archivedAt={archivedAt}
@@ -6601,10 +8268,11 @@ export function App() {
                 <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
                   <AppRail
                     view={railView}
-                    projects={listedWorkspace.projects}
+                    projects={listedWorkspace.workspaces}
+                    allProjects={workspace.workspaces}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
-                    botsNeed={showBotsInRail ? botsRailNeed : null}
+                    botsNeed={botsRailNeed}
                     todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
@@ -6628,7 +8296,7 @@ export function App() {
                       dispatch({type: 'leave'});
                       void host.openOverview(p.id);
                     }}
-                    onOpenProjectBoard={p => {
+                    onOpenWorkspaceBoard={p => {
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       void host.openBoard(p.id);
@@ -6669,20 +8337,18 @@ export function App() {
                     <Sidebar
                       workspace={sidebarWorkspace}
                       section={column.section}
-                      currentProjectId={workspace.activeProjectId}
+                      currentProjectId={workspace.activeWorkspaceId}
                       onNewThread={newThread}
                       onEditProject={openProject}
                       onOpenCloudSettings={() => openSettings('cloud')}
                       settingsTab={
                         railView.kind === 'settings' ? settingsTab : null
                       }
-                      onSettingsTab={tab => {
-                        setSettingsProvider(null);
-                        setSettingsTab(tab);
-                      }}
+                      onSettingsTab={selectSettingsTab}
                       botsSection={
                         <BotsSection
-                          bots={botsView?.bots ?? []}
+                          bots={sidebarBots}
+                          allBots={botsView?.bots ?? []}
                           threads={botThreads}
                           maxDepth={settings.botTeamMaxDepth}
                           waitingMap={botWaitingMap}
@@ -6705,9 +8371,9 @@ export function App() {
                       railNav={railNav}
                       onCloseRail={closeRail}
                       projectTab={editingProject ? projectTab : null}
-                      projectName={editingProject?.name ?? ''}
+                      workspaceName={editingProject?.name ?? ''}
                       projectIcon={editingProject?.icon}
-                      onProjectTab={selectProjectTab}
+                      onProjectTab={selectWorkspaceTab}
                       onCloseProject={closeProject}
                       usage={
                         <UsageCard
@@ -6724,10 +8390,12 @@ export function App() {
                         />
                       }
                       onOpenThread={() => {
-                        dispatch({type: 'uncover', kind: 'usage'});
-                        dispatch({type: 'uncover', kind: 'project'});
-                        dispatch({type: 'uncover', kind: 'hub'});
-                        dispatch({type: 'uncover', kind: 'mod'});
+                        // This also clears a rail cover preserved underneath Usage.
+                        dispatch({type: 'leave'});
+                      }}
+                      threadsOverview={{
+                        active: showingThreads,
+                        onOpen: openThreadsOverview,
                       }}
                       onOpenConflicts={openConflicts}
                       onOpenPr={target => void openPr(target)}
@@ -6794,7 +8462,7 @@ export function App() {
                     // With the panel docked at the bottom, the page and the panel stack instead of sitting side by side.
                     className={cn(
                       'relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]',
-                      panelDock === 'bottom' && 'flex-col',
+                      panelDrawnDock === 'bottom' && 'flex-col',
                     )}
                     {...(canAttach ? drop.handlers : {})}
                   >
@@ -6809,52 +8477,42 @@ export function App() {
 
                     {mainColumn}
                     {requestsOpen && requestsAllowed && openBotOf && (
-                      <PanelAside
-                        dock={panelDock}
+                      <RightPanel
+                        tab={activeBotPanelTab}
+                        shown={shownBotPanelTabs}
+                        dock={panelDrawnDock}
                         size={panelSize}
-                        header={
-                          <BotPanelTabs
-                            tab={botPanelTab}
-                            onTab={setBotPanelTab}
-                          />
-                        }
-                      >
-                        <div className="flex min-h-0 flex-1 flex-col pt-3">
-                          {botPanelTab === 'folders' ? (
-                            <FoldersPanel
-                              bot={openBotOf}
-                              sources={project?.sources ?? []}
-                            />
-                          ) : (
-                            <BotRequestsScope
-                              bot={openBotOf}
-                              view={botsView}
-                              threads={workspace.threads}
-                            >
-                              <RequestsPanel requests={botRequests} />
-                            </BotRequestsScope>
-                          )}
-                        </div>
-                      </PanelAside>
+                        header={botPanelHeader}
+                        panels={{
+                          ...botPanelContents,
+                          requests: (
+                            <div className="flex min-h-0 flex-1 flex-col pt-3">
+                              {botPanelContents.requests}
+                            </div>
+                          ),
+                          folders: (
+                            <div className="flex min-h-0 flex-1 flex-col pt-3">
+                              {botPanelContents.folders}
+                            </div>
+                          ),
+                        }}
+                      />
                     )}
                     {todos.inspectorOpen &&
                       todoPanelAllowed &&
                       selectedTodo && (
                         <PanelAside
-                          dock={panelDock}
-                          size={{
-                            ...panelSize,
-                            width: Math.max(panelSize.width, 320),
-                          }}
+                          dock={panelDrawnDock}
+                          size={
+                            panelDrawnDock === 'bottom'
+                              ? panelSize
+                              : {...panelSize, width: todoPanelDrawnWidth}
+                          }
                         >
                           <TodoRightSidebar
                             task={selectedTodo}
-                            capabilities={
-                              todos.snapshot?.sources.find(
-                                s => s.id === selectedTodo.source,
-                              )?.capabilities
-                            }
-                            projects={listedWorkspace.projects}
+                            capabilities={selectedTodo.capabilities}
+                            projects={listedWorkspace.workspaces}
                             onUpdate={async patch => {
                               await todos.update({
                                 id: selectedTodo.id,
@@ -6865,42 +8523,55 @@ export function App() {
                               await todos.remove(selectedTodo.id);
                               todos.selectTask(null, false);
                             }}
-                            onRunInLoop={async projectId => {
-                              await todos.runInLoop(
-                                selectedTodo.id,
-                                projectId ??
-                                  project?.id ??
-                                  listedWorkspace.projects[0]?.id,
+                            onRunInLoop={async workspaceId => {
+                              const nextPlacement =
+                                workspace.local === false ? 'cloud' : placement;
+
+                              const targetDraftKey = newThreadKey(
+                                workspaceId,
+                                null,
+                                nextPlacement,
+                                null,
+                                undefined,
+                              );
+
+                              setPinnedTask(targetDraftKey, selectedTodo);
+                              dispatch({type: 'to-thread'});
+                              await host.newThread(
+                                workspaceId,
+                                null,
+                                nextPlacement,
                               );
                             }}
-                            onMoveThread={async projectId => {
+                            onMoveThread={async workspaceId => {
                               await todos.moveThread(
                                 selectedTodo.id,
-                                projectId,
+                                workspaceId,
                               );
                             }}
-                            onOpenThread={id => {
-                              dispatch({type: 'uncover', kind: 'rail'});
-                              dispatch({type: 'uncover', kind: 'mod'});
-                              void host.openThread(id);
-                            }}
+                            onOpenThread={openFromPage}
                           />
                         </PanelAside>
                       )}
                     {mods.inspectorOpen && modPanelAllowed && selectedMod && (
                       <PanelAside
-                        dock={panelDock}
-                        size={{
-                          ...panelSize,
-                          width: Math.max(panelSize.width, 340),
-                        }}
+                        dock={panelDrawnDock}
+                        size={
+                          panelDrawnDock === 'bottom'
+                            ? panelSize
+                            : {...panelSize, width: modPanelDrawnWidth}
+                        }
                       >
                         <ModRightSidebar
                           mod={selectedMod}
                           groups={mods.view?.groups ?? []}
+                          workspaces={mods.view?.workspaces ?? []}
                           paused={mods.view?.paused ?? false}
                           onToggle={enabled =>
                             mods.setEnabled(selectedMod.id, enabled)
+                          }
+                          onChangeWorkspaces={workspaceIds =>
+                            mods.setWorkspaces(selectedMod.id, workspaceIds)
                           }
                           onRetry={() => mods.retry(selectedMod.id)}
                           onApprove={() => mods.approve(selectedMod.id, true)}
@@ -6910,10 +8581,24 @@ export function App() {
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }
-                          onSaveSettings={nextSettings =>
-                            mods.setSettings(selectedMod.id, nextSettings)
+                          onSaveSettings={(nextSettings, workspaceId) =>
+                            mods.setSettings(
+                              selectedMod.id,
+                              nextSettings,
+                              workspaceId,
+                            )
                           }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
+                          onExport={async () => {
+                            const res = await mods.exportMods(
+                              [selectedMod.id],
+                              false,
+                            );
+
+                            return res.ok
+                              ? {ok: true as const}
+                              : {ok: false as const, error: res.error};
+                          }}
                           onRemove={async () => {
                             await mods.remove(selectedMod.id);
                             mods.selectMod(null, false);
@@ -6926,7 +8611,7 @@ export function App() {
                       <RightPanel
                         tab={activePanelTab}
                         shown={shownPanelTabs}
-                        dock={panelDock}
+                        dock={panelDrawnDock}
                         size={panelSize}
                         header={rightPanelHeader}
                         tabs={rightPanelTabs}
@@ -6949,7 +8634,7 @@ export function App() {
                         excludeIds: localIds,
                       });
 
-                      const names = paletteNames(workspace.projects);
+                      const names = paletteNames(workspace.workspaces);
 
                       return found.map(t =>
                         threadSearchCommand(t, {
@@ -6970,7 +8655,7 @@ export function App() {
               <VoiceHud
                 voice={voice}
                 bridge={voiceBridge}
-                snapshot={voiceSnapshot}
+                snapshot={getVoiceSnapshot()}
                 onOpenModelsSettings={() => openSettings('models')}
               />
             )}
@@ -6978,7 +8663,7 @@ export function App() {
               open={quickOpen && canQuickOpen}
               onOpenChange={setQuickOpen}
               recent={fileTabs.tabs.flatMap(t => (t.pick ? [] : [t.path]))}
-              projects={listedWorkspace.projects}
+              projects={listedWorkspace.workspaces}
               currentProjectId={project?.id ?? null}
               onSwitchProject={id => {
                 if (botProjectIds.has(id)) return;
@@ -7000,7 +8685,7 @@ export function App() {
                 if (!project || botProjectIds.has(project.id)) return;
                 toThread();
                 void returnToPlace(workspace.threads, {
-                  projectId: project.id,
+                  workspaceId: project.id,
                   worktreeId,
                   placement: 'local',
                 }).catch((err: unknown) => console.error(err));
@@ -7017,7 +8702,7 @@ export function App() {
                 thread && canExport() ? () => openExport(thread.id) : undefined
               }
             />
-            <ImportDialog projects={workspace.projects} settings={settings} />
+            <ImportDialog projects={workspace.workspaces} settings={settings} />
             <UnexpectedSignOutDialog />
           </MentionDirectoryContext.Provider>
         </OpenMcpSettingsContext.Provider>
@@ -7027,13 +8712,15 @@ export function App() {
 
   return (
     <ModUiContext.Provider value={modUiValue}>
-      <McpIconsContext.Provider value={mcpIcons}>
-        <Navigation params={navigation} historyRef={navHistoryRef}>
-          <PaneDragProvider enabled={stripsShown && !isMobile}>
-            {shell}
-          </PaneDragProvider>
-        </Navigation>
-      </McpIconsContext.Provider>
+      <WebLinkContext.Provider value={openWebLink}>
+        <McpIconsContext.Provider value={mcpIcons}>
+          <Navigation params={navigation} historyRef={navHistoryRef}>
+            <PaneDragProvider enabled={stripsShown && !isMobile}>
+              {shell}
+            </PaneDragProvider>
+          </Navigation>
+        </McpIconsContext.Provider>
+      </WebLinkContext.Provider>
     </ModUiContext.Provider>
   );
 }

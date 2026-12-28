@@ -1,7 +1,7 @@
 import type {
   BranchPr,
-  Project,
   Workspace,
+  AppState,
   Worktree,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -43,8 +43,8 @@ function showPanel(key: string, url: string | null) {
 }
 
 interface Props {
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   side?: boolean;
 }
 
@@ -93,7 +93,7 @@ function List({
   rows: ReturnType<typeof projectPrRows<Worktree>>;
   loading: boolean;
   incomplete?: boolean;
-  threads: Workspace['threads'];
+  threads: AppState['threads'];
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [filter, setFilter] = useState(false);

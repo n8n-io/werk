@@ -52,7 +52,7 @@ For each statement, pick one kind:
 - secret: contains a credential, key, token or password itself, or part of one. A statement about how secrets are stored or handled, with no secret value in it, is not a secret: label it by what it says.
 
 Say what it is about:
-- project: the codebase named in <project>, its tools, process or the user's work on it.
+- workspace: the codebase named in <project>, its tools, process or the user's work on it.
 - user: the user in general, true in any project (how they like to work, be answered, or design).
 - system: an outside system, service or product the user works with across projects (a data tool such as Hex, an issue tracker, a workflow platform, a cloud service, a dashboard), and how it behaves or is set up. Name it in "system", lowercase words joined by -, e.g. hex, n8n-cloud, linear.
 - elsewhere: some other codebase, or a one-off the user happened to look at in this thread, not worth keeping.
@@ -80,12 +80,12 @@ When the statement is over 140 characters, give short: the same fact in at most 
 Give a one-sentence reason.`;
 
 /** Who or what a statement is about, so it lands in the right memory or none. */
-const MEMORY_ABOUT = ['project', 'user', 'system', 'elsewhere'] as const;
+const MEMORY_ABOUT = ['workspace', 'user', 'system', 'elsewhere'] as const;
 export type MemoryAbout = (typeof MEMORY_ABOUT)[number];
 
 export interface ClassifyItem {
   text: string;
-  scope: 'user' | 'project' | 'system';
+  scope: 'user' | 'workspace' | 'system';
   /** Where it was read (`evidence.from`), shown to the model so text from tools gets a closer look. */
   from?: string;
 }
@@ -137,7 +137,10 @@ export interface ClassifyResult {
 const LabelSchema = z.object({
   index: z.number().int().describe('The statement number.'),
   kind: z.enum(MEMORY_KINDS),
-  about: z.enum(MEMORY_ABOUT),
+  about: z.preprocess(
+    v => (v === 'project' ? 'workspace' : v),
+    z.enum(MEMORY_ABOUT),
+  ),
   system: z
     .string()
     .describe(

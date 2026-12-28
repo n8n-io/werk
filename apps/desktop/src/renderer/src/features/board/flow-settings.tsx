@@ -3,7 +3,7 @@ import type {
   FlowComparisons,
   FlowEvaluatorSettings,
 } from '@n8n-werk/protocol/host-api/flows';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useId, useRef, useState} from 'react';
 
 import {
@@ -39,7 +39,7 @@ export function FlowSettings({
   onClose,
   onOpenItem,
 }: {
-  project: Project;
+  project: Workspace;
   onClose: () => void;
   onOpenItem: (itemId: string) => void;
 }) {
@@ -79,7 +79,9 @@ export function FlowSettings({
     setError(null);
 
     edits.current.saving = edits.current.saving
-      .then(() => host.configureFlow({projectId: project.id, evaluator: next}))
+      .then(() =>
+        host.configureFlow({workspaceId: project.id, evaluator: next}),
+      )
       .catch(err => setError(err instanceof Error ? err.message : String(err)));
   }
 
@@ -228,7 +230,7 @@ function Comparisons({
             <button
               type="button"
               onClick={() => onOpenItem(row.itemId)}
-              className="flex w-full items-baseline gap-2 rounded-[7px] px-2 py-1 text-left text-[12px] hover:bg-hairline-soft/60"
+              className="flex w-full items-baseline gap-2 rounded-[7px] px-2 py-1 text-left text-[12px] hover:bg-floor-hover/60"
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-ink">{row.title}</span>

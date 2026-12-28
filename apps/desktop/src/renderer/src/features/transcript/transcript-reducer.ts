@@ -19,6 +19,20 @@ import type {
 /** Cap tool output stored in renderer state so massive command/read dumps don't pin megabytes per turn. */
 const MAX_TOOL_OUTPUT_CHARS = 128 * 1024;
 
+function mergeSeqs(
+  existing: readonly number[] | undefined,
+  added: readonly number[],
+): number[] {
+  if (!existing?.length) return [...added];
+  const out = [...existing];
+
+  for (const s of added) {
+    if (!out.includes(s)) out.push(s);
+  }
+
+  return out;
+}
+
 /** A subagent's work as its parent's transcript shows it: on the `spawn_agent` call that runs it. */
 export interface AgentInfo {
   /** The thread it works for, where its transcript is saved. */
@@ -66,6 +80,8 @@ export type Item =
   | {
       kind: 'user';
       id: string;
+      /** Sequence number of the `turn.started` event, stable across transcript reloads. */
+      seq?: number;
       text: string;
       threadId: string;
       attachments: Attachment[];
@@ -113,6 +129,10 @@ export type Item =
       scriptSteps?: ScriptStep[];
       /** The memory proposal the call made: drawn as a card at the end of its turn, live from the host. */
       memoryProposal?: MemoryProposalRef;
+      /** True when oversized input/output/scriptSteps were omitted from the initial tail and load on expand. */
+      detailsOmitted?: boolean;
+      /** Saved event seqs holding the full details for this tool call when `detailsOmitted` is true. */
+      detailSeqs?: number[];
     }
   | {
       kind: 'approval';
@@ -760,6 +780,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       const userItem: Item = {
         kind: 'user',
         id: localId(),
+        seq: e.seq,
         text: e.text,
         threadId: e.sessionId,
         attachments: e.attachments ?? [],
@@ -1001,8 +1022,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
     case 'tool.started': {
       const writing = !('input' in e);
       const dirty: SnapshotKey[] = [];
-      if (e.tool === 'run_command') dirty.push('commits', 'resolves');
-      else if (e.tool === 'run_script') dirty.push('resolves');
+      if (e.tool === 'run_command' || e.tool === 'run_script')
+        dirty.push('commits', 'resolves');
 
       // A call shown while it was being written gets its input, and its final name, when it runs.
       if (hasTool(state.items, e.callId))
@@ -1018,6 +1039,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                     writing: undefined,
                     ...(item.startedAt === undefined &&
                       e.at !== undefined && {startedAt: e.at}),
+                    ...(e.detailsOmitted && {detailsOmitted: true}),
+                    ...(e.detailSeqs?.length && {
+                      detailSeqs: mergeSeqs(item.detailSeqs, e.detailSeqs),
+                    }),
                   }
                 : item,
             ),
@@ -1040,6 +1065,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             status: 'running',
             ...(e.at !== undefined && {startedAt: e.at}),
             ...(writing && {writing: true}),
+            ...(e.detailsOmitted && {detailsOmitted: true}),
+            ...(e.detailSeqs?.length && {detailSeqs: e.detailSeqs}),
           }),
         },
         dirty,
@@ -1132,8 +1159,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
       const next = update(state, e.callId, item => {
         if (item.kind !== 'tool') return item;
-        if (item.tool === 'run_command') dirty.push('commits', 'resolves');
-        else if (item.tool === 'run_script') dirty.push('resolves');
+        if (item.tool === 'run_command' || item.tool === 'run_script')
+          dirty.push('commits', 'resolves');
 
         const raw = e.output ?? item.output;
         const output =
@@ -1152,6 +1179,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           ...(e.fileEdits?.length ? {fileEdits: e.fileEdits} : {}),
           ...(e.scriptSteps?.length ? {scriptSteps: e.scriptSteps} : {}),
           ...(e.memoryProposal && {memoryProposal: e.memoryProposal}),
+          ...(e.detailsOmitted && {detailsOmitted: true}),
+          ...(e.detailSeqs?.length && {
+            detailSeqs: mergeSeqs(item.detailSeqs, e.detailSeqs),
+          }),
         };
       });
 
@@ -1426,10 +1457,11 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
         if (updated !== item) {
           if (item.kind === 'approval') dirty.push('approvals');
-          else if (item.kind === 'tool' && item.tool === 'run_command')
+          else if (
+            item.kind === 'tool' &&
+            (item.tool === 'run_command' || item.tool === 'run_script')
+          )
             dirty.push('commits', 'resolves');
-          else if (item.kind === 'tool' && item.tool === 'run_script')
-            dirty.push('resolves');
         }
 
         items[i] = updated;

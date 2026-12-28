@@ -60,7 +60,7 @@ export function PrMark({
   const {dot, approved, changes} = prSignals(pr);
   const lines = prTooltipLines(pr);
   const triggerClass = cn(
-    'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 hover:bg-hairline-soft',
+    'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 hover:bg-floor-hover',
     className,
   );
 

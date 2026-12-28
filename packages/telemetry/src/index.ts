@@ -24,6 +24,17 @@ export type {
 } from './events.ts';
 export {scrubError, scrubProperties, scrubString} from './scrub.ts';
 export {
+  BUILTIN_TOOL_NAMES,
+  classifyApprovalTarget,
+  classifyMcpServerId,
+  classifyScriptCatalogCall,
+  classifyTelemetryTool,
+  type ClassifiedTelemetryTool,
+  type ClassifyToolOptions,
+  type TelemetryToolCategory,
+  type TelemetryToolInvocation,
+} from './tools.ts';
+export {
   CompositeTelemetryAdapter,
   NoopTelemetryAdapter,
   type TelemetryAdapter,
