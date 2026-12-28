@@ -1,4 +1,4 @@
-import type {McpRequest, McpServerStatus} from '@n8n-werk/protocol';
+import type {McpRequest, McpServerStatus, McpView} from '@n8n-werk/protocol';
 import type {
   Placement,
   Workspace,
@@ -186,13 +186,20 @@ function formatToolName(name: string): string {
  * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
  * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
  */
-function homeAction(s: McpServerStatus): {
+function homeAction(
+  s: McpServerStatus,
+  clients: McpView['clients'],
+): {
   label: string | null;
   busy?: boolean;
   request?: McpRequest;
 } {
   switch (s.state) {
     case 'needs-auth':
+      if (s.client && !clients.includes(s.client)) {
+        return {label: 'OAuth broker disabled'};
+      }
+
       return {
         label: 'Sign in',
         request: {type: 'mcp.signIn', name: s.name},
@@ -242,6 +249,12 @@ function ToolRowTrailing({
       <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-hairline bg-surface px-2 text-[11.5px] font-medium text-ink transition-colors group-hover:border-hairline-strong">
         {label}
       </span>
+    );
+  }
+
+  if (label) {
+    return (
+      <span className="shrink-0 text-[12px] text-muted-soft">{label}</span>
     );
   }
 
@@ -298,7 +311,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         action={{label: 'Manage', onClick: onOpenMcpSettings}}
       >
         {shown.map(s => {
-          const {label, busy, request} = homeAction(s);
+          const {label, busy, request} = homeAction(s, view.clients);
 
           return (
             <ListRow
