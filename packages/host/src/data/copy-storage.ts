@@ -1,8 +1,10 @@
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import {DOC_SYNC_META, writeDocumentUntracked} from './doc-sync-meta';
 import type {Storage} from './storage';
 
 /** Every document a host keeps, by name; a test checks the stores use no other. */
 export const DOCUMENT_NAMES = [
+  DOC_SYNC_META,
   'settings.json',
   'auth.json',
   'view-state.json',
@@ -91,7 +93,7 @@ export async function copyStorage(
     }
 
     if (text === undefined) continue;
-    await to.documents.write(name, text);
+    await writeDocumentUntracked(to.documents, name, text);
     count.documents++;
   }
 
