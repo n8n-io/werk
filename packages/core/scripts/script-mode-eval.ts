@@ -891,13 +891,17 @@ async function runCase(
               );
 
               const parsed = JSON.parse(jsonBody) as {
-                meta?: {calls?: number};
+                meta?: {calls?: number; failedEditsCount?: number};
                 failedEdits?: unknown[];
               };
 
               if (parsed.meta?.calls === 1) singleOpCalls++;
-              if (Array.isArray(parsed.failedEdits))
+
+              if (typeof parsed.meta?.failedEditsCount === 'number') {
+                failedEdits += parsed.meta.failedEditsCount;
+              } else if (Array.isArray(parsed.failedEdits)) {
                 failedEdits += parsed.failedEdits.length;
+              }
             } catch {
               // non-JSON output
             }

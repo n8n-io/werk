@@ -1044,3 +1044,32 @@ test('E2E #20: maskScriptLiterals handles regex containing quotes before sh("git
     `expected commit moment after regex with quote, got: ${JSON.stringify(moments)}`,
   );
 });
+
+test('E2E #21: formatBudgetedScriptOutput guarantees valid JSON <= budget even for heavy JSON escaping and preserves failedEditsCount', () => {
+  for (const payload of ['"'.repeat(30_000), '\u0000'.repeat(30_000)]) {
+    const formatted = formatBudgetedScriptOutput(
+      {
+        result: payload,
+        failedEdits: Array.from({length: 50}, (_, i) => ({
+          path: `f-${i}.ts`,
+          error: '"'.repeat(600),
+        })),
+        meta: {calls: 50, durationMs: 100},
+      },
+      {},
+      INLINE_OUTPUT_BUDGET,
+    );
+
+    assert.ok(formatted.previewText);
+    assert.ok(
+      formatted.previewText.length <= INLINE_OUTPUT_BUDGET,
+      `previewText exceeded budget after escaping: ${formatted.previewText.length}`,
+    );
+
+    const parsed = JSON.parse(formatted.previewText) as {
+      meta: {failedEditsCount?: number};
+    };
+
+    assert.equal(parsed.meta.failedEditsCount, 50);
+  }
+});

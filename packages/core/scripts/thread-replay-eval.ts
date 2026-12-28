@@ -490,7 +490,7 @@ async function main() {
                   );
 
                   const parsed = JSON.parse(jsonBody) as {
-                    meta?: {calls?: number};
+                    meta?: {calls?: number; failedEditsCount?: number};
                     failedEdits?: unknown[];
                   };
 
@@ -500,8 +500,12 @@ async function main() {
                       : null;
 
                   if (parsed.meta?.calls === 1) metrics.singleOpCalls++;
-                  if (Array.isArray(parsed.failedEdits))
+
+                  if (typeof parsed.meta?.failedEditsCount === 'number') {
+                    metrics.failedEdits += parsed.meta.failedEditsCount;
+                  } else if (Array.isArray(parsed.failedEdits)) {
                     metrics.failedEdits += parsed.failedEdits.length;
+                  }
                 } catch {
                   // non-JSON
                 }

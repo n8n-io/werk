@@ -348,6 +348,9 @@ export function formatBudgetedScriptOutput(
       ...(curLogs !== undefined ? {logs: curLogs} : {}),
       meta: {
         ...input.meta,
+        ...(normalizedFailedEdits?.length
+          ? {failedEditsCount: normalizedFailedEdits.length}
+          : {}),
         truncated: {
           originalChars: raw.length,
           ...(savedInState ? {savedInState: 'state._last'} : {}),
@@ -449,6 +452,7 @@ export function formatBudgetedScriptOutput(
   }
 
   if (text.length > maxPreviewChars) {
+    const serialized = safeStringify(compactedResult);
     const bareOverhead = buildCompacted(
       '',
       undefined,
@@ -456,13 +460,28 @@ export function formatBudgetedScriptOutput(
       undefined,
     ).length;
 
-    const rem = Math.max(64, maxPreviewChars - bareOverhead - 32);
-    text = buildCompacted(
-      clipString(safeStringify(compactedResult), rem, resultHint),
-      undefined,
-      undefined,
-      undefined,
-    );
+    let rem = Math.max(64, maxPreviewChars - bareOverhead - 32);
+
+    while (rem >= 64) {
+      text = buildCompacted(
+        clipString(serialized, rem, resultHint),
+        undefined,
+        undefined,
+        undefined,
+      );
+
+      if (text.length <= maxPreviewChars) break;
+      rem = Math.floor(rem / 2);
+    }
+
+    if (text.length > maxPreviewChars) {
+      text = buildCompacted(
+        `[result omitted; ${resultHint}]`,
+        undefined,
+        undefined,
+        undefined,
+      );
+    }
   }
 
   return {rawText: raw, previewText: text};
