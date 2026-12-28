@@ -2,7 +2,9 @@ import type {ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {type LogEntry, seedEntries} from './log-entry';
 import {
+  canWithdraw,
   isLive,
+  type LeftFor,
   needsPickup,
   needsSeed,
   newRun,
@@ -179,9 +181,9 @@ export class LocalThreadRuns implements ThreadRuns {
     return kept ? this.store.entries(id, kept) : [];
   }
 
-  async quit(id: string, owner: string, goesOn: boolean): Promise<void> {
+  async quit(id: string, owner: string, leftFor: LeftFor): Promise<void> {
     await this.change(id, kept => {
-      const run = onQuit(kept.run, owner, goesOn);
+      const run = onQuit(kept.run, owner, leftFor);
 
       return run && {run, result: null};
     });
@@ -191,11 +193,14 @@ export class LocalThreadRuns implements ThreadRuns {
     return (await this.store.load(id))?.inbox ?? [];
   }
 
-  withdraw(id: string, messageId: string): Promise<boolean> {
+  withdraw(id: string, messageId: string, owner?: string): Promise<boolean> {
     return this.exclusive(id, async () => {
       const kept = await this.store.load(id);
-      const inbox = kept?.inbox.filter(i => i.messageId !== messageId);
-      if (!kept || !inbox || inbox.length === kept.inbox.length) return false;
+      const item = kept?.inbox.find(i => i.messageId === messageId);
+      if (!kept || !item) return false;
+      if (!canWithdraw(kept.run, {held: item.held ?? false}, owner))
+        return false;
+      const inbox = kept.inbox.filter(i => i !== item);
       await this.store.save(id, {...kept, inbox});
 
       return true;
@@ -238,29 +243,32 @@ export class LocalThreadRuns implements ThreadRuns {
       );
   }
 
-  /** Throws unless `writer` may replace the conversation now, which is at `version`. */
-  async check(
+  /** Replaces the conversation with `write`, or throws when `writer` may not. Nobody takes the thread meanwhile. */
+  replace(
     id: string,
     writer: ThreadWriter | undefined,
-    version: number,
+    write: () => Promise<void>,
   ): Promise<void> {
-    const run = await this.run(id);
-    const owner = writer && 'owner' in writer ? writer.owner : undefined;
-    const moved =
-      owner !== undefined
-        ? run?.owner !== owner
-        : (run !== null && isLive(run, this.now())) ||
-          (writer &&
-            'version' in writer &&
-            (writer.version !== version ||
-              (writer.betweenTurns && run !== null && run.state !== 'idle')));
+    return this.exclusive(id, async () => {
+      const kept = await this.store.load(id);
+      const run = kept?.run;
+      const owner = writer && 'owner' in writer ? writer.owner : undefined;
+      const idle = !run || run.state === 'idle';
 
-    if (moved) throw new ThreadMovedError(id);
-    if (run && run.state !== 'idle' && owner === undefined)
-      await this.change(id, kept => ({
-        run: onReplaced(kept.run),
-        result: null,
-      }));
+      const moved =
+        owner !== undefined
+          ? run?.owner !== owner
+          : (run && isLive(run, this.now())) ||
+            (writer &&
+              'version' in writer &&
+              (writer.version !== (await this.store.version(id)) ||
+                (writer.betweenTurns && !idle)));
+
+      if (moved) throw new ThreadMovedError(id);
+      if (kept && !idle && owner === undefined)
+        await this.store.save(id, {...kept, run: onReplaced(kept.run)});
+      await write();
+    });
   }
 
   /** Drops all it keeps of a deleted thread; its owner, if any, can't save any more. */

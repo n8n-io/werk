@@ -35,6 +35,7 @@ import {
 import {RevConflict} from './record';
 import type {LogEntry} from './runs/log-entry';
 import {remoteRuns} from './runs/remote-thread-runs';
+import type {LeftFor} from './runs/run-rules';
 import {
   type InboxItem,
   isRunning,
@@ -240,14 +241,18 @@ export async function dispatchStorageRpc(
       await storage.threadLog.runs.quit(
         String(args[0]),
         String(args[1]),
-        Boolean(args[2]),
+        args[2] as LeftFor,
       );
 
       return null;
     case 'durable.inbox':
       return storage.threadLog.runs.inbox(String(args[0]));
     case 'durable.withdraw':
-      return storage.threadLog.runs.withdraw(String(args[0]), String(args[1]));
+      return storage.threadLog.runs.withdraw(
+        String(args[0]),
+        String(args[1]),
+        args[2] == null ? undefined : String(args[2]),
+      );
     case 'durable.run':
       return storage.threadLog.runs.run(String(args[0]));
     case 'durable.work':

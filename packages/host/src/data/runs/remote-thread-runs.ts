@@ -62,12 +62,16 @@ export function remoteRuns(
       );
     },
     entries: id => ask('read', [id], r => r.entries(id)),
-    quit: async (id, owner, goesOn) => {
-      await ask('release', [id, owner, goesOn], r => r.quit(id, owner, goesOn));
+    quit: async (id, owner, leftFor) => {
+      await ask('release', [id, owner, leftFor], r =>
+        r.quit(id, owner, leftFor),
+      );
     },
     inbox: id => ask('inbox', [id], r => r.inbox(id)),
-    withdraw: (id, messageId) =>
-      ask('withdraw', [id, messageId], r => r.withdraw(id, messageId)),
+    withdraw: (id, messageId, owner) =>
+      ask('withdraw', [id, messageId, owner], r =>
+        r.withdraw(id, messageId, owner),
+      ),
     run: id => ask('run', [id], r => r.run(id)),
     work: (place, maxAgeMs) =>
       ask('work', [place, maxAgeMs], r => r.work(place, maxAgeMs)),
@@ -148,12 +152,12 @@ function olderServerRuns(call: Call): ThreadRuns {
     },
     appendIdle: (id, version, entry) => runs.appendIdle(id, version, entry),
     entries: id => runs.entries(id),
-    quit: async (id, owner, goesOn) => {
-      await runs.quit(id, owner, goesOn);
+    quit: async (id, owner, leftFor) => {
+      await runs.quit(id, owner, leftFor);
       await letGo(id, owner);
     },
     inbox: id => runs.inbox(id),
-    withdraw: (id, messageId) => runs.withdraw(id, messageId),
+    withdraw: (id, messageId, owner) => runs.withdraw(id, messageId, owner),
     run: id => runs.run(id),
     work: async () => [],
     open: async () => [],

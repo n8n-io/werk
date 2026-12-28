@@ -89,7 +89,7 @@ async function startTurn(storage: Storage, id: string, text: string) {
   return {
     finish: async () => assert.equal(await end('finish'), 'saved'),
     ask: async () => assert.equal(await end('wait'), 'saved'),
-    cutOff: () => runs.quit(id, owner, true),
+    cutOff: () => runs.quit(id, owner, 'goes-on'),
   };
 }
 

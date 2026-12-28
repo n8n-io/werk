@@ -180,6 +180,13 @@ function rejection(
   };
 }
 
+/** Compared as saved, where what is undefined is gone. */
+const isSameAction = (a: PendingAction, b: PendingAction): boolean =>
+  isDeepStrictEqual(
+    JSON.parse(JSON.stringify(a)),
+    JSON.parse(JSON.stringify(b)),
+  );
+
 function combineSignals(
   a: AbortSignal | undefined,
   b: AbortSignal | undefined,
@@ -266,10 +273,10 @@ export class ApprovalFlow {
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
-    const shown = nested
+    const asked = nested
       ? undefined
       : this.asked.find(
-          a => a.callId === info.callId && a.action.kind === 'app',
+          a => a.callId === info.callId && a.action.kind !== 'external',
         );
 
     const policyCtx: PolicyContext = {
@@ -277,7 +284,7 @@ export class ApprovalFlow {
       ...(opts.parentPolicy && {parentPolicy: opts.parentPolicy}),
       workspace: opts.sandbox,
       signal: info.signal,
-      ...(shown && {shown: shown.action}),
+      ...(asked?.action.kind === 'app' && {shown: asked.action}),
     };
 
     const requestSignal = combineSignals(this.host.signal(), info.signal);
@@ -362,6 +369,7 @@ export class ApprovalFlow {
 
     if (gate?.decision === 'deny') {
       const byRule = ruled === 'deny';
+      if (asked) this.close(asked, false);
 
       return {
         refused: {
@@ -378,10 +386,20 @@ export class ApprovalFlow {
       };
     }
 
-    // What the user answered stands, also when it would no longer be asked.
-    const answered = shown?.answer ?? shown?.resolved;
+    // What the user answered stands, also when it would no longer be asked, or not in the same way.
+    const answer = asked?.answer ?? asked?.resolved;
+    const same = asked && gate && isSameAction(asked.action, gate.action);
 
-    if (gate?.decision === 'ask' || (gate && answered)) {
+    if (asked && answer && !answer.approved && !same) {
+      this.close(asked, false);
+
+      return {refused: rejection({...answer, approved: false})};
+    }
+
+    if (asked && !(answer && same) && gate?.decision !== 'ask')
+      this.close(asked, true);
+
+    if (gate?.decision === 'ask' || (gate && answer && same)) {
       const decision = await this.request(
         gate,
         info.callId,
@@ -472,17 +490,24 @@ export class ApprovalFlow {
       }
 
       const action: PendingAction = {kind: 'external', path, directory};
+      const asked = own ? this.folderAsked(directory) : undefined;
       const ruled = opts.permissions
         ? checkRules(opts.permissions.rules(), action)
         : null;
 
-      if (ruled === 'deny')
+      if (ruled === 'deny') {
+        if (asked) this.close(asked, false);
+
         return {
           summary: 'Blocked by a deny rule',
           reason: "The user's saved permission rules don't allow this action.",
         };
+      }
 
-      if ((ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask') {
+      const asks =
+        (ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask';
+
+      if (asks || asked?.answer || asked?.resolved) {
         const decision = await this.request(
           {decision: 'ask', action},
           callId,
@@ -500,7 +525,7 @@ export class ApprovalFlow {
             reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
           };
         }
-      }
+      } else if (asked) this.close(asked, true);
 
       if (signal?.aborted) {
         return {summary: 'Cancelled', reason: 'The call was cancelled.'};
@@ -694,6 +719,30 @@ export class ApprovalFlow {
     });
   }
 
+  /** The question of this reply about reaching `directory`, which all its calls share. */
+  private folderAsked(directory: string): AskedQuestion | undefined {
+    return this.asked.find(
+      a => a.action.kind === 'external' && a.action.directory === directory,
+    );
+  }
+
+  /** Closes the questions of calls that are done, whatever became of them. */
+  closeFor(done: (callId: string) => boolean): void {
+    for (const asked of this.asked)
+      if (done(asked.callId)) this.close(asked, false);
+  }
+
+  /** The question no longer decides anything: its card closes, unless it has. */
+  private close(asked: AskedQuestion, approved: boolean): void {
+    if (asked.resolved) return;
+    asked.resolved = {approved};
+    this.host.emit({
+      type: 'approval.resolved',
+      requestId: asked.requestId,
+      approved,
+    });
+  }
+
   /** What came of the same question when the turn asked it before it was taken over; undefined to ask now. */
   private askedBefore(
     gate: Gate,
@@ -705,7 +754,7 @@ export class ApprovalFlow {
     const at = this.asked.findIndex(a =>
       shared
         ? a.action.kind === 'external' && a.action.directory === asked.directory
-        : a.callId === callId && isDeepStrictEqual(a.action, asked),
+        : a.callId === callId && isSameAction(a.action, asked),
     );
 
     if (at === -1) return undefined;

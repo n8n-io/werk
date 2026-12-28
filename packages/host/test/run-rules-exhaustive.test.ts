@@ -165,9 +165,9 @@ function moves(
         world.now += OWNER_MS + 1;
       });
 
-      for (const goesOn of [true, false])
+      for (const leftFor of ['goes-on', 'again', 'user'] as const)
         out.push(async (world, runs) => {
-          await runs.quit('t', p.owner!, goesOn);
+          await runs.quit('t', p.owner!, leftFor);
           world.processes[i] = off();
           world.crashes++;
         });

@@ -35,13 +35,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {EntryKind, LogEntry} from '../data/runs/log-entry';
-import {
-  CLOUD_PICKUP_MS,
-  DESKTOP_PICKUP_MS,
-  gaveUp,
-  isLive,
-  type ThreadRun,
-} from '../data/runs/run-rules';
+import {gaveUp, isLive, pickupMs, type ThreadRun} from '../data/runs/run-rules';
 import {type InboxItem, ThreadMovedError} from '../data/runs/thread-runs';
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
@@ -330,19 +324,21 @@ export class ThreadRegistry {
     this.setParked(threadId, false);
     const t = await this.get(threadId);
 
-    if (!openTurn(t)) {
-      // Loaded while the thread was another computer's: what ran there doesn't run here.
-      if (await this.jobsLost(threadId, t.events))
-        this.append(threadId, t, 'notice');
+    if (openTurn(t)) {
+      const next = waiting.find(i => !i.held && messageOf(i));
+      const other = next && messageOf(next)!.intent?.kind !== 'resume';
 
-      return waiting;
+      // The user moved on from a turn they were shown as interrupted, so that's how it ended.
+      if (other && this.left(before)) await this.closeOpenTurn(threadId, t);
+      else {
+        this.reopen(threadId, t);
+        await this.dropHalfReply(threadId, t);
+      }
     }
 
-    const next = waiting.find(i => !i.held && messageOf(i));
-    const other = next && messageOf(next)!.intent?.kind !== 'resume';
-    // The user moved on from a turn they were shown as interrupted, so that's how it ended.
-    if (other && this.left(before)) await this.closeOpenTurn(threadId, t);
-    else this.reopen(threadId, t);
+    // What ran in an earlier start of the app, or on another computer, doesn't run here.
+    if (await this.jobsLost(threadId, t.events))
+      this.append(threadId, t, 'notice');
 
     return waiting;
   }
@@ -370,7 +366,8 @@ export class ThreadRegistry {
     for (const item of waiting.slice(0, end))
       if (!item.held) this.take(t, item);
     if (!next) return;
-    this.take(t, next, messageOf(next)?.firstTurn);
+    t.openOptions = messageOf(next)?.firstTurn;
+    this.take(t, next, t.openOptions);
     this.deps.onTaken?.(threadId, next.messageId);
   }
 
@@ -427,18 +424,13 @@ export class ThreadRegistry {
     else this.tailCache.delete(threadId);
   }
 
-  /** As `savedElsewhere`, when it isn't known which threads: what's open here, and what runs here. */
-  changedElsewhere(): void {
-    this.runs.checkAll();
-    for (const id of this.live.keys())
-      if (!this.runs.owner(id)) this.savedElsewhere(id);
-  }
-
   /** Lets the thread go after a turn couldn't start, taking back the message that was to start it. */
   async abandon(threadId: string, messageId?: string): Promise<void> {
     try {
-      if (messageId) await this.deps.store.runs.withdraw(threadId, messageId);
-      if (!this.runs.owner(threadId)) return;
+      const owner = this.runs.owner(threadId);
+      if (messageId)
+        await this.deps.store.runs.withdraw(threadId, messageId, owner);
+      if (!owner) return;
       const t = this.live.get(threadId);
       if (messageId && t)
         t.took = t.took.filter(e => e.messageId !== messageId);
@@ -446,11 +438,15 @@ export class ThreadRegistry {
         i => !i.held,
       );
 
-      // What still waits is tried again later, a few times.
-      if (waits || !t) {
-        await this.runs.quitOne(threadId, true);
-        if (t) this.outdated(threadId, t);
-      } else await this.settle(threadId);
+      const cutOff = t && openTurn(t) && t.asking.size === 0;
+      if (t && !waits && !cutOff) return await this.settle(threadId);
+      // What nobody just asked for is tried again later, a few times.
+      const again = waits || !messageId || !t;
+      await this.runs.quitOne(threadId, again ? 'again' : 'user');
+      if (t) this.outdated(threadId, t);
+      if (again) return;
+      this.deps.store.updateThread(threadId, {interrupted: true});
+      this.deps.onStatusChanged();
     } catch (err) {
       this.runs.drop(threadId);
       console.error(`Couldn't let go of thread ${threadId}:`, err);
@@ -572,8 +568,10 @@ export class ThreadRegistry {
         h =>
           typeof h.until === 'object' && h.until.requestId === event.requestId,
       );
-    else if (event.type === 'turn.finished')
+    else if (event.type === 'turn.finished') {
+      t.openOptions = undefined;
       this.takeWhere(t, h => h.until !== 'steered' || h.shown === true);
+    }
   }
 
   private takeWhere(t: LiveThread, match: (h: Handed) => boolean): void {
@@ -606,7 +604,17 @@ export class ThreadRegistry {
       t!.handed = t!.handed.filter(h => h !== steers[at]);
     }
 
-    return this.deps.store.runs.withdraw(threadId, messageId);
+    const owner = this.runs.owner(threadId);
+    const back = await this.deps.store.runs.withdraw(
+      threadId,
+      messageId,
+      owner,
+    );
+
+    // It may be sent to this turn again.
+    if (back) t?.seen.delete(messageId);
+
+    return back;
   }
 
   /** Whether this copy is all there is of a thread this host just took; `before` is its run until then. */
@@ -626,8 +634,7 @@ export class ThreadRegistry {
 
   /** Whether a thread's open turn was left for the user, rather than being gone on with by itself. */
   private left(run: ThreadRun | null): boolean {
-    const maxAge =
-      this.deps.place === 'cloud' ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
+    const maxAge = pickupMs(this.deps.place ?? this.deps.store.hostId);
 
     // Without a run, or with one that knows of no turn, it's from an app from before logs.
     return !run || run.state === 'idle' || gaveUp(run, maxAge, Date.now());
@@ -656,6 +663,21 @@ export class ThreadRegistry {
     });
 
     this.deps.onStatusChanged();
+  }
+
+  /** A reply the app was closed in the middle of is asked for again, so what was shown of it goes. */
+  private async dropHalfReply(threadId: string, t: LiveThread): Promise<void> {
+    const whole = t.events.findLastIndex(e => e.type !== 'assistant.delta');
+    if (whole === t.events.length - 1) return;
+    const history =
+      t.session?.history ?? (await this.ensureHistory(threadId, t));
+
+    if (history.at(-1)?.role === 'assistant') return;
+    t.minNextSeq = Math.max(t.minNextSeq ?? -1, t.events.at(-1)!.seq);
+    t.events.length = whole + 1;
+    t.saved = Math.min(t.saved, t.events.length);
+    this.append(threadId, t, 'notice', {toSeq: t.events.at(-1)!.seq});
+    this.deps.onThreadChanged(threadId);
   }
 
   /** Ends an open turn that nobody goes on with, as interrupted. */
@@ -1680,7 +1702,9 @@ export class ThreadRegistry {
     await Promise.all([...this.live.values()].map(t => t.writeQueue));
     // A message whose turn hadn't started has nothing to show the user yet, so it's always sent at the next start.
     const cutOff = new Set(running.map(([id]) => id));
-    await this.runs.quit(id => this.goesOn || !cutOff.has(id));
+    await this.runs.quit(id =>
+      this.goesOn || !cutOff.has(id) ? 'goes-on' : 'user',
+    );
   }
 
   /** Waits for all queued saves to finish. */
@@ -2160,7 +2184,12 @@ export class ThreadRegistry {
     const events = t.events.slice(t.saved).filter(e => e !== t.shownEnd);
     if (more.checkpoint) this.takeSteered(t);
     const took = t.took.splice(0);
-    const empty = !more.checkpoint && !release && events.length === 0;
+    const empty =
+      !more.checkpoint &&
+      more.toSeq === undefined &&
+      !release &&
+      events.length === 0;
+
     if (empty && took.length === 0) return;
     // The next step mustn't repeat these events while this one is being saved.
     t.saved = t.events.length;
@@ -2218,7 +2247,11 @@ export class ThreadRegistry {
       this.enqueue(threadId, t, async () => {
         for (const {messageId} of untaken)
           await this.runs.patiently(() =>
-            this.deps.store.runs.withdraw(threadId, messageId),
+            this.deps.store.runs.withdraw(
+              threadId,
+              messageId,
+              this.runs.owner(threadId),
+            ),
           );
 
         this.deps.onUntaken?.(

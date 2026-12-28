@@ -57,7 +57,7 @@ test(
         entries: [message],
       });
 
-      await runs(cutOff).quit('t', 'h/p/1', true);
+      await runs(cutOff).quit('t', 'h/p/1', 'goes-on');
       await runs(done).append('t', 'h/p/1', seq[done]!, {
         entries: [message, {kind: 'end'}],
         release: 'finish',

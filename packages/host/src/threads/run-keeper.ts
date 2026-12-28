@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import {OWNER_MS} from '../data/runs/run-rules';
+import {type LeftFor, OWNER_MS} from '../data/runs/run-rules';
 import {
   type InboxItem,
   type RunStep,
@@ -154,19 +154,19 @@ export class RunKeeper {
     this.held.delete(id);
   }
 
-  /** Leaves every thread: those that go on for the next start to pick up, the others for the user. */
-  async quit(goesOn: (id: string) => boolean): Promise<void> {
+  /** Leaves every thread. */
+  async quit(leftFor: (id: string) => LeftFor): Promise<void> {
     await Promise.allSettled(
-      [...this.held.keys()].map(id => this.quitOne(id, goesOn(id))),
+      [...this.held.keys()].map(id => this.quitOne(id, leftFor(id))),
     );
   }
 
-  async quitOne(id: string, goesOn: boolean): Promise<void> {
+  async quitOne(id: string, leftFor: LeftFor): Promise<void> {
     const run = this.held.get(id);
     if (!run) return;
     await run.last;
     this.drop(id);
-    await this.deps.runs.quit(id, run.owner, goesOn);
+    await this.deps.runs.quit(id, run.owner, leftFor);
   }
 
   /** Tries again for a while when storage can't be reached. Losing the thread is an answer, not a failure. */

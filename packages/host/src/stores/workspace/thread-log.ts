@@ -1,4 +1,6 @@
 import {
+  accessSync,
+  constants,
   existsSync,
   readdirSync,
   readFileSync,
@@ -236,7 +238,9 @@ export class FileThreadLog implements ThreadLog {
 
     try {
       text = readFileSync(path, 'utf8');
-    } catch {
+    } catch (err) {
+      if (!isMissing(err)) throw err;
+
       return {history: [], events: []};
     }
 
@@ -265,9 +269,10 @@ export class FileThreadLog implements ThreadLog {
     data: ThreadData,
     writer?: ThreadWriter,
   ): Promise<void> {
-    await this.runs.check(id, writer, await this.version(id));
-    await this.replace(id, data);
-    await this.clearJournal(id);
+    await this.runs.replace(id, writer, async () => {
+      await this.replace(id, data);
+      await this.clearJournal(id);
+    });
   }
 
   /** Takes log entries into the saved conversation. */
@@ -431,10 +436,36 @@ export class FileThreadLog implements ThreadLog {
 const MARK = {log: true};
 const MARK_TEXT = '{"log":true';
 
+/** `rev` counts what was saved, to tell which of the two files is the later one. */
+interface SavedRun extends LocalRun {
+  rev: number;
+}
+
 /** A step as one line of `<id>.log.jsonl`: its entries, and the run it made. */
 interface LoggedStep {
   entries: readonly LogEntry[];
-  kept: LocalRun;
+  kept: SavedRun;
+}
+
+const isMissing = (err: unknown): boolean =>
+  (err as NodeJS.ErrnoException).code === 'ENOENT';
+
+/** The entries of `steps` from number `from` on. Of a step saved again after it failed, the last one counts. */
+function entriesFrom(
+  steps: readonly LoggedStep[],
+  from: number,
+  until: number,
+): LogEntry[] {
+  const kept: {first: number; entries: readonly LogEntry[]}[] = [];
+
+  for (const {entries, kept: after} of steps) {
+    const first = after.run.nextSeq - entries.length;
+    while (kept.length > 0 && kept.at(-1)!.first >= first) kept.pop();
+    if (first >= from && after.run.nextSeq <= until)
+      kept.push({first, entries});
+  }
+
+  return kept.flatMap(s => s.entries);
 }
 
 /**
@@ -443,26 +474,29 @@ interface LoggedStep {
  * turn's end that the thread's file didn't take in yet is taken in again.
  */
 class FileRunStore implements LocalRunStore {
-  private readonly loaded = new Map<string, LocalRun>();
+  private readonly loaded = new Map<string, SavedRun>();
 
   constructor(
     private readonly dir: string,
     private readonly log: FileThreadLog,
   ) {}
 
-  async load(id: string): Promise<LocalRun | undefined> {
+  async load(id: string): Promise<SavedRun | undefined> {
     const known = this.loaded.get(id);
     if (known) return known;
-    let kept: LocalRun | undefined;
+    let kept: SavedRun | undefined;
 
     try {
-      kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as LocalRun;
-    } catch {
-      // Never run, or cut off while it was first saved.
+      kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as SavedRun;
+    } catch (err) {
+      // Never run, or unreadable, for which its steps say how things stand.
+      if (!isMissing(err) && !(err instanceof SyntaxError)) throw err;
     }
 
+    const foldedSeq = kept?.run.foldedSeq ?? 0;
     const last = (await this.steps(id)).at(-1)?.kept;
-    const ahead = last && (!kept || kept.run.nextSeq < last.run.nextSeq);
+    // A step that couldn't be saved whole is behind whatever was saved after it.
+    const ahead = last && (!kept || kept.rev < last.rev);
     if (ahead) kept = last;
 
     if (kept && (ahead || kept.run.state !== 'idle')) {
@@ -471,7 +505,7 @@ class FileRunStore implements LocalRunStore {
         await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
         this.setAside(id);
       } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
-        await this.fold(id, kept);
+        await this.fold(id, kept, foldedSeq);
       }
     }
 
@@ -488,7 +522,13 @@ class FileRunStore implements LocalRunStore {
     // Only this process writes here, and sends no step again once the next one is saved;
     // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
     const keep = step ? Math.max(1, step.entries.length) : 1;
-    const next = {...kept, log: kept.log.slice(-keep)};
+    const before = this.loaded.get(id);
+    const next = {
+      ...kept,
+      log: kept.log.slice(-keep),
+      rev: (before?.rev ?? 0) + 1,
+    };
+
     if (next.run.state !== 'idle' && this.isIdle(id)) await this.log.mark(id);
 
     if (step) {
@@ -496,7 +536,7 @@ class FileRunStore implements LocalRunStore {
       await appendLinesDurableAsync(this.stepsFile(id), [JSON.stringify(line)]);
     }
 
-    if (step?.fold) await this.fold(id, next);
+    if (step?.fold) await this.fold(id, next, before?.run.foldedSeq ?? 0);
     else await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
     this.loaded.set(id, next);
   }
@@ -520,11 +560,11 @@ class FileRunStore implements LocalRunStore {
       renameSync(steps, join(this.dir, `${id}.replaced-${Date.now()}.jsonl`));
   }
 
-  /** The thread's file takes in all steps, and `kept` says so. Doing it twice gives the same. */
-  private async fold(id: string, kept: LocalRun): Promise<void> {
+  /** The thread's file takes in all steps from `from` on, and `kept` says so. Doing it twice gives the same. */
+  private async fold(id: string, kept: SavedRun, from: number): Promise<void> {
     await this.log.fold(
       id,
-      (await this.steps(id)).flatMap(s => s.entries),
+      entriesFrom(await this.steps(id), from, kept.run.nextSeq),
     );
 
     await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
@@ -534,7 +574,7 @@ class FileRunStore implements LocalRunStore {
   async entries(id: string, {run}: LocalRun): Promise<LogEntry[]> {
     if (run.nextSeq === run.foldedSeq) return [];
 
-    return (await this.steps(id)).flatMap(s => s.entries);
+    return entriesFrom(await this.steps(id), run.foldedSeq, run.nextSeq);
   }
 
   version(id: string): Promise<number> {
@@ -578,7 +618,11 @@ class FileRunStore implements LocalRunStore {
     const path = this.stepsFile(id);
     await waitForPath(path);
 
-    return existsSync(path) ? readLines<LoggedStep>(path) : [];
+    if (!existsSync(path)) return [];
+    // `readLines` takes a file it can't open for an empty one.
+    accessSync(path, constants.R_OK);
+
+    return readLines<LoggedStep>(path);
   }
 
   private stepsFile(id: string): string {

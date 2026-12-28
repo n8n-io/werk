@@ -654,9 +654,8 @@ export class Session {
    * into the conversation anyway, as the user saw them answered and won't send them again.
    */
   private keepShownSteers(): void {
-    for (const steer of this.steers.splice(0)) {
+    for (const steer of this.steers.filter(s => s.shown)) {
       steer.asking?.abort();
-      if (!steer.shown) continue;
       this.messages.push(
         withTime(
           {
@@ -668,6 +667,9 @@ export class Session {
         ),
       );
     }
+
+    // The others stay among `steersWaiting` until the turn is over, as nobody read them.
+    this.steers.splice(0, this.steers.filter(s => s.shown).length);
   }
 
   /**
@@ -1072,6 +1074,12 @@ export class Session {
             );
           }
 
+          // Calls of a saved turn that were still to run never will.
+          if (pending.length)
+            this.messages.push({role: ROLE.tool, content: pending.splice(0)});
+          this.approvals.closeFor(() => true);
+          this.closeCalls(() => 'not-run');
+
           return await finish(
             'context-full',
             this.budget.contextFullMessage(over),
@@ -1363,6 +1371,7 @@ export class Session {
 
         reopened = undefined;
         // Every call of this reply is done, so what was answered about them doesn't count for later ones.
+        this.approvals.closeFor(() => true);
         this.approvals.restore([]);
         pending.sort(
           (a, b) =>
@@ -1428,6 +1437,8 @@ export class Session {
     } catch (err) {
       if (err instanceof PausedError && !abort.signal.aborted) {
         const results = [...pending];
+        const done = new Set(results.map(r => r.toolCallId));
+        this.approvals.closeFor(id => done.has(id));
         const {calls} = lastCalls(this.messages);
         this.open = {
           startedAt,

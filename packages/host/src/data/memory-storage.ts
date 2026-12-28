@@ -90,7 +90,7 @@ class MemoryThreadLog implements ThreadLog {
         });
       }
 
-      this.logs.set(id, step?.fold ? '[]' : JSON.stringify(entries));
+      if (step) this.logs.set(id, step.fold ? '[]' : JSON.stringify(entries));
       this.kept.set(id, structuredClone(kept));
     },
     entries: async id => this.unfolded(id),
@@ -110,6 +110,10 @@ class MemoryThreadLog implements ThreadLog {
   });
 
   private unfolded(id: string): LogEntry[] {
+    const run = this.kept.get(id)?.run;
+    // What a replaced turn left doesn't count.
+    if (!run || run.nextSeq === run.foldedSeq) return [];
+
     return JSON.parse(this.logs.get(id) ?? '[]') as LogEntry[];
   }
 
@@ -126,9 +130,10 @@ class MemoryThreadLog implements ThreadLog {
     data: ThreadData,
     writer?: ThreadWriter,
   ): Promise<void> {
-    await this.runs.check(id, writer, await this.version(id));
-    this.threads.set(id, {data: JSON.stringify(data), version: this.next++});
-    if (this.journals.has(id)) await this.clearJournal(id);
+    await this.runs.replace(id, writer, async () => {
+      this.threads.set(id, {data: JSON.stringify(data), version: this.next++});
+      if (this.journals.has(id)) await this.clearJournal(id);
+    });
   }
 
   async journal(id: string): Promise<JournalEntry[]> {

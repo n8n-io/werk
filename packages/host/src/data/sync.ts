@@ -1,7 +1,6 @@
 import {createHash} from 'node:crypto';
 import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
-import {isDeepStrictEqual} from 'node:util';
 
 import type {SecretCipher} from '../env';
 import {unwrapPlain} from '../key-cipher';
@@ -76,6 +75,8 @@ export interface SyncThreadBatch {
   preferIncoming?: boolean;
   /** Event count each thread edit started from (threadId -> count), allowing intentional history rewrites without erasing concurrent newer events. */
   baseEventCounts?: Record<string, number>;
+  /** The app waits for the turn to end when a thread comes back in `busyIds`. */
+  knowsBusy?: boolean;
   threads: Record<string, ThreadData>;
 }
 
@@ -1094,6 +1095,7 @@ export async function exportSyncMeta(
     if (
       name === 'storage-gc.json' ||
       name === 'sync-pending-conflicts.json' ||
+      name === 'sync-synced-threads.json' ||
       name.startsWith('linear-cache/')
     )
       continue;
@@ -1227,6 +1229,7 @@ export async function importSyncMeta(
   for (const [name, rawText] of Object.entries(meta.documents)) {
     if (
       name === 'sync-pending-conflicts.json' ||
+      name === 'sync-synced-threads.json' ||
       name.startsWith('linear-cache/')
     )
       continue;
@@ -1311,6 +1314,18 @@ export async function foldOlderTurn(
   }
 }
 
+/** Whether `copy` goes on from all of `other`'s turns. Two devices never start the same turn. */
+export function hasTurnsOf(copy: ThreadData, other: ThreadData): boolean {
+  const starts = ({events}: ThreadData) =>
+    (events ?? []).flatMap(e =>
+      e.type === 'turn.started' ? [`${e.at ?? ''} ${e.text}`] : [],
+    );
+
+  const mine = starts(copy);
+
+  return starts(other).every((turn, i) => turn === mine[i]);
+}
+
 /** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
 export async function importSyncThreadBatch(
   target: Storage,
@@ -1340,16 +1355,11 @@ export async function importSyncThreadBatch(
         : undefined;
 
       const matchesBase = base === existingLen;
-      // The target has events since then that the incoming copy lacks, even if that one is longer.
-      const diverged =
-        base !== undefined &&
-        base < existingLen &&
-        !isDeepStrictEqual(
-          existing.events.slice(base),
-          data.events?.slice(base, existingLen),
-        );
 
-      if ((incomingLen < existingLen && !matchesBase) || diverged) {
+      if (
+        !matchesBase &&
+        (incomingLen < existingLen || !hasTurnsOf(data, existing))
+      ) {
         conflictedIds.push(id);
         continue;
       }
@@ -1392,7 +1402,7 @@ export async function importSyncThreadBatch(
     }
   }
 
-  // An app that doesn't know of `busyIds` keeps both copies, as in any conflict.
+  // For an app that doesn't know of `busyIds`: it keeps both copies.
   conflictedIds.push(...busyIds);
   const skippedIds = [...unchangedIds, ...conflictedIds];
 

@@ -1,3 +1,5 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+
 import {
   isSafeSyncBlobKey,
   JSON_ONLY_STORAGE_RPC_OPS,
@@ -43,6 +45,8 @@ import {
   sessionCookieHeader,
 } from './respond';
 import {type SignIn, SignInError} from './sign-in';
+
+const BUSY_WAIT_MS = 15_000;
 
 /** Caps concurrent bulk sync writes so background uploads never starve live chat RPCs on the shared pool. */
 function createSemaphore(limit: number) {
@@ -367,6 +371,10 @@ export function accountGate(
         const result = await withSyncWriteSlot(() =>
           hosts.importSyncThreads(found.accountId, batch, origin),
         );
+
+        // An older app sends a busy thread again as soon as it has the answer, for as long as the turn is open.
+        if (result.busyIds?.length && !body.knowsBusy)
+          await sleep(BUSY_WAIT_MS);
 
         send(res, 200, result, req);
 

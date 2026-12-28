@@ -70,7 +70,7 @@ import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
-import {CLOUD_PICKUP_MS, DESKTOP_PICKUP_MS} from './data/runs/run-rules';
+import {pickupMs} from './data/runs/run-rules';
 import type {InboxItem} from './data/runs/thread-runs';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
@@ -1146,7 +1146,7 @@ export class AppContext {
           placement: w ? (w.placement ?? 'local') : t.placement,
         };
       },
-      cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
+      cancel: threadId => this.stop(threadId),
       onChanged: () => this.broadcastWorkspace(),
       onFinished: outcome => {
         push('gitJobFinished', outcome);
@@ -1450,14 +1450,14 @@ export class AppContext {
   /** Goes on with what was cut off, or waits in an inbox, where this host's threads run. */
   async pickUp(): Promise<void> {
     if (this.env.ephemeral) return;
-    const maxAge = this.env.cloudOnly ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
     await this.processSocket?.releaseDead(id =>
       this.store.runs.disown(`${this.store.hostId}/${id}`),
     );
 
     await this.threads.noteOpen(await this.store.runs.open());
 
-    const ids = await this.store.runs.work(this.place, maxAge);
+    const ids = await this.store.runs.work(this.place, pickupMs(this.place));
+
     if (ids.some(id => !this.store.thread(id)))
       await this.store.refreshAsync().catch(() => {});
 

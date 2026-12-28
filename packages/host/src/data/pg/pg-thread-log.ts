@@ -172,25 +172,20 @@ export class PgThreadLog implements ThreadLog {
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
     private readonly sharedWriter = false,
   ) {
-    this.runs = new PgThreadRuns(
-      sql,
-      accountId,
-      {
-        read: id => this.read(id),
-        prepare: (id, data) => this.prepare(id, data),
-        journal: id => this.journal(id),
-        dropJournal: async (tx, id) => {
-          await this.dropJournal(tx, id);
-          await this.bumpJournal(tx, id);
-        },
-        journalDropped: async id => {
-          this.emptyJournals.add(id);
-          this.metas = undefined;
-          this.metasLoading = undefined;
-        },
+    this.runs = new PgThreadRuns(sql, accountId, {
+      read: id => this.read(id),
+      prepare: (id, data) => this.prepare(id, data),
+      journal: id => this.journal(id),
+      dropJournal: async (tx, id) => {
+        await this.dropJournal(tx, id);
+        await this.bumpJournal(tx, id);
       },
-      sharedWriter,
-    );
+      journalDropped: async id => {
+        this.emptyJournals.add(id);
+        this.metas = undefined;
+        this.metasLoading = undefined;
+      },
+    });
   }
 
   async read(id: string): Promise<ThreadData> {
@@ -1713,7 +1708,6 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async remove(id: string): Promise<void> {
-    this.runs.forget(id);
     await this.sql.transaction(async tx => {
       for (const table of [
         'thread_messages',

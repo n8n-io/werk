@@ -2,7 +2,9 @@ import type {ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {foldThread, type LogEntry, seedEntries} from '../runs/log-entry';
 import {
+  canWithdraw,
   isLive,
+  type LeftFor,
   MAX_TRIES,
   needsPickup,
   needsSeed,
@@ -98,14 +100,10 @@ export interface SavedThreads {
 
 /** Runs in Postgres: each call locks the thread's row, applies the shared rules to it and saves, in one transaction. */
 export class PgThreadRuns implements ThreadRuns {
-  /** The rows read so far, when only this process writes them. */
-  private readonly known = new Map<string, ThreadRun | null>();
-
   constructor(
     private readonly sql: Sql,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     private readonly saved: SavedThreads,
-    private readonly sharedWriter = false,
   ) {}
 
   async put(id: string, item: InboxItem, place: string): Promise<boolean> {
@@ -272,10 +270,6 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   async entries(id: string): Promise<LogEntry[]> {
-    const known = this.known.get(id);
-    if (known === null || (known && known.nextSeq === known.foldedSeq))
-      return [];
-
     const rows = await this.sql.query<{entry: LogEntry}>(
       `select e.entry from thread_log_entries e
        join thread_runs r on r.account_id = e.account_id and r.thread_id = e.thread_id
@@ -318,7 +312,6 @@ export class PgThreadRuns implements ThreadRuns {
           [this.accountId, id, fresh.place, fresh.state],
         );
 
-        this.known.delete(id);
         const {run, now} = (await this.lock(tx, id))!;
         // That app still adds to its journal; its thread is taken in once it lets go.
         if (await this.leasedByOlderApp(tx, id, owner)) return;
@@ -382,10 +375,10 @@ export class PgThreadRuns implements ThreadRuns {
     return Number(rows[0]?.version ?? 0);
   }
 
-  async quit(id: string, owner: string, goesOn: boolean): Promise<void> {
+  async quit(id: string, owner: string, leftFor: LeftFor): Promise<void> {
     await this.sql.transaction(async tx => {
       const locked = await this.lock(tx, id);
-      const next = locked && onQuit(locked.run, owner, goesOn);
+      const next = locked && onQuit(locked.run, owner, leftFor);
       if (next) await this.save(tx, id, next);
     });
   }
@@ -394,35 +387,32 @@ export class PgThreadRuns implements ThreadRuns {
     return this.items(this.sql, id);
   }
 
-  withdraw(id: string, messageId: string): Promise<boolean> {
+  withdraw(id: string, messageId: string, owner?: string): Promise<boolean> {
     return this.sql.transaction(async tx => {
-      await this.lock(tx, id);
-      const gone = await tx.query(
-        'delete from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3 returning pos',
+      const locked = await this.lock(tx, id);
+      const item = (await this.items(tx, id)).find(
+        i => i.messageId === messageId,
+      );
+
+      if (!locked || !item) return false;
+      if (!canWithdraw(locked.run, {held: item.held ?? false}, owner))
+        return false;
+      await tx.query(
+        'delete from thread_inbox where account_id = $1 and thread_id = $2 and message_id = $3',
         [this.accountId, id, messageId],
       );
 
-      return gone.length > 0;
+      return true;
     });
   }
 
   async run(id: string): Promise<ThreadRun | null> {
-    const known = this.known.get(id);
-    if (known !== undefined) return known;
     const rows = await this.sql.query<RunRow>(
       `select ${COLUMNS} from thread_runs where account_id = $1 and thread_id = $2`,
       [this.accountId, id],
     );
 
-    const run = rows[0] ? toRun(rows[0]) : null;
-    if (!this.sharedWriter) this.known.set(id, run);
-
-    return run;
-  }
-
-  /** Forgets what it knows of a thread that was deleted. */
-  forget(id: string): void {
-    this.known.delete(id);
+    return rows[0] ? toRun(rows[0]) : null;
   }
 
   async work(place: string, maxAgeMs: number): Promise<string[]> {
@@ -475,7 +465,6 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   async disown(process: string): Promise<void> {
-    this.known.clear();
     await this.sql.query(
       `update thread_runs set owner = null, owner_until = 0
        where account_id = $1 and starts_with(owner, $2)`,
@@ -528,7 +517,6 @@ export class PgThreadRuns implements ThreadRuns {
   }
 
   private async save(tx: Sql, id: string, run: ThreadRun): Promise<void> {
-    this.known.delete(id);
     await tx.query(
       `update thread_runs
        set owner = $3, owner_until = $4, state = $5, tries = $6, place = $7, next_seq = $8, folded_seq = $9, last_at = $10

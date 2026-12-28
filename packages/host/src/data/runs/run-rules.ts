@@ -14,6 +14,15 @@ export const MAX_TRIES = 5;
 export const DESKTOP_PICKUP_MS = 60 * 60_000;
 export const CLOUD_PICKUP_MS = 24 * 60 * 60_000;
 
+export const pickupMs = (place: string): number =>
+  place === 'cloud' ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
+
+/**
+ * How a thread is let go of in the middle of a run: it `goes-on` by itself and this try doesn't count, it's tried
+ * `again` until its tries are used up, or it waits for the `user`.
+ */
+export type LeftFor = 'goes-on' | 'again' | 'user';
+
 /** `waiting`: a question is open and nobody runs the thread, until something arrives in its inbox. */
 export type RunState = 'idle' | 'running' | 'waiting';
 
@@ -88,6 +97,13 @@ export function onTake(
     tries: run.tries + 1,
   };
 }
+
+/** Whether `asker` may take an item back: only the owner knows whether its turn has read it already. */
+export const canWithdraw = (
+  run: ThreadRun,
+  item: {held: boolean},
+  asker?: string,
+): boolean => item.held || run.owner === null || run.owner === asker;
 
 /** An owner whose time ran out still renews, as long as nobody took over. */
 export function onRenew(
@@ -170,17 +186,18 @@ export const needsSeed = (run: ThreadRun, journaled: boolean): boolean =>
   run.nextSeq === 0 ||
   (journaled && run.owner === null && run.state === 'idle');
 
-/**
- * The app stops in the middle of a run. When the thread `goesOn`, it's left to be picked up and this try doesn't count.
- * Otherwise it has no tries left, so it waits until the user sends something.
- */
+/** The run after its owner lets it go in the middle. Without tries left it waits until the user sends something. */
 export function onQuit(
   run: ThreadRun,
   owner: string,
-  goesOn: boolean,
+  leftFor: LeftFor,
 ): ThreadRun | null {
   if (run.owner !== owner) return null;
-  const tries = goesOn ? Math.max(0, run.tries - 1) : MAX_TRIES;
+  const tries = {
+    'goes-on': Math.max(0, run.tries - 1),
+    again: run.tries,
+    user: MAX_TRIES,
+  }[leftFor];
 
   return {...run, owner: null, ownerUntil: 0, tries};
 }

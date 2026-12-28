@@ -53,6 +53,7 @@ import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {ArchivePurger} from './threads/archive-purge';
+import {continueAfterOlderApp} from './threads/older-restart';
 import {ProcessSocket} from './threads/process-socket';
 import {reviewHandlers} from './threads/review';
 import {worktreeService} from './worktrees/worktree-service';
@@ -445,6 +446,7 @@ export async function createHost({
       .restoreThreads()
       .catch(err => console.error("Couldn't restore threads:", err))
       .then(pickUp)
+      .then(() => continueAfterOlderApp(context))
       .then(() => context.sendRestored())
       .catch(err => console.error("Couldn't send queued messages:", err));
 

@@ -1,5 +1,5 @@
 import type {LogEntry} from './log-entry';
-import {isLive, type Refusal, type ThreadRun} from './run-rules';
+import {isLive, type LeftFor, type Refusal, type ThreadRun} from './run-rules';
 
 /** Something for a thread's owner: a message, an answer or a stop, from any device. */
 export interface InboxItem {
@@ -63,12 +63,15 @@ export interface ThreadRuns {
   appendIdle(id: string, version: number, entry: LogEntry): Promise<boolean>;
   /** The log's entries that the saved conversation doesn't hold yet, in order. */
   entries(id: string): Promise<LogEntry[]>;
-  /** Leaves the thread in the middle of a run, for the next start to pick up if it `goesOn`, or else for the user. */
-  quit(id: string, owner: string, goesOn: boolean): Promise<void>;
+  /** Leaves the thread in the middle of a run. */
+  quit(id: string, owner: string, leftFor: LeftFor): Promise<void>;
   /** The items waiting, in order. */
   inbox(id: string): Promise<InboxItem[]>;
-  /** Takes back an item nobody took in yet; whether it was still there. */
-  withdraw(id: string, messageId: string): Promise<boolean>;
+  /**
+   * Takes back an item nobody took in yet; whether it could. While somebody has the thread, only that `owner` can, unless
+   * the item is kept for later.
+   */
+  withdraw(id: string, messageId: string, owner?: string): Promise<boolean>;
   run(id: string): Promise<ThreadRun | null>;
   /** Threads at `place` that somebody should pick up. */
   work(place: string, maxAgeMs: number): Promise<string[]>;

@@ -388,10 +388,10 @@ for (const [name, make] of Object.entries(backends))
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
       const again = (await runs.take('t', 'h/p/2', 'h'))!;
       await runs.append('t', 'h/p/2', again.seq, took('yes'));
-      await runs.quit('t', 'h/p/2', true);
+      await runs.quit('t', 'h/p/2', 'goes-on');
       assert.equal((await runs.run('t'))?.tries, 0);
       assert.deepEqual(await runs.work('h', 1e12), ['t']);
-      await runs.quit('t', 'h/p/2', true);
+      await runs.quit('t', 'h/p/2', 'goes-on');
       assert.equal((await runs.run('t'))?.tries, 0);
     });
 
@@ -402,7 +402,7 @@ for (const [name, make] of Object.entries(backends))
       const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
       await runs.append('t', 'h/p/1', seq, took('m'));
       await runs.put('t', {messageId: 'more', body: 'and this'}, 'h');
-      await runs.quit('t', 'h/p/1', false);
+      await runs.quit('t', 'h/p/1', 'user');
       await expire();
       assert.deepEqual(await runs.work('h', 1e12), []);
       assert.equal(await runs.take('t', 'h/p/2', 'h'), null);
@@ -516,7 +516,7 @@ test('every storage type answers the same random history the same way', async ()
       await same(`renew ${i}`, s => s.threadLog.runs.renew(id, owner));
     } else if (kind === 5) {
       await same(`quit ${i}`, s =>
-        s.threadLog.runs.quit(id, owner, i % 2 === 0),
+        s.threadLog.runs.quit(id, owner, i % 2 === 0 ? 'goes-on' : 'user'),
       );
     } else if (kind === 6 && random(3) === 0) {
       for (const [, b] of made) await b.expire();
