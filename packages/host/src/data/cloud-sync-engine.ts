@@ -448,6 +448,30 @@ export class CloudSyncEngine {
     }
   }
 
+  private scheduleWatcherRetry(): void {
+    if (this.stopped || this.watcherRetryTimer) return;
+
+    this.watcherRetryTimer = setTimeout(() => {
+      this.watcherRetryTimer = undefined;
+      if (this.stopped) return;
+      this.startWatcher();
+
+      if (!this.initialSyncDone && !this.initialSyncRunning) {
+        void this.runInitialSync();
+      } else if (this.initialSyncDone) {
+        // Always run a catch-up pull on watcher recovery even when local edits await upload so
+        // missed remote changes are fetched and `remoteChangeErrored` clears once recovery succeeds.
+        if (this.dirtyMeta || this.dirtyThreads.size > 0) {
+          void this.flushDirty();
+        }
+
+        void this.handleRemoteChange('all');
+      }
+    }, RETRY_BASE_MS);
+
+    this.watcherRetryTimer.unref?.();
+  }
+
   private startWatcher(): void {
     if (this.stopped || this.watcher) return;
 
@@ -464,27 +488,7 @@ export class CloudSyncEngine {
         this.remoteChangeErrored = true;
         this.opts.onState('error', 'Verifying cloud session…');
         this.opts.account.onUnauthorized?.();
-
-        if (!this.stopped && !this.watcherRetryTimer) {
-          this.watcherRetryTimer = setTimeout(() => {
-            this.watcherRetryTimer = undefined;
-            if (this.stopped) return;
-            this.startWatcher();
-
-            if (!this.initialSyncDone && !this.initialSyncRunning) {
-              void this.runInitialSync();
-            } else if (
-              this.initialSyncDone &&
-              (this.dirtyMeta || this.dirtyThreads.size > 0)
-            ) {
-              void this.flushDirty();
-            } else if (this.initialSyncDone) {
-              void this.handleRemoteChange('all');
-            }
-          }, RETRY_BASE_MS);
-
-          this.watcherRetryTimer.unref?.();
-        }
+        this.scheduleWatcherRetry();
       },
       onVersionMismatch: message => {
         // RemoteSyncWatcher stops itself on 426 / version skew; surface the error and retry on a timer
@@ -493,27 +497,7 @@ export class CloudSyncEngine {
         this.watcher = undefined;
         this.remoteChangeErrored = true;
         this.opts.onState('error', message);
-
-        if (!this.stopped && !this.watcherRetryTimer) {
-          this.watcherRetryTimer = setTimeout(() => {
-            this.watcherRetryTimer = undefined;
-            if (this.stopped) return;
-            this.startWatcher();
-
-            if (!this.initialSyncDone && !this.initialSyncRunning) {
-              void this.runInitialSync();
-            } else if (
-              this.initialSyncDone &&
-              (this.dirtyMeta || this.dirtyThreads.size > 0)
-            ) {
-              void this.flushDirty();
-            } else if (this.initialSyncDone) {
-              void this.handleRemoteChange('all');
-            }
-          }, RETRY_BASE_MS);
-
-          this.watcherRetryTimer.unref?.();
-        }
+        this.scheduleWatcherRetry();
       },
       onChange: scope => {
         void this.handleRemoteChange(scope);
