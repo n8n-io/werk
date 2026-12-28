@@ -45,16 +45,16 @@ For unattended nightlies, `release-signing` and `release-draft` also need to run
 
 Azure Artifact Signing signs Windows releases as **n8n GmbH**. Microsoft keeps the key, and GitHub stores no secret for it: the Windows job signs in to Azure with its own short-lived GitHub identity. Pull request builds can't sign and stay unsigned.
 
-| Azure resource      | Name                                                                    |
-| ------------------- | ----------------------------------------------------------------------- |
-| Subscription        | n8n Labs                                                                |
-| Signing account     | `n8n-nod`, Basic plan, shared with Nod (5,000 signatures a month)       |
-| Certificate profile | `nod-windows`, shared with Nod because the plan includes one public one |
-| App registration    | `werk-release-signing`, which can sign with that profile only           |
+| Azure resource      | Name                                                              |
+| ------------------- | ----------------------------------------------------------------- |
+| Subscription        | n8n Labs                                                          |
+| Signing account     | `n8n-signing`, West Europe, Basic plan (5,000 signatures a month) |
+| Certificate profile | `n8n-windows`, Public Trust                                       |
+| App registration    | `werk-release-signing`, which can sign with that profile only     |
 
 [`sign-win.mjs`](../apps/desktop/scripts/sign-win.mjs) signs the files that have no signature yet. Postgres and Microsoft files keep their own. The job then installs the app and fails if Windows rejects any signature.
 
-Installed apps accept updates only from the `publisherName` in [`electron-builder.signed.yml`](../apps/desktop/electron-builder.signed.yml). Never ship an unsigned Windows release after a signed one, and keep that publisher if the certificate changes. Otherwise those apps stop updating until people reinstall. Deleting `nod-windows` stops signing for both products and breaks Nod's updates.
+Installed apps accept updates only from the `publisherName` in [`electron-builder.signed.yml`](../apps/desktop/electron-builder.signed.yml). Never ship an unsigned Windows release after a signed one, and keep that publisher if the certificate changes. Otherwise those apps stop updating until people reinstall.
 
 ## Rehearse and launch
 

@@ -17,11 +17,10 @@ const client = {
   sha256: '7761e5d8f31e54b764da21d33cd8b0a2940e1b05526c7dfcb5e94b0431426f70',
 };
 
-// The certificate is shared with Nod: the signing plan includes one public profile.
 const account = {
   Endpoint: 'https://weu.codesigning.azure.net/',
-  CodeSigningAccountName: 'n8n-nod',
-  CertificateProfileName: 'nod-windows',
+  CodeSigningAccountName: 'n8n-signing',
+  CertificateProfileName: 'n8n-windows',
   ExcludeCredentials: [
     'ManagedIdentityCredential',
     'SharedTokenCacheCredential',
