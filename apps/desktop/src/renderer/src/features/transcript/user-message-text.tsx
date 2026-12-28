@@ -108,30 +108,45 @@ function extractMentions(text: string): {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let fenceQuoteDepth = 0;
 
   for (const line of lines) {
-    // Strip optional blockquote prefixes (e.g. `> ````) when checking for code fences.
-    const withoutQuote = line.replace(/^(?:\s*>\s*)+/, '');
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(withoutQuote);
+    let depth = 0;
+    let rest = line;
+
+    while (true) {
+      const q = /^\s*>\s?/.exec(rest);
+      if (!q) break;
+      depth++;
+      rest = rest.slice(q[0].length);
+    }
+
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(rest);
 
     if (!inFence && fenceMatch) {
       inFence = true;
       fenceChar = fenceMatch[1]![0]!;
       fenceLen = fenceMatch[1]!.length;
+      fenceQuoteDepth = depth;
       out.push(line);
       continue;
     }
 
     if (inFence) {
-      out.push(line);
-
-      if (
-        new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(withoutQuote)
-      ) {
+      if (fenceQuoteDepth > 0 && depth < fenceQuoteDepth) {
         inFence = false;
-      }
+      } else {
+        out.push(line);
 
-      continue;
+        if (
+          depth === fenceQuoteDepth &&
+          new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(rest)
+        ) {
+          inFence = false;
+        }
+
+        continue;
+      }
     }
 
     let i = 0;

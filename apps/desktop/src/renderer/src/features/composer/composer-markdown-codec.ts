@@ -18,9 +18,113 @@ const CHIP_PLACEHOLDER_SUFFIX = '\uE001';
 const CHIP_PLACEHOLDER_RE = /\uE000WERKCHIP(\d+)\uE001/g;
 
 type ChipPlaceholder =
-  | {kind: 'image'; key: string}
+  | {kind: 'image'; key: string; index: number}
   | {kind: 'link'; url: string}
-  | {kind: 'mention'; mention: Mention};
+  | {kind: 'mention'; mention: Mention}
+  | {kind: 'literal'; text: string};
+
+function stripQuotePrefix(line: string): {depth: number; rest: string} {
+  let depth = 0;
+  let rest = line;
+
+  while (true) {
+    const m = /^\s*>\s?/.exec(rest);
+    if (!m) break;
+    depth++;
+    rest = rest.slice(m[0].length);
+  }
+
+  return {depth, rest};
+}
+
+/**
+ * Protects labeled Markdown links/images (e.g. `[https://example.com/__init__.py source](https://example.com/docs)`)
+ * outside fenced and inline code from having their label text altered by Markdown emphasis parsing.
+ */
+function protectLabeledLinks(text: string, chips: ChipPlaceholder[]): string {
+  const mdLinkRe = /!?\[[^\]]*\]\([^)\s]+\)/g;
+  const lines = text.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceQuoteDepth = 0;
+
+  const replaceOutsideInlineCode = (line: string): string => {
+    let out = '';
+    let i = 0;
+    let plainStart = 0;
+
+    const flushPlain = (end: number) => {
+      if (end <= plainStart) return;
+      const chunk = line.slice(plainStart, end);
+
+      out += chunk.replace(mdLinkRe, match => {
+        const idx = chips.length;
+        chips.push({kind: 'literal', text: match});
+
+        return `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
+      });
+    };
+
+    while (i < line.length) {
+      if (line[i] === '`') {
+        const tickMatch = /^(`+)/.exec(line.slice(i));
+
+        if (tickMatch) {
+          const ticks = tickMatch[1]!;
+          const end = line.indexOf(ticks, i + ticks.length);
+
+          if (end !== -1) {
+            flushPlain(i);
+            out += line.slice(i, end + ticks.length);
+            i = end + ticks.length;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+
+      i++;
+    }
+
+    flushPlain(line.length);
+
+    return out;
+  };
+
+  return lines
+    .map(line => {
+      const {depth, rest} = stripQuotePrefix(line);
+      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(rest);
+
+      if (!inFence && fenceMatch) {
+        inFence = true;
+        fenceChar = fenceMatch[1]![0]!;
+        fenceLen = fenceMatch[1]!.length;
+        fenceQuoteDepth = depth;
+
+        return line;
+      }
+
+      if (inFence) {
+        if (fenceQuoteDepth > 0 && depth < fenceQuoteDepth) {
+          inFence = false;
+        } else if (
+          depth === fenceQuoteDepth &&
+          new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(rest)
+        ) {
+          inFence = false;
+
+          return line;
+        } else {
+          return line;
+        }
+      }
+
+      return replaceOutsideInlineCode(line);
+    })
+    .join('\n');
+}
 
 /**
  * Converts composer `Segment[]` (Markdown text runs + inline image/link/mention chips)
@@ -28,14 +132,22 @@ type ChipPlaceholder =
  */
 export function segmentsToDoc(segments: readonly Segment[]): JSONContent {
   const chips: ChipPlaceholder[] = [];
+  const imageIndexByKey = new Map<string, number>();
   let md = '';
 
   for (const seg of segments) {
     if (typeof seg === 'string') {
-      md += seg;
+      md += protectLabeledLinks(seg, chips);
     } else if ('image' in seg) {
+      let imageIndex = imageIndexByKey.get(seg.image);
+
+      if (imageIndex === undefined) {
+        imageIndex = imageIndexByKey.size + 1;
+        imageIndexByKey.set(seg.image, imageIndex);
+      }
+
       const idx = chips.length;
-      chips.push({kind: 'image', key: seg.image});
+      chips.push({kind: 'image', key: seg.image, index: imageIndex});
       md += `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
     } else if ('url' in seg) {
       const idx = chips.length;
@@ -61,13 +173,22 @@ export function segmentsToDoc(segments: readonly Segment[]): JSONContent {
   };
 }
 
-function makeChipNode(chip: ChipPlaceholder): JSONContent {
+function makeChipNode(
+  chip: ChipPlaceholder,
+  marks?: JSONContent['marks'],
+): JSONContent {
   if (chip.kind === 'image') {
     return {type: 'imageChip', attrs: {imageKey: chip.key}};
   }
 
   if (chip.kind === 'link') {
     return {type: 'linkChip', attrs: {url: chip.url}};
+  }
+
+  if (chip.kind === 'literal') {
+    return marks?.length
+      ? {type: 'text', text: chip.text, marks}
+      : {type: 'text', text: chip.text};
   }
 
   return {
@@ -83,9 +204,28 @@ function makeChipNode(chip: ChipPlaceholder): JSONContent {
 function splitTextWithChips(
   node: JSONContent,
   chips: readonly ChipPlaceholder[],
+  extractBareUrls = false,
 ): JSONContent[] {
   const text = node.text ?? '';
-  if (!text.includes(CHIP_PLACEHOLDER_PREFIX)) return [node];
+
+  const pushPlain = (slice: string, target: JSONContent[]) => {
+    const textNode: JSONContent = node.marks?.length
+      ? {type: 'text', text: slice, marks: node.marks}
+      : {type: 'text', text: slice};
+
+    if (extractBareUrls) {
+      target.push(...splitBareUrlsInText(textNode));
+    } else {
+      target.push(textNode);
+    }
+  };
+
+  if (!text.includes(CHIP_PLACEHOLDER_PREFIX)) {
+    const out: JSONContent[] = [];
+    pushPlain(text, out);
+
+    return out;
+  }
 
   const out: JSONContent[] = [];
   let last = 0;
@@ -94,26 +234,16 @@ function splitTextWithChips(
     const start = m.index ?? 0;
 
     if (start > last) {
-      const slice = text.slice(last, start);
-      out.push(
-        node.marks?.length
-          ? {type: 'text', text: slice, marks: node.marks}
-          : {type: 'text', text: slice},
-      );
+      pushPlain(text.slice(last, start), out);
     }
 
     const chip = chips[Number(m[1])];
-    if (chip) out.push(makeChipNode(chip));
+    if (chip) out.push(makeChipNode(chip, node.marks));
     last = start + m[0].length;
   }
 
   if (last < text.length) {
-    const slice = text.slice(last);
-    out.push(
-      node.marks?.length
-        ? {type: 'text', text: slice, marks: node.marks}
-        : {type: 'text', text: slice},
-    );
+    pushPlain(text.slice(last), out);
   }
 
   return out;
@@ -290,13 +420,7 @@ function hydrateNodes(
       } else if (otherMarks?.some(m => m.type === 'code')) {
         out.push(restoreChipPlaceholdersInCode(cleanNode, chips));
       } else {
-        for (const chunk of splitTextWithChips(cleanNode, chips)) {
-          if (chunk.type === 'text') {
-            out.push(...splitBareUrlsInText(chunk));
-          } else {
-            out.push(chunk);
-          }
-        }
+        out.push(...splitTextWithChips(cleanNode, chips, true));
       }
 
       continue;
@@ -659,6 +783,8 @@ function restoreChipPlaceholdersInCode(
       if (!chip) return match;
       if (chip.kind === 'link') return chip.url;
       if (chip.kind === 'mention') return mentionText(chip.mention);
+      if (chip.kind === 'image') return `[Image ${chip.index}]`;
+      if (chip.kind === 'literal') return chip.text;
 
       return match;
     });
@@ -741,7 +867,21 @@ function parseNonCodeRun(
     }
 
     if (groups.mdLink !== undefined) {
-      // Leave complete Markdown links/images untouched for the Markdown parser.
+      const linkParts = /^(!?)\[([^\]]*)\]\(([^)\s]+)\)$/.exec(groups.mdLink);
+
+      if (
+        linkParts &&
+        !linkParts[1] &&
+        linkParts[2] === linkParts[3] &&
+        /^https?:\/\//.test(linkParts[3]!)
+      ) {
+        if (start > last) pushSegment(out, run.slice(last, start));
+        pushSegment(out, {url: linkParts[3]!});
+        last = start + groups.mdLink.length;
+        continue;
+      }
+
+      // Leave labeled Markdown links/images intact as literal text.
       if (start > last) pushSegment(out, run.slice(last, start));
       pushSegment(out, groups.mdLink);
       last = start + groups.mdLink.length;
@@ -790,6 +930,7 @@ export function pastedTextToSegments(
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let fenceQuoteDepth = 0;
 
   const flushBuffer = () => {
     if (!buffer.length) return;
@@ -831,8 +972,8 @@ export function pastedTextToSegments(
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx]!;
-    const withoutQuote = line.replace(/^(?:\s*>\s*)+/, '');
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(withoutQuote);
+    const {depth, rest} = stripQuotePrefix(line);
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(rest);
 
     if (!inFence && fenceMatch) {
       if (buffer.length) {
@@ -843,15 +984,24 @@ export function pastedTextToSegments(
       inFence = true;
       fenceChar = fenceMatch[1]![0]!;
       fenceLen = fenceMatch[1]!.length;
+      fenceQuoteDepth = depth;
       pushSegment(out, line);
       continue;
     }
 
     if (inFence) {
+      if (fenceQuoteDepth > 0 && depth < fenceQuoteDepth) {
+        inFence = false;
+        pushSegment(out, '\n');
+        buffer.push(line);
+        continue;
+      }
+
       pushSegment(out, `\n${line}`);
 
       if (
-        new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(withoutQuote)
+        depth === fenceQuoteDepth &&
+        new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`).test(rest)
       ) {
         inFence = false;
 

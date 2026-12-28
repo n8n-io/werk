@@ -292,3 +292,37 @@ test('pasting a quoted fenced code block keeps URLs literal without placeholders
   assert.equal(text.includes('WERKCHIP'), false);
   assert.equal(text.includes('curl https://example.com/api'), true);
 });
+
+test('quoted fence marker inside an unquoted fence does not close the outer fence', () => {
+  const md = [
+    '~~~',
+    '> ~~~',
+    '~~~',
+    '',
+    'https://github.com/org/repo/blob/main/__init__.py',
+  ].join('\n');
+
+  const doc = pastedTextToDoc(md);
+  const text = segmentsToText(docToSegments(doc));
+  assert.equal(
+    text.includes('https://github.com/org/repo/blob/main/__init__.py'),
+    true,
+  );
+
+  assert.equal(text.includes('**init**'), false);
+});
+
+test('URL with underscores inside a Markdown link label stays a single intact link', () => {
+  const md =
+    '[https://example.com/__init__.py source](https://example.com/docs)';
+
+  const doc = pastedTextToDoc(md);
+  assert.equal(segmentsToText(docToSegments(doc)), md);
+});
+
+test('image chip placed inside inline code restores to literal [Image N] instead of placeholder', () => {
+  const doc = segmentsToDoc(['See `', {image: 'img-1'}, '`']);
+  const text = segmentsToText(docToSegments(doc));
+  assert.equal(text.includes('WERKCHIP'), false);
+  assert.equal(text, 'See `[Image 1]`');
+});
