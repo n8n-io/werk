@@ -173,6 +173,14 @@ function buildUserPrompt(version, commits) {
   ].join('\n');
 }
 
+function escapeMentionsOutsideCode(text) {
+  return text.replace(
+    /(`+)[\s\S]*?\1|(^|[\s(])@([A-Za-z0-9][A-Za-z0-9_-]*)/g,
+    (match, ticks, prefix, handle) =>
+      ticks ? match : `${prefix}&#64;${handle}`,
+  );
+}
+
 export function sanitizeGeneratedNotes(raw) {
   if (typeof raw !== 'string') return '';
 
@@ -180,12 +188,13 @@ export function sanitizeGeneratedNotes(raw) {
   const fenced = text.match(/^```(?:markdown|md)?\n([\s\S]*?)\n```$/i);
   if (fenced) text = fenced[1].trim();
 
-  text = text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
-    .replace(/^#{1,2}\s+/gm, '### ')
-    .replace(/(^|[\s(])@([A-Za-z0-9][A-Za-z0-9_-]*)/g, '$1&#64;$2')
+  text = escapeMentionsOutsideCode(
+    text
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+      .replace(/^#{1,2}\s+/gm, '### '),
+  )
     .replace(/\p{Cc}/gu, ch => (ch === '\n' || ch === '\t' ? ch : ' '))
     .replace(/\n{3,}/g, '\n\n')
     .trim();

@@ -263,3 +263,19 @@ test('sanitizeGeneratedNotes strips unsafe markup, headings, comments, and menti
   assert.match(clean, /&#64;alice/);
   assert.match(clean, /- \*\*Fixed crash\*\*:/);
 });
+
+test('sanitizeGeneratedNotes leaves @ untouched inside inline code and code fences', () => {
+  const raw = [
+    'Install with `npm install -g @n8n-werk/cli` (reported by @bob).',
+    '',
+    '```sh',
+    'npm install @n8n-werk/cli',
+    '```',
+  ].join('\n');
+
+  const clean = sanitizeGeneratedNotes(raw);
+  assert.match(clean, /`npm install -g @n8n-werk\/cli`/);
+  assert.match(clean, /npm install @n8n-werk\/cli\n```/);
+  assert.match(clean, /reported by &#64;bob\)/);
+  assert.doesNotMatch(clean, /@bob/);
+});
