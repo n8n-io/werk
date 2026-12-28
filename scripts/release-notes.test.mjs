@@ -295,30 +295,19 @@ test('sanitizeGeneratedNotes strips unsafe markup, headings, comments, and menti
   assert.match(clean, /- \*\*Fixed crash\*\*:/);
 });
 
-test('sanitizeGeneratedNotes escapes mentions even with unmatched or escaped backticks', () => {
+test('sanitizeGeneratedNotes unconditionally escapes @ regardless of backticks or fences', () => {
   const raw = [
     '- Fixed stray `backtick in first bullet',
     '- Thanks @alice and \\`@bob\\` for reporting',
+    '- ```sh',
+    '  echo hi',
+    '  ```',
+    '- Thanks @carol too',
   ].join('\n');
 
   const clean = sanitizeGeneratedNotes(raw);
-  assert.doesNotMatch(clean, /@alice|@bob/);
+  assert.doesNotMatch(clean, /@/);
   assert.match(clean, /&#64;alice/);
   assert.match(clean, /&#64;bob/);
-});
-
-test('sanitizeGeneratedNotes leaves @ untouched inside inline code and code fences', () => {
-  const raw = [
-    'Install with `npm install -g @n8n-werk/cli` (reported by @bob).',
-    '',
-    '```sh',
-    'npm install @n8n-werk/cli',
-    '```',
-  ].join('\n');
-
-  const clean = sanitizeGeneratedNotes(raw);
-  assert.match(clean, /`npm install -g @n8n-werk\/cli`/);
-  assert.match(clean, /npm install @n8n-werk\/cli\n```/);
-  assert.match(clean, /reported by &#64;bob\)/);
-  assert.doesNotMatch(clean, /@bob/);
+  assert.match(clean, /&#64;carol/);
 });
