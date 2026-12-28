@@ -87,7 +87,6 @@ import {fullAccessGate} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
-import {createGithubWriteGate} from './github-write-gate';
 import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
@@ -782,17 +781,6 @@ export class AppContext {
         const list = [
           autoGate(this, workspaceId, threadId),
           fullAccessGate(this, threadId),
-          createGithubWriteGate({
-            isBot: () => Boolean(owner()),
-            isGithub: (server, client) =>
-              client === 'github' ||
-              this.mcpService?.signInClientOf(
-                server,
-                this.isCloudThread(threadId)
-                  ? null
-                  : (this.mcpProject(workspaceId, threadId) ?? null),
-              ) === 'github',
-          }),
         ];
 
         if (owner()) {

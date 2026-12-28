@@ -67,7 +67,7 @@ import {
 
 import {ActivityGroup, Dot} from './activity-group';
 import {AgentsCard} from './agent-row';
-import {ApprovalCard} from './approval-card';
+import {ApprovalBatchCard, ApprovalCard} from './approval-card';
 import {BoardStageMessage} from './board-stage-message';
 import {AskedBotRow, AskedBotsWaiting, BotName, PeerMessage} from './bot-peers';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
@@ -2748,6 +2748,8 @@ function GroupedItemBody({
       );
     case 'approval':
       return <ApprovalCard item={item} onAnswer={onAnswer} />;
+    case 'approvals':
+      return <ApprovalBatchCard items={item.items} onAnswer={onAnswer} />;
     case 'threads':
       return (
         <StartedThreadsCard
