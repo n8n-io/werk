@@ -3648,7 +3648,7 @@ test('bg.list, bg.status, and bg.stop consistently return Promises and support .
       {
         title: 'slow bg script',
         background: true,
-        code: 'await new Promise(r => setTimeout(r, 30000)); return "done";',
+        code: 'await new Promise(r => { state.releaseBg = r; }); return "done";',
       },
       ctx,
     );
@@ -3697,6 +3697,7 @@ test('bg.list, bg.status, and bg.stop consistently return Promises and support .
 
           const scriptStopPromise = bg.stop(${JSON.stringify(scriptId)});
           const scriptStopIsPromise = typeof scriptStopPromise?.then === 'function' && typeof scriptStopPromise?.catch === 'function';
+          state.releaseBg?.();
           const scriptStop = await scriptStopPromise.catch(() => null);
 
           const jobStopPromise = bg.stop(${JSON.stringify(jobId)});
@@ -3757,8 +3758,9 @@ test('bg.list, bg.status, and bg.stop consistently return Promises and support .
   }
 });
 
-test('run_script Unknown namespace error hints to use call_tool and description states async bg.*, call() scope, and sandbox boundary', async () => {
-  const {sandbox} = tempSandbox();
+test('run_script Unknown namespace error hints to use call_tool and description states async bg.*, call() scope, and sandbox boundary', async t => {
+  const {dir, sandbox} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
   const tool = runScriptTool({
     namespaces: [{name: 'linear', tools: {}}],
   });
