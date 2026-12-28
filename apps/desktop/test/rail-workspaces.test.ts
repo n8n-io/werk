@@ -142,10 +142,19 @@ test('partitionRailWorkspaces expands all unpinned workspaces while keeping hasO
   assert.equal(res.hasOverflow, true);
 });
 
-test('movePinnedId reorders pinned workspaces and prunes deleted IDs when given visibleIds', () => {
+test('movePinnedId reorders pinned workspaces, prunes deleted IDs, and cancels on concurrent changes', () => {
+  const known = new Set(['p1', 'p2', 'p3']);
+
+  // Prunes deleted IDs when the live visible pins still match the drag snapshot.
   assert.deepEqual(
-    movePinnedId(['deleted', 'p1', 'p2'], 'p1', 1, ['p1', 'p2']),
+    movePinnedId(['deleted', 'p1', 'p2'], 'p1', 1, ['p1', 'p2'], known),
     ['p2', 'p1'],
+  );
+
+  // Cancels the reorder if another window pinned p3 while dragging p1/p2.
+  assert.deepEqual(
+    movePinnedId(['p1', 'p2', 'p3'], 'p1', 1, ['p1', 'p2'], known),
+    ['p1', 'p2', 'p3'],
   );
 
   assert.deepEqual(movePinnedId(['p1', 'p2', 'p3'], 'p3', 0), [

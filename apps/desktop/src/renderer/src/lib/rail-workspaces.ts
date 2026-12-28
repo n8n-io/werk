@@ -82,32 +82,56 @@ export function toggleWorkspacePin(id: string): void {
   }
 }
 
-/** Pure reorder helper for pinned workspace IDs (pruning stale IDs when visibleIds is provided). */
+/**
+ * Pure reorder helper for pinned workspace IDs.
+ * When expectedVisibleIds and knownProjectIds are provided, cancels the reorder and returns
+ * `current` unchanged if the live pinned list changed since the drag started (e.g. from another window).
+ */
 export function movePinnedId(
   current: readonly string[],
   id: string,
   index: number,
-  visibleIds?: readonly string[],
+  expectedVisibleIds?: readonly string[],
+  knownProjectIds?: ReadonlySet<string>,
 ): string[] {
-  const list = visibleIds ? [...visibleIds] : [...current];
+  const liveVisible = knownProjectIds
+    ? current.filter(item => knownProjectIds.has(item))
+    : [...current];
+
+  if (expectedVisibleIds) {
+    const matches =
+      liveVisible.length === expectedVisibleIds.length &&
+      liveVisible.every((item, i) => item === expectedVisibleIds[i]);
+
+    if (!matches) return [...current];
+  }
+
+  const list = [...liveVisible];
   const from = list.indexOf(id);
-  if (from === -1) return list;
+  if (from === -1) return [...current];
   const clamped = Math.max(0, Math.min(list.length - 1, index));
-  if (from === clamped) return list;
+  if (from === clamped) return [...current];
   list.splice(from, 1);
   list.splice(clamped, 0, id);
 
   return list;
 }
 
-/** Moves a pinned workspace to index within the pinned group, pruning stale IDs when visibleIds is given. */
+/** Moves a pinned workspace to index within the pinned group, cancelling if saved pins changed mid-drag. */
 export function reorderPinnedWorkspace(
   id: string,
   index: number,
-  visibleIds?: readonly string[],
+  expectedVisibleIds?: readonly string[],
+  knownProjectIds?: ReadonlySet<string>,
 ): void {
   setPinnedWorkspaces(
-    movePinnedId(getPinnedWorkspaces(), id, index, visibleIds),
+    movePinnedId(
+      getPinnedWorkspaces(),
+      id,
+      index,
+      expectedVisibleIds,
+      knownProjectIds,
+    ),
   );
 }
 

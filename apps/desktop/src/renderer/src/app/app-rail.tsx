@@ -272,7 +272,6 @@ const Rail = memo(function Rail({
 
   const {
     pinned,
-    unpinned,
     ordered,
     visibleUnpinned,
     hiddenUnpinned,
@@ -348,13 +347,12 @@ const Rail = memo(function Rail({
     return {dot: top.need.dot, text};
   }, [hiddenUnpinned, threadsByProject]);
 
-  const moveUnpinnedProject = (id: string, targetVisibleIndex: number) => {
-    // When a hidden active workspace is promoted into the last visible slot, map against the contiguous
-    // unpinned list so dragging/reordering across it never teleports a workspace to the bottom of the list.
-    const target = promotedActiveId
-      ? unpinned[targetVisibleIndex]
-      : visibleUnpinned[targetVisibleIndex];
+  const sortableUnpinned = promotedActiveId
+    ? visibleUnpinned.filter(p => p.id !== promotedActiveId)
+    : visibleUnpinned;
 
+  const moveUnpinnedProject = (id: string, targetVisibleIndex: number) => {
+    const target = sortableUnpinned[targetVisibleIndex];
     if (!target) return;
     const hostList = allProjects ?? projects;
     const hostIndex = hostList.findIndex(p => p.id === target.id);
@@ -362,14 +360,15 @@ const Rail = memo(function Rail({
   };
 
   const pinnedIdsVisible = pinned.map(p => p.id);
+  const knownProjectIds = new Set(projects.map(p => p.id));
 
   // Projects reorder by dragging their icons within their group; Alt+Shift+Up/Down on a focused one too.
   const pinnedSort = useProjectSort(pinnedIdsVisible, (id, index) =>
-    reorderPinnedWorkspace(id, index, pinnedIdsVisible),
+    reorderPinnedWorkspace(id, index, pinnedIdsVisible, knownProjectIds),
   );
 
   const unpinnedSort = useProjectSort(
-    visibleUnpinned.map(p => p.id),
+    sortableUnpinned.map(p => p.id),
     moveUnpinnedProject,
   );
 
@@ -381,7 +380,7 @@ const Rail = memo(function Rail({
   const renderProjectItem = (
     id: string,
     isPinned: boolean,
-    groupSort: typeof pinnedSort,
+    groupSort: typeof pinnedSort | null,
   ) => {
     const p = byId.get(id);
     if (!p) return null;
@@ -397,23 +396,31 @@ const Rail = memo(function Rail({
     return (
       <div
         key={id}
-        ref={groupSort.ref(id)}
-        style={groupSort.styleFor(id)}
+        ref={groupSort?.ref(id)}
+        style={groupSort?.styleFor(id)}
         className="relative"
-        onPointerDown={e => {
-          // Ignore clicks inside the portaled context menu so pressing menu items never starts a drag.
-          if (
-            e.button === 0 &&
-            e.currentTarget.contains(e.target as Node | null)
-          ) {
-            groupSort.onPointerDown(id, e);
-          }
-        }}
-        onKeyDown={e => {
-          if (!isShortcut('reorder-item', e)) return;
-          e.preventDefault();
-          groupSort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-        }}
+        onPointerDown={
+          groupSort
+            ? e => {
+                // Ignore clicks inside the portaled context menu so pressing menu items never starts a drag.
+                if (
+                  e.button === 0 &&
+                  e.currentTarget.contains(e.target as Node | null)
+                ) {
+                  groupSort.onPointerDown(id, e);
+                }
+              }
+            : undefined
+        }
+        onKeyDown={
+          groupSort
+            ? e => {
+                if (!isShortcut('reorder-item', e)) return;
+                e.preventDefault();
+                groupSort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
+              }
+            : undefined
+        }
       >
         {active && !showNames && <ActiveBar />}
         <ContextMenu>
@@ -626,7 +633,7 @@ const Rail = memo(function Rail({
               )}
             </div>
           )}
-          {pinnedSort.order.length > 0 && unpinnedSort.order.length > 0 && (
+          {pinnedSort.order.length > 0 && visibleUnpinned.length > 0 && (
             <span
               aria-hidden
               title="Pinned above"
@@ -675,6 +682,7 @@ const Rail = memo(function Rail({
               </div>
             )
           )}
+          {promotedActiveId && renderProjectItem(promotedActiveId, false, null)}
           {hasOverflow && (
             <RailButton
               label={
