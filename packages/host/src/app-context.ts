@@ -1285,9 +1285,7 @@ export class AppContext {
           .onTurnFinished(threadId)
           .catch(err => console.error('Board turnFinished error:', err));
 
-        void this.flows
-          ?.onTurnFinished(threadId)
-          .catch(err => console.error('Flow turnFinished error:', err));
+        this.flowTurnEnded(threadId);
 
         this.todos?.onThreadChanged(threadId);
         this.promptSuggestions.turnFinished(
@@ -1331,6 +1329,7 @@ export class AppContext {
       onThreadChanged: threadId => {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },
+      onTurnStopped: threadId => this.flowTurnEnded(threadId),
       onTurnWithdrawn: (threadId, empty) => {
         if (!empty) return;
         // A thread whose only message was taken back was never really started: go back to a blank one. After the
@@ -1642,6 +1641,12 @@ export class AppContext {
         hasAttachments: Boolean(opts.hasAttachments),
       }),
     );
+  }
+
+  private flowTurnEnded(threadId: string): void {
+    void this.flows
+      ?.onTurnFinished(threadId)
+      .catch(err => console.error('Flow turnFinished error:', err));
   }
 
   /**

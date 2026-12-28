@@ -483,7 +483,7 @@ export class Flows {
         });
   }
 
-  /** A turn ended by itself, in a card's thread or a stage bot's. */
+  /** A turn ended, by itself or stopped by the user, in a card's thread or a stage bot's. */
   async onTurnFinished(threadId: string): Promise<void> {
     if (!this.ctx.settings.featureFlag('board')) return;
     const ok = this.ctx.threads.lastTurnStatus(threadId) === 'completed';
