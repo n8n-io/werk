@@ -544,6 +544,8 @@ test("Vim-style navigation's default keys are none of the app's shortcuts, on ea
     'scroll.halfDown C-d: split-right',
     'scroll.halfDown C-d: split-right (web)',
     'scroll.pageDown C-f: find',
+    'scroll.pageUp C-b: toggle-sidebar',
+    'scroll.pageUp C-b: toggle-sidebar (web)',
   ]);
 });
 

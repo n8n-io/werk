@@ -1,5 +1,21 @@
 import type {SettingsTabId} from './shown-tabs';
 
+export interface SettingsEntryAvailability {
+  /** Only available in the local desktop app (hidden on web). */
+  desktopOnly?: true;
+  /** Only available on a specific OS platform (e.g. 'darwin'). */
+  platform?: 'darwin';
+  /** Only available when signed in to a cloud account (or on web). */
+  requiresSignedIn?: true;
+}
+
+export interface SettingsSearchContext {
+  allowedTabs?: ReadonlySet<SettingsTabId>;
+  isDesktop?: boolean;
+  platform?: string;
+  signedIn?: boolean;
+}
+
 export interface SettingsIndexEntry {
   /** Stable identifier for this setting or section. */
   id: string;
@@ -13,6 +29,8 @@ export interface SettingsIndexEntry {
   description: string;
   /** Everyday synonyms, alternative phrasings, and control option labels. */
   keywords: readonly string[];
+  /** Runtime/platform availability rules matching the rendered control. */
+  availability?: SettingsEntryAvailability;
 }
 
 export interface SettingsSearchResult {
@@ -125,6 +143,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'editor',
     section: 'Transcript',
     title: 'Open web links in',
+    availability: {desktopOnly: true},
     description:
       'Open clicked links in your system browser, a new tab, or side by side.',
     keywords: [
@@ -336,6 +355,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'terminal',
     section: 'Shell',
     title: 'Executable',
+    availability: {desktopOnly: true},
     description:
       'Path to the shell binary (zsh, bash, fish, PowerShell, or custom).',
     keywords: ['zsh', 'bash', 'fish', 'powershell', 'shell path', 'binary'],
@@ -345,6 +365,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'terminal',
     section: 'Shell',
     title: 'Arguments',
+    availability: {desktopOnly: true},
     description: 'Extra arguments passed when starting a new shell session.',
     keywords: ['flags', 'login shell', 'shell args'],
   },
@@ -353,6 +374,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'terminal',
     section: 'Shell',
     title: 'Startup command',
+    availability: {desktopOnly: true},
     description: 'Command run automatically whenever a new terminal tab opens.',
     keywords: ['init', 'profile', 'rc', 'autorun'],
   },
@@ -361,6 +383,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'terminal',
     section: 'Shell',
     title: 'Werk CLI',
+    availability: {desktopOnly: true},
     description: 'Install or manage the werk command-line tool in your PATH.',
     keywords: ['cli', 'path', 'command line', 'shell command'],
   },
@@ -541,6 +564,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'agent',
     section: 'Permissions',
     title: 'Full Disk Access',
+    availability: {desktopOnly: true, platform: 'darwin'},
     description:
       'Grant macOS Full Disk Access so commands can read protected folders.',
     keywords: ['macos', 'privacy', 'disk', 'permissions', 'fda'],
@@ -653,6 +677,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     tab: 'agent',
     section: 'Turns',
     title: 'Keep this computer awake',
+    availability: {desktopOnly: true},
     description: 'Prevent sleep while the agent is actively working on a turn.',
     keywords: [
       'sleep',
@@ -759,20 +784,39 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     id: 'cloud-account',
     tab: 'cloud',
     section: 'Account',
-    title: 'Account & Cloud sandboxes',
+    title: 'Account & Cloud sync',
     description:
-      'Sign in, manage cloud sandbox machine sizes, and configure your GitHub token.',
-    keywords: [
-      'sign in',
-      'login',
-      'google',
-      'account',
-      'logout',
-      'cloud sandbox',
-      'machine size',
-      'github token',
-      'remote',
-    ],
+      'Sign in with Google to sync threads, settings, and bots and unlock cloud sandboxes.',
+    keywords: ['sign in', 'login', 'google', 'account', 'logout', 'sync'],
+  },
+  {
+    id: 'cloud-placement',
+    tab: 'cloud',
+    section: 'Cloud sandboxes',
+    title: 'New threads run in',
+    description:
+      'Choose whether new threads run on this computer or in a cloud sandbox by default.',
+    keywords: ['cloud sandbox', 'placement', 'remote', 'local', 'default'],
+    availability: {desktopOnly: true, requiresSignedIn: true},
+  },
+  {
+    id: 'cloud-machine-size',
+    tab: 'cloud',
+    section: 'Cloud sandboxes',
+    title: 'Machine size',
+    description: 'Applied to new cloud sandboxes.',
+    keywords: ['cloud sandbox', 'cpu', 'ram', 'memory', 'compute', 'remote'],
+    availability: {requiresSignedIn: true},
+  },
+  {
+    id: 'cloud-github-token',
+    tab: 'cloud',
+    section: 'Git',
+    title: 'GitHub token',
+    description:
+      'Paste a personal access token or sync from your local gh CLI for cloud sandboxes.',
+    keywords: ['github', 'pat', 'git', 'gh cli', 'clone', 'push', 'token'],
+    availability: {requiresSignedIn: true},
   },
 
   // ── Updates ───────────────────────────────────────────────────────────────
@@ -933,16 +977,38 @@ function scoreTokenInText(
   return 0;
 }
 
+function isEntryAvailable(
+  entry: SettingsIndexEntry,
+  ctx?: SettingsSearchContext,
+): boolean {
+  if (!ctx) return true;
+  if (ctx.allowedTabs && !ctx.allowedTabs.has(entry.tab)) return false;
+
+  const avail = entry.availability;
+  if (!avail) return true;
+  if (avail.desktopOnly && ctx.isDesktop === false) return false;
+
+  if (avail.platform && ctx.platform && ctx.platform !== avail.platform) {
+    return false;
+  }
+
+  if (avail.requiresSignedIn && ctx.signedIn === false) return false;
+
+  return true;
+}
+
 /**
  * Search the Settings catalog. Every query token must match somewhere in the
  * entry's title, keywords, section, tab label, or description. Results are
- * filtered to `allowedTabs` when provided (so hidden feature-flagged or
- * desktop-only tabs never leak into results).
+ * filtered by tab visibility and per-entry platform/runtime availability.
  */
 export function searchSettings(
   rawQuery: string,
-  allowedTabs?: ReadonlySet<SettingsTabId>,
+  context?: ReadonlySet<SettingsTabId> | SettingsSearchContext,
 ): SettingsSearchResult[] {
+  const ctx: SettingsSearchContext | undefined =
+    context && 'has' in context ? {allowedTabs: context} : context;
+
   const normQuery = normalize(rawQuery);
   if (!normQuery) return [];
   const tokens = normQuery.split(/\s+/).filter(Boolean);
@@ -951,7 +1017,7 @@ export function searchSettings(
   const results: SettingsSearchResult[] = [];
 
   for (const entry of SETTINGS_INDEX) {
-    if (allowedTabs && !allowedTabs.has(entry.tab)) continue;
+    if (!isEntryAvailable(entry, ctx)) continue;
 
     const tabLabel = TAB_LABELS[entry.tab] ?? entry.tab;
     let totalScore = 0;

@@ -1,4 +1,7 @@
-import {useCallback, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+
+import {useAccountStatus} from '@/lib/account';
+import {host, local} from '@/lib/host';
 
 import {
   searchSettings,
@@ -7,6 +10,8 @@ import {
   tabMatchCounts,
 } from './settings-search-index';
 import type {SettingsTabId} from './settings-tabs';
+
+export const SETTINGS_SEARCH_LISTBOX_ID = 'settings-search-results-listbox';
 
 export interface SettingsHighlightTarget {
   title: string;
@@ -40,17 +45,27 @@ export interface SettingsSearchState {
   openResult: (entry: SettingsIndexEntry) => void;
   /** Sidebar tab click handler that cooperates with active search. */
   selectTab: (tab: SettingsTabId) => void;
+  /** Focus the sidebar search input (expanding the sidebar if collapsed). */
+  focusInput: () => void;
+  /** Register the sidebar input's focus callback. */
+  registerFocus: (fn: () => void) => () => void;
 }
 
 export function useSettingsSearch({
   active,
+  currentTab,
   availableTabs,
   onSelectTab,
+  onBeforeFocus,
 }: {
   /** Whether Settings is currently the active view. */
   active: boolean;
+  /** Currently selected Settings tab, used to clear search on external tab changes. */
+  currentTab: SettingsTabId;
   availableTabs: readonly {id: SettingsTabId}[];
   onSelectTab: (tab: SettingsTabId) => void;
+  /** Called before focusing the search input (e.g. to expand a collapsed sidebar). */
+  onBeforeFocus?: () => void;
 }): SettingsSearchState {
   const [prevActive, setPrevActive] = useState(active);
   const [query, setQueryRaw] = useState('');
@@ -64,6 +79,16 @@ export function useSettingsSearch({
   const [highlight, setHighlight] = useState<SettingsHighlightTarget | null>(
     null,
   );
+
+  const focusFnRef = useRef<(() => void) | null>(null);
+  const beforeFocusRef = useRef(onBeforeFocus);
+
+  useEffect(() => {
+    beforeFocusRef.current = onBeforeFocus;
+  }, [onBeforeFocus]);
+
+  const internalTabChangeRef = useRef<SettingsTabId | null>(null);
+  const prevTabRef = useRef<SettingsTabId>(currentTab);
 
   // Reset search state when leaving Settings so reopening starts clean.
   if (prevActive !== active) {
@@ -79,14 +104,47 @@ export function useSettingsSearch({
     }
   }
 
+  // Clear active search when an external navigation (command palette, history,
+  // update badge) switches the Settings tab directly.
+  useEffect(() => {
+    const prev = prevTabRef.current;
+    prevTabRef.current = currentTab;
+    if (prev === currentTab) return;
+
+    if (internalTabChangeRef.current === currentTab) {
+      internalTabChangeRef.current = null;
+
+      return;
+    }
+
+    internalTabChangeRef.current = null;
+    setQueryRaw('');
+    setTabFilterRaw(null);
+    setSelectedIndex(0);
+    setBrowseQuery(null);
+    setBrowseTabFilter(null);
+    setHighlight(null);
+  }, [currentTab]);
+
+  const isDesktop = Boolean(local());
+  const account = useAccountStatus();
+  const signedIn = isDesktop ? Boolean(account?.signedIn) : true;
+  const platform = host.platform;
+
   const allowedTabs = useMemo(
     () => new Set<SettingsTabId>(availableTabs.map(t => t.id)),
     [availableTabs],
   );
 
   const allResults = useMemo(
-    () => searchSettings(query, allowedTabs),
-    [query, allowedTabs],
+    () =>
+      searchSettings(query, {
+        allowedTabs,
+        isDesktop,
+        platform,
+        signedIn,
+      }),
+    [query, allowedTabs, isDesktop, platform, signedIn],
   );
 
   const tabCounts = useMemo(() => tabMatchCounts(allResults), [allResults]);
@@ -151,6 +209,7 @@ export function useSettingsSearch({
       setQueryRaw('');
       setTabFilterRaw(null);
       setSelectedIndex(0);
+      internalTabChangeRef.current = entry.tab;
       onSelectTab(entry.tab);
       setHighlight({
         title: entry.title,
@@ -195,10 +254,24 @@ export function useSettingsSearch({
       }
 
       setHighlight(null);
+      internalTabChangeRef.current = tab;
       onSelectTab(tab);
     },
     [query, effectiveTabFilter, onSelectTab],
   );
+
+  const registerFocus = useCallback((fn: () => void) => {
+    focusFnRef.current = fn;
+
+    return () => {
+      if (focusFnRef.current === fn) focusFnRef.current = null;
+    };
+  }, []);
+
+  const focusInput = useCallback(() => {
+    beforeFocusRef.current?.();
+    focusFnRef.current?.();
+  }, []);
 
   return {
     query,
@@ -219,5 +292,7 @@ export function useSettingsSearch({
     clearHighlight,
     openResult,
     selectTab,
+    focusInput,
+    registerFocus,
   };
 }

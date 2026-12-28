@@ -3,14 +3,17 @@ import {
   MAX_SCRATCHPAD_ENTRY_CONTENT_CHARS,
   ScratchpadBoundedData,
   ScratchpadUpsertPadInput,
+  scratchpadDeepLink,
   type ScratchpadData,
   type ScratchpadEntry,
   type ScratchpadPadKind,
 } from '@n8n-werk/protocol';
 import {
   ActivityIcon,
+  CheckIcon,
   ClockIcon,
   FileTextIcon,
+  Link2Icon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -19,7 +22,13 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import {type FormEvent, type ReactNode, useState} from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
 import {Markdown} from '@/components/markdown';
@@ -43,8 +52,10 @@ import {
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import type {ScratchpadState} from './use-scratchpad';
@@ -206,9 +217,41 @@ export function ScratchpadPage({data}: {data: ScratchpadState}): ReactNode {
     prefix,
     loading,
     error,
+    highlightedKey,
+    highlightNonce,
+    missingNotice,
+    clearHighlight,
+    setEditing,
   } = data;
 
   const [editor, setEditor] = useState<EntryEditorState | null>(null);
+  const scrolledNonceRef = useRef(0);
+
+  useEffect(() => {
+    setEditing(editor !== null);
+
+    return () => setEditing(false);
+  }, [editor, setEditing]);
+
+  useEffect(() => {
+    if (
+      !highlightedKey ||
+      loading ||
+      highlightNonce === 0 ||
+      scrolledNonceRef.current === highlightNonce
+    ) {
+      return;
+    }
+
+    const selector = `[data-scratchpad-entry="${CSS.escape(highlightedKey)}"]`;
+    const el = document.querySelector<HTMLElement>(selector);
+
+    if (el) {
+      scrolledNonceRef.current = highlightNonce;
+      el.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }
+  }, [highlightedKey, highlightNonce, loading, entries]);
+
   const [confirmDeletePad, setConfirmDeletePad] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
@@ -374,6 +417,31 @@ export function ScratchpadPage({data}: {data: ScratchpadState}): ReactNode {
           </div>
         )}
 
+        {missingNotice && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-(--radius-card) border border-hairline bg-surface px-3 py-2 text-sm text-muted-ink"
+          >
+            <span>
+              {missingNotice.kind === 'pad' ? 'Pad ' : 'Entry '}
+              <code className="font-mono text-xs text-ink">
+                {missingNotice.label}
+              </code>{' '}
+              {missingNotice.kind === 'pad'
+                ? 'was not found. It may have been deleted.'
+                : 'was not found. It may have expired or been deleted.'}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Dismiss notice"
+              onClick={clearHighlight}
+            >
+              <XIcon size={13} />
+            </Button>
+          </div>
+        )}
+
         {/* Entries list */}
         {!loading && !error && entries.length === 0 && (
           <div className="rounded-(--radius-card) border border-hairline bg-surface">
@@ -398,6 +466,7 @@ export function ScratchpadPage({data}: {data: ScratchpadState}): ReactNode {
                 key={entry.id}
                 entry={entry}
                 kind={selectedPad.kind}
+                highlighted={highlightedKey === entry.key}
                 onEdit={() => setEditor({mode: 'edit', entry})}
                 onDelete={deleting ? undefined : () => void remove(entry)}
               />
@@ -427,20 +496,46 @@ export function ScratchpadPage({data}: {data: ScratchpadState}): ReactNode {
 function EntryCard({
   entry,
   kind,
+  highlighted,
   onEdit,
   onDelete,
 }: {
   entry: ScratchpadEntry;
   kind: ScratchpadPadKind;
+  highlighted?: boolean;
   onEdit: () => void;
   onDelete?: () => void;
 }): ReactNode {
   const [showJson, setShowJson] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const deepLink = scratchpadDeepLink(entry.padId, entry.key);
+
+  useEffect(() => {
+    if (!copiedLink) return;
+    const timer = setTimeout(() => setCopiedLink(false), 1500);
+
+    return () => clearTimeout(timer);
+  }, [copiedLink]);
+
+  function copyLink() {
+    if (!deepLink) return;
+    void navigator.clipboard.writeText(deepLink).then(
+      () => setCopiedLink(true),
+      (err: unknown) =>
+        notify(`Couldn't copy the link: ${ipcErrorMessage(err)}`, 'error'),
+    );
+  }
 
   return (
     <article
       data-scratchpad-entry={entry.key}
-      className="rounded-(--radius-card) border border-hairline bg-surface p-4 shadow-(--shadow-card-edge)"
+      data-highlighted={highlighted ? 'true' : undefined}
+      className={cn(
+        'rounded-(--radius-card) border bg-surface p-4 shadow-(--shadow-card-edge) transition-colors duration-(--duration-fast)',
+        highlighted
+          ? 'border-cta bg-cta/8 ring-2 ring-attention-ring'
+          : 'border-hairline',
+      )}
     >
       <header className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-hairline-soft pb-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -473,6 +568,32 @@ function EntryCard({
               {showJson ? 'Hide JSON' : 'JSON'}
             </Button>
           )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Copy link to ${entry.key}`}
+                  disabled={!deepLink}
+                  onClick={copyLink}
+                >
+                  {copiedLink ? (
+                    <CheckIcon size={13} className="text-success-ink" />
+                  ) : (
+                    <Link2Icon size={13} />
+                  )}
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {!deepLink
+                ? 'This key cannot be represented as a link'
+                : copiedLink
+                  ? 'Copied'
+                  : 'Copy link'}
+            </TooltipContent>
+          </Tooltip>
           <Button
             size="sm"
             variant="ghost"

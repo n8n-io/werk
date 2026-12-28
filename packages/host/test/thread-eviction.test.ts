@@ -41,12 +41,12 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
   }
 
   const loads: string[] = [];
-  const loadThreadEvents = store.loadThreadEvents.bind(store);
+  const openThread = store.openThread.bind(store);
 
-  store.loadThreadEvents = (id: string) => {
+  store.openThread = (id: string) => {
     loads.push(id);
 
-    return loadThreadEvents(id);
+    return openThread(id);
   };
 
   const registry = new ThreadRegistry({

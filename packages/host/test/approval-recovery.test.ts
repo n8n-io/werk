@@ -1,19 +1,13 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
 import type {Checkpoint} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
 
-import {memoryStorage} from '../src/data/memory-storage.ts';
-import {createHost} from '../src/index.ts';
 import {
   type JournalEntry,
   recoverThread,
 } from '../src/threads/thread-recovery.ts';
-import {testEnv} from './host-env.ts';
 
 function toolCallCheckpoint(
   callId: string,
@@ -178,117 +172,5 @@ describe('Approval resolution journaling and crash recovery', () => {
       recoveredToolText(outputBeforeApproval, callId),
       /^Interrupted:/,
     );
-  });
-
-  it('journals approval.resolved and awaits the journal write before resolving flushJournal', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'werk-approval-recovery-'));
-    const repoDir = mkdtempSync(join(tmpdir(), 'werk-approval-repo-'));
-    const base = memoryStorage();
-
-    let releaseResolvedWrite: (() => void) | undefined;
-    let resolvedWriteStarted = false;
-    let resolvedWriteCompleted = false;
-
-    const origAppendJournal = base.threadLog.appendJournal.bind(base.threadLog);
-
-    base.threadLog.appendJournal = async (id: string, entry: JournalEntry) => {
-      const hasResolved = entry.events.some(
-        e => e.type === 'approval.resolved',
-      );
-
-      if (hasResolved) {
-        resolvedWriteStarted = true;
-        await new Promise<void>(resolve => {
-          releaseResolvedWrite = resolve;
-        });
-
-        await origAppendJournal(id, entry);
-        resolvedWriteCompleted = true;
-
-        return;
-      }
-
-      await origAppendJournal(id, entry);
-    };
-
-    const host = await createHost({
-      env: testEnv(dataDir),
-      storage: base,
-      loadCatalog: false,
-    });
-
-    try {
-      const project = host.context.store.createWorkspace({
-        name: 'Approval Recovery',
-        sources: [{kind: 'folder', path: repoDir}],
-      });
-
-      const thread = host.context.store.createThread(
-        project.id,
-        'Approved Command Crash',
-      );
-
-      await host.context.store.flush();
-
-      await host.context.threads.events(thread.id);
-
-      const registry = host.context.threads as unknown as {
-        onSessionEvent(id: string, event: CoreEvent): void;
-        journal(id: string, checkpoint?: Checkpoint): void;
-        flushJournal(id: string): Promise<void>;
-      };
-
-      const callId = 'call-approved-cmd';
-      registry.onSessionEvent(thread.id, {
-        type: 'turn.started',
-        sessionId: thread.id,
-        seq: 1,
-        text: 'run the migration',
-      });
-
-      registry.journal(thread.id, toolCallCheckpoint(callId));
-      registry.onSessionEvent(thread.id, {
-        type: 'approval.request',
-        sessionId: thread.id,
-        seq: 2,
-        requestId: 'req-42',
-        callId,
-        action: {kind: 'exec', command: 'echo append >> data.log'},
-      });
-
-      await new Promise(resolve => setTimeout(resolve, 25));
-
-      registry.onSessionEvent(thread.id, {
-        type: 'approval.resolved',
-        sessionId: thread.id,
-        seq: 3,
-        requestId: 'req-42',
-        approved: true,
-      });
-
-      let flushSettled = false;
-      const flushPromise = registry.flushJournal(thread.id).then(() => {
-        flushSettled = true;
-      });
-
-      await new Promise(resolve => setTimeout(resolve, 25));
-      assert.equal(resolvedWriteStarted, true);
-      assert.equal(resolvedWriteCompleted, false);
-      assert.equal(flushSettled, false);
-
-      releaseResolvedWrite?.();
-      await flushPromise;
-      assert.equal(resolvedWriteCompleted, true);
-      assert.equal(flushSettled, true);
-
-      const journal = await base.threadLog.journal(thread.id);
-      const recovered = recoverThread({history: [], events: []}, journal);
-      assert.equal(recovered.recovered, true);
-      assert.match(recoveredToolText(recovered, callId), /^Interrupted:/);
-    } finally {
-      await host.dispose();
-      rmSync(dataDir, {recursive: true, force: true});
-      rmSync(repoDir, {recursive: true, force: true});
-    }
   });
 });

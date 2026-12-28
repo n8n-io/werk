@@ -22,6 +22,10 @@ const ALLOWED: Record<string, string> = {
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
   'data/blob-store.ts': 'blobs: file-backed blob store',
+  'threads/older-restart.ts':
+    'this computer only: the note an older app left when it updated itself',
+  'threads/process-socket.ts':
+    "this computer only: a process's socket, which shows whether it is alive",
   'data/blob-sync.ts': 'blobs: syncing local data folder blobs',
   'data/snapshot.ts': 'blobs: exporting and importing data folder snapshots',
   'data/sync.ts': 'blobs: syncing local data folder records and blobs',
@@ -95,8 +99,6 @@ const ALLOWED: Record<string, string> = {
   'boot.ts':
     'host: reads local telemetry-disabled marker and settings.json before storage opens',
   'data-lock.ts': 'host: one app per data folder',
-  'threads/restart-resume.ts':
-    "host: which turns this computer's restart cut off, read once at the next launch",
   'env.ts': 'host: data directory setup',
   'runtime.ts': 'host: local runtime environment and data folder',
   'host-id.ts': "host: this computer's id",

@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 import type {
   ApprovalPolicy,
@@ -13,6 +14,7 @@ import {
   isToolOutput,
 } from '../../execution/tool-output.ts';
 import {errorMessage} from '../../shared/errors.ts';
+import {untilAborted} from '../../shared/signal.ts';
 import type {
   Gate,
   PolicyContext,
@@ -35,6 +37,7 @@ export type ApprovalOutcome =
   | {
       approved: false;
       note?: string;
+      /** The user wrote a message instead of answering. */
       replied?: boolean;
       /** Nobody answered within the turn's `expireAfterMs`: skipped rather than refused. */
       expired?: boolean;
@@ -47,6 +50,31 @@ export interface ApprovalDecision {
   note?: string;
   revised?: PendingAction;
   remember?: PermissionRule[];
+  /** Nobody answered in time; the call is skipped rather than refused. */
+  expired?: true;
+}
+
+/** A question a saved turn asked about one of its own calls, and the answer to it, if there is one yet. */
+export interface AskedQuestion {
+  requestId: string;
+  callId: string;
+  action: PendingAction;
+  /** Said in the transcript already, so it isn't said again. */
+  resolved?: {
+    approved: boolean;
+    action?: PendingAction;
+    note?: string;
+    expired?: true;
+  };
+  /** The answer that came while the turn was put away. */
+  answer?: ApprovalDecision;
+}
+
+/** The turn stops here: a call needs the user's answer, which may come at any time, to any process. */
+export class PausedError extends Error {
+  constructor() {
+    super('Waiting for the user');
+  }
 }
 
 /** Asks about a gated call on a session's behalf, e.g. a subagent's parent. */
@@ -79,6 +107,8 @@ interface ApprovalOptions {
   middleware?: Middleware[];
   permissions?: Permissions;
   askApproval?: AskApproval;
+  /** Stops the turn at a question about one of its own calls, for `resume` to go on with once it's answered. */
+  pauses?: boolean;
 }
 
 export interface ApprovalHost {
@@ -93,11 +123,8 @@ export interface ApprovalHost {
    * it takes. Read when the card is shown.
    */
   expireAfterMs?(): number | undefined;
-  /**
-   * Called after `approval.resolved` is emitted with `approved: true`, before the approved call starts. When it
-   * returns a Promise, the call waits for it to settle before running.
-   */
-  onApprovalResolved?(): void | Promise<void>;
+  /** Resolves once what was reported so far is saved, and rejects when it can't be. */
+  saved?(): Promise<void> | undefined;
 }
 
 /** Why a call may not run: a one-line summary for UIs and the reason the model is given. */
@@ -118,7 +145,7 @@ interface FolderCard {
 }
 
 /** How long a card waited, in words: "30 minutes". */
-function waited(ms: number): string {
+export function waited(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   if (minutes >= 1) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
   const seconds = Math.max(1, Math.round(ms / 1000));
@@ -141,7 +168,7 @@ function rejection(
     return {
       summary: 'Not answered',
       reason:
-        "The user didn't answer these questions; they sent you a message instead. Go by what they said, and ask again only if you still need the answers.",
+        "Not run (superseded): the user didn't answer; they sent you a message instead. Go by what they said, and ask again only if you still need to.",
     };
   }
 
@@ -152,6 +179,19 @@ function rejection(
     reason: `The user rejected this action.${note} Don't ask for it again, or for the same change another way, unless the user asks you to; if you can't go on without it, stop and say what's left undone.`,
   };
 }
+
+/**
+ * Whether the user would answer to the same thing. What a card says about it doesn't count: a model may word that anew
+ * each time. Compared as saved, where what is undefined is gone.
+ */
+const isSameAction = (a: PendingAction, b: PendingAction): boolean => {
+  const asked = (action: PendingAction) =>
+    JSON.parse(
+      JSON.stringify({...action, reason: undefined, summary: undefined}),
+    );
+
+  return isDeepStrictEqual(asked(a), asked(b));
+};
 
 function combineSignals(
   a: AbortSignal | undefined,
@@ -175,6 +215,8 @@ export class ApprovalFlow {
   >();
   /** This session's own ask_user cards still waiting, by request id: each closes its card unanswered. */
   private readonly questions = new Map<string, () => void>();
+  /** What the turn's last reply asked, when it stops at its questions. */
+  private asked: AskedQuestion[] = [];
   /** Folder cards still open, by folder. Subagents ask through their parent, so theirs are here too. */
   private readonly folderCards = new Map<string, FolderCard>();
 
@@ -190,17 +232,29 @@ export class ApprovalFlow {
     return this.host.opts.parentPolicy;
   }
 
+  /** The questions asked so far about the last reply's calls. */
+  get questionsAsked(): AskedQuestion[] {
+    return [...this.asked];
+  }
+
+  /** Goes by these questions, so the calls they're about aren't asked about twice. */
+  restore(asked: readonly AskedQuestion[]): void {
+    this.asked = [...asked];
+  }
+
   /** The client answered `requestId`. */
   respond(requestId: string, decision: ApprovalDecision): void {
     const entry = this.waiting.get(requestId);
     this.waiting.delete(requestId);
     this.questions.delete(requestId);
-    entry?.resolve(decision);
+    if (entry) return entry.resolve(decision);
+    const asked = this.asked.find(a => a.requestId === requestId);
+    if (asked && !asked.answer) asked.answer = decision;
   }
 
   /**
-   * The user wrote to the agent instead of answering its questions: their cards close unanswered, so the turn goes on
-   * and the agent reads the message. Approvals of actions still wait; only the user can decide those.
+   * The user wrote to the agent instead of answering: the cards of its own calls close unanswered, so the turn goes on
+   * and the agent reads the message. A question from inside a running script or subagent still waits.
    */
   repliedInstead(): void {
     for (const close of this.questions.values()) close();
@@ -222,15 +276,24 @@ export class ApprovalFlow {
     def: Tool,
     input: unknown,
     info: ToolCallInfo,
+    /** The call comes from inside a running one, such as a script, which can't be left and come back to. */
+    nested = false,
     onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<Authorization> {
     const {opts} = this.host;
     // Deciding never touches the sandbox's write side.
+    const asked = nested
+      ? undefined
+      : this.asked.findLast(
+          a => a.callId === info.callId && a.action.kind !== 'external',
+        );
+
     const policyCtx: PolicyContext = {
       policy: opts.policy,
       ...(opts.parentPolicy && {parentPolicy: opts.parentPolicy}),
       workspace: opts.sandbox,
       signal: info.signal,
+      ...(asked?.action.kind === 'app' && {shown: asked.action}),
     };
 
     const requestSignal = combineSignals(this.host.signal(), info.signal);
@@ -238,6 +301,7 @@ export class ApprovalFlow {
       def,
       input,
       info.callId,
+      !nested,
       requestSignal,
       onWait,
     );
@@ -314,6 +378,7 @@ export class ApprovalFlow {
 
     if (gate?.decision === 'deny') {
       const byRule = ruled === 'deny';
+      if (asked) this.close(asked, false);
 
       return {
         refused: {
@@ -330,12 +395,29 @@ export class ApprovalFlow {
       };
     }
 
-    if (gate?.decision === 'ask') {
+    // What the user answered stands, also when it would no longer be asked, or not in the same way.
+    const answer = asked?.answer ?? asked?.resolved;
+    const same = asked && gate && isSameAction(asked.action, gate.action);
+
+    if (asked && answer && !answer.approved && !same) {
+      this.close(asked, false);
+
+      return {refused: rejection({...answer, approved: false})};
+    }
+
+    if (asked && !same && gate?.decision === 'ask') {
+      // It asks something else now, so this is no answer to the call, also if it comes to ask the first thing again.
+      this.close(asked, false);
+      this.asked.splice(this.asked.indexOf(asked), 1);
+    } else if (asked && !(answer && same) && gate?.decision !== 'ask')
+      this.close(asked, true);
+
+    if (gate?.decision === 'ask' || (gate && answer && same)) {
       const decision = await this.request(
         gate,
         info.callId,
         requestSignal,
-        true,
+        !nested,
         onWait,
       );
 
@@ -394,6 +476,7 @@ export class ApprovalFlow {
     def: Tool,
     input: unknown,
     callId: string,
+    own: boolean,
     signal?: AbortSignal,
     onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
   ): Promise<Refusal | null> {
@@ -420,27 +503,34 @@ export class ApprovalFlow {
       }
 
       const action: PendingAction = {kind: 'external', path, directory};
+      const asked = own ? this.folderAsked(directory) : undefined;
       const ruled = opts.permissions
         ? checkRules(opts.permissions.rules(), action)
         : null;
 
-      if (ruled === 'deny')
+      if (ruled === 'deny') {
+        if (asked) this.close(asked, false);
+
         return {
           summary: 'Blocked by a deny rule',
           reason: "The user's saved permission rules don't allow this action.",
         };
+      }
 
-      if ((ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask') {
+      const asks =
+        (ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask';
+
+      if (asks || asked?.answer || asked?.resolved) {
         const decision = await this.request(
           {decision: 'ask', action},
           callId,
           signal,
-          false,
+          own,
           onWait,
         );
 
         if (!decision.approved) {
-          if (decision.expired) return rejection(decision);
+          if (decision.expired || decision.replied) return rejection(decision);
           const note = decision.note ? ` User's note: ${decision.note}` : '';
 
           return {
@@ -448,7 +538,7 @@ export class ApprovalFlow {
             reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
           };
         }
-      }
+      } else if (asked) this.close(asked, true);
 
       if (signal?.aborted) {
         return {summary: 'Cancelled', reason: 'The call was cancelled.'};
@@ -462,7 +552,8 @@ export class ApprovalFlow {
 
   /**
    * Asks the client about a gated call. Resolves with the action to run, which the user may have changed. `own`: the
-   * call is this session's, so a message the user sends the turn can stand in for answering its questions.
+   * call is this session's, so a message the user sends the turn can stand in for the answer, and the answer may come
+   * after another process took the turn over.
    */
   request(
     gate: Gate,
@@ -474,11 +565,14 @@ export class ApprovalFlow {
     const {opts} = this.host;
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
+    const before = own ? this.askedBefore(gate, callId) : undefined;
+    if (before === 'waiting') return Promise.reject(new PausedError());
+    if (before) return Promise.resolve(before);
 
     const wait = () => {
       if (opts.askApproval) return opts.askApproval(gate, callId, signal);
 
-      return gate.action.kind === 'external'
+      return gate.action.kind === 'external' && !(own && opts.pauses)
         ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
         : this.showCard(gate, callId, signal, own);
     };
@@ -540,10 +634,8 @@ export class ApprovalFlow {
     own = false,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
-    const question = own && gate.action.kind === 'question';
-
-    // The user already wrote to the agent, which hasn't read it yet: the questions may be answered there.
-    if (question && this.host.steered?.())
+    // The user already wrote to the agent, which hasn't read it yet: that comes before anything it would ask.
+    if (own && this.host.steered?.())
       return Promise.resolve({approved: false, replied: true});
     const requestId = randomUUID();
     const suggest =
@@ -553,9 +645,27 @@ export class ApprovalFlow {
 
     const emit = (event: CoreEventInput) => this.host.emit(event);
 
+    if (own && opts.pauses) {
+      this.asked.push({
+        requestId,
+        callId,
+        action: JSON.parse(JSON.stringify(gate.action)) as PendingAction,
+      });
+
+      emit({
+        type: 'approval.request',
+        requestId,
+        callId,
+        action: gate.action,
+        ...(suggest.length ? {suggest} : {}),
+      });
+
+      return Promise.reject(new PausedError());
+    }
+
     const expireAfter = this.host.expireAfterMs?.();
 
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
 
       // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
@@ -591,7 +701,7 @@ export class ApprovalFlow {
         }, expireAfter);
       }
 
-      if (question) {
+      if (own) {
         this.questions.set(requestId, () => {
           clearTimeout(timer);
           this.questions.delete(requestId);
@@ -604,95 +714,14 @@ export class ApprovalFlow {
 
       this.waiting.set(requestId, {
         gate,
-        resolve: ({approved, note, revised, remember}) => {
+        resolve: decision => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
           this.questions.delete(requestId);
-
-          if (!approved) {
-            emit({type: 'approval.resolved', requestId, approved});
-
-            return resolve({approved, note});
-          }
-
-          let action = gate.action;
-
-          if (revised && gate.revise) {
-            try {
-              action = gate.revise(revised);
-            } catch (err) {
-              emit({type: 'approval.resolved', requestId, approved: false});
-
-              return resolve({
-                approved: false,
-                note: `The changed request was invalid: ${errorMessage(err)}`,
-              });
-            }
-          }
-
-          const remembered =
-            !gate.noRemember && remember?.length ? remember : undefined;
-
-          if (remembered) opts.permissions?.remember?.(remembered);
-
-          const changed = action !== gate.action;
-          emit({
-            type: 'approval.resolved',
-            requestId,
-            approved,
-            ...(changed ? {action} : {}),
-          });
-
-          if (remembered) this.cascadeRememberedRules(remembered);
-
-          const finish = () => {
-            if (signal?.aborted) {
-              resolve({approved: false, note: 'Cancelled'});
-
-              return;
-            }
-
-            resolve({approved, action});
-          };
-
-          if (signal?.aborted) {
-            resolve({approved: false, note: 'Cancelled'});
-
-            return;
-          }
-
-          let flushed: void | Promise<void>;
-
-          try {
-            flushed = this.host.onApprovalResolved?.();
-          } catch {
-            flushed = undefined;
-          }
-
-          if (flushed) {
-            const onAbortWhileFlushing = () => {
-              resolve({approved: false, note: 'Cancelled'});
-            };
-
-            signal?.addEventListener('abort', onAbortWhileFlushing, {
-              once: true,
-            });
-
-            void Promise.resolve(flushed).then(
-              () => {
-                signal?.removeEventListener('abort', onAbortWhileFlushing);
-                finish();
-              },
-              () => {
-                signal?.removeEventListener('abort', onAbortWhileFlushing);
-                finish();
-              },
-            );
-
-            return;
-          }
-
-          finish();
+          const outcome = this.decided(gate, requestId, decision);
+          if (outcome.approved)
+            this.onceSaved(outcome, signal).then(resolve, reject);
+          else resolve(outcome);
         },
       });
 
@@ -704,6 +733,138 @@ export class ApprovalFlow {
         ...(suggest.length ? {suggest} : {}),
       });
     });
+  }
+
+  /** The question of this reply about reaching `directory`, which all its calls share. */
+  private folderAsked(directory: string): AskedQuestion | undefined {
+    return this.asked.find(
+      a => a.action.kind === 'external' && a.action.directory === directory,
+    );
+  }
+
+  /** Closes the questions of calls that are done, whatever became of them. */
+  closeFor(done: (callId: string) => boolean): void {
+    for (const asked of this.asked)
+      if (done(asked.callId)) this.close(asked, false);
+  }
+
+  /** The question no longer decides anything: its card closes, unless it has. */
+  private close(asked: AskedQuestion, approved: boolean): void {
+    if (asked.resolved) return;
+    asked.resolved = {approved};
+    this.host.emit({
+      type: 'approval.resolved',
+      requestId: asked.requestId,
+      approved,
+    });
+  }
+
+  /** What came of the same question when the turn asked it before it was taken over; undefined to ask now. */
+  private askedBefore(
+    gate: Gate,
+    callId: string,
+  ): ApprovalOutcome | 'waiting' | undefined {
+    const asked = JSON.parse(JSON.stringify(gate.action)) as PendingAction;
+    // Calls of one reply that need the same folder share its card and its answer, as in `shareFolderCard`.
+    const shared = asked.kind === 'external';
+    const at = this.asked.findIndex(a =>
+      shared
+        ? a.action.kind === 'external' && a.action.directory === asked.directory
+        : a.callId === callId && isSameAction(a.action, asked),
+    );
+
+    if (at === -1) return undefined;
+    const known = this.asked[at]!;
+    if (
+      this.host.opts.pauses &&
+      !known.resolved &&
+      !known.answer &&
+      !this.host.steered?.()
+    )
+      return 'waiting';
+
+    const {requestId, resolved, answer} = known;
+    if (!shared || !(resolved || answer)) this.asked.splice(at, 1);
+
+    if (resolved)
+      return resolved.approved
+        ? {approved: true, action: resolved.action ?? gate.action}
+        : {
+            approved: false,
+            ...(resolved.note && {note: resolved.note}),
+            ...(resolved.expired && {expired: resolved.expired}),
+          };
+
+    if (answer) {
+      const outcome = this.decided(gate, requestId, answer);
+      known.resolved = {
+        approved: outcome.approved,
+        ...(outcome.approved
+          ? {action: outcome.action}
+          : {
+              ...(outcome.note && {note: outcome.note}),
+              ...(outcome.expired && {expired: outcome.expired}),
+            }),
+      };
+
+      return outcome;
+    }
+
+    this.host.emit({type: 'approval.resolved', requestId, approved: false});
+
+    return undefined;
+  }
+
+  /** An approved call starts once its approval is saved, so a crash can't make it look as if it never ran. */
+  private async onceSaved(
+    outcome: ApprovalOutcome,
+    signal: AbortSignal | undefined,
+  ): Promise<ApprovalOutcome> {
+    await untilAborted(this.host.saved?.(), signal);
+
+    return signal?.aborted ? {approved: false, note: 'Cancelled'} : outcome;
+  }
+
+  private decided(
+    gate: Gate,
+    requestId: string,
+    {approved, note, revised, remember, expired}: ApprovalDecision,
+  ): ApprovalOutcome {
+    const resolved = (rest: {
+      approved: boolean;
+      action?: PendingAction;
+      expired?: true;
+    }) => this.host.emit({type: 'approval.resolved', requestId, ...rest});
+
+    if (!approved) {
+      resolved({approved, ...(expired && {expired})});
+
+      return {approved, note, ...(expired && {expired})};
+    }
+
+    let action = gate.action;
+
+    if (revised && gate.revise) {
+      try {
+        action = gate.revise(revised);
+      } catch (err) {
+        resolved({approved: false});
+
+        return {
+          approved: false,
+          note: `The changed request was invalid: ${errorMessage(err)}`,
+        };
+      }
+    }
+
+    const remembered =
+      !gate.noRemember && remember?.length ? remember : undefined;
+
+    if (remembered) this.host.opts.permissions?.remember?.(remembered);
+    resolved({approved, ...(action !== gate.action && {action})});
+    if (remembered) this.cascadeRememberedRules(remembered);
+
+    return {approved, action};
   }
 
   /**

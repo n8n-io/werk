@@ -700,7 +700,7 @@ export class ThreadFollows {
     while (
       f.pending.length &&
       this.current(f, live) &&
-      !threads.running(f.threadId)
+      !threads.busy(f.threadId)
     ) {
       const [item, ...pending] = f.pending;
       if (!item) return;
@@ -747,7 +747,7 @@ export class ThreadFollows {
             card,
           ))
         ) {
-          if (!threads.running(f.threadId) && this.current(f, live))
+          if (!threads.busy(f.threadId) && this.current(f, live))
             this.retry(f, live);
 
           return;

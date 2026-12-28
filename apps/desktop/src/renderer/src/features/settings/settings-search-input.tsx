@@ -1,8 +1,13 @@
 import {SearchIcon, XIcon} from 'lucide-react';
 import {useEffect, useRef} from 'react';
 
+import {local} from '@/lib/host';
+
 import type {SettingsTabId} from './settings-tabs';
-import type {SettingsSearchState} from './use-settings-search';
+import {
+  SETTINGS_SEARCH_LISTBOX_ID,
+  type SettingsSearchState,
+} from './use-settings-search';
 
 function isEditableTarget(el: Element | null): boolean {
   if (!el) return false;
@@ -28,16 +33,34 @@ export function SettingsSearchInput({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    return search.registerFocus(() => {
+      const focusNow = () => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      };
+
+      // If the sidebar was collapsed (inert), wait a frame for it to expand.
+      if (inputRef.current?.closest('[inert]')) {
+        requestAnimationFrame(focusNow);
+      } else {
+        focusNow();
+      }
+    });
+  }, [search]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Desktop routes Cmd+F / Ctrl+F through useFindShortcut (capture phase);
+      // keep the fallback here for web where useFindShortcut is inactive.
       if (
+        !local() &&
         (e.metaKey || e.ctrlKey) &&
         !e.altKey &&
         !e.shiftKey &&
         e.key.toLowerCase() === 'f'
       ) {
         e.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
+        search.focusInput();
 
         return;
       }
@@ -51,16 +74,18 @@ export function SettingsSearchInput({
         !isEditableTarget(document.activeElement)
       ) {
         e.preventDefault();
-        inputRef.current?.focus();
+        search.focusInput();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
 
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab]);
+  }, [activeTab, search]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+
     if (e.key === 'Escape') {
       e.preventDefault();
 
@@ -98,6 +123,9 @@ export function SettingsSearchInput({
     }
   };
 
+  const hasResults =
+    search.query.trim().length > 0 && search.results.length > 0;
+
   return (
     <div className="shrink-0 px-2 pb-2">
       <div className="group relative flex h-7 items-center rounded-(--radius-control) border border-input-border bg-surface/80 transition-colors focus-within:border-focus-ring focus-within:bg-surface">
@@ -109,6 +137,15 @@ export function SettingsSearchInput({
         <input
           ref={inputRef}
           type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={hasResults}
+          aria-controls={hasResults ? SETTINGS_SEARCH_LISTBOX_ID : undefined}
+          aria-activedescendant={
+            hasResults
+              ? `${SETTINGS_SEARCH_LISTBOX_ID}-${search.selectedIndex}`
+              : undefined
+          }
           value={search.query}
           onChange={e => search.setQuery(e.target.value)}
           onKeyDown={handleKeyDown}

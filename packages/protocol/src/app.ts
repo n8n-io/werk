@@ -225,6 +225,8 @@ const AppProposalSchema = z.discriminatedUnion('domain', [
       request: SettingsRequest,
       /** What the request is about by name, e.g. a model or provider, for clients that show it as text. */
       subject: z.string().max(400).optional(),
+      /** The credentials there were when a key was asked for, to find the one the user then saved. */
+      credentialsBefore: z.array(z.string()).optional(),
     })
     .refine(
       p => !carriesApiKey(p.request),
@@ -393,6 +395,13 @@ const AppProposalSchema = z.discriminatedUnion('domain', [
     changes: z.array(ProposalChange).max(30),
     /** It changes what the bot may reach or do unasked (apps, access, rules, folders, policy, making bots). */
     sensitive: z.boolean().optional(),
+    /** The bot's triggers as they were and as the card shows them, so an answer to an old card changes nothing. */
+    appTriggers: z
+      .custom<{
+        before: NonNullable<BotInput['triggers']>;
+        after: NonNullable<BotInput['triggers']>;
+      }>(v => typeof v === 'object' && v !== null)
+      .optional(),
     /** Why, in the bot's words. */
     reason: z.string().max(500).optional(),
   }),

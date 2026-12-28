@@ -20,6 +20,8 @@ import {
 } from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
+import type {LogEntry} from '../runs/log-entry';
+import {isRunning, type ThreadWriter} from '../runs/thread-runs';
 import {
   bodyJson,
   LOCAL_ACCOUNT_ID,
@@ -27,6 +29,7 @@ import {
   pgTextArray,
   UNNEST_CHUNK,
 } from './pg-helpers';
+import {PgThreadRuns} from './pg-thread-runs';
 import {
   buildOrTsQuery,
   computeMessageOccurredAt,
@@ -125,6 +128,8 @@ const textCharsOf = (text: CachedText): number =>
 /** How much conversation text the read cache holds by default, in characters (about bytes: it's mostly ASCII). */
 const THREAD_TEXT_BUDGET = 48 * 1024 * 1024;
 
+const NOW_MS = 'floor(extract(epoch from clock_timestamp()) * 1000)::bigint';
+
 const NO_META: ThreadMeta = {version: 0, journal: 0, size: 0};
 
 /**
@@ -159,14 +164,35 @@ export class PgThreadLog implements ThreadLog {
   private textChars = 0;
   /** Threads whose `thread_journal` is known to be empty, so repeated reads don't scan the journal table. */
   private readonly emptyJournals = new Set<string>();
+  readonly runs: PgThreadRuns;
 
   constructor(
     private readonly sql: Sql,
     private readonly budget = THREAD_TEXT_BUDGET,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
-    readonly sharedWriter = false,
-  ) {}
+    private readonly sharedWriter = false,
+  ) {
+    this.runs = new PgThreadRuns(
+      sql,
+      accountId,
+      {
+        read: id => this.read(id),
+        prepare: (id, data) => this.prepare(id, data),
+        journal: id => this.journal(id),
+        dropJournal: async (tx, id) => {
+          await this.dropJournal(tx, id);
+          await this.bumpJournal(tx, id);
+        },
+        journalDropped: async id => {
+          this.emptyJournals.add(id);
+          this.metas = undefined;
+          this.metasLoading = undefined;
+        },
+      },
+      sharedWriter,
+    );
+  }
 
   async read(id: string): Promise<ThreadData> {
     const [history, events] = await Promise.all([
@@ -300,7 +326,10 @@ export class PgThreadLog implements ThreadLog {
              where account_id = $1 and thread_id = $2
            )
            else false
-         end as has_journal,
+         end or exists (
+           select 1 from thread_runs
+           where account_id = $1 and thread_id = $2 and next_seq > folded_seq
+         ) as has_journal,
          m.version::text as version,
          m.size::text as size
        from meta m, aligned a`,
@@ -319,6 +348,12 @@ export class PgThreadLog implements ThreadLog {
       version: Number(row?.version ?? 0),
       size: Number(row?.size ?? 0),
     };
+  }
+
+  private async hasUnsavedSteps(id: string): Promise<boolean> {
+    if ((await this.runs.entries(id)).length > 0) return true;
+
+    return !this.emptyJournals.has(id) && (await this.journal(id)).length > 0;
   }
 
   async readEventTailRaw(id: string, limit: number): Promise<string> {
@@ -363,9 +398,7 @@ export class PgThreadLog implements ThreadLog {
     const {version, size} = m;
 
     if (version === 0) {
-      const hasJournal = this.emptyJournals.has(id)
-        ? false
-        : (await this.journal(id)).length > 0;
+      const hasJournal = await this.hasUnsavedSteps(id);
 
       return {
         events: [],
@@ -406,9 +439,7 @@ export class PgThreadLog implements ThreadLog {
         if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
       }
 
-      const hasJournal = this.emptyJournals.has(id)
-        ? false
-        : (await this.journal(id)).length > 0;
+      const hasJournal = await this.hasUnsavedSteps(id);
 
       const projected = projectEventsForView(
         start > 0 ? all.slice(start) : all,
@@ -791,7 +822,25 @@ export class PgThreadLog implements ThreadLog {
     }
   }
 
-  async write(id: string, data: ThreadData): Promise<void> {
+  async write(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    const change = this.prepare(id, data);
+    await this.runs.change([id], async tx => {
+      await this.runs.check(tx, id, writer);
+      await change.save(tx);
+    });
+
+    await change.saved();
+  }
+
+  /** What to change for the thread to hold `data`: `save` does it in a transaction, `saved` follows its commit. */
+  private prepare(
+    id: string,
+    data: ThreadData,
+  ): {save(tx: Sql): Promise<void>; saved(): Promise<void>} {
     const prev = !this.sharedWriter ? this.written.get(id) : undefined;
     const prevKept = prev ? this.kept.get(id) : undefined;
 
@@ -972,89 +1021,94 @@ export class PgThreadLog implements ThreadLog {
     let version = 0;
     let journal = 0;
     const prevText = this.texts.get(id);
-    this.dropText(id);
 
-    try {
-      await this.sql.transaction(async tx => {
-        version = await this.writeRows(
-          tx,
-          id,
-          msgPrefix,
-          tailMsgRows,
-          tailSearchTexts,
-          tailTurnNums,
-          tailOccurredAt,
-          evtPrefix,
-          tailEvtRows,
-          compactedTail,
-          size,
-        );
+    const save = async (tx: Sql) => {
+      version = await this.writeRows(
+        tx,
+        id,
+        msgPrefix,
+        tailMsgRows,
+        tailSearchTexts,
+        tailTurnNums,
+        tailOccurredAt,
+        evtPrefix,
+        tailEvtRows,
+        compactedTail,
+        size,
+      );
 
-        // Saving the whole thread folds in any running turn's journal; clear it atomically so a crash or RPC hiccup
-        // between save and clearJournal can never leave an orphan journal behind.
-        const cleared = await tx.query<{idx: number}>(
-          'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
-          [this.accountId, id],
-        );
-
-        if (cleared.length > 0) journal = await this.bumpJournal(tx, id);
-      });
-    } catch (err) {
-      // Rolled back; to be safe, the next write reads what's kept from the database instead of trusting the hashes.
+      // Until this is known to be saved, the next write reads what's kept from the database.
+      this.dropText(id);
       this.kept.delete(id);
       this.written.delete(id);
-      throw err;
-    }
 
-    this.rememberKept(id, {
-      messages: msgHashes,
-      events: evtHashes,
-    });
+      // What an app from before logs left of a running turn is in the thread now.
+      if (await this.dropJournal(tx, id))
+        journal = await this.bumpJournal(tx, id);
+    };
 
-    if (!this.sharedWriter) {
-      this.rememberWritten(id, {
-        historyRefs: [...data.history],
-        msgLengths,
-        userCounts,
-        eventRefs: [...data.events],
-        evtLengths,
-        compactedCount: evtHashes.length,
-        lastCompactedEvent,
-        openToolOutputCallIds,
-        finishedToolCallIds,
+    const saved = async () => {
+      this.rememberKept(id, {
+        messages: msgHashes,
+        events: evtHashes,
       });
-    }
 
-    this.emptyJournals.add(id);
-    const prevMeta = await this.meta(id);
-    await this.setMeta(id, {
-      ...prevMeta,
-      version,
-      ...(journal > 0 && {journal}),
-      size,
-    });
+      if (!this.sharedWriter) {
+        this.rememberWritten(id, {
+          historyRefs: [...data.history],
+          msgLengths,
+          userCounts,
+          eventRefs: [...data.events],
+          evtLengths,
+          compactedCount: evtHashes.length,
+          lastCompactedEvent,
+          openToolOutputCallIds,
+          finishedToolCallIds,
+        });
+      }
 
-    const nextMessagesText = spliceCachedJson(
-      prevText?.messages,
-      msgPrefix,
-      prev?.msgLengths,
-      tailMsgRows,
-    );
-
-    const nextEventsText = spliceCachedJson(
-      prevText?.events,
-      evtPrefix,
-      prev?.evtLengths,
-      tailEvtRows,
-    );
-
-    if (nextMessagesText !== undefined || nextEventsText !== undefined) {
-      this.keepText(id, {
+      this.emptyJournals.add(id);
+      const prevMeta = await this.meta(id);
+      await this.setMeta(id, {
+        ...prevMeta,
         version,
-        ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
-        ...(nextEventsText !== undefined && {events: nextEventsText}),
+        ...(journal > 0 && {journal}),
+        size,
       });
-    }
+
+      const nextMessagesText = spliceCachedJson(
+        prevText?.messages,
+        msgPrefix,
+        prev?.msgLengths,
+        tailMsgRows,
+      );
+
+      const nextEventsText = spliceCachedJson(
+        prevText?.events,
+        evtPrefix,
+        prev?.evtLengths,
+        tailEvtRows,
+      );
+
+      if (nextMessagesText !== undefined || nextEventsText !== undefined) {
+        this.keepText(id, {
+          version,
+          ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
+          ...(nextEventsText !== undefined && {events: nextEventsText}),
+        });
+      }
+    };
+
+    return {save, saved};
+  }
+
+  private async dropJournal(tx: Sql, id: string): Promise<boolean> {
+    const dropped = await tx.query<{idx: number}>(
+      'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
+      [this.accountId, id],
+    );
+
+    return dropped.length > 0;
   }
 
   /**
@@ -1064,6 +1118,7 @@ export class PgThreadLog implements ThreadLog {
   async writePatch(
     id: string,
     patch: ThreadLogPatch,
+    writer?: ThreadWriter,
   ): Promise<ThreadLogPatchResult> {
     if (
       !Number.isSafeInteger(patch.msgFrom) ||
@@ -1097,7 +1152,9 @@ export class PgThreadLog implements ThreadLog {
     this.dropText(id);
 
     try {
-      await this.sql.transaction(async tx => {
+      await this.runs.change([id], async tx => {
+        await this.runs.check(tx, id, writer);
+
         if (patch.baseVersion !== undefined) {
           const cur = await tx.query<{version: string}>(
             'select version::text as version from thread_logs where account_id = $1 and thread_id = $2 for update',
@@ -1293,15 +1350,14 @@ export class PgThreadLog implements ThreadLog {
    */
   async recover(
     id: string,
-    options?: {eventsOnly?: boolean; excludeLeaseOwner?: string},
+    options?: {eventsOnly?: boolean; owner?: string},
   ): Promise<ThreadLogRecoverResult> {
     const eventsOnly = Boolean(options?.eventsOnly);
+    const owner = options?.owner;
+    const {version: seen} = await this.meta(id);
     const journal = await this.journal(id);
-    const leasedElsewhere =
-      journal.length > 0 &&
-      (await this.writtenElsewhere(id, journal, options?.excludeLeaseOwner));
 
-    if (journal.length === 0 || leasedElsewhere) {
+    if (journal.length === 0 || (!owner && (await isRunning(this.runs, id)))) {
       const [m, events, history] = await Promise.all([
         this.meta(id),
         eventsOnly ? this.readEvents(id) : Promise.resolve(null),
@@ -1312,7 +1368,6 @@ export class PgThreadLog implements ThreadLog {
         events: eventsOnly ? events! : history!.events,
         history: eventsOnly ? null : history!.history,
         recovered: false,
-        ...(leasedElsewhere ? {deferredRecovery: true} : {}),
         version: m.version,
         size: m.size,
       };
@@ -1322,7 +1377,7 @@ export class PgThreadLog implements ThreadLog {
     const {recovered, ...data} = recoverThread(saved, journal);
 
     if (recovered) {
-      await this.write(id, data);
+      await this.write(id, data, owner ? {owner} : {version: seen});
     } else if (journal.length > 0) {
       await this.clearJournal(id);
     }
@@ -1343,7 +1398,7 @@ export class PgThreadLog implements ThreadLog {
    * reducing dozens of round-trips per batch to a handful of statements.
    */
   async writeBatch(
-    entries: readonly {id: string; data: ThreadData}[],
+    entries: readonly {id: string; data: ThreadData; writer?: ThreadWriter}[],
   ): Promise<void> {
     if (entries.length === 0) return;
 
@@ -1376,8 +1431,11 @@ export class PgThreadLog implements ThreadLog {
     const versions = new Map<string, number>();
 
     try {
-      await this.sql.transaction(async tx => {
-        const ids = prepared.map(e => e.id);
+      const ids = prepared.map(e => e.id);
+      await this.runs.change(ids, async tx => {
+        const writers = new Map(entries.map(e => [e.id, e.writer]));
+        for (const id of [...ids].sort())
+          await this.runs.check(tx, id, writers.get(id));
         const idsArray = pgTextArray(ids);
 
         await tx.query(
@@ -1595,17 +1653,29 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    let journal = 0;
+    const journal = await this.runs.change([id], async tx => {
+      await this.runs.check(tx, id, undefined);
 
-    await this.sql.transaction(async tx => {
-      await tx.query(
-        'insert into thread_journal (account_id, thread_id, body) values ($1, $2, $3)',
-        [this.accountId, id, bodyJson(entry)],
-      );
-
-      journal = await this.bumpJournal(tx, id);
+      return this.insertJournal(tx, id, entry);
     });
 
+    await this.journalGrew(id, journal);
+  }
+
+  private async insertJournal(
+    tx: Sql,
+    id: string,
+    entry: JournalEntry,
+  ): Promise<number> {
+    await tx.query(
+      'insert into thread_journal (account_id, thread_id, body) values ($1, $2, $3)',
+      [this.accountId, id, bodyJson(entry)],
+    );
+
+    return this.bumpJournal(tx, id);
+  }
+
+  private async journalGrew(id: string, journal: number): Promise<void> {
     this.emptyJournals.delete(id);
     await this.setMeta(id, {...(await this.meta(id)), journal});
   }
@@ -1613,7 +1683,8 @@ export class PgThreadLog implements ThreadLog {
   async clearJournal(id: string): Promise<void> {
     let journal = 0;
 
-    await this.sql.transaction(async tx => {
+    await this.runs.change([id], async tx => {
+      await this.runs.check(tx, id, undefined);
       await tx.query(
         'delete from thread_journal where account_id = $1 and thread_id = $2',
         [this.accountId, id],
@@ -1636,29 +1707,24 @@ export class PgThreadLog implements ThreadLog {
     ttlMs: number,
     now?: number,
   ): Promise<boolean> {
-    const rows =
-      now !== undefined
-        ? await this.sql.query<{owner: string}>(
-            `insert into thread_leases (account_id, thread_id, owner, expires_at) values ($1, $2, $3, $4)
-             on conflict (account_id, thread_id) do update
-               set owner = excluded.owner, expires_at = excluded.expires_at
-               where thread_leases.owner = $3 or thread_leases.expires_at <= $5
-             returning owner`,
-            [this.accountId, id, owner, now + ttlMs, now],
-          )
-        : await this.sql.query<{owner: string}>(
-            `with t as (select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as now_ms)
-             insert into thread_leases (account_id, thread_id, owner, expires_at)
-             select $1, $2, $3, t.now_ms + $4 from t
-             on conflict (account_id, thread_id) do update
-               set owner = excluded.owner, expires_at = excluded.expires_at
-               where thread_leases.owner = $3
-                  or thread_leases.expires_at <= (select now_ms from t)
-             returning owner`,
-            [this.accountId, id, owner, ttlMs],
-          );
+    const rows = await this.sql.query<{owner: string}>(
+      `with t as (select coalesce($5::bigint, ${NOW_MS}) as now_ms)
+       insert into thread_leases (account_id, thread_id, owner, expires_at)
+       select $1, $2, $3, t.now_ms + $4 from t
+       where not exists (
+         select 1 from thread_runs
+         where account_id = $1 and thread_id = $2 and owner_until > t.now_ms
+           and split_part(owner, '/', 1) <> $3
+       )
+       on conflict (account_id, thread_id) do update
+         set owner = excluded.owner, expires_at = excluded.expires_at
+         where thread_leases.owner = $3
+            or thread_leases.expires_at <= (select now_ms from t)
+       returning owner`,
+      [this.accountId, id, owner, ttlMs, now ?? null],
+    );
 
-    return rows.length > 0 && rows[0]!.owner === owner;
+    return rows[0]?.owner === owner;
   }
 
   async releaseLease(id: string, owner: string): Promise<void> {
@@ -1668,66 +1734,23 @@ export class PgThreadLog implements ThreadLog {
     );
   }
 
-  async releaseOwnerLeases(owner: string): Promise<void> {
-    await this.sql.query(
-      'delete from thread_leases where account_id = $1 and owner = $2',
-      [this.accountId, owner],
-    );
-  }
-
+  /** Who has the thread, by host: a run's owner, or the holder of an older app's lease. */
   async leaseOwner(id: string, now?: number): Promise<string | null> {
-    const rows =
-      now !== undefined
-        ? await this.sql.query<{owner: string}>(
-            'select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > $3',
-            [this.accountId, id, now],
-          )
-        : await this.sql.query<{owner: string}>(
-            `select owner from thread_leases
-             where account_id = $1 and thread_id = $2
-               and expires_at > floor(extract(epoch from clock_timestamp()) * 1000)::bigint`,
-            [this.accountId, id],
-          );
+    const rows = await this.sql.query<{owner: string}>(
+      `select owner from thread_runs
+       where account_id = $1 and thread_id = $2 and owner_until > coalesce($3::bigint, ${NOW_MS})
+       union all
+       select owner from thread_leases
+       where account_id = $1 and thread_id = $2 and expires_at > coalesce($3::bigint, ${NOW_MS})`,
+      [this.accountId, id, now ?? null],
+    );
 
-    return rows[0]?.owner ?? null;
+    return rows[0]?.owner.split('/')[0] ?? null;
   }
 
-  async leaseInfo(
-    id: string,
-    now?: number,
-  ): Promise<{owner: string; remainingMs: number} | null> {
-    const rows =
-      now !== undefined
-        ? await this.sql.query<{owner: string; remaining_ms: string | number}>(
-            `select owner, greatest(0, expires_at - $3) as remaining_ms
-             from thread_leases
-             where account_id = $1 and thread_id = $2 and expires_at > $3`,
-            [this.accountId, id, now],
-          )
-        : await this.sql.query<{owner: string; remaining_ms: string | number}>(
-            `with t as (select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as now_ms)
-             select l.owner, greatest(0, l.expires_at - t.now_ms) as remaining_ms
-             from thread_leases l, t
-             where l.account_id = $1 and l.thread_id = $2 and l.expires_at > t.now_ms`,
-            [this.accountId, id],
-          );
-
-    const row = rows[0];
-
-    return row
-      ? {owner: row.owner, remainingMs: Number(row.remaining_ms)}
-      : null;
-  }
-
-  /** Whether another host currently holds an unexpired write lease for this thread. */
-  async writtenElsewhere(
-    id: string,
-    _journal?: JournalEntry[],
-    excludeOwner?: string,
-  ): Promise<boolean> {
-    const owner = await this.leaseOwner(id);
-
-    return owner !== null && owner !== excludeOwner;
+  /** Whether somebody runs this thread, or an older app holds its lease. */
+  async writtenElsewhere(id: string): Promise<boolean> {
+    return (await this.leaseOwner(id)) !== null;
   }
 
   async version(id: string): Promise<number> {
@@ -1735,9 +1758,9 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    const m = await this.meta(id);
+    const [m, run] = await Promise.all([this.meta(id), this.runs.run(id)]);
 
-    return `${m.version}:${m.journal}`;
+    return `${m.version}:${m.journal}:${run?.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {
@@ -1751,7 +1774,10 @@ export class PgThreadLog implements ThreadLog {
         'thread_events',
         'thread_journal',
         'thread_leases',
+        'thread_inbox',
+        'thread_log_entries',
         'thread_logs',
+        'thread_runs',
       ])
         await tx.query(
           `delete from ${table} where account_id = $1 and thread_id = $2`,
@@ -1759,6 +1785,7 @@ export class PgThreadLog implements ThreadLog {
         );
     });
 
+    this.runs.forget(id);
     this.kept.delete(id);
     this.written.delete(id);
     this.dropText(id);
@@ -1768,6 +1795,7 @@ export class PgThreadLog implements ThreadLog {
 
   /** Drops what it remembers, after the tables were changed behind its back. */
   forget(): void {
+    this.runs.forget();
     this.kept.clear();
     this.written.clear();
     this.texts.clear();
@@ -1778,38 +1806,51 @@ export class PgThreadLog implements ThreadLog {
     this.sharedMetaPending.clear();
   }
 
+  /**
+   * The saved events, and the steps they don't hold yet. Those are read first: when the turn ends meanwhile, they're in
+   * both, which folding them allows for, rather than in neither.
+   */
   async readEventsWithMeta(id: string): Promise<{
     events: CoreEvent[];
     journal: JournalEntry[];
+    entries: LogEntry[];
     version: number;
     size: number;
   }> {
     if (!this.sharedWriter) {
+      const entries = await this.runs.entries(id);
       const [m, events, journal] = await Promise.all([
         this.meta(id),
         this.readEvents(id),
         this.journal(id),
       ]);
 
-      return {events, journal, version: m.version, size: m.size};
+      return {events, journal, entries, version: m.version, size: m.size};
     }
 
     // In shared-writer mode (Cloud Run / Postgres), read metadata, journal, and (on cache miss) events inside one
     // transaction so we pay one BEGIN/SET LOCAL/COMMIT instead of 3-4 separate transactions.
     return this.sql.transaction(async tx => {
       const metaRows = await tx.query<{
+        entries: LogEntry[] | null;
         version: string;
         journal_version: string;
         size: string;
         has_journal: boolean;
       }>(
+        // Before the events: when the turn ends meanwhile, its steps are in both rather than in neither.
         `select l.version::text as version, l.journal_version::text as journal_version, l.size::text as size,
-                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal
-         from thread_logs l where l.account_id = $1 and l.thread_id = $2`,
+                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal,
+                (select json_agg(e.entry order by e.seq)
+                 from thread_runs r
+                 join thread_log_entries e on e.account_id = r.account_id and e.thread_id = r.thread_id and e.seq >= r.folded_seq
+                 where r.account_id = $1 and r.thread_id = $2) as entries
+         from (select 1) one left join thread_logs l on l.account_id = $1 and l.thread_id = $2`,
         [this.accountId, id],
       );
 
-      const row = metaRows[0];
+      const entries = metaRows[0]?.entries ?? [];
+      const row = metaRows[0]?.version ? metaRows[0] : undefined;
       const version = row ? Number(row.version) : 0;
       const journalVersion = row ? Number(row.journal_version) : 0;
       const size = row ? Number(row.size) : 0;
@@ -1869,7 +1910,7 @@ export class PgThreadLog implements ThreadLog {
 
       if (journal.length === 0) this.emptyJournals.add(id);
 
-      return {events, journal, version, size};
+      return {events, journal, entries, version, size};
     });
   }
 

@@ -202,6 +202,7 @@ export class UsageLedger {
   /** Calls counted in memory whose line isn't written yet, so a reload of their month can't drop them. */
   private readonly unwritten = new Set<UsageRecord>();
   private flushTimer: NodeJS.Timeout | undefined;
+  private closed = false;
   private readonly listeners = new Set<
     (spend: ThreadSpend, call: UsageRecord) => void
   >();
@@ -283,6 +284,16 @@ export class UsageLedger {
     await this.pendingWrite;
   }
 
+  /** Finishes what is being written. A view that is still being built, or sync, mustn't start reading after it. */
+  async close(): Promise<void> {
+    await this.flush();
+    this.closed = true;
+    // A reload asked for meanwhile saves the month's cache when it's done.
+    await this.flush();
+    clearTimeout(this.flushTimer);
+    await this.loading;
+  }
+
   /**
    * Reads months' files again after something else replaced them, e.g. sync bringing in calls made on another computer
    * or before this copy of the app started. Without it the totals stay as they were first read until a relaunch. Streams
@@ -295,6 +306,8 @@ export class UsageLedger {
 
     // After the calls being written, so their lines are in what's read, and before any recorded from now on.
     const next = this.pendingWrite.then(async () => {
+      if (this.closed) return;
+
       try {
         await this.load();
         await this.rebuild(months);
@@ -465,7 +478,7 @@ export class UsageLedger {
   }
 
   async load(): Promise<void> {
-    if (this.loaded) return;
+    if (this.loaded || this.closed) return;
 
     if (!this.loading) {
       this.loading = this.doLoad().finally(() => {

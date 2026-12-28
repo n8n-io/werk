@@ -9,6 +9,7 @@ export function jobNotes(jobs: Jobs): NoteSource {
   return {
     id: 'jobs',
     at: ['turn', 'step'],
+    withContext: true,
     check() {
       const {jobs: ended, lost} = jobs.takeUnreported();
       if (!ended.length && !lost.length) return undefined;

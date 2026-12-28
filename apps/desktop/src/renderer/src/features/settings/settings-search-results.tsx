@@ -7,7 +7,10 @@ import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {cn} from '@/lib/utils';
 
 import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
-import type {SettingsSearchState} from './use-settings-search';
+import {
+  SETTINGS_SEARCH_LISTBOX_ID,
+  type SettingsSearchState,
+} from './use-settings-search';
 
 const SUGGESTIONS = [
   'theme',
@@ -120,13 +123,18 @@ export function SettingsSearchResults({search}: {search: SettingsSearchState}) {
 
         {search.results.length > 0 ? (
           <SettingsCard className="overflow-hidden px-0">
-            <div role="listbox" aria-label="Matching settings">
+            <div
+              id={SETTINGS_SEARCH_LISTBOX_ID}
+              role="listbox"
+              aria-label="Matching settings"
+            >
               {search.results.map((r, idx) => {
                 const selected = idx === search.selectedIndex;
 
                 return (
                   <button
                     key={r.entry.id}
+                    id={`${SETTINGS_SEARCH_LISTBOX_ID}-${idx}`}
                     ref={selected ? activeRowRef : undefined}
                     type="button"
                     role="option"

@@ -124,6 +124,8 @@ export interface CallTiming {
   quietMs: number;
   /** How many attempts were made when the session handled retries itself. */
   tries?: number;
+  /** The model that was called. */
+  modelId?: string;
   /** Set when our own first-response timeout aborted the attempt before any part arrived. */
   firstResponseTimeoutMs?: number;
   /** Set when our mid-stream stall timeout aborted the attempt after output stopped arriving. */
@@ -340,16 +342,18 @@ export function turnErrorMessage(err: unknown): string {
   const policy = safetyPolicyError(err);
   if (policy) return policy.message;
 
+  const model = timing?.modelId ? ` for ${timing.modelId}` : '';
+
   if (timing?.firstResponseTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
+    return `The model provider${model} did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
   }
 
   if (timing?.streamStallTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider stopped sending mid-reply for ${duration(timing.streamStallTimeoutMs)}${tries}. Try again or switch models.`;
+    return `The model provider${model} stopped sending mid-reply for ${duration(timing.streamStallTimeoutMs)}${tries}. Try again or switch models.`;
   }
 
   const chain = causes(err);

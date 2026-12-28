@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {homedir} from 'node:os';
-import {delimiter, join} from 'node:path';
+import {delimiter, join, resolve} from 'node:path';
 
 import {appTarget, Cdp, targets} from './cdp.mjs';
 import {
@@ -165,9 +165,31 @@ export async function page(state = requireState()) {
       targets: list.map(x => `${x.type} ${x.url}`),
     });
   const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
-  await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: true});
+
+  try {
+    await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: true});
+  } catch (err) {
+    cdp.close();
+    throw err;
+  }
 
   return cdp;
+}
+
+const windowCrashes = () =>
+  logTail(Infinity).filter(l => l.includes('Renderer process crashed')).length;
+
+/** Opens a crashed window again, as the user would; the app behind it went on. */
+async function reviveWindow(state) {
+  const t = appTarget(
+    await targets(state.app.debugPort),
+    state.app.rendererUrl,
+  );
+
+  if (!t) return;
+  const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
+  await cdp.send('Page.reload', {}, 5000).catch(() => {});
+  cdp.close();
 }
 
 const READY = `(() => typeof window.n8nWerk === 'object' && (document.querySelector('#root')?.childElementCount ?? 0) > 0)()`;
@@ -176,8 +198,15 @@ const READY = `(() => typeof window.n8nWerk === 'object' && (document.querySelec
 export async function waitReady(state, timeoutMs = LAUNCH_TIMEOUT, since = 0) {
   const end = Date.now() + timeoutMs;
   let last = 'no window yet';
+  let revived = 0;
 
   while (Date.now() < end) {
+    // Chromium itself now and then crashes as a window opens.
+    if (windowCrashes() > revived) {
+      revived++;
+      await reviveWindow(state).catch(() => {});
+    }
+
     if (state.app.pid && !alive(state.app.pid))
       throw new WerkctlError('the dev build exited', {log: logTail()});
     state.app.rendererUrl ??= rendererUrl();
@@ -658,13 +687,46 @@ export async function stopProcesses(state) {
   return left;
 }
 
+/** Kills the app with no chance to save, as a crash or a force quit does. Its data and its Postgres stay. */
+export async function forceQuit() {
+  const pid = readState()?.app?.pid;
+  if (!pid || !alive(pid)) throw new WerkctlError('the app is not running');
+  killGroup(pid, 'SIGKILL');
+  for (let i = 0; i < 20 && alive(pid); i++) await sleep(100);
+
+  return {ok: true, killed: pid};
+}
+
+/** Quits the app as the user does, so it can put its work away first. Its data stays. */
+export async function quit() {
+  const pid = readState()?.app?.pid;
+  if (!pid || !alive(pid)) throw new WerkctlError('the app is not running');
+  const main = execFileSync('ps', ['-axo', 'pid=,command='], {encoding: 'utf8'})
+    .split('\n')
+    .find(
+      line =>
+        line.includes(`--user-data-dir=${paths.data}`) &&
+        !line.includes('--type=') &&
+        !/dev\.mjs|electron-vite|cli\.js/.test(line),
+    );
+
+  if (!main) throw new WerkctlError('no main process of the app found');
+  const app = Number.parseInt(main, 10);
+  process.kill(app, 'SIGTERM');
+  for (let i = 0; i < 150 && alive(app); i++) await sleep(100);
+  if (alive(app)) throw new WerkctlError('the app did not quit');
+  killGroup(pid, 'SIGKILL');
+
+  return {ok: true, quit: app};
+}
+
 function wipe() {
   for (const dir of [paths.data, paths.home, paths.repos, paths.fakeDir])
     rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
 }
 
 /** Starts the fake model and the dev build, waits for the window. Seeding is done by the caller. */
-export async function launch({fresh = false, show = false} = {}) {
+export async function launch({fresh = false, show = false, script} = {}) {
   const previous = readState();
 
   if (previous?.app?.pid && alive(previous.app.pid)) {
@@ -705,6 +767,7 @@ export async function launch({fresh = false, show = false} = {}) {
       String(fakePort),
       '--log',
       paths.requests,
+      ...(script ? ['--script', resolve(script)] : []),
     ],
     {
       detached: true,

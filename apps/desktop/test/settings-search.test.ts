@@ -7,33 +7,13 @@ import {
   tabMatchCounts,
 } from '../src/renderer/src/features/settings/settings-search-index';
 import {
-  type SettingsTabId,
+  SETTINGS_TAB_RULES,
   shownTabs,
 } from '../src/renderer/src/features/settings/shown-tabs';
 
-const ALL_TABS: readonly {
-  id: SettingsTabId;
-  flag?: string;
-  localOnly?: boolean;
-}[] = [
-  {id: 'editor'},
-  {id: 'accessibility'},
-  {id: 'terminal'},
-  {id: 'shortcuts'},
-  {id: 'models'},
-  {id: 'agent'},
-  {id: 'mcp'},
-  {id: 'skills'},
-  {id: 'mods', flag: 'mods', localOnly: true},
-  {id: 'cloud'},
-  {id: 'updates', localOnly: true},
-  {id: 'flags'},
-  {id: 'advanced'},
-];
-
 describe('settings search', () => {
   it('every index entry points to a valid settings tab and has a unique id', () => {
-    const validTabs = new Set(ALL_TABS.map(t => t.id));
+    const validTabs = new Set(SETTINGS_TAB_RULES.map(t => t.id));
     const seen = new Set<string>();
 
     for (const entry of SETTINGS_INDEX) {
@@ -81,19 +61,101 @@ describe('settings search', () => {
     assert.ok(res.every(r => r.entry.tab === 'terminal'));
   });
 
-  it('respects allowedTabs so hidden or cloud-only tabs never leak into results', () => {
-    const webTabs = new Set(
-      shownTabs(ALL_TABS, () => false, false).map(t => t.id),
+  it('respects production tab visibility on web with mods flag off and on', () => {
+    const webModsOff = new Set(
+      shownTabs(SETTINGS_TAB_RULES, () => false, false).map(t => t.id),
     );
 
-    assert.ok(!webTabs.has('updates'));
-    assert.ok(!webTabs.has('mods'));
+    assert.ok(!webModsOff.has('updates'));
+    assert.ok(!webModsOff.has('advanced'));
+    assert.ok(!webModsOff.has('mods'));
 
-    const updateResults = searchSettings('update', webTabs);
-    assert.ok(updateResults.every(r => r.entry.tab !== 'updates'));
+    assert.ok(
+      searchSettings('update', {
+        allowedTabs: webModsOff,
+        isDesktop: false,
+      }).every(r => r.entry.tab !== 'updates'),
+    );
 
-    const modResults = searchSettings('mods', webTabs);
-    assert.ok(modResults.every(r => r.entry.tab !== 'mods'));
+    assert.ok(
+      searchSettings('reset', {
+        allowedTabs: webModsOff,
+        isDesktop: false,
+      }).every(r => r.entry.tab !== 'advanced'),
+    );
+
+    assert.ok(
+      searchSettings('mods', {allowedTabs: webModsOff, isDesktop: false}).every(
+        r => r.entry.tab !== 'mods',
+      ),
+    );
+
+    const webModsOn = new Set(
+      shownTabs(SETTINGS_TAB_RULES, id => id === 'mods', false).map(t => t.id),
+    );
+
+    assert.ok(webModsOn.has('mods'));
+    assert.ok(!webModsOn.has('advanced'));
+    assert.ok(
+      searchSettings('mods', {allowedTabs: webModsOn, isDesktop: false}).some(
+        r => r.entry.tab === 'mods',
+      ),
+    );
+  });
+
+  it('filters per-entry platform, desktop-only, and signed-in availability', () => {
+    // Full Disk Access is macOS desktop only
+    const fdaMac = searchSettings('Full Disk Access', {
+      isDesktop: true,
+      platform: 'darwin',
+    });
+
+    assert.ok(fdaMac.some(r => r.entry.id === 'agent-fda'));
+
+    const fdaWin = searchSettings('Full Disk Access', {
+      isDesktop: true,
+      platform: 'win32',
+    });
+
+    assert.ok(fdaWin.every(r => r.entry.id !== 'agent-fda'));
+
+    const fdaLinux = searchSettings('Full Disk Access', {
+      isDesktop: true,
+      platform: 'linux',
+    });
+
+    assert.ok(fdaLinux.every(r => r.entry.id !== 'agent-fda'));
+
+    // Desktop-only rows stay hidden on web
+    const linksWeb = searchSettings('Open web links', {isDesktop: false});
+    assert.ok(linksWeb.every(r => r.entry.id !== 'editor-links'));
+
+    const shellWeb = searchSettings('Startup command', {isDesktop: false});
+    assert.ok(shellWeb.every(r => r.entry.id !== 'term-startup'));
+
+    // Cloud machine size & GitHub token target their actual sections and require sign-in
+    const machineSignedOut = searchSettings('machine size', {
+      isDesktop: true,
+      signedIn: false,
+    });
+
+    assert.ok(machineSignedOut.every(r => r.entry.id !== 'cloud-machine-size'));
+
+    const machineSignedIn = searchSettings('machine size', {
+      isDesktop: true,
+      signedIn: true,
+    });
+
+    assert.equal(machineSignedIn[0]?.entry.id, 'cloud-machine-size');
+    assert.equal(machineSignedIn[0]?.entry.section, 'Cloud sandboxes');
+
+    const ghTokenSignedIn = searchSettings('github token', {
+      isDesktop: true,
+      signedIn: true,
+    });
+
+    assert.equal(ghTokenSignedIn[0]?.entry.id, 'cloud-github-token');
+    assert.equal(ghTokenSignedIn[0]?.entry.section, 'Git');
   });
 
   it('computes per-tab match counts accurately and avoids prose false positives', () => {

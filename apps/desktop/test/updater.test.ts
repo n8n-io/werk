@@ -655,61 +655,11 @@ test('a waiting restart can be hurried', async t => {
   assert.equal(fakeUpdater.quitCalls, 1);
 });
 
-test('restarting now first tells of a message queued since the last look', async t => {
-  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
-  let work = busy;
-  const {handlers} = await readyUpdater(() => work);
-
-  // From the offer, before any restart waits. Another window hearing of the message doesn't count.
-  work = {...busy, queued: 1};
-  await handlers.updateRunningWork();
-  await handlers.updateInstall('now', 0);
-  assert.equal(fakeUpdater.quitCalls, 0);
-  assert.deepEqual((await handlers.updateState()).restart, {work});
-
-  // And again while it waits.
-  work = {...busy, queued: 2};
-  await handlers.updateInstall('now', 1);
-  assert.equal(fakeUpdater.quitCalls, 0);
-  assert.deepEqual((await handlers.updateState()).restart, {work});
-
-  // Told of both, the user restarts anyway.
-  const installed = handlers.updateInstall('now', 2);
-  await pass(t, 1000);
-  await installed;
-  assert.equal(fakeUpdater.quitCalls, 1);
-});
-
-test('restarting now after being told of the queued messages goes ahead', async () => {
+test('restarting now does not wait for agents or queued messages', async () => {
   const {handlers} = await readyUpdater(() => ({...busy, queued: 1}));
-  await handlers.updateInstall('now', 1);
+  await handlers.updateInstall('now');
   assert.equal(fakeUpdater.quitCalls, 1);
 });
-
-for (const queued of [0, 1]) {
-  test(`cancelling while the host is still answering "restart now" calls it off (${queued} queued)`, async t => {
-    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
-    let work: () => RunningWork | Promise<RunningWork> = () => busy;
-    const {handlers} = await readyUpdater(() => work());
-    await handlers.updateInstall('idle');
-
-    let answer: (work: RunningWork) => void = () => {};
-
-    work = () =>
-      new Promise(resolve => {
-        answer = resolve;
-      });
-
-    const clicked = handlers.updateInstall('now', 0);
-    await handlers.updateCancelRestart();
-    answer({...busy, queued});
-    await clicked;
-    await pass(t, 30_000);
-
-    assert.equal(fakeUpdater.quitCalls, 0);
-    assert.equal((await handlers.updateState()).restart, undefined);
-  });
-}
 
 test('update_installed records source and mode for now and idle installs', async t => {
   const {getMainTelemetry} = await import('../src/main/telemetry.ts');
@@ -726,15 +676,15 @@ test('update_installed records source and mode for now and idle installs', async
 
   // Immediate "Restart now" from navbar.
   const first = await readyUpdater(() => busy);
-  await first.handlers.updateInstall('now', 0, 'navbar');
+  await first.handlers.updateInstall('now', 'navbar');
 
   // Waiting "Restart when done" from notice that completes once work finishes.
   t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
   let work: RunningWork = busy;
   const second = await readyUpdater(() => work);
-  await second.handlers.updateInstall('idle', undefined, 'navbar');
+  await second.handlers.updateInstall('idle', 'navbar');
   await second.handlers.updateCancelRestart();
-  await second.handlers.updateInstall('idle', undefined, 'notice');
+  await second.handlers.updateInstall('idle', 'notice');
   work = NO_WORK;
   await pass(t, 2000);
   await pass(t, 10_000);

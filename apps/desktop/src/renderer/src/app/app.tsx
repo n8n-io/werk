@@ -2,6 +2,7 @@ import {
   MAX_ATTACHMENTS,
   type MessageIntent,
   parseConfirmAnswer,
+  type ScratchpadLinkTarget,
 } from '@n8n-werk/protocol';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
@@ -286,7 +287,7 @@ import {
   clearSteppedSidebarRow,
   COMPOSER_INPUT,
   focusComposerIn,
-  hasOpenModal,
+  hasFocusProtectedOverlay,
   isSteppedSidebarRowFocused,
   isSteppingSidebarRow,
   paneContentOf,
@@ -445,6 +446,13 @@ export function App() {
   const showingMemory = rail?.page === 'memory';
   const showingScratchpad = rail?.page === 'scratchpad';
   const scratchpad = useScratchpad(showingScratchpad);
+  const openScratchpadTarget = useStableCallback(
+    (target: ScratchpadLinkTarget) => {
+      scratchpad.openTarget(target);
+      dispatch({type: 'cover', cover: {kind: 'rail', page: 'scratchpad'}});
+    },
+  );
+
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
@@ -1414,7 +1422,8 @@ export function App() {
   // strip it was in, or nowhere. It goes to the composer, as a tab that moves takes it into its own panel.
   const chatMoved = panes.refocusing === CHAT;
   useEffect(() => {
-    if (chatMoved && !hasOpenModal()) focusComposerIn(chatBox.current);
+    if (chatMoved && !hasFocusProtectedOverlay())
+      focusComposerIn(chatBox.current);
   }, [chatMoved]);
 
   // A press inside a frame (an artifact's page, an HTML or PDF preview) never reaches this document, so its pane
@@ -1685,7 +1694,7 @@ export function App() {
       return;
 
     const focus = () => {
-      if (isSteppedSidebarRowFocused() || hasOpenModal()) return;
+      if (isSteppedSidebarRowFocused() || hasFocusProtectedOverlay()) return;
       const box = chatBox.current;
       const at = document.activeElement;
       if (
@@ -1778,6 +1787,7 @@ export function App() {
         local && threadId && showingThreadArea
           ? (url, split) => void openInBrowserTab(url, false, split)
           : undefined,
+      openScratchpad: openScratchpadTarget,
     }),
     [
       threadId,
@@ -1800,6 +1810,7 @@ export function App() {
       local,
       showingThreadArea,
       openInBrowserTab,
+      openScratchpadTarget,
     ],
   );
 
@@ -2123,6 +2134,7 @@ export function App() {
     newWorktree(): void;
     manageWorktrees(): void;
     workspaceSettings(): void;
+    escape(): boolean;
     modContext(): ModRenderContext;
   }>({
     toggleTerminal: () => {},
@@ -2141,18 +2153,21 @@ export function App() {
     newWorktree: () => {},
     manageWorktrees: () => {},
     workspaceSettings: () => {},
+    escape: () => false,
     modContext: () => ({}),
   });
 
   const {palette, quickOpen, setQuickOpen} = useAppShortcuts({
     local,
     canQuickOpen,
+    canToggleSidebar: !isMobile,
     onToggleTerminal: () => keys.current.toggleTerminal(),
     // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
     onCloseKey: () => {
       flushSync(followFrame);
       keys.current.close();
     },
+    onToggleSidebar: () => toggleSidebarIn('main'),
     onPanelKey: action => keys.current.panel(action),
     onNewKey: () => keys.current.newThread(),
     onNewSubThreadKey: () => keys.current.newSubThread(),
@@ -2179,6 +2194,7 @@ export function App() {
     },
     onNextNeedy: () => keys.current.nextNeedy(),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
+    onEscapeKey: () => keys.current.escape(),
   });
 
   // Vim-style navigation, off unless chosen in Settings. Set up after the shortcuts above, so theirs run first.
@@ -2235,8 +2251,6 @@ export function App() {
     editor ? [editor.workspaceId, editor.tab] : null,
   ]);
 
-  useFindShortcut(findView);
-
   const cloudProgress = useCloudProgress(
     session?.threadId ?? null,
     where.placement === 'cloud',
@@ -2251,8 +2265,19 @@ export function App() {
 
   const settingsSearch = useSettingsSearch({
     active: rail?.page === 'settings',
+    currentTab: settingsTab,
     availableTabs: availableSettingsTabs,
     onSelectTab: selectSettingsTab,
+    onBeforeFocus: () => {
+      if (!isSidebarOpen('main')) toggleSidebarIn('main');
+    },
+  });
+
+  useFindShortcut(findView, () => {
+    if (rail?.page !== 'settings') return false;
+    settingsSearch.focusInput();
+
+    return true;
   });
 
   const openSettings = (
@@ -2263,6 +2288,7 @@ export function App() {
       updatesSource?: 'navbar' | 'notice' | 'settings';
     },
   ) => {
+    settingsSearch.clear();
     if (tab) setSettingsTab(tab);
     setSettingsProvider(opts?.provider ?? null);
     setSettingsSection(opts?.section ?? null);
@@ -2419,6 +2445,38 @@ export function App() {
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
   useMcpInstallListener(local, openMcpSettings);
+
+  useEffect(() => {
+    if (!local) return;
+    let checking = false;
+    let queued = false;
+
+    const drain = () => {
+      if (checking) {
+        queued = true;
+
+        return;
+      }
+
+      checking = true;
+      queued = false;
+      void local
+        .takePendingScratchpadLink()
+        .then(target => {
+          if (target) openScratchpadTarget(target);
+        })
+        .catch(() => {})
+        .finally(() => {
+          checking = false;
+          if (queued) drain();
+        });
+    };
+
+    const unsubscribe = local.onScratchpadLinkRequested(drain);
+    drain();
+
+    return unsubscribe;
+  }, [local, openScratchpadTarget]);
 
   // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
   // brings the conversation in front of any open tab, and moves focus into the prompt box.
@@ -2582,7 +2640,7 @@ export function App() {
     wantNewThreadFocus.current = false;
 
     const focus = () => {
-      if (isSteppedSidebarRowFocused() || hasOpenModal()) return;
+      if (isSteppedSidebarRowFocused() || hasFocusProtectedOverlay()) return;
       const box = chatBox.current;
       const at = document.activeElement;
       if (
@@ -3826,6 +3884,24 @@ export function App() {
   const closeProject = () => dispatch({type: 'uncover', kind: 'workspace'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
 
+  // Matches the takeover sidebars that render a SidebarBackFooter, so pressing Escape closes the active takeover.
+  const sidebarBackAction =
+    showingChanges && reviewMode === 'guide' && reviewState.guide
+      ? () => closePage('changes')
+      : showingContextPage
+        ? () => closePage('context')
+        : showingTodos
+          ? closeRail
+          : railNav
+            ? railNav.back === false
+              ? null
+              : closeRail
+            : railView.kind === 'settings'
+              ? closeRail
+              : editingProject
+                ? closeProject
+                : null;
+
   /** Opens a worktree's PR in the Code Review artefact (branch scope) with Source Control on the PR tab. */
   const openPr = async (target: {
     place: Place;
@@ -3910,6 +3986,15 @@ export function App() {
     },
     workspaceSettings: () => {
       if (project && !botProjectIds.has(project.id)) openProject(project);
+    },
+    escape: () => {
+      if (onboarding || voice.status !== 'idle' || !sidebarBackAction) {
+        return false;
+      }
+
+      sidebarBackAction();
+
+      return true;
     },
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {

@@ -19,7 +19,7 @@ import {
 } from '../capabilities/tools/define-tool.ts';
 import {fileKey} from '../capabilities/tools/file-queue.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
-import type {ApprovalFlow} from '../policy/approval-flow.ts';
+import {type ApprovalFlow, PausedError} from '../policy/approval-flow.ts';
 import type {ReviewProfile} from '../review-profile.ts';
 import {chain, type Middleware, type ToolCallInfo} from './middleware.ts';
 import type {ChildOptions, ChildRun} from './types.ts';
@@ -42,6 +42,8 @@ export interface PendingCall {
   modelToolName?: string;
   input: unknown;
   error?: string;
+  /** The transcript shows it already: the turn was taken over with this call still to run. */
+  shown?: true;
 }
 
 /** The session options running tools reads. */
@@ -66,12 +68,17 @@ export interface ToolRunnerHost {
   steered(): boolean;
   emit(event: CoreEventInput): void;
   checkpoint(pending: readonly ToolResultPart[]): void;
+  /** Resolves once what was reported so far is saved. */
+  saved(): Promise<void>;
   spawn(opts: ChildOptions): ChildRun;
 }
 
 /** Runs a model reply's tool calls for a session: approval, middleware, the tool itself, and its result as history keeps it. */
 export class ToolRunner {
   private activeFlush: (() => void) | undefined;
+
+  /** The calls the transcript shows as started. */
+  readonly shown = new Set<string>();
 
   constructor(private readonly host: ToolRunnerHost) {}
 
@@ -103,6 +110,7 @@ export class ToolRunner {
     let i = 0;
 
     while (i < calls.length) {
+      await this.host.saved();
       let end = i;
       const batchWrites = new Set<string>();
       const batchPaths = new Set<string>();
@@ -391,14 +399,16 @@ export class ToolRunner {
 
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
     const displayTool = shown?.tool ?? toolName;
-    emit({
-      type: 'tool.started',
-      callId: toolCallId,
-      tool: displayTool,
-      ...(displayTool !== toolName ? {via: toolName} : {}),
-      at: Date.now(),
-      input: shown ? shown.input : call.input,
-    });
+    this.shown.add(toolCallId);
+    if (!call.shown)
+      emit({
+        type: 'tool.started',
+        callId: toolCallId,
+        tool: displayTool,
+        ...(displayTool !== toolName ? {via: toolName} : {}),
+        at: Date.now(),
+        input: shown ? shown.input : call.input,
+      });
 
     if (!def) return finish(fail(`Unknown tool "${toolName}"`));
     if (call.error) return finish(fail(`Invalid arguments: ${call.error}`));
@@ -445,6 +455,7 @@ export class ToolRunner {
             input: nestedInput,
             signal: opts?.signal ?? signal,
           },
+          true,
           opts?.onWait,
         ),
       approvalScope: this.host.opts.approvalScope ?? this.host.id,
@@ -489,6 +500,9 @@ export class ToolRunner {
       }
 
       if (auth.approved) runCtx.approved = auth.approved;
+      // That the user said yes is saved before the tool starts, so a crash can't make it look as if it never ran.
+      await this.host.saved();
+      signal.throwIfAborted();
 
       return finish(
         await chain(
@@ -507,7 +521,7 @@ export class ToolRunner {
         ),
       );
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted || err instanceof PausedError) throw err;
 
       return finish(fail(errorMessage(err)));
     }

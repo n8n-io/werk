@@ -179,8 +179,7 @@ export function splitFilePath(raw: string): {
   );
 
   const dir = cut >= 0 ? withoutTrailing.slice(0, cut + 1) : '';
-  const base = cut >= 0 ? withoutTrailing.slice(cut + 1) : withoutTrailing;
-  const name = isDir ? `${base}/` : base;
+  const name = cut >= 0 ? withoutTrailing.slice(cut + 1) : withoutTrailing;
 
   return {clean, loc, dir, name, isDir};
 }
@@ -192,44 +191,63 @@ export function splitFilePath(raw: string): {
  * the fewest trailing parent folders needed to tell them apart.
  */
 export function shortFileLabels(paths: Iterable<string>): Map<string, string> {
-  const entries = new Map<string, {parts: string[]; isDir: boolean}>();
+  const canonicalParts = new Map<string, string[]>();
+  const aliases = new Map<string, string[]>();
 
   for (const raw of paths) {
-    const {clean, isDir} = splitFilePath(raw);
-    if (!clean || entries.has(clean)) continue;
+    const {clean} = splitFilePath(raw);
+    if (!clean) continue;
     const parts = clean
       .replace(/[\\/]+$/, '')
       .split(/[\\/]/)
       .filter(Boolean);
 
-    if (parts.length > 0) entries.set(clean, {parts, isDir});
+    if (parts.length === 0) continue;
+
+    const canonical = parts.join('/');
+    if (!canonicalParts.has(canonical)) canonicalParts.set(canonical, parts);
+
+    const group = aliases.get(canonical);
+
+    if (group) {
+      if (!group.includes(clean)) group.push(clean);
+    } else {
+      aliases.set(canonical, [clean]);
+    }
   }
 
   const byBase = new Map<string, string[]>();
 
-  for (const [clean, {parts}] of entries) {
-    const key = parts[parts.length - 1] ?? clean;
+  for (const [canonical, parts] of canonicalParts) {
+    const key = parts[parts.length - 1] ?? canonical;
     const group = byBase.get(key);
-    if (group) group.push(clean);
-    else byBase.set(key, [clean]);
+    if (group) group.push(canonical);
+    else byBase.set(key, [canonical]);
   }
 
-  const labels = new Map<string, string>();
+  const canonicalLabels = new Map<string, string>();
 
   for (const group of byBase.values()) {
     if (group.length === 1) {
-      const clean = group[0];
-      const entry = clean ? entries.get(clean) : undefined;
+      const canonical = group[0];
+      const parts = canonical ? canonicalParts.get(canonical) : undefined;
 
-      if (clean && entry) {
-        const base = entry.parts[entry.parts.length - 1] ?? clean;
-        labels.set(clean, `${base}${entry.isDir ? '/' : ''}`);
+      if (canonical && parts) {
+        canonicalLabels.set(canonical, parts[parts.length - 1] ?? canonical);
       }
 
       continue;
     }
 
-    disambiguateGroup(group, entries, labels);
+    disambiguateGroup(group, canonicalParts, canonicalLabels);
+  }
+
+  const labels = new Map<string, string>();
+
+  for (const [canonical, cleans] of aliases) {
+    const label = canonicalLabels.get(canonical);
+    if (!label) continue;
+    for (const clean of cleans) labels.set(clean, label);
   }
 
   return labels;
@@ -237,7 +255,7 @@ export function shortFileLabels(paths: Iterable<string>): Map<string, string> {
 
 function disambiguateGroup(
   group: string[],
-  entries: Map<string, {parts: string[]; isDir: boolean}>,
+  entries: Map<string, string[]>,
   labels: Map<string, string>,
 ): void {
   let depth = 2;
@@ -247,12 +265,10 @@ function disambiguateGroup(
     const buckets = new Map<string, string[]>();
 
     for (const clean of remaining) {
-      const entry = entries.get(clean);
-      if (!entry) continue;
+      const parts = entries.get(clean);
+      if (!parts) continue;
 
-      const suffix = entry.parts
-        .slice(-Math.min(depth, entry.parts.length))
-        .join('/');
+      const suffix = parts.slice(-Math.min(depth, parts.length)).join('/');
 
       const bucket = buckets.get(suffix);
       if (bucket) bucket.push(clean);
@@ -264,11 +280,10 @@ function disambiguateGroup(
     for (const [suffix, bucket] of buckets) {
       if (
         bucket.length === 1 ||
-        bucket.every(c => (entries.get(c)?.parts.length ?? 0) <= depth)
+        bucket.every(c => (entries.get(c)?.length ?? 0) <= depth)
       ) {
         for (const clean of bucket) {
-          const isDir = entries.get(clean)?.isDir ?? false;
-          labels.set(clean, `${suffix}${isDir ? '/' : ''}`);
+          labels.set(clean, suffix);
         }
       } else {
         next.push(...bucket);

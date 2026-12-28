@@ -103,17 +103,23 @@ export function SettingsPage({
 
   const highlight = search?.highlight ?? null;
   const clearHighlight = search?.clearHighlight;
+  const activeHighlightCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeHighlightCleanupRef.current?.();
+      activeHighlightCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!highlight) return;
     const rowQuery = highlight.title.trim().toLowerCase();
     const sectionQuery = highlight.section.trim().toLowerCase();
-    let timer: number | undefined;
+    let observer: MutationObserver | null = null;
+    let giveUpTimer: number | undefined;
 
-    const frame = window.requestAnimationFrame(() => {
-      const root = pageRef.current;
-      if (!root) return;
-
+    const findTarget = (root: HTMLElement): HTMLElement | null => {
       const sections = Array.from(
         root.querySelectorAll<HTMLElement>('[data-settings-section]'),
       );
@@ -145,22 +151,79 @@ export function SettingsPage({
         ) ??
         null;
 
-      const target = rowEl ?? sectionEl;
+      return rowEl ?? sectionEl;
+    };
 
-      if (target) {
-        target.scrollIntoView({behavior: 'smooth', block: 'center'});
-        target.dataset.settingsHighlight = 'true';
-        timer = window.setTimeout(() => {
-          delete target.dataset.settingsHighlight;
-        }, 2300);
+    const applyHighlight = (target: HTMLElement) => {
+      activeHighlightCleanupRef.current?.();
+
+      // Remove and force reflow so re-jumping to the same mounted row restarts the animation.
+      if (target.dataset.settingsHighlight) {
+        delete target.dataset.settingsHighlight;
+        void target.offsetWidth;
       }
 
+      target.scrollIntoView({behavior: 'smooth', block: 'center'});
+      target.dataset.settingsHighlight = 'true';
+
+      const cleanup = () => {
+        delete target.dataset.settingsHighlight;
+        target.removeEventListener('animationend', cleanup);
+        window.clearTimeout(fallbackTimer);
+
+        if (activeHighlightCleanupRef.current === cleanup) {
+          activeHighlightCleanupRef.current = null;
+        }
+      };
+
+      target.addEventListener('animationend', cleanup, {once: true});
+      const fallbackTimer = window.setTimeout(cleanup, 2400);
+      activeHighlightCleanupRef.current = cleanup;
+    };
+
+    const tryResolve = (): boolean => {
+      const root = pageRef.current;
+      if (!root) return false;
+      const target = findTarget(root);
+      if (!target) return false;
+
+      applyHighlight(target);
+      observer?.disconnect();
+      observer = null;
+      if (giveUpTimer !== undefined) window.clearTimeout(giveUpTimer);
       clearHighlight?.();
+
+      return true;
+    };
+
+    const frame = window.requestAnimationFrame(() => {
+      if (tryResolve()) return;
+
+      const root = pageRef.current;
+
+      if (!root) {
+        clearHighlight?.();
+
+        return;
+      }
+
+      // Some sections (e.g. Terminal's Shell section) mount after an async fetch.
+      observer = new MutationObserver(() => {
+        tryResolve();
+      });
+
+      observer.observe(root, {childList: true, subtree: true});
+      giveUpTimer = window.setTimeout(() => {
+        observer?.disconnect();
+        observer = null;
+        clearHighlight?.();
+      }, 4000);
     });
 
     return () => {
       window.cancelAnimationFrame(frame);
-      if (timer !== undefined) window.clearTimeout(timer);
+      observer?.disconnect();
+      if (giveUpTimer !== undefined) window.clearTimeout(giveUpTimer);
     };
   }, [tab, highlight, clearHighlight]);
 

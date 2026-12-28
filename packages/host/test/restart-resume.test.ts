@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
+import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
-import {
-  keepForRestart,
-  resumeAfterRestart,
-  runningWork,
-} from '../src/threads/restart-resume.ts';
+import {runningWork} from '../src/threads/running-work.ts';
 import {testEnv} from './host-env.ts';
 
 const usage = {
@@ -76,7 +73,12 @@ async function until(done: () => boolean): Promise<void> {
 
 /** A host on `dataDir`, as each launch of the app makes one. */
 async function launch(dataDir: string) {
-  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    picksUpThreads: true,
+  });
+
   const {model, release} = heldModel();
   host.context.runtime = () =>
     ({
@@ -119,69 +121,62 @@ async function working() {
   return {dataDir, ...first, threadId: agent.threadId};
 }
 
-const file = (dataDir: string) => join(dataDir, 'resume-after-restart.json');
+const turns = async (
+  {context}: Awaited<ReturnType<typeof launch>>['host'],
+  id: string,
+) => (await context.threads.events(id)).filter(e => e.type === 'turn.started');
 
-test('a turn an update cut off continues at the next launch, once', async () => {
+test('a turn a restart cut off goes on by itself at the next launch', async () => {
   const {dataDir, host, threadId} = await working();
-  assert.deepEqual(runningWork(host.context).commands, 0);
-  keepForRestart(host.context);
+  host.context.threads.goOnAfterRestart();
   await host.dispose(1000);
 
   const next = await launch(dataDir);
-  // The user looking at the thread first makes no difference.
-  next.host.context.store.updateThread(threadId, {interrupted: false});
-  await resumeAfterRestart(next.host.context);
-  assert.equal(existsSync(file(dataDir)), false);
   await until(() => next.host.context.threads.status(threadId) === 'running');
   next.release();
   await until(() => next.host.context.threads.status(threadId) === 'idle');
-
-  const turns = (await next.host.context.threads.events(threadId)).filter(
-    e => e.type === 'turn.started',
+  assert.equal((await turns(next.host, threadId)).length, 1);
+  assert.equal(
+    await next.host.context.threads.lastEnded(threadId),
+    'completed',
   );
 
-  assert.equal(turns.length, 2);
-  assert.deepEqual(turns[1]?.intent, {kind: 'resume'});
-
-  await resumeAfterRestart(next.host.context);
-  assert.equal(next.host.context.threads.status(threadId), 'idle');
   await next.host.dispose(1000);
 });
 
-test('a turn cut off by an ordinary quit waits for the user', async () => {
+test('a turn the user quit waits for them, however often the app starts, and Continue goes on with it', async () => {
   const {dataDir, host, threadId} = await working();
   await host.dispose(1000);
 
-  const next = await launch(dataDir);
-  await resumeAfterRestart(next.host.context);
-  assert.equal(next.host.context.threads.status(threadId), 'idle');
-  assert.equal(next.host.context.store.thread(threadId)?.interrupted, true);
-  await next.host.dispose(1000);
-});
-
-test('a turn that finished before the app stopped, or was cut off long ago, stays as it is', async () => {
-  const {dataDir, host, release, threadId} = await working();
-  keepForRestart(host.context);
-  release();
-  await until(() => host.context.threads.status(threadId) === 'idle');
-  await host.dispose(1000);
+  for (let i = 0; i < 2; i++) {
+    const looked = await launch(dataDir);
+    const {context} = looked.host;
+    await until(() => context.store.thread(threadId)?.interrupted === true);
+    await context.pickUp();
+    assert.equal(context.threads.status(threadId), 'idle');
+    assert.equal(await context.threads.lastEnded(threadId), 'interrupted');
+    await looked.host.dispose(1000);
+  }
 
   const next = await launch(dataDir);
-  await resumeAfterRestart(next.host.context);
-  assert.equal(next.host.context.threads.status(threadId), 'idle');
-  await next.client.invoke('sendMessage', {text: 'again', attachments: []});
-  await until(() => runningWork(next.host.context).agents.length === 1);
-  const threadIds = runningWork(next.host.context).agents.map(a => a.threadId);
-  await next.host.dispose(1000);
-
-  writeFileSync(
-    file(dataDir),
-    JSON.stringify({at: Date.now() - 3_600_000, threadIds}),
+  await until(
+    () => next.host.context.store.thread(threadId)?.interrupted === true,
   );
 
-  const last = await launch(dataDir);
-  await resumeAfterRestart(last.host.context);
-  assert.deepEqual(runningWork(last.host.context).agents, []);
-  assert.equal(existsSync(file(dataDir)), false);
-  await last.host.dispose(1000);
+  await next.host.context.startTurn(threadId, {
+    text: RESUME_MESSAGE,
+    attachments: [],
+    intent: {kind: 'resume'},
+  });
+
+  await until(() => next.host.context.threads.status(threadId) === 'running');
+  next.release();
+  await until(() => next.host.context.threads.status(threadId) === 'idle');
+  assert.equal((await turns(next.host, threadId)).length, 1);
+  assert.equal(
+    await next.host.context.threads.lastEnded(threadId),
+    'completed',
+  );
+
+  await next.host.dispose(1000);
 });

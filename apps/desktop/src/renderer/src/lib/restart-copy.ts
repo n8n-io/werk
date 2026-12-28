@@ -21,7 +21,12 @@ export function restartOffer(work: RunningWork | null): {
         ? 'The agent continues after the update.'
         : 'Agents continue after the update.',
     );
-  if (queued) now.push(`Loses ${count(queued, 'queued message')}.`);
+  if (queued)
+    now.push(
+      queued === 1
+        ? 'The queued message stays queued.'
+        : 'Queued messages stay queued.',
+    );
 
   let summary = 'Restart to install the update.';
   if (agents)
@@ -47,17 +52,11 @@ export function restartProgress({
   const waiting = agents.filter(a => a.waiting);
   const first = waiting[0];
 
-  const lines: string[] = [];
-  if (first)
-    lines.push(
-      waiting.length === 1
-        ? `“${first.title}” needs your answer first.`
-        : `${waiting.length} threads need your answer first.`,
-    );
-  // Queued messages are only in memory; the turns themselves continue after the update.
-  if (work?.queued)
-    lines.push(`Restarting now loses ${count(work.queued, 'queued message')}.`);
-  const detail = lines.join(' ') || undefined;
+  const detail =
+    first &&
+    (waiting.length === 1
+      ? `“${first.title}” needs your answer first.`
+      : `${waiting.length} threads need your answer first.`);
 
   if (agents.length)
     return {

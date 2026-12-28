@@ -200,6 +200,7 @@ export const invokeChannels = {
   mcp: 'mcp:request',
   mcpCatalog: 'mcp:catalog',
   takePendingMcpInstall: 'mcp:take-pending-install',
+  takePendingScratchpadLink: 'scratchpad:take-pending-link',
   skills: 'skills:list',
   openSkill: 'skills:open',
   skillSources: 'skills:sources',
@@ -451,6 +452,7 @@ export const pushChannels = {
   paneCommand: 'panes:command',
   threadImportRequested: 'thread:import-requested',
   mcpInstallRequested: 'mcp:install-requested',
+  scratchpadLinkRequested: 'scratchpad:link-requested',
   voiceToggle: 'voice:toggle',
   contextMenu: 'window:context-menu',
 } as const;

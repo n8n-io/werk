@@ -147,7 +147,7 @@ export function threadHandlers(
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
-   * - Refuses if another host currently holds an active turn lease (prevents split-brain writes).
+   * - Changes nothing while another host runs the thread: what's sent waits in its inbox for that host.
    * - Reclaims ownership for this host (both cloud and desktop), so desktop isn't locked out by NotThreadOwner
    *   after web/mobile messaged a thread.
    * - On a cloud-only host, promotes placement to 'cloud' and clears any local-only worktreeId so the turn runs
@@ -157,11 +157,7 @@ export function threadHandlers(
     const thread = store.thread(threadId);
     if (!thread) return;
 
-    const leaseOwner = await store.threadLeaseOwner(threadId).catch(() => null);
-
-    if (leaseOwner && leaseOwner !== store.hostId) {
-      throw new Error('This thread is currently running on another device.');
-    }
+    if (await store.runsElsewhere(threadId)) return;
 
     let changed = false;
 
@@ -455,7 +451,7 @@ export function threadHandlers(
       if (!trimmed) throw new Error('Enter a message to resend.');
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      if (ctx.threads.running(id))
+      if (ctx.threads.busy(id))
         throw new Error('Wait for the agent to finish before editing.');
 
       await claim(id);
@@ -520,8 +516,7 @@ export function threadHandlers(
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {
-            const live = ctx.threads.liveSession(id);
-            if (live) run(live.handle({type: 'session.cancel'}));
+            run(ctx.tell(id, {type: 'session.cancel'}));
           }
 
           ctx.queue.clear(id);
@@ -613,15 +608,11 @@ export function threadHandlers(
                 : 'approve',
           tool_name: ctx.approvalToolName(msg.requestId),
         });
-      } else if (
-        msg.type === 'session.cancel' &&
-        ctx.threads.running(threadId)
-      ) {
+      } else if (msg.type === 'session.cancel' && ctx.threads.busy(threadId)) {
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      const session = await ctx.threads.session(threadId);
-      run(session.handle(msg));
+      await ctx.tell(threadId, msg);
     },
 
     async sendMessage({text, attachments, intent, freshWorktree, typed}) {
@@ -701,7 +692,7 @@ export function threadHandlers(
         ctx.threads.seedEmpty(threadId);
       }
 
-      if (ctx.threads.running(threadId))
+      if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
       let saved: Attachment[];
 
@@ -833,7 +824,7 @@ export function threadHandlers(
         if (mode === 'steer') {
           delivery = ctx.queue.steer(threadId, id);
         } else if (mode === 'interrupt') {
-          if (ctx.threads.running(threadId)) {
+          if (ctx.threads.busy(threadId)) {
             ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
           }
 
@@ -852,7 +843,7 @@ export function threadHandlers(
     queuedMessage(threadId, id, action) {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (action === 'send') {
-        if (ctx.threads.running(threadId)) {
+        if (ctx.threads.busy(threadId)) {
           ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
         }
 
@@ -967,21 +958,17 @@ export function threadHandlers(
                 : 'approve',
           tool_name: ctx.approvalToolName(msg.requestId),
         });
-      } else if (
-        msg.type === 'session.cancel' &&
-        ctx.threads.running(threadId)
-      ) {
+      } else if (msg.type === 'session.cancel' && ctx.threads.busy(threadId)) {
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      const session = await ctx.threads.session(threadId);
-      run(session.handle(msg));
+      await ctx.tell(threadId, msg);
     },
 
     async messageThread(threadId, {text, attachments, intent, typed, source}) {
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
-      if (ctx.threads.running(threadId))
+      if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
       const message = {
         text,

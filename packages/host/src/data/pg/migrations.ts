@@ -2334,6 +2334,109 @@ const MIGRATIONS: readonly Migration[] = [
       end $$;
     `,
   },
+  {
+    id: 21,
+    name: 'durable_threads',
+    sql: `
+      create table if not exists thread_runs (
+        account_id text not null default 'local',
+        thread_id text not null,
+        owner text,
+        owner_until bigint not null default 0,
+        state text not null default 'idle' check (state in ('idle', 'running', 'waiting')),
+        tries int not null default 0,
+        place text not null,
+        next_seq bigint not null default 0,
+        folded_seq bigint not null default 0,
+        last_at bigint not null default 0,
+        primary key (account_id, thread_id)
+      );
+
+      create index if not exists thread_runs_cut_off_idx on thread_runs (place, account_id) where state = 'running';
+
+      create table if not exists thread_log_entries (
+        account_id text not null default 'local',
+        thread_id text not null,
+        seq bigint not null,
+        owner text not null,
+        message_id text,
+        entry json not null,
+        created_at bigint not null,
+        primary key (account_id, thread_id, seq)
+      );
+
+      create unique index if not exists thread_log_entries_msg_idx on thread_log_entries (account_id, thread_id, message_id) where message_id is not null;
+
+      create table if not exists thread_inbox (
+        account_id text not null default 'local',
+        thread_id text not null,
+        pos bigserial not null,
+        message_id text not null,
+        message json not null,
+        held boolean not null default false,
+        stops boolean not null default false,
+        created_at bigint not null,
+        primary key (account_id, thread_id, message_id)
+      );
+
+      create index if not exists thread_inbox_waiting_idx on thread_inbox (account_id, thread_id, pos);
+
+      alter table thread_runs enable row level security;
+      alter table thread_runs force row level security;
+      drop policy if exists tenant_isolation on thread_runs;
+      create policy tenant_isolation on thread_runs
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_log_entries enable row level security;
+      alter table thread_log_entries force row level security;
+      drop policy if exists tenant_isolation on thread_log_entries;
+      create policy tenant_isolation on thread_log_entries
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_inbox enable row level security;
+      alter table thread_inbox force row level security;
+      drop policy if exists tenant_isolation on thread_inbox;
+      create policy tenant_isolation on thread_inbox
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      -- The server looks across accounts for runs that were cut off; it sets this only for that one query.
+      drop policy if exists find_work on thread_runs;
+      create policy find_work on thread_runs for select using (current_setting('app.find_work', true) = 'on');
+      drop policy if exists find_work on thread_inbox;
+      create policy find_work on thread_inbox for select using (current_setting('app.find_work', true) = 'on');
+
+      -- An app or server from before logs saves the conversation without asking who runs the thread. While somebody does,
+      -- it is refused; otherwise what it saved is the conversation from then on, and a turn left open in the log is over.
+      -- On a computer one app at a time has the database, so there an owner still on record is one that died.
+      create or replace function thread_saved_without_log() returns trigger language plpgsql as $fn$
+      begin
+        if current_setting('app.thread_writer', true) = 'log' then return null; end if;
+        if new.account_id <> 'local' and exists (
+          select 1 from thread_runs
+          where account_id = new.account_id and thread_id = new.thread_id
+            and owner_until > floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+        ) then
+          raise exception 'This thread was continued somewhere else.';
+        end if;
+        update thread_runs set state = 'idle', owner = null, owner_until = 0, folded_seq = next_seq
+          where account_id = new.account_id and thread_id = new.thread_id and state <> 'idle';
+        return null;
+      end $fn$;
+
+      drop trigger if exists saved_without_log on thread_logs;
+      create trigger saved_without_log after update of version on thread_logs
+        for each row when (new.version is distinct from old.version) execute function thread_saved_without_log();
+      drop trigger if exists first_saved_without_log on thread_logs;
+      create trigger first_saved_without_log after insert on thread_logs
+        for each row when (new.version > 0) execute function thread_saved_without_log();
+      drop trigger if exists saved_without_log on thread_journal;
+      create trigger saved_without_log after insert on thread_journal
+        for each row execute function thread_saved_without_log();
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

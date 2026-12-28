@@ -153,6 +153,9 @@ export {
   diffSyncManifests,
   exportSyncMeta,
   importSyncMeta,
+  foldOlderTurn,
+  exportSyncThreads,
+  syncThreadMarks,
   importSyncThreadBatch,
   isSafeSyncBlobKey,
   listBlobManifest,
@@ -171,6 +174,8 @@ export {
   type SyncMeta,
   type SyncMetaResult,
   type SyncThreadBatch,
+  type SyncFetchedThreads,
+  type SyncThreadMarks,
   type SyncThreadBatchResult,
   transformAuthJson,
   transformModSecretsJson,
@@ -208,6 +213,10 @@ export {
   splitWorkspace,
 } from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
+export {accountsWithWork} from './data/pg/pg-thread-runs.ts';
+export type {InboxItem, RunStep, ThreadRuns} from './data/runs/thread-runs.ts';
+export type {ThreadLog} from './stores/workspace/thread-log.ts';
+export {CLOUD_PICKUP_MS} from './data/runs/run-rules.ts';
 export {
   LOCAL_ACCOUNT_ID,
   type PgStorage,

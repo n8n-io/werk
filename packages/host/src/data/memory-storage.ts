@@ -2,6 +2,10 @@ import type {ThreadLog} from '../stores/workspace/thread-log';
 import type {ThreadData} from '../stores/workspace/types';
 import type {JournalEntry} from '../threads/thread-recovery';
 import {MemoryBackend} from './memory-backend';
+import {type LocalRun, LocalThreadRuns} from './runs/local-thread-runs';
+import {foldThread, type LogEntry} from './runs/log-entry';
+import {hostOf, isLive} from './runs/run-rules';
+import type {ThreadWriter} from './runs/thread-runs';
 import {MemoryScratchpadStorage} from './scratchpad-storage';
 import type {DocumentStore, EntryLog, Storage} from './storage';
 
@@ -70,6 +74,48 @@ class MemoryThreadLog implements ThreadLog {
     {lines: string[]; version: number}
   >();
   private next = 1;
+  private readonly kept = new Map<string, LocalRun>();
+  private readonly logs = new Map<string, string>();
+
+  readonly runs = new LocalThreadRuns({
+    load: async id => this.kept.get(id),
+    save: async (id, kept, step) => {
+      const entries = [...this.unfolded(id), ...(step?.entries ?? [])];
+
+      if (step?.fold) {
+        const {history, events} = foldThread(await this.read(id), entries);
+        this.threads.set(id, {
+          data: JSON.stringify({history, events}),
+          version: this.next++,
+        });
+      }
+
+      if (step) this.logs.set(id, step.fold ? '[]' : JSON.stringify(entries));
+      this.kept.set(id, structuredClone(kept));
+    },
+    entries: async id => this.unfolded(id),
+    version: id => this.version(id),
+    legacy: async id => ({
+      saved: await this.read(id),
+      journal: await this.journal(id),
+    }),
+    seeded: async id => {
+      if (this.journals.has(id)) await this.clearJournal(id);
+    },
+    ids: async () => [...this.kept.keys()],
+    remove: async id => {
+      this.kept.delete(id);
+      this.logs.delete(id);
+    },
+  });
+
+  private unfolded(id: string): LogEntry[] {
+    const run = this.kept.get(id)?.run;
+    // What a replaced turn left doesn't count.
+    if (!run || run.nextSeq === run.foldedSeq) return [];
+
+    return JSON.parse(this.logs.get(id) ?? '[]') as LogEntry[];
+  }
 
   async read(id: string): Promise<ThreadData> {
     const saved = this.threads.get(id);
@@ -79,8 +125,15 @@ class MemoryThreadLog implements ThreadLog {
       : {history: [], events: []};
   }
 
-  async write(id: string, data: ThreadData): Promise<void> {
-    this.threads.set(id, {data: JSON.stringify(data), version: this.next++});
+  async write(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    await this.runs.replace(id, writer, async () => {
+      this.threads.set(id, {data: JSON.stringify(data), version: this.next++});
+      if (this.journals.has(id)) await this.clearJournal(id);
+    });
   }
 
   async journal(id: string): Promise<JournalEntry[]> {
@@ -122,40 +175,17 @@ class MemoryThreadLog implements ThreadLog {
     if (this.leases.get(id)?.owner === owner) this.leases.delete(id);
   }
 
-  async releaseOwnerLeases(owner: string): Promise<void> {
-    for (const [id, lease] of this.leases) {
-      if (lease.owner === owner) this.leases.delete(id);
-    }
-  }
-
   async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
+    const run = await this.runs.run(id);
+    if (run && isLive(run, now)) return hostOf(run.owner!);
     const existing = this.leases.get(id);
     if (!existing || existing.expiresAt <= now) return null;
 
     return existing.owner;
   }
 
-  async leaseInfo(
-    id: string,
-    now = Date.now(),
-  ): Promise<{owner: string; remainingMs: number} | null> {
-    const existing = this.leases.get(id);
-    if (!existing || existing.expiresAt <= now) return null;
-
-    return {
-      owner: existing.owner,
-      remainingMs: Math.max(0, existing.expiresAt - now),
-    };
-  }
-
-  async writtenElsewhere(
-    id: string,
-    _journal?: JournalEntry[],
-    excludeOwner?: string,
-  ): Promise<boolean> {
-    const owner = await this.leaseOwner(id);
-
-    return owner !== null && owner !== excludeOwner;
+  async writtenElsewhere(id: string): Promise<boolean> {
+    return (await this.leaseOwner(id)) !== null;
   }
 
   async version(id: string): Promise<number> {
@@ -163,7 +193,7 @@ class MemoryThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    return `${await this.version(id)}:${this.journals.get(id)?.version ?? 0}`;
+    return `${await this.version(id)}:${this.journals.get(id)?.version ?? 0}:${this.kept.get(id)?.run.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {
@@ -179,6 +209,7 @@ class MemoryThreadLog implements ThreadLog {
   async remove(id: string): Promise<void> {
     this.threads.delete(id);
     this.journals.delete(id);
+    await this.runs.forget(id);
   }
 }
 

@@ -3,8 +3,6 @@ import {
   ArchiveIcon,
   CopyIcon,
   FolderInputIcon,
-  Link2OffIcon,
-  LinkIcon,
   Loader2Icon,
   PencilIcon,
   PinIcon,
@@ -13,7 +11,6 @@ import {
 import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon} from '@/components/icons';
-import {SourceIcon} from '@/components/source-icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +26,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip, TaskChip} from '@/features/issues/linear';
+import {TaskSubmenu} from '@/features/issues/task-submenu';
 import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {
   isModEnabledForWorkspace,
@@ -186,7 +184,6 @@ export const ThreadListRow = memo(function ThreadListRow({
   const extraOwnTaskCount = ownTaskLinks.length - visibleOwnTaskLinks.length;
 
   const allTaskLinks = activeThreadLinks(thread);
-  const totalLinks = (issueId ? 1 : 0) + allTaskLinks.length;
 
   const unlinkIssue = () =>
     void host
@@ -256,63 +253,13 @@ export const ThreadListRow = memo(function ThreadListRow({
           <CopyIcon size={13} />
           Copy thread ID
         </Item>
-        {totalLinks === 1 && issueId && (
-          <Item variant="destructive" onClick={unlinkIssue}>
-            <Link2OffIcon size={13} />
-            Unlink {issueId}
-          </Item>
-        )}
-        {totalLinks === 1 && !issueId && allTaskLinks[0] && (
-          <Item
-            variant="destructive"
-            onClick={() => unlinkTask(allTaskLinks[0]!)}
-          >
-            <Link2OffIcon size={13} />
-            <span className="max-w-44 truncate">
-              Unlink {allTaskLinks[0].key ?? allTaskLinks[0].id}
-            </span>
-          </Item>
-        )}
-        {totalLinks > 1 && (
-          <Sub>
-            <SubTrigger>
-              <Link2OffIcon size={13} />
-              Unlink task
-            </SubTrigger>
-            <SubContent className="min-w-44">
-              {issueId && (
-                <Item variant="destructive" onClick={unlinkIssue}>
-                  <SourceIcon source="linear" size={12} className="shrink-0" />
-                  <span className="font-mono text-[11px]">{issueId}</span>
-                </Item>
-              )}
-              {allTaskLinks.map(link => {
-                const key = link.key ?? link.id;
-
-                return (
-                  <Item
-                    key={linkedTaskKey(link.source, link.id)}
-                    variant="destructive"
-                    onClick={() => unlinkTask(link)}
-                  >
-                    <SourceIcon
-                      source={link.source}
-                      size={12}
-                      className="shrink-0"
-                    />
-                    <span className="max-w-40 truncate font-mono text-[11px]">
-                      {key}
-                    </span>
-                  </Item>
-                );
-              })}
-            </SubContent>
-          </Sub>
-        )}
-        <Item onClick={() => setLinking(true)}>
-          <LinkIcon size={13} />
-          Link task…
-        </Item>
+        <TaskSubmenu
+          onLink={() => setLinking(true)}
+          issueId={issueId}
+          onUnlinkIssue={unlinkIssue}
+          taskLinks={allTaskLinks}
+          onUnlinkTask={unlinkTask}
+        />
         {modMenus.length > 0 && (
           <>
             <Separator />

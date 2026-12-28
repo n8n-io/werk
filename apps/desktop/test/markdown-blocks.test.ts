@@ -219,7 +219,15 @@ test('splitFilePath separates directory, name, and location across POSIX and Win
     clean: 'apps/desktop/src/features/panes/',
     loc: '',
     dir: 'apps/desktop/src/features/',
-    name: 'panes/',
+    name: 'panes',
+    isDir: true,
+  });
+
+  assert.deepEqual(splitFilePath('docs/release#L12/'), {
+    clean: 'docs/release#L12/',
+    loc: '',
+    dir: 'docs/',
+    name: 'release#L12',
     isDir: true,
   });
 
@@ -255,11 +263,20 @@ test('shortFileLabels uses basenames when unique and shortest unique suffix on c
   );
 });
 
-test('shortFileLabels disambiguates directories regardless of trailing slash', () => {
-  const labels = shortFileLabels(['apps/frontend/src', 'apps/backend/src/']);
+test('shortFileLabels disambiguates directories without trailing slashes', () => {
+  const labels = shortFileLabels([
+    'packages/host/',
+    'packages/host',
+    'apps/frontend/src',
+    'apps/frontend/src/',
+    'apps/backend/src/',
+  ]);
 
+  assert.equal(labels.get('packages/host/'), 'host');
+  assert.equal(labels.get('packages/host'), 'host');
   assert.equal(labels.get('apps/frontend/src'), 'frontend/src');
-  assert.equal(labels.get('apps/backend/src/'), 'backend/src/');
+  assert.equal(labels.get('apps/frontend/src/'), 'frontend/src');
+  assert.equal(labels.get('apps/backend/src/'), 'backend/src');
 });
 
 test('extractInlinePaths finds inline code paths while ignoring fenced code blocks', () => {

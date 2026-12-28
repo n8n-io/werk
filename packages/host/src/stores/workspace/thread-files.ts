@@ -7,10 +7,14 @@ import type {AgentRecord, AgentStore} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
-  isStaleJournal,
-  type JournalEntry,
-  recoverThread,
-} from '../../threads/thread-recovery';
+  type FoldedThread,
+  foldThread,
+  type LogEntry,
+  seedEntries,
+} from '../../data/runs/log-entry';
+import {hostOf, isLive, type ThreadRun} from '../../data/runs/run-rules';
+import type {ThreadWriter} from '../../data/runs/thread-runs';
+import {isStaleJournal, type JournalEntry} from '../../threads/thread-recovery';
 import {TurnHistory} from '../../threads/turn-history';
 import {writeFileAtomic} from '../durable-file';
 import {FileThreadLog, type ThreadLog} from './thread-log';
@@ -35,6 +39,17 @@ export interface ThreadDirs {
   turns: string;
   imported: string;
 }
+
+/** A thread as loaded, with the run its log had just before; see `ThreadFiles.load`. */
+export interface LoadedThread extends FoldedThread {
+  run: ThreadRun | null;
+  version: number;
+  size: number;
+}
+
+const turnOpen = (events: readonly CoreEvent[]): boolean =>
+  events.findLastIndex(e => e.type === 'turn.started') >
+  events.findLastIndex(e => e.type === 'turn.finished');
 
 /**
  * Each thread's own things: its conversation and a running turn's journal (in its ThreadLog), and in the threads
@@ -104,23 +119,11 @@ export class ThreadFiles {
     return this.log.listTurnSummaries(id, offset, limit);
   }
 
-  /**
-   * Inspects a thread's running-turn journal:
-   * - `'interrupted'`: unrecovered journal with no active foreign lease (ready to mark interrupted / recover).
-   * - `{status: 'leased', remainingMs}`: journal exists, but an active lease currently protects it; re-check after `remainingMs`.
-   * - `'none'`: no journal, or a stale journal that was already folded into the saved thread and has been cleared.
-   */
-  async checkInterrupted(
-    id: string,
-  ): Promise<'none' | 'interrupted' | {status: 'leased'; remainingMs: number}> {
+  /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
+  async interrupted(id: string): Promise<boolean> {
     const journal = await this.log.journal(id);
-    if (journal.length === 0) return 'none';
-
-    if (await this.log.writtenElsewhere(id, journal)) {
-      const info = await this.leaseInfo(id);
-
-      return {status: 'leased', remainingMs: info?.remainingMs ?? 5_000};
-    }
+    if (journal.length === 0 || (await this.log.writtenElsewhere(id, journal)))
+      return false;
 
     const savedEvents = this.log.readEvents
       ? await this.log.readEvents(id)
@@ -129,15 +132,10 @@ export class ThreadFiles {
     if (isStaleJournal(savedEvents, journal)) {
       await this.clearJournal(id);
 
-      return 'none';
+      return false;
     }
 
-    return 'interrupted';
-  }
-
-  /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
-  async interrupted(id: string): Promise<boolean> {
-    return (await this.checkInterrupted(id)) === 'interrupted';
+    return true;
   }
 
   /** Whether the thread's last saved turn was cut off (unclosed or finished with status `interrupted`). */
@@ -157,166 +155,48 @@ export class ThreadFiles {
     return finish?.type === 'turn.finished' && finish.status === 'interrupted';
   }
 
-  /** A running turn's steps so far. */
-  async journal(id: string): Promise<JournalEntry[]> {
-    return this.log.journal(id);
-  }
-
   /**
-   * The thread as last saved. When a turn was running as the app quit or crashed, its journal is replayed so the steps it
-   * finished are kept, the turn is marked interrupted, and the result is saved in place of the journal.
+   * The thread as its log says: what's saved, and the steps of an open turn. Reading changes nothing. `run` is from
+   * before the rest was read, so whoever takes the thread can tell by it whether this is still all there is.
    */
-  async load(
-    id: string,
-    save: (data: ThreadData) => Promise<void> | void = data =>
-      this.write(id, data),
-    beforeRecover?: () => boolean,
-    excludeLeaseOwner?: string,
-  ): Promise<ThreadData> {
-    if (this.log.recover) {
-      const journal = await this.log.journal(id);
-
-      if (
-        journal.length > 0 &&
-        !(await this.log.writtenElsewhere(id, journal, excludeLeaseOwner)) &&
-        (!beforeRecover || beforeRecover())
-      ) {
-        const res = await this.log.recover(id, {
-          eventsOnly: false,
-          excludeLeaseOwner,
-        });
-
-        return {events: res.events, history: res.history ?? []};
-      }
-
-      const saved = await this.log.read(id);
-      if (
-        journal.length === 0 ||
-        (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner))
-      )
-        return saved;
-      const {recovered, ...data} = recoverThread(saved, journal);
-      if (recovered) await save(data);
-      await this.clearJournal(id);
-
-      return data;
-    }
-
-    const [saved, journal] = await Promise.all([
+  async load(id: string): Promise<LoadedThread> {
+    const run = await this.log.runs.run(id);
+    // Before what's saved: when the turn ends meanwhile, its steps are in both rather than in neither.
+    const steps = await this.steps(id);
+    const [saved, version, size] = await Promise.all([
       this.log.read(id),
-      this.log.journal(id),
+      this.log.version(id),
+      this.log.size(id),
     ]);
 
-    // Another running copy of the app is writing this turn right now; show what's saved without closing it.
-    if (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner))
-      return saved;
-    const {recovered, ...data} = recoverThread(saved, journal);
-    if (recovered) await save(data);
-    if (journal.length) await this.clearJournal(id);
-
-    return data;
+    return {...foldThread(saved, steps), run, version, size};
   }
 
-  /**
-   * Like `load`, but skips reading and unpacking `history` when there's no journal to recover and the log supports
-   * reading events alone. Opening a thread to read it only needs events; history loads on demand when a turn starts.
-   * When the log supports `readEventsWithMeta`, reads events, journal, version, and size in a single round-trip.
-   */
+  /** As `load`, leaving out the history when that saves reading it, which is most of the time. */
   async loadEvents(
     id: string,
-    save: (data: ThreadData) => void | Promise<void> = data =>
-      this.write(id, data),
-    beforeRecover?: () => boolean,
-    excludeLeaseOwner?: string,
-  ): Promise<{
-    events: CoreEvent[];
-    history: History | null;
-    recovered: boolean;
-    deferredRecovery?: boolean;
-    version?: number;
-    size?: number;
-  }> {
-    if (this.log.readEventsWithMeta) {
-      const {events, journal, version, size} =
-        await this.log.readEventsWithMeta(id);
-
-      const leasedElsewhere =
-        journal.length > 0 &&
-        (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner));
-
-      if (journal.length === 0 || leasedElsewhere) {
-        return {
-          events,
-          history: null,
-          recovered: false,
-          ...(leasedElsewhere ? {deferredRecovery: true} : {}),
-          version,
-          size,
-        };
-      }
-
-      if (this.log.recover && (!beforeRecover || beforeRecover())) {
-        const res = await this.log.recover(id, {
-          eventsOnly: true,
-          excludeLeaseOwner,
-        });
-
-        return {
-          events: res.events,
-          history: res.history,
-          recovered: res.recovered,
-          ...(res.deferredRecovery ? {deferredRecovery: true} : {}),
-          version: res.version,
-          size: res.size,
-        };
-      }
-
-      const data = await this.load(id, save, beforeRecover, excludeLeaseOwner);
-
-      return {events: data.events, history: data.history, recovered: true};
-    }
-
-    const [journal, readResult] = await Promise.all([
-      this.log.journal(id),
-      this.log.readEvents
-        ? this.log.readEvents(id).then(events => ({events, history: null}))
-        : this.log
-            .read(id)
-            .then(saved => ({events: saved.events, history: saved.history})),
+  ): Promise<Omit<LoadedThread, 'history'> & {history: History | null}> {
+    if (!this.log.readEventsWithMeta) return this.load(id);
+    const [run, {events, journal, entries, version, size}] = await Promise.all([
+      this.log.runs.run(id),
+      this.log.readEventsWithMeta(id),
     ]);
 
-    const leasedElsewhere =
-      journal.length > 0 &&
-      (await this.log.writtenElsewhere(id, journal, excludeLeaseOwner));
+    const steps = entries ?? (await this.log.runs.entries(id));
+    if (steps.length > 0 || journal.length > 0 || turnOpen(events))
+      return this.load(id);
 
-    if (journal.length === 0 || leasedElsewhere) {
-      return {
-        events: readResult.events,
-        history: readResult.history,
-        recovered: false,
-        ...(leasedElsewhere ? {deferredRecovery: true} : {}),
-      };
-    }
+    return {events, history: null, run, version, size};
+  }
 
-    if (this.log.recover && (!beforeRecover || beforeRecover())) {
-      const res = await this.log.recover(id, {
-        eventsOnly: true,
-        excludeLeaseOwner,
-      });
+  /** The steps the saved conversation doesn't hold yet, from the log or from an app from before logs. */
+  private async steps(id: string): Promise<LogEntry[]> {
+    const entries = await this.log.runs.entries(id);
+    if (entries.length > 0) return entries;
+    const journal = await this.log.journal(id);
+    if (journal.length === 0) return [];
 
-      return {
-        events: res.events,
-        history: res.history,
-        recovered: res.recovered,
-        ...(res.deferredRecovery ? {deferredRecovery: true} : {}),
-        version: res.version,
-        size: res.size,
-      };
-    }
-
-    const data = await this.load(id, save, beforeRecover, excludeLeaseOwner);
-
-    return {events: data.events, history: data.history, recovered: true};
+    return seedEntries(await this.log.read(id), journal).entries;
   }
 
   /**
@@ -382,17 +262,17 @@ export class ThreadFiles {
     return all.filter(e => want.has(e.seq));
   }
 
-  /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
+  /** The thread's events with an open turn's steps, read only. */
   async peekEvents(id: string): Promise<CoreEvent[]> {
-    const journal = await this.log.journal(id);
-    if (journal.length === 0 && this.log.readEvents)
-      return this.log.readEvents(id);
-
-    return recoverThread(await this.log.read(id), journal).events;
+    return (await this.loadEvents(id)).events;
   }
 
-  /** The thread's history as saved, read only; a running turn's journal isn't replayed. */
+  /** The thread's history with an open turn's steps, read only. */
   async peekHistory(id: string): Promise<History> {
+    const steps = await this.steps(id);
+    if (steps.length > 0)
+      return foldThread(await this.log.read(id), steps).history;
+
     return this.log.readHistory
       ? this.log.readHistory(id)
       : (await this.log.read(id)).history;
@@ -414,55 +294,23 @@ export class ThreadFiles {
   }
 
   /** Saves the whole thread, atomically. */
-  async write(id: string, data: ThreadData): Promise<void> {
-    await this.log.write(id, data);
-  }
-
-  /** Saves a running turn's progress, kept before it returns. */
-  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    await this.log.appendJournal(id, entry);
-  }
-
-  /**
-   * Acquires or renews an expiring write lease on thread `id` for this host. Returns `true` when this host holds the
-   * lease (or when the backend doesn't use leases); `false` when another host holds an unexpired lease.
-   */
-  async acquireLease(
+  async write(
     id: string,
-    owner: string,
-    ttlMs: number,
-  ): Promise<boolean> {
-    if (!this.log.acquireLease) return true;
-
-    return this.log.acquireLease(id, owner, ttlMs);
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    await this.log.write(id, data, writer);
   }
 
-  /** Releases this host's write lease on thread `id`. */
-  async releaseLease(id: string, owner: string): Promise<void> {
-    await this.log.releaseLease?.(id, owner);
+  /** Which host runs the thread now, or null. */
+  async runningHost(id: string): Promise<string | null> {
+    if (this.log.leaseOwner) return this.log.leaseOwner(id);
+    const run = await this.log.runs.run(id);
+
+    return run && isLive(run, Date.now()) ? hostOf(run.owner!) : null;
   }
 
-  /** Releases all write leases held by `owner` (used at boot on single-writer hosts to reclaim stale leases). */
-  async releaseOwnerLeases(owner: string): Promise<void> {
-    await this.log.releaseOwnerLeases?.(owner);
-  }
-
-  /** Current unexpired lease holder for `id`, or `null`. */
-  async leaseOwner(id: string): Promise<string | null> {
-    return (await this.log.leaseOwner?.(id)) ?? null;
-  }
-
-  /** Current unexpired lease holder and remaining TTL in ms for `id`, or `null`. */
-  async leaseInfo(
-    id: string,
-  ): Promise<{owner: string; remainingMs: number} | null> {
-    if (this.log.leaseInfo) return this.log.leaseInfo(id);
-    const owner = await this.leaseOwner(id);
-
-    return owner ? {owner, remainingMs: 5_000} : null;
-  }
-
-  async clearJournal(id: string): Promise<void> {
+  private async clearJournal(id: string): Promise<void> {
     await this.log.clearJournal(id);
   }
 
@@ -531,21 +379,17 @@ export class ThreadFiles {
   }
 
   /**
-   * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
-   * as they are (nothing is recovered), and its folders.
+   * Everything stored for a thread, for exporting it: its conversation, an open turn's steps included, and its folders.
    */
   async sources(
     id: string,
   ): Promise<ThreadDirs & {saved: ThreadData; journal: JournalEntry[]}> {
     this.flushAgentSaves(this.agentsDir(id));
-    const [saved, journal] = await Promise.all([
-      this.log.read(id),
-      this.log.journal(id),
-    ]);
+    const {history, events} = await this.load(id);
 
     return {
-      saved,
-      journal,
+      saved: {history, events},
+      journal: [],
       ...this.dirs(id),
     };
   }
