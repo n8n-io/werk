@@ -684,7 +684,7 @@ export function BoardPage({
                                   disabled={isBusy}
                                   title="Pause: nothing new starts until you resume"
                                   aria-label="Pause task"
-                                  className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                                  className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
                                 >
                                   <PauseIcon size={12} />
                                 </button>
