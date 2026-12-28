@@ -234,7 +234,7 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          npm install -g --prefix "$RUNNER_TEMP/werk" "out/werk-cli-$VERSION.tgz"
+          npm install -g --prefix "$RUNNER_TEMP/werk" "./out/werk-cli-$VERSION.tgz"
           "$RUNNER_TEMP/werk/bin/loop" --help
           node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/werk/bin/werk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
