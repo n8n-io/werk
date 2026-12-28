@@ -743,16 +743,31 @@ export function threadHandlers(
         ...userTyped(typed, intent),
       };
 
-      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else await ctx.startTurn(threadId, message);
+      if (ctx.gitQueue.holds(threadId)) {
+        const queuedId = ctx.queue.add(threadId, {
+          ...message,
+          ...(created ? {telemetryIsNewThread: true} : {}),
+        });
 
-      ctx.trackMessageSent?.(threadId, {
-        delivery: 'send',
-        intent,
-        typed: Boolean(typed && !intent),
-        isNewThread: created,
-        hasAttachments: saved.length > 0,
-      });
+        if (queuedId) {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'queue',
+            intent,
+            typed: Boolean(typed && !intent),
+            isNewThread: created,
+            hasAttachments: saved.length > 0,
+          });
+        }
+      } else {
+        await ctx.startTurn(threadId, message);
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'send',
+          intent,
+          typed: Boolean(typed && !intent),
+          isNewThread: created,
+          hasAttachments: saved.length > 0,
+        });
+      }
 
       if (!intent && ctx.bots?.ofThread(threadId)) {
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
@@ -801,30 +816,26 @@ export function threadHandlers(
         requestedMode ??
         (ctx.bots.ofThread(threadId) ? 'steer' : settings.messageWhileRunning);
 
-      const delivery =
-        id && mode === 'steer'
-          ? 'steer'
-          : id && mode === 'interrupt'
-            ? 'interrupt'
-            : id
-              ? 'queue'
-              : 'send';
+      if (id) {
+        let delivery: 'queue' | 'steer' | 'interrupt' | 'send' = 'queue';
 
-      if (id && mode === 'steer') ctx.queue.steer(threadId, id);
-      else if (id && mode === 'interrupt') {
-        if (ctx.threads.running(threadId)) {
-          ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
+        if (mode === 'steer') {
+          delivery = ctx.queue.steer(threadId, id);
+        } else if (mode === 'interrupt') {
+          if (ctx.threads.running(threadId)) {
+            ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
+          }
+
+          delivery = ctx.queue.sendNow(threadId, id);
         }
 
-        ctx.queue.sendNow(threadId, id);
+        ctx.trackMessageSent?.(threadId, {
+          delivery,
+          intent,
+          typed: Boolean(typed && !intent),
+          hasAttachments: saved.length > 0,
+        });
       }
-
-      ctx.trackMessageSent?.(threadId, {
-        delivery,
-        intent,
-        typed: Boolean(typed && !intent),
-        hasAttachments: saved.length > 0,
-      });
     },
 
     queuedMessage(threadId, id, action) {
@@ -956,7 +967,7 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async messageThread(threadId, {text, attachments, intent, typed}) {
+    async messageThread(threadId, {text, attachments, intent, typed, source}) {
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
@@ -966,18 +977,33 @@ export function threadHandlers(
         attachments: saveAttachments(threadId, prepared),
         ...(intent ? {intent} : {}),
         ...userTyped(typed, intent),
+        ...(source ? {telemetrySource: source} : {}),
       };
 
       await claim(threadId);
-      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else await ctx.startTurn(threadId, message);
 
-      ctx.trackMessageSent?.(threadId, {
-        delivery: 'send',
-        intent,
-        typed: Boolean(typed && !intent),
-        hasAttachments: message.attachments.length > 0,
-      });
+      if (ctx.gitQueue.holds(threadId)) {
+        const queuedId = ctx.queue.add(threadId, message);
+
+        if (queuedId) {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'queue',
+            intent,
+            typed: Boolean(typed && !intent),
+            explicitSource: source,
+            hasAttachments: message.attachments.length > 0,
+          });
+        }
+      } else {
+        await ctx.startTurn(threadId, message);
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'send',
+          intent,
+          typed: Boolean(typed && !intent),
+          explicitSource: source,
+          hasAttachments: message.attachments.length > 0,
+        });
+      }
 
       if (!intent && ctx.bots?.ofThread(threadId)) {
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
@@ -1065,17 +1091,29 @@ export function threadHandlers(
         attachments: saved,
         firstTurn,
         telemetrySource: 'cli' as const,
+        telemetryIsNewThread: true,
       };
 
-      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else await ctx.startTurn(threadId, message);
+      if (ctx.gitQueue.holds(threadId)) {
+        const queuedId = ctx.queue.add(threadId, message);
 
-      ctx.trackMessageSent?.(threadId, {
-        delivery: 'send',
-        explicitSource: 'cli',
-        isNewThread: true,
-        hasAttachments: saved.length > 0,
-      });
+        if (queuedId) {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'queue',
+            explicitSource: 'cli',
+            isNewThread: true,
+            hasAttachments: saved.length > 0,
+          });
+        }
+      } else {
+        await ctx.startTurn(threadId, message);
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'send',
+          explicitSource: 'cli',
+          isNewThread: true,
+          hasAttachments: saved.length > 0,
+        });
+      }
 
       if (autoTitle !== false && text.trim()) void retitle(threadId, text);
 

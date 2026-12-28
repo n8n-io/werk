@@ -153,17 +153,18 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
 
       store.updateCloud(projectId, {setupThreadId: thread.id});
       ctx.activate(projectId, thread.id);
-      ctx.trackMessageSent?.(thread.id, {
-        delivery: 'send',
-        explicitSource: 'system',
-        isNewThread: true,
-      });
-
       void ctx
         .startTurn(thread.id, {
           text: SETUP_PROMPT,
           attachments: [],
           telemetrySource: 'system',
+        })
+        .then(() => {
+          ctx.trackMessageSent?.(thread.id, {
+            delivery: 'send',
+            explicitSource: 'system',
+            isNewThread: true,
+          });
         })
         .catch(err => console.error('Cloud setup turn failed:', err));
     },

@@ -26,6 +26,8 @@ export type OutgoingMessage = Pick<
   firstTurn?: Pick<StartThreadInput, 'maxSteps' | 'observeOnFinish'>;
   /** Explicit telemetry source when not uniquely determined by intent/external (e.g. 'cli', 'system', 'agent'). */
   telemetrySource?: MessageSource;
+  /** Internal: set when the message creates a new thread, for immediate-dispatch telemetry. */
+  telemetryIsNewThread?: boolean;
 };
 
 export interface BotQueueState {
@@ -44,7 +46,11 @@ export interface MessageQueueDeps {
   /** True when the thread is archived (or no longer exists): bot queues never auto-drain into archived threads. */
   archived?(threadId: string): boolean;
   /** Starts a turn with the message; throws when the thread can't run one. */
-  start(threadId: string, message: OutgoingMessage): void;
+  start(
+    threadId: string,
+    message: OutgoingMessage,
+    opts?: {fromQueue?: boolean},
+  ): void;
   /** Hands the message to the running turn; false when no turn is running. */
   steer(threadId: string, message: OutgoingMessage): boolean;
   /** Withdraws the nth message handed to the running turn; false when the turn already took it. */
@@ -174,7 +180,7 @@ export class MessageQueue {
       !regularWaiting
     ) {
       this.noteActivity(threadId);
-      this.deps.start(threadId, message);
+      this.deps.start(threadId, message, {fromQueue: false});
 
       return null;
     }
@@ -393,16 +399,27 @@ export class MessageQueue {
    * Sends the message as the next turn, stopping the running one first. A message still waiting to steer the turn can
    * go out this way too: if the turn takes it before it stops, it's gone from the queue and nothing more is sent.
    */
-  sendNow(threadId: string, id: string): void {
+  sendNow(threadId: string, id: string): 'interrupt' | 'send' | 'queue' {
     const q = this.threads.get(threadId);
     const message = q?.messages.find(m => m.id === id);
-    if (!q || !message || message.interrupting) return;
+    if (!q || !message || message.interrupting) return 'queue';
+
     if (this.deps.running(threadId)) {
       q.sendNext = id;
       message.interrupting = true;
       this.changed(threadId);
       this.deps.cancel(threadId);
-    } else if (!this.deps.held(threadId)) this.send(threadId, id);
+
+      return 'interrupt';
+    }
+
+    if (!this.deps.held(threadId)) {
+      this.send(threadId, id);
+
+      return 'send';
+    }
+
+    return 'queue';
   }
 
   /** Sends the first waiting message once the git change that held the thread's messages has run. */
@@ -414,20 +431,24 @@ export class MessageQueue {
   }
 
   /** Hands the message to the running turn; with no turn running, it simply goes out. */
-  steer(threadId: string, id: string): void {
+  steer(
+    threadId: string,
+    id: string,
+  ): 'steer' | 'interrupt' | 'send' | 'queue' {
     const message = this.list(threadId).find(m => m.id === id);
-    if (!message || message.steering) return;
+    if (!message || message.steering) return 'queue';
 
-    if (this.deps.held(threadId) && !this.deps.running(threadId)) return;
+    if (this.deps.held(threadId) && !this.deps.running(threadId))
+      return 'queue';
 
     if (!this.deps.running(threadId) || !this.deps.steer(threadId, message)) {
-      this.sendNow(threadId, id);
-
-      return;
+      return this.sendNow(threadId, id);
     }
 
     message.steering = true;
     this.changed(threadId);
+
+    return 'steer';
   }
 
   /** Takes back a message handed to the running turn, if the turn hasn't read it yet; it goes back to waiting. */

@@ -325,18 +325,27 @@ function queueStagePrompt(
   isNewThread = false,
 ): void {
   if (!text) return;
+  const explicitSource = intent ? undefined : ('board' as const);
   const queuedId = ctx.queue.add(
     threadId,
-    {text, attachments: [], ...(intent && {intent})},
+    {
+      text,
+      attachments: [],
+      ...(intent && {intent}),
+      ...(explicitSource && {telemetrySource: explicitSource}),
+      ...(isNewThread && {telemetryIsNewThread: true}),
+    },
     {hold: ctx.threads.lastTurnStatus(threadId) === 'context-full'},
   );
 
-  ctx.trackMessageSent?.(threadId, {
-    delivery: queuedId ? 'queue' : 'send',
-    intent,
-    explicitSource: intent ? undefined : 'board',
-    isNewThread,
-  });
+  if (queuedId) {
+    ctx.trackMessageSent?.(threadId, {
+      delivery: 'queue',
+      intent,
+      explicitSource,
+      isNewThread,
+    });
+  }
 }
 
 const MAX_BOT_NAME_LENGTH = 60;

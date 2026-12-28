@@ -50,6 +50,12 @@ describe('message-telemetry classification helpers', () => {
       'review',
     );
 
+    // Review threads in bot projects still resolve to 'review', not 'bot'
+    assert.equal(
+      resolveThreadType({reviewOf: 'parent-1'} as never, true),
+      'review',
+    );
+
     assert.equal(
       resolveThreadType(
         {board: {stageId: 'todo', status: 'working', updatedAt: 1}} as never,
@@ -250,8 +256,22 @@ describe('host message_sent & thread_created telemetry integration', () => {
         host.context.threads,
       );
 
+      const origLiveSession = host.context.threads.liveSession.bind(
+        host.context.threads,
+      );
+
       host.context.threads.running = (id: string) =>
         id === firstThreadId ? true : origRunning(id);
+
+      // Stub liveSession.steer returning true for the first steer, false for the fallback steer
+      let allowSteer = true;
+      host.context.threads.liveSession = (id: string) =>
+        id === firstThreadId
+          ? ({
+              steer: () => allowSteer,
+              cancel: async () => {},
+            } as never)
+          : origLiveSession(id);
 
       await host.handlers.queueMessage({
         text: 'Queued follow-up',
@@ -267,6 +287,15 @@ describe('host message_sent & thread_created telemetry integration', () => {
         typed: true,
       });
 
+      // When liveSession rejects steer, queue falls back to interrupt and reports delivery: 'interrupt'
+      allowSteer = false;
+      await host.handlers.queueMessage({
+        text: 'Failed steer falls back to interrupt',
+        attachments: [],
+        mode: 'steer',
+        typed: true,
+      });
+
       await host.handlers.queueMessage({
         text: 'Interrupt now',
         attachments: [],
@@ -274,6 +303,7 @@ describe('host message_sent & thread_created telemetry integration', () => {
       });
 
       host.context.threads.running = origRunning;
+      host.context.threads.liveSession = origLiveSession;
 
       // 4. Direct messageThread (e.g. from bot edit page or workspace action, not typed)
       await host.handlers.messageThread(firstThreadId, {
@@ -281,11 +311,17 @@ describe('host message_sent & thread_created telemetry integration', () => {
         attachments: [],
       });
 
-      // 5. CLI startThread
-      await host.handlers.startThread({
+      // 5. CLI startThread and CLI follow-up messageThread
+      const cliThreadId = await host.handlers.startThread({
         projectId: project.id,
         text: 'Started from CLI',
         attachments: [],
+      });
+
+      await host.handlers.messageThread(cliThreadId, {
+        text: 'CLI follow-up',
+        attachments: [],
+        source: 'cli',
       });
 
       // 6. Bot conversation: user message to bot has source='user', thread_type='bot'
@@ -303,12 +339,41 @@ describe('host message_sent & thread_created telemetry integration', () => {
         typed: true,
       });
 
-      // 7. Mod external delivery to bot thread
+      // 7. Mod external delivery to bot thread (async startTurn; flush microtasks)
       host.context.bots.deliver(bot.threadId, {
         text: 'Slack message',
         attachments: [],
         external: {modId: 'slack-bridge'},
       });
+
+      // 7b. Rejected startTurn (e.g. lease held elsewhere) must NOT emit message_sent
+      const origStartTurn = host.context.startTurn.bind(host.context);
+
+      host.context.startTurn = async () => {
+        throw new Error('Thread lease held by another device');
+      };
+
+      host.context.bots.deliver(bot.threadId, {
+        text: 'Rejected message',
+        attachments: [],
+        external: {modId: 'slack-bridge'},
+      });
+
+      await new Promise(r => setImmediate(r));
+      host.context.startTurn = origStartTurn;
+
+      // 7c. Message held by Git queue reports delivery: 'queue' (not 'send')
+      const origHolds = host.context.gitQueue.holds.bind(host.context.gitQueue);
+      host.context.gitQueue.holds = (id: string) =>
+        id === firstThreadId ? true : origHolds(id);
+
+      await host.handlers.messageThread(firstThreadId, {
+        text: 'Waiting for git',
+        attachments: [],
+        typed: true,
+      });
+
+      host.context.gitQueue.holds = origHolds;
 
       // 8. Board card creation
       await host.handlers.updateSettings({
@@ -320,6 +385,8 @@ describe('host message_sent & thread_created telemetry integration', () => {
         title: 'Board card',
         prompt: 'Do the board task',
       });
+
+      await new Promise(r => setImmediate(r));
 
       // 9. Named project creation creates pinned empty thread with source='system'
       await host.handlers.saveWorkspaceGroup(
@@ -377,6 +444,15 @@ describe('host message_sent & thread_created telemetry integration', () => {
         {
           source: 'user',
           delivery: 'interrupt',
+          input_method: 'composer_typed',
+          thread_type: 'standard',
+          intent_kind: 'none',
+          is_new_thread: false,
+          has_attachments: false,
+        },
+        {
+          source: 'user',
+          delivery: 'interrupt',
           input_method: 'ui_action',
           thread_type: 'standard',
           intent_kind: 'none',
@@ -402,6 +478,15 @@ describe('host message_sent & thread_created telemetry integration', () => {
           has_attachments: false,
         },
         {
+          source: 'cli',
+          delivery: 'send',
+          input_method: 'cli',
+          thread_type: 'standard',
+          intent_kind: 'none',
+          is_new_thread: false,
+          has_attachments: false,
+        },
+        {
           source: 'user',
           delivery: 'send',
           input_method: 'composer_typed',
@@ -415,6 +500,15 @@ describe('host message_sent & thread_created telemetry integration', () => {
           delivery: 'send',
           input_method: 'automated',
           thread_type: 'bot',
+          intent_kind: 'none',
+          is_new_thread: false,
+          has_attachments: false,
+        },
+        {
+          source: 'user',
+          delivery: 'queue',
+          input_method: 'composer_typed',
+          thread_type: 'standard',
           intent_kind: 'none',
           is_new_thread: false,
           has_attachments: false,

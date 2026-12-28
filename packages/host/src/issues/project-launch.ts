@@ -171,13 +171,24 @@ export function projectLauncher(
             }),
           ].join('\n');
 
-          const message = {text, attachments: []};
-          if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-          else await ctx.startTurn(threadId, message);
-          ctx.trackMessageSent?.(threadId, {
-            delivery: 'send',
-            isNewThread: true,
-          });
+          const message = {text, attachments: [], telemetryIsNewThread: true};
+
+          if (ctx.gitQueue.holds(threadId)) {
+            const queuedId = ctx.queue.add(threadId, message);
+
+            if (queuedId) {
+              ctx.trackMessageSent?.(threadId, {
+                delivery: 'queue',
+                isNewThread: true,
+              });
+            }
+          } else {
+            await ctx.startTurn(threadId, message);
+            ctx.trackMessageSent?.(threadId, {
+              delivery: 'send',
+              isNewThread: true,
+            });
+          }
 
           results.push({issueId, threadId});
         } catch (err) {

@@ -13,8 +13,8 @@ export function resolveThreadType(
   meta: ThreadMeta | undefined,
   isBot: boolean,
 ): MessageThreadType {
-  if (isBot) return 'bot';
   if (meta?.reviewOf) return 'review';
+  if (isBot) return 'bot';
   if (meta?.board) return 'board';
 
   return 'standard';

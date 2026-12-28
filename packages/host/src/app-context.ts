@@ -1392,10 +1392,24 @@ export class AppContext {
 
         return !meta || Boolean(meta.archivedAt);
       },
-      start: (threadId, message) => {
-        void this.startTurn(threadId, message).catch(err =>
-          console.error('Session error:', err),
-        );
+      start: (threadId, message, opts) => {
+        void this.startTurn(threadId, message)
+          .then(() => {
+            // Immediate dispatch via queue.add (not previously queued) is tracked only once startTurn accepts it.
+            if (opts?.fromQueue === false) {
+              this.trackMessageSent(threadId, {
+                delivery: 'send',
+                intent: message.intent,
+                external: message.external,
+                typed: message.typed,
+                edited: message.edited,
+                explicitSource: message.telemetrySource,
+                isNewThread: message.telemetryIsNewThread,
+                hasAttachments: message.attachments.length > 0,
+              });
+            }
+          })
+          .catch(err => console.error('Session error:', err));
       },
       steer: (threadId, {text, attachments, intent}) =>
         this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??

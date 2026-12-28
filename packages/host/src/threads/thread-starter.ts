@@ -582,15 +582,29 @@ export function threadStarterHost(
         };
 
         // A git change waiting to run in its place goes first; the message waits for it.
-        if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
-        else await ctx.startTurn(thread.id, message);
+        if (ctx.gitQueue.holds(thread.id)) {
+          const queuedId = ctx.queue.add(thread.id, {
+            ...message,
+            telemetryIsNewThread: true,
+          });
 
-        ctx.trackMessageSent?.(thread.id, {
-          delivery: 'send',
-          intent: message.intent,
-          explicitSource: source,
-          isNewThread: true,
-        });
+          if (queuedId) {
+            ctx.trackMessageSent?.(thread.id, {
+              delivery: 'queue',
+              intent: message.intent,
+              explicitSource: source,
+              isNewThread: true,
+            });
+          }
+        } else {
+          await ctx.startTurn(thread.id, message);
+          ctx.trackMessageSent?.(thread.id, {
+            delivery: 'send',
+            intent: message.intent,
+            explicitSource: source,
+            isNewThread: true,
+          });
+        }
       } catch (err) {
         if (threadId) {
           ctx.threads.discard(threadId);
@@ -752,10 +766,12 @@ export function threadStarterHost(
         ? ctx.queue.addBotMessage(threadId, message)
         : ctx.queue.add(threadId, message);
 
-      ctx.trackMessageSent?.(threadId, {
-        delivery: queuedId ? 'queue' : 'send',
-        intent: message.intent,
-      });
+      if (queuedId) {
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'queue',
+          intent: message.intent,
+        });
+      }
 
       if (bot && t.board) {
         const prevReview = t.board.botReview;

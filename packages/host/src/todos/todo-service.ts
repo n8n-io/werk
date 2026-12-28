@@ -1177,14 +1177,20 @@ export class TodoService {
 
     const queuedId = this.ctx.queue.add(
       thread.id,
-      {text: promptParts.join('\n'), attachments: []},
+      {
+        text: promptParts.join('\n'),
+        attachments: [],
+        telemetryIsNewThread: true,
+      },
       {hold: this.ctx.threads.lastTurnStatus(thread.id) === 'context-full'},
     );
 
-    this.ctx.trackMessageSent?.(thread.id, {
-      delivery: queuedId ? 'queue' : 'send',
-      isNewThread: true,
-    });
+    if (queuedId) {
+      this.ctx.trackMessageSent?.(thread.id, {
+        delivery: 'queue',
+        isNewThread: true,
+      });
+    }
 
     this.emitChanged();
 
@@ -1200,17 +1206,19 @@ export class TodoService {
 
     const queuedId = this.ctx.queue.add(
       item.thread.id,
-      {text, attachments: []},
+      {text, attachments: [], typed: true},
       {
         hold:
           this.ctx.threads.lastTurnStatus(item.thread.id) === 'context-full',
       },
     );
 
-    this.ctx.trackMessageSent?.(item.thread.id, {
-      delivery: queuedId ? 'queue' : 'send',
-      typed: true,
-    });
+    if (queuedId) {
+      this.ctx.trackMessageSent?.(item.thread.id, {
+        delivery: 'queue',
+        typed: true,
+      });
+    }
 
     this.emitChanged();
 
