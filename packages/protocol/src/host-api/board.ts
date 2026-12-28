@@ -106,7 +106,6 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'prepare',
     name: 'Prepare',
-    summary: 'Reproduces the bug or gathers context, then plans the change.',
     prompt: [
       'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
       '',
@@ -121,7 +120,6 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'build',
     name: 'Build',
-    summary: 'Makes the change and tests it.',
     prompt: [
       'Build the fix or feature end to end using the baseline evidence and approach from Prepare. Fix the underlying invariant rather than adding call-site band-aids, reuse existing codebase patterns instead of duplicating logic, remove superseded or dead code paths, and avoid speculative abstractions or unrelated edits.',
       '',
@@ -132,7 +130,6 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'proof',
     name: 'Proof',
-    summary: 'Shows that it works, with before and after from the running app.',
     prompt: [
       'Collect authentic, verifiable before/after proof for human review: real running-app recordings or screenshots, exact repro commands with raw outputs, benchmarks, and test/check results. Visual proof is essential for the end user to agree that the change actually fixes their issue.',
       '',
@@ -147,7 +144,6 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   {
     id: 'prepare-pr',
     name: 'Prepare PR',
-    summary: 'Opens the pull request and gets checks and reviews green.',
     prompt: [
       'Prepare the pull request, publish the proof artifacts so reviewers can inspect them outside n8n Werk, and shepherd the PR until CI and reviews are green.',
       '',
@@ -161,13 +157,22 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
   },
 ];
 
+/** What the preset's stages do, kept apart from summaries people write: it only holds while a stage's prompt is the preset's. */
+const PRESET_SUMMARIES: Readonly<Record<string, string>> = {
+  prepare: 'Reproduces the bug or gathers context, then plans the change.',
+  build: 'Makes the change and tests it.',
+  proof: 'Shows that it works, with before and after from the running app.',
+  'prepare-pr': 'Opens the pull request and gets checks and reviews green.',
+};
+
 /** What happens in a stage, in a line: its own summary, the preset's while its prompt is unchanged, or how its prompt starts. */
 export function stageSummary(
   stage: Pick<BoardStage, 'id' | 'summary' | 'prompt'>,
 ): string {
   if (stage.summary) return stage.summary;
   const preset = DEFAULT_BOARD_STAGES.find(s => s.id === stage.id);
-  if (preset?.summary && preset.prompt === stage.prompt) return preset.summary;
+  const summary = PRESET_SUMMARIES[stage.id];
+  if (summary && preset?.prompt === stage.prompt) return summary;
 
   const [first = ''] = stage.prompt.trim().split(/(?<=[.!?])\s|\n/, 1);
 

@@ -138,3 +138,27 @@ export function timelineOf(view: FlowItemView): TimelineEntry[] {
     })),
   ].sort((a, b) => a.at - b.at);
 }
+
+/** The path a task took, in words and in order, for people who can't see it drawn. */
+export function pathText({
+  decisions,
+  stages,
+  item,
+}: Pick<FlowItemView, 'decisions' | 'stages'> & {
+  item: Pick<FlowItemView['item'], 'stageId'>;
+}): string[] {
+  const at = (id: string) => stages.findIndex(s => s.id === id);
+
+  return [
+    ...decisions.map(({from, to}) => {
+      const name = nameOf(stages, from);
+      if (to === null) return `Finished after ${name}`;
+      if (to === from) return `Stayed in ${name} for more evidence`;
+
+      return at(to) < at(from)
+        ? `Sent back from ${name} to ${nameOf(stages, to)}`
+        : `Moved from ${name} to ${nameOf(stages, to)}`;
+    }),
+    `Now in ${nameOf(stages, item.stageId)}`,
+  ];
+}

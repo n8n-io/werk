@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-  backArc,
   layoutSteps,
   pathOf,
+  sideArc,
   STEP_GAP,
 } from '../src/renderer/src/features/board/flow-layout.ts';
 
@@ -15,14 +15,14 @@ const move = (from: string, to: string | null, outcome = 'continue') => ({
 });
 
 test('steps stack without overlapping, and grow with the tasks on them', () => {
-  const {boxes, height} = layoutSteps([0, 2, 9]);
+  const {boxes, height} = layoutSteps([{cards: 0}, {cards: 2}, {cards: 9}]);
 
   assert.equal(boxes[1]!.top, boxes[0]!.height + STEP_GAP);
   assert.equal(boxes[2]!.top, boxes[1]!.top + boxes[1]!.height + STEP_GAP);
   assert.ok(boxes[1]!.height > boxes[0]!.height);
   assert.equal(height, boxes[2]!.top + boxes[2]!.height);
   // Past the ones shown, more tasks are a count on one line.
-  assert.equal(boxes[2]!.height, layoutSteps([4]).boxes[0]!.height);
+  assert.equal(boxes[2]!.height, layoutSteps([{cards: 4}]).boxes[0]!.height);
 });
 
 test('no steps take no room', () => {
@@ -67,5 +67,21 @@ test('arcs back from one step keep apart', () => {
     {top: 116, height: 64},
   ];
 
-  assert.notEqual(backArc(b!, a!, 0), backArc(b!, a!, 1));
+  assert.notEqual(sideArc(b!, a!, 0), sideArc(b!, a!, 1));
+});
+
+test('a step that lists all its tasks makes room for each of them', () => {
+  const height = (cards: number, all?: boolean) =>
+    layoutSteps([{cards, all}]).boxes[0]!.height;
+
+  const row = height(2) - height(1);
+  assert.equal(height(9, true) - height(9), 6 * row);
+  assert.equal(height(2, true), height(2));
+});
+
+test('an arc ends at the step it goes to, whether that is above or below', () => {
+  const upper = {top: 0, height: 76};
+  const lower = {top: 256, height: 76};
+  assert.match(sideArc(lower, upper, 0), /^M0 294 .* V48 .* 38 H-6$/);
+  assert.match(sideArc(upper, lower, 0), /^M0 38 .* V284 .* 294 H-6$/);
 });

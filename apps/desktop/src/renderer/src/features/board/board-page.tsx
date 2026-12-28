@@ -65,37 +65,7 @@ import {FlowSettings} from './flow-settings';
 import {needsUser} from './flow-text';
 import {FlowView} from './flow-view';
 import {NewTaskPopover} from './new-task-popover';
-
-const BOARD_EVENTS = new Set([
-  'board.stage.entered',
-  'board.stage.finished',
-  'board.stage.left',
-  'board.sent_back',
-]);
-
-/** Bots that have at least one enabled trigger listening to this project + stage. */
-function botsForStage(
-  bots: readonly Bot[],
-  workspaceId: string,
-  stageId: string,
-): Bot[] {
-  return bots.filter(bot =>
-    (bot.triggers ?? []).some(t => {
-      if (
-        !t.enabled ||
-        t.when.source !== 'loop' ||
-        !BOARD_EVENTS.has(t.when.event)
-      )
-        return false;
-      const projects = t.when.match?.project;
-      if (projects?.length && !projects.includes(workspaceId)) return false;
-      const stages = t.when.match?.stage;
-      if (stages?.length && !stages.includes(stageId)) return false;
-
-      return true;
-    }),
-  );
-}
+import {botsForStage, reviewersOf} from './stage-bots';
 
 const MAX_TASK_TITLE_LENGTH = 100;
 
@@ -598,7 +568,7 @@ export function BoardPage({
         <FlowView
           steps={stages.map(stage => ({
             stage,
-            reviewers: botsForStage(bots, project.id, stage.id),
+            reviewers: reviewersOf(bots, project.id, stage.id),
             cards: byStage.get(stage.id) ?? [],
           }))}
           evaluatorName={

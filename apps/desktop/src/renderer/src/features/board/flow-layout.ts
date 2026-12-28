@@ -13,16 +13,20 @@ export interface StepBox {
   height: number;
 }
 
-/** Where each step goes, top to bottom, given how many tasks sit on it. */
-export function layoutSteps(cardCounts: readonly number[]): {
+/** Where each step goes, top to bottom, given how many tasks sit on it and whether all of them are listed. */
+export function layoutSteps(steps: readonly {cards: number; all?: boolean}[]): {
   boxes: StepBox[];
   height: number;
 } {
   const boxes: StepBox[] = [];
   let top = 0;
 
-  for (const count of cardCounts) {
-    const rows = Math.min(count, SHOWN_CARDS) + (count > SHOWN_CARDS ? 1 : 0);
+  for (const {cards, all} of steps) {
+    // Past the ones shown, one more line says how many there are, or takes them away again.
+    const rows =
+      (all ? cards : Math.min(cards, SHOWN_CARDS)) +
+      (cards > SHOWN_CARDS ? 1 : 0);
+
     const height = HEAD_HEIGHT + (rows > 0 ? rows * CARD_HEIGHT + 6 : 0);
     boxes.push({top, height});
     top += height + STEP_GAP;
@@ -61,11 +65,15 @@ export function pathOf(
   return [...moves.values()];
 }
 
-/** An arc on the left of the steps, from the middle of one box to the middle of an earlier one. */
-export function backArc(from: StepBox, to: StepBox, lane: number): string {
-  const y1 = from.top + from.height / 2;
-  const y2 = to.top + to.height / 2;
+/** An arc on the left of the steps, from the middle of one box to the middle of another. */
+export function sideArc(from: StepBox, to: StepBox, lane: number): string {
+  // A few lines can meet at one step: each gets an end of its own.
+  const shift = (lane % 3) * 10;
+  const y1 = from.top + from.height / 2 + shift;
+  const y2 = to.top + to.height / 2 + shift;
   const x = -18 - lane * 16;
 
-  return `M0 ${y1} H${x + 10} Q${x} ${y1} ${x} ${y1 - 10} V${y2 + 10} Q${x} ${y2} ${x + 10} ${y2} H-6`;
+  const turn = y2 > y1 ? 10 : -10;
+
+  return `M0 ${y1} H${x + 10} Q${x} ${y1} ${x} ${y1 + turn} V${y2 - turn} Q${x} ${y2} ${x + 10} ${y2} H-6`;
 }

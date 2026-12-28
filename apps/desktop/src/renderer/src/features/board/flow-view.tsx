@@ -11,18 +11,20 @@ import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {
-  backArc,
   HEAD_HEIGHT,
   layoutSteps,
   pathOf,
   SHOWN_CARDS,
+  sideArc,
   STEP_GAP,
   STEP_WIDTH,
 } from './flow-layout';
-import {needsUser} from './flow-text';
+import {needsUser, pathText} from './flow-text';
 
 export interface FlowStepView {
   stage: BoardStage;
+  /** The board no longer has it; a task that started earlier still does. */
+  removed?: boolean;
   reviewers: Bot[];
   cards: ThreadSummary[];
 }
@@ -33,6 +35,24 @@ const CARD_TONE = {
   'sent-back': 'bg-danger',
   done: 'bg-muted-soft',
 } as const;
+
+/** The steps a task goes through, with what the board knows of each. One the board no longer has is only a name. */
+const stepsOf = (
+  stages: FlowItemView['stages'],
+  steps: FlowStepView[],
+): FlowStepView[] =>
+  stages.map(({id, name}) => {
+    const step = steps.find(s => s.stage.id === id);
+
+    return step
+      ? {...step, stage: {...step.stage, name}}
+      : {
+          stage: {id, name, prompt: '', gate: 'auto'},
+          removed: true,
+          reviewers: [],
+          cards: [],
+        };
+  });
 
 /** A board's steps as a drawing: what happens in each one, who reviews it, where a person decides, and where tasks are. */
 export function FlowView({
@@ -54,47 +74,81 @@ export function FlowView({
   /** Opens the question a task waits on. */
   onReview: (itemId: string) => void;
 }) {
-  const [traced, setTraced] = useState<ThreadSummary | null>(null);
-  const [view, setView] = useState<FlowItemView | null>(null);
-  const itemId = traced?.board?.flow?.itemId;
-  const now = steps.flatMap(s => s.cards).find(c => c.id === traced?.id);
-  const revision = now?.board?.flow?.revision;
+  // The task, not its thread: a thread taken off the board and sent again is another task.
+  const [itemId, setItemId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<FlowItemView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  const [listed, setListed] = useState<ReadonlySet<string>>(new Set());
+  const cards = steps.flatMap(s => s.cards);
+  const traced = itemId
+    ? cards.find(c => c.board?.flow?.itemId === itemId)
+    : undefined;
+
+  const tracedId = traced && itemId;
+  const revision = traced?.board?.flow?.revision;
 
   useEffect(() => {
-    if (!itemId) return;
+    if (!tracedId) return;
     let stale = false;
 
     host
-      .getFlowItem(itemId)
+      .getFlowItem(tracedId)
       .then(v => {
-        if (!stale) setView(v);
+        if (stale) return;
+        setLoaded(v);
+        setFailed(false);
       })
       .catch(() => {
-        if (!stale) setView(null);
+        if (!stale) setFailed(true);
       });
 
     return () => {
       stale = true;
     };
-  }, [itemId, revision]);
+  }, [tracedId, revision, tries]);
 
-  const ids = useMemo(() => steps.map(s => s.stage.id), [steps]);
+  const view = tracedId && loaded?.item.id === tracedId ? loaded : null;
+  // A task keeps the steps it started with, whatever the board looks like now.
+  const shown = useMemo(
+    () => (view ? stepsOf(view.stages, steps) : steps),
+    [view, steps],
+  );
+
+  const ids = useMemo(() => shown.map(s => s.stage.id), [shown]);
   const {boxes, height} = useMemo(
-    () => layoutSteps(steps.map(s => s.cards.length)),
-    [steps],
+    () =>
+      layoutSteps(
+        shown.map(s => ({
+          cards: s.cards.length,
+          all: listed.has(s.stage.id),
+        })),
+      ),
+    [shown, listed],
   );
 
   const path = useMemo(
-    () =>
-      traced && view?.item.id === itemId ? pathOf(view!.decisions, ids) : null,
-    [traced, view, itemId, ids],
+    () => (view ? pathOf(view.decisions, ids) : null),
+    [view, ids],
   );
 
   const moveOf = (from: string, to: string) =>
     path?.find(m => m.from === from && m.to === to);
 
-  const wentBack = (path ?? []).filter(m => m.back);
-  const tracked = steps.some(s => s.cards.some(c => c.board?.flow));
+  // Every move but the one to the next step goes around the side.
+  const around = (path ?? []).filter(
+    m => ids.indexOf(m.to) !== ids.indexOf(m.from) + 1,
+  );
+
+  const tracked = cards.some(c => c.board?.flow);
+
+  const toggleListed = (stageId: string) =>
+    setListed(now => {
+      const next = new Set(now);
+      if (!next.delete(stageId)) next.add(stageId);
+
+      return next;
+    });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-6 pt-3 pb-8">
@@ -104,7 +158,7 @@ export function FlowView({
             <span className="min-w-0 truncate">
               The path of <span className="text-ink">{traced.title}</span>
             </span>
-            {itemId && now?.board?.status === 'waiting' && (
+            {traced.board?.status === 'waiting' && itemId && (
               <Button type="button" size="sm" onClick={() => onReview(itemId)}>
                 Review
               </Button>
@@ -121,10 +175,39 @@ export function FlowView({
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => setTraced(null)}
+              onClick={() => setItemId(null)}
             >
               Show the whole flow
             </Button>
+            {failed && (
+              <span
+                role="alert"
+                className="flex items-center gap-1 text-danger"
+              >
+                Couldn’t load its path.
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setFailed(false);
+                    setTries(n => n + 1);
+                  }}
+                >
+                  Retry
+                </Button>
+              </span>
+            )}
+            {view && (
+              <ol
+                className="sr-only"
+                aria-label={`The path of ${traced.title}`}
+              >
+                {pathText(view).map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ol>
+            )}
           </>
         ) : (
           <span>
@@ -187,24 +270,28 @@ export function FlowView({
               />
             );
           })}
-          {wentBack.map((m, lane) => (
+          {around.map((m, lane) => (
             <path
               key={`${m.from}>${m.to}`}
-              d={backArc(
+              d={sideArc(
                 boxes[ids.indexOf(m.from)]!,
                 boxes[ids.indexOf(m.to)]!,
                 lane,
               )}
               fill="none"
-              markerEnd="url(#flow-back)"
-              className="stroke-danger stroke-2"
+              markerEnd={m.back ? 'url(#flow-back)' : 'url(#flow-on)'}
+              className={cn(
+                'stroke-2',
+                m.back ? 'stroke-danger' : 'stroke-muted-soft',
+              )}
             />
           ))}
         </svg>
 
-        {steps.map((step, i) => {
+        {shown.map((step, i) => {
           const box = boxes[i]!;
-          const {stage, reviewers, cards} = step;
+          const {stage, removed, reviewers, cards} = step;
+          const all = listed.has(stage.id);
           const next = boxes[i + 1];
           const visited =
             !path ||
@@ -219,12 +306,13 @@ export function FlowView({
                   openStepId === stage.id
                     ? 'border-ink'
                     : 'border-hairline hover:border-muted-soft',
-                  !visited && 'opacity-45',
+                  !visited && 'opacity-70',
                 )}
                 style={{top: box.top, height: box.height}}
               >
                 <button
                   type="button"
+                  disabled={removed}
                   onClick={() => onOpenStep(stage.id)}
                   className="flex w-full shrink-0 flex-col justify-center gap-0.5 px-3.5 text-left"
                   style={{height: HEAD_HEIGHT}}
@@ -233,18 +321,20 @@ export function FlowView({
                     {stage.name}
                   </span>
                   <span className="line-clamp-2 type-caption text-muted-ink">
-                    {stageSummary(stage)}
+                    {removed ? 'No longer on the board.' : stageSummary(stage)}
                   </span>
                 </button>
-                {cards.slice(0, SHOWN_CARDS).map(card => (
+                {(all ? cards : cards.slice(0, SHOWN_CARDS)).map(card => (
                   <button
                     key={card.id}
                     type="button"
                     aria-pressed={traced?.id === card.id}
                     onClick={() => {
                       // Only a tracked task has a path to show.
-                      if (!card.board?.flow) onOpenThread(card.id);
-                      else setTraced(traced?.id === card.id ? null : card);
+                      const id = card.board?.flow?.itemId;
+                      if (!id) return onOpenThread(card.id);
+                      setFailed(false);
+                      setItemId(id === itemId ? null : id);
                     }}
                     className={cn(
                       'mx-2 mb-1 flex h-[30px] shrink-0 items-center gap-2 rounded-(--radius-xs) px-2 text-left type-caption text-ink hover:bg-floor-hover',
@@ -276,9 +366,16 @@ export function FlowView({
                   </button>
                 ))}
                 {cards.length > SHOWN_CARDS && (
-                  <span className="px-4 type-caption text-muted-ink">
-                    and {cards.length - SHOWN_CARDS} more
-                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={all}
+                    onClick={() => toggleListed(stage.id)}
+                    className="mx-2 h-[30px] shrink-0 rounded-(--radius-xs) px-2 text-left type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                  >
+                    {all
+                      ? 'Show fewer'
+                      : `Show ${cards.length - SHOWN_CARDS} more`}
+                  </button>
                 )}
               </div>
 
@@ -304,7 +401,7 @@ export function FlowView({
               <div
                 className={cn(
                   'absolute flex items-center',
-                  !visited && 'opacity-45',
+                  !visited && 'opacity-70',
                 )}
                 style={{top: box.top, left: STEP_WIDTH, height: HEAD_HEIGHT}}
               >

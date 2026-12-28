@@ -12,6 +12,7 @@ import {
   questionOf,
   timelineOf,
   needsUser,
+  pathText,
 } from '../src/renderer/src/features/board/flow-text.ts';
 
 const stages = [
@@ -171,4 +172,35 @@ test('a task needs the user at a gate, and also when its agent stopped on a ques
   assert.equal(needsUser(card('waiting', 'working')), true);
   assert.equal(needsUser(card('running', 'working')), false);
   assert.equal(needsUser(card('idle', 'sent-back')), false);
+});
+
+test('a path reads in order, with every time work went back', () => {
+  const go = (from: string, to: string | null) => ({from, to}) as FlowDecision;
+
+  assert.deepEqual(
+    pathText({
+      stages,
+      item: {stageId: 'pr'},
+      decisions: [
+        go('build', 'pr'),
+        go('pr', 'build'),
+        go('build', 'proof'),
+        go('proof', 'proof'),
+        go('proof', 'pr'),
+      ],
+    }),
+    [
+      'Moved from Build to Prepare PR',
+      'Sent back from Prepare PR to Build',
+      'Moved from Build to Proof',
+      'Stayed in Proof for more evidence',
+      'Moved from Proof to Prepare PR',
+      'Now in Prepare PR',
+    ],
+  );
+
+  assert.deepEqual(
+    pathText({stages, item: {stageId: 'pr'}, decisions: [go('pr', null)]})[0],
+    'Finished after Prepare PR',
+  );
 });

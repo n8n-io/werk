@@ -7,22 +7,23 @@ import {
   stageSummary,
 } from '../src/host-api/board.ts';
 
-test('every preset stage says what happens in it, in a line that can be saved', () => {
+const FIRST_SENTENCE = /^.*?[.!?](?=\s)/;
+
+test('every preset stage says what happens in it, in a line people could have written', () => {
   for (const stage of DEFAULT_BOARD_STAGES) {
-    assert.ok(stage.summary);
-    assert.ok(BoardStage.safeParse(stage).success);
+    const summary = stageSummary(stage);
+    assert.notEqual(summary, FIRST_SENTENCE.exec(stage.prompt)?.[0]);
+    assert.ok(BoardStage.safeParse({...stage, summary}).success);
+    // Kept out of what is saved, so it goes when the instructions change.
+    assert.equal(stage.summary, undefined);
   }
 });
 
 test('a stage without a summary is described by what it is told to do', () => {
   const [prepare] = DEFAULT_BOARD_STAGES;
-  // A board saved before stages had summaries.
-  const saved = {id: prepare!.id, prompt: prepare!.prompt};
-  assert.equal(stageSummary(saved), prepare!.summary);
 
-  // Once its instructions are the user's own, the preset's line may no longer hold.
   assert.equal(
-    stageSummary({...saved, prompt: 'Read the ticket. Then ask about it.'}),
+    stageSummary({...prepare!, prompt: 'Read the ticket. Then ask about it.'}),
     'Read the ticket.',
   );
 
@@ -32,6 +33,11 @@ test('a stage without a summary is described by what it is told to do', () => {
   );
 
   assert.equal(stageSummary({id: 'x', prompt: ''}), '');
+});
+
+test('what someone wrote about a stage stays, whatever its instructions say', () => {
+  const [prepare] = DEFAULT_BOARD_STAGES;
+  assert.equal(stageSummary({...prepare!, summary: 'Mine.'}), 'Mine.');
   assert.equal(
     stageSummary({id: 'x', prompt: 'Do it.', summary: 'Does it.'}),
     'Does it.',
