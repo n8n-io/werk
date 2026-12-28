@@ -98,9 +98,12 @@ export function useMachineSide(
   return [side, set] as const;
 }
 
+export function getSwitchable(workspaceId: string): boolean {
+  return switchable.get(workspaceId) ?? false;
+}
+
 export function useSwitchable(workspaceId: string): boolean {
-  return useSyncExternalStore(
-    subscribeTo(workspaceId),
-    () => switchable.get(workspaceId) ?? false,
+  return useSyncExternalStore(subscribeTo(workspaceId), () =>
+    getSwitchable(workspaceId),
   );
 }

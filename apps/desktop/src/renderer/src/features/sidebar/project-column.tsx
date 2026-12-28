@@ -25,6 +25,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
@@ -85,7 +86,12 @@ import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
 import {useHiddenWorktrees} from './hidden-worktrees';
-import {useMachineSide, useSwitchable} from './machine-side';
+import {
+  getMachineSide,
+  getSwitchable,
+  useMachineSide,
+  useSwitchable,
+} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
 import {NeedMark} from './need-mark';
@@ -111,6 +117,11 @@ import {
 } from './project-places';
 import {MenuShortcut, ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
+import {
+  consumeWorkspaceRailClick,
+  getPendingWorkspaceRailClick,
+  subscribeWorkspaceRailClick,
+} from './rail-click';
 import {
   SidebarAction,
   SidebarCaption,
@@ -568,6 +579,49 @@ export const ProjectColumn = memo(function ProjectColumn({
     isGit,
     issuesConnected,
   });
+
+  const pendingRailClick = useSyncExternalStore(
+    subscribeWorkspaceRailClick,
+    getPendingWorkspaceRailClick,
+  );
+
+  useEffect(() => {
+    if (!pendingRailClick || pendingRailClick.workspaceId !== project.id) {
+      return;
+    }
+
+    // Wait for navigation to activate this workspace so ProjectThreads restores its active thread's machine side.
+    if (workspace.activeWorkspaceId !== project.id) return;
+
+    // ProjectThreads' child effects run before this effect and may have just updated side or switchable.
+    // If so, wait for the re-render so placement, isGit, and effectiveGroupBy match what the sidebar displays.
+    if (
+      getMachineSide(project.id) !== side ||
+      getSwitchable(project.id) !== switchable
+    ) {
+      return;
+    }
+
+    const click = consumeWorkspaceRailClick(project.id, pendingRailClick.seq);
+    if (!click) return;
+
+    telemetry.track('rail_item_clicked', {
+      item: 'workspace',
+      already_active: click.alreadyActive,
+      placement: activePlacement,
+      group_by: telemetryThreadGroupBy(effectiveGroupBy, isGit),
+      bots_expanded: click.botsExpanded,
+    });
+  }, [
+    pendingRailClick,
+    project.id,
+    workspace.activeWorkspaceId,
+    side,
+    switchable,
+    activePlacement,
+    effectiveGroupBy,
+    isGit,
+  ]);
 
   const setGroupBy = useCallback(
     (next: ThreadGroupBy, source: 'header' | 'menu') => {

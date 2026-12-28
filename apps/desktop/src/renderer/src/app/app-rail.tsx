@@ -2,11 +2,7 @@ import type {
   KeepAwakeMode,
   KeepAwakeState,
 } from '@n8n-werk/protocol/host-api/ipc';
-import type {
-  Placement,
-  ThreadSummary,
-  Workspace,
-} from '@n8n-werk/protocol/host-api/types';
+import type {ThreadSummary, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
@@ -67,7 +63,6 @@ import {
 import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
-import {cachedWorkspaceIssues} from '@/features/issues/use-project-issues';
 import {MemoryPage} from '@/features/memory';
 import {
   isModEnabledForWorkspace,
@@ -77,18 +72,12 @@ import {
 } from '@/features/mods';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
-import {
-  cachedWorktreeStatus,
-  NEED_DOT,
-  sideNeed,
-  useProjectSort,
-} from '@/features/sidebar';
+import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {loadBotsOpen} from '@/features/sidebar/bots-open';
-import {getMachineSide} from '@/features/sidebar/machine-side';
 import {
-  hasProjectCloudGit,
-  isPlainProject,
-} from '@/features/sidebar/project-places';
+  clearWorkspaceRailClick,
+  recordWorkspaceRailClick,
+} from '@/features/sidebar/rail-click';
 import {ProjectTile} from '@/features/workspaces';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
@@ -111,11 +100,6 @@ import {
 } from '@/lib/rail-workspaces';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {telemetry} from '@/lib/telemetry';
-import {
-  effectiveThreadGroupBy,
-  getThreadGroupBy,
-  telemetryThreadGroupBy,
-} from '@/lib/thread-group-by';
 import {cn} from '@/lib/utils';
 
 import {RailAccountButton} from './rail-account';
@@ -157,8 +141,6 @@ interface AppRailProps {
   todosPending?: number;
   /** Memory suggestions waiting for the user, for the Memory button's dot. */
   memorySuggestions: number;
-  /** The host's home placement ('local' on desktop/local servers, 'cloud' on cloud-only servers). */
-  homePlacement?: Placement;
   creatingProject: boolean;
   onHome: () => void;
   onBots: () => void;
@@ -257,7 +239,6 @@ const Rail = memo(function Rail({
   botsNeed = null,
   todosPending = 0,
   memorySuggestions,
-  homePlacement = 'local',
   creatingProject,
   onHome,
   onBots,
@@ -290,7 +271,6 @@ const Rail = memo(function Rail({
   const iconSize = 17;
   const tileSize = 28;
   const boardOn = useFeatureFlag('board');
-  const cloudOn = useFeatureFlag('cloud');
   const todosOn = useFeatureFlag('todos');
   const pinnedIds = usePinnedWorkspaces();
   const [expanded, setExpanded] = useState(false);
@@ -461,44 +441,10 @@ const Rail = memo(function Rail({
                 pinned={isPinned}
                 tile
                 onClick={() => {
-                  const status = cachedWorktreeStatus(id, homePlacement);
-                  const plain = isPlainProject(status, p);
-                  const cloudGit = hasProjectCloudGit(p);
-                  const switchable =
-                    homePlacement !== 'cloud' &&
-                    (status?.git === true || cloudGit);
-
-                  const placement: Placement =
-                    !plain && cloudOn && switchable
-                      ? getMachineSide(id)
-                      : homePlacement;
-
-                  const hasWorktreesOnSide = p.worktrees.some(
-                    w => (w.placement ?? 'local') === placement,
-                  );
-
-                  const viewingCloud =
-                    !plain && cloudOn && switchable && placement === 'cloud';
-
-                  const isGit =
-                    (viewingCloud
-                      ? p.cloud?.state === 'ready' && cloudGit
-                      : status?.git === true) || hasWorktreesOnSide;
-
-                  const issuesConnected =
-                    cachedWorkspaceIssues(id, placement)?.connected === true;
-
-                  const effective = effectiveThreadGroupBy(
-                    getThreadGroupBy(id),
-                    {isGit, issuesConnected},
-                  );
-
-                  telemetry.track('rail_item_clicked', {
-                    item: 'workspace',
-                    already_active: active,
-                    placement,
-                    group_by: telemetryThreadGroupBy(effective, isGit),
-                    bots_expanded: loadBotsOpen(),
+                  recordWorkspaceRailClick({
+                    workspaceId: id,
+                    alreadyActive: active,
+                    botsExpanded: loadBotsOpen(),
                   });
 
                   onProject(id);
@@ -670,6 +616,7 @@ const Rail = memo(function Rail({
               status={botsNeed?.text}
               active={view.kind === 'bots'}
               onClick={() => {
+                clearWorkspaceRailClick();
                 telemetry.track('rail_item_clicked', {
                   item: 'bots',
                   already_active: view.kind === 'bots',
@@ -690,6 +637,7 @@ const Rail = memo(function Rail({
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={() => {
+                clearWorkspaceRailClick();
                 telemetry.track('rail_item_clicked', {
                   item: 'home',
                   already_active: view.kind === 'home',
@@ -806,6 +754,7 @@ const Rail = memo(function Rail({
             showLabel={showNames}
             active={creatingProject}
             onClick={() => {
+              clearWorkspaceRailClick();
               telemetry.track('rail_item_clicked', {
                 item: 'new_workspace',
                 already_active: creatingProject,
@@ -829,6 +778,7 @@ const Rail = memo(function Rail({
               }
               active={view.kind === 'todos'}
               onClick={() => {
+                clearWorkspaceRailClick();
                 telemetry.track('rail_item_clicked', {
                   item: 'todos',
                   already_active: view.kind === 'todos',
@@ -873,6 +823,7 @@ const Rail = memo(function Rail({
             onPointerEnter={MemoryPage.preload}
             onFocus={MemoryPage.preload}
             onClick={() => {
+              clearWorkspaceRailClick();
               telemetry.track('rail_item_clicked', {
                 item: 'memory',
                 already_active: view.kind === 'memory',
@@ -892,6 +843,7 @@ const Rail = memo(function Rail({
               onPointerEnter={ScratchpadPage.preload}
               onFocus={ScratchpadPage.preload}
               onClick={() => {
+                clearWorkspaceRailClick();
                 telemetry.track('rail_item_clicked', {
                   item: 'scratchpad',
                   already_active: view.kind === 'scratchpad',
@@ -928,6 +880,7 @@ const Rail = memo(function Rail({
                       : null
                   }
                   onClick={() => {
+                    clearWorkspaceRailClick();
                     telemetry.track('rail_item_clicked', {
                       item: 'mod',
                       already_active: isActive,
@@ -950,6 +903,7 @@ const Rail = memo(function Rail({
             onPointerEnter={SettingsPage.preload}
             onFocus={SettingsPage.preload}
             onClick={() => {
+              clearWorkspaceRailClick();
               telemetry.track('rail_item_clicked', {
                 item: 'settings',
                 already_active: view.kind === 'settings',

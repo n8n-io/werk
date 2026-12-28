@@ -48,17 +48,6 @@ const cacheKeyOf = (workspaceId: string, placement: Placement) =>
     ? `rokura.projectIssues.cloud.${workspaceId}`
     : `rokura.projectIssues.${workspaceId}`;
 
-/** Reads the last cached issue snapshot for a workspace/placement without subscribing or polling. */
-export function cachedWorkspaceIssues(
-  workspaceId: string,
-  placement: Placement,
-): WorkspaceIssues | null {
-  const entry = entries.get(`${placement}:${workspaceId}`);
-  if (entry) return entry.data;
-
-  return cached(workspaceId, placement);
-}
-
 function cached(
   workspaceId: string,
   placement: Placement,
