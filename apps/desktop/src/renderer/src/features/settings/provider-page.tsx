@@ -53,6 +53,7 @@ import {
   subscriptionProviderFor,
 } from './credential-state';
 import {CredentialStatusDot} from './credential-status';
+import {CustomHeadersRow} from './custom-headers-editor';
 import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
 import type {CredentialActions, ModelActions, Run} from './models-tab';
@@ -126,6 +127,7 @@ export function ProviderPage({
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ModelSummary | null>(null);
+  const headersKey = JSON.stringify(c.headers ?? null);
 
   useEffect(() => {
     let cancelled = false;
@@ -179,6 +181,7 @@ export function ProviderPage({
     c.providerId,
     c.baseURL,
     c.hasKey,
+    headersKey,
     isBifrost,
     canDiscoverSubscription,
     canDiscoverOpenAICompatible,
@@ -532,6 +535,12 @@ export function ProviderPage({
               onSave={baseURL =>
                 run(() => onCredentials.update(c.id, {baseURL}))
               }
+            />
+          )}
+          {!isSubscriptionCredential(c) && (
+            <CustomHeadersRow
+              headers={c.headers}
+              onSave={headers => onCredentials.update(c.id, {headers})}
             />
           )}
           {/* A name only matters to tell several keys for one provider apart, or to label a custom endpoint. */}

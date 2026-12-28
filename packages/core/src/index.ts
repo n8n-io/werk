@@ -148,6 +148,15 @@ export {
 } from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
+  mergeHeaders,
+  validateCustomHeaders,
+} from './intelligence/models/headers.ts';
+export {
+  clearUnsupportedTemperatureCache,
+  isUnsupportedTemperatureError,
+  temperatureFallbackMiddleware,
+} from './intelligence/models/adapters/temperature-fallback.ts';
+export {
   cleanCommitMessage,
   generateCommitMessage,
 } from './intelligence/models/commit-message.ts';
