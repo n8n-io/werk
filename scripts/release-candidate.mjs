@@ -13,6 +13,7 @@ import {
   releaseAt,
 } from './prepare-release.mjs';
 import {legacyRepository, repository} from './release-github.mjs';
+import {generateReleaseNotes} from './release-notes.mjs';
 import {
   assertAvailable,
   compareVersions,
@@ -191,10 +192,41 @@ function automaticNotes(
     : `n8n Werk ${version}.`;
 }
 
-function generatedRelease(cwd, source, previous, base, combined = false) {
+async function generatedRelease(
+  api,
+  cwd,
+  source,
+  previous,
+  base,
+  combined = false,
+  env = {},
+) {
   const {version: current} = packageAt(cwd, source);
   const version = proposedVersion(current, 'patch', previous);
-  const notes = automaticNotes(cwd, source, previous, version, base, combined);
+  const fallback = automaticNotes(
+    cwd,
+    source,
+    previous,
+    version,
+    base,
+    combined,
+  );
+
+  const notes =
+    previous.repository === legacyRepository || !base
+      ? fallback
+      : await generateReleaseNotes({
+          cwd,
+          source,
+          previous,
+          version,
+          base,
+          paths: combined ? combinedPaths : desktopPaths,
+          api,
+          env,
+          fallback,
+        });
+
   checkNotes(notes);
 
   return {version, previous, target: combined ? 'all' : 'desktop', notes};
@@ -207,6 +239,7 @@ export async function selectCandidate(
   mode,
   state,
   combined = false,
+  env = {},
 ) {
   const {previous} = state;
   const nightly = mode === 'nightly';
@@ -273,7 +306,16 @@ export async function selectCandidate(
     }
   }
 
-  const release = generatedRelease(cwd, source, previous, from, combined);
+  const release = await generatedRelease(
+    api,
+    cwd,
+    source,
+    previous,
+    from,
+    combined,
+    env,
+  );
+
   assertAvailable(release.version, state);
 
   return {source, release};
