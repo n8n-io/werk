@@ -128,6 +128,8 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+const MAX_ATTACHMENT_NAME_LENGTH = 160;
+
 function fallbackAttachmentName(mimeType: FeedbackAttachmentMimeType): string {
   if (mimeType === 'image/png') return 'screenshot.png';
   if (mimeType === 'image/jpeg') return 'screenshot.jpg';
@@ -138,6 +140,22 @@ function fallbackAttachmentName(mimeType: FeedbackAttachmentMimeType): string {
   if (mimeType === 'text/csv') return 'attachment.csv';
 
   return 'attachment.txt';
+}
+
+function normalizeAttachmentName(
+  rawName: string,
+  mimeType: FeedbackAttachmentMimeType,
+): string {
+  const trimmedName = rawName.trim() || fallbackAttachmentName(mimeType);
+  if (trimmedName.length <= MAX_ATTACHMENT_NAME_LENGTH) return trimmedName;
+
+  const dot = trimmedName.lastIndexOf('.');
+  const ext =
+    dot > 0 && trimmedName.length - dot <= 16 ? trimmedName.slice(dot) : '';
+
+  const stemBudget = Math.max(1, MAX_ATTACHMENT_NAME_LENGTH - ext.length);
+
+  return `${trimmedName.slice(0, stemBudget)}${ext}`;
 }
 
 /** Global dialog for sending feedback via the n8n feedback webhook, or signing up for a user interview. */
@@ -172,6 +190,7 @@ function FeedbackForm({
   const [category, setCategory] = useState<FeedbackTopic>(initialCategory);
   const [text, setText] = useState('');
   const [files, setFiles] = useState<DraftAttachment[]>([]);
+  const [pendingFileReads, setPendingFileReads] = useState(0);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [contactEmail, setContactEmail] = useState('');
@@ -187,7 +206,9 @@ function FeedbackForm({
   // Keep one submissionId across retries of the same draft so the webhook can deduplicate.
   const submissionIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const previewUrlsRef = useRef<string[]>([]);
+  const filesRef = useRef<DraftAttachment[]>([]);
+  const fileQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(true);
 
   const trimmed = text.trim();
   const trimmedEmail = contactEmail.trim();
@@ -195,13 +216,14 @@ function FeedbackForm({
     trimmedEmail.length > 0 &&
     (trimmedEmail.length > 254 || !EMAIL_RE.test(trimmedEmail));
 
-  const canSubmit = Boolean(trimmed) && !emailInvalid && !submitting;
+  const canSubmit =
+    Boolean(trimmed) && !emailInvalid && !submitting && pendingFileReads === 0;
 
   useEffect(() => {
-    const urls = previewUrlsRef.current;
+    mountedRef.current = true;
 
     return () => {
-      for (const url of urls) URL.revokeObjectURL(url);
+      mountedRef.current = false;
     };
   }, []);
 
@@ -252,104 +274,114 @@ function FeedbackForm({
     submissionIdRef.current = null;
   };
 
-  const addFiles = async (incoming: FileList | File[]) => {
-    setFileError(null);
+  const addFiles = (incoming: FileList | File[]) => {
     const list = Array.from(incoming);
     if (list.length === 0) return;
 
-    const current = [...files];
-    let totalBytes = current.reduce((sum, f) => sum + f.size, 0);
-    let firstError: string | null = null;
-    const added: DraftAttachment[] = [];
+    setPendingFileReads(count => count + 1);
 
-    for (const file of list) {
-      if (current.length + added.length >= MAX_FEEDBACK_ATTACHMENTS) {
-        firstError ??= `You can attach up to ${MAX_FEEDBACK_ATTACHMENTS} files.`;
-        break;
-      }
-
-      const mimeType = inferMimeType(file);
-
-      if (!mimeType) {
-        firstError ??= `${file.name} isn't a supported file type (PNG, JPG, WebP, PDF, TXT, JSON, CSV, or ZIP).`;
-        continue;
-      }
-
-      if (file.size === 0) {
-        firstError ??= `${file.name} is empty.`;
-        continue;
-      }
-
-      const maxBytes =
-        mimeType === 'application/zip'
-          ? MAX_FEEDBACK_ZIP_BYTES
-          : MAX_FEEDBACK_ATTACHMENT_BYTES;
-
-      if (file.size > maxBytes) {
-        const limitMb = Math.round(maxBytes / (1024 * 1024));
-        firstError ??= `${file.name} is too large (${formatBytes(file.size)}). Max ${limitMb} MB per file.`;
-        continue;
-      }
-
-      if (totalBytes + file.size > MAX_FEEDBACK_TOTAL_ATTACHMENT_BYTES) {
-        const totalMb = Math.round(
-          MAX_FEEDBACK_TOTAL_ATTACHMENT_BYTES / (1024 * 1024),
-        );
-
-        firstError ??= `Total attachment size can't exceed ${totalMb} MB.`;
-        continue;
-      }
-
+    const run = async () => {
       try {
-        const data = await readFileAsBase64(file);
-        const name = file.name.trim() || fallbackAttachmentName(mimeType);
-        const previewUrl = mimeType.startsWith('image/')
-          ? URL.createObjectURL(file)
-          : undefined;
+        if (!mountedRef.current) return;
+        setFileError(null);
 
-        if (previewUrl) previewUrlsRef.current.push(previewUrl);
+        const current = filesRef.current;
+        let totalBytes = current.reduce((sum, f) => sum + f.size, 0);
+        let firstError: string | null = null;
+        const added: DraftAttachment[] = [];
 
-        added.push({
-          id: crypto.randomUUID(),
-          name,
-          size: file.size,
-          mimeType,
-          data,
-          previewUrl,
-        });
+        for (const file of list) {
+          if (current.length + added.length >= MAX_FEEDBACK_ATTACHMENTS) {
+            firstError ??= `You can attach up to ${MAX_FEEDBACK_ATTACHMENTS} files.`;
+            break;
+          }
 
-        totalBytes += file.size;
-      } catch (err) {
-        firstError ??=
-          err instanceof Error ? err.message : `Couldn't read ${file.name}.`;
+          const mimeType = inferMimeType(file);
+
+          if (!mimeType) {
+            firstError ??= `${file.name} isn't a supported file type (PNG, JPG, WebP, PDF, TXT, JSON, CSV, or ZIP).`;
+            continue;
+          }
+
+          if (file.size === 0) {
+            firstError ??= `${file.name} is empty.`;
+            continue;
+          }
+
+          const maxBytes =
+            mimeType === 'application/zip'
+              ? MAX_FEEDBACK_ZIP_BYTES
+              : MAX_FEEDBACK_ATTACHMENT_BYTES;
+
+          if (file.size > maxBytes) {
+            const limitMb = Math.round(maxBytes / (1024 * 1024));
+            firstError ??= `${file.name} is too large (${formatBytes(file.size)}). Max ${limitMb} MB per file.`;
+            continue;
+          }
+
+          if (totalBytes + file.size > MAX_FEEDBACK_TOTAL_ATTACHMENT_BYTES) {
+            const totalMb = Math.round(
+              MAX_FEEDBACK_TOTAL_ATTACHMENT_BYTES / (1024 * 1024),
+            );
+
+            firstError ??= `Total attachment size can't exceed ${totalMb} MB.`;
+            continue;
+          }
+
+          try {
+            const data = await readFileAsBase64(file);
+            if (!mountedRef.current) return;
+
+            const name = normalizeAttachmentName(file.name, mimeType);
+            const previewUrl = mimeType.startsWith('image/')
+              ? `data:${mimeType};base64,${data}`
+              : undefined;
+
+            added.push({
+              id: crypto.randomUUID(),
+              name,
+              size: file.size,
+              mimeType,
+              data,
+              previewUrl,
+            });
+
+            totalBytes += file.size;
+          } catch (err) {
+            firstError ??=
+              err instanceof Error
+                ? err.message
+                : `Couldn't read ${file.name}.`;
+          }
+        }
+
+        if (!mountedRef.current) return;
+
+        if (added.length > 0) {
+          const next = [...filesRef.current, ...added];
+          filesRef.current = next;
+          setFiles(next);
+          setError(null);
+          submissionIdRef.current = null;
+        }
+
+        if (firstError) {
+          setFileError(firstError);
+        }
+      } finally {
+        if (mountedRef.current) {
+          setPendingFileReads(count => Math.max(0, count - 1));
+        }
       }
-    }
+    };
 
-    if (added.length > 0) {
-      setFiles(prev => [...prev, ...added]);
-      if (error) setError(null);
-      submissionIdRef.current = null;
-    }
-
-    if (firstError) {
-      setFileError(firstError);
-    }
+    fileQueueRef.current = fileQueueRef.current.then(run, run);
   };
 
   const removeFile = (id: string) => {
-    setFiles(prev => {
-      const target = prev.find(item => item.id === id);
-
-      if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
-        previewUrlsRef.current = previewUrlsRef.current.filter(
-          u => u !== target.previewUrl,
-        );
-      }
-
-      return prev.filter(item => item.id !== id);
-    });
-
+    const next = filesRef.current.filter(item => item.id !== id);
+    filesRef.current = next;
+    setFiles(next);
     setFileError(null);
     submissionIdRef.current = null;
   };
@@ -517,7 +549,7 @@ function FeedbackForm({
             type="file"
             multiple
             accept={ACCEPT_ATTR}
-            className="sr-only"
+            className="hidden"
             aria-label="Attach files"
             onChange={e => {
               if (e.target.files) void addFiles(e.target.files);
@@ -629,7 +661,10 @@ function FeedbackForm({
           )}
 
           {fileError && (
-            <p className="flex items-center gap-1.5 type-caption text-destructive">
+            <p
+              role="alert"
+              className="flex items-center gap-1.5 type-caption text-destructive"
+            >
               <CircleAlertIcon size={13} className="shrink-0" />
               <span>{fileError}</span>
             </p>
@@ -663,7 +698,7 @@ function FeedbackForm({
             )}
           />
           {emailInvalid ? (
-            <p className="type-caption text-destructive">
+            <p role="alert" className="type-caption text-destructive">
               Enter a valid email address, or leave blank.
             </p>
           ) : (

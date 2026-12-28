@@ -21,6 +21,18 @@ export const DEFAULT_INTERVIEW_URL =
 
 const MAX_RECEIPT_BYTES = 8192;
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_UPLOAD_TIMEOUT_MS = 120_000;
+const UPLOAD_TIMEOUT_THRESHOLD_BYTES = 256 * 1024;
+const CONSERVATIVE_UPLOAD_BYTES_PER_SEC = 200 * 1024;
+
+export function computeFeedbackRequestTimeoutMs(bodyBytes: number): number {
+  if (bodyBytes <= UPLOAD_TIMEOUT_THRESHOLD_BYTES) return REQUEST_TIMEOUT_MS;
+  const uploadMs = Math.ceil(
+    (bodyBytes / CONSERVATIVE_UPLOAD_BYTES_PER_SEC) * 1000,
+  );
+
+  return Math.min(MAX_UPLOAD_TIMEOUT_MS, REQUEST_TIMEOUT_MS + uploadMs);
+}
 
 export type WireFeedbackCategory = 'bug' | 'feature' | 'other';
 export type WireFeedbackSource = 'desktop' | 'local-web';
@@ -380,6 +392,11 @@ export function createN8nFeedback<
     }
 
     try {
+      const body = JSON.stringify(envelope);
+      const timeoutMs = computeFeedbackRequestTimeoutMs(
+        Buffer.byteLength(body, 'utf8'),
+      );
+
       const response = await request(endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -387,8 +404,8 @@ export function createN8nFeedback<
           'content-type': 'application/json',
           ...(options.token ? {'x-werk-feedback-token': options.token} : {}),
         },
-        body: JSON.stringify(envelope),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (

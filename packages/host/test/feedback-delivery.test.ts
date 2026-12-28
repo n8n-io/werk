@@ -10,6 +10,7 @@ import {
 import type {AppContext} from '../src/app-context';
 import {
   buildFeedbackEnvelope,
+  computeFeedbackRequestTimeoutMs,
   createFeedbackDelivery,
   createInterviewDelivery,
   createN8nFeedback,
@@ -567,5 +568,12 @@ describe('feedbackHandlers', () => {
     });
 
     assert.equal(badEmail.success, false);
+  });
+
+  it('scales request timeout for larger attachment payloads', () => {
+    assert.equal(computeFeedbackRequestTimeoutMs(4_096), 30_000);
+    const zipBase64Bytes = Math.ceil((10 * 1024 * 1024 * 4) / 3);
+    const zipTimeout = computeFeedbackRequestTimeoutMs(zipBase64Bytes);
+    assert.ok(zipTimeout >= 90_000 && zipTimeout <= 120_000);
   });
 });
