@@ -1,7 +1,7 @@
-import {SCRIPT_MODE_SECTION} from '../harness/script-mode.ts';
+import {scriptModeSections} from '../harness/script-mode.ts';
 import {buildSystemPrompt} from '../intelligence/context/system-prompt.ts';
 import {assembleTools, type ToolProvider} from './capabilities/providers.ts';
-import type {Tools} from './capabilities/tools/registry.ts';
+import {nativeReadTools, type Tools} from './capabilities/tools/registry.ts';
 import {runScriptTool} from './capabilities/tools/run-script.ts';
 import {catalogTools} from './capabilities/tools/tool-catalog.ts';
 
@@ -44,13 +44,6 @@ export function requestPreamble(extra: ToolProvider): RequestPreamble {
     schema: t.jsonSchema,
   });
 
-  const group = (name: string): ToolGroup =>
-    name === 'run_script'
-      ? 'built-in'
-      : Object.hasOwn(catalog, name)
-        ? 'catalog'
-        : 'loop';
-
   const defaultBuiltins: Tools = extra.tools.run_script
     ? {}
     : {
@@ -61,11 +54,18 @@ export function requestPreamble(extra: ToolProvider): RequestPreamble {
       };
 
   const tools = assembleTools(extra, defaultBuiltins, true);
-  const sections = extra.sections?.some(
-    s => s.title === SCRIPT_MODE_SECTION.title,
-  )
-    ? extra.sections
-    : [...(extra.sections ?? []), SCRIPT_MODE_SECTION];
+  const sections = scriptModeSections(tools, extra.sections);
+
+  const group = (name: string): ToolGroup => {
+    if (
+      name === 'run_script' ||
+      (Object.hasOwn(nativeReadTools, name) &&
+        nativeReadTools[name] === tools[name])
+    )
+      return 'built-in';
+
+    return Object.hasOwn(catalog, name) ? 'catalog' : 'loop';
+  };
 
   return {
     system: buildSystemPrompt(sections, undefined, {catalog: true}),

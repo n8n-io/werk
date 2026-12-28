@@ -83,7 +83,7 @@ import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
-import {fullAccessGate} from './full-access-gate';
+import {fullAccessGate, isBotWork} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
@@ -710,6 +710,8 @@ export class AppContext {
       );
     }
 
+    // A live session can switch between the user's own turn and a bot/board task.
+    const botWorkBySession = new WeakMap<object, boolean>();
     this.threads = new ThreadRegistry({
       settings,
       ephemeral: this.env.ephemeral,
@@ -819,6 +821,18 @@ export class AppContext {
           });
       },
       onThreadEvent: (threadId, event) => {
+        if (event.type === 'turn.started') {
+          const session = this.threads.liveSession(threadId);
+
+          if (session) {
+            const botWork = isBotWork(this, threadId);
+            const before = botWorkBySession.get(session);
+            botWorkBySession.set(session, botWork);
+            if (before !== undefined && before !== botWork)
+              session.reloadTools();
+          }
+        }
+
         // A reviewer's work is followed by its review, and isn't the user's to remember.
         if (store.thread(threadId)?.reviewOf) {
           this.agentReviews.onThreadEvent(threadId, event);

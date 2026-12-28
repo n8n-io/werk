@@ -37,6 +37,13 @@ export const tools: Readonly<Record<ToolName, Tool>> = {
   [RUN_COMMAND]: runCommand,
 };
 
+/** The read-only subset the harness can also offer directly to the model. */
+export const nativeReadTools: Readonly<Tools> = {
+  [READ_FILE]: tools[READ_FILE],
+  [SEARCH]: tools[SEARCH],
+  [LIST_FILES]: tools[LIST_FILES],
+};
+
 /** Tools by the name the model sees. */
 export type Tools = Record<string, Tool>;
 

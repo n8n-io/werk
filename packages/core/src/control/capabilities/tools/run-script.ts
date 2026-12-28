@@ -1002,7 +1002,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 for (const {cwd, target, name} of targets) {
                   const r = await scriptCtx.sandbox.run(
                     'rg',
-                    [...args, '-e', pattern, target],
+                    [...args, '-e', pattern, '--', target],
                     {cwd, signal: scriptSignal},
                   );
 
@@ -1063,9 +1063,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                         ...(opts?.glob ? ['-g', opts.glob] : []),
                         '-e',
                         pattern,
+                        '--',
                         target,
                       ]
-                    : [...args, '-e', pattern, target];
+                    : [...args, '-e', pattern, '--', target];
 
                 const r = await scriptCtx.sandbox.run('rg', runArgs, {
                   cwd,

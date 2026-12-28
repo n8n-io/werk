@@ -34,6 +34,7 @@ import {
   type SpawnContext,
   type ToolResult,
 } from '../tools/define-tool.ts';
+import {nativeReadTools} from '../tools/registry.ts';
 import {settleStopped} from '../tools/run-command.ts';
 import {runScriptTool} from '../tools/run-script.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
@@ -68,7 +69,7 @@ const READ_ONLY_AGENT: AgentType = {
   role: {
     intro: SUBAGENT_INTRO,
     howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show, read-only curl GET/HEAD and the like), and of a connected service's tools you have only the ones that read.
-- Search broadly first (fs.list and fs.search via run_script in the workspace; the tool catalog, when the context gives one, for a connected service), then read what matters. Batch independent reads and searches in one run_script with Promise.all.
+- Search broadly first (the workspace, or the tool catalog for a connected service), then read only what matters. Batch independent reads and searches.
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
   },
@@ -190,6 +191,8 @@ export interface AgentToolsOptions {
    * under the thread's approval policy). When false (default), the subagent is read-only.
    */
   fullAgents?: boolean;
+  /** Offer the same direct read tools as the parent harness. */
+  nativeReadTools?: boolean;
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
@@ -791,6 +794,7 @@ async function runAgent(
 
   const childServices = servicesFor(type, opts);
   const childTools = {
+    ...(opts.nativeReadTools && !ctx.reviewProfile && nativeReadTools),
     run_script: runScriptTool({namespaces: childServices.deferred ?? []}),
   };
 

@@ -16,7 +16,7 @@ import {
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
-import {SCRIPT_MODE_SECTION} from '../../harness/script-mode.ts';
+import {scriptModeSections} from '../../harness/script-mode.ts';
 import {
   DEFAULT_IMAGE_BYTES,
   DEFAULT_MAX_IMAGES,
@@ -209,6 +209,7 @@ export class Session {
     this.tools = opts.tools ?? {
       run_script: runScriptTool({state: this.scriptState}),
     };
+
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
@@ -1319,11 +1320,7 @@ export class Session {
       Boolean(this.opts.loadTools),
     );
 
-    const sections =
-      this.tools.run_script &&
-      !this.extra.sections?.some(s => s.title === SCRIPT_MODE_SECTION.title)
-        ? [...(this.extra.sections ?? []), SCRIPT_MODE_SECTION]
-        : this.extra.sections;
+    const sections = scriptModeSections(this.tools, this.extra.sections);
 
     this.systemPrompt = buildSystemPrompt(sections, this.opts.role, {
       catalog:

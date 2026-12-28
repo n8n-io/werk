@@ -109,7 +109,7 @@ export const search = toolFromDef({
       let r: Awaited<ReturnType<typeof sandbox.run>>;
 
       try {
-        r = await sandbox.run('rg', [...args, '-e', pattern, target], {
+        r = await sandbox.run('rg', [...args, '-e', pattern, '--', target], {
           cwd,
           signal,
         });

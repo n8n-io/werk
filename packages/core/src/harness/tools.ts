@@ -17,10 +17,12 @@ import {scriptModeProvider} from './script-mode.ts';
 type SkillArgs = Parameters<typeof skillsForSession>;
 
 export interface HarnessToolsOptions {
+  /** Direct workspace reads. Default on; constrained profiles leave them in script mode. */
+  nativeReadTools?: boolean;
   /** Subagents: the model they run on and where they save their progress. Leave out for none. */
   subagents?: Omit<
     AgentToolsOptions,
-    'maxSteps' | 'timeoutMs' | 'maxConcurrent' | 'services'
+    'maxSteps' | 'timeoutMs' | 'maxConcurrent' | 'services' | 'nativeReadTools'
   > & {limits: SubagentLimits};
   /** Skills: the project's folders and the other places skills are kept. */
   skills: {
@@ -54,6 +56,11 @@ export async function harnessTools(
   opts: HarnessToolsOptions,
 ): Promise<ToolProvider> {
   const {skills: s, services, subagents} = opts;
+  // Internal A/B switch for local runs; no user-facing preference.
+  const nativeReadTools =
+    opts.nativeReadTools !== false &&
+    process.env.N8N_WERK_NATIVE_READ_TOOLS !== '0';
+
   const skills = await skillsForSession(
     s.projectDirs,
     s.home,
@@ -84,6 +91,7 @@ export async function harnessTools(
       ? [
           agentTools({
             ...subagents,
+            nativeReadTools,
             // The services this thread has (including any that connect mid-turn).
             services: live ?? namespaces,
             ...subagentLimits(subagents.limits),
@@ -94,6 +102,7 @@ export async function harnessTools(
     ...(services ? [services.provider] : []),
     scriptModeProvider({
       namespaces: scriptNamespaces,
+      nativeReadTools,
       ...(scriptLive && {liveNamespaces: scriptLive}),
     }),
   );

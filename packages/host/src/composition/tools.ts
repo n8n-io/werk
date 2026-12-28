@@ -309,6 +309,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     }
 
     const isBot = Boolean(ctx.bots.ofThread(threadId));
+    const nativeReadTools =
+      !reviewer && !readOnlyHeadless && !isBot && !isBotWork(ctx, threadId);
+
     const boardOn = settings.featureFlag('board');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
     const botSettings = botSettingsTools({
@@ -477,6 +480,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
+      nativeReadTools,
       subagents: {
         model,
         modelName,
