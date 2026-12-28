@@ -364,7 +364,7 @@ const Rail = memo(function Rail({
 
   // Projects reorder by dragging their icons within their group; Alt+Shift+Up/Down on a focused one too.
   const pinnedSort = useProjectSort(pinnedIdsVisible, (id, index) =>
-    reorderPinnedWorkspace(id, index, pinnedIdsVisible, knownProjectIds),
+    reorderPinnedWorkspace(id, index, pinnedIds, knownProjectIds),
   );
 
   const unpinnedSort = useProjectSort(

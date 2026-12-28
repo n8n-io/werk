@@ -84,29 +84,28 @@ export function toggleWorkspacePin(id: string): void {
 
 /**
  * Pure reorder helper for pinned workspace IDs.
- * When expectedVisibleIds and knownProjectIds are provided, cancels the reorder and returns
- * `current` unchanged if the live pinned list changed since the drag started (e.g. from another window).
+ * When expectedSavedIds is provided, cancels the reorder and returns `current` unchanged
+ * if the saved pin list changed since the drag started (e.g. from another window).
  */
 export function movePinnedId(
   current: readonly string[],
   id: string,
   index: number,
-  expectedVisibleIds?: readonly string[],
+  expectedSavedIds?: readonly string[],
   knownProjectIds?: ReadonlySet<string>,
 ): string[] {
-  const liveVisible = knownProjectIds
+  if (expectedSavedIds) {
+    const unchanged =
+      current.length === expectedSavedIds.length &&
+      current.every((item, i) => item === expectedSavedIds[i]);
+
+    if (!unchanged) return [...current];
+  }
+
+  const list = knownProjectIds
     ? current.filter(item => knownProjectIds.has(item))
     : [...current];
 
-  if (expectedVisibleIds) {
-    const matches =
-      liveVisible.length === expectedVisibleIds.length &&
-      liveVisible.every((item, i) => item === expectedVisibleIds[i]);
-
-    if (!matches) return [...current];
-  }
-
-  const list = [...liveVisible];
   const from = list.indexOf(id);
   if (from === -1) return [...current];
   const clamped = Math.max(0, Math.min(list.length - 1, index));
@@ -121,7 +120,7 @@ export function movePinnedId(
 export function reorderPinnedWorkspace(
   id: string,
   index: number,
-  expectedVisibleIds?: readonly string[],
+  expectedSavedIds?: readonly string[],
   knownProjectIds?: ReadonlySet<string>,
 ): void {
   setPinnedWorkspaces(
@@ -129,7 +128,7 @@ export function reorderPinnedWorkspace(
       getPinnedWorkspaces(),
       id,
       index,
-      expectedVisibleIds,
+      expectedSavedIds,
       knownProjectIds,
     ),
   );
