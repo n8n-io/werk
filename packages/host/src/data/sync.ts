@@ -100,6 +100,8 @@ export interface SyncMetaResult {
   records: number;
   documents: number;
   logEntries: number;
+  /** The logs whose entries were replaced, e.g. `usage/2026-12.jsonl`; absent from older servers. */
+  logStreams?: string[];
 }
 
 export interface SyncThreadBatchResult {
@@ -1159,9 +1161,22 @@ export async function importSyncMeta(
   mode: 'merge' | 'replace',
   encrypt?: Pick<SecretCipher, 'encrypt'> &
     Partial<Pick<SecretCipher, 'decrypt'>>,
-  options?: {preferIncoming?: boolean},
+  options?: {
+    preferIncoming?: boolean;
+    /**
+     * `meta` is the whole state of the computer `target` is joined with: its folder and worktree paths replace the
+     * saved ones, and the folders and worktrees it removed are dropped. For the server importing a computer's upload.
+     */
+    ownPaths?: boolean;
+  },
 ): Promise<SyncMetaResult> {
-  const result: SyncMetaResult = {records: 0, documents: 0, logEntries: 0};
+  const logStreams: string[] = [];
+  const result: SyncMetaResult = {
+    records: 0,
+    documents: 0,
+    logEntries: 0,
+    logStreams,
+  };
 
   for (const {kind} of WORKSPACE_COLLECTIONS) {
     if (kind === 'selection') continue;
@@ -1229,7 +1244,10 @@ export async function importSyncMeta(
 
           addedIds.push(rec.id);
         } else if (kind === 'projects') {
-          const merged = mergeProjectRecord(rec as never, prev as never);
+          const merged = mergeProjectRecord(rec as never, prev as never, {
+            ownPaths: options?.ownPaths,
+          });
+
           if (merged) toPut.push(merged);
         } else if (isNewerRecord(rec, prev)) {
           toPut.push(rec);
@@ -1303,6 +1321,7 @@ export async function importSyncMeta(
 
     await target.logs.replace(stream, entries);
     result.logEntries += entries.length;
+    logStreams.push(stream);
   }
 
   return result;

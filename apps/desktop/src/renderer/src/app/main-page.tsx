@@ -208,7 +208,7 @@ interface Props {
   /** True while an earlier page of events is being fetched. */
   loadingEarlierEvents?: boolean;
   /** Loads the next earlier page of events for the open thread. */
-  onLoadEarlierEvents?: () => void;
+  onLoadEarlierEvents?: () => void | Promise<boolean>;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
   readOnly?: boolean;
   transcriptStore: TranscriptStore;

@@ -563,12 +563,46 @@ export class AccountHosts {
     });
   }
 
-  /** Exports workspace records, documents (`auth.json` decrypted), and logs without thread histories or blobs. */
-  async exportSyncMeta(accountId: string): Promise<SyncMeta> {
+  /**
+   * Exports workspace records, documents (`auth.json` decrypted), and logs without thread histories or blobs. With
+   * `clientHostId`, projects carry that computer's own folder and worktree paths rather than the server's.
+   */
+  async exportSyncMeta(
+    accountId: string,
+    clientHostId?: string,
+  ): Promise<SyncMeta> {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
 
-    return exportSyncMeta(account.storage, cipher);
+    return exportSyncMeta(
+      this.clientStorage(accountId, account, clientHostId),
+      cipher,
+    );
+  }
+
+  /**
+   * The account's storage as `clientHostId` sees it: projects joined with that computer's host bindings, so syncing
+   * reads and writes its own paths. Without a client host, the server's own storage.
+   */
+  private clientStorage(
+    accountId: string,
+    account: {storage: Storage; blobs?: BlobStore},
+    clientHostId?: string,
+  ): Storage {
+    if (!clientHostId) return account.storage;
+
+    const sql = this.pool.forAccount(
+      accountId,
+      this.dataSchema === 'public' ? undefined : this.dataSchema,
+    );
+
+    const raw = pgStorage(sql, {accountId, sharedWriter: true});
+
+    return {
+      ...raw,
+      workspace: new BindingBackend(raw.workspace, clientHostId),
+      ...(account.blobs && {blobs: account.blobs}),
+    };
   }
 
   /** Imports workspace records, documents, and logs, refreshing any warm host in place so active sessions stay alive. */
@@ -583,24 +617,12 @@ export class AccountHosts {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
 
-    let targetStorage = account.storage;
+    const targetStorage = this.clientStorage(accountId, account, clientHostId);
 
-    if (clientHostId) {
-      const sql = this.pool.forAccount(
-        accountId,
-        this.dataSchema === 'public' ? undefined : this.dataSchema,
-      );
-
-      const raw = pgStorage(sql, {accountId, sharedWriter: true});
-      targetStorage = {
-        ...raw,
-        workspace: new BindingBackend(raw.workspace, clientHostId),
-        ...(account.blobs && {blobs: account.blobs}),
-      };
-    }
-
+    // A computer's upload is the authority on its own paths, which only it can know.
     const result = await importSyncMeta(targetStorage, meta, mode, cipher, {
       preferIncoming,
+      ownPaths: Boolean(clientHostId),
     });
 
     const warm = this.hosts.get(accountId);
@@ -608,6 +630,7 @@ export class AccountHosts {
     if (warm?.account === account) {
       const ctx = warm.account.host.context;
       await ctx.syncFromDisk().catch(() => {});
+      if (result.logStreams?.length) await ctx.usage.reload(result.logStreams);
       ctx.broadcastSettings();
       ctx.broadcastWorkspace();
     }

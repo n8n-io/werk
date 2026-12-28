@@ -7,6 +7,7 @@ import {
   packHistoryFrom,
   unpackHistory,
 } from '../../stores/thread-packing';
+import {MAX_TAIL_BYTES} from '../../stores/workspace/event-compaction';
 import {
   compactEvents,
   normalizeCallId,
@@ -520,82 +521,132 @@ export class PgThreadLog implements ThreadLog {
         if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
       }
 
+      const projected = projectEventsForView(all.slice(start, end));
+      const trimmed = trimTailToByteBudget(projected);
+
       return {
-        events: all.slice(start, end),
+        events: trimmed.events,
         total: all.length,
-        hasMore: start > 0,
-        omittedFinishedTurns,
+        hasMore: start > 0 || trimmed.events.length < projected.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
       };
     }
 
     const runBefore = async (q: Sql) => {
-      const [totalRows, pageRows] = await Promise.all([
-        q.query<{total: number}>(
-          `select coalesce((
-             select idx + 1 from thread_events
-             where account_id = $1 and thread_id = $2
-             order by idx desc
-             limit 1
-           ), 0)::int as total`,
-          [this.accountId, id],
-        ),
-        q.query<{body: string; first_idx: number | null; row_count: number}>(
-          `select
-             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
-             min(idx)::int as first_idx,
-             count(*)::int as row_count
-           from (
-             select idx, body
+      const totalRows = await q.query<{total: number}>(
+        `select coalesce((
+           select idx + 1 from thread_events
+           where account_id = $1 and thread_id = $2
+           order by idx desc
+           limit 1
+         ), 0)::int as total`,
+        [this.accountId, id],
+      );
+
+      // Read complete turns newest-to-oldest in growing batches and stop once the projected page
+      // reaches MAX_TAIL_BYTES or the raw row limit, avoiding re-reading large discarded turns.
+      const projectedBatches: CoreEvent[][] = [];
+      let projectedBytes = 0;
+      let rawCount = 0;
+      let firstIdx: number | null = null;
+      let hasMore = false;
+      let batchSize = Math.min(limit, 32);
+
+      while (rawCount < limit && projectedBytes < MAX_TAIL_BYTES) {
+        const remaining = limit - rawCount;
+        const fetchLimit = Math.min(batchSize, remaining);
+        const pageRows: Array<{body: string; first_idx: number | null}> =
+          firstIdx === null
+            ? await q.query<{body: string; first_idx: number | null}>(
+                `select
+                   '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+                   min(idx)::int as first_idx
+                 from (
+                   select idx, body
+                   from thread_events
+                   where account_id = $1 and thread_id = $2
+                     and ((seq is not null and seq < $3) or (seq is null and (body->>'seq')::int < $3))
+                   order by idx desc
+                   limit $4
+                 ) sub`,
+                [this.accountId, id, beforeSeq, fetchLimit + 1],
+              )
+            : await q.query<{body: string; first_idx: number | null}>(
+                `select
+                   '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+                   min(idx)::int as first_idx
+                 from (
+                   select idx, body
+                   from thread_events
+                   where account_id = $1 and thread_id = $2 and idx < $3
+                   order by idx desc
+                   limit $4
+                 ) sub`,
+                [this.accountId, id, firstIdx, fetchLimit + 1],
+              );
+
+        const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
+        if (parsed.length === 0) break;
+
+        const batchHasMore = parsed.length > fetchLimit;
+        let batch = batchHasMore
+          ? parsed.slice(parsed.length - fetchLimit)
+          : parsed;
+
+        const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
+        let batchFirstIdx = batchHasMore ? rawFirstIdx + 1 : rawFirstIdx;
+
+        // Never cut a turn in half: if the batch starts mid-turn, extend backward to its turn.started.
+        if (
+          batchFirstIdx > 0 &&
+          batch.length > 0 &&
+          batch[0]!.type !== 'turn.started'
+        ) {
+          const turnRows = await q.query<{start_idx: number | null}>(
+            `select max(idx)::int as start_idx
              from thread_events
-             where account_id = $1 and thread_id = $2
-               and ((seq is not null and seq < $3) or (seq is null and (body->>'seq')::int < $3))
-             order by idx desc
-             limit $4
-           ) sub`,
-          [this.accountId, id, beforeSeq, limit + 1],
-        ),
-      ]);
-
-      const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
-      let hasMore = parsed.length > limit;
-      let events = hasMore ? parsed.slice(parsed.length - limit) : parsed;
-      const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
-      let firstIdx = hasMore ? rawFirstIdx + 1 : rawFirstIdx;
-
-      // Never cut a turn in half: if the page starts mid-turn, extend backward to its turn.started.
-      if (
-        firstIdx > 0 &&
-        events.length > 0 &&
-        events[0]!.type !== 'turn.started'
-      ) {
-        const turnRows = await q.query<{start_idx: number | null}>(
-          `select max(idx)::int as start_idx
-           from thread_events
-           where account_id = $1 and thread_id = $2 and idx < $3
-             and (body->>'type') = 'turn.started'`,
-          [this.accountId, id, firstIdx],
-        );
-
-        const alignedIdx = turnRows[0]?.start_idx ?? 0;
-
-        if (alignedIdx < firstIdx) {
-          const prefixRows = await q.query<{body: string}>(
-            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-             from thread_events
-             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
-            [this.accountId, id, alignedIdx, firstIdx],
+             where account_id = $1 and thread_id = $2 and idx < $3
+               and (body->>'type') = 'turn.started'`,
+            [this.accountId, id, batchFirstIdx],
           );
 
-          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
-          if (prefix.length > 0) events = [...prefix, ...events];
-          firstIdx = alignedIdx;
-          hasMore = firstIdx > 0;
+          const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+          if (alignedIdx < batchFirstIdx) {
+            const prefixRows = await q.query<{body: string}>(
+              `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+               from thread_events
+               where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+              [this.accountId, id, alignedIdx, batchFirstIdx],
+            );
+
+            const prefix = JSON.parse(
+              prefixRows[0]?.body ?? '[]',
+            ) as CoreEvent[];
+
+            if (prefix.length > 0) batch = [...prefix, ...batch];
+            batchFirstIdx = alignedIdx;
+          }
         }
+
+        const batchProjected = projectEventsForView(batch);
+        projectedBatches.push(batchProjected);
+        rawCount += batch.length;
+        firstIdx = batchFirstIdx;
+        hasMore = batchFirstIdx > 0;
+
+        for (const ev of batchProjected) {
+          projectedBytes += Buffer.byteLength(JSON.stringify(ev), 'utf8') + 1;
+        }
+
+        if (!hasMore) break;
+        batchSize = Math.min(batchSize * 2, 256);
       }
 
       let omittedFinishedTurns = 0;
 
-      if (firstIdx > 0) {
+      if (firstIdx !== null && firstIdx > 0) {
         const omittedRows = await q.query<{omitted: number}>(
           `select count(*)::int as omitted
            from thread_events
@@ -607,11 +658,15 @@ export class PgThreadLog implements ThreadLog {
         omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
       }
 
+      const projected = projectedBatches.reverse().flat();
+      const trimmed = trimTailToByteBudget(projected);
+
       return {
-        events: projectEventsForView(events),
+        events: trimmed.events,
         total: totalRows[0]?.total ?? 0,
-        hasMore,
-        omittedFinishedTurns,
+        hasMore: hasMore || trimmed.events.length < projected.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
       };
     };
 

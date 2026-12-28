@@ -908,3 +908,142 @@ test(
     }
   },
 );
+
+interface Project {
+  id: string;
+  sources: {id: string; path: string}[];
+  worktrees?: {id: string; repos: {repoRoot: string; path: string}[]}[];
+}
+
+const project = (root: string, worktreePath: string) => ({
+  id: 'p1',
+  name: 'Loop',
+  createdAt: 1,
+  sources: [{id: 's1', kind: 'folder', name: 'rokura', path: root}],
+  worktrees: [
+    {
+      id: 'w1',
+      createdAt: 2,
+      repos: [{repoRoot: root, path: worktreePath, branch: 'feat/x'}],
+    },
+  ],
+});
+
+const metaWith = (p: ReturnType<typeof project>, hostId: string) => ({
+  version: 1,
+  collections: {projects: [p]},
+  documents: {},
+  logs: {},
+  mode: 'merge',
+  hostId,
+});
+
+test(
+  '/api/sync/meta sends each computer its own folder and worktree paths',
+  {skip: !PG_URL},
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-sync-paths-'));
+    const srv = await createCloudServer(
+      {
+        databaseUrl: PG_URL ?? '',
+        dataSchema: `sync_paths_${Date.now().toString(36)}`,
+        publicUrl: 'http://localhost:1',
+        dataDir: dir,
+        secretKey: randomBytes(32).toString('base64'),
+      },
+      {loadCatalog: false, blobs: new MemoryBlobStore()},
+    );
+
+    try {
+      await new Promise<void>(resolve =>
+        srv.http.listen(0, '127.0.0.1', resolve),
+      );
+
+      const base = `http://127.0.0.1:${(srv.http.address() as AddressInfo).port}`;
+      const auth = {
+        authorization: `Bearer ${await signInLocal(base, `paths-${Date.now()}@n8n.io`)}`,
+      };
+
+      const push = async (body: unknown) => {
+        const res = await fetch(`${base}/api/sync/meta`, {
+          method: 'POST',
+          headers: {...auth, 'content-type': 'application/json'},
+          body: JSON.stringify(body),
+        });
+
+        assert.equal(res.status, 200, await res.clone().text());
+      };
+
+      const pull = async (hostId?: string) => {
+        const res = await fetch(`${base}/api/sync/meta`, {
+          headers: {...auth, ...(hostId && {'x-werk-host-id': hostId})},
+        });
+
+        assert.equal(res.status, 200);
+        const meta = (await res.json()) as SyncMeta;
+
+        const found = (meta.collections.projects as Project[]).find(
+          p => p.id === 'p1',
+        );
+
+        assert.ok(found);
+
+        return found;
+      };
+
+      // Two computers sync the same project from different folders.
+      await push(
+        metaWith(
+          project('/Users/me/rokura', '/Users/me/wt/rokura'),
+          'host_mac',
+        ),
+      );
+
+      await push(
+        metaWith(
+          project('/home/me/rokura', '/home/me/wt/rokura'),
+          'host_linux',
+        ),
+      );
+
+      const mac = await pull('host_mac');
+      assert.equal(mac.sources[0]?.path, '/Users/me/rokura');
+      assert.deepEqual(
+        {...mac.worktrees?.[0]?.repos[0]},
+        {
+          repoRoot: '/Users/me/rokura',
+          path: '/Users/me/wt/rokura',
+          branch: 'feat/x',
+        },
+      );
+
+      const linux = await pull('host_linux');
+      assert.equal(linux.sources[0]?.path, '/home/me/rokura');
+      assert.equal(linux.worktrees?.[0]?.repos[0]?.path, '/home/me/wt/rokura');
+
+      // A computer the server has never seen, or an older app without the header, gets no one else's paths.
+      const stranger = await pull('host_new');
+      assert.equal(stranger.sources[0]?.path, '');
+      assert.equal(stranger.worktrees?.[0]?.repos[0]?.path, '');
+
+      const old = await pull();
+      assert.notEqual(old.sources[0]?.path, '/Users/me/rokura');
+      assert.notEqual(
+        old.worktrees?.[0]?.repos[0]?.path,
+        '/Users/me/wt/rokura',
+      );
+
+      // A Mac whose local paths were blanked by the bad sync pushes blanks; the server keeps its real paths.
+      await push(metaWith(project('', ''), 'host_mac'));
+      const healed = await pull('host_mac');
+      assert.equal(healed.sources[0]?.path, '/Users/me/rokura');
+      assert.equal(
+        healed.worktrees?.[0]?.repos[0]?.path,
+        '/Users/me/wt/rokura',
+      );
+    } finally {
+      await srv.close?.();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  },
+);

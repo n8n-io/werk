@@ -591,7 +591,7 @@ export function TranscriptView({
   /** Number of finished turns omitted before `items[0]` when only a tail page is loaded. */
   omittedFinishedTurns?: number;
   /** Loads the next earlier page of events from the host and prepends them. */
-  onLoadEarlierEvents?: () => void;
+  onLoadEarlierEvents?: () => void | Promise<boolean>;
   /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
   header?: ReactNode;
   startedByHeader?: ReactNode;
@@ -756,8 +756,11 @@ export function TranscriptView({
     restoredJustNow.current = true;
   }, []);
 
+  const [unfollowTick, setUnfollowTick] = useState(0);
+
   const onUnfollow = useCallback((scroller: Element) => {
     liveAnchor.current = firstVisibleTurn(end.current, scroller);
+    setUnfollowTick(n => n + 1);
   }, []);
 
   const {follow, away} = useFollowEnd(
@@ -1061,55 +1064,49 @@ export function TranscriptView({
     liveAnchor.current = firstVisibleTurn(end.current, scroller);
   }, [follow]);
 
-  // Track the last scroll-triggered load so a failed fetch (neither segments nor omittedFinishedTurns changed)
-  // stops auto-retrying and falls back to the manual "Load earlier messages" button.
-  const autoLoadAttempt = useRef<{
-    threadId: string | null;
-    omitted: number;
-    segCount: number;
-    sawLoading: boolean;
-    failed: boolean;
-  } | null>(null);
+  // Track whether the latest earlier-page request failed on this thread so auto-load stops retrying
+  // and falls back to the manual "Load earlier messages" button until the reader retries or switches threads.
+  const [failedLoadThread, setFailedLoadThread] = useState<string | null>(null);
 
+  if (failedLoadThread !== null && failedLoadThread !== threadId) {
+    setFailedLoadThread(null);
+  }
+
+  const autoLoadFailed =
+    failedLoadThread !== null && failedLoadThread === threadId;
+
+  // Clear stale prepend state when switching threads.
   useEffect(() => {
-    const attempt = autoLoadAttempt.current;
-    if (!attempt) return;
-
-    if (
-      attempt.threadId !== threadId ||
-      attempt.omitted !== omittedFinishedTurns ||
-      attempt.segCount !== segments.length
-    ) {
-      autoLoadAttempt.current = null;
-
-      return;
+    if (prepending.current && prepending.current.threadId !== threadId) {
+      prepending.current = null;
     }
-
-    if (loadingEarlierEvents) {
-      attempt.sawLoading = true;
-    } else if (attempt.sawLoading && hasEarlierEvents) {
-      attempt.failed = true;
-    }
-  }, [
-    threadId,
-    loadingEarlierEvents,
-    omittedFinishedTurns,
-    segments.length,
-    hasEarlierEvents,
-  ]);
+  }, [threadId]);
 
   const handleLoadEarlier = useCallback(() => {
     if (!onLoadEarlierEvents || loadingEarlierEvents) return;
-    autoLoadAttempt.current = null;
+    setFailedLoadThread(null);
     captureAnchor();
     const scroller = follow.scroller();
+    const requestThreadId = threadId;
     prepending.current = {
-      threadId,
+      threadId: requestThreadId,
       prevCount: segments.length,
       prevHeight: scroller?.scrollHeight ?? 0,
     };
 
-    onLoadEarlierEvents();
+    const result = onLoadEarlierEvents();
+
+    if (result && typeof result.then === 'function') {
+      void result.then(ok => {
+        if (ok === false) {
+          if (prepending.current?.threadId === requestThreadId) {
+            prepending.current = null;
+          }
+
+          setFailedLoadThread(requestThreadId ?? '__thread__');
+        }
+      });
+    }
   }, [
     onLoadEarlierEvents,
     loadingEarlierEvents,
@@ -1159,6 +1156,14 @@ export function TranscriptView({
 
     if (follow.following()) {
       liveAnchor.current = null;
+
+      if (
+        prepending.current &&
+        prepending.current.threadId === threadId &&
+        segments.length > prepending.current.prevCount
+      ) {
+        prepending.current = null;
+      }
 
       if (follow.jumping()) {
         if (prev.threadId === threadId && hidden !== prev.hidden) {
@@ -1260,6 +1265,7 @@ export function TranscriptView({
     const el = top.current;
     const canAutoLoadEarlier =
       hidden === 0 &&
+      !loading &&
       hasEarlierEvents &&
       Boolean(onLoadEarlierEvents) &&
       !loadingEarlierEvents;
@@ -1270,41 +1276,35 @@ export function TranscriptView({
     const root =
       scroller && scroller !== document.scrollingElement ? scroller : null;
 
+    let intersecting = false;
+
+    const tryLoad = () => {
+      if (!intersecting) return;
+      if (scroller && scroller.clientHeight === 0) return;
+
+      if (hidden > 0) {
+        captureAnchor();
+        startTransition(() => setShown(n => n + TURNS_SHOWN));
+
+        return;
+      }
+
+      // Wait until the reader scrolls up so overflowing tails don't eagerly fetch older pages on open;
+      // if the loaded tail doesn't even fill the viewport (nothing to scroll up to), fill it right away.
+      const canScroll =
+        scroller != null && scroller.scrollHeight > scroller.clientHeight + 1;
+
+      if (follow.following() && canScroll) return;
+
+      if (autoLoadFailed) return;
+
+      handleLoadEarlier();
+    };
+
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        if (scroller && scroller.clientHeight === 0) return;
-
-        if (hidden > 0) {
-          captureAnchor();
-          startTransition(() => setShown(n => n + TURNS_SHOWN));
-
-          return;
-        }
-
-        // Wait until the reader scrolls up so short tails don't eagerly fetch older pages on open.
-        if (follow.following()) return;
-
-        const attempt = autoLoadAttempt.current;
-
-        if (
-          attempt?.failed &&
-          attempt.threadId === threadId &&
-          attempt.omitted === omittedFinishedTurns &&
-          attempt.segCount === segments.length
-        ) {
-          return;
-        }
-
-        handleLoadEarlier();
-
-        autoLoadAttempt.current = {
-          threadId,
-          omitted: omittedFinishedTurns,
-          segCount: segments.length,
-          sawLoading: false,
-          failed: false,
-        };
+        intersecting = Boolean(entry?.isIntersecting);
+        tryLoad();
       },
       {
         root,
@@ -1314,17 +1314,29 @@ export function TranscriptView({
 
     observer.observe(el);
 
-    return () => observer.disconnect();
+    // Enlarging the window can turn an overflowing transcript into an unscrollable one while
+    // the top sentinel stays inside the 240px rootMargin (so IntersectionObserver won't re-fire).
+    const ro =
+      scroller && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => tryLoad())
+        : null;
+
+    if (ro && scroller) ro.observe(scroller);
+
+    return () => {
+      observer.disconnect();
+      ro?.disconnect();
+    };
   }, [
     hidden,
+    loading,
     hasEarlierEvents,
     onLoadEarlierEvents,
     loadingEarlierEvents,
     away,
+    unfollowTick,
     follow,
-    threadId,
-    omittedFinishedTurns,
-    segments.length,
+    autoLoadFailed,
     captureAnchor,
     handleLoadEarlier,
   ]);
@@ -1410,26 +1422,36 @@ export function TranscriptView({
                                                 />
                                               ) : hasEarlierEvents &&
                                                 onLoadEarlierEvents ? (
-                                                <div
-                                                  ref={top}
-                                                  className="flex justify-center py-2"
-                                                >
-                                                  <button
-                                                    type="button"
-                                                    disabled={
-                                                      loadingEarlierEvents
-                                                    }
-                                                    onClick={handleLoadEarlier}
-                                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface-card px-3 py-1 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink disabled:cursor-default disabled:opacity-60"
+                                                loadingEarlierEvents ? (
+                                                  <div
+                                                    ref={top}
+                                                    role="status"
+                                                    className="flex items-center justify-center gap-1.5 py-2 type-small text-muted-ink"
                                                   >
-                                                    {loadingEarlierEvents && (
-                                                      <SpinnerIcon size={12} />
-                                                    )}
-                                                    {loadingEarlierEvents
-                                                      ? 'Loading earlier messages…'
-                                                      : 'Load earlier messages'}
-                                                  </button>
-                                                </div>
+                                                    <SpinnerIcon size={12} />
+                                                    Loading earlier messages…
+                                                  </div>
+                                                ) : autoLoadFailed ? (
+                                                  <div
+                                                    ref={top}
+                                                    className="flex justify-center py-2"
+                                                  >
+                                                    <button
+                                                      type="button"
+                                                      onClick={
+                                                        handleLoadEarlier
+                                                      }
+                                                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface-card px-3 py-1 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                                                    >
+                                                      Load earlier messages
+                                                    </button>
+                                                  </div>
+                                                ) : (
+                                                  <div
+                                                    ref={top}
+                                                    className="h-px"
+                                                  />
+                                                )
                                               ) : (
                                                 <>
                                                   {header}
