@@ -413,44 +413,45 @@ test('a turn that no longer fits its model keeps the results it had', async () =
   assert.equal(t.events.filter(e => e.type === 'approval.resolved').length, 1);
 });
 
-test('an approval stands when only the reason for asking is worded anew', async () => {
-  const t = thread();
-  const asks = (reason: string, command = 'deploy') => ({
-    loadTools: async () => ({
-      tools: {
-        ask: toolFromDef(
-          defineTool({
-            description: 'deploy',
-            schema: z.object({}),
-            approval: async () => ({
-              decision: 'ask' as const,
-              action: {kind: 'exec' as const, command, reason},
+for (const said of ['reason', 'summary'])
+  test(`an approval stands when only its ${said} is worded anew`, async () => {
+    const t = thread();
+    const asks = (text: string, command = 'deploy') => ({
+      loadTools: async () => ({
+        tools: {
+          ask: toolFromDef(
+            defineTool({
+              description: 'deploy',
+              schema: z.object({}),
+              approval: async () => ({
+                decision: 'ask' as const,
+                action: {kind: 'exec' as const, command, [said]: text},
+              }),
+              async run() {
+                t.ran.push(command);
+
+                return ok('done', 'deploy');
+              },
             }),
-            async run() {
-              t.ran.push(command);
+          ),
+        },
+      }),
+    });
 
-              return ok('done', 'deploy');
-            },
-          }),
-        ),
-      },
-    }),
+    const approve = {type: 'approval.respond', decision: 'approve'} as const;
+    const first = t.open([callsStep(['ask', {}, 'c1'])], asks('It is public'));
+    await first.session.handle({type: 'session.message', text: 'go'});
+
+    const second = t.open([textStep('Done.')], {
+      ...asks('Everyone can see it'),
+      open: saved(first.session),
+    });
+
+    await second.session.handle({...approve, requestId: t.request()});
+    await second.session.resume();
+    assert.deepEqual(t.ran, ['deploy']);
+    assert.equal(t.events.filter(e => e.type === 'approval.request').length, 1);
   });
-
-  const approve = {type: 'approval.respond', decision: 'approve'} as const;
-  const first = t.open([callsStep(['ask', {}, 'c1'])], asks('It is public'));
-  await first.session.handle({type: 'session.message', text: 'go'});
-
-  const second = t.open([textStep('Done.')], {
-    ...asks('Everyone can see it'),
-    open: saved(first.session),
-  });
-
-  await second.session.handle({...approve, requestId: t.request()});
-  await second.session.resume();
-  assert.deepEqual(t.ran, ['deploy']);
-  assert.equal(t.events.filter(e => e.type === 'approval.request').length, 1);
-});
 
 test('an approval of something else than would run now is asked again, once', async () => {
   const t = thread();
@@ -511,4 +512,47 @@ test('an approval of something else than would run now is asked again, once', as
   await third.session.resume();
   assert.deepEqual(t.ran, ['deploy two']);
   assert.deepEqual(open(), []);
+});
+
+test('an action asked anew after another took its place was never refused', async () => {
+  const t = thread();
+  const asks = (command: string) => ({
+    loadTools: async () => ({
+      tools: {
+        ask: toolFromDef(
+          defineTool({
+            description: 'deploy',
+            schema: z.object({}),
+            approval: async () => ({
+              decision: 'ask' as const,
+              action: {kind: 'exec' as const, command},
+            }),
+            async run() {
+              t.ran.push(command);
+
+              return ok('done', 'deploy');
+            },
+          }),
+        ),
+      },
+    }),
+  });
+
+  const approve = {type: 'approval.respond', decision: 'approve'} as const;
+  let {session} = t.open([callsStep(['ask', {}, 'c1'])], asks('one'));
+  await session.handle({type: 'session.message', text: 'go'});
+
+  for (const command of ['two', 'one', 'one']) {
+    const requestId = t.request();
+    ({session} = t.open([textStep('Done.')], {
+      ...asks(command),
+      open: saved(session),
+    }));
+
+    await session.handle({...approve, requestId});
+    await session.resume();
+  }
+
+  assert.deepEqual(t.ran, ['one']);
+  assert.equal(t.events.filter(e => e.type === 'approval.request').length, 3);
 });

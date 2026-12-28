@@ -9,7 +9,7 @@ import {plainCipher} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {EAGER_BLOB_PREFIXES} from './blob-sync';
 import {RemoteSyncWatcher, type RemoteSyncScope} from './remote-sync-watcher';
-import type {ThreadRuns} from './runs/thread-runs';
+import {ThreadMovedError, type ThreadRuns} from './runs/thread-runs';
 import type {Storage} from './storage';
 import {
   blobExistsOnDisk,
@@ -31,6 +31,7 @@ import {
   type SyncManifest,
   type SyncMeta,
   type SyncThreadBatchResult,
+  type SyncThreadMarks,
   turnsMark,
   writeSyncBlob,
 } from './sync';
@@ -49,6 +50,8 @@ interface SyncedThread {
 
 /** Debounce window for coalescing bursty local writes before pushing incremental deltas to Cloud. */
 const FLUSH_DEBOUNCE_MS = 2_500;
+/** Number of threads compared per request when it isn't known what was last synced. */
+const THREAD_MARKS_BATCH_SIZE = 200;
 /** Number of threads fetched per `POST /api/sync/threads/fetch` batch. */
 const THREAD_FETCH_BATCH_SIZE = 25;
 /** Concurrent thread upload batches (matches server's 3-slot semaphore). */
@@ -745,6 +748,15 @@ export class CloudSyncEngine {
 
       if (this.stopped) return;
 
+      await this.compareUnknown(
+        [...moved].flatMap(([id, side]) =>
+          side === 'neither' && !this.synced.has(id) ? [id] : [],
+        ),
+        localManifest,
+      );
+
+      if (this.stopped) return;
+
       this.initialSyncDone = true;
       if (!this.watcher) this.startWatcher();
       this.resetRetry();
@@ -1037,16 +1049,12 @@ export class CloudSyncEngine {
     for (const [id, mine] of Object.entries(local.threads)) {
       const theirs = remote.threads[id];
       if (!theirs || this.stopped) continue;
-      let synced = this.synced.get(id);
+      const synced = this.synced.get(id);
 
       if (!synced) {
-        if (mine.events !== theirs.events) continue;
-        // An app from before this was kept, or a new sign-in: as many events are taken for the same.
-        const thread = await threadLog.read(id);
-        if ((thread.events?.length ?? 0) !== mine.events) continue;
-        this.markSynced(id, thread, mine.version, theirs.version);
-        learned = true;
-        synced = this.synced.get(id)!;
+        // As many events may still be other turns: `compareUnknown` tells.
+        if (mine.events === theirs.events) sides.set(id, 'neither');
+        continue;
       }
 
       let here = mine.events !== synced.events;
@@ -1072,6 +1080,49 @@ export class CloudSyncEngine {
     if (learned) await this.saveSynced();
 
     return sides;
+  }
+
+  /**
+   * Finds out whether both sides have the same of threads with as many events, when what was last synced isn't known:
+   * after an update from an app that didn't keep it, or a new sign-in. Where they differ, both copies are kept.
+   */
+  private async compareUnknown(
+    ids: readonly string[],
+    local: SyncManifest,
+  ): Promise<void> {
+    const {threadLog} = this.opts.storage;
+
+    for (let i = 0; i < ids.length; i += THREAD_MARKS_BATCH_SIZE) {
+      if (this.stopped) return;
+      let marks: SyncThreadMarks['marks'];
+
+      try {
+        ({marks} = await this.postJson<SyncThreadMarks>(
+          API_ROUTES.syncThreadsFetch,
+          {markIds: ids.slice(i, i + THREAD_MARKS_BATCH_SIZE)},
+        ));
+      } catch (err) {
+        // An older server can't tell. Without a record, nothing here or there is replaced by a copy that lacks turns.
+        if (err instanceof HttpStatusError && err.status === 400) return;
+        throw err;
+      }
+
+      for (const [id, theirs] of Object.entries(marks)) {
+        if (this.synced.has(id)) continue;
+        const version = await threadLog.version(id);
+        const thread = await threadLog.read(id);
+        const events = thread.events?.length ?? 0;
+        // Either side went on meanwhile, which syncs as any change.
+        if (events !== local.threads[id]?.events || events !== theirs.events)
+          continue;
+
+        if (turnsMark(thread) === theirs.turns)
+          this.markSynced(id, thread, version, theirs.version);
+        else this.dirtyThreads.add(id);
+      }
+    }
+
+    await this.saveSynced();
   }
 
   /** Cloud changed: uploads that waited for a turn there to end are tried again. */
@@ -1675,7 +1726,25 @@ export class CloudSyncEngine {
         (local.events?.length ?? 0) > remoteLen &&
         hasTurnsOf(local, remoteData);
 
-      if (!onlyAhead && !recordById.has(forkId)) {
+      const kept =
+        onlyAhead || recordById.has(forkId)
+          ? undefined
+          : await this.addToCopy(id, remoteData, existingRecords);
+
+      if (kept) {
+        const record = {...recordById.get(kept)!, updatedAt: Date.now()};
+        recordById.set(kept, record);
+        await this.opts.storage.workspace.write({
+          threads: {put: [record], delete: [], order: [...threadOrder]},
+        });
+
+        this.dirtyMeta = true;
+        this.dirtyThreads.add(kept);
+        await this.opts.onRemoteApplied({threadId: kept});
+        createdFork = true;
+      }
+
+      if (!onlyAhead && !kept && !recordById.has(forkId)) {
         await this.opts.storage.threadLog.write(forkId, remoteData);
 
         const origRecord = recordById.get(id);
@@ -1718,6 +1787,39 @@ export class CloudSyncEngine {
     if (createdFork) {
       await this.opts.onRemoteApplied('all');
     }
+  }
+
+  /** Cloud went on from a copy kept of it before: that copy gets the new turns, and its id is returned. */
+  private async addToCopy(
+    id: string,
+    remote: ThreadData,
+    records: readonly {id: string; archivedAt?: unknown}[],
+  ): Promise<string | undefined> {
+    const {threadLog} = this.opts.storage;
+
+    for (const copy of records) {
+      if (!copy.id.startsWith(`${id}-cloud-`) || copy.archivedAt) continue;
+      const version = await threadLog.version(copy.id);
+      const data = await threadLog.read(copy.id);
+      const events = data.events?.length ?? 0;
+
+      if (
+        events === 0 ||
+        events > (remote.events?.length ?? 0) ||
+        !hasTurnsOf(remote, data)
+      )
+        continue;
+
+      try {
+        await threadLog.write(copy.id, remote, {version, betweenTurns: true});
+
+        return copy.id;
+      } catch (err) {
+        if (!(err instanceof ThreadMovedError)) throw err;
+      }
+    }
+
+    return undefined;
   }
 
   /** What was synced holds for one sign-in only: another account can have other copies of the same threads. */

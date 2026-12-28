@@ -117,7 +117,7 @@ function openTurn(
 
   const usage: Usage = {inputTokens: 0, outputTokens: 0};
   const started: string[] = [];
-  const asked: AskedQuestion[] = [];
+  let asked: AskedQuestion[] = [];
   const lost = new Set<string>();
   let steps = 0;
 
@@ -140,6 +140,11 @@ function openTurn(
 
     if (e.type === 'approval.request') {
       const callId = e.callId && current.get(e.callId);
+      // A refused call asks no more: one that did had its earlier question replaced, not refused.
+      asked = asked.filter(
+        a => a.callId !== callId || a.resolved?.approved !== false,
+      );
+
       if (callId && questions.has(e.requestId))
         asked.push({requestId: e.requestId, callId, action: e.action});
       else lost.add(e.requestId);

@@ -180,11 +180,15 @@ function rejection(
   };
 }
 
-/** Compared as saved, where what is undefined is gone. */
-/** Whether the user would answer to the same thing. Why it asks doesn't count: a model may word that anew each time. */
+/**
+ * Whether the user would answer to the same thing. What a card says about it doesn't count: a model may word that anew
+ * each time. Compared as saved, where what is undefined is gone.
+ */
 const isSameAction = (a: PendingAction, b: PendingAction): boolean => {
   const asked = (action: PendingAction) =>
-    JSON.parse(JSON.stringify({...action, reason: undefined}));
+    JSON.parse(
+      JSON.stringify({...action, reason: undefined, summary: undefined}),
+    );
 
   return isDeepStrictEqual(asked(a), asked(b));
 };
@@ -398,8 +402,11 @@ export class ApprovalFlow {
       return {refused: rejection({...answer, approved: false})};
     }
 
-    if (asked && !same && gate?.decision === 'ask') this.close(asked, false);
-    else if (asked && !(answer && same) && gate?.decision !== 'ask')
+    if (asked && !same && gate?.decision === 'ask') {
+      // It asks something else now, so this is no answer to the call, also if it comes to ask the first thing again.
+      this.close(asked, false);
+      this.asked.splice(this.asked.indexOf(asked), 1);
+    } else if (asked && !(answer && same) && gate?.decision !== 'ask')
       this.close(asked, true);
 
     if (gate?.decision === 'ask' || (gate && answer && same)) {

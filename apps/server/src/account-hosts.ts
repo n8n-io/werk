@@ -24,6 +24,8 @@ import {
   importSyncMeta,
   exportSyncThreads,
   importSyncThreadBatch,
+  syncThreadMarks,
+  type SyncThreadMarks,
   KeyCipher,
   migrate,
   type OAuthCallback,
@@ -624,6 +626,15 @@ export class AccountHosts {
     const account = await this.get(accountId);
 
     return exportSyncThreads(account.storage, ids);
+  }
+
+  async syncThreadMarks(
+    accountId: string,
+    ids: readonly string[],
+  ): Promise<SyncThreadMarks> {
+    const account = await this.get(accountId);
+
+    return syncThreadMarks(account.storage, ids);
   }
 
   /** Imports one chunk of thread histories into the account's storage and refreshes any warm host in place. */

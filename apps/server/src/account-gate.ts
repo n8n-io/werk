@@ -309,20 +309,25 @@ export function accountGate(
 
       if (method === 'POST' && path === API_ROUTES.syncThreadsFetch) {
         const found = await session(req);
-        const body = (await readJson(req, 1024 * 1024)) as {ids?: unknown};
+        const body = (await readJson(req, 1024 * 1024)) as {
+          ids?: unknown;
+          markIds?: unknown;
+        };
 
-        if (!Array.isArray(body?.ids) || body.ids.length > 500) {
+        const asked = body?.ids ?? body?.markIds;
+
+        if (!Array.isArray(asked) || asked.length > 500) {
           throw new HttpError(400, 'Expected ids array (max 500).');
         }
 
-        const ids = body.ids.filter(
-          (id): id is string => typeof id === 'string',
-        );
+        const ids = asked.filter((id): id is string => typeof id === 'string');
 
         send(
           res,
           200,
-          await hosts.exportSyncThreads(found.accountId, ids),
+          body.ids
+            ? await hosts.exportSyncThreads(found.accountId, ids)
+            : await hosts.syncThreadMarks(found.accountId, ids),
           req,
         );
 

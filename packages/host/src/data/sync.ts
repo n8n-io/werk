@@ -121,6 +121,19 @@ export interface SyncFetchedThreads {
   threads: Record<string, ThreadData>;
   versions?: Record<string, number>;
 }
+
+/** What tells whether both sides have the same of a thread, without sending it. */
+export interface SyncThreadMark {
+  events: number;
+  turns: string;
+  version: number;
+}
+
+export interface SyncThreadMarks {
+  version: 1;
+  marks: Record<string, SyncThreadMark>;
+}
+
 export const isSafeSyncBlobKey = isSafeBlobKey;
 
 const sha256Hex = (bytes: Uint8Array): string =>
@@ -1357,6 +1370,27 @@ export async function exportSyncThreads(
   }
 
   return {version: 1, threads, versions};
+}
+
+/** What `exportSyncThreads` would send of each thread, in short. */
+export async function syncThreadMarks(
+  {threadLog}: Storage,
+  ids: readonly string[],
+): Promise<SyncThreadMarks> {
+  const marks: Record<string, SyncThreadMark> = {};
+
+  for (const id of ids) {
+    const version = await threadLog.version(id);
+    if (version === 0) continue;
+    const thread = await threadLog.read(id);
+    marks[id] = {
+      events: thread.events?.length ?? 0,
+      turns: turnsMark(thread),
+      version,
+    };
+  }
+
+  return {version: 1, marks};
 }
 
 /** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
