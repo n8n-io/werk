@@ -173,6 +173,146 @@ function buildUserPrompt(version, commits) {
   ].join('\n');
 }
 
+function escapePlainTextMentions(text) {
+  return text.replace(/(^|[^\w/@])@([A-Za-z0-9][A-Za-z0-9_-]*)/g, '$1&#64;$2');
+}
+
+function escapeMentionsInParagraph(paragraph) {
+  let out = '';
+  let plain = '';
+  let i = 0;
+
+  const flushPlain = () => {
+    if (!plain) return;
+    out += escapePlainTextMentions(plain);
+    plain = '';
+  };
+
+  while (i < paragraph.length) {
+    if (paragraph[i] === '\\') {
+      let slashes = 0;
+      while (i + slashes < paragraph.length && paragraph[i + slashes] === '\\')
+        slashes++;
+
+      if (
+        slashes % 2 === 1 &&
+        i + slashes < paragraph.length &&
+        paragraph[i + slashes] === '`'
+      ) {
+        plain += paragraph.slice(i, i + slashes + 1);
+        i += slashes + 1;
+        continue;
+      }
+
+      plain += paragraph.slice(i, i + slashes);
+      i += slashes;
+      continue;
+    }
+
+    if (paragraph[i] === '`') {
+      let ticks = 0;
+      while (i + ticks < paragraph.length && paragraph[i + ticks] === '`')
+        ticks++;
+
+      // Find a matching exact-length backtick run within this paragraph.
+      let close = -1;
+      let j = i + ticks;
+
+      while (j < paragraph.length) {
+        if (paragraph[j] === '`') {
+          let run = 0;
+          while (j + run < paragraph.length && paragraph[j + run] === '`')
+            run++;
+
+          if (run === ticks) {
+            close = j;
+            break;
+          }
+
+          j += run;
+          continue;
+        }
+
+        j++;
+      }
+
+      if (close !== -1) {
+        flushPlain();
+        out += paragraph.slice(i, close + ticks);
+        i = close + ticks;
+        continue;
+      }
+
+      plain += paragraph.slice(i, i + ticks);
+      i += ticks;
+      continue;
+    }
+
+    plain += paragraph[i];
+    i++;
+  }
+
+  flushPlain();
+
+  return out;
+}
+
+const BLOCK_START = /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+|#{1,6}[ \t]|>)/;
+const FENCE_OPEN =
+  /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+|>[ \t]*)*(`{3,}|~{3,})([^\n]*)$/;
+
+const FENCE_CLOSE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})[ \t]*$/;
+
+function escapeMentionsOutsideCode(text) {
+  const out = [];
+  let paragraph = [];
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    out.push(escapeMentionsInParagraph(paragraph.join('\n')));
+    paragraph = [];
+  };
+
+  for (const line of text.split('\n')) {
+    if (fenceChar) {
+      const close = line.match(FENCE_CLOSE);
+
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        fenceChar = '';
+        fenceLen = 0;
+      }
+
+      out.push(line);
+      continue;
+    }
+
+    const open = line.match(FENCE_OPEN);
+
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      flushParagraph();
+      fenceChar = open[1][0];
+      fenceLen = open[1].length;
+      out.push(line);
+      continue;
+    }
+
+    if (!line.trim()) {
+      flushParagraph();
+      out.push(line);
+      continue;
+    }
+
+    if (BLOCK_START.test(line)) flushParagraph();
+    paragraph.push(line);
+  }
+
+  flushParagraph();
+
+  return out.join('\n');
+}
+
 export function sanitizeGeneratedNotes(raw) {
   if (typeof raw !== 'string') return '';
 
@@ -180,12 +320,13 @@ export function sanitizeGeneratedNotes(raw) {
   const fenced = text.match(/^```(?:markdown|md)?\n([\s\S]*?)\n```$/i);
   if (fenced) text = fenced[1].trim();
 
-  text = text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, '')
-    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
-    .replace(/^#{1,2}\s+/gm, '### ')
-    .replaceAll('@', '&#64;')
+  text = escapeMentionsOutsideCode(
+    text
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, '')
+      .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+      .replace(/^#{1,2}\s+/gm, '### '),
+  )
     .replace(/\p{Cc}/gu, ch => (ch === '\n' || ch === '\t' ? ch : ' '))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
