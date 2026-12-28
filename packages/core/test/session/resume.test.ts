@@ -384,3 +384,31 @@ test('a finished reply whose end was not saved is not asked for again', async ()
   const end = t.last();
   assert.equal(end?.type === 'turn.finished' && end.status, 'completed');
 });
+
+test('a turn that no longer fits its model keeps the results it had', async () => {
+  const t = thread();
+  const first = t.open([callsStep(['plain', {}, 'c1'], ['ask', {}, 'c2'])]);
+  await first.session.handle({
+    type: 'session.message',
+    text: 'long '.repeat(12_000),
+  });
+
+  const second = t.open([], {
+    open: saved(first.session),
+    contextWindow: 8_000,
+  });
+
+  await second.session.handle({
+    type: 'approval.respond',
+    requestId: t.request(),
+    decision: 'approve',
+  });
+
+  await second.session.resume();
+  const end = t.events.findLast(e => e.type === 'turn.finished');
+  assert.equal(end?.type === 'turn.finished' && end.status, 'context-full');
+  assert.match(t.resultOf('c1'), /plain done/);
+  assert.notEqual(t.resultOf('c2'), '[]');
+  assert.doesNotMatch(t.resultOf('c2'), /Interrupted/);
+  assert.equal(t.events.filter(e => e.type === 'approval.resolved').length, 1);
+});

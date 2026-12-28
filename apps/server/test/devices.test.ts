@@ -274,7 +274,8 @@ test(
     await say(laptop.context, id, 'from the computer');
     const there = await cloud(0);
     await until(
-      async () => (await said(there, id)).length === 1,
+      async () =>
+        !!there.store.thread(id) && (await said(there, id)).length === 1,
       'it reached the cloud',
     );
 
@@ -301,7 +302,12 @@ test(
     const id = await newThread(laptop.context);
     await say(laptop.context, id, 'first');
     const there = await cloud(0);
-    await until(async () => (await said(there, id)).length === 1, 'it synced');
+    await until(
+      async () =>
+        !!there.store.thread(id) && (await said(there, id)).length === 1,
+      'it synced',
+    );
+
     hold();
     await say(there, id, 'please wait');
     await until(() => there.threads.running(id), 'the cloud runs it');
@@ -380,5 +386,80 @@ test(
     await phone(1, 'sendToThread', id, {type: 'session.cancel'});
     await until(() => !one.threads.running(id), 'the turn stopped');
     assert.equal(await one.threads.lastEnded(id), 'cancelled');
+  },
+);
+
+test(
+  'an account with a turn running is not put to sleep, though nobody watches',
+  {skip: !url},
+  async () => {
+    const {hosts} = servers[1]!.accounts!;
+    const on = await cloud(1);
+    const id = await newThread(on);
+    const account = await accountId();
+    hold();
+    await say(on, id, 'please wait');
+    await until(() => on.threads.running(id), 'the turn runs');
+    const now = Date.now;
+    let ahead = 0;
+    Date.now = () => now() + ahead;
+
+    try {
+      ahead = 24 * 3_600_000;
+      assert.deepEqual(await hosts.evictIdle(), []);
+      assert.ok(hosts.has(account));
+    } finally {
+      Date.now = now;
+      open();
+    }
+
+    await until(() => !on.threads.running(id), 'the turn ended');
+  },
+);
+
+test(
+  'an app from before busy threads is not answered at once about one, so it does not send it again and again',
+  {skip: !url},
+  async () => {
+    const on = await cloud(0);
+    const id = await newThread(on);
+    await say(on, id, 'first');
+    await until(
+      async () => (await on.store.runs.run(id))?.state === 'idle',
+      'the first turn is over',
+    );
+
+    const thread = await on.store.loadThread(id);
+    hold();
+    await say(on, id, 'please wait');
+    await until(() => on.threads.running(id), 'the turn runs');
+    const upload = (body: object, ms: number) =>
+      fetch(`${bases[0]}/api/sync/threads`, {
+        method: 'POST',
+        headers: {
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          version: 1,
+          mode: 'merge',
+          threads: {[id]: {history: thread.history, events: thread.events}},
+          ...body,
+        }),
+        signal: AbortSignal.timeout(ms),
+      });
+
+    try {
+      const res = await upload({preferIncoming: true, knowsBusy: true}, 5_000);
+      const answer = (await res.json()) as {busyIds: string[]};
+      assert.deepEqual(answer.busyIds, [id], JSON.stringify(answer));
+      await assert.rejects(upload({preferIncoming: true}, 1_500), {
+        name: 'TimeoutError',
+      });
+    } finally {
+      open();
+    }
+
+    await until(() => !on.threads.running(id), 'the turn ended');
   },
 );

@@ -44,7 +44,7 @@ create table thread_runs (
   account_id  text   not null default 'local',
   thread_id   text   not null,
   owner       text,
-  owner_until bigint,
+  owner_until bigint not null default 0,
   state       text   not null default 'idle' check (state in ('idle', 'running', 'waiting')),
   tries       int    not null default 0,
   place       text   not null,
@@ -54,9 +54,9 @@ create table thread_runs (
   primary key (account_id, thread_id)
 );
 
-create index thread_runs_work_idx
-  on thread_runs (account_id, place, state, owner_until)
-  where tries < 5;
+create index thread_runs_cut_off_idx
+  on thread_runs (place, account_id)
+  where state = 'running';
 
 create table thread_log_entries (
   account_id text   not null default 'local',
@@ -85,7 +85,7 @@ create table thread_inbox (
   primary key (account_id, thread_id, message_id)
 );
 
-create index thread_inbox_fifo_idx
+create index thread_inbox_waiting_idx
   on thread_inbox (account_id, thread_id, pos);
 ```
 
@@ -94,9 +94,11 @@ create index thread_inbox_fifo_idx
 - `stops`: an answer or a stop, which only means something to a turn that is open.
 - `json`, not `jsonb`: a message is kept exactly as it was sent.
 
-All three tables enable and force the standard `tenant_isolation` RLS policy (`account_id = current_setting('app.account_id', true)`).
+All three tables enable and force the standard `tenant_isolation` RLS policy (`account_id = current_setting('app.account_id', true)`). `thread_runs` and `thread_inbox` also have a read-only `find_work` policy, which the server turns on for one query: the search for cut-off runs across accounts.
 
-## Five operations
+Triggers on `thread_logs` and `thread_journal` catch an app from before logs, which saves without asking who runs the thread: it is refused while somebody does, and otherwise what it saved is the conversation from then on.
+
+## Six operations
 
 Each is one Postgres transaction that locks the `thread_runs` row (`FOR UPDATE`) first. Time is always `floor(extract(epoch from clock_timestamp()) * 1000)::bigint` from the database.
 
@@ -106,7 +108,8 @@ Each is one Postgres transaction that locks the `thread_runs` row (`FOR UPDATE`)
 | `take(thread, place, dead_owner?)`         | Only if `place` matches, `tries < 5`, and (`owner IS NULL`, `owner_until <= now`, or `owner = dead_owner` after local OS proof of death). Mints a new `owner` for 30s, sets `state = running`, increments `tries` by 1, and returns `next_seq` + inbox                                                                                                                                                                                                                                                                              |
 | `renew(owner)`                             | Sets `owner_until = now + 30s`, every 10s. Matches `WHERE owner = $owner` — even if expired, as long as nobody else took over or released. Returns `{ok, hasInbox}` (or `NOT_OWNER`)                                                                                                                                                                                                                                                                                                                                                |
 | `append(owner, seq, entries, transition?)` | Refused with `NOT_OWNER` unless `owner` still owns the thread. Checks `seq = next_seq`; if `seq < next_seq` and `thread_log_entries` at `seq` was already written by the same `owner`, returns OK idempotently. Extends `owner_until = now + 30s`, appends entries, deletes consumed inbox items, updates `last_at`, and optionally finishes (`state = idle, owner = NULL, tries = 0`) or pauses (`state = waiting, owner = NULL, tries = 0`) **atomically — refused (`INBOX_NOT_EMPTY`) if `thread_inbox` still has unread items** |
-| `release(owner, goesOn)`                   | Clears `owner` (`WHERE owner = $owner`) when the app stops, whatever waits in `thread_inbox`. For a restart (`goesOn`: an update, or a server being replaced) it decrements `tries` by 1, so a clean restart doesn't spend a crash try. When the user quit, it sets `tries` to the limit: the thread waits for them, and a new message or Continue gives it its tries back                                                                                                                                                          |
+| `release(owner, leftFor)`                  | Clears `owner` (`WHERE owner = $owner`), whatever waits in `thread_inbox`. `goes-on` (an update, or a server being replaced) decrements `tries` by 1, so a clean restart doesn't spend a try. `again` (the turn couldn't start, such as without a key for its model) keeps the try it used, so it is tried a few times and not for ever. `user` (they quit) sets `tries` to the limit: the thread waits for them, and a new message or Continue gives it its tries back                                                             |
+| `withdraw(message_id, owner?)`             | Takes an unread message out of `thread_inbox`. While a run has the thread only its `owner` can, because the run may already have read it                                                                                                                                                                                                                                                                                                                                                                                            |
 
 Reading takes no ownership and changes nothing. Background maintenance when `idle` (like saving a `summary`, an explicit `rewind`, or moving `place`) runs as a single atomic `idle` transaction (`WHERE owner IS NULL AND state = 'idle'`) without burning `tries`.
 
@@ -122,8 +125,9 @@ Reading takes no ownership and changes nothing. Background maintenance when `idl
 | `waiting`             | `put` (answer, new message, or stop)      | `waiting`  | `NULL`       | `0`                           |
 | `waiting` (inbox ≠ ∅) | `take`                                    | `running`  | new (+30s)   | `1`                           |
 | `running`             | `append(..., finish)` (only if inbox = ∅) | `idle`     | `NULL`       | `0`                           |
-| `running`             | `release(goesOn)`                         | `running`  | `NULL`       | `-1`                          |
-| `running`             | `release` after the user quit             | `running`  | `NULL`       | the limit: waits for the user |
+| `running`             | `release(goes-on)`                        | `running`  | `NULL`       | `-1`                          |
+| `running`             | `release(again)`                          | `running`  | `NULL`       | same                          |
+| `running`             | `release(user)`                           | `running`  | `NULL`       | the limit: waits for the user |
 | `running`             | hard crash (`SIGKILL`)                    | `running`  | stale / dead | same                          |
 
 ## The loop
@@ -166,6 +170,7 @@ where account_id = $1
       select 1 from thread_inbox i
       where i.account_id = thread_runs.account_id
         and i.thread_id = thread_runs.thread_id
+        and not i.held
     )
   )
 ```
@@ -176,6 +181,8 @@ In the cloud, one small sweeper runs this across all accounts (seeing only threa
   - `connect` succeeds → live sibling process on this computer → do not touch.
   - `ECONNREFUSED` → kernel already closed it on crash/`SIGKILL`/reboot → call `take(thread, place, dead_owner)` immediately instead of waiting 30s.
   - `ENOENT` → different machine or container → respect `owner_until`.
+
+Half a reply on screen when the turn was cut off is dropped, as the model is asked for all of it again. Background commands don't outlive the app: they are shown as ended, and the agent is told.
 
 | The log ends with                           | Then                                                                                                                                                      |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -198,7 +205,7 @@ A signed-in computer keeps its own threads and works offline; background sync co
 
 - **What syncs is a finished turn.** Steps, questions and the inbox stay in the store where the turn runs. An answer, a message or a stop reaches a running turn from anywhere that uses the same store, so not from the phone to a turn on the computer.
 - **A copy only lands between turns.** Storage refuses it, in the same transaction that saves it, while a turn is running, waiting or cut off there. The copy isn't lost: a download is fetched again after the turn, and an upload is kept, also across a restart, until the cloud says its turn ended.
-- **Both sides worked on the thread:** when the other side has events the copy never saw, both are kept, and the cloud's becomes a thread of its own marked as a conflict.
+- **Both sides worked on the thread:** when the other side has turns the copy never saw, both are kept, and the cloud's becomes a thread of its own marked as a conflict. The computer remembers, across restarts, how far each thread was synced with this sign-in, which tells the side that changed from the one that didn't.
 
 ## Losing the thread vs losing the connection
 
@@ -220,7 +227,7 @@ Storage RPC errors serialize `NOT_OWNER` and `INBOX_NOT_EMPTY` as typed error co
 
 Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolling deploys keep working without downtime or destructive migrations:
 
-- **Purely additive Migration 20:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) stay untouched, so upgrades and Cloud Run rollbacks never break existing schemas or data.
+- **Purely additive Migration 20:** Existing tables (`thread_logs`, `thread_messages`, `thread_events`, `thread_journal`, `thread_leases`) keep their columns and data, so upgrades and Cloud Run rollbacks never break existing schemas or data.
 - **Desktop local storage:** the desktop app keeps its data in files, where one process holds the data folder; embedded Postgres is an option. The same rules (`run-rules.ts`) decide for both.
 - **Lazy per-thread cutover (no startup migration stall):** Existing threads are **not** bulk-rewritten at boot. They stay readable as-is; the first `put` or `take` on a legacy thread folds any leftover `thread_journal` once and seeds its `thread_runs` row with a `seed` entry (`next_seq = last_seq + 1`).
 - **Keep existing read/search features working during transition:** On `append(..., finish)` (and `summary`/`rewind`), project the newly appended messages/events into `thread_messages`, `thread_events`, and `thread_logs` inside the same transaction. That keeps `memory_api` Postgres FTS (`search_tsv`, `turn_num`, `occurred_at`), `readTurnWindow`, `listTurnSummaries`, `manifestSummary()` cloud sync, and thread bundle export/import working with **zero** breakage until legacy tables are retired in a later cleanup.
@@ -229,6 +236,8 @@ Existing desktop installs, Cloud SQL accounts, FTS/memory views, sync, and rolli
   - A new server refuses legacy `threadLog.write*` / `threadLog.appendJournal` / `threadLog.clearJournal` RPCs from old desktop clients whenever a `thread_runs` owner is live, preventing old clients from clobbering active durable runs.
 
 - **Update the server before the app.** It puts a turn an older app left cut off into the conversation before that syncs; an older server doesn't.
+- **The update that installs this version:** the app before it told the user their agents go on, and left a note of which. That note is read once.
+- **An older app that syncs with the cloud** sends a thread again as soon as it is refused. While a turn is open in the cloud, the server takes 15 seconds to answer it.
 - **An older app on the same data:** it reads everything that finished. A turn cut off in this app is unknown to it; if the user goes on with that thread there, what it saves becomes the conversation and the open turn's steps are set aside, not mixed in.
 
 ## Implementation order

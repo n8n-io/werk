@@ -1,6 +1,7 @@
 import type {
   MemoryProposalRef,
   ScriptStep,
+  ScriptTelemetry,
   ToolFileEdit,
 } from '@n8n-werk/protocol';
 
@@ -18,6 +19,8 @@ export interface ToolSpillHint {
 export interface ToolResultMeta {
   /** A tool that can run different actions used a read-only action for this call. */
   readOnly?: boolean;
+  /** The tool stopped because authorization or a mid-run approval prompt was declined. */
+  denied?: boolean;
   /** Line range actually returned by `read_file` (1-based, inclusive). */
   readRange?: {path: string; startLine: number; endLine: number};
   /** The file, first line and text hash when a script returns one file read. */
@@ -27,6 +30,7 @@ export interface ToolResultMeta {
   /** File edits made inside a compound tool such as `run_script`, in order. */
   fileEdits?: ToolFileEdit[];
   scriptSteps?: ScriptStep[];
+  scriptTelemetry?: ScriptTelemetry;
   /** Optional spilling hint applied at the model boundary (`ToolRunner`). */
   spill?: ToolSpillHint;
   /** A command that kept running as a background job after its call returned: the job's id. */

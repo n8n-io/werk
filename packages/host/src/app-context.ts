@@ -15,6 +15,7 @@ import {
   withUsage,
 } from '@n8n-werk/core';
 import {
+  CURATED_MCP_SERVERS,
   DocumentMcpConfig,
   emptyMcpRuntime,
   globalMcpFile,
@@ -39,7 +40,13 @@ import type {
   SessionInfo,
   Workspace,
 } from '@n8n-werk/protocol/host-api/types';
-import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
+import {
+  classifyApprovalTarget,
+  classifyScriptCatalogCall,
+  classifyTelemetryTool,
+  noopTelemetry,
+  type TelemetryClient,
+} from '@n8n-werk/telemetry';
 
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
@@ -297,10 +304,21 @@ export class AppContext {
   >();
   /** Pending turn token seeded right before `session.handle` so `turn.started` pairs with `finally`. */
   private readonly pendingTurnTokens = new Map<string, number>();
-  /** In-flight tool call metadata keyed by `callId`, for approval and failure telemetry. */
+  /** In-flight tool call metadata keyed by `callId`, for usage, approval, and failure telemetry. */
   private readonly activeToolCalls = new Map<
     string,
-    {tool: string; turnToken?: number}
+    {
+      tool: string;
+      via?: string;
+      startedAt?: number;
+      turnToken?: number;
+      isBot: boolean;
+    }
+  >();
+  /** In-flight subagent tool call metadata keyed by `${agentId}:${toolCallId}`, for usage telemetry. */
+  private readonly activeSubagentToolCalls = new Map<
+    string,
+    {startedAt: number; via?: string; turnToken?: number; isBot: boolean}
   >();
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
@@ -308,7 +326,6 @@ export class AppContext {
     {toolName: string; callId?: string}
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
-  private readonly deniedToolCalls = new Set<string>();
 
   /** The commit-attribution tracker for a thread, created on first use. */
   commitAttributionFor(threadId: string): CommitAttributionTracker {
@@ -335,9 +352,13 @@ export class AppContext {
     return tracker;
   }
 
-  /** Resolves the tool or action name for a pending approval request, for telemetry. */
+  /** Resolves a privacy-safe tool or action name for a pending approval request, for telemetry. */
   approvalToolName(requestId: string): string {
-    return this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+    const raw = this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+
+    return classifyApprovalTarget(raw, {
+      curatedMcpServers: CURATED_MCP_SERVERS,
+    });
   }
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
@@ -847,14 +868,25 @@ export class AppContext {
 
         if (event.type === 'tool.started') {
           const active = this.activeTurns.get(threadId);
+          const existing = this.activeToolCalls.get(event.callId);
 
-          if (!this.activeToolCalls.has(event.callId)) {
+          if (!existing) {
             if (active) active.toolCalls += 1;
           }
 
+          const via =
+            event.via ??
+            existing?.via ??
+            (existing?.tool === 'call_tool' && event.tool !== 'call_tool'
+              ? 'call_tool'
+              : undefined);
+
           this.activeToolCalls.set(event.callId, {
             tool: event.tool,
-            turnToken: active?.turnToken,
+            ...(via ? {via} : {}),
+            startedAt: event.at ?? existing?.startedAt ?? Date.now(),
+            turnToken: active?.turnToken ?? existing?.turnToken,
+            isBot: existing?.isBot ?? this.isBotThread(threadId, active),
           });
         }
 
@@ -871,31 +903,116 @@ export class AppContext {
         }
 
         if (event.type === 'approval.resolved') {
-          const pending = this.pendingApprovals.get(event.requestId);
           this.pendingApprovals.delete(event.requestId);
-
-          if (!event.approved && pending?.callId) {
-            this.deniedToolCalls.add(pending.callId);
-          }
         }
 
         if (event.type === 'tool.finished') {
+          const active = this.activeTurns.get(threadId);
           const toolEntry = this.activeToolCalls.get(event.callId);
           const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
-          const wasDenied = this.deniedToolCalls.delete(event.callId);
+          const classified = classifyTelemetryTool(toolName, {
+            via: toolEntry?.via,
+            curatedMcpServers: CURATED_MCP_SERVERS,
+          });
 
-          if (!event.ok && !wasDenied) {
-            const parts = toolName.startsWith('mcp__')
-              ? toolName.split('__')
-              : undefined;
+          const outcome: 'ok' | 'error' | 'denied' = event.denied
+            ? 'denied'
+            : event.ok
+              ? 'ok'
+              : 'error';
 
-            const mcpServer = parts && parts.length >= 3 ? parts[1] : undefined;
-            const errorType = classifyToolError(event.summary);
+          const errorType =
+            outcome === 'error' ? classifyToolError(event.summary) : undefined;
 
+          const durationMs =
+            event.startedAt !== undefined && event.finishedAt !== undefined
+              ? Math.max(0, event.finishedAt - event.startedAt)
+              : outcome !== 'denied' && toolEntry?.startedAt !== undefined
+                ? Math.max(0, Date.now() - toolEntry.startedAt)
+                : undefined;
+
+          const {provider, model} = this.resolveTelemetryModel(
+            threadId,
+            active?.modelId,
+          );
+
+          const isBot = toolEntry?.isBot ?? this.isBotThread(threadId, active);
+          const isRunScript = classified.tool_name === 'run_script';
+          const scriptCatalogCalls = isRunScript
+            ? (event.scriptTelemetry?.catalogCalls ??
+              event.scriptSteps
+                ?.filter(step => step.tool === 'call_tool')
+                .map(step => ({
+                  target: step.subject,
+                  status:
+                    step.status === 'denied'
+                      ? ('denied' as const)
+                      : step.status === 'ok'
+                        ? ('ok' as const)
+                        : ('error' as const),
+                })) ??
+              [])
+            : [];
+
+          const scriptStepCount = isRunScript
+            ? (event.scriptTelemetry?.stepCount ??
+              event.scriptSteps?.length ??
+              0)
+            : 0;
+
+          const scriptCallToolCount = scriptCatalogCalls.length;
+
+          this.telemetry.track('tool_called', {
+            tool_name: classified.tool_name,
+            tool_category: classified.tool_category,
+            invocation: classified.invocation,
+            ...(classified.mcp_server
+              ? {mcp_server: classified.mcp_server}
+              : {}),
+            outcome,
+            ...(errorType ? {error_type: errorType} : {}),
+            ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+            provider,
+            model,
+            is_bot: isBot,
+            is_subagent: false,
+            ...(scriptStepCount > 0
+              ? {script_step_count: scriptStepCount}
+              : {}),
+            ...(scriptCallToolCount > 0
+              ? {script_call_tool_count: scriptCallToolCount}
+              : {}),
+          });
+
+          for (const call of scriptCatalogCalls) {
+            const inner = classifyScriptCatalogCall(call.target, {
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
+
+            this.telemetry.track('tool_called', {
+              tool_name: inner.tool_name,
+              tool_category: inner.tool_category,
+              invocation: inner.invocation,
+              ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+              outcome: call.status,
+              provider,
+              model,
+              is_bot: isBot,
+              is_subagent: false,
+            });
+          }
+
+          if (errorType) {
             this.telemetry.track('tool_failed', {
-              tool_name: toolName,
-              ...(mcpServer ? {mcp_server: mcpServer} : {}),
+              tool_name: classified.tool_name,
+              tool_category: classified.tool_category,
+              invocation: classified.invocation,
+              ...(classified.mcp_server
+                ? {mcp_server: classified.mcp_server}
+                : {}),
+              provider,
+              model,
               error_type: errorType,
             });
 
@@ -903,7 +1020,94 @@ export class AppContext {
               this.telemetry.captureError(new Error(event.summary), {
                 error_source: 'tool_execution',
                 handled: true,
-                tool_name: toolName,
+                tool_name: classified.tool_name,
+              });
+            }
+          }
+        }
+
+        if (event.type === 'agent.tool') {
+          const active = this.activeTurns.get(threadId);
+          const subagentKey = `${event.agentId}:${event.toolCallId}`;
+
+          if (event.status === 'running') {
+            this.activeSubagentToolCalls.set(subagentKey, {
+              startedAt: Date.now(),
+              ...(event.via ? {via: event.via} : {}),
+              turnToken: active?.turnToken,
+              isBot: this.isBotThread(threadId, active),
+            });
+          } else {
+            const entry = this.activeSubagentToolCalls.get(subagentKey);
+            this.activeSubagentToolCalls.delete(subagentKey);
+            const classified = classifyTelemetryTool(event.tool, {
+              via: event.via ?? entry?.via,
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
+
+            const outcome: 'ok' | 'error' | 'denied' = event.denied
+              ? 'denied'
+              : event.status === 'ok'
+                ? 'ok'
+                : 'error';
+
+            const errorType =
+              outcome === 'error'
+                ? classifyToolError(event.summary ?? '')
+                : undefined;
+
+            const durationMs =
+              event.startedAt !== undefined && event.finishedAt !== undefined
+                ? Math.max(0, event.finishedAt - event.startedAt)
+                : undefined;
+
+            const isBot = entry?.isBot ?? this.isBotThread(threadId, active);
+            const isRunScript = classified.tool_name === 'run_script';
+            const scriptCatalogCalls = isRunScript
+              ? (event.scriptTelemetry?.catalogCalls ?? [])
+              : [];
+
+            const scriptStepCount = isRunScript
+              ? (event.scriptTelemetry?.stepCount ?? 0)
+              : 0;
+
+            const scriptCallToolCount = scriptCatalogCalls.length;
+
+            // Subagents may run on a different model than the parent thread, so
+            // omit provider/model here rather than attributing to the parent model.
+            this.telemetry.track('tool_called', {
+              tool_name: classified.tool_name,
+              tool_category: classified.tool_category,
+              invocation: classified.invocation,
+              ...(classified.mcp_server
+                ? {mcp_server: classified.mcp_server}
+                : {}),
+              outcome,
+              ...(errorType ? {error_type: errorType} : {}),
+              ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+              is_bot: isBot,
+              is_subagent: true,
+              ...(scriptStepCount > 0
+                ? {script_step_count: scriptStepCount}
+                : {}),
+              ...(scriptCallToolCount > 0
+                ? {script_call_tool_count: scriptCallToolCount}
+                : {}),
+            });
+
+            for (const call of scriptCatalogCalls) {
+              const inner = classifyScriptCatalogCall(call.target, {
+                curatedMcpServers: CURATED_MCP_SERVERS,
+              });
+
+              this.telemetry.track('tool_called', {
+                tool_name: inner.tool_name,
+                tool_category: inner.tool_category,
+                invocation: inner.invocation,
+                ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+                outcome: call.status,
+                is_bot: isBot,
+                is_subagent: true,
               });
             }
           }
@@ -1566,10 +1770,38 @@ export class AppContext {
       });
   }
 
+  /** Resolves public provider/model identifiers for thread telemetry. */
+  private resolveTelemetryModel(
+    threadId: string,
+    activeModelId?: string,
+  ): {provider: string; model: string} {
+    const meta = this.store.thread(threadId);
+    const modelCfg = this.settings.modelFor(activeModelId ?? meta?.modelId);
+
+    return {
+      provider: modelCfg?.providerId ?? 'unknown',
+      model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
+    };
+  }
+
+  /** Whether a thread belongs to a bot, preferring the active turn snapshot. */
+  private isBotThread(threadId: string, active?: {isBot: boolean}): boolean {
+    if (active) return active.isBot;
+    const meta = this.store.thread(threadId);
+
+    return Boolean(meta && botForThread(this, meta.projectId, threadId));
+  }
+
   private cleanupTurnToolCalls(turnToken: number): void {
     for (const [callId, entry] of this.activeToolCalls) {
       if (entry.turnToken === turnToken) {
         this.activeToolCalls.delete(callId);
+      }
+    }
+
+    for (const [key, entry] of this.activeSubagentToolCalls) {
+      if (entry.turnToken === turnToken) {
+        this.activeSubagentToolCalls.delete(key);
       }
     }
   }

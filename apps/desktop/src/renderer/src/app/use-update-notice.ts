@@ -5,6 +5,7 @@ import {useLatest} from '@/lib/hooks';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {restartOffer, restartProgress} from '@/lib/restart-copy';
 import {watchRunningWork} from '@/lib/running-work';
+import {telemetry} from '@/lib/telemetry';
 
 import {type UpdateBadge, updateBadge} from './update-label';
 
@@ -78,7 +79,13 @@ export function useUpdateNotice(
               onClick: () => releaseNotes.current(),
             },
           ],
-          onDismiss: endOffer,
+          onDismiss: () => {
+            endOffer();
+
+            if (version) {
+              telemetry.track('update_notice_dismissed', {version});
+            }
+          },
         });
       });
     };

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {chmodSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, describe, test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
 
+import {copyStorage} from '../src/data/copy-storage.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
@@ -18,6 +19,7 @@ import {foldThread} from '../src/data/runs/log-entry.ts';
 import {MAX_TRIES} from '../src/data/runs/run-rules.ts';
 import {ThreadMovedError} from '../src/data/runs/thread-runs.ts';
 import type {Storage} from '../src/data/storage.ts';
+import {importSyncThreadBatch} from '../src/data/sync.ts';
 import {overRpc} from './over-rpc.ts';
 import {sharePostgresForFile} from './shared-postgres.ts';
 
@@ -456,6 +458,111 @@ for (const [name, make] of Object.entries(backends))
       assert.deepEqual(await runs.work('h', 1e12), ['dead']);
     });
 
+    test('a thread that lives elsewhere is not taken here', async () => {
+      const {runs} = (await make()).storage.threadLog;
+      await runs.put('t', {messageId: 'm', body: null}, 'h');
+      assert.equal(await runs.take('t', 'cloud/p/1', 'cloud'), null);
+      assert.ok(await runs.take('t', 'h/p/1', 'h'));
+    });
+
+    test('a message the running turn may have read can only be taken back by its owner', async () => {
+      const {runs} = (await make()).storage.threadLog;
+      await runs.put('t', {messageId: 'm', body: null}, 'h');
+      assert.equal(await runs.withdraw('t', 'm'), true);
+      await runs.put('t', {messageId: 'n', body: null}, 'h');
+      assert.ok(await runs.take('t', 'h/p/1', 'h'));
+      await runs.put('t', {messageId: 'o', body: null}, 'h');
+      assert.equal(await runs.withdraw('t', 'o'), false);
+      assert.equal(await runs.withdraw('t', 'o', 'h/p/1'), true);
+      assert.deepEqual(
+        (await runs.inbox('t')).map(i => i.messageId),
+        ['n'],
+      );
+    });
+
+    test('a conversation put in place of an open turn is not mixed with its steps', async () => {
+      const {threadLog: log} = (await make()).storage;
+      const {runs} = log;
+      await runs.put('t', {messageId: 'm', body: null}, 'h');
+      const old = await runs.take('t', 'h/p/1', 'h');
+      await runs.append('t', 'h/p/1', old!.seq, {
+        entries: [{...said('old', 0), messageId: 'm'}],
+      });
+
+      await runs.append('t', 'h/p/1', old!.seq + 1, {
+        entries: [{kind: 'question'}],
+        release: 'wait',
+      });
+
+      const {checkpoint, events} = said('other', 0);
+      await log.write('t', {history: checkpoint.messages, events} as never);
+      assert.deepEqual(await runs.entries('t'), []);
+      await runs.put('t', {messageId: 'n', body: null}, 'h');
+      const next = await runs.take('t', 'h/p/2', 'h');
+      await runs.append('t', 'h/p/2', next!.seq, {
+        entries: [{...said('new', 1), messageId: 'n'}, ...end.entries],
+        release: 'finish',
+      });
+
+      assert.deepEqual(
+        (await log.read('t')).history.map(m => m.content),
+        ['other', 'new'],
+      );
+    });
+
+    test('a copy never lands after its thread was taken', async () => {
+      const {storage} = await make();
+      const log = storage.threadLog;
+      const events = Array.from(
+        {length: 400},
+        (_, i) => said('x'.repeat(200), i).events[0]!,
+      );
+
+      for (let i = 0; i < 24; i++) {
+        const id = `t${i}`;
+        await log.write(id, {history: [], events: events.slice(0, 2)});
+        await log.runs.put(id, {messageId: 'm', body: null}, 'h');
+        const start = performance.now();
+        const taking = Promise.resolve(log.runs.take(id, 'h/p/1', 'h')).then(
+          () => log.version(id),
+        );
+
+        // From before the thread is taken until just after, half a millisecond at a time.
+        while (performance.now() - start < (i % 12) / 2)
+          await new Promise(resolve => setImmediate(resolve));
+        const copying = importSyncThreadBatch(storage, {
+          version: 1,
+          mode: 'merge',
+          threads: {[id]: {history: [], events}},
+        });
+
+        const version = await taking;
+        await copying;
+        assert.equal(await log.version(id), version);
+      }
+    });
+
+    test('a look at a thread while it saves does not hide the step', async () => {
+      const {runs} = (await make()).storage.threadLog;
+
+      for (let i = 0; i < 25; i++) {
+        const id = `t${i}`;
+        await runs.put(id, {messageId: 'm', body: null}, 'h');
+        const {seq} = (await runs.take(id, 'h/p/1', 'h'))!;
+        const saving = runs.append(id, 'h/p/1', seq, {
+          entries: [{...said('hi', 0), messageId: 'm'}],
+        });
+
+        const looks = Array.from({length: 5}, () => runs.run(id));
+        assert.equal(await saving, 'saved');
+        await Promise.all(looks);
+        assert.equal(
+          (await runs.entries(id)).flatMap(e => e.events ?? []).length,
+          1,
+        );
+      }
+    });
+
     test('a deleted thread takes its runs with it', async () => {
       const {storage} = await make();
       const {runs} = storage.threadLog;
@@ -601,4 +708,90 @@ test("an older app's lease and a run keep each other out", async () => {
   assert.ok(await log.runs.take('t', 'h/p/1', 'h'));
   assert.equal(await log.acquireLease!('t', 'phone', 45_000), false);
   assert.equal(await log.leaseOwner!('t'), 'h');
+});
+
+const unlessPrivileged = {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+};
+
+test(
+  'files: a conversation that cannot be read for a moment is not replaced by an empty one',
+  unlessPrivileged,
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-runs-'));
+    dirs.push(dir);
+    const log = fileStorage(dir).threadLog;
+    const {checkpoint, events} = said('keep', 0);
+    await log.write('t', {history: checkpoint.messages, events} as never);
+    const path = join(dir, 'threads', 't.json');
+    chmodSync(path, 0o000);
+    await assert.rejects(
+      Promise.resolve(log.runs.put('t', {messageId: 'm', body: null}, 'h')),
+    );
+
+    chmodSync(path, 0o600);
+    assert.equal(
+      await log.runs.put('t', {messageId: 'm', body: null}, 'h'),
+      true,
+    );
+
+    assert.deepEqual((await log.read('t')).events, events);
+  },
+);
+
+test(
+  'files: a message accepted after a save the disk refused halfway is still there after a restart',
+  unlessPrivileged,
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-runs-'));
+    dirs.push(dir);
+    const {runs} = fileStorage(dir).threadLog;
+    await runs.put('t', {messageId: 'm', body: null}, 'h');
+    const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
+    await runs.append('t', 'h/p/1', seq, {
+      entries: [{...said('one', 0), messageId: 'm'}],
+    });
+
+    const folder = join(dir, 'threads', 'runs');
+    chmodSync(folder, 0o500);
+    await assert.rejects(
+      Promise.resolve(
+        runs.append('t', 'h/p/1', seq + 1, {entries: [said('two', 1)]}),
+      ),
+    );
+
+    chmodSync(folder, 0o700);
+    assert.equal(
+      await runs.put('t', {messageId: 'later', body: null}, 'h'),
+      true,
+    );
+
+    const again = fileStorage(dir).threadLog.runs;
+    assert.deepEqual(
+      (await again.inbox('t')).map(i => i.messageId),
+      ['later'],
+    );
+  },
+);
+
+test('switching where data is kept does not wake a turn cut off long ago', async () => {
+  const from = local(memoryStorage());
+  const {runs} = from.storage.threadLog;
+  await runs.put('t', {messageId: 'm', body: null}, 'h');
+  const {seq} = (await runs.take('t', 'h/p/1', 'h'))!;
+  await runs.append('t', 'h/p/1', seq, {
+    entries: [{...said('hi', 0), messageId: 'm'}],
+  });
+
+  const now = Date.now;
+  Date.now = () => now() + 3 * 24 * 3_600_000;
+
+  try {
+    const to = memoryStorage();
+    await copyStorage(from.storage, to);
+    assert.equal((await to.threadLog.runs.entries('t')).length > 0, true);
+    assert.deepEqual(await to.threadLog.runs.work('h', 3_600_000), []);
+  } finally {
+    Date.now = now;
+  }
 });

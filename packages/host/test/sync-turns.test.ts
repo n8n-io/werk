@@ -112,6 +112,8 @@ const saidAnywhere = async (storage: Storage, id: string) => {
 async function cloudServer(remote: Storage) {
   const feeds = new Set<ServerResponse>();
   let uploads = 0;
+  /** Runs before the answer to a request goes out. */
+  const before: Record<string, (() => Promise<unknown>) | undefined> = {};
 
   const tell = (threadId: string) => {
     for (const res of feeds)
@@ -136,15 +138,21 @@ async function cloudServer(remote: Storage) {
 
       switch (`${req.method} ${req.url}`) {
         case 'GET /api/sync/manifest':
+          await before.manifest?.();
+
           return send(await buildSyncManifest(remote, {}));
         case 'GET /api/sync/meta':
           return send(await exportSyncMeta(remote));
         case 'POST /api/sync/meta':
           return send(await importSyncMeta(remote, body, 'merge'));
-        case 'POST /api/sync/threads':
-          uploads++;
 
-          return send(await importSyncThreadBatch(remote, body));
+        case 'POST /api/sync/threads': {
+          uploads++;
+          const result = await importSyncThreadBatch(remote, body);
+          await before.uploaded?.();
+
+          return send(result);
+        }
 
         case 'POST /api/sync/threads/fetch': {
           const threads: Record<string, unknown> = {};
@@ -178,6 +186,7 @@ async function cloudServer(remote: Storage) {
   return {
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
     tell,
+    before,
     uploads: () => uploads,
     connected: () => feeds.size > 0,
   };
@@ -302,7 +311,119 @@ for (const [name, open] of Object.entries(stores)) {
         'both turns are kept on both sides',
       );
   });
+
+  for (const [here, there] of [
+    [1, 2],
+    [2, 1],
+    [1, 1],
+  ] as const)
+    test(`${name}: ${here} turn(s) here and ${there} there while the app was closed are all kept`, async () => {
+      const {local, remote, id, start, stop} = await pair(open, ['one']);
+      // The first one tells what both sides have.
+      await turn(local, id, 'two');
+      await until(
+        async () => (await said(remote, id)).length === 2,
+        'it arrived',
+      );
+
+      stop();
+      for (let i = 0; i < here; i++) await turn(local, id, `mine ${i}`);
+      for (let i = 0; i < there; i++) await turn(remote, id, `theirs ${i}`);
+      await start();
+      for (const side of [local, remote])
+        await until(
+          async () => (await saidAnywhere(side, id)).size === 2 + here + there,
+          'every turn is kept on both sides',
+        );
+    });
+
+  test(`${name}: a change in the cloud while the app starts does not cost a turn that was never sent`, async () => {
+    const {local, remote, server, id, start, stop} = await pair(open, ['one']);
+    stop();
+    await turn(local, id, 'mine');
+
+    server.before.manifest = async () => {
+      server.tell(id);
+      await wait(700);
+    };
+
+    await start();
+    await until(
+      async () => (await said(remote, id)).length === 2,
+      'it was sent',
+    );
+
+    assert.deepEqual(await said(local, id), ['one', 'mine']);
+    assert.equal((await local.threadLog.ids!()).length, 1, 'no copy was made');
+  });
+
+  test(`${name}: a turn an older app left cut off is kept when the cloud's copy arrives`, async () => {
+    const {local, remote, server, id} = await pair(open, ['one']);
+    await local.threadLog.appendJournal(id, {
+      events: [{type: 'turn.started', seq: 3, sessionId: id, text: 'cut off'}],
+    });
+
+    await turn(remote, id, 'theirs');
+    await turn(remote, id, 'theirs too');
+    server.tell(id);
+    for (const side of [local, remote])
+      await until(
+        async () => (await saidAnywhere(side, id)).size === 4,
+        'every turn is kept on both sides',
+      );
+  });
+
+  test(`${name}: an upload is tried again when the cloud's turn ended before the refusal arrived`, async () => {
+    const {local, remote, server, id} = await pair(open, ['one']);
+    const theirs = await startTurn(remote, id, 'theirs');
+
+    server.before.uploaded = async () => {
+      server.before.uploaded = undefined;
+      await theirs.finish();
+      server.tell(id);
+      await wait(700);
+    };
+
+    await turn(local, id, 'mine');
+    for (const side of [local, remote])
+      await until(
+        async () => (await saidAnywhere(side, id)).size === 3,
+        'both turns are kept on both sides',
+      );
+  });
 }
+
+test('what was synced with one account says nothing about another', async () => {
+  const {local, id, stop} = await pair(stores.memory!, ['one']);
+  await turn(local, id, 'two');
+  await until(async () => {
+    const raw = await local.documents.read('sync-synced-threads.json');
+
+    return raw && JSON.parse(raw).threads[id] === 4;
+  }, 'it was sent');
+
+  stop();
+  const other = memoryStorage();
+  await turn(other, id, 'one');
+  const copy = await other.threadLog.read(id);
+  const server = await cloudServer(other);
+  const engine = new CloudSyncEngine({
+    storage: local,
+    dataDir: '',
+    hostId: 'laptop',
+    account: {serverUrl: server.url, token: 'other'},
+    onProgress: () => {},
+    onState: () => {},
+    onRemoteApplied: async () => {},
+  });
+
+  closers.push(() => engine.stop());
+  engine.start();
+  await until(() => server.uploads() > 0, 'it synced');
+  await wait(300);
+  assert.deepEqual(await said(local, id), ['one', 'two']);
+  assert.ok(copy.events.length === 2);
+});
 
 test('a longer copy does not replace a turn it never saw', async () => {
   const target = memoryStorage();

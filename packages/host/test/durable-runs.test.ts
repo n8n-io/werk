@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
@@ -865,3 +865,361 @@ test('a parked waiting thread, and what is queued behind it, does not hold up a 
     queued: 0,
   });
 });
+
+/** What the thread runs on, for the turns that start from now on. */
+const runOn = (d: Device, mocked: MockLanguageModelV4) => {
+  d.context.runtime = () =>
+    ({
+      model: mocked,
+      sandbox: new LocalSandbox({root: d.dir, isolation: 'none'}),
+      inputs: {image: true, pdf: false},
+      label: 'fake',
+    }) as never;
+};
+
+const goOn = (d: Device, id: string) =>
+  d.context.startTurn(id, {
+    text: RESUME_MESSAGE,
+    attachments: [],
+    intent: {kind: 'resume'},
+  });
+
+const statuses = (events: CoreEvent[]) =>
+  events.flatMap(e => (e.type === 'turn.finished' ? [e.status] : []));
+
+test('a refused command does not run, though a rule has allowed it since', async () => {
+  const {first, id, dir} = await computer();
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  const [request] = await asked(first, id);
+  first.context.settings.addRules([
+    {decision: 'allow', match: {kind: 'exec', command: 'touch here'}},
+  ]);
+
+  await answer(first, id, request!, false);
+  await idle(first, id);
+  assert.equal(existsSync(join(dir, 'here')), false);
+  assert.deepEqual(await asked(first, id), []);
+});
+
+test('an answer to a question a rule has settled since does not keep the turn going round', async () => {
+  const {first, id} = await computer();
+  await say(first, id, 'run touch one! run touch two!');
+  await waiting(first, id);
+  const [request] = await asked(first, id);
+  first.context.settings.addRules([
+    {decision: 'allow', match: {kind: 'exec', command: 'touch one'}},
+  ]);
+
+  await answer(first, id, request!);
+  await until(
+    async () => (await asked(first, id)).some(q => q !== request),
+    'the second command asks',
+  );
+
+  await waiting(first, id);
+  const {nextSeq} = (await first.store.runs.run(id))!;
+  await wait(500);
+  assert.equal((await first.store.runs.run(id))!.nextSeq, nextSeq);
+  assert.equal((await asked(first, id)).length, 1);
+});
+
+for (const how of ['stop', 'send now'] as const)
+  test(`a message the turn never read is not lost on ${how}`, async () => {
+    const {first, id} = await computer('yolo');
+    const {queue, threads} = first.context;
+    await say(first, id, 'run sleep 20!');
+    await until(
+      () => threads.cachedEvents(id).some(e => e.type === 'tool.started'),
+      'the command runs',
+    );
+
+    queue.add(id, {text: 'important', attachments: []});
+    const message = queue.list(id)[0]!.id;
+    queue.steer(id, message);
+    await until(
+      () => threads.liveSession(id)?.steersWaiting === 1,
+      'it was handed over',
+    );
+
+    if (how === 'stop') await first.context.stop(id);
+    else queue.sendNow(id, message);
+    await until(
+      async () =>
+        texts(await threads.events(id)).includes('important') ||
+        queue.list(id).some(m => !m.steering),
+      'it is in the queue again, or was sent',
+    );
+
+    if (how === 'send now')
+      await until(
+        async () => texts(await threads.events(id)).includes('important'),
+        'it was sent',
+      );
+  });
+
+test('a message taken back and steered again reaches the turn', async () => {
+  const gate = latch();
+  const {first, id} = await computer('yolo', gate.wait);
+  const {queue, threads} = first.context;
+  await say(first, id, 'first');
+  await until(() => threads.running(id), 'the turn runs');
+  queue.add(id, {text: 'and this', attachments: []});
+  const message = queue.list(id)[0]!.id;
+  const handed = () =>
+    until(
+      () => threads.liveSession(id)?.steersWaiting === 1,
+      'the turn has it',
+    );
+
+  queue.steer(id, message);
+  await handed();
+  queue.unsteer(id, message);
+  await until(() => !queue.list(id)[0]?.steering, 'it is back');
+  queue.steer(id, message);
+  await handed();
+  gate.open();
+  await idle(first, id);
+  const events = await threads.events(id);
+  assert.deepEqual(texts(events), ['first']);
+  assert.ok(events.some(e => e.type === 'turn.steered'));
+});
+
+test('a turn that cannot go on yet keeps Continue, and waits for no answer', async () => {
+  const {first, start, id} = await computer(
+    'yolo',
+    () => new Promise(() => {}),
+  );
+
+  await say(first, id, 'hello');
+  await until(() => first.context.threads.running(id), 'the turn runs');
+  await first.host.dispose(500);
+  const again = await start();
+
+  again.context.runtime = () => {
+    throw new Error('No key for this model');
+  };
+
+  await assert.rejects(goOn(again, id));
+  assert.notEqual((await again.store.runs.run(id))?.state, 'waiting');
+  await until(
+    () => again.store.thread(id)?.interrupted === true,
+    'Continue is offered',
+  );
+
+  runOn(again, model());
+  await goOn(again, id);
+  await idle(again, id);
+  assert.deepEqual(texts(await again.context.threads.events(id)), ['hello']);
+  assert.equal(await again.context.threads.lastEnded(id), 'completed');
+});
+
+test('a message whose turn cannot start is tried a few times, not for ever', async () => {
+  const {first, id} = await computer('yolo');
+  let tried = 0;
+
+  first.context.runtime = () => {
+    tried++;
+    throw new Error('No key for this model');
+  };
+
+  await first.store.runs.put(
+    id,
+    {
+      messageId: 'm',
+      body: {message: {text: 'hello', attachments: []}},
+    } as never,
+    hostId(first.dir),
+  );
+
+  for (let i = 0; i < 8; i++) {
+    await first.context.pickUp();
+    await wait(30);
+  }
+
+  assert.ok(tried > 0 && tried <= 5, `tried ${tried} times`);
+  assert.equal((await first.store.runs.inbox(id)).length, 1);
+});
+
+test("a turn's own step limit outlives a question, and ends with the turn", async () => {
+  for (const restart of [false, true]) {
+    const {first, start, id} = await computer();
+    await first.context.startTurn(id, {
+      text: 'run touch one!',
+      attachments: [],
+      firstTurn: {maxSteps: 1},
+    } as never);
+
+    await waiting(first, id);
+    let d = first;
+
+    if (restart) {
+      await first.host.dispose(500);
+      d = await start();
+    }
+
+    await answer(d, id, (await asked(d, id))[0]!);
+    await idle(d, id);
+    assert.equal(await d.context.threads.lastEnded(id), 'step-limit');
+    await say(d, id, 'run touch two!');
+    await waiting(d, id);
+    await answer(d, id, (await asked(d, id))[0]!);
+    await idle(d, id);
+    assert.equal(await d.context.threads.lastEnded(id), 'completed');
+  }
+});
+
+test('"Run now" on a git change ends the turn that waits for an answer in its way', async () => {
+  const {first, id} = await computer();
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  const {projectId} = first.store.thread(id)!;
+  let ran = false;
+  const job = first.context.gitQueue.add(
+    {
+      projectId,
+      worktreeId: null,
+      placement: 'local',
+      kind: 'pull',
+      label: 'Git pull',
+      place: 'main',
+    } as never,
+    async () => {
+      ran = true;
+
+      return {ok: true} as never;
+    },
+  );
+
+  await wait(200);
+  assert.equal(ran, false);
+  first.context.gitQueue.runNow(job.id);
+  await until(() => ran, 'the change ran');
+});
+
+test('a reply cut off halfway is replaced by the whole one', async () => {
+  const {first, start, id} = await computer('yolo');
+  runOn(
+    first,
+    new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(c) {
+            c.enqueue({type: 'text-start', id: 't'});
+            c.enqueue({type: 'text-delta', id: 't', delta: 'half an ans'});
+          },
+        }),
+      }),
+    }),
+  );
+
+  await say(first, id, 'hello');
+  await until(
+    () =>
+      JSON.stringify(first.context.threads.cachedEvents(id)).includes('half'),
+    'half of it is shown',
+  );
+
+  first.context.threads.goOnAfterRestart();
+  await first.host.dispose(500);
+  const again = await start();
+  await until(
+    async () => (await again.context.threads.lastEnded(id)) === 'completed',
+    'the turn went on',
+  );
+
+  await idle(again, id);
+  const events = await again.context.threads.events(id);
+  const reply = events.flatMap(e =>
+    e.type === 'assistant.delta' ? [e.text] : [],
+  );
+
+  assert.equal(reply.join(''), 'said');
+  const seqs = events.map(e => e.seq);
+  assert.equal(new Set(seqs).size, seqs.length);
+});
+
+test('a background command that ended with the app is closed when its turn goes on', async () => {
+  const {first, start, id} = await computer('yolo');
+  runOn(
+    first,
+    model(() => new Promise(() => {})),
+  );
+
+  await say(first, id, 'hello');
+  await until(() => first.context.threads.running(id), 'the turn runs');
+  const {threads} = first.context;
+  const live = threads as unknown as {
+    live: Map<string, unknown>;
+    onSessionEvent(id: string, t: unknown, e: unknown): void;
+  };
+
+  live.onSessionEvent(id, live.live.get(id), {
+    type: 'job.updated',
+    sessionId: id,
+    seq: threads.cachedEvents(id).at(-1)!.seq + 1,
+    callId: 'c1',
+    jobId: 'job-1',
+    command: 'npm run dev',
+    state: 'running',
+    waiting: false,
+    startedAt: Date.now(),
+    logFile: '/tmp/job-1.log',
+  });
+
+  threads.goOnAfterRestart();
+  await first.host.dispose(500);
+  const again = await start();
+  await until(
+    async () => (await again.context.threads.lastEnded(id)) === 'completed',
+    'the turn went on',
+  );
+
+  await idle(again, id);
+  // Its last reply asked for nothing more, so it hears of it at its next turn.
+  await say(again, id, 'and now?');
+  await idle(again, id);
+  const {events, history} = await again.store.loadThread(id);
+  const command = events.findLast(e => e.type === 'job.updated');
+  assert.equal(command?.type === 'job.updated' && command.state, 'ended');
+  assert.match(JSON.stringify(history), /npm run dev/);
+});
+
+for (const age of [0, 60 * 60_000])
+  test(`an update from an app without logs, ${age ? 'long ago' : 'just now'}: its turn ${age ? 'waits for the user' : 'goes on'}`, async () => {
+    const {first, start, id, dir} = await computer('yolo');
+    await first.host.dispose(500);
+    const storage = fileStorage(dir);
+    await storage.threadLog.appendJournal(id, {
+      checkpoint: {
+        at: 0,
+        messages: [{role: 'user', content: 'old'}],
+        pending: [],
+      },
+      events: [{type: 'turn.started', seq: 1, sessionId: id, text: 'old'}],
+    });
+
+    const note = join(dir, 'resume-after-restart.json');
+    writeFileSync(
+      note,
+      JSON.stringify({at: Date.now() - age, threadIds: [id]}),
+    );
+
+    const again = await start();
+    await until(() => !existsSync(note), 'the note was read');
+
+    if (age) {
+      await wait(500);
+      assert.equal(again.context.threads.running(id), false);
+      assert.deepEqual(statuses(await again.context.threads.events(id)), [
+        'interrupted',
+      ]);
+
+      return;
+    }
+
+    await until(
+      async () => (await again.context.threads.lastEnded(id)) === 'completed',
+      'the turn went on',
+    );
+  });
