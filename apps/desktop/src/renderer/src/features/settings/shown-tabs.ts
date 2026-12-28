@@ -1,5 +1,20 @@
 import type {FeatureFlagId} from '@n8n-werk/protocol';
 
+export type SettingsTabId =
+  | 'editor'
+  | 'accessibility'
+  | 'terminal'
+  | 'shortcuts'
+  | 'models'
+  | 'agent'
+  | 'mcp'
+  | 'skills'
+  | 'mods'
+  | 'cloud'
+  | 'updates'
+  | 'flags'
+  | 'advanced';
+
 /**
  * The Settings tabs to offer, in the sidebar, the palette and the page itself: one behind a feature flag (or any of
  * `flags`) shows only while a matching flag is on, and a `localOnly` tab shows only on the desktop app.

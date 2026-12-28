@@ -188,6 +188,7 @@ import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
+  useSettingsSearch,
   useSettingsTabs,
 } from '@/features/settings';
 import {
@@ -2247,6 +2248,12 @@ export function App() {
     setUpdatesSource('settings');
     setSettingsTab(tab);
   };
+
+  const settingsSearch = useSettingsSearch({
+    active: rail?.page === 'settings',
+    availableTabs: availableSettingsTabs,
+    onSelectTab: selectSettingsTab,
+  });
 
   const openSettings = (
     tab?: SettingsTabId,
@@ -7616,6 +7623,7 @@ export function App() {
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
                   settingsSection={settingsSection}
+                  settingsSearch={settingsSearch}
                   updatesSource={updatesSource}
                   onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
@@ -8072,6 +8080,10 @@ export function App() {
                     settingsTab={
                       railView.kind === 'settings' ? settingsTab : null
                     }
+                    settingsSearching={
+                      railView.kind === 'settings' &&
+                      settingsSearch.query.trim().length > 0
+                    }
                     settingsPage={
                       settingsTab === 'models'
                         ? settings?.credentials.find(
@@ -8270,6 +8282,7 @@ export function App() {
                         railView.kind === 'settings' ? settingsTab : null
                       }
                       onSettingsTab={selectSettingsTab}
+                      settingsSearch={settingsSearch}
                       botsSection={
                         <BotsSection
                           bots={sidebarBots}

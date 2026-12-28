@@ -8,7 +8,12 @@ import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
 import {ModStatusPills} from '@/features/mods';
-import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
+import {
+  SettingsSearchInput,
+  type SettingsSearchState,
+  type SettingsTabId,
+  useSettingsTabs,
+} from '@/features/settings';
 import {
   ProjectGlyph,
   type ProjectTabId,
@@ -45,6 +50,7 @@ export function Sidebar({
   onEditProject,
   settingsTab,
   onSettingsTab,
+  settingsSearch,
   todosNav,
   railNav,
   onCloseRail,
@@ -76,6 +82,8 @@ export function Sidebar({
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
+  /** Search state while settings is open. */
+  settingsSearch?: SettingsSearchState;
   /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
   todosNav?: ReactNode;
   /** Navigation shared with the mobile sheet for Bots, Memory and Scratchpad. */
@@ -293,23 +301,51 @@ export function Sidebar({
   }
 
   if (settingsTab) {
+    const searching = Boolean(settingsSearch?.query.trim());
+
     return (
       <SidebarFrame>
         <SidebarTop title="Settings" />
         {railBack}
+        {settingsSearch && (
+          <SettingsSearchInput
+            search={settingsSearch}
+            activeTab={settingsTab}
+          />
+        )}
         <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
-            {settingsTabs.map(t => (
-              <SidebarNav
-                key={t.id}
-                active={settingsTab === t.id}
-                onClick={() => onSettingsTab(t.id)}
-                aria-current={settingsTab === t.id ? 'page' : undefined}
-              >
-                <t.icon size={14} />
-                {t.label}
-              </SidebarNav>
-            ))}
+            {settingsTabs.map(t => {
+              const matchCount = searching
+                ? (settingsSearch?.tabCounts.get(t.id) ?? 0)
+                : 0;
+
+              const isActive = !searching && settingsTab === t.id;
+
+              return (
+                <SidebarNav
+                  key={t.id}
+                  active={isActive}
+                  onClick={() =>
+                    settingsSearch
+                      ? settingsSearch.selectTab(t.id)
+                      : onSettingsTab(t.id)
+                  }
+                  aria-current={isActive ? 'page' : undefined}
+                  className={
+                    searching && matchCount === 0 ? 'opacity-45' : undefined
+                  }
+                >
+                  <t.icon size={14} />
+                  <span className="min-w-0 flex-1 truncate">{t.label}</span>
+                  {searching && matchCount > 0 && (
+                    <span className="type-caption text-muted-soft tabular-nums">
+                      {matchCount}
+                    </span>
+                  )}
+                </SidebarNav>
+              );
+            })}
           </div>
         </SidebarScroll>
       </SidebarFrame>

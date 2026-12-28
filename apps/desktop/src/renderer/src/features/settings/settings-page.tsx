@@ -18,11 +18,16 @@ import {
   type ModelActions,
   ModelsTab,
 } from './models-tab';
+import {
+  SettingsSearchResults,
+  SettingsSearchReturnBanner,
+} from './settings-search-results';
 import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
 import {ShortcutsTab} from './shortcuts-tab';
 import {SkillsTab} from './skills-tab';
 import {TerminalTab} from './terminal-tab';
 import {UpdatesTab} from './updates-tab';
+import type {SettingsSearchState} from './use-settings-search';
 
 export function SettingsPage({
   settings,
@@ -38,6 +43,7 @@ export function SettingsPage({
   onCredentials,
   mods,
   onAskLoopMod,
+  search,
 }: {
   settings: AppSettings;
   tab: SettingsTabId;
@@ -55,6 +61,7 @@ export function SettingsPage({
   onCredentials: CredentialActions;
   mods: ModsState;
   onAskLoopMod: (prompt: string) => void;
+  search?: SettingsSearchState;
 }) {
   const current = SETTINGS_TABS.find(t => t.id === tab)!;
   const pageRef = useRef<HTMLDivElement>(null);
@@ -94,6 +101,73 @@ export function SettingsPage({
     return () => window.cancelAnimationFrame(frame);
   }, [tab, provider, section, onSectionScrolled]);
 
+  const highlight = search?.highlight ?? null;
+  const clearHighlight = search?.clearHighlight;
+
+  useEffect(() => {
+    if (!highlight) return;
+    const rowQuery = highlight.title.trim().toLowerCase();
+    const sectionQuery = highlight.section.trim().toLowerCase();
+    let timer: number | undefined;
+
+    const frame = window.requestAnimationFrame(() => {
+      const root = pageRef.current;
+      if (!root) return;
+
+      const sections = Array.from(
+        root.querySelectorAll<HTMLElement>('[data-settings-section]'),
+      );
+
+      const sectionEl =
+        sections.find(
+          el =>
+            el.dataset.settingsSection?.trim().toLowerCase() === sectionQuery,
+        ) ??
+        sections.find(el =>
+          el.dataset.settingsSection
+            ?.trim()
+            .toLowerCase()
+            .includes(sectionQuery),
+        ) ??
+        null;
+
+      const searchScope: ParentNode = sectionEl ?? root;
+      const rows = Array.from(
+        searchScope.querySelectorAll<HTMLElement>('[data-settings-row]'),
+      );
+
+      const rowEl =
+        rows.find(
+          el => el.dataset.settingsRow?.trim().toLowerCase() === rowQuery,
+        ) ??
+        rows.find(el =>
+          el.dataset.settingsRow?.trim().toLowerCase().includes(rowQuery),
+        ) ??
+        null;
+
+      const target = rowEl ?? sectionEl;
+
+      if (target) {
+        target.scrollIntoView({behavior: 'smooth', block: 'center'});
+        target.dataset.settingsHighlight = 'true';
+        timer = window.setTimeout(() => {
+          delete target.dataset.settingsHighlight;
+        }, 2300);
+      }
+
+      clearHighlight?.();
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [tab, highlight, clearHighlight]);
+
+  if (search && search.query.trim()) {
+    return <SettingsSearchResults search={search} />;
+  }
+
   return (
     // Wider than other pages: each section puts its title in a rail beside its controls.
     <Page
@@ -103,6 +177,13 @@ export function SettingsPage({
       onEscape={onClose}
     >
       <PageBody key={tab} className="gap-0">
+        {search?.browseQuery && (
+          <SettingsSearchReturnBanner
+            query={search.browseQuery}
+            onReturn={search.returnToResults}
+            onDismiss={search.dismissBrowseQuery}
+          />
+        )}
         {/* Models and Agent draw their own header: Models swaps it for a provider's page. */}
         {tab === 'mcp' && (
           <SettingsHeader title={current.label} description={current.blurb} />
