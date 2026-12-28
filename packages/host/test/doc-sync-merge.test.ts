@@ -14,6 +14,7 @@ import {fileStorage} from '../src/data/file-storage';
 import {
   exportSyncMeta,
   importSyncMeta,
+  mergeCollectionDocJson,
   mergeSettingsJson,
 } from '../src/data/sync';
 
@@ -510,5 +511,210 @@ describe('document sync merges (timestamps, tombstones, resets)', () => {
       pruned.docs['bots.json']?.deletedAt?.['bots.recent'],
       now - 1000,
     );
+  });
+
+  it('upgraded peer unrelated edit does not clobber newer timestamped field or collection item', () => {
+    // Device A changed theme at t=200. Device B (upgraded) edited only policy at t=300 and still carries old theme without a timestamp.
+    const mergedSettings = mergeSettingsJson(
+      JSON.stringify({theme: 'ember', policy: 'ask'}),
+      JSON.stringify({theme: 'n8n', policy: 'auto'}),
+      true,
+      {
+        existing: {updatedAt: {theme: 200}},
+        incoming: {updatedAt: {policy: 300}},
+        incomingTracked: true,
+      },
+    );
+
+    assert.ok(mergedSettings);
+    const parsedSettings = JSON.parse(mergedSettings) as Record<
+      string,
+      unknown
+    >;
+
+    assert.equal(parsedSettings.theme, 'ember');
+    assert.equal(parsedSettings.policy, 'auto');
+
+    // Same for collection items: an upgraded peer touching bot-2 must not overwrite bot-1's newer timestamped edit.
+    const mergedBots = mergeCollectionDocJson(
+      'bots.json',
+      JSON.stringify({
+        bots: [
+          {id: 'b1', name: 'New Name'},
+          {id: 'b2', name: 'Old B2'},
+        ],
+      }),
+      JSON.stringify({
+        bots: [
+          {id: 'b1', name: 'Stale Name'},
+          {id: 'b2', name: 'Updated B2'},
+        ],
+      }),
+      true,
+      {
+        existing: {updatedAt: {'bots.b1': 200}},
+        incoming: {updatedAt: {'bots.b2': 300}},
+        incomingTracked: true,
+      },
+    );
+
+    assert.ok(mergedBots);
+    const parsedBots = JSON.parse(mergedBots) as {
+      bots: Array<{id: string; name: string}>;
+    };
+
+    assert.equal(parsedBots.bots.find(b => b.id === 'b1')?.name, 'New Name');
+    assert.equal(parsedBots.bots.find(b => b.id === 'b2')?.name, 'Updated B2');
+  });
+
+  it('importing clean docs does not leak skipped doc timestamps into a subsequent dirty-doc pass', async () => {
+    const dir = tempDir('doc-sync-pass-');
+
+    try {
+      const storage = fileStorage(dir);
+      await storage.documents.write(
+        'settings.json',
+        JSON.stringify({theme: 'n8n', policy: 'ask'}),
+      );
+
+      // Local device has an unsent policy edit (t=100), theme was never edited locally.
+      await storage.documents.write(
+        'settings.json',
+        JSON.stringify({theme: 'n8n', policy: 'auto'}),
+      );
+
+      const remoteDocMeta = JSON.stringify({
+        version: 1,
+        docs: {
+          'settings.json': {updatedAt: {theme: 9_999_999_999_999}},
+          'bots.json': {updatedAt: {'bots.b1': 9_999_999_999_999}},
+        },
+      });
+
+      // Pass 1: only bots.json is imported (settings.json is skipped because it is dirty).
+      await importSyncMeta(
+        storage,
+        {
+          version: 1,
+          collections: {},
+          documents: {
+            'bots.json': JSON.stringify({bots: [{id: 'b1', name: 'Bot 1'}]}),
+            [DOC_SYNC_META]: remoteDocMeta,
+          },
+          logs: {},
+        },
+        'merge',
+        plainCipher,
+        {preferIncoming: true},
+      );
+
+      // Local doc-sync-meta must NOT have absorbed settings.json's remote theme timestamp yet.
+      const midMeta = parseDocSyncMeta(
+        await storage.documents.read(DOC_SYNC_META),
+      );
+
+      assert.equal(midMeta.docs['settings.json']?.updatedAt?.theme, undefined);
+
+      // Pass 2: settings.json is merged with preferIncoming: false; remote's newer theme timestamp must win!
+      const dirtyResult = await importSyncMeta(
+        storage,
+        {
+          version: 1,
+          collections: {},
+          documents: {
+            'settings.json': JSON.stringify({theme: 'ember', policy: 'ask'}),
+            [DOC_SYNC_META]: remoteDocMeta,
+          },
+          logs: {},
+        },
+        'merge',
+        plainCipher,
+        {preferIncoming: false},
+      );
+
+      assert.equal(dirtyResult.documents, 1);
+      const finalSettings = JSON.parse(
+        (await storage.documents.read('settings.json'))!,
+      ) as Record<string, unknown>;
+
+      assert.equal(finalSettings.theme, 'ember');
+      assert.equal(finalSettings.policy, 'auto');
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('concurrent importSyncMeta calls preserve deletion tombstones across different documents', async () => {
+    const dir = tempDir('doc-sync-concurrent-');
+
+    try {
+      const storage = fileStorage(dir);
+      await storage.documents.write(
+        'settings.json',
+        JSON.stringify({
+          credentials: [{id: 'c1', provider: 'openai', label: 'OpenAI'}],
+        }),
+      );
+
+      await storage.documents.write(
+        'bots.json',
+        JSON.stringify({bots: [{id: 'b1', name: 'Bot 1'}]}),
+      );
+
+      const t = Date.now() + 10_000;
+
+      // Two concurrent uploads to different documents: one deletes credential c1, the other deletes bot b1.
+      await Promise.all([
+        importSyncMeta(
+          storage,
+          {
+            version: 1,
+            collections: {},
+            documents: {
+              'settings.json': JSON.stringify({credentials: []}),
+              [DOC_SYNC_META]: JSON.stringify({
+                version: 1,
+                docs: {'settings.json': {deletedAt: {'credentials.c1': t}}},
+              }),
+            },
+            logs: {},
+          },
+          'merge',
+          plainCipher,
+          {preferIncoming: true},
+        ),
+        importSyncMeta(
+          storage,
+          {
+            version: 1,
+            collections: {},
+            documents: {
+              'bots.json': JSON.stringify({bots: []}),
+              [DOC_SYNC_META]: JSON.stringify({
+                version: 1,
+                docs: {'bots.json': {deletedAt: {'bots.b1': t}}},
+              }),
+            },
+            logs: {},
+          },
+          'merge',
+          plainCipher,
+          {preferIncoming: true},
+        ),
+      ]);
+
+      const finalMeta = parseDocSyncMeta(
+        await storage.documents.read(DOC_SYNC_META),
+      );
+
+      assert.equal(
+        finalMeta.docs['settings.json']?.deletedAt?.['credentials.c1'],
+        t,
+      );
+
+      assert.equal(finalMeta.docs['bots.json']?.deletedAt?.['bots.b1'], t);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
   });
 });

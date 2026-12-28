@@ -23,9 +23,10 @@ import {
   MERGEABLE_COLLECTION_DOCS,
   mergeDocSyncMeta,
   parseDocSyncMeta,
+  filterDocSyncMeta,
   serializeDocSyncMeta,
   shouldTakeIncomingField,
-  writeDocumentUntracked,
+  withDocSyncLock,
 } from './doc-sync-meta';
 import {
   dedupeProjectSources,
@@ -710,10 +711,14 @@ export function mergeCollectionDocJson(
           sync?.incoming?.updatedAt?.[unitKey] ?? 0,
         );
 
+        const incomingLegacy = !(
+          sync?.incomingTracked ?? sync?.incoming !== undefined
+        );
+
         const take =
           incTs > exTs ||
           (incTs === exTs && preferIncoming) ||
-          (incTs === 0 && preferIncoming);
+          (incTs === 0 && exTs > 0 && incomingLegacy && preferIncoming);
 
         if (take) {
           out[idx] = item;
@@ -827,10 +832,14 @@ export function mergeCollectionDocJson(
           sync?.incoming?.updatedAt?.[unitKey] ?? 0,
         );
 
+        const incomingLegacy = !(
+          sync?.incomingTracked ?? sync?.incoming !== undefined
+        );
+
         const take =
           incTs > exTs ||
           (incTs === exTs && preferIncoming) ||
-          (incTs === 0 && preferIncoming);
+          (incTs === 0 && exTs > 0 && incomingLegacy && preferIncoming);
 
         if (take) {
           nextMap[mk] = incVal;
@@ -1748,93 +1757,123 @@ export async function importSyncMeta(
     }
   }
 
-  const existingDocMeta = parseDocSyncMeta(
-    await target.documents.read(DOC_SYNC_META),
-  );
+  const docEntries = Object.entries(meta.documents);
 
-  const incomingDocMeta = parseDocSyncMeta(meta.documents[DOC_SYNC_META]);
+  if (docEntries.length > 0) {
+    const incomingTracked = meta.documents[DOC_SYNC_META] !== undefined;
+    const incomingDocMeta = parseDocSyncMeta(meta.documents[DOC_SYNC_META]);
 
-  for (const [name, rawText] of Object.entries(meta.documents)) {
-    if (
-      name === DOC_SYNC_META ||
-      name === 'sync-pending-conflicts.json' ||
-      name.startsWith('linear-cache/')
-    )
-      continue;
-    const text =
-      name === 'auth.json' && encrypt
-        ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
-        : name === 'mod-secrets.json' && encrypt
-          ? transformModSecretsJson(rawText, v =>
-              encrypt.encrypt(unwrapPlain(v)),
-            )
-          : rawText;
+    await withDocSyncLock(target.documents, async rawDocs => {
+      const existingDocMeta = parseDocSyncMeta(
+        await rawDocs.read(DOC_SYNC_META),
+      );
 
-    if (mode === 'merge') {
-      const existing = await target.documents.read(name);
+      const processedDocNames = new Set<string>();
 
-      if (existing !== undefined) {
-        const preferIncoming = Boolean(options?.preferIncoming);
-        const decryptFn = encrypt?.decrypt
-          ? (v: string) => encrypt.decrypt?.(v) ?? v
-          : undefined;
+      for (const [name, rawText] of docEntries) {
+        if (
+          name === DOC_SYNC_META ||
+          name === 'sync-pending-conflicts.json' ||
+          name.startsWith('linear-cache/')
+        )
+          continue;
+        processedDocNames.add(name);
+        const text =
+          name === 'auth.json' && encrypt
+            ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
+            : name === 'mod-secrets.json' && encrypt
+              ? transformModSecretsJson(rawText, v =>
+                  encrypt.encrypt(unwrapPlain(v)),
+                )
+              : rawText;
 
-        const syncPair: DocSyncPair = {
-          existing: existingDocMeta.docs[name],
-          incoming: incomingDocMeta.docs[name],
-        };
+        if (mode === 'merge') {
+          const existing = await rawDocs.read(name);
 
-        const merged =
-          name === 'auth.json'
-            ? mergeAuthJson(existing, text, preferIncoming, decryptFn, syncPair)
-            : name === 'settings.json'
-              ? mergeSettingsJson(existing, text, preferIncoming, syncPair)
-              : name === 'mod-secrets.json'
-                ? mergeModSecretsJson(existing, text, preferIncoming, syncPair)
-                : name === 'view-state.json'
-                  ? mergeViewStateJson(existing, text, preferIncoming, syncPair)
-                  : name === 'mcp/follows.json'
-                    ? mergeFollowsJson(existing, text, preferIncoming, syncPair)
-                    : mergeCollectionDocJson(
-                        name,
+          if (existing !== undefined) {
+            const preferIncoming = Boolean(options?.preferIncoming);
+            const decryptFn = encrypt?.decrypt
+              ? (v: string) => encrypt.decrypt?.(v) ?? v
+              : undefined;
+
+            const syncPair: DocSyncPair = {
+              existing: existingDocMeta.docs[name],
+              incoming: incomingDocMeta.docs[name],
+              incomingTracked,
+            };
+
+            const merged =
+              name === 'auth.json'
+                ? mergeAuthJson(
+                    existing,
+                    text,
+                    preferIncoming,
+                    decryptFn,
+                    syncPair,
+                  )
+                : name === 'settings.json'
+                  ? mergeSettingsJson(existing, text, preferIncoming, syncPair)
+                  : name === 'mod-secrets.json'
+                    ? mergeModSecretsJson(
                         existing,
                         text,
                         preferIncoming,
                         syncPair,
-                      );
+                      )
+                    : name === 'view-state.json'
+                      ? mergeViewStateJson(
+                          existing,
+                          text,
+                          preferIncoming,
+                          syncPair,
+                        )
+                      : name === 'mcp/follows.json'
+                        ? mergeFollowsJson(
+                            existing,
+                            text,
+                            preferIncoming,
+                            syncPair,
+                          )
+                        : mergeCollectionDocJson(
+                            name,
+                            existing,
+                            text,
+                            preferIncoming,
+                            syncPair,
+                          );
 
-        if (merged === null) continue;
-        await writeDocumentUntracked(target.documents, name, merged);
+            if (merged === null) continue;
+            await rawDocs.write(name, merged);
+            result.documents++;
+            continue;
+          }
+        }
+
+        await rawDocs.write(name, text);
         result.documents++;
-        continue;
       }
-    }
 
-    await writeDocumentUntracked(target.documents, name, text);
-    result.documents++;
-  }
+      if (mode === 'replace') {
+        if (meta.documents[DOC_SYNC_META] !== undefined) {
+          await rawDocs.write(DOC_SYNC_META, meta.documents[DOC_SYNC_META]);
+        }
+      } else if (meta.documents[DOC_SYNC_META] !== undefined) {
+        // Only merge metadata for documents that were actually part of this import pass.
+        const scopedIncoming = filterDocSyncMeta(
+          incomingDocMeta,
+          processedDocNames,
+        );
 
-  if (mode === 'replace') {
-    if (meta.documents[DOC_SYNC_META] !== undefined) {
-      await writeDocumentUntracked(
-        target.documents,
-        DOC_SYNC_META,
-        meta.documents[DOC_SYNC_META],
-      );
-    }
-  } else if (meta.documents[DOC_SYNC_META] !== undefined) {
-    const {merged: mergedMeta, changed: metaChanged} = mergeDocSyncMeta(
-      existingDocMeta,
-      incomingDocMeta,
-    );
+        const {merged: mergedMeta, changed: metaChanged} = mergeDocSyncMeta(
+          existingDocMeta,
+          scopedIncoming,
+        );
 
-    if (metaChanged) {
-      await writeDocumentUntracked(
-        target.documents,
-        DOC_SYNC_META,
-        serializeDocSyncMeta(mergedMeta),
-      );
-    }
+        if (metaChanged) {
+          await rawDocs.write(DOC_SYNC_META, serializeDocSyncMeta(mergedMeta));
+        }
+      }
+    });
   }
 
   for (const [stream, entries] of Object.entries(meta.logs)) {

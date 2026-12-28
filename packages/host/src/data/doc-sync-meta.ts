@@ -21,6 +21,12 @@ export interface DocSyncMetaFile {
 export interface DocSyncPair {
   existing?: DocSyncEntry;
   incoming?: DocSyncEntry;
+  /**
+   * True when the incoming peer tracks `doc-sync-meta.json`. When true, a missing per-key timestamp on the
+   * incoming side means the sender did not edit that key (so an existing timestamped value wins even if
+   * `preferIncoming` is true). When false/absent and `incoming` is undefined, legacy peer fallback applies.
+   */
+  incomingTracked?: boolean;
 }
 
 export const MERGEABLE_COLLECTION_DOCS = new Set([
@@ -54,11 +60,17 @@ export const KNOWN_ID_ARRAY_FIELDS = new Set([
 
 const RAW_WRITE_SYMBOL = Symbol.for('n8n-werk.documents.writeUntracked');
 const TRACKED_MARKER = Symbol.for('n8n-werk.documents.tracked');
+const DOC_LOCK_SYMBOL = Symbol.for('n8n-werk.documents.lock');
 
 interface TrackedDocumentStore extends DocumentStore {
   [TRACKED_MARKER]?: true;
   [RAW_WRITE_SYMBOL]?: (name: string, text: string) => Promise<void>;
+  [DOC_LOCK_SYMBOL]?: <T>(
+    fn: (docs: DocumentStore) => Promise<T>,
+  ) => Promise<T>;
 }
+
+const fallbackLocks = new WeakMap<DocumentStore, Promise<void>>();
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -491,8 +503,13 @@ export function shouldTakeIncomingField(
   if (incTs !== undefined) return true;
 
   if (exTs !== undefined) {
-    // Legacy peer without doc-sync-meta doing a live push (preferIncoming: true).
+    // Only apply legacy peer fallback when the sender does not track doc-sync-meta for this document.
+    const incomingLegacy = !(
+      sync?.incomingTracked ?? sync?.incoming !== undefined
+    );
+
     if (
+      incomingLegacy &&
       preferIncoming &&
       JSON.stringify(existingVal) !== JSON.stringify(incomingVal)
     ) {
@@ -540,13 +557,77 @@ export async function writeDocumentUntracked(
 }
 
 /**
+ * Runs `fn` under an exclusive lock for `docs` (using `PgDocuments.withLock` transaction advisory locks on
+ * Postgres, or an in-process mutex for file/memory stores). The callback receives an untracked `DocumentStore`
+ * bound to that lock/transaction so document merges and `doc-sync-meta.json` updates cannot clobber each other.
+ */
+export async function withDocSyncLock<T>(
+  docs: DocumentStore,
+  fn: (rawDocs: DocumentStore) => Promise<T>,
+): Promise<T> {
+  const tracked = docs as TrackedDocumentStore;
+
+  if (tracked[DOC_LOCK_SYMBOL]) {
+    return tracked[DOC_LOCK_SYMBOL](fn);
+  }
+
+  if (typeof docs.withLock === 'function') {
+    return docs.withLock(fn);
+  }
+
+  const prev = fallbackLocks.get(docs) ?? Promise.resolve();
+  let release!: () => void;
+
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  fallbackLocks.set(
+    docs,
+    prev.then(() => gate),
+  );
+
+  await prev;
+
+  try {
+    return await fn(docs);
+  } finally {
+    release();
+  }
+}
+
+/**
  * Wraps any `DocumentStore` (preserving extra methods such as `PgDocuments.forget/names`) so local writes to
  * tracked documents automatically record per-field/per-item timestamps and tombstones in `doc-sync-meta.json`.
  */
 export function withDocSyncTracking<T extends DocumentStore>(docs: T): T {
   if ((docs as TrackedDocumentStore)[TRACKED_MARKER]) return docs;
 
-  let metaChain: Promise<void> = Promise.resolve();
+  let lockChain: Promise<void> = Promise.resolve();
+
+  const runSerialized = async <R>(
+    fn: (rawDocs: DocumentStore) => Promise<R>,
+  ): Promise<R> => {
+    if (typeof docs.withLock === 'function') {
+      return docs.withLock(fn);
+    }
+
+    const prev = lockChain;
+    let release!: () => void;
+
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+
+    lockChain = prev.then(() => gate);
+    await prev;
+
+    try {
+      return await fn(docs);
+    } finally {
+      release();
+    }
+  };
 
   const rawWrite = async (name: string, text: string): Promise<void> => {
     await docs.write(name, text);
@@ -556,6 +637,7 @@ export function withDocSyncTracking<T extends DocumentStore>(docs: T): T {
     get(target, prop) {
       if (prop === TRACKED_MARKER) return true;
       if (prop === RAW_WRITE_SYMBOL) return rawWrite;
+      if (prop === DOC_LOCK_SYMBOL) return runSerialized;
 
       if (prop === 'write') {
         return async (name: string, text: string): Promise<void> => {
@@ -565,13 +647,13 @@ export function withDocSyncTracking<T extends DocumentStore>(docs: T): T {
             return;
           }
 
-          const prevText = await target.read(name);
-          await target.write(name, text);
+          await runSerialized(async rawDocs => {
+            const prevText = await rawDocs.read(name);
+            await rawDocs.write(name, text);
 
-          if (prevText === undefined || prevText === text) return;
+            if (prevText === undefined || prevText === text) return;
 
-          const run = metaChain.then(async () => {
-            const rawMeta = await target.read(DOC_SYNC_META);
+            const rawMeta = await rawDocs.read(DOC_SYNC_META);
             const meta = parseDocSyncMeta(rawMeta);
             const nextEntry = recordDocumentDiff(
               name,
@@ -582,11 +664,8 @@ export function withDocSyncTracking<T extends DocumentStore>(docs: T): T {
 
             if (!nextEntry) return;
             meta.docs[name] = nextEntry;
-            await target.write(DOC_SYNC_META, serializeDocSyncMeta(meta));
+            await rawDocs.write(DOC_SYNC_META, serializeDocSyncMeta(meta));
           });
-
-          metaChain = run.catch(() => {});
-          await run;
         };
       }
 

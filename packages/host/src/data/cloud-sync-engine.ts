@@ -491,11 +491,19 @@ export class CloudSyncEngine {
         }
       }
 
-      if (remoteDocMeta !== undefined) {
-        cleanInitialDocs[DOC_SYNC_META] = remoteDocMeta;
+      const cleanInitialNames = new Set(Object.keys(cleanInitialDocs));
+      const dirtyInitialNames = new Set(Object.keys(dirtyInitialDocs));
 
-        if (Object.keys(dirtyInitialDocs).length > 0) {
-          dirtyInitialDocs[DOC_SYNC_META] = remoteDocMeta;
+      if (remoteDocMeta !== undefined) {
+        const parsedRemoteDocMeta = parseDocSyncMeta(remoteDocMeta);
+        cleanInitialDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+          filterDocSyncMeta(parsedRemoteDocMeta, cleanInitialNames),
+        );
+
+        if (dirtyInitialNames.size > 0) {
+          dirtyInitialDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+            filterDocSyncMeta(parsedRemoteDocMeta, dirtyInitialNames),
+          );
         }
       }
 
@@ -508,20 +516,25 @@ export class CloudSyncEngine {
 
       await this.logsApplied(imported.logStreams);
 
-      if (Object.keys(dirtyInitialDocs).length > 0 && !this.stopped) {
-        await importSyncMeta(
+      let dirtyImportedDocuments = 0;
+
+      if (dirtyInitialNames.size > 0 && !this.stopped) {
+        const dirtyImported = await importSyncMeta(
           this.opts.storage,
           {version: 1, collections: {}, documents: dirtyInitialDocs, logs: {}},
           'merge',
           plainCipher,
           {preferIncoming: false},
         );
+
+        dirtyImportedDocuments = dirtyImported.documents;
       }
 
       if (
         imported.records > 0 ||
         imported.documents > 0 ||
-        imported.logEntries > 0
+        imported.logEntries > 0 ||
+        dirtyImportedDocuments > 0
       ) {
         await this.opts.onRemoteApplied('all');
       }
@@ -1117,11 +1130,19 @@ export class CloudSyncEngine {
         }
       }
 
-      if (remoteDocMeta !== undefined) {
-        cleanRemoteDocs[DOC_SYNC_META] = remoteDocMeta;
+      const cleanRemoteNames = new Set(Object.keys(cleanRemoteDocs));
+      const dirtyRemoteNames = new Set(Object.keys(dirtyRemoteDocs));
 
-        if (Object.keys(dirtyRemoteDocs).length > 0) {
-          dirtyRemoteDocs[DOC_SYNC_META] = remoteDocMeta;
+      if (remoteDocMeta !== undefined) {
+        const parsedRemoteDocMeta = parseDocSyncMeta(remoteDocMeta);
+        cleanRemoteDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+          filterDocSyncMeta(parsedRemoteDocMeta, cleanRemoteNames),
+        );
+
+        if (dirtyRemoteNames.size > 0) {
+          dirtyRemoteDocs[DOC_SYNC_META] = serializeDocSyncMeta(
+            filterDocSyncMeta(parsedRemoteDocMeta, dirtyRemoteNames),
+          );
         }
       }
 
@@ -1135,7 +1156,7 @@ export class CloudSyncEngine {
 
       await this.logsApplied(imported.logStreams);
 
-      if (Object.keys(dirtyRemoteDocs).length > 0 && !this.stopped) {
+      if (dirtyRemoteNames.size > 0 && !this.stopped) {
         await importSyncMeta(
           this.opts.storage,
           {version: 1, collections: {}, documents: dirtyRemoteDocs, logs: {}},
