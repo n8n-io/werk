@@ -43,12 +43,19 @@ export function useScratchpad(active: boolean) {
     nonce: number;
   } | null>(null);
 
-  const [missingKey, setMissingKey] = useState<string | null>(null);
+  const [missingNotice, setMissingNotice] = useState<{
+    kind: 'entry' | 'pad';
+    label: string;
+  } | null>(null);
+
   const highlightRef = useRef(highlight);
   useEffect(() => {
     highlightRef.current = highlight;
   }, [highlight]);
 
+  const requestedPadIdRef = useRef<string | null>(null);
+  const editingRef = useRef(false);
+  const deferredTargetRef = useRef<ScratchpadLinkTarget | null>(null);
   const nonceRef = useRef(0);
   const [newPadOpen, setNewPadOpen] = useState(false);
   const [pads, setPads] = useState<ScratchpadPad[]>([]);
@@ -95,15 +102,27 @@ export function useScratchpad(active: boolean) {
           const currentHighlight = highlightRef.current;
 
           if (currentHighlight?.padId === query.padId) {
-            setMissingKey(`${query.padId}/${currentHighlight.key}`);
+            setMissingNotice({
+              kind: 'entry',
+              label: `${query.padId}/${currentHighlight.key}`,
+            });
+
             setHighlight(null);
+          } else if (requestedPadIdRef.current === query.padId) {
+            setMissingNotice({kind: 'pad', label: query.padId});
           }
 
+          requestedPadIdRef.current = null;
           setQuery(prev => (prev === query ? initial : prev));
 
           return;
         }
 
+        if (requestedPadIdRef.current === query.padId) {
+          requestedPadIdRef.current = null;
+        }
+
+        let resolvedEntries = entries;
         const currentHighlight = highlightRef.current;
 
         if (
@@ -112,11 +131,28 @@ export function useScratchpad(active: boolean) {
           !query.prefix &&
           !entries.some(e => e.key === currentHighlight.key)
         ) {
-          setMissingKey(currentHighlight.key);
-          setHighlight(null);
+          // Entry may be older than the newest page; check by exact key before reporting it missing.
+          const exact = await host.readScratchpadEntries({
+            padId: query.padId,
+            key: currentHighlight.key,
+            limit: 1,
+          });
+
+          if (cancelled) return;
+
+          if (exact.length > 0) {
+            const seen = new Set(entries.map(e => e.id));
+            resolvedEntries = [
+              ...exact.filter(e => !seen.has(e.id)),
+              ...entries,
+            ];
+          } else {
+            setMissingNotice({kind: 'entry', label: currentHighlight.key});
+            setHighlight(null);
+          }
         }
 
-        setResult({query, revision, entries});
+        setResult({query, revision, entries: resolvedEntries});
       } catch (err) {
         if (!cancelled)
           setResult({
@@ -159,14 +195,9 @@ export function useScratchpad(active: boolean) {
     return () => clearTimeout(timer);
   }, [active, current]);
 
-  const selectPad = useCallback((padId: string) => {
-    setHighlight(null);
-    setMissingKey(null);
-    setQuery({...initial, padId});
-  }, []);
-
-  const openTarget = useCallback((target: ScratchpadLinkTarget) => {
-    setMissingKey(null);
+  const applyTarget = useCallback((target: ScratchpadLinkTarget) => {
+    requestedPadIdRef.current = target.padId;
+    setMissingNotice(null);
     setQuery({...initial, padId: target.padId});
 
     if (target.key) {
@@ -181,9 +212,43 @@ export function useScratchpad(active: boolean) {
     }
   }, []);
 
+  const selectPad = useCallback((padId: string) => {
+    requestedPadIdRef.current = null;
+    deferredTargetRef.current = null;
+    setHighlight(null);
+    setMissingNotice(null);
+    setQuery({...initial, padId});
+  }, []);
+
+  const openTarget = useCallback(
+    (target: ScratchpadLinkTarget) => {
+      if (editingRef.current) {
+        deferredTargetRef.current = target;
+
+        return;
+      }
+
+      applyTarget(target);
+    },
+    [applyTarget],
+  );
+
+  const setEditing = useCallback(
+    (editing: boolean) => {
+      editingRef.current = editing;
+
+      if (!editing && deferredTargetRef.current) {
+        const pending = deferredTargetRef.current;
+        deferredTargetRef.current = null;
+        applyTarget(pending);
+      }
+    },
+    [applyTarget],
+  );
+
   const clearHighlight = useCallback(() => {
     setHighlight(null);
-    setMissingKey(null);
+    setMissingNotice(null);
   }, []);
 
   async function upsertPad(input: ScratchpadUpsertPadInput) {
@@ -212,17 +277,18 @@ export function useScratchpad(active: boolean) {
     prefix: query.prefix,
     highlightedKey: highlight?.padId === query.padId ? highlight.key : null,
     highlightNonce: highlight?.padId === query.padId ? highlight.nonce : 0,
-    missingKey,
+    missingNotice,
     clearHighlight,
     openTarget,
+    setEditing,
     setSearch: (search: string) => {
       setHighlight(null);
-      setMissingKey(null);
+      setMissingNotice(null);
       setQuery(q => ({...q, search}));
     },
     setPrefix: (prefix: string) => {
       setHighlight(null);
-      setMissingKey(null);
+      setMissingNotice(null);
       setQuery(q => ({...q, prefix}));
     },
     selectPad,

@@ -22,7 +22,13 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
 import {Markdown} from '@/components/markdown';
@@ -213,18 +219,35 @@ export function ScratchpadPage({data}: {data: ScratchpadState}): ReactNode {
     error,
     highlightedKey,
     highlightNonce,
-    missingKey,
+    missingNotice,
     clearHighlight,
+    setEditing,
   } = data;
 
   const [editor, setEditor] = useState<EntryEditorState | null>(null);
+  const scrolledNonceRef = useRef(0);
 
   useEffect(() => {
-    if (!highlightedKey || loading) return;
+    setEditing(editor !== null);
+
+    return () => setEditing(false);
+  }, [editor, setEditing]);
+
+  useEffect(() => {
+    if (
+      !highlightedKey ||
+      loading ||
+      highlightNonce === 0 ||
+      scrolledNonceRef.current === highlightNonce
+    ) {
+      return;
+    }
+
     const selector = `[data-scratchpad-entry="${CSS.escape(highlightedKey)}"]`;
     const el = document.querySelector<HTMLElement>(selector);
 
     if (el) {
+      scrolledNonceRef.current = highlightNonce;
       el.scrollIntoView({behavior: 'smooth', block: 'center'});
     }
   }, [highlightedKey, highlightNonce, loading, entries]);
@@ -394,15 +417,19 @@ export function ScratchpadPage({data}: {data: ScratchpadState}): ReactNode {
           </div>
         )}
 
-        {missingKey && (
+        {missingNotice && (
           <div
             role="status"
             className="flex items-center justify-between gap-2 rounded-(--radius-card) border border-hairline bg-surface px-3 py-2 text-sm text-muted-ink"
           >
             <span>
-              Entry{' '}
-              <code className="font-mono text-xs text-ink">{missingKey}</code>{' '}
-              was not found. It may have expired or been deleted.
+              {missingNotice.kind === 'pad' ? 'Pad ' : 'Entry '}
+              <code className="font-mono text-xs text-ink">
+                {missingNotice.label}
+              </code>{' '}
+              {missingNotice.kind === 'pad'
+                ? 'was not found. It may have been deleted.'
+                : 'was not found. It may have expired or been deleted.'}
             </span>
             <Button
               size="sm"
@@ -491,6 +518,7 @@ function EntryCard({
   }, [copiedLink]);
 
   function copyLink() {
+    if (!deepLink) return;
     void navigator.clipboard.writeText(deepLink).then(
       () => setCopiedLink(true),
       (err: unknown) =>
@@ -547,6 +575,7 @@ function EntryCard({
                   size="sm"
                   variant="ghost"
                   aria-label={`Copy link to ${entry.key}`}
+                  disabled={!deepLink}
                   onClick={copyLink}
                 >
                   {copiedLink ? (
@@ -558,7 +587,11 @@ function EntryCard({
               }
             />
             <TooltipContent>
-              {copiedLink ? 'Copied' : 'Copy link'}
+              {!deepLink
+                ? 'This key cannot be represented as a link'
+                : copiedLink
+                  ? 'Copied'
+                  : 'Copy link'}
             </TooltipContent>
           </Tooltip>
           <Button

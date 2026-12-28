@@ -237,6 +237,21 @@ test('scratchpadDeepLink builds encoded werk://scratchpad URLs', () => {
     scratchpadDeepLink('release-notes', 'v0.1.97 / highlights'),
     'werk://scratchpad/release-notes/v0.1.97%20%2F%20highlights',
   );
+
+  assert.equal(
+    scratchpadDeepLink('status-ledger', '.'),
+    'werk://scratchpad/status-ledger?key=.',
+  );
+
+  assert.equal(
+    scratchpadDeepLink('status-ledger', '..'),
+    'werk://scratchpad/status-ledger?key=..',
+  );
+
+  // Lone UTF-16 surrogates, control chars, or invalid pad ids return null instead of throwing.
+  assert.equal(scratchpadDeepLink('status-ledger', '\ud800'), null);
+  assert.equal(scratchpadDeepLink('status-ledger', 'bad\nkey'), null);
+  assert.equal(scratchpadDeepLink('Invalid_Pad', 'k1'), null);
 });
 
 test('parseScratchpadDeepLink parses valid werk:// and loop:// scratchpad links', () => {
@@ -273,6 +288,23 @@ test('parseScratchpadDeepLink parses valid werk:// and loop:// scratchpad links'
   assert.deepEqual(
     parseScratchpadDeepLink('werk://scratchpad/release-notes/a/b'),
     {padId: 'release-notes', key: 'a/b'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink('werk://scratchpad/status-ledger?key=.'),
+    {padId: 'status-ledger', key: '.'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink('werk://scratchpad/status-ledger?key=..'),
+    {padId: 'status-ledger', key: '..'},
+  );
+
+  assert.deepEqual(
+    parseScratchpadDeepLink(
+      'werk://scratchpad/status-ledger?key=2026-12-28%3Astatus',
+    ),
+    {padId: 'status-ledger', key: '2026-12-28:status'},
   );
 });
 
