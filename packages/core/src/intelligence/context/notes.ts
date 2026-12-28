@@ -1,7 +1,12 @@
 import type {Observation, RecalledEntry} from '@n8n-werk/protocol';
-import type {ModelMessage, ToolResultPart} from 'ai';
+import type {
+  ModelMessage,
+  ToolModelMessage,
+  ToolResultPart,
+  UserModelMessage,
+} from 'ai';
 
-import {OUTPUT, PART} from '../../shared/constants.ts';
+import {OUTPUT, PART, ROLE} from '../../shared/constants.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {renderNotes} from './context-block.ts';
 
@@ -148,7 +153,7 @@ export function appendToResults(
     const part = results[i]!;
     const out = part.output;
 
-    if (out.type === OUTPUT.text) {
+    if (out.type === OUTPUT.text || out.type === OUTPUT.errorText) {
       results[i] = {
         ...part,
         output: {...out, value: `${out.value}\n\n${text}`},
@@ -175,6 +180,29 @@ export function appendToResults(
       return;
     }
   }
+}
+
+/** `message`, the last one the model gets before its next call, with notes at its end. */
+export function withNotes(
+  message: ToolModelMessage | UserModelMessage,
+  notes: readonly string[],
+): ModelMessage {
+  if (message.role === ROLE.tool) {
+    const results = message.content.filter(p => p.type === PART.toolResult);
+    appendToResults(results, notes);
+
+    return {...message, content: results};
+  }
+
+  const content =
+    typeof message.content === 'string'
+      ? [{type: PART.text, text: message.content}]
+      : message.content;
+
+  return {
+    ...message,
+    content: [...content, {type: PART.text, text: renderNotes(notes)}],
+  };
 }
 
 /** Shares of the context window that warn the agent, highest first. */

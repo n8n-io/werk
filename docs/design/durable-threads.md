@@ -184,7 +184,7 @@ Only the app and the server look for work. A command line on the same data frees
   - `ECONNREFUSED` → kernel already closed it on crash/`SIGKILL`/reboot → call `take(thread, place, dead_owner)` immediately instead of waiting 30s.
   - `ENOENT` → different machine or container → respect `owner_until`.
 
-Half a reply on screen when the turn was cut off is dropped, as the model is asked for all of it again. Background commands don't outlive the app: they are shown as ended, and the agent is told.
+Half a reply on screen when the turn was cut off is dropped, as the model is asked for all of it again. Background commands don't outlive the app: they are shown as ended, and the agent is told. Nor does what its scripts kept in `state`: the agent is told that it is empty before it writes the next one, so it doesn't take a missing value to mean that something wasn't done.
 
 | The log ends with                           | Then                                                                                                                                                      |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

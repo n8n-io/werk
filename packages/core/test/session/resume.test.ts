@@ -556,3 +556,135 @@ test('an action asked anew after another took its place was never refused', asyn
   assert.deepEqual(t.ran, ['one']);
   assert.equal(t.events.filter(e => e.type === 'approval.request').length, 3);
 });
+
+const keeps = {title: 'Keep', code: "state.sent = 'Ann'; return 'kept';"};
+const EMPTIED = /`state` in run_script was emptied/g;
+const told = (prompt: unknown) =>
+  JSON.stringify(prompt).match(EMPTIED)?.length ?? 0;
+
+/** The process died after `steps` replies, with `started` still running. */
+const died = (steps: number, started: string[] = []): OpenTurn => ({
+  startedAt: 1,
+  usage: {inputTokens: 0, outputTokens: 0},
+  steps,
+  pending: [],
+  started,
+  asked: [],
+});
+
+/** A thread that died asking the model what to do after `script` ran. */
+async function ranScript(script: object) {
+  const t = thread();
+  const {session} = t.open([
+    callsStep(['run_script', script, 's1']),
+    textStep('Never saved.'),
+  ]);
+
+  await session.handle({type: 'session.message', text: 'go'});
+  t.history.pop();
+  assert.equal(t.history.at(-1)?.role, 'tool');
+
+  return t;
+}
+
+test('a turn that goes on elsewhere is told once, before its next reply, that `state` is empty', async () => {
+  const t = await ranScript(keeps);
+  const second = t.open([textStep('ok')], {open: died(1)});
+  await second.session.resume();
+  const {prompt} = second.model.doStreamCalls[0]!;
+  assert.equal(prompt.at(-1)?.role, 'tool');
+  assert.equal(told(prompt.at(-1)), 1);
+
+  t.history.pop();
+  const third = t.open([textStep('ok')], {open: died(1)});
+  await third.session.resume();
+  assert.equal(told(third.model.doStreamCalls[0]!.prompt), 1);
+
+  const fourth = t.open([textStep('ok')]);
+  await fourth.session.handle({type: 'session.message', text: 'and now?'});
+  assert.equal(told(fourth.model.doStreamCalls[0]!.prompt), 1);
+});
+
+test('what was kept in `state` again since is said to be gone again', async () => {
+  const t = await ranScript(keeps);
+  const second = t.open(
+    [callsStep(['run_script', keeps, 's2']), textStep('ok')],
+    {open: died(1)},
+  );
+
+  await second.session.resume();
+  assert.equal(told(second.model.doStreamCalls[1]!.prompt), 1);
+  const third = t.open([textStep('ok')]);
+  await third.session.handle({type: 'session.message', text: 'and now?'});
+  const {prompt} = third.model.doStreamCalls[0]!;
+  assert.equal(told(prompt), 2);
+  assert.equal(told(prompt.at(-1)), 1);
+});
+
+test('a script cut off while it may have used `state` counts too', async () => {
+  const t = await ranScript(keeps);
+  t.history.pop();
+  const second = t.open([textStep('ok')], {open: died(1, ['s1'])});
+  await second.session.resume();
+  const last = second.model.doStreamCalls[0]!.prompt.at(-1);
+  assert.match(JSON.stringify(last), /Interrupted/);
+  assert.equal(told(last), 1);
+});
+
+test('a message that came in last carries the note about `state`', async () => {
+  const t = await ranScript(keeps);
+  t.history.push({role: 'user', content: 'and Bob'});
+  const second = t.open([textStep('ok')], {open: died(1)});
+  await second.session.resume();
+  const last = second.model.doStreamCalls[0]!.prompt.at(-1);
+  assert.equal(last?.role, 'user');
+  assert.match(JSON.stringify(last), /and Bob/);
+  assert.equal(told(last), 1);
+});
+
+test('a large result kept as `state._last` counts too', async () => {
+  const t = await ranScript({title: 'Big', code: "return 'x'.repeat(60_000);"});
+  const second = t.open([textStep('ok')], {open: died(1)});
+  await second.session.resume();
+  assert.equal(told(second.model.doStreamCalls[0]!.prompt), 1);
+});
+
+test('nothing is said of `state` when no script used it', async () => {
+  const t = await ranScript({title: 'Count', code: 'return 1;'});
+  const second = t.open([textStep('ok')], {open: died(1)});
+  await second.session.resume();
+  assert.equal(told(second.model.doStreamCalls[0]!.prompt), 0);
+});
+
+test('nothing is said of `state` while it is still there', async () => {
+  const t = thread();
+  const {session, model} = t.open([
+    callsStep(['run_script', keeps, 's1']),
+    callsStep(['ask', {}, 'c1']),
+    textStep('ok'),
+  ]);
+
+  const approve = () =>
+    ({
+      type: 'approval.respond',
+      requestId: t.request(),
+      decision: 'approve',
+    }) as const;
+
+  await session.handle({type: 'session.message', text: 'go'});
+  await session.handle(approve());
+  await session.resume();
+  assert.equal(told(model.doStreamCalls[2]!.prompt), 0);
+
+  const other = thread();
+  const first = other.open([
+    callsStep(['ask', {}, 'c1'], ['run_script', keeps, 's1']),
+  ]);
+
+  await first.session.handle({type: 'session.message', text: 'go'});
+  const second = other.open([textStep('ok')], {open: saved(first.session)});
+  await second.session.handle({...approve(), requestId: other.request()});
+  await second.session.resume();
+  assert.match(other.resultOf('s1'), /kept/);
+  assert.equal(told(second.model.doStreamCalls[0]!.prompt), 0);
+});

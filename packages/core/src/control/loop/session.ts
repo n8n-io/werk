@@ -50,8 +50,14 @@ import {
   type NoteSubject,
   stepBudgetNotes,
   toldIn,
+  withNotes,
   withTold,
 } from '../../intelligence/context/notes.ts';
+import {
+  lastStateScript,
+  scriptStateNotes,
+  usesState,
+} from '../../intelligence/context/script-state-notes.ts';
 import {buildSystemPrompt} from '../../intelligence/context/system-prompt.ts';
 import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
 import {modelView, withTime} from '../../intelligence/memory/index.ts';
@@ -207,6 +213,8 @@ export class Session {
   private open: OpenTurn | undefined;
   /** Persistent `run_script` heap (`state`) owned by the session so `reloadTools()` never wipes it. */
   private readonly scriptState: Record<string, unknown> = Object.create(null);
+  /** The last script of an earlier session that may have used `state`, which this one starts without. */
+  private lostState: string | undefined;
 
   constructor({
     id,
@@ -313,6 +321,7 @@ export class Session {
         compactions: this.memory.compactions(),
       })),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),
+      scriptStateNotes(() => this.lostState),
       ...(this.opts.notes ?? []),
     ];
 
@@ -324,6 +333,7 @@ export class Session {
     // A turn nobody will go on with: its calls without results were cut off mid-run.
     if (open) this.approvals.restore(open.asked);
     else this.closeCalls(() => 'interrupted');
+    this.lostState = lastStateScript(this.messages, open?.pending);
   }
 
   /** Whether this question is about one of the session's own calls: the turn stops there, and the call hasn't run. */
@@ -780,6 +790,7 @@ export class Session {
           },
         ];
 
+      if (usesState(call.input)) this.lostState = id;
       const output = unansweredNote(call, 'interrupted');
       if (shown)
         this.emit({
@@ -1036,6 +1047,8 @@ export class Session {
         abort.signal.throwIfAborted();
         if (!(await this.takeSteers())) return await finish('completed');
       }
+
+      if (open && !reopened) await this.addNotes(open.steps - 1);
 
       /** Empty replies in a row for the current step, and the ephemeral steering hint sent on retry. */
       let emptyRetries = 0;
@@ -1692,6 +1705,19 @@ export class Session {
     this.checkpoint();
 
     return sections;
+  }
+
+  /** Adds the notes due to the end of the conversation, for a saved turn that goes on with a model call. */
+  private async addNotes(step: number): Promise<void> {
+    const at = this.messages.length - 1;
+    const message = this.messages[at];
+    if (message?.role !== ROLE.tool && message?.role !== ROLE.user) return;
+    const {notes, told} = await this.collectNotes('step', step);
+    if (!notes.length) return;
+
+    this.messages[at] = withTold(withNotes(message, notes), told);
+    this.changedFrom(at);
+    this.checkpoint();
   }
 
   /** The current step's pending tool results as a tool message, for live context-budget accounting. */
