@@ -4,9 +4,10 @@ import type {ToolNamespace} from '../control/capabilities/tools/tool-catalog.ts'
 import type {PromptSection} from '../intelligence/context/system-prompt.ts';
 
 const SCRIPT_MODE_BODY = [
-  'Use `run_script` (always with a short `title`) for file operations, image viewing (`fs.readImage`), shell commands, and multi-step MCP tasks. Use `Promise.all` for independent reads.',
+  'Use `run_script` (always with a short `title`) for file operations, image viewing (`fs.readImage`), shell commands, and multi-step MCP tasks. Minimize round-trips: chain discovery and reads in the same script (e.g. `fs.list`/`fs.search` then immediately `Promise.all` read/extract the matching files) instead of spending separate turns to list and then read.',
   'For MCP lists, filters, counts, and calculations, fetch the data inside `run_script` with `await call(namespace, tool, args)`, even for one page. Use `call_tool` for a small direct lookup.',
-  'Keep raw results in `state`. Inspect the actual fields before calculating. A missing field is not an empty list. Follow cursors only for the requested records. Reuse pages you already fetched. Return only the requested answer or relevant excerpts.',
+  'Keep raw results in `state` and keep returns compact: when reading multiple files in one script, slice or extract only the relevant sections/signatures rather than returning whole files verbatim. Inspect actual fields before calculating. A missing field is not an empty list. Follow cursors only for the requested records. Reuse pages you already fetched.',
+  'Use `files` on `run_script` for large/backtick-heavy writes, `fs.readRanges` for slices of large files, and `{optional: true}` on speculative reads/lists.',
   'For compacted or past thread history, use `history` inside `run_script` (chain search + read in one script, and return the relevant excerpts rather than guessing regexes over unseen prose; use JS filtering when the format is known, e.g. JSON/JSONL): `history.search(pattern, {threadId?, role?, tool?, newestFirst?, limit?})` -> `Array<{turn, step, role, tool?, toolCallId?, line}>` (newest-first), `history.list({turn?, threadId?, offset?, limit?, tail?})` -> `{totalTurns, turns}` or `{turn, totalSteps, steps}`, `history.read({toolCallId, threadId?})` -> `{turn, step, toolCallId, tool, input, output}` (`input` is the args object, `output` is the raw unclipped string), `history.read({turn, steps?, threadId?, includeToolResults?})` -> string.',
 ].join('\n');
 

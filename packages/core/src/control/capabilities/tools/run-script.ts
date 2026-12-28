@@ -39,7 +39,7 @@ import {writeFile} from './write-file.ts';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_CALLS_PER_SCRIPT = 300;
-const MAX_OUTPUT_CHARS = 24_000;
+const MAX_OUTPUT_CHARS = 32_000;
 
 const MAX_SCRIPT_STEPS = 64;
 
@@ -170,6 +170,7 @@ export interface SearchMatch {
   path: string;
   line: number;
   text: string;
+  context?: string;
 }
 
 interface BgScriptRecord {
@@ -197,6 +198,149 @@ interface ReadOptions {
   lineNumbers?: boolean;
   offset?: number;
   limit?: number;
+  optional?: boolean;
+}
+
+const MAX_SEARCH_CONTEXT = 10;
+const DEFAULT_CONTEXT_MAX_RESULTS = 30;
+const MAX_CONTEXT_LINE_CHARS = 180;
+
+function isMissingPathError(err: unknown): boolean {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as {code?: unknown}).code === 'ENOENT'
+  ) {
+    return true;
+  }
+
+  const msg = err instanceof Error ? err.message : String(err);
+
+  return /ENOENT|no such file or directory|does not exist|not found/i.test(msg);
+}
+
+function formatRipgrepError(
+  stderr: string,
+  exitCode: number | null,
+  literal?: boolean,
+): string {
+  const base = stderr.trim() || `ripgrep exited with code ${exitCode}`;
+
+  if (!literal && /regex parse error/i.test(base)) {
+    return `${base}\nHint: pass {literal: true} to search for a plain string instead of a regular expression.`;
+  }
+
+  return base;
+}
+
+function trimContextLine(text: string): string {
+  return text.length > MAX_CONTEXT_LINE_CHARS
+    ? `${text.slice(0, MAX_CONTEXT_LINE_CHARS)}…`
+    : text;
+}
+
+function parseRipgrepJsonContext(
+  stdout: string,
+  multi: boolean,
+  mountName: string,
+): SearchMatch[] {
+  interface ContextEntry {
+    line: number;
+    text: string;
+  }
+  interface RawMatch {
+    path: string;
+    line: number;
+    text: string;
+    before: ContextEntry[];
+    after: ContextEntry[];
+  }
+  const rawMatches: RawMatch[] = [];
+  let pendingBefore: ContextEntry[] = [];
+  let currentFile = '';
+
+  const attachAfter = (filePath: string, line: number, text: string) => {
+    for (let i = rawMatches.length - 1; i >= 0; i--) {
+      const m = rawMatches[i]!;
+      if (m.path !== filePath) break;
+
+      if (line > m.line) {
+        m.after.push({line, text});
+        break;
+      }
+    }
+  };
+
+  for (const raw of stdout.split('\n')) {
+    if (!raw.trim()) continue;
+
+    let msg: {
+      type?: string;
+      data?: {
+        path?: {text?: string};
+        lines?: {text?: string};
+        line_number?: number;
+      };
+    };
+
+    try {
+      msg = JSON.parse(raw) as typeof msg;
+    } catch {
+      continue;
+    }
+
+    if (msg.type === 'begin' || msg.type === 'end') {
+      pendingBefore = [];
+      currentFile = '';
+      continue;
+    }
+
+    const rel = (msg.data?.path?.text ?? '').replace(/^\.\//, '');
+    const filePath = multi && mountName ? `${mountName}/${rel}` : rel;
+    const text = (msg.data?.lines?.text ?? '').replace(/\r?\n$/, '');
+    const line = msg.data?.line_number ?? 0;
+
+    if (filePath !== currentFile) {
+      pendingBefore = [];
+      currentFile = filePath;
+    }
+
+    if (msg.type === 'context') {
+      const lastMatch = rawMatches.at(-1);
+
+      if (lastMatch && lastMatch.path === filePath && line > lastMatch.line) {
+        attachAfter(filePath, line, text);
+      } else {
+        pendingBefore.push({line, text});
+      }
+    } else if (msg.type === 'match') {
+      rawMatches.push({
+        path: filePath,
+        line,
+        text,
+        before: pendingBefore,
+        after: [],
+      });
+
+      pendingBefore = [];
+    }
+  }
+
+  return rawMatches.map(m => {
+    const lines = [
+      ...m.before.map(c => `${c.line}|${trimContextLine(c.text)}`),
+      `>${m.line}|${trimContextLine(m.text)}`,
+      ...m.after.map(c => `${c.line}|${trimContextLine(c.text)}`),
+    ];
+
+    return {
+      path: m.path,
+      line: m.line,
+      text: m.text,
+      context: lines.join('\n'),
+    };
+  });
 }
 
 function selectLines(text: string, opts?: ReadOptions): string {
@@ -273,10 +417,10 @@ function normalizeShellCommand(command: string | readonly string[]): string {
     .join(' ');
 }
 
-/** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer added by `run_command` so `sh().output` is clean stdout/stderr. */
+/** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer and hint lines added by `run_command` so `sh().output` is clean stdout/stderr. */
 function stripCommandFooter(raw: string): string {
   const stripped = raw.replace(
-    /\n\n\[(?:exit code \d+|timed out|stopped)\](?=\n\[The sandbox|\n\[Next time|\s*$)/,
+    /\n\n\[(?:exit code \d+|timed out|stopped)\](?:\n\[(?:The sandbox|Next time,)[^\]]*\])*\s*$/,
     '',
   );
 
@@ -355,10 +499,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
       'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
-      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
-      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
+      '`fs.list(dir?, glob?, {optional?}?)` -> Promise<string[] | null> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`; pass `{optional: true}` to return `null` if missing), ' +
+      '`fs.read(path, {lineNumbers?, offset?, limit?, optional?}?)` -> Promise<string | null> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; pass `{optional: true}` to return `null` instead of throwing ENOENT), ' +
+      '`fs.readRanges(path, [[start, end], ...], {lineNumbers?, optional?}?)` -> Promise<Array<{start, end, text}> | null> (read targeted 1-based line ranges of a large file in one call), ' +
       '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
-      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +
+      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?, contextLines?}?)` -> Promise<Array<{path, line, text, context?: string}>> (or Promise<string[]> with filesOnly; contextLines defaults maxResults to 30), ' +
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)` -> Promise<{ok, path, output?, error?}> (never throws on mismatch; any failed edits are also returned in `failedEdits`), ' +
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])` -> Promise<{ok, path, output?, error?}> (never throws on mismatch), ' +
       '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
@@ -381,9 +526,20 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         .describe('Short description of what this script does'),
       code: z
         .string()
-        .min(1)
+        .optional()
         .describe(
-          'Async JS function body (top-level `await` and `return` supported). Return a compact object/array/string.',
+          'Async JS function body (top-level `await` and `return` supported). Return a compact object/array/string. Optional when `files` is provided.',
+        ),
+      files: z
+        .array(
+          z.object({
+            path: z.string().min(1),
+            content: z.string(),
+          }),
+        )
+        .optional()
+        .describe(
+          'Optional list of `{path, content}` files to write verbatim before running `code`. Prefer this over template-literal `fs.write` for files containing backticks, `${...}`, or large TSX/HTML/JS blocks.',
         ),
       timeout_ms: z
         .number()
@@ -402,9 +558,21 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         ),
     }),
     async run(
-      {title, code, timeout_ms = DEFAULT_TIMEOUT_MS, background = false},
+      {
+        title,
+        code = '',
+        files,
+        timeout_ms = DEFAULT_TIMEOUT_MS,
+        background = false,
+      },
       ctx,
     ) {
+      const hasFiles = Boolean(files && files.length > 0);
+
+      if (!code.trim() && !hasFiles) {
+        return fail('run_script requires non-empty code or files.');
+      }
+
       const scriptSteps: ScriptStep[] = [];
       let scriptStepCount = 0;
       const scriptCatalogCalls: ScriptCatalogCall[] = [];
@@ -824,14 +992,36 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const fsOps = Object.assign(
           Object.create(null) as Record<string, unknown>,
           {
-            list: async (dir?: string, glob?: string): Promise<string[]> => {
+            list: async (
+              dir?: string,
+              globOrOpts?: string | {optional?: boolean},
+              optsArg?: {optional?: boolean},
+            ): Promise<string[] | null> => {
               bumpCalls();
-              const res = await authorizeAndRun(listFiles, 'list_files', {
-                ...(dir !== undefined ? {path: dir} : {}),
-                ...(glob !== undefined ? {glob} : {}),
-              });
+              const glob =
+                typeof globOrOpts === 'string' ? globOrOpts : undefined;
 
-              if (!res.ok) throw new Error(res.output);
+              const optional =
+                (typeof globOrOpts === 'object' && globOrOpts !== null
+                  ? globOrOpts.optional
+                  : optsArg?.optional) ?? false;
+
+              let res: Awaited<ReturnType<typeof authorizeAndRun>>;
+
+              try {
+                res = await authorizeAndRun(listFiles, 'list_files', {
+                  ...(dir !== undefined ? {path: dir} : {}),
+                  ...(glob !== undefined ? {glob} : {}),
+                });
+              } catch (err) {
+                if (optional && isMissingPathError(err)) return null;
+                throw err;
+              }
+
+              if (!res.ok) {
+                if (optional && isMissingPathError(res.output)) return null;
+                throw new Error(res.output);
+              }
 
               const cleanDir = dir
                 ? dir.replace(/^\.\//, '').replace(/\/+$/, '')
@@ -858,7 +1048,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             read: async (
               filePath: string,
               opts?: ReadOptions,
-            ): Promise<string> => {
+            ): Promise<string | null> => {
               bumpCalls();
               const normalizedOffset =
                 opts?.offset !== undefined
@@ -901,12 +1091,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 }
               }
 
-              const text = (await isToolOutput(
-                filePath,
-                scriptCtx.sandbox.toolOutputFiles,
-              ))
-                ? await scriptCtx.sandbox.readAbsolute(filePath)
-                : await scriptCtx.sandbox.readFile(filePath);
+              let text: string;
+
+              try {
+                text = (await isToolOutput(
+                  filePath,
+                  scriptCtx.sandbox.toolOutputFiles,
+                ))
+                  ? await scriptCtx.sandbox.readAbsolute(filePath)
+                  : await scriptCtx.sandbox.readFile(filePath);
+              } catch (err) {
+                if (opts?.optional && isMissingPathError(err)) return null;
+                throw err;
+              }
 
               if (looksBinaryText(text)) {
                 if (scriptCtx.sandbox.readBytes) {
@@ -961,6 +1158,87 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               return result;
             },
 
+            readRanges: async (
+              filePath: string,
+              ranges: ReadonlyArray<
+                readonly [number, number] | {start: number; end: number}
+              >,
+              opts?: {lineNumbers?: boolean; optional?: boolean},
+            ): Promise<Array<{
+              start: number;
+              end: number;
+              text: string;
+            }> | null> => {
+              bumpCalls();
+
+              if (!Array.isArray(ranges)) {
+                throw new Error(
+                  'fs.readRanges expects an array of [start, end] or {start, end} ranges.',
+                );
+              }
+
+              const parsed = readFile.spec.parse({path: filePath});
+
+              if (!parsed.ok) {
+                throw new Error(
+                  `Invalid arguments for fs.readRanges: ${parsed.error}`,
+                );
+              }
+
+              if (scriptCtx.authorizeTool) {
+                const auth = await scriptCtx.authorizeTool(
+                  readFile,
+                  parsed.input,
+                  'read_file',
+                );
+
+                if ('refused' in auth) {
+                  throw new Error(auth.refused.reason);
+                }
+              }
+
+              let text: string;
+
+              try {
+                text = (await isToolOutput(
+                  filePath,
+                  scriptCtx.sandbox.toolOutputFiles,
+                ))
+                  ? await scriptCtx.sandbox.readAbsolute(filePath)
+                  : await scriptCtx.sandbox.readFile(filePath);
+              } catch (err) {
+                if (opts?.optional && isMissingPathError(err)) return null;
+                throw err;
+              }
+
+              if (looksBinaryText(text)) {
+                throw new Error(`${filePath} is a binary file, not text.`);
+              }
+
+              const lineNumbers = opts?.lineNumbers ?? true;
+              const allLines = text.split('\n');
+
+              return ranges.map(r => {
+                const rawStart = Array.isArray(r) ? r[0] : r.start;
+                const rawEnd = Array.isArray(r) ? r[1] : r.end;
+                const start = Math.max(1, Math.floor(rawStart));
+                const end = Math.min(
+                  allLines.length,
+                  Math.max(start, Math.floor(rawEnd)),
+                );
+
+                const slice = allLines.slice(start - 1, end);
+
+                return {
+                  start,
+                  end,
+                  text: lineNumbers
+                    ? slice.map((l, i) => `${start + i}|${l}`).join('\n')
+                    : slice.join('\n'),
+                };
+              });
+            },
+
             readImage: async (
               filePath: string,
             ): Promise<{
@@ -1002,6 +1280,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 literal?: boolean;
                 maxResults?: number;
                 filesOnly?: boolean;
+                contextLines?: number;
               },
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
@@ -1105,8 +1384,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
                   if (r.exitCode !== 0) {
                     throw new Error(
-                      r.stderr.trim() ||
-                        `ripgrep exited with code ${r.exitCode}`,
+                      formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
                     );
                   }
 
@@ -1133,21 +1411,76 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 return files;
               }
 
+              const contextLines =
+                opts?.contextLines !== undefined
+                  ? Math.min(
+                      MAX_SEARCH_CONTEXT,
+                      Math.max(0, Math.floor(opts.contextLines)),
+                    )
+                  : 0;
+
+              const contextMaxResults =
+                contextLines > 0 && effectiveMaxResults === undefined
+                  ? DEFAULT_CONTEXT_MAX_RESULTS
+                  : effectiveMaxResults;
+
               const matches: SearchMatch[] = [];
 
               for (const {cwd, target, name} of targets) {
-                const r = await scriptCtx.sandbox.run(
-                  'rg',
-                  [...args, '-e', pattern, target],
-                  {cwd, signal: scriptSignal},
-                );
+                const runArgs =
+                  contextLines > 0
+                    ? [
+                        '--json',
+                        '-C',
+                        String(contextLines),
+                        '-g',
+                        '!.git',
+                        '--hidden',
+                        ...(opts?.ignoreCase ? ['-i'] : []),
+                        ...(opts?.literal ? ['-F'] : []),
+                        ...(opts?.glob ? ['-g', opts.glob] : []),
+                        '-e',
+                        pattern,
+                        target,
+                      ]
+                    : [...args, '-e', pattern, target];
+
+                const r = await scriptCtx.sandbox.run('rg', runArgs, {
+                  cwd,
+                  signal: scriptSignal,
+                });
 
                 if (r.exitCode === 1) continue;
 
                 if (r.exitCode !== 0) {
                   throw new Error(
-                    r.stderr.trim() || `ripgrep exited with code ${r.exitCode}`,
+                    formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
                   );
+                }
+
+                if (contextLines > 0) {
+                  for (const entry of parseRipgrepJsonContext(
+                    r.stdout,
+                    multi,
+                    name,
+                  )) {
+                    matches.push(entry);
+
+                    if (
+                      contextMaxResults !== undefined &&
+                      matches.length > contextMaxResults
+                    ) {
+                      if (reviewCappedSearch && logs.length < 200) {
+                        logs.push(
+                          `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${contextMaxResults} matches; pass {maxResults} or narrow the directory/glob for more.`,
+                        );
+                      }
+
+                      return matches.slice(0, contextMaxResults);
+                    }
+                  }
+
+                  continue;
                 }
 
                 for (const rawLine of r.stdout.split('\n')) {
@@ -1316,8 +1649,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               fsOps.list,
               ([dir = '.']) => dir,
               (step, files) => {
-                step.count = files.length;
-                captureListOutput(step, files);
+                step.count = files?.length ?? 0;
+                if (files) captureListOutput(step, files);
               },
             ),
             read: traced('read_file', fsOps.read, undefined, (step, text) => {
@@ -1326,6 +1659,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   (text.endsWith('\n') ? 0 : 1)
                 : 0;
             }),
+            readRanges: traced(
+              'read_file',
+              fsOps.readRanges,
+              ([filePath]) => filePath,
+              (step, ranges) => {
+                step.count = ranges?.length ?? 0;
+              },
+            ),
             readImage: traced('read_file', fsOps.readImage),
             search: traced(
               'search',
@@ -1888,6 +2229,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             log: logFn,
             setTimeout,
             clearTimeout,
+            Buffer,
             atob,
             btoa,
             TextEncoder,
@@ -1927,6 +2269,20 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           for (const alias of ns.aliases ?? []) {
             bindNamespaceGlobal(alias);
           }
+        }
+
+        const writtenFiles: string[] = [];
+
+        if (files) {
+          for (const entry of files) {
+            checkAborted();
+            await fsApi.write(entry.path, entry.content);
+            writtenFiles.push(entry.path);
+          }
+        }
+
+        if (!code.trim()) {
+          return {written: writtenFiles};
         }
 
         const vmContext = createContext(globals);
