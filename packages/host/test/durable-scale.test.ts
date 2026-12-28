@@ -10,9 +10,12 @@ import {fileStorage} from '../src/data/file-storage.ts';
 import {MessageQueue} from '../src/threads/message-queue.ts';
 import {ProcessSocket} from '../src/threads/process-socket.ts';
 
-const THREAD_COUNT = 500;
-const TURNS_PER_THREAD = 5;
-const ACTIVE_THREADS = 120;
+const THREAD_COUNT = Number(process.env['DURABLE_SCALE_THREADS']) || 500;
+const TURNS_PER_THREAD = Number(process.env['DURABLE_SCALE_TURNS']) || 5;
+const ACTIVE_THREADS = Math.min(
+  Number(process.env['DURABLE_SCALE_ACTIVE']) || 120,
+  THREAD_COUNT,
+);
 
 function makeLargeEvents(threadIdx: number, turnIdx: number): CoreEvent[] {
   const baseSeq = turnIdx * 2 + 1;
@@ -35,14 +38,13 @@ function makeLargeEvents(threadIdx: number, turnIdx: number): CoreEvent[] {
   ];
 }
 
-test('large-seed durable threads stress: 500 seeded threads, concurrent puts/takes/appends, crash disowns, and queue retries', async () => {
+test(`large-seed durable threads stress: ${THREAD_COUNT} seeded threads, ${ACTIVE_THREADS} concurrent runs, crash disowns, and queue retries`, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'werk-durable-scale-'));
 
   try {
     const storage = fileStorage(dir);
     const {runs} = storage.threadLog;
 
-    // 1. Seed 500 threads with 5,000 events total across file storage
     const threadIds: string[] = [];
 
     for (let i = 0; i < THREAD_COUNT; i++) {
@@ -57,7 +59,6 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
       await storage.threadLog.write(id, {history: [], events});
     }
 
-    // 2. Drive 120 active threads concurrently through put -> take -> multi-step append -> disown crash -> recovery -> finish
     const activeIds = threadIds.slice(0, ACTIVE_THREADS);
     const deadProc = 'deadproc0001';
     const liveProc = 'liveproc0002';
@@ -73,7 +74,6 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
 
         assert.equal(putOk, true);
 
-        // Idempotent duplicate put must return false
         const dupOk = await runs.put(
           id,
           {messageId: msgId, body: {text: `hello ${idx}`}},
@@ -82,7 +82,6 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
 
         assert.equal(dupOk, false);
 
-        // First process takes ownership and writes step 1, then "crashes"
         const owner1 = `host-1/${deadProc}/run-${idx}`;
         const taken1 = await runs.take(id, owner1, 'host-1');
         assert.ok(taken1);
@@ -107,7 +106,6 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
 
         assert.equal(step1, 'saved');
 
-        // A competing owner must be refused while owner1 holds the live lease
         const competing = await runs.take(
           id,
           `host-1/${liveProc}/competing-${idx}`,
@@ -118,13 +116,11 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
       }),
     );
 
-    // 3. Disown crashed process across all 120 threads at once
     await runs.disown(`host-1/${deadProc}`);
 
     const openAfterCrash = await runs.open();
     assert.equal(openAfterCrash.length, ACTIVE_THREADS);
 
-    // 4. Recovery process takes over every cut-off thread, appends reply + finish, and folds cleanly
     await Promise.all(
       activeIds.map(async (id, idx) => {
         const owner2 = `host-1/${liveProc}/recover-${idx}`;
@@ -156,17 +152,17 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
         assert.equal(finalRun?.owner, null);
 
         const data = await storage.threadLog.read(id);
+        const expectedEvents = TURNS_PER_THREAD * 2 + 2;
         assert.equal(
           data.events.length,
-          TURNS_PER_THREAD * 2 + 2,
-          `expected 12 events after recovery fold on ${id}`,
+          expectedEvents,
+          `expected ${expectedEvents} events after recovery fold on ${id}`,
         );
       }),
     );
 
     assert.equal((await runs.open()).length, 0);
 
-    // 5. Large MessageQueue burst with 20% injected transient storage failures + flush recovery
     const storedQueue = new Map<string, string>();
     let opCount = 0;
     const queue = new MessageQueue({
@@ -197,7 +193,6 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
       }
     }
 
-    // Retry flush until all transient blips settle (bounded)
     for (
       let attempt = 0;
       attempt < 10 && storedQueue.size < totalQueued;
@@ -209,7 +204,6 @@ test('large-seed durable threads stress: 500 seeded threads, concurrent puts/tak
     assert.equal(storedQueue.size, totalQueued);
     queue.dispose();
 
-    // 6. ProcessSocket cross-platform open + live probe + clean close
     const sock = await ProcessSocket.open(dir);
     const dead: string[] = [];
     await sock.releaseDead(async id => {

@@ -303,3 +303,35 @@ test('Session never executes an approved write_file tool if cancelled while the 
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('ApprovalFlow.respond keeps the first answer for a parked question and ignores a later conflicting approval', () => {
+  const dir = tempDir('werk-approval-first-answer-');
+
+  try {
+    const flow = new ApprovalFlow({
+      opts: {
+        policy: 'ask',
+        sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      },
+      emit: () => {},
+      signal: () => undefined,
+    });
+
+    flow.restore([
+      {
+        requestId: 'req-1',
+        callId: 'call-1',
+        action: {kind: 'exec', command: 'rm -rf /tmp/demo'},
+      },
+    ]);
+
+    flow.respond('req-1', {approved: false, note: 'Denied on laptop'});
+    flow.respond('req-1', {approved: true, note: 'Late approval from phone'});
+
+    const [asked] = flow.questionsAsked;
+    assert.ok(asked);
+    assert.deepEqual(asked.answer, {approved: false, note: 'Denied on laptop'});
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

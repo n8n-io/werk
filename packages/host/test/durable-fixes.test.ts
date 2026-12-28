@@ -23,34 +23,21 @@ test('RunKeeper deduplicates concurrent take() calls and calls onLost on storage
   let failAppend = false;
 
   const baseRuns = storage.threadLog.runs;
-  const wrappedRuns = {
-    ...baseRuns,
-    take: (...args: Parameters<typeof baseRuns.take>) => baseRuns.take(...args),
-    put: (...args: Parameters<typeof baseRuns.put>) => baseRuns.put(...args),
-    renew: (...args: Parameters<typeof baseRuns.renew>) =>
-      baseRuns.renew(...args),
-    quit: (...args: Parameters<typeof baseRuns.quit>) => baseRuns.quit(...args),
-    run: (...args: Parameters<typeof baseRuns.run>) => baseRuns.run(...args),
-    inbox: (...args: Parameters<typeof baseRuns.inbox>) =>
-      baseRuns.inbox(...args),
-    withdraw: (...args: Parameters<typeof baseRuns.withdraw>) =>
-      baseRuns.withdraw(...args),
-    entries: (...args: Parameters<typeof baseRuns.entries>) =>
-      baseRuns.entries(...args),
-    appendIdle: (...args: Parameters<typeof baseRuns.appendIdle>) =>
-      baseRuns.appendIdle(...args),
-    work: (...args: Parameters<typeof baseRuns.work>) => baseRuns.work(...args),
-    open: (...args: Parameters<typeof baseRuns.open>) => baseRuns.open(...args),
-    heldIds: (...args: Parameters<typeof baseRuns.heldIds>) =>
-      baseRuns.heldIds(...args),
-    disown: (...args: Parameters<typeof baseRuns.disown>) =>
-      baseRuns.disown(...args),
-    append: async (...args: Parameters<typeof baseRuns.append>) => {
-      if (failAppend) throw new Error('storage unreachable');
+  const wrappedRuns = new Proxy(baseRuns, {
+    get(target, prop) {
+      if (prop === 'append') {
+        return async (...args: Parameters<typeof baseRuns.append>) => {
+          if (failAppend) throw new Error('storage unreachable');
 
-      return baseRuns.append(...args);
+          return target.append(...args);
+        };
+      }
+
+      const value = Reflect.get(target, prop, target);
+
+      return typeof value === 'function' ? value.bind(target) : value;
     },
-  };
+  });
 
   const keeper = new RunKeeper({
     runs: wrappedRuns,
@@ -61,7 +48,6 @@ test('RunKeeper deduplicates concurrent take() calls and calls onLost on storage
     timing: {renewMs: 60_000, patienceMs: 50},
   });
 
-  // Concurrent take() calls should both succeed via in-flight deduplication
   const [t1, t2] = await Promise.all([
     keeper.take(threadId),
     keeper.take(threadId),
@@ -71,7 +57,6 @@ test('RunKeeper deduplicates concurrent take() calls and calls onLost on storage
   assert.equal(t2, true);
   assert.ok(keeper.owner(threadId));
 
-  // Storage outage during append() must fire onLost and drop the run cleanly
   failAppend = true;
   await assert.rejects(
     () =>
@@ -119,11 +104,9 @@ test('MessageQueue retries failed keep() and drop() operations on flush without 
   queue.add('t1', {text: 'first message', attachments: []});
   const [queued] = queue.list('t1');
   assert.ok(queued);
-  // Initial save fails transiently; flush() must retry and persist it
   await queue.flush('t1');
   assert.equal(persisted.get(queued.id), 'first message');
 
-  // Remove the message while drop() fails transiently; flush() must retry and delete it
   failNextDrop = true;
   queue.remove('t1', queued.id);
   assert.equal(queue.list('t1').length, 0);
@@ -135,38 +118,42 @@ test('MessageQueue retries failed keep() and drop() operations on flush without 
 
 test('olderServerRuns does not duplicate legacy journal entries while seeding an open turn', async () => {
   const appended: unknown[] = [];
-  const runs = remoteRuns(
-    (async (method: string, ...args: unknown[]) => {
-      if (method.startsWith('durable.')) {
-        throw new Error(`Unknown storage RPC operation: ${method}`);
-      }
 
-      if (method === 'threadLog.read') return {history: [], events: []};
-      if (method === 'threadLog.journal')
-        return [
-          {
-            events: [
-              {
-                seq: 1,
-                ts: 1,
-                type: 'turn.started',
-                turnId: 'turn-1',
-              },
-            ],
-          },
-        ];
-      if (method === 'threadLog.version') return 1;
+  async function rpc<T>(method: string, ...args: unknown[]): Promise<T> {
+    if (method.startsWith('durable.')) {
+      throw new Error(`Unknown storage RPC operation: ${method}`);
+    }
 
-      if (method === 'threadLog.appendJournal') {
-        appended.push(args);
+    if (method === 'threadLog.read') return {history: [], events: []} as T;
 
-        return null;
-      }
+    if (method === 'threadLog.journal') {
+      return [
+        {
+          events: [
+            {
+              seq: 1,
+              at: 1,
+              sessionId: 'session-1',
+              type: 'turn.started',
+              text: 'hello',
+            },
+          ],
+        },
+      ] as T;
+    }
 
-      return null;
-    }) as <T>(op: string, ...args: unknown[]) => Promise<T>,
-    () => {},
-  );
+    if (method === 'threadLog.version') return 1 as T;
+
+    if (method === 'threadLog.appendJournal') {
+      appended.push(args);
+
+      return null as T;
+    }
+
+    return null as T;
+  }
+
+  const runs = remoteRuns(rpc, () => {});
 
   const putOk = await runs.put(
     't-legacy',
@@ -185,7 +172,6 @@ test('ProcessSocket stores socket path in long-path marker and probes it accurat
     return;
   }
 
-  // Create a deep dataDir so <dataDir>/procs/<id>.sock exceeds 103 bytes
   const base = mkdtempSync(join(tmpdir(), 'werk-long-sock-'));
   const deep = join(
     base,
@@ -205,7 +191,6 @@ test('ProcessSocket stores socket path in long-path marker and probes it accurat
       'marker should record the actual socket path',
     );
 
-    // Simulate another process with a different TMPDIR checking live sockets
     const otherTmp = mkdtempSync(join(tmpdir(), 'werk-other-tmp-'));
 
     try {
@@ -216,7 +201,6 @@ test('ProcessSocket stores socket path in long-path marker and probes it accurat
         disowned.push(id);
       });
 
-      // procA is still alive, so procB must NOT treat it as dead despite different TMPDIR
       assert.deepEqual(disowned, []);
       await procB.close();
     } finally {
