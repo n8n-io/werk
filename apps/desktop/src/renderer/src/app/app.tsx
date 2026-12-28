@@ -2266,6 +2266,7 @@ export function App() {
   const settingsSearch = useSettingsSearch({
     active: rail?.page === 'settings',
     currentTab: settingsTab,
+    currentProvider: settingsProvider,
     availableTabs: availableSettingsTabs,
     onSelectTab: selectSettingsTab,
     onBeforeFocus: () => {

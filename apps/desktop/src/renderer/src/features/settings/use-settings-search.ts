@@ -54,6 +54,7 @@ export interface SettingsSearchState {
 export function useSettingsSearch({
   active,
   currentTab,
+  currentProvider = null,
   availableTabs,
   onSelectTab,
   onBeforeFocus,
@@ -62,6 +63,8 @@ export function useSettingsSearch({
   active: boolean;
   /** Currently selected Settings tab, used to clear search on external tab changes. */
   currentTab: SettingsTabId;
+  /** Currently selected provider under Models, used to clear search on history navigation within Models. */
+  currentProvider?: string | null;
   availableTabs: readonly {id: SettingsTabId}[];
   onSelectTab: (tab: SettingsTabId) => void;
   /** Called before focusing the search input (e.g. to expand a collapsed sidebar). */
@@ -87,8 +90,9 @@ export function useSettingsSearch({
     beforeFocusRef.current = onBeforeFocus;
   }, [onBeforeFocus]);
 
-  const internalTabChangeRef = useRef<SettingsTabId | null>(null);
-  const prevTabRef = useRef<SettingsTabId>(currentTab);
+  const navigationKey = `${currentTab}:${currentProvider ?? ''}`;
+  const internalNavKeyRef = useRef<string | null>(null);
+  const prevNavKeyRef = useRef<string>(navigationKey);
 
   // Reset search state when leaving Settings so reopening starts clean.
   if (prevActive !== active) {
@@ -105,26 +109,26 @@ export function useSettingsSearch({
   }
 
   // Clear active search when an external navigation (command palette, history,
-  // update badge) switches the Settings tab directly.
+  // update badge, or Models provider history) changes the active Settings view.
   useEffect(() => {
-    const prev = prevTabRef.current;
-    prevTabRef.current = currentTab;
-    if (prev === currentTab) return;
+    const prev = prevNavKeyRef.current;
+    prevNavKeyRef.current = navigationKey;
+    if (prev === navigationKey) return;
 
-    if (internalTabChangeRef.current === currentTab) {
-      internalTabChangeRef.current = null;
+    if (internalNavKeyRef.current === navigationKey) {
+      internalNavKeyRef.current = null;
 
       return;
     }
 
-    internalTabChangeRef.current = null;
+    internalNavKeyRef.current = null;
     setQueryRaw('');
     setTabFilterRaw(null);
     setSelectedIndex(0);
     setBrowseQuery(null);
     setBrowseTabFilter(null);
     setHighlight(null);
-  }, [currentTab]);
+  }, [navigationKey]);
 
   const isDesktop = Boolean(local());
   const account = useAccountStatus();
@@ -209,7 +213,7 @@ export function useSettingsSearch({
       setQueryRaw('');
       setTabFilterRaw(null);
       setSelectedIndex(0);
-      internalTabChangeRef.current = entry.tab;
+      internalNavKeyRef.current = `${entry.tab}:`;
       onSelectTab(entry.tab);
       setHighlight({
         title: entry.title,
@@ -254,7 +258,7 @@ export function useSettingsSearch({
       }
 
       setHighlight(null);
-      internalTabChangeRef.current = tab;
+      internalNavKeyRef.current = `${tab}:`;
       onSelectTab(tab);
     },
     [query, effectiveTabFilter, onSelectTab],

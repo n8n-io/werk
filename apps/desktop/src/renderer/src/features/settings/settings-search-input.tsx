@@ -2,7 +2,9 @@ import {SearchIcon, XIcon} from 'lucide-react';
 import {useEffect, useRef} from 'react';
 
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 
+import {matchesShortcut} from '../../../../shared/shortcuts';
 import type {SettingsTabId} from './settings-tabs';
 import {
   SETTINGS_SEARCH_LISTBOX_ID,
@@ -52,13 +54,7 @@ export function SettingsSearchInput({
     const onKeyDown = (e: KeyboardEvent) => {
       // Desktop routes Cmd+F / Ctrl+F through useFindShortcut (capture phase);
       // keep the fallback here for web where useFindShortcut is inactive.
-      if (
-        !local() &&
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === 'f'
-      ) {
+      if (!local() && matchesShortcut('find', e, {mac: IS_MAC, local: true})) {
         e.preventDefault();
         search.focusInput();
 
@@ -128,7 +124,7 @@ export function SettingsSearchInput({
 
   return (
     <div className="shrink-0 px-2 pb-2">
-      <div className="group relative flex h-7 items-center rounded-(--radius-control) border border-input-border bg-surface/80 transition-colors focus-within:border-focus-ring focus-within:bg-surface">
+      <div className="group relative flex h-7 items-center rounded-(--radius-control) border border-input-border bg-surface transition-colors focus-within:border-focus-ring">
         <SearchIcon
           size={13}
           aria-hidden
