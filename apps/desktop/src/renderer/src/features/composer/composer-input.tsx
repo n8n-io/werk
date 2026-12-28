@@ -1080,7 +1080,7 @@ export const ComposerInput = forwardRef<
               })
             ) {
               e.preventDefault();
-              onSubmit();
+              if (!e.repeat) onSubmit();
             }
           }}
         />
