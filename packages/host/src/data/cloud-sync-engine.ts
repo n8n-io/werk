@@ -459,13 +459,14 @@ export class CloudSyncEngine {
       if (!this.initialSyncDone && !this.initialSyncRunning) {
         void this.runInitialSync();
       } else if (this.initialSyncDone) {
-        // Always run a catch-up pull on watcher recovery even when local edits await upload so
-        // missed remote changes are fetched and `remoteChangeErrored` clears once recovery succeeds.
+        // Start the catch-up pull before flushing local edits so `flushDirty()` awaits it via
+        // `waitForActiveRemoteChanges()`, ensuring missed remote changes are fetched and
+        // `remoteChangeErrored` clears without racing a freshly uploaded setting.
+        void this.handleRemoteChange('all');
+
         if (this.dirtyMeta || this.dirtyThreads.size > 0) {
           void this.flushDirty();
         }
-
-        void this.handleRemoteChange('all');
       }
     }, RETRY_BASE_MS);
 
