@@ -508,6 +508,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
             ...threadOwnSettings(ctx.settings, modelId),
             workspaceGroupId: group.id,
             pinned: true,
+            source: 'system',
           });
 
           ctx.threads.seedEmpty(thread.id);

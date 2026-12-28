@@ -563,9 +563,14 @@ export function threadStarterHost(
         );
 
         threadId = thread.id;
+        const source = isBotWork(ctx, parentId)
+          ? ('bot' as const)
+          : ('agent' as const);
+
         const message = {
           text: p.prompt,
           attachments: [],
+          telemetrySource: source,
           // So its answer goes back to the bot, and the thread shows who asked.
           ...(bot && {
             intent: {
@@ -579,6 +584,13 @@ export function threadStarterHost(
         // A git change waiting to run in its place goes first; the message waits for it.
         if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
         else await ctx.startTurn(thread.id, message);
+
+        ctx.trackMessageSent?.(thread.id, {
+          delivery: 'send',
+          intent: message.intent,
+          explicitSource: source,
+          isNewThread: true,
+        });
       } catch (err) {
         if (threadId) {
           ctx.threads.discard(threadId);
@@ -739,6 +751,11 @@ export function threadStarterHost(
       const queuedId = paused
         ? ctx.queue.addBotMessage(threadId, message)
         : ctx.queue.add(threadId, message);
+
+      ctx.trackMessageSent?.(threadId, {
+        delivery: queuedId ? 'queue' : 'send',
+        intent: message.intent,
+      });
 
       if (bot && t.board) {
         const prevReview = t.board.botReview;

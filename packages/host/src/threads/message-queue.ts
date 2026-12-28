@@ -6,6 +6,14 @@ import type {
   BotQueuePauseReason,
   QueuedMessage,
 } from '@n8n-werk/protocol/host-api/types';
+import type {TelemetryEventMap} from '@n8n-werk/telemetry';
+
+export type MessageSource = TelemetryEventMap['message_sent']['source'];
+export type MessageDelivery = TelemetryEventMap['message_sent']['delivery'];
+export type MessageInputMethod =
+  TelemetryEventMap['message_sent']['input_method'];
+export type MessageThreadType =
+  TelemetryEventMap['message_sent']['thread_type'];
 
 /** A message as it goes out, with its attachments already saved with the thread. */
 export type OutgoingMessage = Pick<
@@ -16,6 +24,8 @@ export type OutgoingMessage = Pick<
   edited?: true;
   /** Carried with the start message even when queued behind a git operation. */
   firstTurn?: Pick<StartThreadInput, 'maxSteps' | 'observeOnFinish'>;
+  /** Explicit telemetry source when not uniquely determined by intent/external (e.g. 'cli', 'system', 'agent'). */
+  telemetrySource?: MessageSource;
 };
 
 export interface BotQueueState {

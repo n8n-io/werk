@@ -174,6 +174,11 @@ export function projectLauncher(
           const message = {text, attachments: []};
           if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
           else await ctx.startTurn(threadId, message);
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'send',
+            isNewThread: true,
+          });
+
           results.push({issueId, threadId});
         } catch (err) {
           if (threadId) {

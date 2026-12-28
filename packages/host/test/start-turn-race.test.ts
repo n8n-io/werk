@@ -30,6 +30,7 @@ test('concurrent startTurn calls reject the second without releasing the active 
     startingTurns: new Set<string>(),
     preflightLeases: new Set<string>(),
     pendingTurnTokens: new Map<string, number>(),
+    pendingTurnSources: new Map<string, string>(),
     activeTurns: new Map<string, unknown>(),
     activeToolCalls: new Map<string, unknown>(),
     nextTurnToken: 0,

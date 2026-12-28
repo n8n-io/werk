@@ -617,18 +617,20 @@ export class BotEvents {
     ].join('\n');
 
     try {
+      const intent = {
+        kind: 'trigger' as const,
+        triggerId: t.id,
+        event: l.when.event,
+        summary: summary.slice(0, 500),
+        deliveryId: first.id,
+      };
+
       await this.ctx.startTurn(
         l.threadId,
         {
           text,
           attachments: [],
-          intent: {
-            kind: 'trigger',
-            triggerId: t.id,
-            event: l.when.event,
-            summary: summary.slice(0, 500),
-            deliveryId: first.id,
-          },
+          intent,
         },
         () =>
           this.ready(l) &&
@@ -636,6 +638,11 @@ export class BotEvents {
           this.current(l)?.gather === t.gather &&
           !threads.cachedEvents(l.threadId).some(e => receipt(e) === first.id),
       );
+
+      this.ctx.trackMessageSent?.(l.threadId, {
+        delivery: 'send',
+        intent,
+      });
     } catch {
       l.delivery = undefined;
       /* A competing turn or unavailable model leaves the durable batch intact. */

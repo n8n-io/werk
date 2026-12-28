@@ -259,6 +259,7 @@ function makeMockCtx() {
       return 'local' as const;
     },
     broadcastWorkspace() {},
+    trackMessageSent() {},
     broadcastSession() {},
     activate() {},
   } as unknown as AppContext;

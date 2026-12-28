@@ -79,6 +79,13 @@ export async function resumeAfterRestart(ctx: AppContext): Promise<void> {
           text: RESUME_MESSAGE,
           attachments: [],
           intent: {kind: 'resume'},
+          telemetrySource: 'system',
+        });
+
+        ctx.trackMessageSent?.(id, {
+          delivery: 'send',
+          intent: {kind: 'resume'},
+          explicitSource: 'system',
         });
       } catch (err) {
         console.error('Could not continue a thread after the restart:', err);

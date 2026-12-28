@@ -485,6 +485,13 @@ export function threadHandlers(
       if (ctx.gitQueue.holds(id)) ctx.queue.add(id, message);
       else await ctx.startTurn(id, message);
 
+      ctx.trackMessageSent?.(id, {
+        delivery: 'edit',
+        typed: true,
+        edited: true,
+        hasAttachments: attachments.length > 0,
+      });
+
       if (turns > 0) void topicTracker.onMessageSent(id, trimmed);
     },
 
@@ -739,6 +746,14 @@ export function threadHandlers(
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
+      ctx.trackMessageSent?.(threadId, {
+        delivery: 'send',
+        intent,
+        typed: Boolean(typed && !intent),
+        isNewThread: created,
+        hasAttachments: saved.length > 0,
+      });
+
       if (!intent && ctx.bots?.ofThread(threadId)) {
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
       }
@@ -786,6 +801,15 @@ export function threadHandlers(
         requestedMode ??
         (ctx.bots.ofThread(threadId) ? 'steer' : settings.messageWhileRunning);
 
+      const delivery =
+        id && mode === 'steer'
+          ? 'steer'
+          : id && mode === 'interrupt'
+            ? 'interrupt'
+            : id
+              ? 'queue'
+              : 'send';
+
       if (id && mode === 'steer') ctx.queue.steer(threadId, id);
       else if (id && mode === 'interrupt') {
         if (ctx.threads.running(threadId)) {
@@ -794,6 +818,13 @@ export function threadHandlers(
 
         ctx.queue.sendNow(threadId, id);
       }
+
+      ctx.trackMessageSent?.(threadId, {
+        delivery,
+        intent,
+        typed: Boolean(typed && !intent),
+        hasAttachments: saved.length > 0,
+      });
     },
 
     queuedMessage(threadId, id, action) {
@@ -848,6 +879,11 @@ export function threadHandlers(
       );
 
       const history = await ctx.threads.peekHistory(threadId);
+
+      ctx.trackMessageSent?.(threadId, {
+        delivery: 'btw',
+        typed: true,
+      });
 
       // Yield a microtask before streaming so the caller receives the returned `id` before any `btwEvent` arrives.
       queueMicrotask(() => {
@@ -936,6 +972,13 @@ export function threadHandlers(
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
+      ctx.trackMessageSent?.(threadId, {
+        delivery: 'send',
+        intent,
+        typed: Boolean(typed && !intent),
+        hasAttachments: message.attachments.length > 0,
+      });
+
       if (!intent && ctx.bots?.ofThread(threadId)) {
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
       }
@@ -997,6 +1040,7 @@ export function threadHandlers(
           ...(policy && {policy}),
           ...(unattended && {unattended}),
           ...(id && {id}),
+          source: 'cli',
         },
       ).id;
 
@@ -1016,9 +1060,23 @@ export function threadHandlers(
           ? {maxSteps, observeOnFinish}
           : undefined;
 
-      const message = {text, attachments: saved, firstTurn};
+      const message = {
+        text,
+        attachments: saved,
+        firstTurn,
+        telemetrySource: 'cli' as const,
+      };
+
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
+
+      ctx.trackMessageSent?.(threadId, {
+        delivery: 'send',
+        explicitSource: 'cli',
+        isNewThread: true,
+        hasAttachments: saved.length > 0,
+      });
+
       if (autoTitle !== false && text.trim()) void retitle(threadId, text);
 
       return threadId;

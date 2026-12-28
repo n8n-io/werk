@@ -1175,11 +1175,16 @@ export class TodoService {
         : null,
     ].filter(Boolean);
 
-    void this.ctx.queue.add(
+    const queuedId = this.ctx.queue.add(
       thread.id,
       {text: promptParts.join('\n'), attachments: []},
       {hold: this.ctx.threads.lastTurnStatus(thread.id) === 'context-full'},
     );
+
+    this.ctx.trackMessageSent?.(thread.id, {
+      delivery: queuedId ? 'queue' : 'send',
+      isNewThread: true,
+    });
 
     this.emitChanged();
 
@@ -1193,7 +1198,7 @@ export class TodoService {
       throw new Error('This task does not have an active n8n Werk thread yet.');
     }
 
-    void this.ctx.queue.add(
+    const queuedId = this.ctx.queue.add(
       item.thread.id,
       {text, attachments: []},
       {
@@ -1201,6 +1206,11 @@ export class TodoService {
           this.ctx.threads.lastTurnStatus(item.thread.id) === 'context-full',
       },
     );
+
+    this.ctx.trackMessageSent?.(item.thread.id, {
+      delivery: queuedId ? 'queue' : 'send',
+      typed: true,
+    });
 
     this.emitChanged();
 

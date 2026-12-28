@@ -294,6 +294,14 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
     contextFull: threadId =>
       ctx.threads.lastTurnStatus(threadId) === 'context-full',
     send: (threadId, message) => {
+      ctx.trackMessageSent?.(threadId, {
+        delivery: 'send',
+        intent: message.intent,
+        external: message.external,
+        explicitSource: message.telemetrySource,
+        hasAttachments: message.attachments.length > 0,
+      });
+
       void ctx.startTurn(threadId, message).catch(err => {
         console.error(`[bots] Couldn't start turn for ${threadId}:`, err);
       });
@@ -315,6 +323,14 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
 
       const queuedId = ctx.queue.add(threadId, message, {
         hold: ctx.threads.lastTurnStatus(threadId) === 'context-full',
+      });
+
+      ctx.trackMessageSent?.(threadId, {
+        delivery: queuedId ? 'queue' : 'send',
+        intent: message.intent,
+        external: message.external,
+        explicitSource: message.telemetrySource,
+        hasAttachments: message.attachments.length > 0,
       });
 
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
