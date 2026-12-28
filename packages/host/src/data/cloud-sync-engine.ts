@@ -1694,6 +1694,8 @@ export class CloudSyncEngine {
       const res = await this.fetchImpl(`${this.base}${path}`, {
         headers: {
           authorization: `Bearer ${this.opts.account.token}`,
+          // Lets the server answer with this computer's own folder and worktree paths.
+          'x-werk-host-id': this.opts.hostId,
         },
         signal: this.ac.signal,
       });

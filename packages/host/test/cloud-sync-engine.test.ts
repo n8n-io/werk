@@ -125,6 +125,7 @@ describe('CloudSyncEngine', () => {
     });
 
     // Fake cloud sync server backed by `remote` storage
+    const metaHostIds: unknown[] = [];
     const server = createServer(async (req, res) => {
       try {
         const chunks: Buffer[] = [];
@@ -145,6 +146,7 @@ describe('CloudSyncEngine', () => {
         }
 
         if (req.url === '/api/sync/meta' && req.method === 'GET') {
+          metaHostIds.push(req.headers['x-werk-host-id']);
           const meta = await exportSyncMeta(remote);
           res.writeHead(200, {'content-type': 'application/json'});
           res.end(JSON.stringify(meta));
@@ -214,6 +216,10 @@ describe('CloudSyncEngine', () => {
       }
 
       assert.equal(states.at(-1), 'idle');
+
+      // The metadata fetch names this computer, so the server answers with its own folder paths.
+      assert.ok(metaHostIds.length > 0);
+      assert.ok(metaHostIds.every(id => id === 'test-host'));
 
       // Verify syncingThreadIds were reported during the thread upload stage
       const threadProgress = progressEvents.find(

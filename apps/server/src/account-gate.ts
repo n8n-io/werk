@@ -249,7 +249,13 @@ export function accountGate(
 
       if (method === 'GET' && path === API_ROUTES.syncMeta) {
         const found = await session(req);
-        const meta = await hosts.exportSyncMeta(found.accountId);
+        const rawHostId = req.headers['x-werk-host-id'];
+        const clientHostId =
+          typeof rawHostId === 'string' && rawHostId.trim()
+            ? rawHostId.trim()
+            : undefined;
+
+        const meta = await hosts.exportSyncMeta(found.accountId, clientHostId);
         send(res, 200, meta, req);
 
         return true;
