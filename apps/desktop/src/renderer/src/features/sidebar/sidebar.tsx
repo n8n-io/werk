@@ -164,9 +164,15 @@ export function Sidebar({
     ? projectById.get(currentProjectId)
     : undefined;
 
-  const railBackLabel = shownProject
+  const baseBackLabel = shownProject
     ? `Back to ${shownProject.name}`
     : 'Back to app';
+
+  const railBackLabel = projectTab
+    ? workspaceName
+      ? `Back to ${workspaceName} settings`
+      : 'Back to workspace settings'
+    : baseBackLabel;
 
   if (changesView) {
     return (
@@ -309,7 +315,13 @@ export function Sidebar({
             ))}
           </div>
         </SidebarScroll>
-        {railBack}
+        {onCloseRail && (
+          <SidebarBackFooter
+            label={railBackLabel}
+            onClick={onCloseRail}
+            shortcut={settingsTab === 'shortcuts' ? null : 'Esc'}
+          />
+        )}
       </SidebarFrame>
     );
   }
@@ -342,12 +354,7 @@ export function Sidebar({
             ))}
           </div>
         </SidebarScroll>
-        <SidebarBackFooter
-          label={
-            workspaceName ? `Back to ${workspaceName}` : 'Back to workspace'
-          }
-          onClick={onCloseProject}
-        />
+        <SidebarBackFooter label={baseBackLabel} onClick={onCloseProject} />
       </SidebarFrame>
     );
   }

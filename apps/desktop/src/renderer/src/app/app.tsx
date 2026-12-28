@@ -3875,8 +3875,10 @@ export function App() {
         ? () => closePage('context')
         : showingTodos
           ? closeRail
-          : railNav && railNav.back !== false
-            ? closeRail
+          : railNav
+            ? railNav.back === false
+              ? null
+              : closeRail
             : railView.kind === 'settings'
               ? closeRail
               : editingProject
@@ -3969,7 +3971,10 @@ export function App() {
       if (project && !botProjectIds.has(project.id)) openProject(project);
     },
     escape: () => {
-      if (onboarding || !sidebarBackAction) return false;
+      if (onboarding || voice.status !== 'idle' || !sidebarBackAction) {
+        return false;
+      }
+
       sidebarBackAction();
 
       return true;
