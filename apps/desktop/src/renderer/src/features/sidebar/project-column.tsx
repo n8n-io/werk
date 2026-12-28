@@ -72,9 +72,11 @@ import {pageSlice} from '@/lib/page-slice';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
 import {shortcutHint} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 import {
   effectiveThreadGroupBy,
   setThreadGroupBy,
+  telemetryThreadGroupBy,
   type ThreadGroupBy,
   useThreadGroupBy,
 } from '@/lib/thread-group-by';
@@ -189,23 +191,24 @@ function GroupByAction({
   submenu,
 }: {
   value: ThreadGroupBy;
-  onChange: (value: ThreadGroupBy) => void;
+  onChange: (value: ThreadGroupBy, source: 'header' | 'menu') => void;
   isGit: boolean;
   issuesConnected: boolean;
   submenu?: boolean;
 }): ReactNode {
   const effective = effectiveThreadGroupBy(value, {isGit, issuesConnected});
+  const source = submenu ? 'menu' : 'header';
 
   const items = (
     <>
-      <DropdownMenuItem onClick={() => onChange('place')}>
+      <DropdownMenuItem onClick={() => onChange('place', source)}>
         <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
         {effective === 'place' && (
           <CheckIcon size={12} className="text-muted-soft" />
         )}
       </DropdownMenuItem>
       {issuesConnected && (
-        <DropdownMenuItem onClick={() => onChange('status')}>
+        <DropdownMenuItem onClick={() => onChange('status', source)}>
           <span className="flex-1">Issue status</span>
           {effective === 'status' && (
             <CheckIcon size={12} className="text-muted-soft" />
@@ -213,7 +216,7 @@ function GroupByAction({
         </DropdownMenuItem>
       )}
       {isGit && (
-        <DropdownMenuItem onClick={() => onChange('pr')}>
+        <DropdownMenuItem onClick={() => onChange('pr', source)}>
           <span className="flex-1">PR status</span>
           {effective === 'pr' && (
             <CheckIcon size={12} className="text-muted-soft" />
@@ -560,16 +563,33 @@ export const ProjectColumn = memo(function ProjectColumn({
   );
 
   const groupBy = useThreadGroupBy(project.id);
-  const setGroupBy = useCallback(
-    (next: ThreadGroupBy) => setThreadGroupBy(project.id, next),
-    [project.id],
-  );
-
   const issuesConnected = issues?.connected === true;
   const effectiveGroupBy = effectiveThreadGroupBy(groupBy, {
     isGit,
     issuesConnected,
   });
+
+  const setGroupBy = useCallback(
+    (next: ThreadGroupBy, source: 'header' | 'menu') => {
+      const nextEffective = effectiveThreadGroupBy(next, {
+        isGit,
+        issuesConnected,
+      });
+
+      setThreadGroupBy(project.id, next);
+
+      if (nextEffective !== effectiveGroupBy) {
+        telemetry.track('sidebar_group_by_changed', {
+          group_by: telemetryThreadGroupBy(nextEffective, isGit),
+          previous_group_by: telemetryThreadGroupBy(effectiveGroupBy, isGit),
+          placement: activePlacement,
+          is_git: isGit,
+          source,
+        });
+      }
+    },
+    [project.id, isGit, issuesConnected, effectiveGroupBy, activePlacement],
+  );
 
   // Offered on git workspaces (Worktree / PR status / Issue status) and on non-git workspaces when an issue tracker is connected (Threads / Issue status).
   const showGroupBy = isGit || issuesConnected;

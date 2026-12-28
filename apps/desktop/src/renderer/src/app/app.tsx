@@ -8298,6 +8298,9 @@ export function App() {
                     botsNeed={botsRailNeed}
                     todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
+                    homePlacement={
+                      workspace.local === false ? 'cloud' : 'local'
+                    }
                     creatingProject={editingProject === null}
                     onBots={openBotsOverview}
                     onHome={() => {
