@@ -42,6 +42,7 @@ const runInspectPage: PageInspector = async ({
 }) => {
   const win = new BrowserWindow({
     show: false,
+    focusable: false,
     width,
     height: DESKTOP_HEIGHT,
     useContentSize: true,
