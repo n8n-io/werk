@@ -3415,8 +3415,9 @@ export class ModManager {
     return {sections, hasExternalChannel};
   }
 
-  private placeTypes(modsDir: string): void {
-    if (this.deps.typesFile) placeModTypes(modsDir, this.deps.typesFile);
+  private placeTypes(modsDir: string, workspaceDir?: string): void {
+    if (this.deps.typesFile)
+      placeModTypes(modsDir, this.deps.typesFile, workspaceDir);
   }
 
   private scan(): void {
@@ -3425,7 +3426,7 @@ export class ModManager {
     const scanRoot = (
       rootDir: string,
       scope: ModScope,
-      workspace?: {id: string; name: string},
+      workspace?: {id: string; name: string; dir: string},
     ) => {
       if (!existsSync(rootDir)) return;
 
@@ -3445,7 +3446,8 @@ export class ModManager {
       );
 
       // A workspace's folder is part of a repository, so it only gets them once there is a mod to write.
-      if (scope === 'user' || folders.length > 0) this.placeTypes(rootDir);
+      if (scope === 'user' || folders.length > 0)
+        this.placeTypes(rootDir, workspace?.dir);
 
       for (const entry of folders) {
         const folderPath = join(rootDir, entry.name);
@@ -3539,11 +3541,13 @@ export class ModManager {
       scanRoot(join(ws.dir, '.n8n-werk', 'mods'), 'workspace', {
         id: ws.workspaceId,
         name: ws.workspaceName,
+        dir: ws.dir,
       });
 
       scanRoot(join(ws.dir, '.n8n-loop', 'mods'), 'workspace', {
         id: ws.workspaceId,
         name: ws.workspaceName,
+        dir: ws.dir,
       });
     }
 

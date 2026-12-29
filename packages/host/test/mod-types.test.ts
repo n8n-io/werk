@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -247,4 +248,47 @@ test('a repository cannot make the types land somewhere else', async t => {
     readFileSync(join(types, 'werk.d.ts'), 'utf8'),
     readFileSync(h.typesFile, 'utf8'),
   );
+});
+
+test('a workspace gets the types only inside itself, wherever its folders link to', async t => {
+  const h = await harness(t);
+  const outside = join(h.root, 'outside');
+  writeMod(join(outside, 'mods'), 'shared', EXAMPLE);
+
+  const link = (target: string, path: string) => {
+    mkdirSync(dirname(path), {recursive: true});
+    symlinkSync(target, path, 'dir');
+  };
+
+  try {
+    link(outside, join(h.root, 'can-link'));
+  } catch {
+    t.skip('Windows without Developer Mode has no symlinks.');
+
+    return;
+  }
+
+  for (const name of ['.n8n-werk', '.n8n-loop']) {
+    const appDir = join(h.workspace, name);
+
+    for (const [target, path] of [
+      [outside, appDir],
+      [join(outside, 'mods'), join(appDir, 'mods')],
+    ] as const) {
+      link(target, path);
+      await h.manager.refresh();
+      assert.equal(h.status('shared'), 'needs-review', path);
+      assert.deepEqual(readdirSync(join(outside, 'mods')), ['shared'], path);
+      rmSync(appDir, {recursive: true});
+    }
+  }
+
+  // A link that stays in the workspace is fine, and so is reaching the workspace itself through one.
+  const real = join(h.root, 'real');
+  renameSync(h.workspace, real);
+  link(real, h.workspace);
+  writeMod(join(real, 'tools', 'mods'), 'shared', EXAMPLE);
+  link(join(real, 'tools'), join(real, '.n8n-werk'));
+  await h.manager.refresh();
+  assert.ok(existsSync(join(real, 'tools', 'mods', '.types', 'werk.d.ts')));
 });

@@ -3,11 +3,14 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import {join} from 'node:path';
+
+import {isInside} from '../canvas/preview-files';
 
 /** Beside the mods, which import `../.types/werk.d.ts`. The dot keeps it from being taken for a mod. */
 const TYPES_DIR = '.types';
@@ -43,14 +46,27 @@ function replaceFile(path: string, data: string): void {
 /**
  * Puts the types that came with this version of the app (`source`) beside the mods in `modsDir`, so an editor finds
  * them. They are only for editors: a mod runs the same without them, so failing to write them is no more than a warning.
+ *
+ * `workspaceDir` is given for a workspace's mods. Its folders come from a repository, whose links could lead anywhere, so
+ * nothing is written when they lead out of the workspace.
  */
-export function placeModTypes(modsDir: string, source: string): void {
+export function placeModTypes(
+  modsDir: string,
+  source: string,
+  workspaceDir?: string,
+): void {
   try {
+    if (
+      workspaceDir &&
+      !isInside(realpathSync(workspaceDir), realpathSync(modsDir))
+    )
+      return;
+
     const types = readFileSync(source, 'utf8');
     const dir = join(modsDir, TYPES_DIR);
     mkdirSync(dir, {recursive: true});
 
-    // A workspace's folder comes from its repository, which could point this one somewhere else.
+    // This one is Werk's own, so it's never a link.
     if (!lstatSync(dir).isDirectory()) return;
 
     if (read(join(dir, '.gitignore')) === null) {
