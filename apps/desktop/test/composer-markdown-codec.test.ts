@@ -385,3 +385,24 @@ test('codeBlockClipboardHtml wraps escaped code in pre/code with optional langua
     '<pre><code>plain code</code></pre>',
   );
 });
+
+test('plainTextToDoc round-trips through docToSegments and segmentsToDoc without turning comments into Markdown', () => {
+  const snippet = '# comment\nrun\n\n## not a heading\n- not a list';
+  const doc = plainTextToDoc(snippet);
+  const segs = docToSegments(doc);
+  const restored = segmentsToDoc(segs);
+
+  assert.deepEqual(
+    restored.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  // A second draft save/restore cycle must also stay literal.
+  const restoredAgain = segmentsToDoc(docToSegments(restored));
+  assert.deepEqual(
+    restoredAgain.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  assert.equal(segmentsToText(docToSegments(restoredAgain)), snippet);
+});

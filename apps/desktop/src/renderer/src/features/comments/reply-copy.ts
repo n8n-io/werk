@@ -49,7 +49,7 @@ export function copyReplySelection(event: ClipboardEvent): void {
   // Keep native copy for code on its own and for spreadsheet cells.
   if (el?.closest('code, pre, table')) return;
 
-  const box = buildSelectionBox(range, el, true);
+  const box = buildSelectionBox(range, el, true, rawRange);
   if (!box) return;
 
   restoreOrderedListStarts(box, range, el);
@@ -93,8 +93,9 @@ function buildSelectionBox(
   range: Range,
   el: Element | null,
   inReply: boolean,
+  boundaryRange: Range = range,
 ): HTMLDivElement | null {
-  const {fragment, diagrams} = cloneSelection(range);
+  const {fragment, diagrams} = cloneSelection(range, boundaryRange);
   // Custom file icon themes render decorative <img> inside file chips; strip them before checking for content images.
   for (const img of fragment.querySelectorAll('[data-file-path] img'))
     img.remove();
@@ -354,7 +355,10 @@ const DIAGRAM = '[data-diagram-source]';
  * the selection only touches is left out. `diagrams` says whether there were any, touched ones included: the range's
  * own text has their hidden source in it.
  */
-function cloneSelection(range: Range): {
+function cloneSelection(
+  range: Range,
+  boundaryRange: Range = range,
+): {
   fragment: DocumentFragment;
   diagrams: boolean;
 } {
@@ -373,7 +377,7 @@ function cloneSelection(range: Range): {
   clones.forEach((clone, i) => {
     const original = drawn[i];
 
-    if (!original || !coversDiagram(range, original)) {
+    if (!original || !coversDiagram(boundaryRange, original)) {
       clone.remove();
 
       return;

@@ -145,6 +145,17 @@ export function segmentsToDoc(
   for (const seg of segments) {
     if (typeof seg === 'string') {
       md += protectLabeledLinks(seg, chips);
+    } else if ('literal' in seg) {
+      const lines = seg.literal.split('\n');
+      md += lines
+        .map(line => {
+          if (!line) return '';
+          const idx = chips.length;
+          chips.push({kind: 'literal', text: line});
+
+          return `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
+        })
+        .join('\n');
     } else if ('image' in seg) {
       let imageIndex = imageIndexByKey.get(seg.image);
 
@@ -517,8 +528,21 @@ function hydrateNodes(
       node.type === 'blockquote';
 
     if (node.content) {
+      const hasLiteralChip =
+        node.type === 'paragraph' &&
+        node.content.some(c => {
+          if (c.type !== 'text' || !c.text) return false;
+
+          for (const m of c.text.matchAll(CHIP_PLACEHOLDER_RE)) {
+            if (chips[Number(m[1])]?.kind === 'literal') return true;
+          }
+
+          return false;
+        });
+
       out.push({
         ...node,
+        ...(hasLiteralChip ? {attrs: {...node.attrs, literal: true}} : {}),
         content: hydrateNodes(node.content, chips, childIsBlock),
       });
     } else {
@@ -540,6 +564,15 @@ function pushSegment(out: Segment[], seg: Segment) {
 
       return;
     }
+  } else if ('literal' in seg) {
+    if (!seg.literal) return;
+    const prev = out.at(-1);
+
+    if (typeof prev === 'object' && prev !== null && 'literal' in prev) {
+      out[out.length - 1] = {literal: prev.literal + seg.literal};
+
+      return;
+    }
   }
 
   out.push(seg);
@@ -548,6 +581,7 @@ function pushSegment(out: Segment[], seg: Segment) {
 function serializeInline(
   nodes: readonly JSONContent[] | undefined,
   out: Segment[],
+  literal = false,
 ) {
   if (!nodes) return;
 
@@ -555,6 +589,12 @@ function serializeInline(
     if (node.type === 'text') {
       let text = node.text ?? '';
       const marks = node.marks ?? [];
+
+      if (literal && marks.length === 0) {
+        pushSegment(out, {literal: text});
+        continue;
+      }
+
       const hasCode = marks.some(m => m.type === 'code');
 
       if (hasCode) {
@@ -571,7 +611,7 @@ function serializeInline(
 
       pushSegment(out, text);
     } else if (node.type === 'hardBreak') {
-      pushSegment(out, '\n');
+      pushSegment(out, literal ? {literal: '\n'} : '\n');
     } else if (node.type === 'imageChip') {
       const key = String(node.attrs?.imageKey ?? '');
       if (key) pushSegment(out, {image: key});
@@ -651,7 +691,7 @@ function serializeBlocks(
     switch (block.type) {
       case 'paragraph': {
         if (indent) pushSegment(out, indent);
-        serializeInline(block.content, out);
+        serializeInline(block.content, out, Boolean(block.attrs?.literal));
         break;
       }
 
@@ -1056,7 +1096,7 @@ export function plainTextToDoc(text: string): JSONContent {
     const content = linesToParagraphContent(chunk, []);
 
     return content.length > 0
-      ? {type: 'paragraph', content}
+      ? {type: 'paragraph', attrs: {literal: true}, content}
       : {type: 'paragraph'};
   });
 

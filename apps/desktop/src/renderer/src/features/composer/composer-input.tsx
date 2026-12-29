@@ -7,6 +7,7 @@ import {EditorState} from '@tiptap/pm/state';
 import {
   type Editor,
   EditorContent,
+  Extension,
   mergeAttributes,
   Node as TiptapNode,
   NodeViewWrapper,
@@ -604,6 +605,22 @@ export const ComposerInput = forwardRef<
       Placeholder.configure({
         placeholder: () => placeholderRef.current,
       }),
+      Extension.create({
+        name: 'literalParagraphAttr',
+        addGlobalAttributes() {
+          return [
+            {
+              types: ['paragraph'],
+              attributes: {
+                literal: {
+                  default: false,
+                  rendered: false,
+                },
+              },
+            },
+          ];
+        },
+      }),
       createImageChipExtension(imagesRef),
       createLinkChipExtension(),
       createMentionChipExtension(),
@@ -698,10 +715,16 @@ export const ComposerInput = forwardRef<
                 const blocks = doc.content ?? [];
 
                 if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
-                  ed.chain()
+                  const chain = ed
+                    .chain()
                     .focus()
-                    .insertContent(blocks[0].content ?? [])
-                    .run();
+                    .insertContent(blocks[0].content ?? []);
+
+                  if (blocks[0].attrs?.literal) {
+                    chain.updateAttributes('paragraph', {literal: true});
+                  }
+
+                  chain.run();
                 } else {
                   ed.chain().focus().insertContent(blocks).run();
                 }
@@ -712,6 +735,22 @@ export const ComposerInput = forwardRef<
           } catch {
             // Fall through to HTML/plain paste.
           }
+        }
+
+        const trimmed = plain.trim();
+
+        if (trimmed && LONE_URL_RE.test(trimmed)) {
+          event.preventDefault();
+          editorRef.current
+            ?.chain()
+            .focus()
+            .insertContent([
+              {type: 'linkChip', attrs: {url: trimmed}},
+              {type: 'text', text: ' '},
+            ])
+            .run();
+
+          return true;
         }
 
         if (rawMarkdown) {
@@ -735,22 +774,6 @@ export const ComposerInput = forwardRef<
           return true;
         }
 
-        const trimmed = plain.trim();
-
-        if (trimmed && LONE_URL_RE.test(trimmed)) {
-          event.preventDefault();
-          editorRef.current
-            ?.chain()
-            .focus()
-            .insertContent([
-              {type: 'linkChip', attrs: {url: trimmed}},
-              {type: 'text', text: ' '},
-            ])
-            .run();
-
-          return true;
-        }
-
         const html = dt.getData('text/html');
 
         if (html && html.includes('data-image-key=')) {
@@ -769,10 +792,16 @@ export const ComposerInput = forwardRef<
             const blocks = doc.content ?? [];
 
             if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
-              ed.chain()
+              const chain = ed
+                .chain()
                 .focus()
-                .insertContent(blocks[0].content ?? [])
-                .run();
+                .insertContent(blocks[0].content ?? []);
+
+              if (blocks[0].attrs?.literal) {
+                chain.updateAttributes('paragraph', {literal: true});
+              }
+
+              chain.run();
             } else if (blocks.length > 0) {
               ed.chain().focus().insertContent(blocks).run();
             }

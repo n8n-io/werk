@@ -6,7 +6,10 @@
 import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 
 import {describeQuote, type QuoteWhere} from '@/lib/comments-message';
-import {effectiveSelectionRange} from '@/lib/selection-range';
+import {
+  clampRangeToContainer,
+  effectiveSelectionRange,
+} from '@/lib/selection-range';
 
 import type {QuoteSource} from './offer';
 import {expandRangeFilePaths} from './reply-copy';
@@ -64,7 +67,12 @@ export function sourceOf(rawRange: Range): QuoteSource | null {
       tool.dataset.quoteSubject || tool.dataset.quoteTool || 'tool',
     );
 
-    const onRow = !!el.closest('summary');
+    const startSummary = elementOf(rawRange.startContainer)?.closest('summary');
+    const onRow = Boolean(
+      el.closest('summary') ||
+      (startSummary && clampRangeToContainer(rawRange, startSummary)),
+    );
+
     const what =
       tool.dataset.quoteTool === 'run_command'
         ? onRow
