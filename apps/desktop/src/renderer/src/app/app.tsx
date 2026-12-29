@@ -4480,8 +4480,8 @@ export function App() {
                 <BtwCard btw={btw} onDismiss={dismissBtw} />
                 {boardOn && taskThread && currentProject && (
                   <TaskBar
-                    // Another thread's error or open panel isn't this one's.
-                    key={taskThread.id}
+                    // Another thread's error or open panel isn't this one's. The composer beside it goes by the thread too.
+                    key={`task:${taskThread.id}`}
                     thread={taskThread}
                     project={currentProject}
                     onOpenThread={id => void host.openThread(id)}
