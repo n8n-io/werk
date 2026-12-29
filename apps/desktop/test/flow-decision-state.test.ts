@@ -117,12 +117,22 @@ test('loads initial evidence immediately when the dialog opened before capture f
   assert.equal(state.pendingView, null);
 });
 
-test('updates immediately once decided or when the request is no longer open', () => {
+test('clears openedOn when the request closes so a later gate opens immediately', () => {
   const v1 = viewOf({revision: 1, evidenceId: 'ev-1'});
   const closed = viewOf({revision: 2, hasRequest: false});
+  const nextGate = viewOf({revision: 3, evidenceId: 'ev-2'});
 
   let state = receiveFlowView(initialFlowDecisionState(), v1);
+  state = {...state, reason: 'Old note'};
   state = receiveFlowView(state, closed);
   assert.equal(state.view?.item.revision, 2);
+  assert.equal(state.openedOn, undefined);
+  assert.equal(state.reason, '');
+  assert.equal(state.pendingView, null);
+
+  state = receiveFlowView(state, nextGate);
+  assert.equal(state.view?.item.revision, 3);
+  assert.equal(state.view?.evidence?.id, 'ev-2');
+  assert.equal(state.openedOn, 'ev-2');
   assert.equal(state.pendingView, null);
 });

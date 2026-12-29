@@ -35,7 +35,12 @@ export function receiveFlowView(
       : state;
 
   if (base.decided !== null || !next.item.request) {
-    return {...base, view: next, pendingView: null};
+    return {
+      ...base,
+      view: next,
+      ...(!next.item.request && {openedOn: undefined, reason: ''}),
+      pendingView: null,
+    };
   }
 
   if (base.openedOn === undefined) {
