@@ -1016,11 +1016,13 @@ export class Flows {
     this.checking.set(id, run);
     const {signal} = run.stop;
 
+    const lastTurn = async (type: 'turn.started' | 'turn.finished') =>
+      (await ctx.threads.events(threadId)).findLast(e => e.type === type)
+        ?.seq ?? -1;
+
     try {
-      const turn =
-        (await ctx.threads.events(threadId)).findLast(
-          e => e.type === 'turn.finished',
-        )?.seq ?? -1;
+      const turn = await lastTurn('turn.finished');
+      const started = await lastTurn('turn.started');
 
       const before = await filesNow(ctx, threadId);
       const results: FlowCheckResult[] = [];
@@ -1039,9 +1041,10 @@ export class Flows {
 
       if (signal.aborted) return;
       // What a check wrote itself, a report say, is part of what passed. What the agent did meanwhile isn't.
-      const files = this.busy(threadId)
-        ? before
-        : await filesNow(ctx, threadId);
+      const files =
+        this.busy(threadId) || (await lastTurn('turn.started')) !== started
+          ? before
+          : await filesNow(ctx, threadId);
 
       await this.change(id, ({item: now}) =>
         checksDone(now, {actionId, files, turn, results}, clock),

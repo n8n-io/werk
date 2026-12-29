@@ -1022,7 +1022,11 @@ export function BoardPage({
         <StageDrawer
           key={editingStage.id}
           workspaceId={project.id}
-          tracked={Boolean(project.board?.flow?.enabled)}
+          tracked={
+            Boolean(project.board?.flow?.enabled) ||
+            trackedCount > 0 ||
+            Boolean(editingStage.checks?.length)
+          }
           stage={editingStage}
           bots={botsForStage(bots, project.id, editingStage.id)}
           onClose={() => setEditingStageId(null)}
@@ -1253,7 +1257,7 @@ function StageDrawer({
   onOpenBotThread,
 }: {
   workspaceId: string;
-  /** Tasks here follow the flow, which is what runs the checks. */
+  /** Some task here follows the flow, or new ones will: that's what runs the checks. */
   tracked: boolean;
   stage: BoardStage;
   bots: Bot[];

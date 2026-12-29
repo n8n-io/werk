@@ -886,6 +886,35 @@ test('checks run again after a review only when the agent changed something', as
   assert.equal(rig.checked.length, 3);
 });
 
+test('edits made while a slow check runs are checked too, also when the agent finished them first', async t => {
+  const ctx = await open(t);
+  const {rig, write} = ctx;
+  checkBuild(ctx);
+  const running: (() => void)[] = [];
+  rig.check = command =>
+    new Promise(resolve =>
+      running.push(() => resolve({command, ok: true, exitCode: 0, ms: 1})),
+    );
+
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await until(() => running.length === 1, 'the check');
+
+  // The user asks for one more thing, and the agent does it before the check is through.
+  rig.say(id, 'Rename it as well.');
+  await settle();
+  write('export.ts', 'renamed\n');
+  await rig.finish(id);
+  running[0]!();
+  await until(() => running.length === 2, 'the check on what changed');
+  assert.equal(rig.board(id).stageId, 'build');
+  running[1]!();
+  await until(() => rig.board(id).stageId === 'proof', 'the move');
+});
+
 test('later steps know what passed on these files, and stop counting it once they change', async t => {
   const ctx = await open(t);
   const {rig, write, git, view} = ctx;

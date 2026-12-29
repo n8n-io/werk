@@ -140,11 +140,18 @@ function seatbeltProfile(
 
   // What git keeps for a checkout elsewhere is as much a part of it as its files. A repository this sandbox works in as
   // well stays writable, apart from the other checkout's own corner of it.
-  const own = new Set(mounts.flatMap(m => externalGitDirs(m.path)));
-  const closed = readable.flatMap(dir => [
-    dir,
-    ...externalGitDirs(dir).filter(d => !own.has(d)),
-  ]);
+  const works = mounts.flatMap(m => [m.path, ...externalGitDirs(m.path)]);
+  const closed = readable.flatMap(dir => {
+    const [corner, ...shared] = externalGitDirs(dir);
+
+    return [
+      dir,
+      ...(corner ? [corner] : []),
+      ...shared.filter(
+        d => !works.some(w => d === w || d.startsWith(w + path.sep)),
+      ),
+    ];
+  });
 
   const subpaths = (paths: Iterable<string>) =>
     [...paths].map(p => `(subpath ${quote(p)})`).join(' ');

@@ -60,7 +60,9 @@ function marker(file: string): string {
 
 // A repository-controlled gitdir must never grant write access. Only expose
 // linked worktree metadata with a reciprocal pointer, and only read-only.
-function worktreeMetadata(root: string): string | undefined {
+function worktreeMetadata(
+  root: string,
+): {own: string; common: string} | undefined {
   try {
     const file = path.join(root, '.git');
     const ref = /^gitdir: (.+)$/.exec(marker(file));
@@ -73,7 +75,7 @@ function worktreeMetadata(root: string): string | undefined {
     )
       return;
     const back = marker(path.join(dir, 'gitdir'));
-    if (back && path.resolve(dir, back) === file) return common;
+    if (back && path.resolve(dir, back) === file) return {own: dir, common};
   } catch {
     // Ordinary folders and unrecognized Git layouts get no additional mounts.
   }
@@ -177,11 +179,16 @@ function mountFolders(
         'Cannot expose the filesystem root as a sandbox workspace',
       );
     const git = worktreeMetadata(root);
+    if (!git) continue;
+    const {own, common} = git;
     if (
-      git &&
-      ![...writable].some(dir => git === dir || git.startsWith(dir + path.sep))
+      ![...writable].some(
+        dir => common === dir || common.startsWith(dir + path.sep),
+      )
     )
-      readOnly.add(git);
+      readOnly.add(common);
+    // Its index and HEAD are as much a part of a checkout as its files, also inside a repository that may be changed.
+    if (!writable.has(root)) readOnly.add(own);
   }
 
   for (const dir of [
