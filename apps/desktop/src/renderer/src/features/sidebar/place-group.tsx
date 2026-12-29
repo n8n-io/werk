@@ -29,6 +29,7 @@ import {
   groupContains,
   groupPlaceThreads,
   pinnedThenRecent,
+  useExpandedThreadGroups,
 } from './thread-groups';
 
 /** Motion for opening and closing, shared by the fold and More / Fewer; none for people who ask for less. */
@@ -56,6 +57,7 @@ export function PlaceGroup({
   forceFolded = false,
   onOpenThread,
   header,
+  onListed,
 }: {
   project: Workspace;
   /** 'local', 'cloud' or the worktree's id. */
@@ -76,6 +78,8 @@ export function PlaceGroup({
   onOpenThread?: () => void;
   /** The place's row, given how it folds; omit for a flat list without a collapsible header. */
   header?: (fold: PlaceFold) => ReactNode;
+  /** Told the thread rows the place shows, top to bottom, as ids joined by newlines. */
+  onListed?: (place: string, ids: string) => void;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);
   const [openedHere, setOpenedHere] = useState(false);
@@ -168,6 +172,27 @@ export function PlaceGroup({
   const offscreen = folded
     ? own.filter(t => !peekIds.has(t.id))
     : own.filter(t => !listed.has(t.id));
+
+  const expanded = useExpandedThreadGroups();
+
+  const onScreen = [
+    ...peeking,
+    ...(folded ? [] : bodyShownGroups).flatMap(({root, children}) => {
+      // As ThreadGroupItems opens them: by the user, or to show the open thread or the one being drafted under.
+      const open =
+        expanded(root.id) ||
+        children.some(c => c.id === activeThreadId) ||
+        (subDrafting && [root, ...children].some(t => t.id === draftParentId));
+
+      return open ? [root, ...children] : [root];
+    }),
+  ]
+    .map(t => t.id)
+    .join('\n');
+
+  useEffect(() => {
+    onListed?.(place, onScreen);
+  }, [onListed, place, onScreen]);
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
   const hasRows = bodyShownGroups.length > 0;

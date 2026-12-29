@@ -422,9 +422,7 @@ export const ProjectColumn = memo(function ProjectColumn({
 
   // The worktrees the shared Closed section took from the folders, as the places below report them.
   const [closedIds, setClosedIds] = useState<ReadonlySet<string>>(new Set());
-  const activeWorktreeId = threads.find(
-    t => t.id === workspace.activeThreadId,
-  )?.worktreeId;
+  const [closedListed, setClosedListed] = useState('');
 
   const order = useMemo(() => {
     const listed = withoutWorktrees(sections, closedIds).flatMap(
@@ -447,18 +445,17 @@ export const ProjectColumn = memo(function ProjectColumn({
       },
     );
 
-    // Closed rows are folded, so only the one holding the open thread is in view, under the folders.
-    if (!activeWorktreeId || !closedIds.has(activeWorktreeId)) return listed;
+    if (!closedListed) return listed;
+    // The shared Closed section sits under the folders, and says itself which of its rows are in view.
+    const byId = new Map(threads.map(t => [t.id, t]));
 
     return [
       ...listed,
-      ...threads
-        .filter(t => t.worktreeId === activeWorktreeId)
-        .sort(pinnedThenRecent),
+      ...closedListed.split('\n').flatMap(id => byId.get(id) ?? []),
     ];
   }, [
     closedIds,
-    activeWorktreeId,
+    closedListed,
     threads,
     plain,
     home,
@@ -938,6 +935,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             onOpenPr={onOpenPr}
             onOpenCloudSettings={onOpenCloudSettings}
             onClosedChange={setClosedIds}
+            onClosedListed={setClosedListed}
           />
         )}
         {plain && (

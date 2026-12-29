@@ -106,6 +106,7 @@ export function ProjectThreads({
   onOpenPr,
   onOpenCloudSettings,
   onClosedChange,
+  onClosedListed,
 }: {
   project: Workspace;
   workspace: AppState;
@@ -130,6 +131,8 @@ export function ProjectThreads({
   onOpenCloudSettings?: () => void;
   /** Says which worktrees the shared Closed section took from the folders. */
   onClosedChange?: (ids: ReadonlySet<string>) => void;
+  /** Says which threads that section shows, top to bottom, as ids joined by newlines. */
+  onClosedListed?: (ids: string) => void;
 }): ReactNode {
   /** Opens the conflicts page for Local (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
@@ -681,6 +684,14 @@ export function ProjectThreads({
     onClosedChange?.(closedIds);
   }, [closedIds, onClosedChange]);
 
+  const [closedListed, setClosedListed] = useState('');
+  // The section is gone with the option off or another grouping, and lists nothing then.
+  const shownInClosed = sharedClosed ? closedListed : '';
+
+  useEffect(() => {
+    onClosedListed?.(shownInClosed);
+  }, [shownInClosed, onClosedListed]);
+
   const reveal = folders?.reveal;
   const activeThreadId = active ? workspace.activeThreadId : null;
   const owner = folderSections.find(section => {
@@ -770,6 +781,7 @@ export function ProjectThreads({
       onManageHidden: () => setManaging('hidden'),
       onHideWorktree: id => handleHideWorktrees([id]),
       projectNames: closedOnly ? projectNames : undefined,
+      onListed: closedOnly ? setClosedListed : undefined,
       groupOf: closedOnly ? id => groupIds.get(id) ?? 'default' : undefined,
     };
 

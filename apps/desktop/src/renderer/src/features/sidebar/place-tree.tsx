@@ -17,7 +17,13 @@ import {
   GitBranchIcon,
   InfoIcon,
 } from 'lucide-react';
-import {type ReactNode, useContext, useState} from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
 
 import {
   ChevronDownIcon,
@@ -170,6 +176,8 @@ export interface PlaceShared {
   onHideWorktree?: (worktreeId: string) => void;
   /** The project each worktree is in, where one tree lists several projects' worktrees. */
   groupOf?: (worktreeId: string) => string;
+  /** Told the thread rows the shared Closed section shows, top to bottom, as ids joined by newlines. */
+  onListed?: (ids: string) => void;
   /** The named project of each worktree in one, to say so on its row in the shared Closed section. */
   projectNames?: ReadonlyMap<string, string>;
 }
@@ -281,6 +289,17 @@ export function PlaceTree({
   // keep it in place, where a merge changes only the icon, unless the user hid closed threads.
   const separatesClosed =
     (!projectsOn || closedOnly) && !inStatus && !hideClosedSection;
+
+  // The rows each place in the shared Closed section shows, for the order archiving moves through.
+  const [listedBy, setListedBy] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+
+  const noteListed = useCallback((place: string, ids: string) => {
+    setListedBy(prev =>
+      prev.get(place) === ids ? prev : new Map(prev).set(place, ids),
+    );
+  }, []);
 
   const finishedKey = `${pl}:closed-open`;
   const finishedOpen = folds.has(finishedKey);
@@ -714,6 +733,7 @@ export function PlaceTree({
         draftParentId={shared.draftParentId ?? null}
         defaultFolded={(!projectsOn || closedOnly) && finished !== null}
         forceFolded={sortable?.dragging ?? false}
+        onListed={closedOnly ? noteListed : undefined}
         onOpenThread={shared.onOpenThread}
         header={fold => (
           <>
@@ -1242,6 +1262,15 @@ export function PlaceTree({
   const shownFinishedEntries = finishedOpen
     ? finishedPage.shown
     : finishedEntries.filter(({w, info}) => isPinnedWorktree(w, info));
+
+  const {onListed} = shared;
+  const closedListed = shownFinishedEntries
+    .flatMap(({w}) => listedBy.get(w.id) || [])
+    .join('\n');
+
+  useEffect(() => {
+    onListed?.(closedListed);
+  }, [onListed, closedListed]);
 
   // What the folded section keeps out of sight; a row in view shows its own dot.
   const hiddenFinishedThreads = finishedOpen
