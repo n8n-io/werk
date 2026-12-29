@@ -1,0 +1,36 @@
+knip.json
+  h_8a472ace01776f 3-7
+packages/host/package.json
+  h_8a472ace01776f 16,45-47
+packages/host/scripts/mod-types.ts
+  h_8a472ace01776f 1-276
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 54,57-58,62,126,129-136,166
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 1-1950
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 147-149
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 107,191-192,1489,3418-3421,3440-3448,3450
+packages/host/src/mods/mod-types-file.ts
+  h_8a472ace01776f 1-43
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 646
+packages/host/test/mod-types.test.ts
+  h_8a472ace01776f 1-233
+packages/host/test/no-fs.test.ts
+  h_8a472ace01776f 45-46
+pnpm-lock.yaml
+  h_8a472ace01776f 536-541
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e77417dd245a94aa94276b268bfe5dd36a36822f",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
