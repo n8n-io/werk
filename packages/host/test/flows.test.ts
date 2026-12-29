@@ -1481,3 +1481,43 @@ test('a step that was waiting to start is not started under the user, and not st
   assert.equal(rig.turnsOf(id).length, 2);
   await assert.rejects(rig.handBack(id, 'build'), /aren't working on this one/);
 });
+
+test('a turn that ended just as the app stopped is not taken for one that still runs', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  rig.finishAndDie(id);
+  await rig.restart();
+  assert.match(rig.now(id)!.text!, /stopped without finishing this step/);
+});
+
+test('a reviewer whose turn cannot start says so on every card that waits for it', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const ids = [await rig.card('One'), await rig.card('Two')] as const;
+  rig.startError = 'No key for this model.';
+  for (const id of ids) await rig.finish(id);
+
+  for (const id of ids)
+    assert.equal(
+      rig.now(id)!.text,
+      "Reviewer has no answer: it couldn't start: No key for this model.",
+    );
+
+  rig.startError = undefined;
+  for (const id of ids) await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  for (const id of ids) await rig.review(bot, id);
+  for (const id of ids) assert.equal(rig.board(id).botReview.phase, 'checked');
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+});
+
+test('instructions behind an agent the user quit on wait for them, and the card says why', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.quit();
+  assert.match(rig.now(id)!.text!, /cut off when n8n Werk closed/);
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
+});

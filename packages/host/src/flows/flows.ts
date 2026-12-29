@@ -753,6 +753,17 @@ export class Flows {
     if (status === 'completed') await this.reviewIfDone(item.id);
   }
 
+  /** A turn may have ended just before the app stopped, too late for the card to hear of it. */
+  private async catchUpTurn({id, threadId, attempt}: FlowItem): Promise<void> {
+    if (attempt.lastTurn) return;
+    const events = await this.ctx.threads.events(threadId);
+    const last = events.findLast(
+      e => e.type === 'turn.started' || e.type === 'turn.finished',
+    );
+
+    if (last?.type === 'turn.finished') await this.noteTurn(id, last.status);
+  }
+
   /** Keeps how the agent's turn ended, so the card can say why nothing is happening, after a restart too. */
   private async noteTurn(itemId: string, status: TurnStatus): Promise<void> {
     await this.change(itemId, async ({item}) => {
@@ -1023,6 +1034,8 @@ export class Flows {
     const review = item.attempt.review;
     if (review?.phase === 'waiting') return this.reviewStanding(item, review);
     if (item.problem) return {state: 'stopped', text: item.problem};
+    if (store.thread(threadId)?.interrupted)
+      return {state: 'stopped', text: CARD_STOPPED.interrupted};
     const {lastTurn} = item.attempt;
     const ended = threads.lastTurnStatus(threadId) ?? lastTurn?.status;
 
@@ -1047,8 +1060,6 @@ export class Flows {
     const following = this.ctx.follows?.following(threadId);
     if (following)
       return {state: 'waiting', text: `Waiting for news from ${following}.`};
-    if (store.thread(threadId)?.interrupted)
-      return {state: 'stopped', text: CARD_STOPPED.interrupted};
     // Handed to the thread, which is about to start.
     if (!lastTurn) return {state: 'working'};
     if (lastTurn.status === 'failed' && lastTurn.error)
@@ -1171,12 +1182,47 @@ export class Flows {
       );
   }
 
+  /** A stage bot's turn couldn't start, so it has no answer on any card it was asked about. */
+  private async cantReview(
+    botThreadId: string,
+    attemptIds: readonly string[],
+    reason: string,
+  ): Promise<void> {
+    const bot = this.ctx.bots.ofThread(botThreadId);
+    if (!bot) return;
+
+    for (const attemptId of attemptIds) {
+      const found = this.recordOf(attemptId);
+      if (found)
+        await this.answered(found.item.id, attemptId, bot, {
+          problem: `it couldn't start: ${reason}`.slice(0, 500),
+        });
+    }
+
+    // The question went back to the bot's queue. Asking again sends a new one, and the next card's turn comes now.
+    await new Promise(resolve => setImmediate(resolve));
+    const {queue} = this.ctx;
+    const stuck = queue
+      .list(botThreadId)
+      .find(
+        m =>
+          m.intent?.kind === 'trigger' &&
+          m.intent.attemptIds?.join() === attemptIds.join(),
+      );
+
+    if (!stuck) return;
+    queue.remove(botThreadId, stuck.id);
+    this.wake(botThreadId);
+  }
+
   /** A card's message couldn't start a turn: the card says so and keeps the message to send again. */
   async undelivered(
     threadId: string,
     intent: MessageIntent | undefined,
     reason: string,
   ): Promise<void> {
+    if (intent?.kind === 'trigger' && intent.attemptIds?.length)
+      return this.cantReview(threadId, intent.attemptIds, reason);
     const flow = boardFlow(intent);
     const item = this.itemOf(threadId);
     if (!flow || item?.id !== flow.itemId) return;
@@ -1225,6 +1271,7 @@ export class Flows {
         this.show(item);
         await this.recover(item.id);
         await this.refresh(item.id, false);
+        await this.catchUpTurn(item);
         await this.reviewIfDone(item.id);
         if (item.request && !item.request.evidenceId)
           await this.present(item.id);
