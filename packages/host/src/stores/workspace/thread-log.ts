@@ -21,7 +21,11 @@ import {
   type LocalRunStore,
   LocalThreadRuns,
 } from '../../data/runs/local-thread-runs';
-import {foldThread, type LogEntry} from '../../data/runs/log-entry';
+import {
+  foldForSave,
+  type LogEntry,
+  MissingCheckpointError,
+} from '../../data/runs/log-entry';
 import {onReplaced} from '../../data/runs/run-rules';
 import {
   isRunning,
@@ -225,10 +229,12 @@ export interface ThreadLog {
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
 export class FileThreadLog implements ThreadLog {
   private readonly lastJournalSync = new Map<string, number>();
+  private readonly runStore: FileRunStore;
   readonly runs: LocalThreadRuns;
 
   constructor(readonly dir: string) {
-    this.runs = new LocalThreadRuns(new FileRunStore(join(dir, 'runs'), this));
+    this.runStore = new FileRunStore(join(dir, 'runs'), this);
+    this.runs = new LocalThreadRuns(this.runStore);
   }
 
   async read(id: string): Promise<ThreadData> {
@@ -270,25 +276,61 @@ export class FileThreadLog implements ThreadLog {
     writer?: ThreadWriter,
   ): Promise<void> {
     await this.runs.replace(id, writer, async () => {
-      await this.replace(id, data);
+      const [fileGen, runGen] = await Promise.all([
+        this.generation(id),
+        this.runStore.highestGeneration(id),
+      ]);
+
+      const nextGen = Math.max(fileGen, runGen) + 1;
+      await this.replace(id, data, {gen: nextGen});
       await this.clearJournal(id);
+
+      return nextGen;
     });
   }
 
   /** Takes log entries into the saved conversation. */
   async fold(id: string, entries: readonly LogEntry[]): Promise<void> {
-    await this.replace(id, foldThread(await this.read(id), entries));
+    const saved = await this.read(id);
+    const folded = foldForSave(saved, entries);
+    if (folded === saved) return;
+    const gen = await this.generation(id);
+    await this.replace(id, folded, gen > 0 ? {gen} : undefined);
   }
 
-  private async replace(id: string, data: ThreadData): Promise<void> {
+  private async replace(
+    id: string,
+    data: ThreadData,
+    options?: {gen?: number},
+  ): Promise<void> {
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
         ...MARK,
+        ...(options?.gen !== undefined && {gen: options.gen}),
         history: packHistory(data.history),
         events: compactEvents(data.events),
       }),
     );
+  }
+
+  /** Monotonic replacement generation recorded in the thread file (0 if missing or never explicitly replaced). */
+  async generation(id: string): Promise<number> {
+    const path = this.threadFile(id);
+    await waitForPath(path);
+
+    try {
+      const data = JSON.parse(readFileSync(path, 'utf8')) as {
+        gen?: unknown;
+      };
+
+      return typeof data.gen === 'number' && Number.isInteger(data.gen)
+        ? data.gen
+        : 0;
+    } catch (err) {
+      if (isMissing(err) || err instanceof SyntaxError) return 0;
+      throw err;
+    }
   }
 
   /** Marks the thread's file, so that an app from before logs saving it later can be told by the mark being gone. */
@@ -436,9 +478,10 @@ export class FileThreadLog implements ThreadLog {
 const MARK = {log: true};
 const MARK_TEXT = '{"log":true';
 
-/** `rev` counts what was saved, to tell which of the two files is the later one. */
+/** `rev` counts what was saved, to tell which of the two files is the later one. `gen` tracks the replacement generation. */
 interface SavedRun extends LocalRun {
   rev: number;
+  gen?: number;
 }
 
 /** A step as one line of `<id>.log.jsonl`: its entries, and the run it made. */
@@ -475,11 +518,34 @@ function entriesFrom(
  */
 class FileRunStore implements LocalRunStore {
   private readonly loaded = new Map<string, SavedRun>();
+  /** Threads whose crash-recovery fold failed with a missing checkpoint; readable, but blocked from mutating until replaced. */
+  private readonly blockedRecovery = new Set<string>();
 
   constructor(
     private readonly dir: string,
     private readonly log: FileThreadLog,
   ) {}
+
+  /** Highest replacement generation recorded across the cached run, saved run file, and pending steps. */
+  async highestGeneration(id: string): Promise<number> {
+    let highest = this.loaded.get(id)?.gen ?? 0;
+
+    try {
+      const kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as SavedRun;
+      if (typeof kept.gen === 'number' && Number.isInteger(kept.gen))
+        highest = Math.max(highest, kept.gen);
+    } catch (err) {
+      if (!isMissing(err) && !(err instanceof SyntaxError)) throw err;
+    }
+
+    for (const s of await this.steps(id)) {
+      const g = s.kept.gen;
+      if (typeof g === 'number' && Number.isInteger(g))
+        highest = Math.max(highest, g);
+    }
+
+    return highest;
+  }
 
   async load(id: string): Promise<SavedRun | undefined> {
     const known = this.loaded.get(id);
@@ -500,12 +566,35 @@ class FileRunStore implements LocalRunStore {
     if (ahead) kept = last;
 
     if (kept && (ahead || kept.run.state !== 'idle')) {
-      if (await this.replacedByOlderApp(id)) {
-        kept = {...kept, run: onReplaced(kept.run)};
+      const fileGen = await this.log.generation(id);
+      const superseded =
+        (await this.replacedByOlderApp(id)) || fileGen > (kept.gen ?? 0);
+
+      if (superseded) {
+        kept = {
+          ...kept,
+          run: onReplaced(kept.run),
+          rev: kept.rev + 1,
+          ...(fileGen > 0 && {gen: fileGen}),
+        };
+
         await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
+        this.blockedRecovery.delete(id);
         this.setAside(id);
       } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
-        await this.fold(id, kept, foldedSeq);
+        try {
+          await this.fold(id, kept, foldedSeq);
+          this.blockedRecovery.delete(id);
+        } catch (err) {
+          // Transient disk/IO errors propagate so the next load retries recovery.
+          if (!(err instanceof MissingCheckpointError)) throw err;
+          // Missing checkpoint: keep partial reads working with the unapplied step log intact,
+          // and block mutating saves until the thread is explicitly replaced.
+          console.error(`Couldn't finish folding thread ${id} on load:`, err);
+          this.blockedRecovery.add(id);
+
+          return {...kept, run: {...kept.run, foldedSeq}};
+        }
       }
     }
 
@@ -518,15 +607,34 @@ class FileRunStore implements LocalRunStore {
     id: string,
     kept: LocalRun,
     step?: {entries: readonly LogEntry[]; fold: boolean},
+    options?: {replaced?: true; gen?: number},
   ): Promise<void> {
+    if (this.blockedRecovery.has(id) && !options?.replaced)
+      throw new MissingCheckpointError();
+
     // Only this process writes here, and sends no step again once the next one is saved;
     // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
     const keep = step ? Math.max(1, step.entries.length) : 1;
     const before = this.loaded.get(id);
-    const next = {
+
+    if (options?.replaced) {
+      // The replacement conversation is already on disk. Evict the cached run before any I/O so
+      // even if saving fails, the next load runs recovery instead of serving stale cached steps.
+      this.loaded.delete(id);
+    }
+
+    const gen =
+      options?.gen !== undefined
+        ? options.gen
+        : options?.replaced || before === undefined
+          ? await this.log.generation(id)
+          : (before.gen ?? 0);
+
+    const next: SavedRun = {
       ...kept,
       log: kept.log.slice(-keep),
       rev: (before?.rev ?? 0) + 1,
+      ...(gen > 0 && {gen}),
     };
 
     if (next.run.state !== 'idle' && this.isIdle(id)) await this.log.mark(id);
@@ -536,9 +644,26 @@ class FileRunStore implements LocalRunStore {
       await appendLinesDurableAsync(this.stepsFile(id), [JSON.stringify(line)]);
     }
 
-    if (step?.fold) await this.fold(id, next, before?.run.foldedSeq ?? 0);
-    else await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
-    this.loaded.set(id, next);
+    if (step?.fold) {
+      await this.fold(id, next, before?.run.foldedSeq ?? 0);
+      this.loaded.set(id, next);
+
+      return;
+    }
+
+    const finalNext =
+      options?.replaced && this.blockedRecovery.has(id)
+        ? {...next, rev: Math.max(next.rev, ((kept as SavedRun).rev ?? 0) + 1)}
+        : next;
+
+    await writeFileAtomicAsync(this.file(id), JSON.stringify(finalNext));
+
+    if (options?.replaced) {
+      this.blockedRecovery.delete(id);
+      rmSync(this.stepsFile(id), {force: true});
+    }
+
+    this.loaded.set(id, finalNext);
   }
 
   private isIdle(id: string): boolean {
@@ -610,6 +735,7 @@ class FileRunStore implements LocalRunStore {
 
   async remove(id: string): Promise<void> {
     this.loaded.delete(id);
+    this.blockedRecovery.delete(id);
     rmSync(this.file(id), {force: true});
     rmSync(this.stepsFile(id), {force: true});
   }

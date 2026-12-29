@@ -25,7 +25,8 @@ const isKept = (s: unknown): s is Segment =>
   typeof s === 'string' ||
   (typeof s === 'object' &&
     s !== null &&
-    (typeof (s as {url?: unknown}).url === 'string' ||
+    (typeof (s as {literal?: unknown}).literal === 'string' ||
+      typeof (s as {url?: unknown}).url === 'string' ||
       typeof (s as {mention?: {target?: unknown}}).mention?.target ===
         'string'));
 

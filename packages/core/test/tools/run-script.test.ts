@@ -3789,3 +3789,119 @@ test('run_script Unknown namespace error hints to use call_tool and description 
     /Unknown namespace "display"\. Available: linear\. For built-in catalog namespaces \(e\.g\. browser, display, werk\), use call_tool directly\./,
   );
 });
+
+test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dotdirs+maxDepth, and fs.search lockfile exclusion', async () => {
+  const {dir, sandbox} = tempSandbox();
+  mkdirSync(path.join(dir, '.n8n-werk', 'pages', 'proto'), {recursive: true});
+  mkdirSync(path.join(dir, 'src', 'nested', 'deep'), {recursive: true});
+  mkdirSync(path.join(dir, '.git'));
+  writeFileSync(path.join(dir, '.gitignore'), '.n8n-werk/\n*.log\n');
+  writeFileSync(path.join(dir, 'src', 'ignored.log'), 'secret\n');
+  writeFileSync(
+    path.join(dir, '.n8n-werk', 'pages', 'proto', 'index.html'),
+    '<h1>hi</h1>',
+  );
+
+  writeFileSync(
+    path.join(dir, 'src', 'top.ts'),
+    'export const token = "FINDME";\n',
+  );
+
+  writeFileSync(
+    path.join(dir, 'src', 'nested', 'deep', 'leaf.ts'),
+    'export const leaf = 1;\n',
+  );
+
+  writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'integrity: sha512-FINDME\n');
+
+  const jobs = new Jobs();
+  const tool = runScriptTool({namespaces: []});
+  const ctx = {
+    sandbox,
+    jobs,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const res = await tool.run(
+      {
+        title: 'ergonomics check',
+        timeout_ms: 20_000,
+        code: `
+          const dotFiles = await fs.list('.n8n-werk/pages/proto');
+          const shallow = await fs.list('src', {maxDepth: 1});
+          const hits = await fs.search('FINDME', '.');
+          const ctxHits = await fs.search('FINDME', '.', {contextLines: 1});
+          const traversalFiles = await fs.list('.n8n-werk/../src');
+          const bgJob = await sh('sleep 15', {background: true});
+          const stopped = bgJob.job ? await bg.stop(bgJob.job) : null;
+          return {
+            cwdMatches: cwd === ${JSON.stringify(sandbox.mounts[0]!.path)},
+            rem: remainingMs(),
+            dotFiles,
+            shallow,
+            hitPaths: hits.map(h => h.path),
+            ctxHitPaths: ctxHits.map(h => h.path),
+            traversalFiles,
+            bgOk: bgJob.ok,
+            bgRunning: bgJob.running,
+            stoppedStatus: stopped?.status,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const {result} = JSON.parse(res.output) as {
+      result: {
+        cwdMatches: boolean;
+        rem: number;
+        dotFiles: string[];
+        shallow: string[];
+        hitPaths: string[];
+        ctxHitPaths: string[];
+        traversalFiles: string[];
+        bgOk: boolean;
+        bgRunning: boolean;
+        stoppedStatus: string;
+      };
+    };
+
+    assert.equal(result.cwdMatches, true);
+    assert.ok(result.rem > 0 && result.rem <= 20_000);
+    assert.deepEqual(result.dotFiles, ['.n8n-werk/pages/proto/index.html']);
+    assert.deepEqual(result.shallow, ['src/top.ts']);
+    assert.deepEqual(result.hitPaths, ['src/top.ts']);
+    assert.deepEqual(result.ctxHitPaths, ['src/top.ts']);
+    assert.ok(!result.traversalFiles.some(f => f.endsWith('ignored.log')));
+    assert.equal(result.bgOk, true);
+    assert.equal(result.bgRunning, true);
+    assert.equal(result.stoppedStatus, 'stopped');
+
+    // Explicit sh({background: true}) rejects cleanly when jobs are unavailable (e.g. subagents)
+    const noJobsRes = await tool.run(
+      {
+        title: 'background without jobs',
+        code: "return await sh('sleep 15', {background: true});",
+      },
+      {...ctx, jobs: undefined},
+    );
+
+    assert.equal(noJobsRes.ok, true, noJobsRes.output);
+    const noJobs = JSON.parse(noJobsRes.output) as {
+      result: {ok: boolean; output: string};
+    };
+
+    assert.equal(noJobs.result.ok, false);
+    assert.match(
+      noJobs.result.output,
+      /Background commands aren't available here/,
+    );
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

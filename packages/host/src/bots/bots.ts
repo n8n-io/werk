@@ -441,15 +441,24 @@ export class Bots {
 
     const perBot = await Promise.all(
       bots.map(async b => {
-        let loaded: Promise<readonly CoreEvent[]> | undefined;
-        const getEvents = () =>
-          (loaded ??= Promise.resolve(this.deps.events(b.threadId)));
+        try {
+          let loaded: Promise<readonly CoreEvent[]> | undefined;
+          const getEvents = () =>
+            (loaded ??= Promise.resolve(this.deps.events(b.threadId)));
 
-        const line = await this.lastLine(b.threadId, getEvents);
-        const items =
-          bots.length > 1 ? await this.targetRequests(b, getEvents) : [];
+          const line = await this.lastLine(b.threadId, getEvents);
+          const items =
+            bots.length > 1 ? await this.targetRequests(b, getEvents) : [];
 
-        return {bot: b, line, items};
+          return {bot: b, line, items};
+        } catch (err) {
+          console.warn(
+            `[bots] couldn't read events for bot ${b.id} (${b.threadId}):`,
+            err,
+          );
+
+          return {bot: b, line: null, items: [] as readonly TargetRequest[]};
+        }
       }),
     );
 

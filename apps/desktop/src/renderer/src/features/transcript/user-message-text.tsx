@@ -21,8 +21,10 @@ import remarkGfm from 'remark-gfm';
 
 import {LinkChip} from '@/components/link-chip';
 import {useChipSelection} from '@/components/link-chips';
+import {MARKDOWN_CLIPBOARD_MIME} from '@/features/composer/composer-markdown-codec';
 import {MENTION_RE, MentionChip, mentionOf} from '@/features/mentions';
 import {mentionText} from '@/features/mentions/mention';
+import {clampRangeToContainer} from '@/lib/selection-range';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
@@ -535,8 +537,8 @@ function copyUserMessageMarkdown(
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0)
     return false;
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) return false;
+  const range = clampRangeToContainer(selection.getRangeAt(0), root);
+  if (!range) return false;
 
   const common = range.commonAncestorContainer;
   const insideChip = (
@@ -544,16 +546,20 @@ function copyUserMessageMarkdown(
   )?.closest<HTMLElement>(CHIP_SELECTOR);
 
   if (insideChip) {
+    const value = chipSourceValue(insideChip);
     e.preventDefault();
-    e.clipboardData.setData('text/plain', chipSourceValue(insideChip));
+    e.clipboardData.setData('text/plain', value);
+    e.clipboardData.setData(MARKDOWN_CLIPBOARD_MIME, value);
 
     return true;
   }
 
   const fragment = document.createDocumentFragment();
+  fragment.append(range.cloneContents());
 
-  for (let i = 0; i < selection.rangeCount; i++) {
-    fragment.append(selection.getRangeAt(i).cloneContents());
+  for (let i = 1; i < selection.rangeCount; i++) {
+    const extra = clampRangeToContainer(selection.getRangeAt(i), root);
+    if (extra) fragment.append(extra.cloneContents());
   }
 
   for (const btn of fragment.querySelectorAll('button')) btn.remove();
@@ -571,6 +577,7 @@ function copyUserMessageMarkdown(
 
   e.preventDefault();
   e.clipboardData.setData('text/plain', markdown);
+  e.clipboardData.setData(MARKDOWN_CLIPBOARD_MIME, markdown);
 
   return true;
 }

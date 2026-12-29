@@ -160,13 +160,15 @@ export function ActivityGroup({
       </summary>
       {(renderBody || open) && (
         <div className="mt-0.5 mb-1 ml-[11px] border-l border-hairline pl-2">
-          {items.map(item =>
-            item.kind === 'tool' ? (
-              <ToolRow key={item.id} item={item} />
-            ) : (
-              <ResolvedApproval key={item.id} item={item} />
-            ),
-          )}
+          {items.map(item => (
+            <div key={item.id} data-scroll-item={item.id}>
+              {item.kind === 'tool' ? (
+                <ToolRow item={item} />
+              ) : (
+                <ResolvedApproval item={item} />
+              )}
+            </div>
+          ))}
         </div>
       )}
     </details>

@@ -76,6 +76,7 @@ export function SettingsProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<SettingsProposal>) {
   const settings = useSettings();
@@ -93,7 +94,12 @@ export function SettingsProposalCard({
   if (status === 'approved') {
     if (result?.status === 'error') {
       return (
-        <ProposalNote icon={<AlertIcon size={12} />}>
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
           Didn't apply: {result.summary}
         </ProposalNote>
       );

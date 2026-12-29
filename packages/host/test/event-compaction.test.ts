@@ -461,4 +461,74 @@ describe('event-compaction', () => {
       bigOutput,
     );
   });
+
+  it('normalizes oversized callId consistently across approval.granted and approval.finished', () => {
+    const hugeId = 'call_' + 'x'.repeat(120);
+    const events: CoreEvent[] = [
+      {
+        sessionId: 's1',
+        seq: 1,
+        type: 'tool.started',
+        callId: hugeId,
+        tool: 'run_script',
+        input: {title: 'Move'},
+      },
+      {
+        sessionId: 's1',
+        seq: 2,
+        type: 'approval.granted',
+        requestId: 'req-nested-1',
+        callId: hugeId,
+        nested: true,
+        action: {
+          kind: 'app',
+          proposal: {
+            domain: 'worktree',
+            action: 'create',
+            branch: 'feat/test',
+            base: 'origin/main',
+            from: 'main',
+            to: 'feat/test',
+            changes: [],
+            carry: false,
+          },
+        },
+      },
+      {
+        sessionId: 's1',
+        seq: 3,
+        type: 'approval.finished',
+        requestId: 'req-nested-1',
+        callId: hugeId,
+        ok: false,
+        summary: 'Failed',
+      },
+      {
+        sessionId: 's1',
+        seq: 4,
+        type: 'tool.finished',
+        callId: hugeId,
+        ok: true,
+        summary: 'Done',
+      },
+    ];
+
+    const compacted = compactEvents(events);
+    const callIds = compacted
+      .filter(
+        (e): e is Extract<CoreEvent, {callId: string}> =>
+          'callId' in e && typeof e.callId === 'string',
+      )
+      .map(e => e.callId);
+
+    assert.equal(callIds.length, 4);
+    assert.equal(new Set(callIds).size, 1);
+    assert.notEqual(callIds[0], hugeId);
+    assert.equal(
+      compacted.some(
+        e => e.type === 'approval.finished' && e.requestId === 'req-nested-1',
+      ),
+      true,
+    );
+  });
 });

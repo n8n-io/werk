@@ -48,6 +48,11 @@ export interface PaletteCommand {
    */
   unavailable?: string;
   run?: () => void;
+  /**
+   * Where to send focus when this command closes the palette, instead of restoring what had focus before.
+   * Return `false` to leave focus where `run` put it.
+   */
+  finalFocus?: () => HTMLElement | boolean;
   /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
   back?: boolean;
   items?: () => PaletteCommand[] | Promise<PaletteCommand[]>;
@@ -147,9 +152,11 @@ export function CommandPalette({
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
   const lastFocused = useRef<HTMLElement | null>(null);
+  const chosenFinalFocus = useRef<(() => HTMLElement | boolean) | null>(null);
 
   useEffect(() => {
     if (open && !isOpen.current) {
+      chosenFinalFocus.current = null;
       telemetry.track('command_palette_used', {mode: 'commands'});
     }
 
@@ -356,6 +363,7 @@ export function CommandPalette({
       return;
     }
 
+    chosenFinalFocus.current = c.finalFocus ?? null;
     isOpen.current = false;
     setOpen(false);
     c.run?.();
@@ -435,8 +443,13 @@ export function CommandPalette({
         flush
         showCloseButton={false}
         finalFocus={() => {
+          const custom = chosenFinalFocus.current;
+          chosenFinalFocus.current = null;
+          if (custom) return custom();
+
           const prev = lastFocused.current;
-          if (prev?.isConnected) return prev;
+          if (prev?.isConnected && !prev.closest('[inert], [hidden]'))
+            return prev;
 
           return document.querySelector<HTMLElement>(COMPOSER_INPUT) ?? false;
         }}

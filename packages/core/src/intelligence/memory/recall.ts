@@ -367,6 +367,12 @@ const COMMIT_DIFF_STAGED = /\bgit\s+diff\b[^\n;&|]*--(?:staged|cached)\b/;
 const PR_EXEC = /^gh pr (?:create|edit|merge|review|comment)\b/m;
 const PR_PREP = /^gh pr\b/m;
 const PR_TOOL = /pull_request|create_pr\b/i;
+const PR_TOOL_READ =
+  /^(?:get|list|search|read|view|fetch|find|check)_|^pull_request_(?:read|get|list|search|view|fetch)$/i;
+
+const isMutatingPrTool = (name: string): boolean =>
+  PR_TOOL.test(name) && !PR_TOOL_READ.test(name);
+
 const RELEASE_EXEC =
   /^(?:\S+ )?(?:release|publish)\b|^gh release\b|^npm publish\b|^changeset\b/m;
 
@@ -1150,7 +1156,7 @@ export function preActionSubject(calls: readonly NoteCall[]): {
 
             const name = systemName(namespace);
             if (name) systems.add(name);
-            if (PR_TOOL.test(fnName)) moments.add('pr');
+            if (isMutatingPrTool(fnName)) moments.add('pr');
           }
 
           if (step.tool === RUN_COMMAND) {
@@ -1164,7 +1170,7 @@ export function preActionSubject(calls: readonly NoteCall[]): {
         for (const c of extractScriptCalls(i.code)) {
           const name = systemName(c.namespace);
           if (name) systems.add(name);
-          if (PR_TOOL.test(c.tool)) moments.add('pr');
+          if (isMutatingPrTool(c.tool)) moments.add('pr');
         }
 
         for (const cmd of extractScriptCommands(i.code)) {
@@ -1191,8 +1197,10 @@ export function preActionSubject(calls: readonly NoteCall[]): {
     }
 
     if (
-      PR_TOOL.test(tool) ||
-      (tool === CALL_TOOL && typeof i.tool === 'string' && PR_TOOL.test(i.tool))
+      isMutatingPrTool(tool) ||
+      (tool === CALL_TOOL &&
+        typeof i.tool === 'string' &&
+        isMutatingPrTool(i.tool))
     )
       moments.add('pr');
 

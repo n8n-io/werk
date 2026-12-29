@@ -11,6 +11,7 @@ import {
  */
 export type Segment =
   | string
+  | {literal: string}
   | {url: string}
   | {image: string}
   | {mention: Mention};
@@ -36,6 +37,7 @@ export function segmentsToText(
   return segments
     .map(s => {
       if (typeof s === 'string') return s;
+      if ('literal' in s) return s.literal;
       if ('mention' in s) return mentionText(s.mention);
 
       return 'url' in s ? s.url : imageLabel(images, s.image);

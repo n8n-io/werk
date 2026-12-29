@@ -21,6 +21,8 @@ import {
   FolderGit2Icon,
   FolderIcon,
   GitBranchPlusIcon,
+  GlobeIcon,
+  LayersIcon,
   LifeBuoyIcon,
   LightbulbIcon,
   MessageSquareIcon,
@@ -33,7 +35,10 @@ import {
   PlugIcon,
   PlusIcon,
   SettingsIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
   TerminalIcon,
+  XIcon,
 } from 'lucide-react';
 
 import type {AppActionId, AppActions} from '@/app/app-actions';
@@ -44,6 +49,7 @@ import {
 } from '@/features/settings/settings-tabs';
 import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {NEW_ARTIFACT_SEARCH} from '@/lib/focus';
 import {local} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
 import {shortcutHint} from '@/lib/shortcuts';
@@ -242,10 +248,13 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       run: a.toggleVoice,
     });
 
+  const focusNewArtifactSearch = () =>
+    document.querySelector<HTMLElement>(NEW_ARTIFACT_SEARCH) ?? false;
+
   /** A row for one of the app's shared actions, which says itself whether it can run now and, if not, why. */
   const action = (
     id: AppActionId,
-    row: Pick<PaletteCommand, 'label' | 'icon' | 'keywords'>,
+    row: Pick<PaletteCommand, 'label' | 'icon' | 'keywords' | 'finalFocus'>,
   ): PaletteCommand => ({
     ...row,
     id,
@@ -281,6 +290,11 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Manage worktrees…',
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
+    }),
+    action('workspace-settings', {
+      label: 'Workspace settings',
+      icon: <SettingsIcon />,
+      keywords: 'project folders sources configure',
     }),
   );
 
@@ -448,6 +462,34 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   }
 
   actions.push(
+    action('new-tab', {
+      label: 'New artefact tab',
+      icon: <LayersIcon />,
+      keywords: 'artifact open file terminal page',
+      finalFocus: focusNewArtifactSearch,
+    }),
+    action('new-browser', {
+      label: 'New browser tab',
+      icon: <GlobeIcon />,
+      keywords: 'web page url site',
+    }),
+    action('close-tab', {
+      label: 'Close tab',
+      icon: <XIcon />,
+      keywords: 'file page browser terminal',
+    }),
+    action('split-right', {
+      label: 'Split right',
+      icon: <SquareSplitHorizontalIcon />,
+      keywords: 'pane side by side columns vertical',
+      finalFocus: focusNewArtifactSearch,
+    }),
+    action('split-down', {
+      label: 'Split down',
+      icon: <SquareSplitVerticalIcon />,
+      keywords: 'pane below rows horizontal',
+      finalFocus: focusNewArtifactSearch,
+    }),
     action('next-tab', {
       label: 'Next tab',
       icon: <ArrowRightIcon />,
@@ -559,6 +601,14 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     meta: shortcutHint('toggle-sidebar'),
     run: a.toggleSidebar,
   });
+
+  actions.push(
+    action('toggle-panel', {
+      label: 'Toggle side panel',
+      icon: <PanelRightIcon />,
+      keywords: 'show hide right files changes requests',
+    }),
+  );
 
   const {panelDock, setPanelDock} = a;
 
