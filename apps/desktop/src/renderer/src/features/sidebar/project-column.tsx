@@ -108,6 +108,7 @@ import {
   type FolderSection,
 } from './project-folder';
 import {
+  appendListedThreads,
   cloudFallbackThreads,
   groupPlaces,
   hasProjectCloudGit,
@@ -445,14 +446,10 @@ export const ProjectColumn = memo(function ProjectColumn({
       },
     );
 
-    if (!closedListed) return listed;
-    // The shared Closed section sits under the folders, and says itself which of its rows are in view.
-    const byId = new Map(threads.map(t => [t.id, t]));
+    if (plain) return listed;
 
-    return [
-      ...listed,
-      ...closedListed.split('\n').flatMap(id => byId.get(id) ?? []),
-    ];
+    // The shared Closed section sits under the folders, and says itself which of its rows are in view.
+    return appendListedThreads(listed, closedListed, threads);
   }, [
     closedIds,
     closedListed,

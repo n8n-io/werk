@@ -296,9 +296,17 @@ export function PlaceTree({
   );
 
   const noteListed = useCallback((place: string, ids: string) => {
-    setListedBy(prev =>
-      prev.get(place) === ids ? prev : new Map(prev).set(place, ids),
-    );
+    setListedBy(prev => {
+      if (!ids) {
+        if (!prev.has(place)) return prev;
+        const next = new Map(prev);
+        next.delete(place);
+
+        return next;
+      }
+
+      return prev.get(place) === ids ? prev : new Map(prev).set(place, ids);
+    });
   }, []);
 
   const finishedKey = `${pl}:closed-open`;
@@ -1293,9 +1301,11 @@ export function PlaceTree({
       ? `Its ${totalThreads === 1 ? 'thread is' : `${totalThreads} threads are`} archived. `
       : '';
 
+    const scope = closedOnly ? ' across all projects' : '';
+
     if (
       !confirm(
-        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
+        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}${scope}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
       )
     )
       return;
@@ -1448,6 +1458,13 @@ export function PlaceTree({
               </ContextMenuTrigger>
               <ContextMenuContent>
                 <HideClosedItem workspaceId={project.id} />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={cleanupAllFinished}
+                >
+                  <TrashIcon size={13} />
+                  Delete all
+                </DropdownMenuItem>
               </ContextMenuContent>
             </ContextMenu>
             {shownFinishedEntries.length > 0 && (

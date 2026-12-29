@@ -60,3 +60,88 @@ test('a partly answered batch counts only the commands still waiting', () => {
   assert.match(last, />1 command waiting</);
   assert.match(last, />2 answered</);
 });
+
+test('mixed and single-server MCP batches name the subject with singular and plural counts', () => {
+  const render = (items: Approval[]) =>
+    renderToStaticMarkup(
+      createElement(ApprovalBatchCard, {items, onAnswer: async () => {}}),
+    );
+
+  const mixed = render([
+    {
+      kind: 'approval',
+      id: '0',
+      callId: 'c0',
+      status: 'pending',
+      action: {kind: 'exec', command: 'ls'},
+    },
+    {
+      kind: 'approval',
+      id: '1',
+      callId: 'c1',
+      status: 'pending',
+      action: {kind: 'write', path: 'a.txt', preview: 'hello'},
+    },
+  ]);
+
+  assert.match(mixed, />2 approvals waiting</);
+
+  const mixedOneLeft = render([
+    {
+      kind: 'approval',
+      id: '0',
+      callId: 'c0',
+      status: 'approved',
+      action: {kind: 'exec', command: 'ls'},
+    },
+    {
+      kind: 'approval',
+      id: '1',
+      callId: 'c1',
+      status: 'pending',
+      action: {kind: 'write', path: 'a.txt', preview: 'hello'},
+    },
+  ]);
+
+  assert.match(mixedOneLeft, />1 approval waiting</);
+  assert.match(mixedOneLeft, />1 answered</);
+
+  const sameServer = render([
+    {
+      kind: 'approval',
+      id: '0',
+      callId: 'c0',
+      status: 'pending',
+      action: {kind: 'mcp', server: 'github', tool: 'create_issue', input: {}},
+    },
+    {
+      kind: 'approval',
+      id: '1',
+      callId: 'c1',
+      status: 'pending',
+      action: {kind: 'mcp', server: 'github', tool: 'add_comment', input: {}},
+    },
+  ]);
+
+  assert.match(sameServer, />2 actions from github</);
+
+  const sameToolOneLeft = render([
+    {
+      kind: 'approval',
+      id: '0',
+      callId: 'c0',
+      status: 'approved',
+      action: {kind: 'mcp', server: 'github', tool: 'create_issue', input: {}},
+    },
+    {
+      kind: 'approval',
+      id: '1',
+      callId: 'c1',
+      status: 'pending',
+      action: {kind: 'mcp', server: 'github', tool: 'create_issue', input: {}},
+    },
+  ]);
+
+  assert.match(sameToolOneLeft, />1 create_issue call from github</);
+  assert.match(sameToolOneLeft, />1 answered</);
+});

@@ -2302,3 +2302,32 @@ test('worktree and side panel tools pass on why the app says no, not a guess of 
       action,
     );
 });
+
+test('set_panel_tab trims panel_tab and forwards bot panel tabs', async () => {
+  const seen: Array<{action: string; panelTab?: string}> = [];
+  const {bridge} = makeBridge(makeSnapshot());
+
+  bridge.controlUi = opts => {
+    seen.push({action: opts.action, panelTab: opts.panelTab});
+  };
+
+  const trimmed = await executeVoiceTool(
+    'control_ui',
+    {action: 'set_panel_tab', panel_tab: '  folders  '},
+    bridge,
+  );
+
+  assert.equal(trimmed.ok, true);
+  assert.equal(trimmed.summary, 'Opened folders panel');
+
+  await executeVoiceTool(
+    'control_ui',
+    {action: 'set_panel_tab', panel_tab: '   '},
+    bridge,
+  );
+
+  assert.deepEqual(seen, [
+    {action: 'set_panel_tab', panelTab: 'folders'},
+    {action: 'set_panel_tab', panelTab: undefined},
+  ]);
+});

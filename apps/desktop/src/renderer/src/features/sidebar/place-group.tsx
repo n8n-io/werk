@@ -192,6 +192,10 @@ export function PlaceGroup({
 
   useEffect(() => {
     onListed?.(place, onScreen);
+
+    return () => {
+      onListed?.(place, '');
+    };
   }, [onListed, place, onScreen]);
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.

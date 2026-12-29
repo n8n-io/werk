@@ -43,7 +43,6 @@ import {
   registerManageWorktrees,
   registerNewWorktree,
 } from './new-worktree-request';
-import {worktreeFinished} from './place-format';
 import {
   CloudSetupPlace,
   type Creating,
@@ -60,11 +59,14 @@ import {
 import {
   cloudFallbackThreads,
   cloudSidebarView,
+  finishedWorktreeIds,
   groupDraftPlace,
   hasProjectCloudGit,
   homePlacement,
   withoutWorktrees,
 } from './project-places';
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
 import {ProjectThreadRow} from './project-thread-row';
 import {StatusGroupedTree} from './status-grouped-tree';
 import {useGitActions} from './use-git-actions';
@@ -654,20 +656,14 @@ export function ProjectThreads({
   const targetPrs = targetPlacement === 'local' ? localPrs : cloudPrs;
 
   const closedKey = sharedClosed
-    ? project.worktrees
-        .filter(
-          w =>
-            (w.placement ?? 'local') === targetPlacement &&
-            !hiddenIds.has(w.id) &&
-            worktreeFinished(
-              w,
-              targetStatus?.worktrees[w.id],
-              targetPrs[w.id],
-              threads.some(t => t.worktreeId === w.id),
-            ) !== null,
-        )
-        .map(w => w.id)
-        .join('\n')
+    ? finishedWorktreeIds(
+        project.worktrees,
+        targetStatus,
+        targetPrs,
+        threads,
+        targetPlacement,
+        hiddenIds,
+      ).join('\n')
     : '';
 
   const closedIds = useMemo(
@@ -691,6 +687,14 @@ export function ProjectThreads({
   useEffect(() => {
     onClosedListed?.(shownInClosed);
   }, [shownInClosed, onClosedListed]);
+
+  useEffect(
+    () => () => {
+      onClosedChange?.(EMPTY_SET);
+      onClosedListed?.('');
+    },
+    [onClosedChange, onClosedListed],
+  );
 
   const reveal = folders?.reveal;
   const activeThreadId = active ? workspace.activeThreadId : null;
@@ -872,33 +876,33 @@ export function ProjectThreads({
       <WorkspaceIssuesContext.Provider value={issues}>
         <div aria-busy={busy}>
           {projectsOn ? (
-            <>
-              <ProjectFolders
-                project={project}
-                sections={folderSections}
-                folders={folders}
-                onNewThread={onNewThread}
-                worktrees
-                canWorktree={canWorktree}
-                after={() =>
-                  sharedClosed && (
-                    // Its rows read like the folders' rows above them.
-                    <div className="project-tree px-1">
-                      {renderTree(
-                        {
-                          group: defaultGroup,
-                          visibleWorktrees: project.worktrees,
-                          visibleThreads: threads,
-                        },
-                        true,
-                      )}
-                    </div>
-                  )
-                }
-              >
-                {section => renderTree(section)}
-              </ProjectFolders>
-            </>
+            <ProjectFolders
+              project={project}
+              sections={folderSections}
+              folders={folders}
+              onNewThread={onNewThread}
+              worktrees
+              canWorktree={canWorktree}
+              after={() =>
+                sharedClosed && (
+                  // Its rows read like the folders' rows above them.
+                  <div className="project-tree px-1">
+                    {renderTree(
+                      {
+                        group: defaultGroup,
+                        visibleWorktrees: project.worktrees.filter(w =>
+                          closedIds.has(w.id),
+                        ),
+                        visibleThreads: threads,
+                      },
+                      true,
+                    )}
+                  </div>
+                )
+              }
+            >
+              {section => renderTree(section)}
+            </ProjectFolders>
           ) : (
             sections[0] && renderTree(sections[0])
           )}

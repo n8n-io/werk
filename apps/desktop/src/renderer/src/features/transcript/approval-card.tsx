@@ -29,7 +29,6 @@ import {
   approvalReply,
   initialPicks,
 } from './approval-answers';
-import {approvalBatchTitle} from './approval-batch-title';
 import type {Answer, Item} from './transcript-reducer';
 
 /**
@@ -432,6 +431,24 @@ function compactMcpArgs(input: unknown): string | null {
   }
 
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** The batch card's title. `waiting` counts only the approvals still to be answered, not the ones already settled. */
+function approvalBatchTitle(
+  waiting: number,
+  {
+    server,
+    tool,
+    commands,
+  }: {server?: string | null; tool?: string | null; commands: boolean},
+): string {
+  const count = (noun: string) =>
+    `${waiting} ${noun}${waiting === 1 ? '' : 's'}`;
+
+  if (server && tool) return `${count(`${tool} call`)} from ${server}`;
+  if (server) return `${count('action')} from ${server}`;
+
+  return `${count(commands ? 'command' : 'approval')} waiting`;
 }
 
 /** Grouped card for 2+ concurrent pending approvals, with per-item inspection and batch actions. */

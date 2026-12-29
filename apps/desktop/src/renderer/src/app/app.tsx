@@ -5380,7 +5380,14 @@ export function App() {
       activeBot: openBotOf ? {id: openBotOf.id, name: openBotOf.name} : null,
       sidebarOpen: columnShown,
       panelOpen: frontPanel?.open ?? false,
-      panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
+      panelTab:
+        !panelAllowed && requestsAllowed
+          ? isModPanelTab(activeBotPanelTab)
+            ? 'requests'
+            : activeBotPanelTab
+          : isModPanelTab(activePanelTab)
+            ? 'changes'
+            : activePanelTab,
       panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,

@@ -6,7 +6,9 @@ export type VoicePanelTab =
   | 'ports'
   | 'scripts'
   | 'schedules'
-  | 'issue';
+  | 'issue'
+  | 'requests'
+  | 'folders';
 
 export type VoiceSettingsTab =
   | 'editor'
