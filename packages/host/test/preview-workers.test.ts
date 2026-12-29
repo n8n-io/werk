@@ -98,6 +98,9 @@ const handler = previewHandler(
   () => stage.dir,
 );
 
+/** A route of the app's own that would answer anyone, so only the sandbox keeps a worker from it. */
+let appHits = 0;
+
 const app = createServer((req, res) => {
   void (async () => {
     const url = `http://${req.headers.host}${req.url}`;
@@ -115,6 +118,15 @@ const app = createServer((req, res) => {
         `<iframe sandbox="allow-scripts allow-forms" src="${src}"></iframe>
 <script>window.errors = []; onmessage = e => e.data.type === 'error' && errors.push(e.data.message);</script>`,
       );
+
+      return;
+    }
+
+    if (req.url === '/api/x') {
+      appHits += 1;
+      res.setHeader('access-control-allow-origin', '*');
+      res.setHeader('content-type', 'text/javascript');
+      res.end('export default 1');
 
       return;
     }
@@ -234,16 +246,30 @@ for (const type of [chromium, firefox, webkit]) {
     await t.test(
       'they reach no more than the page: no network, no app',
       async () => {
+        // import() and a worker from a blob keep the address as given; the page's workers have theirs resolved in the preview.
         write(
           'assets/reach.js',
-          `const tries = [${JSON.stringify(outsideUrl)}, ${JSON.stringify(appUrl)} + '/_preview.js', ${JSON.stringify(appUrl)} + '/api/x']
-  .map(url => fetch(url).then(r => r.ok ? 'reached' : 'blocked', () => 'blocked'));
+          `const urls = [${JSON.stringify(outsideUrl)}, ${JSON.stringify(appUrl)} + '/api/x'];
+const plain = \`onmessage = e => fetch(e.data).then(() => postMessage('reached'), () => postMessage('blocked'))\`;
+const viaBlob = url => new Promise(resolve => {
+  const worker = new Worker(URL.createObjectURL(new Blob([plain])));
+  worker.onmessage = e => resolve(e.data);
+  worker.postMessage(url);
+});
+const tries = urls.flatMap(url => [import(url).then(() => 'reached', () => 'blocked'), viaBlob(url)]);
 Promise.all(tries).then(r => postMessage([self.origin, ...r].join()));`,
         );
 
+        // The route does answer, and is counted, when nothing stands in the way.
+        appHits = 0;
+        assert.equal((await fetch(`${appUrl}/api/x`)).status, 200);
+        assert.equal(appHits, 1);
+        appHits = 0;
+        outsideHits = 0;
+
         for (const options of ['{}', '{type: "module"}']) {
           const reach = await run(ask('assets/reach.js', options));
-          assert.equal(reach.value, 'null,blocked,blocked,blocked');
+          assert.equal(reach.value, 'null,blocked,blocked,blocked,blocked');
 
           // Firefox says nothing when a module worker's script doesn't load.
           const {value} = await run(
@@ -255,6 +281,7 @@ Promise.all(tries).then(r => postMessage([self.origin, ...r].join()));`,
         }
 
         assert.equal(outsideHits, 0);
+        assert.equal(appHits, 0);
       },
     );
 
@@ -305,6 +332,70 @@ onmessage = async e => {
         }
       },
     );
+
+    await t.test('early messages arrive one at a time, in order', async () => {
+      write(
+        'assets/sequence.js',
+        `const next = () => new Promise(resolve => addEventListener('message', e => resolve(e.data), {once: true}));
+const got = [];
+while (got.at(-1) !== 'end') got.push(await next());
+postMessage(got.join());`,
+      );
+
+      const {value} = await run(`new Promise(resolve => {
+  const worker = new Worker('assets/sequence.js', {type: 'module'});
+  worker.onmessage = e => resolve(e.data);
+  for (let i = 0; i < 20; i++) worker.postMessage(i);
+  worker.postMessage('end');
+  setTimeout(resolve, 3000, 'hung');
+})`);
+
+      assert.equal(value, [...Array(20).keys(), 'end'].join());
+
+      write(
+        'assets/order.js',
+        `const got = [];
+onmessage = e => { if (e.data === 'end') postMessage(got.join()); else got.push(e.data); };`,
+      );
+
+      // Sent before, while and after the script starts listening.
+      const order = await run(`new Promise(resolve => {
+  const worker = new Worker('assets/order.js', {type: 'module'});
+  worker.onmessage = e => resolve(e.data);
+  let i = 0;
+  const send = () => {
+    for (let n = 0; n < 5; n++) worker.postMessage(i++);
+    if (i < 500) setTimeout(send, 1); else worker.postMessage('end');
+  };
+  send();
+  setTimeout(resolve, 5000, 'hung');
+})`);
+
+      assert.equal(order.value, [...Array(500).keys()].join());
+    });
+
+    await t.test('starting a script again keeps no more blobs', async () => {
+      const {value} = await run(`(async () => {
+  let made = 0;
+  const create = URL.createObjectURL;
+  URL.createObjectURL = blob => (made++, create.call(URL, blob));
+  const answers = [];
+  for (let i = 0; i < 5; i++) {
+    answers.push(await new Promise((resolve, reject) => {
+      const worker = new Worker('assets/module.js', {type: 'module'});
+      worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+      worker.onerror = e => reject(new Error(e.message));
+      worker.postMessage(i);
+    }));
+  }
+  return [made, ...answers].join(' ');
+})()`);
+
+      assert.equal(
+        value,
+        '1 0,dep,true 1,dep,true 2,dep,true 3,dep,true 4,dep,true',
+      );
+    });
 
     await t.test('a mod’s page starts one by a root path', async () => {
       const {value} = await inFrame(

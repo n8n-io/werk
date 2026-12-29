@@ -49,11 +49,17 @@ export const WORKER_BRIDGE = `(() => {
     }
 
     if (!NativeWorker) return;
+    // One blob for each script, however often it's started: revoking them could race with the browser fetching one.
+    const loaders = new Map();
     const start = (url, module) => {
+      const key = module + " " + url;
+      if (loaders.has(key)) return loaders.get(key);
       const setup = "(" + install + ")(self, " + quote(url) + ");";
       const load = module ? importModule : importClassic;
       const source = setup + "\\n(" + load + ")(" + quote(url) + ", " + quote("The web worker " + label(url) + " didn't start: ") + ", " + label + ");";
-      return NativeURL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+      const loader = NativeURL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+      loaders.set(key, loader);
+      return loader;
     };
     const importClassic = (url, failed, label) => {
       try {
@@ -66,19 +72,37 @@ export const WORKER_BRIDGE = `(() => {
     // listens (it may wait for one before it finishes) or is done.
     const importModule = (url, failed, label) => {
       const held = [];
+      let replayed;
       const hold = (e) => {
+        if (e === replayed) return;
         e.stopImmediatePropagation();
         held.push(e);
       };
       const listen = self.addEventListener;
       listen.call(self, "message", hold);
+      // Each in a task of its own, as the browser would, so the script can listen anew between two. Those that arrive
+      // meanwhile wait their turn. A channel's tasks aren't slowed down like repeated timeouts.
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        const next = held.shift();
+        if (!next) {
+          self.removeEventListener("message", hold);
+          port1.close();
+          return;
+        }
+        port2.postMessage(0);
+        replayed = new MessageEvent("message", { data: next.data, ports: [...next.ports] });
+        self.dispatchEvent(replayed);
+      };
+      let released = false;
       const release = () => {
-        self.removeEventListener("message", hold);
-        for (const { data, ports } of held.splice(0)) self.dispatchEvent(new MessageEvent("message", { data, ports: [...ports] }));
+        if (released) return;
+        released = true;
+        port2.postMessage(0);
       };
       self.addEventListener = (type, ...rest) => {
         listen.call(self, type, ...rest);
-        if (type === "message") setTimeout(release);
+        if (type === "message") release();
       };
       let owner = self;
       while (owner && !Object.getOwnPropertyDescriptor(owner, "onmessage")) owner = Object.getPrototypeOf(owner);
@@ -90,7 +114,7 @@ export const WORKER_BRIDGE = `(() => {
           get: () => native.get.call(self),
           set: (handler) => {
             native.set.call(self, handler);
-            setTimeout(release);
+            release();
           },
         });
       import(url).then(release, (err) =>
