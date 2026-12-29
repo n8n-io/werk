@@ -136,11 +136,13 @@ import {
 } from './transcript-reducer';
 import {useLearned} from './use-learned';
 import {
+  didPrepend,
   firstVisibleTurn,
   type FollowEnd,
   KEEP_PLACE_BUFFER,
   type Place,
   places,
+  type PrependSnapshot,
   turnEl,
   useFollowEnd,
   useKeepPlace,
@@ -771,6 +773,15 @@ export function TranscriptView({
     onUnfollow,
   );
 
+  const jumpBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Never leave focus on the pill once it hides (aria-hidden + tabIndex=-1).
+  useEffect(() => {
+    if (!away && document.activeElement === jumpBtnRef.current) {
+      jumpBtnRef.current?.blur();
+    }
+  }, [away]);
+
   const observeTurn = useTurnObserver(follow, threadId);
 
   const [pendingTurn, setPendingTurn] = useState<{
@@ -1046,11 +1057,7 @@ export function TranscriptView({
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
   const prevHidden = useRef({threadId, hidden, segCount: segments.length});
-  const prepending = useRef<{
-    threadId: string | null;
-    prevCount: number;
-    prevHeight: number;
-  } | null>(null);
+  const prepending = useRef<PrependSnapshot | null>(null);
 
   const captureAnchor = useCallback(() => {
     if (follow.following()) {
@@ -1091,6 +1098,8 @@ export function TranscriptView({
     prepending.current = {
       threadId: requestThreadId,
       prevCount: segments.length,
+      prevItemCount: items.length,
+      prevFirstItemId: items[0]?.id,
       prevHeight: scroller?.scrollHeight ?? 0,
     };
 
@@ -1114,6 +1123,7 @@ export function TranscriptView({
     follow,
     threadId,
     segments.length,
+    items,
   ]);
 
   // Runs before the follow/anchor layout effect below so a saved place holds following before paint.
@@ -1132,13 +1142,13 @@ export function TranscriptView({
   // When earlier events are prepended from the host, mount up to a page of the newly arrived turns right away.
   useLayoutEffect(() => {
     const p = prepending.current;
-    if (!p || p.threadId !== threadId) return;
-    const added = segments.length - p.prevCount;
+    if (!didPrepend(p, threadId, items.length, items[0]?.id)) return;
+    const added = segments.length - p!.prevCount;
 
     if (added > 0) {
       setShown(n => n + Math.min(added, TURNS_SHOWN));
     }
-  }, [threadId, segments.length]);
+  }, [threadId, segments.length, items]);
 
   // Keeps the viewport pinned to the bottom when following, or anchored to the same turn when earlier turns prepend or unload above.
   useLayoutEffect(() => {
@@ -1158,9 +1168,7 @@ export function TranscriptView({
       liveAnchor.current = null;
 
       if (
-        prepending.current &&
-        prepending.current.threadId === threadId &&
-        segments.length > prepending.current.prevCount
+        didPrepend(prepending.current, threadId, items.length, items[0]?.id)
       ) {
         prepending.current = null;
       }
@@ -1183,10 +1191,12 @@ export function TranscriptView({
       return;
     }
 
-    const prepended =
-      prepending.current &&
-      prepending.current.threadId === threadId &&
-      segments.length > prepending.current.prevCount;
+    const prepended = didPrepend(
+      prepending.current,
+      threadId,
+      items.length,
+      items[0]?.id,
+    );
 
     if (prev.threadId === threadId && (hidden !== prev.hidden || prepended)) {
       const prevHeight = prepended
@@ -1591,9 +1601,11 @@ export function TranscriptView({
                                               endEl={endEl}
                                               onJump={jumpToTurn}
                                             />
-                                            {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}
+                                            {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight.
+                                                Hidden state scales inward (never translates downward) so the transform never extends scrollHeight. */}
                                             <div className="pointer-events-none sticky bottom-3 z-20 flex h-0 items-end justify-center overflow-visible">
                                               <button
+                                                ref={jumpBtnRef}
                                                 type="button"
                                                 tabIndex={away ? 0 : -1}
                                                 aria-hidden={!away}
@@ -1602,12 +1614,15 @@ export function TranscriptView({
                                                     ? 'Follow latest'
                                                     : 'Jump to latest'
                                                 }
-                                                onClick={follow.jumpToEnd}
+                                                onClick={e => {
+                                                  e.currentTarget.blur();
+                                                  follow.jumpToEnd();
+                                                }}
                                                 className={cn(
                                                   'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-[opacity,transform,background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover active:scale-95',
                                                   away
-                                                    ? 'pointer-events-auto translate-y-0 opacity-100'
-                                                    : 'pointer-events-none translate-y-2 opacity-0',
+                                                    ? 'pointer-events-auto scale-100 opacity-100'
+                                                    : 'pointer-events-none scale-95 opacity-0',
                                                 )}
                                               >
                                                 <ArrowDownIcon size={13} />

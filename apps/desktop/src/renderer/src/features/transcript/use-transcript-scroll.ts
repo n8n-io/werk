@@ -12,6 +12,33 @@ export interface Place {
   offset: number;
 }
 
+/** Snapshot taken before fetching an earlier page of events from the host, so layout can compensate scrollTop. */
+export interface PrependSnapshot {
+  threadId: string | null;
+  prevCount: number;
+  prevItemCount: number;
+  prevFirstItemId: string | undefined;
+  prevHeight: number;
+}
+
+/**
+ * Whether earlier items were prepended at the front of the transcript since `pending` was captured.
+ * Checks the leading item id rather than segment count alone, so prepending into a split leading turn
+ * still compensates scrollTop, while new items appended at the end mid-fetch do not consume it early.
+ */
+export function didPrepend(
+  pending: PrependSnapshot | null,
+  threadId: string | null,
+  itemCount: number,
+  firstItemId: string | undefined,
+): boolean {
+  if (!pending || pending.threadId !== threadId) return false;
+
+  return (
+    itemCount > pending.prevItemCount && firstItemId !== pending.prevFirstItemId
+  );
+}
+
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
 export const places = new Map<string, Place>();
 
@@ -47,10 +74,11 @@ export function firstVisibleTurn(
   scroller: Element,
 ): Place | null {
   const top = viewTop(scroller);
-  const rows =
+  const rows = Array.from(
     endEl?.parentElement?.querySelectorAll<HTMLElement>(
       ':scope > [data-turn]',
-    ) ?? [];
+    ) ?? [],
+  );
 
   for (const row of rows) {
     const box = row.getBoundingClientRect();
