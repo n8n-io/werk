@@ -242,6 +242,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@pydantic/monty':
+        specifier: 1.7.0
+        version: 1.7.0
       '@vscode/ripgrep':
         specifier: ^1.18.0
         version: 1.18.0
@@ -251,6 +254,9 @@ importers:
       embedded-postgres:
         specifier: 17.12.0-beta.19
         version: 17.12.0-beta.19
+      luau-web:
+        specifier: 1.5.1
+        version: 1.5.1
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0

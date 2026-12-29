@@ -14,6 +14,8 @@ files:
   - out/renderer/**
   - '!out/**/*.map'
   - '!**/node_modules/**/*.map'
+  # Monty uses a native subprocess, not its browser WASM backend.
+  - '!**/node_modules/@pydantic/monty/dist/worker/**'
   - resources/**
   # The `werk` launcher ships once, as a plain file in Resources/bin (mac.extraResources).
   - '!resources/bin/**'
@@ -37,6 +39,8 @@ extraResources:
     to: THIRD_PARTY_NOTICES.txt
 # node-pty, embedded-postgres, @vscode/ripgrep and sharp's native module must live outside app.asar.
 asarUnpack:
+  - '**/node_modules/@pydantic/monty-*/**'
+  - '**/node_modules/luau-web/**'
   - '**/node_modules/node-pty/**'
   - '**/node_modules/embedded-postgres/**'
   - '**/node_modules/@embedded-postgres/**'

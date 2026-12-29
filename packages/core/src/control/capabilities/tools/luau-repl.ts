@@ -11,7 +11,10 @@ function runtime() {
     typeof __filename === 'string' ? __filename : import.meta.url,
   );
 
-  return pathToFileURL(load.resolve('luau-web')).href;
+  // The Node worker imports WASM glue from the real filesystem.
+  return pathToFileURL(
+    load.resolve('luau-web').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'),
+  ).href;
 }
 
 export function luauAvailable(): boolean {

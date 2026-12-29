@@ -5,7 +5,6 @@ import {lookup, type Reads, type ReplMetrics} from './repl-reads.ts';
 // Only trust snapshots produced here. Never put interpreter bytes in JS-visible state.
 const snapshots = new WeakMap<object, Uint8Array>();
 
-// Development experiment: the native worker is not shipped in release installers.
 function resolveRuntime() {
   const load = createRequire(
     typeof __filename === 'string' ? __filename : import.meta.url,
@@ -33,7 +32,11 @@ function resolveRuntime() {
     `@pydantic/monty-${process.platform}-${process.arch}${suffix}/${exe}`,
   );
 
-  return {monty, binaryPath};
+  // The native pool spawns the worker outside Electron’s virtual filesystem.
+  return {
+    monty,
+    binaryPath: binaryPath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'),
+  };
 }
 
 let resolvedRuntime: ReturnType<typeof resolveRuntime> | undefined;

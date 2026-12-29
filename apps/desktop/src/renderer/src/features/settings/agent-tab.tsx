@@ -45,8 +45,8 @@ import {useProjects} from './use-projects';
 
 const SCRIPT_RUNTIMES: Record<ScriptRuntime, string> = {
   javascript: 'JavaScript',
-  python: 'Python',
-  luau: 'Luau',
+  python: 'Python (experimental)',
+  luau: 'Luau (experimental)',
 };
 
 const START_IN = [
@@ -474,28 +474,26 @@ export function AgentTab({
         hint="How the agent handles each message you send."
       >
         <SettingsCard>
-          {import.meta.env.DEV && (
-            <SettingsRow
+          <SettingsRow
+            title="Script runtime"
+            description="JavaScript is the default. Python and Luau are for read-only workspace exploration. Applies across projects from the next turn."
+          >
+            <SettingsSelect
               title="Script runtime"
-              description="Language the agent uses to explore workspaces. Applies across projects from the next turn."
-            >
-              <SettingsSelect
-                title="Script runtime"
-                aria-label="Script runtime"
-                label={SCRIPT_RUNTIMES[scriptRuntime]}
-                value={scriptRuntime}
-                onValueChange={value =>
-                  void onSave({scriptRuntime: value as ScriptRuntime})
-                }
-                options={Object.entries(SCRIPT_RUNTIMES).map(
-                  ([value, label]) => ({
-                    value,
-                    label,
-                  }),
-                )}
-              />
-            </SettingsRow>
-          )}
+              aria-label="Script runtime"
+              label={SCRIPT_RUNTIMES[scriptRuntime]}
+              value={scriptRuntime}
+              onValueChange={value =>
+                void onSave({scriptRuntime: value as ScriptRuntime})
+              }
+              options={Object.entries(SCRIPT_RUNTIMES).map(
+                ([value, label]) => ({
+                  value,
+                  label,
+                }),
+              )}
+            />
+          </SettingsRow>
           <SettingsRow
             title="Message while the agent is working"
             description={
