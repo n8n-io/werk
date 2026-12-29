@@ -758,7 +758,7 @@ export function FileView({
         {html &&
           (file?.type === 'html' || file?.type === 'text') &&
           !comparing &&
-          !dirty && (
+          !draft && (
             <Segmented
               options={[
                 {value: 'rendered', label: 'Preview'},
