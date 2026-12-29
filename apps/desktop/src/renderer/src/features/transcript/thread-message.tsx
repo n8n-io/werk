@@ -145,11 +145,7 @@ export function ThreadMessage({
               className={cn('order-1', collapsed && 'overflow-hidden')}
               style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
             >
-              <div
-                ref={contentRef}
-                data-quote={itemId ? 'message' : undefined}
-                data-quote-item={itemId}
-              >
+              <div ref={contentRef}>
                 <Markdown text={text} />
               </div>
             </div>
