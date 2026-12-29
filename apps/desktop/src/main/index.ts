@@ -15,6 +15,7 @@ import {
   HOST_FLAG_DEFAULTS,
   HostEvents,
   hostId,
+  installStdioEpipeGuard,
   isExpectedRpcError,
   type Place,
   stagedDir,
@@ -98,6 +99,9 @@ import {
 } from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, hiddenWindow, MainWindow} from './window';
+
+// Guard stdout/stderr against EPIPE when a parent terminal, launcher, or AppImage wrapper closes its pipe.
+installStdioEpipeGuard();
 
 // Keep all packaged Linux renderers sandboxed, even when a third-party launcher
 // supplies a Chromium sandbox override. Development and other platforms are unchanged.
