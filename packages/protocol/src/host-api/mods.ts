@@ -313,7 +313,8 @@ export type ModSlotKind = z.infer<typeof ModSlotKind>;
 export const ModSetSlotLabelInput = z.object({
   modId: ModId,
   kind: ModSlotKind,
-  slotId: z.string().min(1).max(64),
+  /** As long as the IDs mods register slots with. */
+  slotId: z.string().min(1).max(80),
   /** The name to show on this machine; null goes back to the mod's, absent leaves it. Pills have none: their text is the mod's live status. */
   title: z.string().max(40).nullable().optional(),
   /** A Lucide icon's kebab-case name; null goes back to the mod's, absent leaves it. */

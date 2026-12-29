@@ -37,23 +37,34 @@ export function ModSlotContextMenu({
   render: ReactElement;
   children?: ReactNode;
 }): ReactElement {
-  const {openModOverview} = useModUiContext();
-
   return (
     <ContextMenu>
       <ContextMenuTrigger render={render}>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-48">
-        <ContextMenuGroup>
-          <ContextMenuLabel>From the {slot.modName} mod</ContextMenuLabel>
-          {openModOverview && (
-            <ContextMenuItem onClick={() => openModOverview(slot.modId)}>
-              <PuzzleIcon size={13} />
-              Open mod settings
-            </ContextMenuItem>
-          )}
-        </ContextMenuGroup>
+        <ModSlotMenuItems slot={slot} />
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** Which mod added this, with a way to its settings: for a menu that already has items of its own, like the tab strip's. */
+export function ModSlotMenuItems({
+  slot,
+}: {
+  slot: Pick<ModSlotLabel, 'modId' | 'modName'>;
+}): ReactElement {
+  const {openModOverview} = useModUiContext();
+
+  return (
+    <ContextMenuGroup>
+      <ContextMenuLabel>From the {slot.modName} mod</ContextMenuLabel>
+      {openModOverview && (
+        <ContextMenuItem onClick={() => openModOverview(slot.modId)}>
+          <PuzzleIcon size={13} />
+          Open mod settings
+        </ContextMenuItem>
+      )}
+    </ContextMenuGroup>
   );
 }
 

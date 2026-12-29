@@ -857,7 +857,7 @@ const Rail = memo(function Rail({
             </RailButton>
           )}
           {visibleModRailPages.map(page => {
-            const Icon = modIcon(page.icon);
+            const Icon = modIcon(page);
             const isActive =
               view.kind === 'mod' &&
               view.modId === page.modId &&
@@ -1115,6 +1115,7 @@ function RailButton({
   const ariaLabel = [label, subtitle, pinned ? 'pinned' : null, status]
     .filter(Boolean)
     .join(' · ');
+
   // A caption can be cut off or shortened, so the tooltip keeps the full name then.
   const labelShown = showLabel && !tile && !caption;
   const tipLabel = labelShown ? subtitle : label;

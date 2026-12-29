@@ -104,7 +104,7 @@ export function ModIconPicker({
   const [page, setPage] = useState({needle, shown: PAGE});
   const shown = page.needle === needle ? page.shown : PAGE;
   const grid = useRef<HTMLDivElement>(null);
-  const current = modIcon(icon);
+  const current = modIcon(custom ? {icon, customIcon: icon} : icon);
 
   useEffect(() => {
     grid.current?.scrollTo({top: 0});

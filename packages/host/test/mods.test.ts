@@ -3855,7 +3855,7 @@ test('only pills can be hidden', async () => {
   await h.manager.stop();
 });
 
-test('a page or panel the mod stops adding loses its name and icon, while pills keep theirs', async () => {
+test('a page or panel the mod stops adding, or adds late, keeps its name and icon', async () => {
   const h = await createHarness();
   const dir = join(h.userDir, 'demo');
   mkdirSync(dir, {recursive: true});
@@ -3914,16 +3914,19 @@ test('a page or panel the mod stops adding loses its name and icon, while pills 
     hidden: true,
   });
 
-  // An update drops the rail page and the old panel, and sets its pill only later.
+  // An update drops the rail page and the old panel, and registers its main panel only after onStart has finished.
   host(
-    `ctx.ui.registerPanel({id: 'main', title: 'Palm', icon: 'tree-palm', renderHtml: () => '<p>y</p>'});`,
+    `setTimeout(() => ctx.ui.registerPanel({id: 'main', title: 'Palm', icon: 'tree-palm', renderHtml: () => '<p>y</p>'}), 20);`,
   );
 
   await h.manager.refresh();
+  await new Promise(r => setTimeout(r, 80));
 
   assert.deepEqual(Object.keys(h.store.record('demo')?.slots ?? {}).sort(), [
     'panel:main',
+    'panel:old',
     'pill:state',
+    'rail:page',
   ]);
 
   assert.equal(h.manager.uiSnapshot().panels[0]!.icon, 'sun');

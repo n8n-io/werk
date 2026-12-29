@@ -725,7 +725,7 @@ export function ModsTab({
   const renderModRow = (mod: ModView) => {
     const selected = mods.inspectorOpen && mods.selectedId === mod.id;
     const dimmed = paused || (!mod.enabled && mod.status !== 'error');
-    const RowIcon = modIcon(mod.icon);
+    const RowIcon = modIcon(mod);
     const modSlots = occupancy.byMod.get(mod.id) ?? [];
 
     return (

@@ -5417,7 +5417,6 @@ export class ModManager {
 
       active.starting = false;
       this.runtimeErrors.delete(item.id);
-      this.forgetMissingSlots(item.id, active);
       this.pushUi();
 
       if (active.tools.size > 0 || active.threadPromptExtenders.size > 0) {
@@ -5449,32 +5448,6 @@ export class ModManager {
       this.appendLog(item.id, 'error', 'host', `Failed to start: ${msg}`);
       console.error(`[mod:${item.id}] failed to start:`, err);
     }
-  }
-
-  /**
-   * Drops the user's names and icons for panels and rail pages the mod no longer registers once it has started,
-   * so a page removed in an update doesn't leave its rename behind. Pills come and go while a mod runs, so
-   * their icon and hidden setting stay.
-   */
-  private forgetMissingSlots(modId: string, active: ActiveMod): void {
-    const slots = this.store.record(modId)?.slots;
-    if (!slots) return;
-
-    const kept = Object.fromEntries(
-      Object.entries(slots).filter(([key]) => {
-        const [kind, ...rest] = key.split(':');
-        const id = rest.join(':');
-        if (kind === 'panel') return active.panels.has(id);
-        if (kind === 'rail') return active.railPages.has(id);
-
-        return true;
-      }),
-    );
-
-    if (Object.keys(kept).length === Object.keys(slots).length) return;
-    this.store.updateRecord(modId, {
-      slots: Object.keys(kept).length > 0 ? kept : undefined,
-    });
   }
 
   private async stopMod(modId: string): Promise<void> {

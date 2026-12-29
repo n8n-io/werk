@@ -10,6 +10,7 @@ import {Button} from '@/components/ui/button';
 import {ViewCard} from '@/features/views/view-card';
 import {host, local, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {lucideIcon} from '@/lib/lucide-icons';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 import {useOpenWebLink} from '@/lib/web-link-context';
@@ -510,14 +511,11 @@ export function ModSlotRenderer({
               <ViewCard
                 callId={`mod:${modId}:${slotId}`}
                 input={
-                  heading
-                    ? {
-                        ...result.view,
-                        ...(heading.title ? {title: heading.title} : {}),
-                        ...(heading.icon ? {icon: heading.icon} : {}),
-                      }
+                  heading?.title
+                    ? {...result.view, title: heading.title}
                     : result.view
                 }
+                icon={heading?.icon ? lucideIcon(heading.icon) : undefined}
                 onRpc={handleRpc}
               />
             </div>

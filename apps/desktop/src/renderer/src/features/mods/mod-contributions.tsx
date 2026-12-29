@@ -27,6 +27,12 @@ const PANEL_PLACES: Record<ModPanelWhen, string> = {
   git: 'Panel tab, in Git projects',
 };
 
+const ARTIFACT_PLACES: Record<ModPanelWhen, string> = {
+  always: 'Tab in the new tab menu',
+  thread: 'Tab in the new tab menu, in threads',
+  git: 'Tab in the new tab menu, in Git projects',
+};
+
 interface Row {
   key: string;
   label: string;
@@ -61,6 +67,16 @@ function rowsFor(modId: string, ui: ModUiSnapshot): Row[] {
       place: PANEL_PLACES[p.when ?? 'always'],
       icon: p.icon,
       slot: {kind: 'panel', ...p},
+    });
+  }
+
+  for (const a of ui.artifacts ?? []) {
+    if (a.modId !== modId) continue;
+    rows.push({
+      key: `artifact:${a.id}`,
+      label: a.title,
+      place: ARTIFACT_PLACES[a.when ?? 'always'],
+      icon: a.icon,
     });
   }
 
@@ -279,7 +295,7 @@ function ContributionRow({
         />
       ) : (
         <span className="flex size-6 shrink-0 items-center justify-center">
-          {createElement(modIcon(row.icon), {
+          {createElement(modIcon(row.slot ?? row.icon), {
             size: 14,
             className: 'text-muted-ink',
             'aria-hidden': true,

@@ -7730,7 +7730,7 @@ export function App() {
         }
       },
       modPanels: openableModPanels.map(p => {
-        const Icon = modIcon(p.icon);
+        const Icon = modIcon(p);
 
         return {
           id: `${p.modId}:${p.id}`,

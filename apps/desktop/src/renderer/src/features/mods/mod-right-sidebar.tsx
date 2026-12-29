@@ -518,7 +518,7 @@ export function ModRightSidebar({
     <div className="flex h-full min-h-0 flex-col bg-canvas">
       <div className="group/header flex items-center justify-between gap-2.5 pt-2.5 pr-2.5 pl-4">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline-soft bg-surface text-ink shadow-(--shadow-sm)">
-          {createElement(modIcon(mod.icon), {size: 16, 'aria-hidden': true})}
+          {createElement(modIcon(mod), {size: 16, 'aria-hidden': true})}
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="truncate type-small font-semibold text-ink">
