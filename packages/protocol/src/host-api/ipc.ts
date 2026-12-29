@@ -1843,6 +1843,10 @@ export const invokes = {
   modsSetSettings: returns<ModsView>()(z.tuple([ModSetSettingsInput])),
   /** Delivers the user's answer to an interactive mod prompt (confirm, pick, or prompt). */
   modsPromptRespond: returns()(z.tuple([ModPromptResponseInput])),
+  /** Notices no window has shown yet, as it was closed when the mod sent them. */
+  modsHeldNotices: returns<ModUiEffect[]>()(none),
+  /** The window shows these notices now, so the host stops keeping them. */
+  modsNoticesShown: returns()(z.tuple([z.array(z.string().max(120)).max(50)])),
   /** Deletes a mod's folder from disk and unloads it. */
   modsRemove: returns<ModsView>()(z.tuple([ModId])),
   /** Pauses or resumes all active mods without changing their individual switches. */

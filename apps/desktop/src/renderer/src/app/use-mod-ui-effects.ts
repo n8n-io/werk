@@ -18,6 +18,51 @@ const TONE_MAP: Record<ModNotifyTone, NoticeTone> = {
   error: 'error',
 };
 
+/** Shows a mod's notice, and tells the host so when it kept the notice for a window to show. */
+function showModNotice(effect: Extract<ModUiEffect, {kind: 'notify'}>): void {
+  const ownId = effect.id ?? effect.heldId;
+  const noticeId = ownId ? `mod:${effect.modId}:${ownId}` : undefined;
+
+  const action = effect.action;
+  showNotice({
+    ...(noticeId ? {id: noticeId} : {}),
+    tone: TONE_MAP[effect.tone] ?? 'info',
+    title: effect.title,
+    ...(effect.detail ? {lines: [effect.detail]} : {}),
+    ...(effect.durationMs ? {duration: effect.durationMs} : {}),
+    ...(effect.heldId ? {waitForFocus: true} : {}),
+    ...(action
+      ? {
+          actions: [
+            {
+              label: action.label,
+              primary: true,
+              onClick: () => {
+                if (noticeId) dismissNotice(noticeId);
+                void host
+                  .modsRpc({
+                    id: effect.modId,
+                    method: action.rpcMethod,
+                    payload: action.rpcPayload,
+                  })
+                  .catch((err: unknown) => {
+                    showNotice({
+                      tone: 'error',
+                      title: `${effect.modName}: action failed`,
+                      lines: [err instanceof Error ? err.message : String(err)],
+                    });
+                  });
+              },
+            },
+          ],
+        }
+      : {}),
+  });
+
+  if (effect.heldId)
+    void host.modsNoticesShown([effect.heldId]).catch(() => {});
+}
+
 export interface ModUiEffectsHandlers {
   openThread: (threadId: string) => void;
   openFile: (path: string, line?: number) => void;
@@ -57,47 +102,7 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
   useEffect(() => {
     const offEffect = host.onModUiEffect((effect: ModUiEffect) => {
       if (effect.kind === 'notify') {
-        const noticeId = effect.id
-          ? `mod:${effect.modId}:${effect.id}`
-          : undefined;
-
-        const action = effect.action;
-        showNotice({
-          ...(noticeId ? {id: noticeId} : {}),
-          tone: TONE_MAP[effect.tone] ?? 'info',
-          title: effect.title,
-          ...(effect.detail ? {lines: [effect.detail]} : {}),
-          ...(effect.durationMs ? {duration: effect.durationMs} : {}),
-          ...(effect.system ? {waitForFocus: true} : {}),
-          ...(action
-            ? {
-                actions: [
-                  {
-                    label: action.label,
-                    primary: true,
-                    onClick: () => {
-                      if (noticeId) dismissNotice(noticeId);
-                      void host
-                        .modsRpc({
-                          id: effect.modId,
-                          method: action.rpcMethod,
-                          payload: action.rpcPayload,
-                        })
-                        .catch((err: unknown) => {
-                          showNotice({
-                            tone: 'error',
-                            title: `${effect.modName}: action failed`,
-                            lines: [
-                              err instanceof Error ? err.message : String(err),
-                            ],
-                          });
-                        });
-                    },
-                  },
-                ],
-              }
-            : {}),
-        });
+        showModNotice(effect);
 
         return;
       }
@@ -173,6 +178,15 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
         );
       }
     });
+
+    // Sent while no window was open, e.g. before a click on the system notification opened this one.
+    void host
+      .modsHeldNotices()
+      .then(notices => {
+        for (const notice of notices)
+          if (notice.kind === 'notify') showModNotice(notice);
+      })
+      .catch(() => {});
 
     const offPrompt = host.onModPromptRequest((request: ModPromptRequest) => {
       setPromptQueue(prev => [...prev, request]);

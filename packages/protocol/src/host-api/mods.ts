@@ -606,8 +606,11 @@ export type ModUiEffect =
       tone: ModNotifyTone;
       durationMs?: number;
       action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
-      /** A system notification said it too, as the user was in another app: the toast waits for them to come back. */
-      system?: true;
+      /**
+       * Set when a system notification said it too, as the user was in another app: the toast waits for them to come
+       * back. The host keeps it under this id until a window says it showed it (`modsNoticesShown`).
+       */
+      heldId?: string;
     }
   | {
       kind: 'open-thread';

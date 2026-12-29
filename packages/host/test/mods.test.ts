@@ -3280,7 +3280,7 @@ test('ui.notify with system reaches a user who is in another app, within a limit
   // In the app, the toast is enough, and it doesn't use up the limit.
   for (let i = 0; i < 6; i++) await say({title: 'Here', system: true});
   assert.equal(toasts.length, 6);
-  assert.ok(toasts.every(toast => !('system' in toast)));
+  assert.ok(toasts.every(toast => !('heldId' in toast)));
   assert.deepEqual(notes, []);
 
   // In another app, only a notice that asks for it goes out, under the mod's name.
@@ -3295,14 +3295,14 @@ test('ui.notify with system reaches a user who is in another app, within a limit
     {title: 'Inbox', body: 'No detail'},
   ]);
 
-  assert.equal(toasts.at(-1)?.system, true);
+  assert.equal(typeof toasts.at(-1)?.heldId, 'string');
 
   // Past the limit the toasts go on, and the mod's page says why the rest is missing.
   assert.equal(shownError(), undefined);
   for (let i = 0; i < 5; i++) await say({title: `More ${i}`, system: true});
   assert.equal(notes.length, 5);
   assert.equal(toasts.at(-1)?.title, 'More 4');
-  assert.ok(!('system' in toasts.at(-1)!));
+  assert.ok(!('heldId' in toasts.at(-1)!));
   assert.equal(
     shownError(),
     "Couldn't show system notification: a mod can send 5 in 10 minutes at most.",
@@ -3315,6 +3315,76 @@ test('ui.notify with system reaches a user who is in another app, within a limit
   await say({title: 'Later', system: true});
   assert.deepEqual(notes.at(-1), {title: 'Inbox', body: 'Later'});
   assert.equal(shownError(), undefined);
+});
+
+test('a notice sent with a system notification is kept until a window shows it', async t => {
+  let focused = false;
+  const sent: Array<Record<string, unknown>> = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void sent.push({...effect}),
+    windowFocused: () => focused,
+    systemNotify: () => {},
+  });
+
+  const dir = join(h.userDir, 'inbox');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'inbox',
+      name: 'Inbox',
+      description: 'Says things',
+      host: 'host.mjs',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('say', input => ctx.ui.notify(input));
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+  const say = (input: unknown) => h.manager.callRpc('inbox', 'say', input);
+  const held = () => h.manager.heldNotices().map(n => n.title);
+
+  await say({title: 'Only a toast'});
+  assert.deepEqual(held(), []);
+
+  await say({
+    title: 'Mail',
+    system: true,
+    action: {label: 'Open', rpcMethod: 'say'},
+  });
+
+  await say({id: 'build', title: 'Build failed', system: true});
+  assert.deepEqual(held(), ['Mail', 'Build failed']);
+  assert.deepEqual(h.manager.heldNotices(), sent.slice(1));
+
+  // What's kept is the latest a mod said under an id, also when the update isn't a system notification itself.
+  await say({id: 'build', title: 'Build fixed'});
+  assert.deepEqual(held(), ['Mail', 'Build fixed']);
+
+  // A window that shows them ends it, and a later update is an ordinary toast again.
+  h.manager.noticesShown(h.manager.heldNotices().map(n => n.heldId!));
+  assert.deepEqual(held(), []);
+  await say({id: 'build', title: 'Build fine'});
+  assert.deepEqual(held(), []);
+
+  // In the window, nothing is kept; a mod that stops takes along what it left.
+  focused = true;
+  await say({title: 'Here', system: true});
+  assert.deepEqual(held(), []);
+  focused = false;
+  await say({title: 'Last', system: true});
+  assert.deepEqual(held(), ['Last']);
+  await h.manager.stop();
+  assert.deepEqual(held(), []);
 });
 
 test('ui.notify with system is only a toast where the host has no system notifications', async t => {

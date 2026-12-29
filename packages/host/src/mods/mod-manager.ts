@@ -272,6 +272,8 @@ interface DiscoveredMod {
   parseError?: string;
 }
 
+type ModNoticeEffect = Extract<ModUiEffect, {kind: 'notify'}>;
+
 interface ActiveMod {
   canOpenBrowserTab: boolean;
   def: HostModDefinition;
@@ -339,6 +341,8 @@ const MAX_TRIGGER_EMITS_PER_MINUTE = 60;
 const TRIGGER_RATE_WINDOW_MS = 60_000;
 const MAX_SYSTEM_NOTIFICATIONS = 5;
 const SYSTEM_NOTIFICATION_WINDOW_MS = 10 * 60_000;
+/** Notices kept for a window that isn't open, over all mods; the oldest goes first. */
+const MAX_HELD_NOTICES = 20;
 const MAX_TRIGGER_SUMMARY_CHARS = 500;
 const MAX_TRIGGER_DETAILS = 20;
 const MAX_TRIGGER_DETAIL_LABEL_CHARS = 80;
@@ -613,7 +617,7 @@ function parseNotifyInput(
   raw: unknown,
   modId: string,
   modName: string,
-): Extract<ModUiEffect, {kind: 'notify'}> {
+): ModNoticeEffect {
   if (!raw || typeof raw !== 'object') {
     throw new Error('ui.notify: expected an object with a title.');
   }
@@ -1094,6 +1098,9 @@ export class ModManager {
     pause: () => void;
     resume: () => void;
   }>();
+
+  /** By `heldId`, oldest first (see `heldNotices`). */
+  private readonly held = new Map<string, ModNoticeEffect>();
 
   private readonly pendingPrompts = new Map<
     string,
@@ -1773,6 +1780,36 @@ export class ModManager {
     }
 
     return this.view();
+  }
+
+  /** Notices sent with a system notification that no window has shown yet, oldest first. */
+  heldNotices(): ModNoticeEffect[] {
+    return [...this.held.values()];
+  }
+
+  noticesShown(ids: readonly string[]): void {
+    for (const id of ids) this.held.delete(id);
+  }
+
+  /** Keeps a notice until a window shows it: clicking its system notification may be what opens one. */
+  private holdNotice(notice: ModNoticeEffect): ModNoticeEffect {
+    const heldId = randomUUID();
+    const kept = {...notice, heldId};
+    this.held.set(heldId, kept);
+
+    if (this.held.size > MAX_HELD_NOTICES)
+      this.held.delete(this.held.keys().next().value!);
+
+    return kept;
+  }
+
+  /** A mod's later notice with the same id takes the place of the one kept, as it does in the window. */
+  private dropHeld(modId: string, noticeId?: string): void {
+    for (const [heldId, notice] of this.held) {
+      if (notice.modId !== modId) continue;
+      if (noticeId === undefined || notice.id === noticeId)
+        this.held.delete(heldId);
+    }
   }
 
   /** Delivers the user's response to an interactive mod prompt (confirm, pick, or prompt). */
@@ -4586,7 +4623,17 @@ export class ModManager {
           if (this.active.get(modId) !== active) return;
           const effect = parseNotifyInput(input, modId, item.manifest.name);
           const system = input.system === true && notifySystem(effect);
-          this.deps.uiEffect?.({...effect, ...(system && {system})});
+          // An update keeps waiting in the place of what it updates.
+          const waiting = effect.id
+            ? this.heldNotices().some(
+                n => n.modId === modId && n.id === effect.id,
+              )
+            : false;
+
+          if (waiting) this.dropHeld(modId, effect.id);
+          this.deps.uiEffect?.(
+            system || waiting ? this.holdNotice(effect) : effect,
+          );
         },
         openThread: async threadId => {
           requirePerm('ui.slots');
@@ -5365,6 +5412,8 @@ export class ModManager {
     if (!active) return;
 
     this.active.delete(modId);
+    // What it says can no longer be acted on.
+    this.dropHeld(modId);
     for (const end of active.running) end();
     active.threadEventHandlers.clear();
     active.turnFinishedHandlers.clear();
