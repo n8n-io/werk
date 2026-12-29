@@ -584,10 +584,10 @@ function expandHomeDir(
     home &&
     (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\'))
   ) {
-    return trimmed === '~' ? home : join(home, trimmed.slice(2));
+    return resolve(trimmed === '~' ? home : join(home, trimmed.slice(2)));
   }
 
-  return trimmed;
+  return resolve(trimmed);
 }
 
 function managedClaudeSettingsPath(
@@ -643,7 +643,9 @@ function isTruthyFlag(value: string | undefined): boolean {
 export function normalizeClaudeUpstream(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   const parsed = new URL(trimmed);
-  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname);
+  const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(
+    parsed.hostname,
+  );
 
   if (
     parsed.protocol !== 'https:' &&

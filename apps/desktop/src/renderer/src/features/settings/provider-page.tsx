@@ -157,6 +157,7 @@ export function ProviderPage({
       void (async () => {
         await Promise.resolve();
         if (cancelled) return;
+        setCatalog([]);
         setDiscovering(true);
         setDiscoveryError(null);
 
@@ -199,6 +200,7 @@ export function ProviderPage({
     c.id,
     c.providerId,
     c.baseURL,
+    c.configDir,
     c.hasKey,
     headersKey,
     isBifrost,
@@ -505,6 +507,7 @@ export function ProviderPage({
                 }
                 action="Edit"
                 initial={c.configDir ?? ''}
+                allowEmpty
                 onSave={configDir =>
                   run(() => onCredentials.update(c.id, {configDir}))
                 }
@@ -666,6 +669,7 @@ export function ProviderPage({
                 description={c.baseURL ?? 'The provider’s default endpoint.'}
                 action="Edit"
                 initial={c.baseURL ?? ''}
+                allowEmpty={c.adapter !== 'openai-compatible'}
                 onSave={baseURL =>
                   run(() => onCredentials.update(c.id, {baseURL}))
                 }
@@ -1002,6 +1006,7 @@ function EditableRow({
   action,
   initial = '',
   secret,
+  allowEmpty,
   onSave,
 }: {
   title: string;
@@ -1009,14 +1014,17 @@ function EditableRow({
   action: string;
   initial?: string;
   secret?: boolean;
+  allowEmpty?: boolean;
   onSave: (value: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(initial);
 
+  const canSave = allowEmpty ? true : Boolean(value.trim());
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (!canSave) return;
     void onSave(value.trim()).then(() => {
       setEditing(false);
       if (secret) setValue('');
@@ -1074,7 +1082,7 @@ function EditableRow({
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!value.trim()}>
+        <Button type="submit" size="sm" disabled={!canSave}>
           Save
         </Button>
       </form>

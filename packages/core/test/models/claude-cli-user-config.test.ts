@@ -51,6 +51,11 @@ test('normalizeClaudeUpstream and claudeMessagesUrl handle trailing slashes, /v1
   );
 
   assert.equal(
+    normalizeClaudeUpstream('http://[::1]:4000/'),
+    'http://[::1]:4000',
+  );
+
+  assert.equal(
     claudeMessagesUrl('https://gateway.corp/', ''),
     'https://gateway.corp/v1/messages',
   );
@@ -160,6 +165,14 @@ test('claudeChildEnv in user-config mode preserves auth/proxy vars while strippi
   assert.equal(env.HTTPS_PROXY, 'http://proxy.internal:8080');
   assert.equal(env.NODE_EXTRA_CA_CERTS, '/etc/ssl/corp-ca.pem');
   assert.equal(env.CLAUDE_CONFIG_DIR, '/custom/claude-dir');
+
+  const relEnv = claudeChildEnv('./work-claude', {
+    mode: 'user-config',
+    env: {HOME: '/Users/tester'},
+  });
+
+  assert.equal(relEnv.CLAUDE_CONFIG_DIR?.startsWith('./'), false);
+  assert.ok(relEnv.CLAUDE_CONFIG_DIR?.endsWith('work-claude'));
 });
 
 test('createClaudeCodeFetch in user-config mode loads user settings, disables hooks, routes through relay to custom /v1 gateway, and skips claude.ai login', async () => {

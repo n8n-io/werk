@@ -554,7 +554,8 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         const custom = norm(input.provider!) === 'custom';
         const provider = custom ? undefined : findProvider(input.provider!);
         const existing = view.credentials.filter(c => {
-          if (isSubscriptionCredential(c)) return false;
+          if (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c))
+            return false;
 
           return provider
             ? c.providerId === provider.id
@@ -919,6 +920,10 @@ function isSubscriptionCredential(c: CredentialSummary): boolean {
   );
 }
 
+function isClaudeCliConfigCredential(c: CredentialSummary): boolean {
+  return c.authKind === 'claude-cli-config';
+}
+
 function subscriptionDetails(c: CredentialSummary): string {
   const details = [c.accountEmail, c.accountPlan].filter(Boolean);
 
@@ -933,6 +938,10 @@ function keyLabel(m: ModelSummary, view: SettingsView): string {
 
   if (cred && isSubscriptionCredential(cred)) {
     return `subscription: ${cred.name}${subscriptionDetails(cred)}`;
+  }
+
+  if (cred && isClaudeCliConfigCredential(cred)) {
+    return `local Claude Code config: ${cred.name}`;
   }
 
   return `key: ${cred?.name ?? 'saved'}`;
@@ -1028,6 +1037,16 @@ function formatView(
 
       lines.push(
         `- ${c.name} (${c.providerName})${subscriptionDetails(c)} · ${status} · used by ${plural(c.modelCount, 'model')}`,
+      );
+    } else if (isClaudeCliConfigCredential(c)) {
+      const status = c.hasKey
+        ? 'local Claude Code configuration'
+        : 'local Claude Code configuration (desktop only)';
+
+      const dirNote = c.configDir ? ` (${c.configDir})` : '';
+
+      lines.push(
+        `- ${c.name} (${c.providerName})${dirNote} · ${status} · used by ${plural(c.modelCount, 'model')}`,
       );
     } else {
       const where = c.baseURL ? ` · ${c.baseURL}` : '';

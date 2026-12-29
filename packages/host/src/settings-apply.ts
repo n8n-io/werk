@@ -134,6 +134,7 @@ export function applySettings(
       if (
         req.update.apiKey !== undefined ||
         req.update.baseURL !== undefined ||
+        req.update.configDir !== undefined ||
         req.update.project !== undefined ||
         req.update.location !== undefined ||
         req.update.headers !== undefined
