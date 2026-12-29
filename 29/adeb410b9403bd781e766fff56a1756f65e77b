@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  h_8a472ace01776f 20-22,25,64-65,84-87,112-113,301-306,308,324,328,331-336,338
+apps/desktop/src/renderer/src/features/vim/cards.ts
+  h_8a472ace01776f 1-58
+apps/desktop/src/renderer/src/features/vim/contexts.ts
+  h_8a472ace01776f 61-62,74-75
+apps/desktop/src/renderer/src/features/vim/nav-targets.ts
+  h_8a472ace01776f 17-26,37-38
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 11,21-29,237-247,270-271,387-391,397,493-511,517-524
+apps/desktop/src/renderer/src/features/vim/vim-key-hint.tsx
+  h_8a472ace01776f 1-29
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 228-277
+packages/protocol/src/host-api/vim-keymap.ts
+  h_8a472ace01776f 9-10,14,92-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "29adeb410b9403bd781e766fff56a1756f65e77b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
