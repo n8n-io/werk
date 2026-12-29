@@ -14,7 +14,7 @@ const THREAD = {
   privateTo: undefined,
 } as NonNullable<AppActionFacts['thread']>;
 
-/** A thread of a git workspace, with two tabs open and another thread waiting: every action can run. */
+/** A thread of a git workspace, with a file open beside the chat, in front, and another thread waiting: every action can run. */
 const IN_THREAD: AppActionFacts = {
   hasWorkspaces: true,
   hasProject: true,
@@ -30,6 +30,10 @@ const IN_THREAD: AppActionFacts = {
   hasTerminals: true,
   showsTabs: true,
   tabCount: 2,
+  frontTab: 'other',
+  hasThread: true,
+  hasPanel: true,
+  isDesktopApp: true,
   isMobile: false,
 };
 
@@ -40,11 +44,16 @@ const IDS: Record<AppActionId, true> = {
   'next-needy': true,
   'new-worktree': true,
   'manage-worktrees': true,
+  'workspace-settings': true,
+  'new-tab': true,
+  'new-browser': true,
+  'close-tab': true,
   'next-tab': true,
   'prev-tab': true,
   'toggle-terminal': true,
   'split-right': true,
   'split-down': true,
+  'toggle-panel': true,
 };
 
 const ids = Object.keys(IDS) as AppActionId[];
@@ -54,6 +63,8 @@ const IN_SETTINGS: AppActionFacts = {
   ...IN_THREAD,
   covered: true,
   showsTabs: false,
+  frontTab: 'chat',
+  hasPanel: false,
   canNewWorktree: false,
   canManageWorktrees: false,
 };
@@ -64,6 +75,25 @@ const ON_OVERVIEW: AppActionFacts = {
   onOverview: true,
   showsTabs: false,
   tabCount: 0,
+  frontTab: 'chat',
+  hasThread: false,
+  hasPanel: false,
+};
+
+/** A bot's conversation with nothing open beside it, which shows no tabs. */
+const IN_BOT_CHAT: AppActionFacts = {
+  ...IN_THREAD,
+  inBotChat: true,
+  inBotWorkspace: true,
+  showsTabs: false,
+  tabCount: 1,
+  frontTab: 'chat',
+};
+
+const NO_WORKSPACE: AppActionFacts = {
+  ...ON_OVERVIEW,
+  onOverview: false,
+  hasProject: false,
 };
 
 describe('whyNot', () => {
@@ -164,6 +194,87 @@ describe('whyNot', () => {
       'Open a thread on desktop to split panes.',
     );
   });
+
+  it('opens tabs and splits only where a tab strip shows', () => {
+    for (const id of [
+      'new-tab',
+      'new-browser',
+      'split-right',
+      'split-down',
+    ] as const) {
+      assert.equal(whyNot(id, NO_WORKSPACE), 'Open a workspace first.', id);
+      assert.equal(
+        whyNot(id, IN_SETTINGS),
+        'Go back to the workspace first.',
+        id,
+      );
+
+      assert.equal(whyNot(id, ON_OVERVIEW), 'Open a thread first.', id);
+      assert.equal(
+        whyNot(id, IN_BOT_CHAT),
+        'Open something beside this conversation first.',
+        id,
+      );
+
+      assert.equal(whyNot(id, {...IN_BOT_CHAT, showsTabs: true}), null, id);
+      assert.equal(
+        whyNot(id, {...IN_THREAD, showsTabs: false}),
+        'Not available from this page.',
+        id,
+      );
+    }
+  });
+
+  it('needs a thread and the desktop app for a browser tab', () => {
+    // A new thread's page has a strip, but no thread to hold the page yet.
+    const fresh = {...IN_THREAD, thread: undefined, hasThread: false};
+    assert.equal(whyNot('new-browser', fresh), 'Open a thread first.');
+    assert.equal(whyNot('new-tab', fresh), null);
+    assert.equal(
+      whyNot('new-browser', {...IN_THREAD, isDesktopApp: false}),
+      'Browser tabs need the desktop app.',
+    );
+  });
+
+  it('closes any tab but the chat and a pinned one', () => {
+    const why = (facts: AppActionFacts) => whyNot('close-tab', facts);
+    assert.equal(
+      why({...IN_THREAD, frontTab: 'chat'}),
+      "The chat can't be closed.",
+    );
+
+    assert.equal(why(IN_BOT_CHAT), "The chat can't be closed.");
+    assert.equal(
+      why({...IN_THREAD, frontTab: 'pinned'}),
+      'This tab is pinned. Unpin it first.',
+    );
+
+    assert.equal(why(IN_SETTINGS), 'Go back to the workspace first.');
+    assert.equal(why(ON_OVERVIEW), 'Open a thread first.');
+    assert.equal(why(NO_WORKSPACE), 'Open a workspace first.');
+  });
+
+  it("opens a workspace's settings from any page, but not a bot's", () => {
+    assert.equal(whyNot('workspace-settings', IN_SETTINGS), null);
+    assert.equal(whyNot('workspace-settings', ON_OVERVIEW), null);
+    assert.equal(
+      whyNot('workspace-settings', IN_BOT_CHAT),
+      "Not in a bot's workspace.",
+    );
+
+    assert.equal(
+      whyNot('workspace-settings', NO_WORKSPACE),
+      'Open a workspace first.',
+    );
+  });
+
+  it('shows or hides a side panel only where the page has one', () => {
+    assert.equal(whyNot('toggle-panel', IN_BOT_CHAT), null);
+    assert.equal(
+      whyNot('toggle-panel', IN_SETTINGS),
+      'This page has no side panel.',
+    );
+  });
 });
 
 describe('appActions', () => {
@@ -178,7 +289,13 @@ describe('appActions', () => {
   };
 
   it('runs an action only when it says it can', () => {
-    for (const facts of [IN_THREAD, IN_SETTINGS, ON_OVERVIEW]) {
+    for (const facts of [
+      IN_THREAD,
+      IN_SETTINGS,
+      ON_OVERVIEW,
+      IN_BOT_CHAT,
+      NO_WORKSPACE,
+    ]) {
       const {ran, actions} = recorder(() => facts);
       for (const id of ids) actions[id].run();
 

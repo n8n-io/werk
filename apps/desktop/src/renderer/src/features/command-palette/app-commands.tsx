@@ -21,6 +21,8 @@ import {
   FolderGit2Icon,
   FolderIcon,
   GitBranchPlusIcon,
+  GlobeIcon,
+  LayersIcon,
   LifeBuoyIcon,
   LightbulbIcon,
   MessageSquareIcon,
@@ -33,7 +35,10 @@ import {
   PlugIcon,
   PlusIcon,
   SettingsIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
   TerminalIcon,
+  XIcon,
 } from 'lucide-react';
 
 import type {AppActionId, AppActions} from '@/app/app-actions';
@@ -282,6 +287,11 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
     }),
+    action('workspace-settings', {
+      label: 'Workspace settings',
+      icon: <SettingsIcon />,
+      keywords: 'project folders sources configure',
+    }),
   );
 
   if (a.switchProject && (a.projects?.length ?? 0) > 1) {
@@ -448,6 +458,31 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   }
 
   actions.push(
+    action('new-tab', {
+      label: 'New artefact tab',
+      icon: <LayersIcon />,
+      keywords: 'artifact open file terminal page',
+    }),
+    action('new-browser', {
+      label: 'New browser tab',
+      icon: <GlobeIcon />,
+      keywords: 'web page url site',
+    }),
+    action('close-tab', {
+      label: 'Close tab',
+      icon: <XIcon />,
+      keywords: 'file page browser terminal',
+    }),
+    action('split-right', {
+      label: 'Split right',
+      icon: <SquareSplitHorizontalIcon />,
+      keywords: 'pane side by side columns vertical',
+    }),
+    action('split-down', {
+      label: 'Split down',
+      icon: <SquareSplitVerticalIcon />,
+      keywords: 'pane below rows horizontal',
+    }),
     action('next-tab', {
       label: 'Next tab',
       icon: <ArrowRightIcon />,
@@ -559,6 +594,14 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     meta: shortcutHint('toggle-sidebar'),
     run: a.toggleSidebar,
   });
+
+  actions.push(
+    action('toggle-panel', {
+      label: 'Toggle side panel',
+      icon: <PanelRightIcon />,
+      keywords: 'show hide right files changes requests',
+    }),
+  );
 
   const {panelDock, setPanelDock} = a;
 

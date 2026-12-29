@@ -806,21 +806,11 @@ export async function executeVoiceTool(
         };
       }
 
-      if (
-        !project &&
-        anchor.capabilities &&
-        !anchor.capabilities.canNewWorktree
-      ) {
-        return {
-          ok: false,
-          summary: 'Worktrees unavailable here',
-          detail: `${anchor.activeProjectName ?? 'This project'} is not a git repository.`,
-        };
-      }
-
-      await bridge.newWorktree(
+      const res = await bridge.newWorktree(
         project?.id ?? anchor.activeWorkspaceId ?? undefined,
       );
+
+      if (res) return res;
 
       return {
         ok: true,
@@ -859,21 +849,11 @@ export async function executeVoiceTool(
         };
       }
 
-      if (
-        !project &&
-        anchor.capabilities &&
-        !anchor.capabilities.canManageWorktrees
-      ) {
-        return {
-          ok: false,
-          summary: 'Worktrees unavailable here',
-          detail: `${anchor.activeProjectName ?? 'This project'} has no git worktrees to manage.`,
-        };
-      }
-
-      await bridge.manageWorktrees(
+      const res = await bridge.manageWorktrees(
         project?.id ?? anchor.activeWorkspaceId ?? undefined,
       );
+
+      if (res) return res;
 
       return {
         ok: true,
