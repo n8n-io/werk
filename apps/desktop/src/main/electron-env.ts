@@ -221,6 +221,7 @@ export function electronEnv(
       onNotificationClick,
       onAgentsWorking,
     ),
+    windowFocused: () => window.focused,
     telemetry: getMainTelemetry(),
   };
 }

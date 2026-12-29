@@ -234,6 +234,11 @@ export interface HostEnv {
   /** Absent on a headless host. */
   desktop?: DesktopShell;
   /**
+   * Whether the app's window is focused now, asked while the host starts: what already runs then, such as mods, can't
+   * wait for the first `AppContext.windowFocus`. Absent where there's no window.
+   */
+  windowFocused?(): boolean;
+  /**
    * The skills shipped with the app (e.g. how to draw a canvas or build a prototype for `show_page`): the host package's
    * `skills` folder, copied into the installed app. Absent for none.
    */
