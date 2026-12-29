@@ -5,7 +5,7 @@ import type {
 import {useEffect, useSyncExternalStore} from 'react';
 
 import {CHAT} from '@/features/panes/layout';
-import {focusComposerIn, paneContentOf} from '@/lib/focus';
+import {focusComposerIn, markEscapeUsed, paneContentOf} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
@@ -591,8 +591,10 @@ export function useVimNavigation(
         // Escape first closes what the composer has open (the `/` list, the focus editor), which marks the key as
         // taken; only an Escape nothing wanted leaves for normal mode.
         later(() => {
-          if (!e.defaultPrevented && document.activeElement === target)
-            toNormal();
+          if (e.defaultPrevented || document.activeElement !== target) return;
+          // So it isn't also the first of the two that stop the agent.
+          markEscapeUsed(e);
+          toNormal();
         }, 0);
 
         return;

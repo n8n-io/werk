@@ -133,7 +133,9 @@ pnpm werkctl press "Escape Escape" --task t    # after the hint goes: stops the 
 ```
 
 A draft in the composer stays. With nothing running, Escape twice does nothing. An Escape that closes something (the
-`/` list, the focus editor, a side question) doesn't count as the first press.
+`/` list, the focus editor, a side question) doesn't count as the first press, nor does the one that leaves Vim's insert
+mode. Another key, a click, another thread or a new turn in between starts over, and with a tool tab over the chat
+(New tab > New terminal, focus on the page) nothing stops.
 
 ask_user (`scripts/ask-user.json`):
 

@@ -40,6 +40,18 @@ export function isEscapeTaken(
   );
 }
 
+const usedEscapes = new WeakSet<KeyboardEvent>();
+
+/** Marks an Escape as used by something that acts on it after its listeners ran, when it can't be taken any more. */
+export function markEscapeUsed(e: KeyboardEvent): void {
+  usedEscapes.add(e);
+}
+
+/** Whether an Escape did something: a listener took it, or it was marked as used. */
+export function isEscapeUsed(e: KeyboardEvent): boolean {
+  return e.defaultPrevented || usedEscapes.has(e);
+}
+
 /** Open modal dialogs whose focus must not be stolen by background pane or transcript updates. */
 export const MODAL_SELECTOR =
   '[role="dialog"][aria-modal="true"], [role="alertdialog"], [data-slot="dialog-content"]';

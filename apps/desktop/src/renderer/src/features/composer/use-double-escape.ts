@@ -1,10 +1,22 @@
-import {type RefObject, useEffect, useState} from 'react';
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {createDoublePress, DOUBLE_PRESS_MS} from '@/lib/double-press';
-import {COMPOSER_INPUT, isEscapeTaken, PANE_CONTENT} from '@/lib/focus';
+import {
+  COMPOSER_INPUT,
+  isEscapeTaken,
+  isEscapeUsed,
+  PANE_CONTENT,
+} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {isShortcut} from '@/lib/shortcuts';
 import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
+import {onKeyTaken} from '@/lib/taken-keys';
 
 /**
  * Escape pressed twice stops the agent while it's working. Returns whether a second press would stop it now, for a
@@ -12,21 +24,25 @@ import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
  */
 export function useDoubleEscape({
   box,
-  running,
+  run,
   onStop,
 }: {
   /** The composer's box: keys count only while it's on screen, and not from another pane. */
   box: RefObject<HTMLElement | null>;
-  running: boolean;
+  /** The run a double press stops, null while there's none. Both presses must fall in the same one. */
+  run: string | null;
   onStop: () => void;
 }): boolean {
   const [armed, setArmed] = useState(false);
-  const latest = useLatest({running, onStop});
+  const latest = useLatest({run, onStop});
+  const disarmNow = useRef<() => void>(undefined);
+
+  // Another thread or turn in the same box: a press meant for the last one doesn't count for this one.
+  useLayoutEffect(() => () => disarmNow.current?.(), [run]);
 
   useEffect(() => {
     const presses = createDoublePress();
     let hintTimer: number | undefined;
-    let settleTimer: number | undefined;
     // An Escape that nothing was open for when it was pressed.
     let free: KeyboardEvent | null = null;
 
@@ -36,8 +52,15 @@ export function useDoubleEscape({
       setArmed(false);
     };
 
+    disarmNow.current = disarm;
+
     const isOurs = (e: KeyboardEvent): boolean => {
-      if (!box.current?.getClientRects().length) return false;
+      // A chat under a tool tab keeps its layout but is inert.
+      if (
+        !box.current?.getClientRects().length ||
+        box.current.closest('[inert]')
+      )
+        return false;
       const target = e.target instanceof Element ? e.target : null;
       const from = target?.closest(PANE_CONTENT);
       if (from && from !== box.current.closest(PANE_CONTENT)) return false;
@@ -45,14 +68,17 @@ export function useDoubleEscape({
       return !isEscapeTaken(target, {allow: COMPOSER_INPUT});
     };
 
-    const act = (at: number) => {
-      if (!latest.current.running) {
+    const act = (at: number, mark: number) => {
+      // Something came between the key and now.
+      if (mark !== presses.begin()) return;
+
+      if (latest.current.run === null) {
         disarm();
 
         return;
       }
 
-      if (presses.press(at)) {
+      if (presses.press(at, mark)) {
         disarm();
         latest.current.onStop();
 
@@ -88,23 +114,27 @@ export function useDoubleEscape({
     const onBubble = (e: KeyboardEvent) => {
       if (free !== e) return;
       free = null;
+      const mark = presses.begin();
 
-      settleTimer = window.setTimeout(() => {
-        if (e.defaultPrevented) disarm();
-        else act(e.timeStamp);
+      window.setTimeout(() => {
+        if (isEscapeUsed(e)) disarm();
+        else act(e.timeStamp, mark);
       });
     };
 
     window.addEventListener('keydown', onCapture, true);
     window.addEventListener('keydown', onBubble);
+    window.addEventListener('pointerdown', disarm, true);
+    const offKeyTaken = onKeyTaken(disarm);
 
     return () => {
       window.removeEventListener('keydown', onCapture, true);
       window.removeEventListener('keydown', onBubble);
-      window.clearTimeout(hintTimer);
-      window.clearTimeout(settleTimer);
+      window.removeEventListener('pointerdown', disarm, true);
+      offKeyTaken();
+      disarm();
     };
   }, [box, latest]);
 
-  return armed && running;
+  return armed && run !== null;
 }

@@ -210,6 +210,7 @@ export function Composer({
   draftKey,
   disabled,
   running,
+  turnStartedAt,
   sending = false,
   restored,
   onRestored,
@@ -259,6 +260,8 @@ export function Composer({
   mentions?: MentionScope;
   /** Which thread's draft the box shows; each keeps its own unsent text. */
   draftKey: string;
+  /** When the running turn started, which tells it from the thread's next one. */
+  turnStartedAt?: number;
   disabled: boolean;
   running: boolean;
   /** A message is on its way to starting a turn; stopping then brings it back into the box. */
@@ -396,7 +399,7 @@ export function Composer({
   const box = useRef<HTMLDivElement>(null);
   const stopArmed = useDoubleEscape({
     box,
-    running: running || Boolean(sending),
+    run: running || sending ? `${draftKey} ${turnStartedAt ?? ''}` : null,
     onStop,
   });
 
