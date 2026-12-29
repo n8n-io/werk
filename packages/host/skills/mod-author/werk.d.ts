@@ -270,7 +270,7 @@ export interface ModManifest {
     | 'ui.slots'
     | 'workspace.read'
   >;
-  mcp?: ModMcpPermissions;
+  mcp?: Record<string, Array<string>>;
   mcpSlots?: Array<ModMcpSlotSpec>;
 }
 
@@ -1475,10 +1475,6 @@ export interface ModSecretSpec {
   required?: boolean;
 }
 
-export interface ModMcpPermissions {
-  [key: string]: Array<string>;
-}
-
 export interface ModMcpSlotSpec {
   id: string;
   label: string;
@@ -1515,7 +1511,7 @@ export interface ModTriggerFieldSpec {
 
 export interface ExternalOrigin {
   modId: string;
-  meta?: ScratchpadData;
+  meta?: Record<string, unknown>;
 }
 
 export interface TurnRuntime {
@@ -1720,12 +1716,12 @@ export interface ModRenderContext {
   projectId?: string;
   workspacePath?: string;
   branch?: string;
-  params?: ScratchpadData;
+  params?: Record<string, unknown>;
 }
 
 export interface ShowViewInput {
   title: string;
-  spec: ScratchpadData;
+  spec: Record<string, unknown>;
   icon?: string;
   meta?: string;
   right?: string;
@@ -1849,10 +1845,6 @@ export interface ModTriggerFieldOption {
   value: string;
   label: string;
   description?: string;
-}
-
-export interface ScratchpadData {
-  [key: string]: unknown;
 }
 
 export interface ScriptCatalogCall {

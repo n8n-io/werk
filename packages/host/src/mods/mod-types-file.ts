@@ -16,8 +16,13 @@ import {isInside} from '../canvas/preview-files';
 const TYPES_DIR = '.types';
 const TYPES_FILE = 'werk.d.ts';
 
-const GITIGNORE =
-  '# Types for writing mods: n8n Werk writes them here on each computer, so they are never committed.\n*\n';
+const GITIGNORE = [
+  '# Types for writing mods: n8n Werk writes them here on each computer, so they are never committed.',
+  TYPES_FILE,
+  `${TYPES_FILE}.*.tmp`,
+  '.gitignore',
+  '',
+].join('\n');
 
 /** In the heading of every version of the types (`scripts/mod-types.ts`): a file without it is someone's own. */
 const WRITTEN_BY_WERK = 'n8n Werk writes this file';

@@ -52,6 +52,12 @@ const isObjects = (type: ts.Type) =>
     t => t.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection),
   );
 
+/** Pure index-signature types (e.g. `Record<string, unknown>`) are interned across unrelated aliases. */
+const hasNamedProperties = (type: ts.Type) =>
+  (type.isUnion() ? type.types : [type]).some(
+    t => t.getProperties().length > 0,
+  );
+
 const LAST = ['null', 'undefined'];
 
 /** The compiler's own order follows what it happened to read first, so a change elsewhere could move it. */
@@ -78,7 +84,9 @@ export async function generateModTypes(): Promise<string> {
         throw new Error(ts.flattenDiagnosticMessageText(d.messageText, '\n'));
       },
     },
-  )!;
+  );
+
+  if (!config) throw new Error('Could not parse packages/host/tsconfig.json.');
 
   const program = ts.createProgram([SOURCE], config.options);
   const checker = program.getTypeChecker();
@@ -90,7 +98,8 @@ export async function generateModTypes(): Promise<string> {
     for (const node of file.statements) {
       if (!ts.isTypeAliasDeclaration(node) || node.typeParameters) continue;
       const type = checker.getTypeAtLocation(node);
-      if (isObjects(type) && !named.has(type)) named.set(type, node);
+      if (isObjects(type) && hasNamedProperties(type) && !named.has(type))
+        named.set(type, node);
     }
   }
 
@@ -115,11 +124,9 @@ export async function generateModTypes(): Promise<string> {
         needsPackage = true;
       }
 
-      const name = ts.isTypeReferenceNode(node)
-        ? node.typeName
-        : ts.isExpressionWithTypeArguments(node)
-          ? node.expression
-          : undefined;
+      let name: ts.EntityName | ts.LeftHandSideExpression | undefined;
+      if (ts.isTypeReferenceNode(node)) name = node.typeName;
+      else if (ts.isExpressionWithTypeArguments(node)) name = node.expression;
 
       if (name) {
         let symbol = checker.getSymbolAtLocation(name);
@@ -176,8 +183,10 @@ export async function generateModTypes(): Promise<string> {
 
     if (checker.isArrayType(type)) {
       const [item] = checker.getTypeArguments(type as ts.TypeReference);
+      if (!item)
+        throw new Error(`Missing array element type in "${at.name.text}".`);
 
-      return `Array<${print(item!, at)}>`;
+      return `Array<${print(item, at)}>`;
     }
 
     if (
@@ -190,13 +199,22 @@ export async function generateModTypes(): Promise<string> {
       );
     }
 
-    const indexes = checker
-      .getIndexInfosOfType(type)
-      .map(
-        i => `[key: ${checker.typeToString(i.keyType)}]: ${print(i.type, at)};`,
-      );
+    const indexInfos = checker.getIndexInfosOfType(type);
+    const props = type.getProperties();
 
-    const properties = type.getProperties().map(property => {
+    if (props.length === 0 && indexInfos.length === 1) {
+      const [info] = indexInfos;
+
+      if (info) {
+        return `Record<${checker.typeToString(info.keyType)}, ${print(info.type, at)}>`;
+      }
+    }
+
+    const indexes = indexInfos.map(
+      i => `[key: ${checker.typeToString(i.keyType)}]: ${print(i.type, at)};`,
+    );
+
+    const properties = props.map(property => {
       const comment = ts
         .displayPartsToString(property.getDocumentationComment(checker))
         .replaceAll('\n', '\n * ');
@@ -236,19 +254,21 @@ export async function generateModTypes(): Promise<string> {
     }
 
     const type = checker.getTypeAtLocation(node);
+    const printed = print(type, node);
 
-    return type.isUnion() || !isObjects(type) || checker.isArrayType(type)
-      ? `${doc}export type ${name} = ${print(type, node)};`
-      : `${doc}export interface ${name} ${print(type, node)}`;
+    return !type.isUnion() && printed.startsWith('{')
+      ? `${doc}export interface ${name} ${printed}`
+      : `${doc}export type ${name} = ${printed};`;
   };
 
-  add(
-    program
-      .getSourceFile(SOURCE)!
-      .statements.find(
-        (s): s is Declaration => isDeclaration(s) && s.name.text === ROOT,
-      )!,
-  );
+  const root = program
+    .getSourceFile(SOURCE)
+    ?.statements.find(
+      (s): s is Declaration => isDeclaration(s) && s.name.text === ROOT,
+    );
+
+  if (!root) throw new Error(`"${ROOT}" not found in ${SOURCE}.`);
+  add(root);
 
   const parts = [HEADER];
   for (let next = queue.shift(); next; next = queue.shift())

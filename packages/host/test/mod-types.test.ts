@@ -32,9 +32,13 @@ import type {HostModContext} from '../src/mods/types.ts';
 export const asPublished = (ctx: HostModContext): PublishedContext => ctx;
 
 const SKILL = readFileSync(join(dirname(MOD_TYPES_FILE), 'SKILL.md'), 'utf8');
-const EXAMPLE = SKILL.replaceAll('\r\n', '\n').match(
+const exampleMatch = SKILL.replaceAll('\r\n', '\n').match(
   /```ts\n(import type [\s\S]*?)```/,
-)![1]!;
+);
+
+assert.ok(exampleMatch?.[1], 'SKILL.md must include a typed host.ts example');
+
+const EXAMPLE = exampleMatch[1];
 
 async function harness(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'werk-mod-types-'));
@@ -118,7 +122,10 @@ function mistakes(file: string): string[] {
   });
 
   return ts.getPreEmitDiagnostics(program).map(d => {
-    const line = d.file?.getLineAndCharacterOfPosition(d.start!).line ?? -1;
+    const line =
+      d.file && d.start !== undefined
+        ? d.file.getLineAndCharacterOfPosition(d.start).line
+        : -1;
 
     return `${line + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`;
   });
@@ -187,7 +194,9 @@ test('the types are replaced after an update, and are neither a mod nor part of 
     'mods/good/mod.json',
   ]);
 
-  assert.equal(strFromU8(bundle['mods/good/host.ts']!), EXAMPLE);
+  const bundledHost = bundle['mods/good/host.ts'];
+  assert.ok(bundledHost);
+  assert.equal(strFromU8(bundledHost), EXAMPLE);
 });
 
 test("a types file someone wrote themselves is kept, and git isn't told to ignore it", async t => {
@@ -236,6 +245,15 @@ test('a workspace gets the types once it has a mod, out of sight of git, and kee
     git('status', '--porcelain', '-uall'),
     '?? .n8n-werk/mods/shared/host.ts\n?? .n8n-werk/mods/shared/mod.json\n',
   );
+
+  // An unrelated file already in .types stays visible to git (the .gitignore only ignores Werk's files).
+  writeFileSync(join(h.workspaceMods, '.types', 'custom.d.ts'), 'export {};\n');
+  assert.equal(
+    git('status', '--porcelain', '-uall'),
+    '?? .n8n-werk/mods/.types/custom.d.ts\n?? .n8n-werk/mods/shared/host.ts\n?? .n8n-werk/mods/shared/mod.json\n',
+  );
+
+  rmSync(join(h.workspaceMods, '.types', 'custom.d.ts'));
 
   await h.manager.approve('shared');
   await h.manager.setEnabled('shared', true);

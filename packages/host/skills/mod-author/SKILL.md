@@ -132,7 +132,7 @@ export default {
 - They are for editors and type checks only: a mod runs the same without them. Always write `import type`, as a plain `import` of that file stops the mod from loading.
 - `werk.d.ts` beside this skill is the same file. Look there for the exact shape of an argument, result or event.
 - What `ctx.storage` and an RPC payload hold is `unknown` until you say: `ctx.storage.get<number>('count')`.
-- Without an editor, check a mod with TypeScript when it's available: `npx -y -p typescript@5 tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler <mod folder>/host.ts`. Errors about `node:` modules or `process` only mean Node's own types (`@types/node`) aren't installed there; the mod still runs.
+- Without an editor, check a mod with TypeScript when it's available: `npx -y -p typescript@5 tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler --allowImportingTsExtensions <mod folder>/host.ts`. Errors about `node:` modules or `process` only mean Node's own types (`@types/node`) aren't installed there; the mod still runs.
 
 ## Available `ctx` API
 
