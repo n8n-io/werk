@@ -41,6 +41,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens, matchesModelSearch} from '@/lib/model-format';
+import {dismissNotice} from '@/lib/notify';
 
 import {AddModelDialog} from './add-model-dialog';
 import {ChatGptManualReconnectPanel} from './chatgpt-manual-sign-in';
@@ -225,6 +226,7 @@ export function ProviderPage({
       try {
         const next = await host.updateClaudeCli(c.id);
         setCliStatus(next);
+        dismissNotice('claude-cli-update');
 
         if (canDiscoverSubscription) {
           setDiscoveryError(null);
