@@ -274,7 +274,8 @@ export class FileThreadLog implements ThreadLog {
     writer?: ThreadWriter,
   ): Promise<void> {
     await this.runs.replace(id, writer, async () => {
-      await this.replace(id, data, {replaced: true});
+      const nextGen = (await this.generation(id)) + 1;
+      await this.replace(id, data, {gen: nextGen});
       await this.clearJournal(id);
     });
   }
@@ -284,38 +285,41 @@ export class FileThreadLog implements ThreadLog {
     const saved = await this.read(id);
     const folded = foldForSave(saved, entries);
     if (folded === saved) return;
-    await this.replace(id, folded);
+    const gen = await this.generation(id);
+    await this.replace(id, folded, gen > 0 ? {gen} : undefined);
   }
 
   private async replace(
     id: string,
     data: ThreadData,
-    options?: {replaced?: true},
+    options?: {gen?: number},
   ): Promise<void> {
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
         ...MARK,
-        ...(options?.replaced && {replacedAt: Date.now()}),
+        ...(options?.gen !== undefined && {gen: options.gen}),
         history: packHistory(data.history),
         events: compactEvents(data.events),
       }),
     );
   }
 
-  /** Timestamp when this thread file was last explicitly replaced, if recorded. */
-  async replacedAt(id: string): Promise<number | undefined> {
+  /** Monotonic replacement generation recorded in the thread file (0 if never explicitly replaced). */
+  async generation(id: string): Promise<number> {
     const path = this.threadFile(id);
     await waitForPath(path);
 
     try {
       const data = JSON.parse(readFileSync(path, 'utf8')) as {
-        replacedAt?: unknown;
+        gen?: unknown;
       };
 
-      return typeof data.replacedAt === 'number' ? data.replacedAt : undefined;
+      return typeof data.gen === 'number' && Number.isInteger(data.gen)
+        ? data.gen
+        : 0;
     } catch {
-      return undefined;
+      return 0;
     }
   }
 
@@ -464,9 +468,10 @@ export class FileThreadLog implements ThreadLog {
 const MARK = {log: true};
 const MARK_TEXT = '{"log":true';
 
-/** `rev` counts what was saved, to tell which of the two files is the later one. */
+/** `rev` counts what was saved, to tell which of the two files is the later one. `gen` tracks the replacement generation. */
 interface SavedRun extends LocalRun {
   rev: number;
+  gen?: number;
 }
 
 /** A step as one line of `<id>.log.jsonl`: its entries, and the run it made. */
@@ -530,14 +535,16 @@ class FileRunStore implements LocalRunStore {
     if (ahead) kept = last;
 
     if (kept && (ahead || kept.run.state !== 'idle')) {
-      if (
-        (await this.replacedByOlderApp(id)) ||
-        (await this.replacedSinceSteps(id))
-      ) {
+      const fileGen = await this.log.generation(id);
+      const superseded =
+        (await this.replacedByOlderApp(id)) || fileGen > (kept.gen ?? 0);
+
+      if (superseded) {
         kept = {
           ...kept,
           run: onReplaced(kept.run),
           rev: kept.rev + 1,
+          ...(fileGen > 0 && {gen: fileGen}),
         };
 
         await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
@@ -578,10 +585,16 @@ class FileRunStore implements LocalRunStore {
     // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
     const keep = step ? Math.max(1, step.entries.length) : 1;
     const before = this.loaded.get(id);
-    const next = {
+    const gen =
+      options?.replaced || before === undefined
+        ? await this.log.generation(id)
+        : (before.gen ?? 0);
+
+    const next: SavedRun = {
       ...kept,
       log: kept.log.slice(-keep),
       rev: (before?.rev ?? 0) + 1,
+      ...(gen > 0 && {gen}),
     };
 
     if (next.run.state !== 'idle' && this.isIdle(id)) await this.log.mark(id);
@@ -630,21 +643,6 @@ class FileRunStore implements LocalRunStore {
       (await this.log.savedWithoutLog(id)) ||
       (await this.log.journal(id)).length > 0
     );
-  }
-
-  /**
-   * The thread file was explicitly replaced after the step log was last written, and the run file
-   * was not updated before stopping or failing.
-   */
-  private async replacedSinceSteps(id: string): Promise<boolean> {
-    const stepsPath = this.stepsFile(id);
-    await waitForPath(stepsPath);
-    const stepsVer = fileVersion(stepsPath);
-    if (stepsVer === 0) return false;
-    const replacedAt = await this.log.replacedAt(id);
-    if (replacedAt === undefined) return false;
-
-    return (await this.log.version(id)) >= stepsVer;
   }
 
   /** Keeps the steps of a turn that was replaced, where they can still be rescued by hand. */

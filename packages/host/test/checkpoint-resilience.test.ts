@@ -548,3 +548,42 @@ test('a failed explicit replacement leaves pending steps intact', async () => {
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('new steps started immediately after an explicit replacement survive restart', async () => {
+  const dir = tempDir();
+
+  try {
+    const log = new FileThreadLog(dir);
+    await log.write('t1', {
+      history: [user('replaced')],
+      events: [started(0, 'replaced'), finished(1)],
+    });
+
+    await log.runs.put('t1', {messageId: 'm2', body: {text: 'after'}}, 'host');
+    const taken = await log.runs.take('t1', 'host/p/1', 'host');
+    assert.ok(taken);
+
+    await log.runs.append('t1', 'host/p/1', taken.seq, {
+      entries: [
+        {
+          kind: 'message',
+          messageId: 'm2',
+          checkpoint: {at: 1, messages: [user('after')], pending: []},
+          events: [started(2, 'after')],
+        },
+      ],
+    });
+
+    // Restart before the new turn finishes: generation matches, so the new step must be preserved.
+    const restarted = new FileThreadLog(dir);
+    const files = new ThreadFiles(dir, restarted);
+    const loaded = await files.load('t1');
+    assert.equal(loaded.history.length, 2);
+    assert.deepEqual(
+      loaded.events.map(e => e.seq),
+      [0, 1, 2],
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
