@@ -41,8 +41,43 @@ function stripQuotePrefix(line: string): {depth: number; rest: string} {
  * Protects labeled Markdown links/images (e.g. `[https://example.com/__init__.py source](https://example.com/docs)`)
  * outside fenced and inline code from having their label text altered by Markdown emphasis parsing.
  */
+/**
+ * Matches a Markdown link or image (`[label](dest)` or `![alt](dest)`) starting
+ * at `start`, supporting balanced parentheses inside the destination URL
+ * (e.g. `[`docs`](https://example.com/a(b)/__init__.py)`).
+ */
+function matchMarkdownLinkAt(line: string, start: number): string | null {
+  let i = start;
+  if (line[i] === '!') i++;
+  if (line[i] !== '[') return null;
+
+  const closeBracket = line.indexOf(']', i + 1);
+  if (closeBracket === -1 || line[closeBracket + 1] !== '(') return null;
+
+  let j = closeBracket + 2;
+  let depth = 0;
+
+  while (j < line.length) {
+    const ch = line[j];
+    if (ch === undefined || /\s/.test(ch)) return null;
+
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      if (depth === 0) {
+        return j > closeBracket + 2 ? line.slice(start, j + 1) : null;
+      }
+
+      depth--;
+    }
+
+    j++;
+  }
+
+  return null;
+}
+
 function protectLabeledLinks(text: string, chips: ChipPlaceholder[]): string {
-  const mdLinkAtRe = /^!?\[[^\]]*\]\([^)\s]+\)/;
   const lines = text.split('\n');
   let inFence = false;
   let fenceChar = '';
@@ -70,10 +105,9 @@ function protectLabeledLinks(text: string, chips: ChipPlaceholder[]): string {
       }
 
       if (line[i] === '[' || (line[i] === '!' && line[i + 1] === '[')) {
-        const linkMatch = mdLinkAtRe.exec(line.slice(i));
+        const match = matchMarkdownLinkAt(line, i);
 
-        if (linkMatch) {
-          const match = linkMatch[0];
+        if (match) {
           const idx = chips.length;
           chips.push({kind: 'literal', text: match});
           out += `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
@@ -281,10 +315,11 @@ const ALLOWED_BLOCKS = new Set([
 ]);
 
 function wrapInlineCode(code: string): string {
-  const longest = Math.max(
-    0,
-    ...[...code.matchAll(/`+/g)].map(m => m[0].length),
-  );
+  let longest = 0;
+
+  for (const m of code.matchAll(/`+/g)) {
+    if (m[0].length > longest) longest = m[0].length;
+  }
 
   const fence = '`'.repeat(longest + 1);
   const pad = code.startsWith('`') || code.endsWith('`') ? ' ' : '';
@@ -735,10 +770,11 @@ function serializeInline(
         // CommonMark emphasis delimiters cannot hug whitespace; move leading/trailing
         // spaces outside the markers so runs like `**before `code` after**` serialize
         // as valid Markdown (`**before** `code` **after**`) without stray markers.
-        const wsMatch = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
-        const leading = wsMatch?.[1] ?? '';
-        let core = wsMatch?.[2] ?? text;
-        const trailing = wsMatch?.[3] ?? '';
+        const trimmedStart = text.trimStart();
+        const leadingLen = text.length - trimmedStart.length;
+        let core = trimmedStart.trimEnd();
+        const leading = text.slice(0, leadingLen);
+        const trailing = text.slice(leadingLen + core.length);
 
         if (core) {
           for (const mark of marks) {

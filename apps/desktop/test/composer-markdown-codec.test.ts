@@ -481,6 +481,11 @@ test('labeled Markdown links with inline code or conflicting marks stay intact a
     ),
     '[see `foo` here](https://example.com)',
   );
+
+  const parenUrlLink = '[`docs`](https://example.com/a(b)/__init__.py)';
+  const parenDoc = pastedTextToDoc(parenUrlLink);
+  assertValidComposerDoc(parenDoc);
+  assert.equal(segmentsToText(docToSegments(parenDoc)), parenUrlLink);
 });
 
 test('multi-backtick inline code spans round-trip with sufficient fence length', () => {
