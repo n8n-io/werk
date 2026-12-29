@@ -380,6 +380,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromStageName: z.string().max(60).optional(),
     sentBack: z.boolean().optional(),
     reason: z.string().max(2000).optional(),
+    /** What the user said when they let the card go on to this stage. */
+    note: z.string().max(2000).optional(),
     /** True when this message hands control back to the card after all stage bots checked in. */
     checkIn: z.boolean().optional(),
     /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */

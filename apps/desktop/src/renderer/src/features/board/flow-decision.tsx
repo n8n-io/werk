@@ -3,7 +3,7 @@ import type {
   FlowComparison,
   FlowItemView,
 } from '@n8n-werk/protocol/host-api/flows';
-import {CircleAlertIcon, EyeOffIcon} from 'lucide-react';
+import {CheckIcon, CircleAlertIcon, EyeOffIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
@@ -141,6 +141,11 @@ export function FlowDecision({
   );
 
   const request = decided ? undefined : view?.item.request;
+  /** Saying yes ends the task, so nobody is left to read a note with it. */
+  const last = request?.choices.some(
+    c => c.outcome === 'continue' && c.to === null,
+  );
+
   const stale = Boolean(request && pendingView);
   const stage = view?.stages.find(s => s.id === view.item.stageId)?.name;
 
@@ -245,7 +250,11 @@ export function FlowDecision({
                 setState(was => ({...was, reason: e.target.value}))
               }
               rows={2}
-              placeholder="Why, or what's missing (optional). The agent reads it when you send the work back or ask for more."
+              placeholder={
+                last
+                  ? "What's missing, if you send it back (optional)."
+                  : 'Anything the agent should do differently, or what is missing (optional). It gets this whatever you choose.'
+              }
               className="text-[12.5px]"
             />
             {view.evaluated && (
@@ -435,6 +444,25 @@ function Evidence({view}: {view: FlowItemView}) {
           <div className="max-h-44 overflow-y-auto rounded-[8px] border border-hairline-soft px-2.5 py-2 text-[12.5px]">
             <Markdown text={evidence.said} />
           </div>
+        </Section>
+      )}
+
+      {evidence.checks && (
+        <Section title="Checks n8n Werk ran, all passed">
+          <ul className="flex flex-col gap-0.5 text-[12px] text-ink">
+            {evidence.checks.map(c => (
+              <li key={c} className="flex items-baseline gap-1.5">
+                <CheckIcon
+                  size={12}
+                  aria-hidden
+                  className="shrink-0 translate-y-px text-success-ink"
+                />
+                <span className="min-w-0 font-mono text-[11.5px] break-words">
+                  {c}
+                </span>
+              </li>
+            ))}
+          </ul>
         </Section>
       )}
 

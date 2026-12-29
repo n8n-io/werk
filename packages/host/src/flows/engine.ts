@@ -4,6 +4,7 @@ import type {
   FlowAction,
   FlowActor,
   FlowAttempt,
+  FlowCheckResult,
   FlowChoice,
   FlowDecision,
   FlowDefinition,
@@ -19,6 +20,9 @@ import type {
 
 /** Attempts at a stage agents may start by themselves before they have to ask. */
 export const MAX_AGENT_ATTEMPTS = 5;
+
+/** Goes an agent gets at making a stage's checks pass before it's up to a person. */
+export const MAX_CHECK_ROUNDS = 5;
 
 /** Why a command was refused. Nothing changed, and the caller can say what to do about it. */
 export class FlowRefused extends Error {
@@ -62,6 +66,7 @@ export function flowFromStages(
       name: stage.name,
       prompt: stage.prompt,
       ...(stage.tools && {tools: stage.tools}),
+      ...(stage.checks?.length && {checks: stage.checks}),
       maxAttempts: MAX_AGENT_ATTEMPTS,
       transitions: [
         {
@@ -266,10 +271,8 @@ function leave(
   };
 
   // Sent back once it was done: the last attempt is over already, and stays as it ended.
-  const ended: FlowAttempt = {
-    ...item.attempt,
-    endedAt: item.attempt.endedAt ?? now,
-  };
+  const {moving: _wanted, ...last} = item.attempt;
+  const ended: FlowAttempt = {...last, endedAt: last.endedAt ?? now};
 
   // Wherever it goes, it's no longer in the user's hands.
   const {request: _asked, problem: _was, yours: _yours, ...rest} = item;
@@ -282,7 +285,10 @@ function leave(
       decision,
     };
 
-  const carried = to === item.stageId ? item.attempt.approved : undefined;
+  // Another go at the same stage acts on the same OK, and on what came with it.
+  const same = to === item.stageId ? item.attempt : undefined;
+  const onward = outcome === 'continue' && actor.kind === 'person';
+  const note = onward ? reason : same?.note;
 
   const attempt: FlowAttempt = {
     id: clock.id(),
@@ -295,9 +301,9 @@ function leave(
           : 'entered'
         : CAUSE[outcome],
     fromStageId: item.stageId,
-    ...(reason && {reason}),
-    // Another go at the same stage acts on the same OK.
-    ...((approved ?? carried) && {approved: approved ?? carried}),
+    ...(reason && !onward && {reason}),
+    ...((approved ?? same?.approved) && {approved: approved ?? same?.approved}),
+    ...(note && {note}),
     startedAt: now,
   };
 
@@ -345,10 +351,12 @@ function ask(
 ): FlowChange {
   const now = clock.now();
   const {problem: _was, ...rest} = item;
+  const {moving: _wanted, ...attempt} = item.attempt;
 
   return {
     item: {
       ...rest,
+      attempt,
       status: 'waiting',
       revision: item.revision + 1,
       request: {
@@ -387,6 +395,58 @@ export interface WorkerReport {
   handIn?: string;
 }
 
+interface MovePolicy {
+  history: readonly FlowAttempt[];
+  /** The board as it is today gates this stage: a stricter rule applies to work in progress too. */
+  gatedNow: boolean;
+}
+
+/** Takes the work on from its stage as its agent asked, or asks a person first when they have to agree. */
+function moveOn(
+  item: FlowItem,
+  transition: FlowTransition,
+  reason: string | undefined,
+  {history, gatedNow}: MovePolicy,
+  clock: EngineClock,
+): FlowChange {
+  if (transition.decidedBy === 'person' || gatedNow)
+    return ask(
+      item,
+      'gate',
+      flowStage(item).transitions.map(choiceOf),
+      undefined,
+      clock,
+    );
+
+  return leave(
+    item,
+    {
+      transition,
+      actor: {kind: 'worker', threadId: item.threadId},
+      reason,
+    },
+    history,
+    clock,
+  );
+}
+
+/** Makes the move the agent asked for before the stage's checks ran, now that they passed. */
+export function finishMove(
+  item: FlowItem,
+  policy: MovePolicy,
+  clock: EngineClock,
+): FlowChange {
+  const {moving} = item.attempt;
+  if (item.status !== 'working' || !moving) return {item};
+  const transition = flowStage(item).transitions.find(
+    t => t.outcome === 'continue' && t.to === moving.to,
+  );
+
+  return transition
+    ? moveOn(item, transition, moving.reason, policy, clock)
+    : {item};
+}
+
 /**
  * The agent says how its attempt went. It names an outcome of its own attempt; the flow decides where that leads, and
  * whether a person has to agree first.
@@ -394,12 +454,11 @@ export interface WorkerReport {
 export function reportOutcome(
   item: FlowItem,
   report: WorkerReport,
-  policy: {
-    history: readonly FlowAttempt[];
+  policy: MovePolicy & {
     /** Bots that review this stage now. */
     reviewers: number;
-    /** The board as it is today gates this stage: a stricter rule applies to work in progress too. */
-    gatedNow: boolean;
+    /** The stage has checks that haven't passed on the work as it is now. */
+    checksDue: boolean;
   },
   clock: EngineClock,
 ): FlowChange {
@@ -471,21 +530,32 @@ export function reportOutcome(
         `Stage bots are still checking in for "${stage.name}". Wait for them to finish before moving on.`,
       );
 
-    if (transition.decidedBy === 'person' || policy.gatedNow) {
-      if (!handIn)
-        throw new FlowRefused(
-          'invalid',
-          `Moving on from ${stage.name} needs the user's approval, and they see only what you hand in, not this conversation. Call move again with for_approval set to exactly what they would approve, in full: the whole email, message, post or plan, or for code what changed and how you checked it.`,
-        );
-
-      return ask(
-        {...item, attempt: {...item.attempt, handIn}},
-        'gate',
-        stage.transitions.map(choiceOf),
-        undefined,
-        clock,
+    const gated = transition.decidedBy === 'person' || policy.gatedNow;
+    if (gated && !handIn)
+      throw new FlowRefused(
+        'invalid',
+        `Moving on from ${stage.name} needs the user's approval, and they see only what you hand in, not this conversation. Call move again with for_approval set to exactly what they would approve, in full: the whole email, message, post or plan, or for code what changed and how you checked it.`,
       );
-    }
+
+    const ready = gated ? {...item, attempt: {...item.attempt, handIn}} : item;
+
+    if (policy.checksDue)
+      return {
+        item: {
+          ...ready,
+          revision: item.revision + 1,
+          attempt: {
+            ...ready.attempt,
+            moving: {
+              to: transition.to,
+              ...(report.reason && {reason: report.reason}),
+            },
+          },
+          updatedAt: clock.now(),
+        },
+      };
+
+    return moveOn(ready, transition, report.reason, policy, clock);
   } else {
     const target = flowStage(item, transition.to!);
 
@@ -759,6 +829,110 @@ export function nudge(item: FlowItem, clock: EngineClock): FlowChange {
   };
 }
 
+/** Tells an agent that stopped without moving its card that nobody else will. Once: after that it's up to the user. */
+export function remind(item: FlowItem, clock: EngineClock): FlowChange {
+  return {
+    item: {
+      ...item,
+      revision: item.revision + 1,
+      attempt: {...item.attempt, reminded: true},
+      actions: [...item.actions, action(clock, 'remind', item.attempt.id)],
+      updatedAt: clock.now(),
+    },
+  };
+}
+
+export const isChecking = (item: FlowItem): boolean =>
+  item.actions.some(a => a.kind === 'run-checks');
+
+/** Runs the stage's checks on what the attempt left. `afresh`: a person asked, so the agent gets its goes again. */
+export function startChecks(
+  item: FlowItem,
+  {afresh = false}: {afresh?: boolean},
+  clock: EngineClock,
+): FlowChange {
+  if (isChecking(item)) return {item};
+  const {checks} = item.attempt;
+
+  return {
+    item: {
+      ...item,
+      revision: item.revision + 1,
+      ...(afresh &&
+        checks && {
+          attempt: {...item.attempt, checks: {...checks, round: 0}},
+        }),
+      actions: [...item.actions, action(clock, 'run-checks', item.attempt.id)],
+      updatedAt: clock.now(),
+    },
+  };
+}
+
+/** The checks have run. What failed goes to the agent, a few times; after that a person has to look. */
+export function checksDone(
+  item: FlowItem,
+  ran: {
+    actionId: string;
+    files: string;
+    turn: number;
+    results: FlowCheckResult[];
+  },
+  clock: EngineClock,
+): FlowChange {
+  if (!item.actions.some(a => a.id === ran.actionId)) return {item};
+  const before = item.attempt.checks;
+  const state = ran.results.every(x => x.ok) ? 'passed' : 'failed';
+  const round = (before?.state === 'failed' ? before.round : 0) + 1;
+  const {actionId, ...outcome} = ran;
+  const actions = item.actions.filter(a => a.id !== actionId);
+  const {problem: _was, ...rest} = item;
+
+  return {
+    item: {
+      ...rest,
+      revision: item.revision + 1,
+      attempt: {
+        ...item.attempt,
+        checks: {state, round, at: clock.now(), ...outcome},
+      },
+      actions:
+        state === 'failed' && round < MAX_CHECK_ROUNDS
+          ? [...actions, action(clock, 'checks-failed', item.attempt.id)]
+          : actions,
+      updatedAt: clock.now(),
+    },
+  };
+}
+
+/** The checks couldn't be run at all, which says nothing about the work: the card stops until someone tries again. */
+export function checksBroke(
+  item: FlowItem,
+  actionId: string,
+  problem: string,
+  clock: EngineClock,
+): FlowChange {
+  if (!item.actions.some(a => a.id === actionId)) return {item};
+
+  return {
+    item: {
+      ...item,
+      revision: item.revision + 1,
+      actions: item.actions.filter(a => a.id !== actionId),
+      problem,
+      updatedAt: clock.now(),
+    },
+  };
+}
+
+/** Why a stage's checks hold a card up, once its agent had all its goes at them. */
+export function checksProblem({checks}: FlowAttempt): string | undefined {
+  if (checks?.state !== 'failed' || checks.round < MAX_CHECK_ROUNDS)
+    return undefined;
+  const failing = checks.results.filter(x => !x.ok).map(x => x.command);
+
+  return `Still failing after ${checks.round} tries: ${failing.join(', ')}.`;
+}
+
 /** Why a review is held up, in a sentence for the card. */
 export function reviewProblem(
   reviewers: readonly FlowReviewer[],
@@ -954,3 +1128,20 @@ export function refreshReview(
     clock,
   );
 }
+
+/** What the user said on the way, with the stage they said it in, for those who judge the work by it. */
+export const notesOf = ({
+  item,
+  decisions,
+}: {
+  item: Pick<FlowItem, 'flow'>;
+  decisions: readonly FlowDecision[];
+}): string[] =>
+  decisions
+    .filter(d => d.actor.kind === 'person' && d.reason)
+    .slice(-10)
+    .map(d => {
+      const stage = item.flow.stages.find(s => s.id === d.from);
+
+      return `At ${stage?.name ?? d.from}: ${d.reason}`;
+    });

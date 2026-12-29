@@ -67,7 +67,9 @@ export function BoardStageMessage({
                     ? 'Asked to go on'
                     : info.handedBack
                       ? 'You handed it back'
-                      : 'Board'}
+                      : info.checksFailed
+                        ? 'Checks failed'
+                        : 'Board'}
             </span>
             <span className="text-muted-soft">·</span>
             {info.fromStageName && (
@@ -113,6 +115,13 @@ export function BoardStageMessage({
       {info.handedBack && info.reason && (
         <div className="border-t border-hairline-soft px-3.5 py-2.5 type-small whitespace-pre-wrap text-ink">
           {info.reason}
+        </div>
+      )}
+
+      {info.note && (
+        <div className="border-t border-hairline-soft px-3.5 py-2.5 type-small whitespace-pre-wrap text-ink">
+          <span className="mr-1.5 font-medium text-muted-ink">Your note:</span>
+          {info.note}
         </div>
       )}
 

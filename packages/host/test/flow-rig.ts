@@ -15,6 +15,7 @@ import {boardToolProvider} from '../src/board/board-tool.ts';
 import {Bots} from '../src/bots/bots.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import type {InboxItem} from '../src/data/runs/thread-runs.ts';
+import type {RunCheck} from '../src/flows/checks.ts';
 import {Flows} from '../src/flows/flows.ts';
 import type {Evaluate} from '../src/flows/shadow.ts';
 import {localGit} from '../src/git/git-host.ts';
@@ -72,6 +73,16 @@ export class Rig {
   projectDir: string | undefined;
   /** The evaluator's model. */
   evaluate: Evaluate = () => assert.fail('the evaluator is off');
+  /** Runs a stage's checks. They pass, unless the test says otherwise. */
+  check: (command: string, signal: AbortSignal) => ReturnType<RunCheck> =
+    async command => ({
+      command,
+      ok: true,
+      exitCode: 0,
+      ms: 1,
+    });
+  /** Every check that was started, in order. */
+  readonly checked: string[] = [];
   readonly pushed: {name: string; value: unknown}[] = [];
   ctx!: AppContext;
   /** The next message is saved for its thread, and the app is gone before the turn starts. */
@@ -113,6 +124,8 @@ export class Rig {
 
   /** Stops the app without warning and starts it again on what it had saved. */
   async restart(): Promise<void> {
+    // The checks it ran are gone with it.
+    this.ctx.flows.stop();
     this.running.clear();
     this.dead = false;
     await this.boot();
@@ -305,8 +318,15 @@ export class Rig {
     } as unknown as AppContext;
 
     this.ctx = ctx;
-    (ctx as {flows: Flows}).flows = await Flows.open(ctx, 'host-1', (...args) =>
-      this.evaluate(...args),
+    (ctx as {flows: Flows}).flows = await Flows.open(
+      ctx,
+      'host-1',
+      (...args) => this.evaluate(...args),
+      (_ctx, _item, command, {signal}) => {
+        this.checked.push(command);
+
+        return this.check(command, signal);
+      },
     );
 
     // The order the app starts in: queued messages are back, flows pick up, then what was cut off or waits goes on.

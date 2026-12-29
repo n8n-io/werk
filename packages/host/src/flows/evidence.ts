@@ -40,6 +40,49 @@ async function reposOf(ctx: AppContext, threadId: string): Promise<Repo[]> {
   );
 }
 
+/**
+ * What the working files are right now, committed or not, to tell whether they're still what was checked. Without git
+ * there is nothing to go by but the thread: once another turn starts, they may be different.
+ */
+export async function filesNow(
+  ctx: AppContext,
+  threadId: string,
+): Promise<string> {
+  const repos = await reposOf(ctx, threadId);
+
+  const trees = await Promise.all(
+    repos.map(async ({key, dir, host}) => {
+      const head = await tryGit(host, dir, [
+        'rev-parse',
+        '--verify',
+        'HEAD^{commit}',
+      ]);
+
+      return head && {key, tree: await workingTree(dir, head, [], host)};
+    }),
+  );
+
+  return stateOf(
+    trees.filter(t => t !== null && t !== ''),
+    repos.length,
+    await ctx.threads.events(threadId),
+  );
+}
+
+const stateOf = (
+  trees: readonly {key: string; tree: string}[],
+  repos: number,
+  events: readonly CoreEvent[],
+): string =>
+  sha(
+    JSON.stringify([
+      trees.map(t => [t.key, t.tree]),
+      trees.length < repos || trees.length === 0
+        ? events.findLast(e => e.type === 'turn.started')?.seq
+        : null,
+    ]),
+  );
+
 /** The project folder Canvas puts this thread's pages (and proof) in, whether or not it is a git root. */
 function proofRootOf(ctx: AppContext, threadId: string): string | undefined {
   const meta = ctx.store.thread(threadId);
@@ -285,6 +328,10 @@ export async function captureEvidence(
             : `${r.name} did not finish its review.`,
       );
 
+  const {checks} = item.attempt;
+  if (checks && checks.files !== stateOf(found, repos.length, events))
+    missing.push('The files changed after the checks ran.');
+
   const now = {repos: found, proof};
   const turn = events.at(-1)?.seq ?? -1;
 
@@ -308,6 +355,9 @@ export async function captureEvidence(
     files: files.slice(0, MAX_FILES),
     fileCount: files.length,
     ...(last && {changed: await changedBetween(repos, last, now)}),
+    ...(checks?.state === 'passed' && {
+      checks: checks.results.map(c => c.command),
+    }),
     missing,
   };
 }

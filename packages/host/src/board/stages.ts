@@ -1,6 +1,7 @@
 import type {MessageIntent} from '@n8n-werk/protocol';
 import type {BoardStage, StageTools} from '@n8n-werk/protocol/host-api/board';
 import {BROWSER_APP} from '@n8n-werk/protocol/host-api/bots';
+import type {FlowCheckResult} from '@n8n-werk/protocol/host-api/flows';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -84,6 +85,9 @@ function describeTools({apps, files}: StageTools): string {
   ].join(' ');
 }
 
+const quoted = (commands: readonly string[]) =>
+  commands.map(c => `- \`${c}\``).join('\n');
+
 /** The message that starts a stage: the user's task or how the card got here, the board, and the stage's prompt. */
 export function stageTurnMessage(
   stage: Pick<BoardStage, 'name' | 'prompt'>,
@@ -101,8 +105,14 @@ export function stageTurnMessage(
     tools?: StageTools;
     /** What the user approved at the stage before, word for word. */
     approved?: string;
+    /** What the user said when they let the work go on. */
+    note?: string;
+    /** Commands the app runs before the card moves on. */
+    checks?: readonly string[];
     /** Moving on needs the user's OK, on what the agent hands in. */
     handsIn?: boolean;
+    /** Where the card goes from here, for one that only its agent moves. */
+    after?: AfterStage;
     hasStageBots?: boolean;
     boardState?: BoardStateSnapshot;
   } = {},
@@ -131,7 +141,7 @@ export function stageTurnMessage(
 
   if (opts.byUser) {
     parts.push(
-      `The user did ${opts.byUser} themselves.${opts.reason ? ` They say: ${opts.reason}` : ''} Go on from what they left, and don't undo it.`,
+      `The user did ${opts.byUser} themselves. Go on from what they left, and don't undo it.`,
     );
   }
 
@@ -141,7 +151,13 @@ export function stageTurnMessage(
 
   if (opts.approved) {
     parts.push(
-      `[Approved by the user]\n${opts.approved}\n[/Approved]\nThis is what the user said yes to, as it is. What you send, publish or merge must match it. If it has to change, send the card back so they can approve it again.`,
+      `[Approved by the user]\n${opts.approved}\n[/Approved]\nThis is what the user said yes to, as it is. What you send, publish or merge must match it. If it has to change${opts.note ? ' in a way their note below does not ask for' : ''}, send the card back so they can approve it again.`,
+    );
+  }
+
+  if (opts.note) {
+    parts.push(
+      `[Note from the user]\n${opts.note}\n[/Note]\nThey said this when they let the work go on to ${stage.name}. It counts over the plan so far${opts.approved ? ' and over what they approved' : ''}: where they differ, do what the note says.`,
     );
   }
 
@@ -159,9 +175,19 @@ export function stageTurnMessage(
     );
   }
 
+  if (opts.checks?.length) {
+    parts.push(
+      `Before the card moves on from ${stage.name}, n8n Werk runs these commands itself in this folder, and all of them have to pass:\n${quoted(opts.checks)}\nIt does so when your turn ends, and you get what a failing one printed. Your own word on them doesn't count, so say what really happened if you ran them.`,
+    );
+  }
+
   if (opts.hasStageBots) {
     parts.push(
       `When you finish your work for ${stage.name}, end your turn without calling werk_board move yet so the stage bots can review it. After all stage bots check in, you will receive their feedback (if any) and can move to the next stage.`,
+    );
+  } else if (opts.after) {
+    parts.push(
+      `Nobody else moves this card on. When the work for ${stage.name} is done, ${movingOn(stage, opts.after)}. If only the user can settle something first, ask them with ask_user instead of ending your turn.`,
     );
   }
 
@@ -233,15 +259,27 @@ export function checkInMessage(
   return parts.join('\n\n');
 }
 
-/** The message that gets an agent going again when it stopped before the stage was finished. */
+/**
+ * The message that gets an agent going again when it stopped before the stage was finished: because the user says so, or
+ * because it ended its turn (`unmoved`) and left the card where it was.
+ */
 export function goOnMessage(
   stage: Pick<BoardStage, 'name'>,
   opts: AfterStage & {
     boardState: BoardStateSnapshot;
     /** Stage bots have yet to look at this attempt. */
     toReview: boolean;
+    unmoved?: boolean;
   },
 ): string {
+  if (opts.unmoved)
+    return [
+      `[Board: still in ${stage.name}]`,
+      formatBoardStateBlock(opts.boardState),
+      `Your turn ended and the card is still in ${stage.name}. Nobody else moves it on. If the work for ${stage.name} is done, ${movingOn(stage, opts)}. If something is left, look at what is already done first, so nothing is sent or created twice, and finish it.`,
+      'If only the user can settle something, ask them with ask_user. If you are waiting for something outside this thread, set a time to look again with werk_threads (action: "schedule"). This is the only reminder: after it, the card stops until the user steps in.',
+    ].join('\n\n');
+
   return [
     `[Board: still in ${stage.name}]`,
     formatBoardStateBlock(opts.boardState),
@@ -250,12 +288,76 @@ export function goOnMessage(
   ].join('\n\n');
 }
 
+/** The message that hands the agent what the stage's checks found. */
+export function checksFailedMessage(
+  stage: Pick<BoardStage, 'name'>,
+  opts: {
+    boardState: BoardStateSnapshot;
+    results: readonly FlowCheckResult[];
+    /** Tries it has left after this one. */
+    left: number;
+    /** It already asked to move on, and does once they pass. */
+    moving: boolean;
+    handsIn: boolean;
+  },
+): string {
+  const failed = opts.results.filter(r => !r.ok);
+
+  return [
+    `[Board: checks failed in ${stage.name}]`,
+    formatBoardStateBlock(opts.boardState),
+    `n8n Werk ran the checks for ${stage.name} on your work. ${failed.length} of ${opts.results.length} failed:`,
+    ...failed.map(r => {
+      const how = r.timedOut
+        ? 'stopped at its time limit'
+        : r.exitCode === null
+          ? 'was stopped'
+          : `exit code ${r.exitCode}`;
+
+      return `\`${r.command}\` (${how})\n\`\`\`\n${r.output ?? '(it printed nothing)'}\n\`\`\``;
+    }),
+    `Fix the cause, not the check, and end your turn. The checks then run again${opts.moving ? ', and the card moves on by itself if they pass' : ''}.${opts.moving && opts.handsIn ? ' If what you handed in for approval is no longer right, call werk_board move again with a new for_approval first.' : ''} ${opts.left === 1 ? 'You have one more try' : `You have ${opts.left} more tries`} before the user has to look at it.`,
+    `If ${stage.name} is not the place to fix it, call werk_board with action "send_back" and say what failed. If it fails for a reason nobody can fix in the files, such as something missing on this computer, ask the user with ask_user.`,
+  ].join('\n\n');
+}
+
 /** How a stage bot gives its answer on a tracked card. A review only counts once it does. */
-export const reviewAsk = (threadId: string, again: boolean): string =>
+export const reviewAsk = (
+  threadId: string,
+  {
+    again,
+    folders,
+    checks,
+    notes,
+  }: {
+    again: boolean;
+    /** Where the card's files are. The bot may read them while it reviews. */
+    folders: readonly string[];
+    /** Commands the app ran on the work, all of which passed. */
+    checks: readonly string[];
+    /** What the user said along the way, which the work has to follow. */
+    notes: readonly string[];
+  },
+): string =>
   [
     ...(again
       ? [
           'Your last turn about this card ended without your answer, so the card is still waiting for it.',
+        ]
+      : []),
+    ...(folders.length
+      ? [
+          `Its files are in ${folders.map(f => `"${f}"`).join(' and ')}. You can read them and run commands that read there without asking. You can't change anything there: say what has to change instead.`,
+        ]
+      : []),
+    ...(checks.length
+      ? [
+          `n8n Werk already ran ${checks.map(c => `\`${c}\``).join(' and ')} on it, and ${checks.length === 1 ? 'it' : 'all of them'} passed, so you don't have to.`,
+        ]
+      : []),
+    ...(notes.length
+      ? [
+          `The user said this along the way, and the work has to follow it:\n${notes.map(n => `- ${n}`).join('\n')}\n`,
         ]
       : []),
     `Before you end this turn, call werk_board with action "review", thread_id "${threadId}" and your verdict: "pass" when you checked the work and it is good, "changes" with feedback saying what to fix, or "unable" with feedback saying why you could not check it. The card waits for this call, and the agent gets your feedback from it, so don't message the thread as well. Never answer "pass" for work you couldn't look at.`,

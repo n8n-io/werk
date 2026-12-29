@@ -15,7 +15,7 @@ import type {
 import type {AppContext} from '../app-context';
 import {redactSecrets} from '../secret-scan';
 import {modelById} from '../thread-model';
-import {flowStage} from './engine';
+import {flowStage, notesOf} from './engine';
 import {frozenDiff, frozenProof, saidThen} from './evidence';
 import type {FlowRecord, FlowStore} from './store';
 
@@ -79,6 +79,8 @@ export class Shadow {
   /** Starts on a question that was just asked. Runs inside the item's lock, and returns before the model answers. */
   async consider(record: FlowRecord): Promise<void> {
     const {item, evidence, evaluations, decisions} = record;
+    // Taken before anyone can decide: the evaluator never gets the answer it's compared with.
+    const notes = notesOf(record);
     const settings = this.settings(item.workspaceId);
     const about = evidence.find(e => e.id === item.request?.evidenceId);
 
@@ -140,13 +142,14 @@ export class Shadow {
         status: 'stopped',
         finishedAt: Date.now(),
       });
-    else void this.run(item, about, evaluation);
+    else void this.run(item, about, evaluation, notes);
   }
 
   private async run(
     item: FlowItem,
     evidence: FlowEvidence,
     evaluation: FlowEvaluation,
+    notes: readonly string[],
   ): Promise<void> {
     const abort = new AbortController();
     this.running.set(evaluation.id, {item, evidenceId: evidence.id, abort});
@@ -154,7 +157,7 @@ export class Shadow {
     let result: Partial<FlowEvaluation>;
 
     try {
-      const question = await this.question(item, evidence);
+      const question = await this.question(item, evidence, notes);
       abort.signal.throwIfAborted();
       const answer = await this.evaluate(
         {ctx: this.ctx, item, modelId: evaluation.modelId},
@@ -205,6 +208,7 @@ export class Shadow {
   private async question(
     item: FlowItem,
     evidence: FlowEvidence,
+    notes: readonly string[],
   ): Promise<FlowQuestion> {
     const {ctx} = this;
     const [events, diff, proof] = await Promise.all([
@@ -242,6 +246,8 @@ export class Shadow {
           })
           .join('\n'),
       ),
+      notes: clean(notes.map(n => `- ${n}`).join('\n')),
+      checks: clean((evidence.checks ?? []).map(c => `- ${c}`).join('\n')),
       files: evidence.files
         .map(f => `${f.path} (+${f.added ?? '?'} -${f.removed ?? '?'})`)
         .join('\n'),

@@ -276,6 +276,44 @@ test('the history tells what the user did themselves, and how they left it', () 
   );
 });
 
+test('the history says how the checks went, and names the ones that failed', () => {
+  const ran = (state: 'passed' | 'failed', round: number, ok: boolean) =>
+    timelineOf(
+      view({
+        attempts: [
+          attempt({
+            checks: {
+              state,
+              round,
+              at: 5,
+              files: 'f',
+              turn: 1,
+              results: [
+                {command: 'pnpm lint', ok: true, exitCode: 0, ms: 1},
+                {command: 'pnpm test', ok, exitCode: ok ? 0 : 1, ms: 1},
+              ],
+            },
+          }),
+        ],
+      }),
+    ).find(e => e.key === 'a:checks');
+
+  assert.deepEqual(ran('failed', 1, false), {
+    key: 'a:checks',
+    at: 5,
+    problem: true,
+    text: '1 of 2 checks failed',
+    detail: 'pnpm test',
+  });
+
+  assert.deepEqual(ran('passed', 2, true), {
+    key: 'a:checks',
+    at: 5,
+    text: 'The checks passed on try 2',
+    detail: 'pnpm lint, pnpm test',
+  });
+});
+
 test('a step says what it may use', () => {
   assert.equal(
     toolsText({

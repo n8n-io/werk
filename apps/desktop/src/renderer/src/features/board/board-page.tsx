@@ -1022,6 +1022,7 @@ export function BoardPage({
         <StageDrawer
           key={editingStage.id}
           workspaceId={project.id}
+          tracked={Boolean(project.board?.flow?.enabled)}
           stage={editingStage}
           bots={botsForStage(bots, project.id, editingStage.id)}
           onClose={() => setEditingStageId(null)}
@@ -1243,6 +1244,7 @@ function BotActivityRow({
 
 function StageDrawer({
   workspaceId,
+  tracked,
   stage,
   bots,
   onClose,
@@ -1251,6 +1253,8 @@ function StageDrawer({
   onOpenBotThread,
 }: {
   workspaceId: string;
+  /** Tasks here follow the flow, which is what runs the checks. */
+  tracked: boolean;
   stage: BoardStage;
   bots: Bot[];
   onClose: () => void;
@@ -1261,6 +1265,7 @@ function StageDrawer({
   const [summary, setSummary] = useState(stage.summary ?? '');
   const [prompt, setPrompt] = useState(stage.prompt);
   const [tools, setTools] = useState(stage.tools);
+  const [checks, setChecks] = useState((stage.checks ?? []).join('\n'));
   /** Taken off the list here; one that was allowed meanwhile stays. */
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
   const rules = (stage.rules ?? []).filter(x => !dropped.has(ruleKey(x)));
@@ -1276,12 +1281,22 @@ function StageDrawer({
     setSaving(true);
     setSaveError(null);
 
+    const commands = [
+      ...new Set(
+        checks
+          .split('\n')
+          .map(c => c.trim())
+          .filter(Boolean),
+      ),
+    ];
+
     try {
       await onSave({
         ...stage,
         summary: summary.trim() || undefined,
         prompt,
         tools,
+        checks: commands.length ? commands : undefined,
         rules: rules.length ? rules : undefined,
       });
     } catch (err) {
@@ -1382,6 +1397,36 @@ function StageDrawer({
             className="rounded-[8px] border border-hairline bg-surface-card p-2.5 text-[12.5px] leading-relaxed text-ink focus:border-cta focus:outline-none"
           />
         </div>
+
+        {tracked && (
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="board-stage-checks"
+              className="text-[11.5px] font-medium text-muted-ink"
+            >
+              Checks before moving on
+            </label>
+            <p
+              id="board-stage-checks-help"
+              className="text-[11px] text-muted-soft"
+            >
+              Commands n8n Werk runs itself in the task&apos;s folder, one per
+              line. All must pass before a task leaves {stage.name}. The agent
+              gets the output of any that fail.
+            </p>
+            <textarea
+              dir="auto"
+              id="board-stage-checks"
+              aria-describedby="board-stage-checks-help"
+              rows={3}
+              spellCheck={false}
+              value={checks}
+              placeholder={'pnpm typecheck\npnpm test'}
+              onChange={e => setChecks(e.target.value)}
+              className="rounded-[8px] border border-hairline bg-surface-card p-2.5 font-mono text-[12px] leading-relaxed text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+            />
+          </div>
+        )}
 
         <StageToolsEditor
           workspaceId={workspaceId}

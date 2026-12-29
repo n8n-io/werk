@@ -2,6 +2,7 @@ import type {StageTools} from '@n8n-werk/protocol/host-api/board';
 import {BROWSER_APP} from '@n8n-werk/protocol/host-api/bots';
 import type {
   FlowAttempt,
+  FlowChecks,
   FlowChoice,
   FlowDecision,
   FlowItemView,
@@ -93,6 +94,28 @@ function decisionText(d: FlowDecision, stages: Stages): string {
   return `${you ? 'You' : 'The agent'} moved it on to ${to}`;
 }
 
+function checksEntry(
+  id: string,
+  {state, round, at, results}: FlowChecks,
+): TimelineEntry {
+  const entry = {key: `${id}:checks`, at};
+  const failed = results.filter(r => !r.ok);
+  const names = (rows: typeof results) => rows.map(r => r.command).join(', ');
+
+  return state === 'passed'
+    ? {
+        ...entry,
+        text: `The checks passed${round > 1 ? ` on try ${round}` : ''}`,
+        detail: names(results),
+      }
+    : {
+        ...entry,
+        problem: true,
+        text: `${failed.length} of ${results.length} checks failed${round > 1 ? ` on try ${round}` : ''}`,
+        detail: names(failed),
+      };
+}
+
 function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
   const stage = nameOf(stages, a.stageId);
 
@@ -101,6 +124,7 @@ function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
     ...(a.fromStageId === undefined
       ? [{key: a.id, at: a.startedAt, text: `Started in ${stage}`}]
       : []),
+    ...(a.checks ? [checksEntry(a.id, a.checks)] : []),
     ...(a.review?.reviewers ?? []).flatMap((r): TimelineEntry[] => {
       if (r.status === 'pending' || !r.at) return [];
       const entry = {key: `${a.id}:${r.botId}`, at: r.at};

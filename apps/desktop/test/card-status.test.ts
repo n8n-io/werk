@@ -30,13 +30,21 @@ const card = (
 describe('what a card says it is doing', () => {
   it('never looks busy when nothing is going on', () => {
     const said = (
-      ['working', 'reviewing', 'waiting', 'paused', 'stopped'] as const
+      [
+        'working',
+        'checking',
+        'reviewing',
+        'waiting',
+        'paused',
+        'stopped',
+      ] as const
     ).map(state => cardStatus(card({state})));
 
     assert.deepEqual(
       said.map(s => [s.label, Boolean(s.live)]),
       [
         ['Working', true],
+        ['Running checks', true],
         ['In review', true],
         ['Waiting', false],
         ['Paused', false],

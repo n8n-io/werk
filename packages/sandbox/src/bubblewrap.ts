@@ -85,6 +85,8 @@ export interface BubblewrapFolders {
   readonly mounts: readonly string[];
   readonly allowed?: readonly string[];
   readonly readOnly?: readonly string[];
+  /** Checkouts to look at and not change: git in them works as well. */
+  readonly readable?: readonly string[];
   readonly readOnlyFiles?: readonly string[];
 }
 
@@ -169,7 +171,7 @@ function mountFolders(
   const writable = new Set([...folders.mounts, ...(folders.allowed ?? [])]);
   const readOnly = new Set<string>();
 
-  for (const root of writable) {
+  for (const root of [...writable, ...(folders.readable ?? [])]) {
     if (root === '/')
       throw new Error(
         'Cannot expose the filesystem root as a sandbox workspace',
@@ -182,7 +184,10 @@ function mountFolders(
       readOnly.add(git);
   }
 
-  for (const dir of folders.readOnly ?? []) {
+  for (const dir of [
+    ...(folders.readOnly ?? []),
+    ...(folders.readable ?? []),
+  ]) {
     if (dir === '/')
       throw new Error(
         'Cannot expose the filesystem root as a sandbox workspace',

@@ -16,8 +16,16 @@ export function seatbeltArgs(
   command: string,
   mounts: readonly Mount[],
   network: NetworkMode,
+  /** Folders that may only be read. */
+  readable: readonly string[] = [],
 ): string[] {
-  return ['-p', seatbeltProfile(mounts, network), shell, '-c', command];
+  return [
+    '-p',
+    seatbeltProfile(mounts, network, readable),
+    shell,
+    '-c',
+    command,
+  ];
 }
 
 export type NetworkMode = 'off' | 'git' | 'full';
@@ -92,6 +100,7 @@ export function resolveRealPath(p: string): string {
 function seatbeltProfile(
   mounts: readonly Mount[],
   network: NetworkMode,
+  readable: readonly string[],
 ): string {
   const writable = new Set<string>([
     ...mounts.flatMap(m => [m.path, ...externalGitDirs(m.path)]),
@@ -129,11 +138,16 @@ function seatbeltProfile(
   const quote = (s: string) =>
     `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
+  const subpaths = (paths: Iterable<string>) =>
+    [...paths].map(p => `(subpath ${quote(p)})`).join(' ');
+
   return [
     '(version 1)',
     '(allow default)',
     '(deny file-write*)',
-    `(allow file-write* ${[...writable].map(p => `(subpath ${quote(p)})`).join(' ')})`,
+    `(allow file-write* ${subpaths(writable)})`,
+    // Also when it's in one of the folders above, such as a checkout in the temp folder.
+    ...(readable.length ? [`(deny file-write* ${subpaths(readable)})`] : []),
     '(allow file-write* (regex #"^/dev/"))',
     ...networkRules(network),
   ].join('\n');
