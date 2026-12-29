@@ -4481,7 +4481,7 @@ export function App() {
         // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
         sameHint={Boolean(openBotOf)}
         bot={Boolean(openBotOf)}
-        disabled={!ready}
+        disabled={!ready || Boolean(session.historyIncomplete)}
         running={transcript.running}
         turnStartedAt={transcript.turnStartedAt}
         awaiting={awaitingUser(transcript.items)}

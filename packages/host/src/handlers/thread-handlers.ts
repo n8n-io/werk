@@ -454,6 +454,7 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.threads.busy(id))
         throw new Error('Wait for the agent to finish before editing.');
+      await ctx.threads.assertHistoryWritable(id);
 
       await claim(id);
       btwRuns.get(id)?.abort();
@@ -504,8 +505,10 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.threads.busy(id))
         throw new Error('Wait for the agent to finish before repairing.');
+      if (await store.runsElsewhere(id))
+        throw new Error('This thread is running on another device.');
 
-      await claim(id);
+      store.claimThreadOwnership(id);
       btwRuns.get(id)?.abort();
       btwRuns.delete(id);
 
@@ -635,6 +638,7 @@ export function threadHandlers(
     async sendMessage({text, attachments, intent, freshWorktree, typed}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
+      if (threadId) await ctx.threads.assertHistoryWritable(threadId);
       // The guess at this message is used up (or wasn't it); one still coming back is stale.
       if (threadId) ctx.promptSuggestions.clear(threadId);
       const workspaceId = store.activeWorkspaceId;
@@ -813,6 +817,7 @@ export function threadHandlers(
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId || !store.thread(threadId))
         throw new Error('There is no thread to queue the message in.');
+      await ctx.threads.assertHistoryWritable(threadId);
       ctx.promptSuggestions.clear(threadId);
       const saved = saveAttachments(
         threadId,
@@ -983,10 +988,11 @@ export function threadHandlers(
     },
 
     async messageThread(threadId, {text, attachments, intent, typed, source}) {
-      const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
+      await ctx.threads.assertHistoryWritable(threadId);
+      const prepared = await prepareAttachments(attachments);
       const message = {
         text,
         attachments: saveAttachments(threadId, prepared),

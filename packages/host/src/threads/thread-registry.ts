@@ -1315,6 +1315,17 @@ export class ThreadRegistry {
     return Boolean(this.live.get(threadId)?.historyIncomplete);
   }
 
+  /** Rejects mutating operations when a thread's history skipped an out-of-range checkpoint. */
+  async assertHistoryWritable(threadId: string): Promise<void> {
+    const t = this.live.get(threadId) ?? (await this.get(threadId));
+
+    if (t.historyIncomplete) {
+      throw new Error(
+        'This thread has an incomplete history checkpoint. Restore valid history before sending.',
+      );
+    }
+  }
+
   /**
    * Restores a thread with a missing/out-of-range checkpoint to its last valid prefix,
    * archiving any unapplied step log on disk and unblocking future writes.
