@@ -65,11 +65,10 @@ const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
- * offers dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a built-in OAuth
- * client (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
- * 2026. GitHub's, Slack's, Google's, HubSpot's and Asana's servers have no dynamic client registration. Figma's remote
- * server refuses to register n8n Werk (403), so it's listed as the Figma desktop app's local server. Checked November
- * 2026; HubSpot and Asana December 2026.
+ * offers CIMD or dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a built-in
+ * OAuth client (`client`). GitHub's, Slack's, Google's, HubSpot's and Asana's servers have no dynamic client
+ * registration. Figma's remote server refuses to register n8n Werk (403), so it's listed as the Figma desktop app's
+ * local server. Checked November 2026; HubSpot, Asana and the expanded developer catalog December 2026.
  */
 export const CURATED: readonly Curated[] = [
   {
