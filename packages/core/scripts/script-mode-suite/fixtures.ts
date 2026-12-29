@@ -21,13 +21,31 @@ export const REPO_SCOPE: MemoryScope = {
   remote: 'github.com/acme/werk-eval',
 };
 
-/** Valid 1x1 solid PNG buffer for visual verification fixtures (`fs.readImage`). */
+/** Valid 1x1 light PNG buffer for visual verification fixtures (`fs.readImage`). */
 export const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=';
 
-export function writeTinyPng(filePath: string): void {
+/** Valid 1x1 dark PNG buffer distinct from TINY_PNG_BASE64 for after/dark-theme screenshots. */
+export const TINY_DARK_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+/** Valid 1x1 green PNG buffer distinct from light/dark for before/after state comparisons. */
+export const TINY_GREEN_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg==';
+
+export function writeTinyPng(
+  filePath: string,
+  variant: 'light' | 'dark' | 'green' = 'light',
+): void {
   mkdirSync(path.dirname(filePath), {recursive: true});
-  writeFileSync(filePath, Buffer.from(TINY_PNG_BASE64, 'base64'));
+  const b64 =
+    variant === 'dark'
+      ? TINY_DARK_PNG_BASE64
+      : variant === 'green'
+        ? TINY_GREEN_PNG_BASE64
+        : TINY_PNG_BASE64;
+
+  writeFileSync(filePath, Buffer.from(b64, 'base64'));
 }
 
 export async function createTempWorkspace(prefix: string): Promise<string> {

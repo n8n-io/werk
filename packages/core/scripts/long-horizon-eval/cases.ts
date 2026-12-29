@@ -29,7 +29,7 @@ export const LONG_HORIZON_CASES: readonly LongHorizonCase[] = [
     existingTests: [
       {
         cwd: 'packages/core',
-        files: ['test/models/resolve-model.test.ts'],
+        files: ['test/models/models.test.ts'],
       },
     ],
     prTestFiles: [
@@ -75,7 +75,7 @@ Verify your changes with \`pnpm --filter @n8n-werk/protocol typecheck\`, \`pnpm 
     existingTests: [
       {
         cwd: 'packages/core',
-        files: ['test/policy/approval-flow.test.ts'],
+        files: ['test/policy/approval-policy.test.ts'],
       },
     ],
     prTestFiles: [
@@ -196,7 +196,7 @@ Verify with typecheck on \`@n8n-werk/protocol\`, \`@n8n-werk/host\`, and \`@n8n-
     existingTests: [
       {
         cwd: 'packages/host',
-        files: ['test/sync.test.ts'],
+        files: ['test/cloud-sync-fast.test.ts'],
       },
     ],
     prTestFiles: [

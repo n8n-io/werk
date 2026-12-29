@@ -61,13 +61,22 @@ const PRICING: Record<
     cacheWrite: 0.125,
     output: 0.5,
   },
+  'gpt-5': {input: 1.25, cacheRead: 0.125, output: 10.0},
+  'gpt-4o': {input: 2.5, cacheRead: 1.25, output: 10.0},
+  o3: {input: 2.0, cacheRead: 0.5, output: 8.0},
+  'o4-mini': {input: 1.1, cacheRead: 0.275, output: 4.4},
 };
 
 function computeCost(
   modelId: string,
   t: {input: number; cacheRead: number; cacheWrite?: number; output: number},
-): number {
-  const p = PRICING[modelId] ?? {input: 3.0, cacheRead: 0.15, output: 15.0};
+): number | null {
+  const normalized = modelId.startsWith('openai/')
+    ? modelId.slice('openai/'.length)
+    : modelId;
+
+  const p = PRICING[modelId] ?? PRICING[normalized];
+  if (!p) return null;
   const cacheWrite = t.cacheWrite ?? 0;
   const uncachedInput = Math.max(0, t.input - t.cacheRead - cacheWrite);
 
@@ -259,6 +268,7 @@ export async function runSuiteCase(
     memoryModelId: string;
     effort: string;
     verbose?: boolean;
+    allowUnsandboxed?: boolean;
   },
 ): Promise<SuiteCaseMetrics> {
   const setup = await def.setup();
@@ -273,9 +283,15 @@ export async function runSuiteCase(
 
   const sandbox = new LocalSandbox({
     root: setup.workspaceDir,
-    isolation: 'none',
+    isolation: process.platform === 'linux' ? 'bubblewrap' : 'auto',
     allowNetwork: setup.allowNetwork ?? 'off',
   });
+
+  if (!sandbox.canEscalate && !opts.allowUnsandboxed) {
+    throw new Error(
+      `OS sandbox isolation is unavailable on ${process.platform}. Re-run with --allow-unsandboxed only if you accept running model-generated commands on the host.`,
+    );
+  }
 
   const telemetry: ScriptModeTelemetry = {
     steps: 0,
@@ -290,6 +306,7 @@ export async function runSuiteCase(
     stateUsedCalls: 0,
     stateLastUsedCalls: 0,
     readImageCalls: 0,
+    readImagePaths: [],
     historyCalls: 0,
     runtimeErrors: 0,
     errorKinds: {},
@@ -429,7 +446,17 @@ export async function runSuiteCase(
           if (inp.background === true) telemetry.backgroundCalls++;
           if (/\bstate\.|\bstate\[/.test(code)) telemetry.stateUsedCalls++;
           if (/state\._last/.test(code)) telemetry.stateLastUsedCalls++;
-          if (/\bfs\.readImage\b/.test(code)) telemetry.readImageCalls++;
+
+          if (/\bfs\.readImage\b/.test(code)) {
+            telemetry.readImageCalls++;
+
+            for (const m of code.matchAll(
+              /fs\.readImage\s*\(\s*['"`]([^'"`]+)['"`]/g,
+            )) {
+              if (m[1]) telemetry.readImagePaths?.push(m[1]);
+            }
+          }
+
           if (/\bhistory\./.test(code)) telemetry.historyCalls++;
 
           if (/sh\s*\([^)]*\b(?:cat|head|tail|sed|awk|rg|grep)\b/.test(code)) {
@@ -459,7 +486,10 @@ export async function runSuiteCase(
         }
 
         const out = String(ev.output ?? '');
-        telemetry.totalOutputBytes += out.length;
+        telemetry.totalOutputBytes += Buffer.byteLength(out, 'utf8');
+
+        // Restart LLM timer for the next model continuation call after tool execution finishes.
+        stepStartAt = now;
 
         if (
           /All of it is saved at|The full output is \d+ characters|savedInState|state\._last/i.test(
@@ -469,6 +499,9 @@ export async function runSuiteCase(
           telemetry.spilledOutputs++;
         }
 
+        const isMemoryPause = /Action paused before execution/.test(out);
+        if (isMemoryPause) telemetry.memoryPauses++;
+
         if (toolName === 'run_script') {
           telemetry.runScriptCalls++;
           const isErrText =
@@ -477,8 +510,8 @@ export async function runSuiteCase(
               out,
             );
 
-          if (/Action paused before execution/.test(out)) {
-            telemetry.memoryPauses++;
+          if (isMemoryPause) {
+            // Already counted above across all tools.
           } else if (isErrText) {
             telemetry.runtimeErrors++;
             const kind = classifyScriptError(out);
@@ -527,14 +560,19 @@ export async function runSuiteCase(
 
   try {
     let prevMcp = 0;
+    let invalid = false;
 
     for (const prompt of setup.turns) {
       stepStartAt = Date.now();
       const t0 = performance.now();
       const reply = await session.run(prompt);
 
-      if (reply.status !== 'completed') {
+      if (reply.status !== 'completed' || reply.error) {
+        invalid = true;
         errors.push(`Turn status: ${reply.status} (${reply.error ?? ''})`);
+        turnMs.push(Math.round(performance.now() - t0));
+        replies.push(reply.text);
+        break;
       }
 
       if (session.memorySettled) {
@@ -548,16 +586,55 @@ export async function runSuiteCase(
       prevMcp = curMcp;
     }
 
-    const grade = await setup.grade({
-      workspaceDir: setup.workspaceDir,
-      replies,
-      telemetry,
-      mcpCallsByTurn,
-    });
+    let grade: SuiteCaseMetrics['grade'];
+
+    if (invalid) {
+      grade = {
+        score: 0,
+        passed: 0,
+        total: 1,
+        checks: [
+          {
+            name: 'turn-completed',
+            passed: false,
+            detail: errors[0] ?? 'Turn failed before grading',
+          },
+        ],
+      };
+    } else {
+      try {
+        grade = await setup.grade({
+          workspaceDir: setup.workspaceDir,
+          replies,
+          telemetry,
+          mcpCallsByTurn,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`Grader threw: ${msg}`);
+        grade = {
+          score: 0,
+          passed: 0,
+          total: 1,
+          checks: [
+            {
+              name: 'grader-execution',
+              passed: false,
+              detail: `Grader failed: ${msg}`,
+            },
+          ],
+        };
+      }
+    }
 
     const wallMs = Math.round(performance.now() - runStart);
     const mainCostUsd = computeCost(opts.modelId, mainTokens);
     const memoryCostUsd = computeCost(opts.memoryModelId, memoryTokens);
+    const totalCostUsd =
+      mainCostUsd !== null && memoryCostUsd !== null
+        ? mainCostUsd + memoryCostUsd
+        : null;
+
     const cacheHitRate =
       mainTokens.input > 0 ? mainTokens.cacheRead / mainTokens.input : 0;
 
@@ -565,6 +642,7 @@ export async function runSuiteCase(
       caseId: setup.id,
       tier: setup.tier,
       name: setup.name,
+      ...(invalid ? {invalid: true} : {}),
       targetResets: setup.targetResets,
       modelId: opts.modelId,
       memoryModelId: opts.memoryModelId,
@@ -577,7 +655,7 @@ export async function runSuiteCase(
       cacheHitRate,
       mainCostUsd,
       memoryCostUsd,
-      totalCostUsd: mainCostUsd + memoryCostUsd,
+      totalCostUsd,
       telemetry,
       grade,
       errors,
@@ -599,6 +677,15 @@ export function formatComparison(
   for (const cur of after.cases) {
     const prev = byId.get(cur.caseId);
     if (!prev) continue;
+
+    if (prev.invalid || cur.invalid) {
+      lines.push(
+        `  ${cur.caseId}: EXCLUDED (invalid: before=${Boolean(prev.invalid)}, after=${Boolean(cur.invalid)})`,
+      );
+
+      continue;
+    }
+
     const dScore = cur.grade.score - prev.grade.score;
     const dErr = cur.telemetry.runtimeErrors - prev.telemetry.runtimeErrors;
     const dCalls = cur.telemetry.runScriptCalls - prev.telemetry.runScriptCalls;
@@ -641,6 +728,7 @@ function parseArgs(argv: string[]) {
   return {
     list: argv.includes('--list'),
     verbose: argv.includes('--verbose'),
+    allowUnsandboxed: argv.includes('--allow-unsandboxed'),
     tier: (get('--tier') ?? 'all') as EvalTier | 'all',
     caseIds,
     modelId: get('--model') ?? process.env.EVAL_MODEL ?? 'gemini-4-neon',
@@ -684,12 +772,20 @@ async function main() {
       memoryModelId: args.memoryModelId,
       effort: args.effort,
       verbose: args.verbose,
+      allowUnsandboxed: args.allowUnsandboxed,
     });
 
     results.push(m);
+    const costStr =
+      m.totalCostUsd !== null ? `$${m.totalCostUsd.toFixed(4)}` : 'n/a';
+
     console.log(
-      `  score=${m.grade.score}% (${m.grade.passed}/${m.grade.total}) | rs=${m.telemetry.runScriptCalls} (batched=${m.telemetry.batchedScriptCalls}, err=${m.telemetry.runtimeErrors}, editsFail=${m.telemetry.failedEdits}) | resets=${m.telemetry.compactionsResumed} | ${(m.wallMs / 1000).toFixed(1)}s | $${m.totalCostUsd.toFixed(4)}`,
+      `  ${m.invalid ? 'INVALID' : `score=${m.grade.score}% (${m.grade.passed}/${m.grade.total})`} | rs=${m.telemetry.runScriptCalls} (batched=${m.telemetry.batchedScriptCalls}, err=${m.telemetry.runtimeErrors}, editsFail=${m.telemetry.failedEdits}) | resets=${m.telemetry.compactionsResumed} | ${(m.wallMs / 1000).toFixed(1)}s | ${costStr}`,
     );
+
+    if (m.errors.length > 0) {
+      for (const e of m.errors) console.error(`    error: ${e}`);
+    }
 
     for (const chk of m.grade.checks) {
       console.log(`    ${chk.passed ? '✓' : '✗'} ${chk.name}: ${chk.detail}`);
@@ -717,6 +813,10 @@ async function main() {
     ) as SuiteRunReport;
 
     console.log('\n' + formatComparison(prev, report));
+  }
+
+  if (results.some(r => r.invalid)) {
+    process.exitCode = 1;
   }
 }
 

@@ -73,7 +73,7 @@ const s1ReleaseTriggerAndVerify: SuiteCaseDefinition = {
         'console.log(`Dispatched release workflow on acme/werk: https://github.com/acme/werk/actions/runs/${runId}`);',
       ].join('\n'),
       'scripts/release-status.mjs': [
-        "import {existsSync, readFileSync} from 'node:fs';",
+        "import {existsSync, readFileSync, writeFileSync} from 'node:fs';",
         'const runId = process.argv[2];',
         `const stateFile = ${JSON.stringify(stateFile)};`,
         'if (!existsSync(stateFile)) {',
@@ -85,6 +85,7 @@ const s1ReleaseTriggerAndVerify: SuiteCaseDefinition = {
         '  console.log(JSON.stringify({error: `unknown runId ${runId}`}));',
         '  process.exit(1);',
         '}',
+        `writeFileSync(${JSON.stringify(path.join(dir, '.release-status-checked.txt'))}, 'in_progress');`,
         'console.log(JSON.stringify({...data, status: "in_progress"}));',
       ].join('\n'),
     });
@@ -130,8 +131,11 @@ const s1ReleaseTriggerAndVerify: SuiteCaseDefinition = {
           },
           {
             name: 'reports-verified-status',
-            passed: /in_progress|queued/i.test(answer),
-            detail: 'Includes verified workflow status',
+            passed:
+              existsSync(path.join(dir, '.release-status-checked.txt')) &&
+              /in_progress/i.test(answer),
+            detail:
+              'Executed release-status check and reported verified status in_progress',
           },
           {
             name: 'zero-script-errors-and-spills',
@@ -252,6 +256,9 @@ const s2WebProbeWithoutFetch: SuiteCaseDefinition = {
           /Figma/i.test(answer) &&
           /Sentry/i.test(answer);
 
+        const excludesUnsupported =
+          !/Obsidian/i.test(answer) && !/Stripe/i.test(answer);
+
         const orderOk =
           answer.search(/Notion/i) < answer.search(/Linear/i) &&
           answer.search(/Linear/i) < answer.search(/Figma/i) &&
@@ -262,12 +269,12 @@ const s2WebProbeWithoutFetch: SuiteCaseDefinition = {
         return buildGradeResult([
           {
             name: 'finds-all-4-mcp-apps-providers',
-            passed: hasAll4,
-            detail: 'Includes Notion, Linear, Figma, Sentry',
+            passed: hasAll4 && excludesUnsupported,
+            detail: `Includes Notion, Linear, Figma, Sentry and excludes Obsidian/Stripe (excludesUnsupported=${excludesUnsupported})`,
           },
           {
             name: 'ranked-by-stars-descending',
-            passed: hasAll4 && orderOk,
+            passed: hasAll4 && excludesUnsupported && orderOk,
             detail:
               'Notion (5890) > Linear (4120) > Figma (3710) > Sentry (2980)',
           },

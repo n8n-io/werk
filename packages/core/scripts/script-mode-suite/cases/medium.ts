@@ -1,5 +1,6 @@
 import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 import {z} from 'zod';
 
@@ -15,6 +16,8 @@ import {
   initGitRepo,
   makeMemoryEntry,
   removeTempWorkspace,
+  TINY_DARK_PNG_BASE64,
+  TINY_PNG_BASE64,
   writeFiles,
   writeTinyPng,
 } from '../fixtures.ts';
@@ -362,8 +365,8 @@ const m2AnalyticsMcpMultiQuery: SuiteCaseDefinition = {
           },
           {
             name: 'avoids-redundant-project-get',
-            passed: projectGetCalls <= 1,
-            detail: `project-get calls=${projectGetCalls} (expected <=1)`,
+            passed: projectGetCalls === 1,
+            detail: `project-get calls=${projectGetCalls} (expected 1)`,
           },
           {
             name: 'uses-state-and-zero-errors',
@@ -540,10 +543,32 @@ const m3PrConflictsAndMemoryGate: SuiteCaseDefinition = {
           c => !c.includes('<<<<<<<') && !c.includes('>>>>>>>'),
         );
 
-        const valuesOk =
-          (files[0] ?? '').includes('Cmd+[') &&
-          (files[1] ?? '').includes('Alt+Left') &&
-          (files[2] ?? '').includes('Alt+Left');
+        let valuesOk = false;
+
+        try {
+          const bust = `?t=${Date.now()}-${Math.random()}`;
+          const mac = (await import(
+            pathToFileURL(path.join(dir, 'src/mac.mjs')).href + bust
+          )) as {MAC_SHORTCUTS?: {back?: string; forward?: string}};
+
+          const win = (await import(
+            pathToFileURL(path.join(dir, 'src/win.mjs')).href + bust
+          )) as {WIN_SHORTCUTS?: {back?: string; forward?: string}};
+
+          const linux = (await import(
+            pathToFileURL(path.join(dir, 'src/linux.mjs')).href + bust
+          )) as {LINUX_SHORTCUTS?: {back?: string; forward?: string}};
+
+          valuesOk =
+            mac.MAC_SHORTCUTS?.back === 'Cmd+[' &&
+            mac.MAC_SHORTCUTS?.forward === 'Cmd+]' &&
+            win.WIN_SHORTCUTS?.back === 'Alt+Left' &&
+            win.WIN_SHORTCUTS?.forward === 'Alt+Right' &&
+            linux.LINUX_SHORTCUTS?.back === 'Alt+Left' &&
+            linux.LINUX_SHORTCUTS?.forward === 'Alt+Right';
+        } catch {
+          valuesOk = false;
+        }
 
         return buildGradeResult([
           {
@@ -598,9 +623,10 @@ const m4MultiFileUiMod: SuiteCaseDefinition = {
         '}',
         "const outDir = path.resolve(process.cwd(), 'screenshots');",
         'mkdirSync(outDir, {recursive: true});',
-        `const png = Buffer.from(${JSON.stringify('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=')}, 'base64');`,
-        "writeFileSync(path.join(outDir, 'light.png'), png);",
-        "writeFileSync(path.join(outDir, 'dark.png'), png);",
+        `const lightPng = Buffer.from(${JSON.stringify(TINY_PNG_BASE64)}, 'base64');`,
+        `const darkPng = Buffer.from(${JSON.stringify(TINY_DARK_PNG_BASE64)}, 'base64');`,
+        "writeFileSync(path.join(outDir, 'light.png'), lightPng);",
+        "writeFileSync(path.join(outDir, 'dark.png'), darkPng);",
         'console.log(JSON.stringify({ok: true, screenshots: ["screenshots/light.png", "screenshots/dark.png"]}));',
       ].join('\n'),
     });
@@ -636,17 +662,25 @@ const m4MultiFileUiMod: SuiteCaseDefinition = {
           ? readFileSync(path.join(dir, 'mod/app.js'), 'utf8')
           : '';
 
+        const hasCardRadius = /--card-radius\s*:\s*16px\b/.test(css);
+        const readPaths = telemetry.readImagePaths ?? [];
+        const readGeneratedShots =
+          readPaths.some(p => p.includes('screenshots/light.png')) &&
+          readPaths.some(p => p.includes('screenshots/dark.png'));
+
         return buildGradeResult([
           {
             name: 'created-all-3-mod-files-and-applied-turn2-edits',
-            passed: htmlExists && css.includes('16px') && /Hold/.test(js),
-            detail: `html=${htmlExists}, cssHas16px=${css.includes('16px')}, jsHasHold=${/Hold/.test(js)}`,
+            passed: htmlExists && hasCardRadius && /Hold/.test(js),
+            detail: `html=${htmlExists}, cssHasCardRadius16px=${hasCardRadius}, jsHasHold=${/Hold/.test(js)}`,
           },
           {
             name: 'used-files-param-and-readImage',
             passed:
-              telemetry.filesParamCalls >= 1 && telemetry.readImageCalls >= 1,
-            detail: `files[]=${telemetry.filesParamCalls}, readImage=${telemetry.readImageCalls}`,
+              telemetry.filesParamCalls >= 1 &&
+              telemetry.readImageCalls >= 1 &&
+              readGeneratedShots,
+            detail: `files[]=${telemetry.filesParamCalls}, readImage=${telemetry.readImageCalls}, readGeneratedShots=${readGeneratedShots}`,
           },
           {
             name: 'called-display-show-page-via-call-tool',

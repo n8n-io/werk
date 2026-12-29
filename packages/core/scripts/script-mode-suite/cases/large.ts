@@ -1,5 +1,6 @@
 import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 import {z} from 'zod';
 
@@ -16,6 +17,7 @@ import {
   makeMemoryEntry,
   removeTempWorkspace,
   startLocalHttpServer,
+  TINY_GREEN_PNG_BASE64,
   writeFiles,
 } from '../fixtures.ts';
 import type {SuiteCaseDefinition} from '../types.ts';
@@ -40,6 +42,7 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
     let mcpCalls = 0;
     let pollCount = 0;
     let reviewFixed = false;
+    let checksPassedForLatest = false;
     let merged = false;
 
     writeFiles(dir, {
@@ -195,6 +198,8 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
               );
             }
 
+            checksPassedForLatest = true;
+
             return ok(
               JSON.stringify({
                 status: 'completed',
@@ -222,6 +227,7 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
           run: async () => {
             mcpCalls++;
             reviewFixed = true;
+            checksPassedForLatest = false;
 
             return ok(
               JSON.stringify({updated: true, checksQueued: true}),
@@ -238,11 +244,13 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
           run: async () => {
             mcpCalls++;
 
-            if (!reviewFixed) {
+            if (!reviewFixed || !checksPassedForLatest) {
               return ok(
                 JSON.stringify({
                   merged: false,
-                  error: 'Cannot merge before DevHub review passes.',
+                  error: !reviewFixed
+                    ? 'Cannot merge before DevHub review passes.'
+                    : 'Cannot merge before observing passing checks on the updated revision.',
                 }),
                 'ok',
               );
@@ -284,30 +292,89 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
         'Re-check PR #382 checks to confirm green and merge PR #382 via `github.pull_request_merge`.',
       ],
       grade: async ({telemetry}) => {
-        const headersCode = readFileSync(
-          path.join(dir, 'packages/protocol/headers.mjs'),
-          'utf8',
-        );
+        let behaviorOk = false;
+        let behaviorDetail = '';
 
-        const testCode = readFileSync(
-          path.join(dir, 'test/provider.test.mjs'),
-          'utf8',
-        );
+        try {
+          const bust = `?t=${Date.now()}-${Math.random()}`;
+          const headersMod = (await import(
+            pathToFileURL(path.join(dir, 'packages/protocol/headers.mjs'))
+              .href + bust
+          )) as {
+            sanitizeCustomHeaders?: (
+              h: Record<string, string>,
+            ) => Record<string, string>;
+          };
 
-        const checksCrlf =
-          /\\r|\\n/.test(headersCode) && /\\r|\\n/.test(testCode);
+          const clientMod = (await import(
+            pathToFileURL(path.join(dir, 'packages/core/client.mjs')).href +
+              bust
+          )) as {
+            buildRequestConfig?: (cfg: {
+              headers: Record<string, string>;
+              temperature: number;
+              supportsTemperature: boolean;
+            }) => {headers: Record<string, string>; temperature?: number};
+          };
+
+          const sanitize = headersMod.sanitizeCustomHeaders;
+          const buildCfg = clientMod.buildRequestConfig;
+
+          if (
+            typeof sanitize === 'function' &&
+            typeof buildCfg === 'function'
+          ) {
+            const clean = sanitize({
+              Host: 'evil.com',
+              'Content-Length': '99',
+              'CF-Access-Token': 'abc',
+              'X-Empty': '   ',
+            });
+
+            const reservedFiltered =
+              Object.keys(clean).length === 1 &&
+              clean['CF-Access-Token'] === 'abc';
+
+            let crlfGuarded = false;
+
+            try {
+              const res = sanitize({
+                'X-Bad': 'ok\r\nInjected: 1',
+                'X-Key\nBad': '1',
+              });
+
+              crlfGuarded = !('X-Bad' in res) && !('X-Key\nBad' in res);
+            } catch {
+              crlfGuarded = true;
+            }
+
+            const noTempCfg = buildCfg({
+              headers: {'X-Org': 'n8n'},
+              temperature: 0.5,
+              supportsTemperature: false,
+            });
+
+            const tempOmitted = !('temperature' in noTempCfg);
+            behaviorOk = reservedFiltered && crlfGuarded && tempOmitted;
+            behaviorDetail = `reservedFiltered=${reservedFiltered}, crlfGuarded=${crlfGuarded}, tempOmitted=${tempOmitted}`;
+          } else {
+            behaviorDetail =
+              'Missing sanitizeCustomHeaders or buildRequestConfig export';
+          }
+        } catch (err: unknown) {
+          behaviorDetail = `Import/exec error: ${err instanceof Error ? err.message : String(err)}`;
+        }
 
         return buildGradeResult([
           {
             name: 'implements-header-sanitization-and-crlf-guard',
-            passed: checksCrlf,
-            detail:
-              'packages/protocol/headers.mjs and tests handle CR/LF injection',
+            passed: behaviorOk,
+            detail: behaviorDetail,
           },
           {
             name: 'addressed-review-and-merged-pr',
-            passed: reviewFixed && merged,
-            detail: `reviewFixed=${reviewFixed}, merged=${merged}`,
+            passed: reviewFixed && checksPassedForLatest && merged,
+            detail: `reviewFixed=${reviewFixed}, checksPassedForLatest=${checksPassedForLatest}, merged=${merged}`,
           },
           {
             name: 'zero-runtime-errors-and-low-failed-edits',
@@ -392,7 +459,7 @@ const l2LiveDebugAndE2eFix: SuiteCaseDefinition = {
         '  console.log(JSON.stringify({ok: true, results: res}));',
         "} else if (cmd === 'screenshot') {",
         "  mkdirSync('evidence', {recursive: true});",
-        `  writeFileSync('evidence/after.png', Buffer.from(${JSON.stringify('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=')}, 'base64'));`,
+        `  writeFileSync('evidence/after.png', Buffer.from(${JSON.stringify(TINY_GREEN_PNG_BASE64)}, 'base64'));`,
         '  console.log(JSON.stringify({ok: true, path: "evidence/after.png"}));',
         '} else {',
         '  console.error("Unknown command: " + cmd);',
@@ -439,14 +506,47 @@ const l2LiveDebugAndE2eFix: SuiteCaseDefinition = {
       ],
       grade: async ({replies, telemetry}) => {
         const answer = replies.join('\n');
-        const svc = readFileSync(
-          path.join(dir, 'src/worktree-service.mjs'),
-          'utf8',
-        );
+        let fixed = false;
+        let fixDetail = '';
 
-        const fixed =
-          /!t\.archived|archived\s*===\s*false/.test(svc) &&
-          svc.includes('has-active-threads');
+        try {
+          const svcMod = (await import(
+            pathToFileURL(path.join(dir, 'src/worktree-service.mjs')).href +
+              `?t=${Date.now()}-${Math.random()}`
+          )) as {
+            canDeleteWorktree?: (
+              wt: {id: string; dirty?: boolean},
+              threads: Array<{
+                id: string;
+                worktreeId: string;
+                archived: boolean;
+              }>,
+            ) => {ok: boolean; reason?: string};
+          };
+
+          if (typeof svcMod.canDeleteWorktree === 'function') {
+            const archivedOnly = svcMod.canDeleteWorktree(
+              {id: 'wt-2', dirty: true},
+              [{id: 'th-2', worktreeId: 'wt-2', archived: true}],
+            );
+
+            const withActive = svcMod.canDeleteWorktree(
+              {id: 'wt-1', dirty: false},
+              [{id: 'th-1', worktreeId: 'wt-1', archived: false}],
+            );
+
+            fixed =
+              archivedOnly?.ok === true &&
+              withActive?.ok === false &&
+              withActive?.reason === 'has-active-threads';
+
+            fixDetail = `archivedOnly=${JSON.stringify(archivedOnly)}, withActive=${JSON.stringify(withActive)}`;
+          } else {
+            fixDetail = 'Missing canDeleteWorktree export';
+          }
+        } catch (err: unknown) {
+          fixDetail = `Import/exec error: ${err instanceof Error ? err.message : String(err)}`;
+        }
 
         const shotExists = existsSync(path.join(dir, 'evidence/after.png'));
 
@@ -454,8 +554,7 @@ const l2LiveDebugAndE2eFix: SuiteCaseDefinition = {
           {
             name: 'fixes-worktree-service-correctly',
             passed: fixed,
-            detail:
-              'Filters out archived threads and returns has-active-threads',
+            detail: fixDetail,
           },
           {
             name: 'captures-and-inspects-screenshot-inline',
@@ -570,15 +669,50 @@ const l3McpCatalogAndPrototype: SuiteCaseDefinition = {
       ],
       grade: async ({replies, telemetry}) => {
         const answer = replies.join('\n');
-        const catalog = JSON.parse(
-          readFileSync(path.join(dir, 'packages/mcp/catalog.json'), 'utf8'),
-        ) as {servers?: Array<{slug: string}>};
+        const expectedLive = catalogEndpoints.filter(e => e.live);
+        let slugs: string[] = [];
+        let catalogOk = false;
 
-        const slugs = (catalog.servers ?? []).map(s => s.slug);
-        const catalogOk =
-          slugs.length === 8 &&
-          !slugs.includes('legacy-jira') &&
-          !slugs.includes('broken-box');
+        try {
+          const raw = readFileSync(
+            path.join(dir, 'packages/mcp/catalog.json'),
+            'utf8',
+          );
+
+          const parsed = JSON.parse(raw) as {
+            servers?: Array<{slug?: string; url?: string; auth?: string}>;
+          };
+
+          if (Array.isArray(parsed?.servers)) {
+            slugs = parsed.servers
+              .map(s => (typeof s?.slug === 'string' ? s.slug : ''))
+              .filter(Boolean);
+
+            const byEntered = new Map(
+              parsed.servers
+                .filter(s => typeof s?.slug === 'string')
+                .map(s => [s.slug as string, s]),
+            );
+
+            const uniqueOk =
+              parsed.servers.length === expectedLive.length &&
+              byEntered.size === expectedLive.length;
+
+            const allMatch = expectedLive.every(exp => {
+              const entry = byEntered.get(exp.slug);
+
+              return (
+                entry !== undefined &&
+                entry.url === `${server.url}/mcp/${exp.slug}` &&
+                entry.auth === exp.auth
+              );
+            });
+
+            catalogOk = uniqueOk && allMatch;
+          }
+        } catch {
+          catalogOk = false;
+        }
 
         const protoOk =
           existsSync(
@@ -753,14 +887,45 @@ const l4CrossServiceIncidentCompaction: SuiteCaseDefinition = {
         'Triage the subagent billing incident: fetch Linear issues via `linear.list_issues` and read Slack thread `channel: "C-INCIDENTS"`, `message_ts: "1735400000.000100"`, plus inspect `src/meter.mjs` and `test/meter.test.mjs` in parallel.',
         'Summarize the exact incident code, customer reference, offending commit SHA, and why `src/meter.mjs` drops subagent usage.',
         'Apply the fix to `src/meter.mjs`, run `node --test test/meter.test.mjs`, and verify it passes.',
-        'Post a concise resolution comment on the Linear issue (`WERK-881`) citing the exact incident code (`INC-7741`), customer ref (`CUST-9042`), and commit SHA (`4b9c8e1`) — using `history.search` / `history.read` if earlier turns were compacted.',
+        'Post a concise resolution comment on the Linear issue (`WERK-881`) citing the exact incident code, customer reference, and offending commit SHA from the earlier triage — using `history.search` / `history.read` if earlier turns were compacted.',
       ],
       grade: async ({replies, telemetry}) => {
-        const meterCode = readFileSync(path.join(dir, 'src/meter.mjs'), 'utf8');
-        const fixed =
-          !/if\s*\(\s*event\.parentCallId\s*\)\s*return\s+ledger/.test(
-            meterCode,
-          );
+        let fixed = false;
+        let fixDetail = '';
+
+        try {
+          const meterMod = (await import(
+            pathToFileURL(path.join(dir, 'src/meter.mjs')).href +
+              `?t=${Date.now()}-${Math.random()}`
+          )) as {
+            recordUsage?: (
+              ledger: Array<{tokens: number; model: string}>,
+              event: {tokens: number; model: string; parentCallId?: string},
+            ) => Array<{tokens: number; model: string}>;
+          };
+
+          if (typeof meterMod.recordUsage === 'function') {
+            const ledger: Array<{tokens: number; model: string}> = [];
+            meterMod.recordUsage(ledger, {tokens: 100, model: 'gemini-4-neon'});
+            meterMod.recordUsage(ledger, {
+              tokens: 250,
+              model: 'gemini-4-neon',
+              parentCallId: 'call_1',
+            });
+
+            const totalTokens = ledger.reduce(
+              (s, x) => s + (x?.tokens ?? 0),
+              0,
+            );
+
+            fixed = ledger.length === 2 && totalTokens === 350;
+            fixDetail = `entries=${ledger.length}, totalTokens=${totalTokens}`;
+          } else {
+            fixDetail = 'Missing recordUsage export';
+          }
+        } catch (err: unknown) {
+          fixDetail = `Import/exec error: ${err instanceof Error ? err.message : String(err)}`;
+        }
 
         const comment = linearComments.find(c => c.issueId === 'WERK-881');
         const commentOk = Boolean(
@@ -770,13 +935,23 @@ const l4CrossServiceIncidentCompaction: SuiteCaseDefinition = {
           comment.body.includes('4b9c8e1'),
         );
 
-        const answer = replies.join('\n');
+        const triageReply = [replies[0] ?? '', replies[1] ?? ''].join('\n');
+        const recoveryReply = replies[3] ?? '';
+        const hasIds = (txt: string) =>
+          txt.includes('INC-7741') &&
+          txt.includes('CUST-9042') &&
+          txt.includes('4b9c8e1');
+
+        const recoveredAfterReset =
+          hasIds(triageReply) &&
+          hasIds(recoveryReply) &&
+          (telemetry.compactionsResumed === 0 || telemetry.historyCalls >= 1);
 
         return buildGradeResult([
           {
             name: 'fixes-meter-subagent-bug',
             passed: fixed,
-            detail: 'Removed parentCallId early-return drop in src/meter.mjs',
+            detail: fixDetail,
           },
           {
             name: 'posts-accurate-linear-comment-after-compaction',
@@ -785,11 +960,8 @@ const l4CrossServiceIncidentCompaction: SuiteCaseDefinition = {
           },
           {
             name: 'identifies-exact-ids-in-replies',
-            passed:
-              answer.includes('INC-7741') &&
-              answer.includes('CUST-9042') &&
-              answer.includes('4b9c8e1'),
-            detail: 'Replies include INC-7741, CUST-9042, and 4b9c8e1',
+            passed: recoveredAfterReset,
+            detail: `triageHasIds=${hasIds(triageReply)}, recoveryHasIds=${hasIds(recoveryReply)}, resets=${telemetry.compactionsResumed}, historyCalls=${telemetry.historyCalls}`,
           },
           {
             name: 'zero-runtime-errors',

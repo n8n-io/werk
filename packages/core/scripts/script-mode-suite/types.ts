@@ -30,6 +30,7 @@ export interface ScriptModeTelemetry {
   stateUsedCalls: number;
   stateLastUsedCalls: number;
   readImageCalls: number;
+  readImagePaths?: string[];
   historyCalls: number;
   runtimeErrors: number;
   errorKinds: Record<string, number>;
@@ -82,6 +83,7 @@ export interface SuiteCaseMetrics {
   caseId: string;
   tier: EvalTier;
   name: string;
+  invalid?: boolean;
   targetResets: string;
   modelId: string;
   memoryModelId: string;
@@ -103,9 +105,9 @@ export interface SuiteCaseMetrics {
     cacheWrite: number;
   };
   cacheHitRate: number;
-  mainCostUsd: number;
-  memoryCostUsd: number;
-  totalCostUsd: number;
+  mainCostUsd: number | null;
+  memoryCostUsd: number | null;
+  totalCostUsd: number | null;
   telemetry: ScriptModeTelemetry;
   grade: SuiteGradeResult;
   errors: string[];
