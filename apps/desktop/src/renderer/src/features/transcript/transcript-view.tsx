@@ -2504,6 +2504,7 @@ function GroupedItemBody({
             threadId={item.intent.threadId}
             title={item.intent.title}
             text={stripHandoff(item.text)}
+            itemId={item.id}
           />
         );
 
