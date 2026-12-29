@@ -396,9 +396,32 @@ interface PublicResponse {
   body: Uint8Array | null;
 }
 
+async function lookupWithinSignal(
+  lookup: LookupFn,
+  hostname: string,
+  signal: AbortSignal,
+): Promise<readonly {address: string; family: number}[]> {
+  if (signal.aborted) return [];
+
+  return new Promise(resolve => {
+    const onAbort = () => resolve([]);
+    signal.addEventListener('abort', onAbort, {once: true});
+
+    void lookup(hostname)
+      .then(addrs => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(signal.aborted ? [] : addrs);
+      })
+      .catch(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve([]);
+      });
+  });
+}
+
 /**
- * Fetches a public HTTPS URL while validating every redirect hop and pinning the TCP connection
- * to a DNS-validated public IP (preventing redirect- and DNS-rebinding SSRF).
+ * Fetches a public HTTPS URL while enforcing one wall-clock deadline across DNS, redirects,
+ * connection, and body reading, and pinning the TCP connection to DNS-validated public IPs.
  */
 async function fetchPublicHttps(
   url: string,
@@ -410,41 +433,83 @@ async function fetchPublicHttps(
     lookupFn?: LookupFn;
   },
 ): Promise<PublicResponse | null> {
-  const deadline = Date.now() + TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const {signal} = controller;
   let currentUrl = url;
 
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (!isPublicHttpsUrl(currentUrl)) return null;
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) return null;
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (signal.aborted || !isPublicHttpsUrl(currentUrl)) return null;
 
-    const customFetch =
-      opts.fetchFn ??
-      (globalThis.fetch !== NATIVE_FETCH ? globalThis.fetch : undefined);
+      const customFetch =
+        opts.fetchFn ??
+        (globalThis.fetch !== NATIVE_FETCH ? globalThis.fetch : undefined);
 
-    if (customFetch) {
-      if (opts.lookupFn) {
-        const addrs = await opts
-          .lookupFn(new URL(currentUrl).hostname)
-          .catch(() => []);
+      if (customFetch) {
+        if (opts.lookupFn) {
+          const addrs = await lookupWithinSignal(
+            opts.lookupFn,
+            new URL(currentUrl).hostname,
+            signal,
+          );
 
-        if (addrs.length === 0 || addrs.some(a => !isPublicIp(a.address)))
-          return null;
+          if (addrs.length === 0 || addrs.some(a => !isPublicIp(a.address)))
+            return null;
+        }
+
+        const res = await customFetch(currentUrl, {
+          signal,
+          redirect: 'manual',
+          credentials: 'omit',
+        });
+
+        const location = res.headers.get('location');
+
+        if (REDIRECT_STATUSES.has(res.status) && location) {
+          await res.body?.cancel().catch(() => {});
+
+          try {
+            currentUrl = new URL(location, currentUrl).href;
+          } catch {
+            return null;
+          }
+
+          continue;
+        }
+
+        const finalUrl =
+          res.url && isPublicHttpsUrl(res.url) ? res.url : currentUrl;
+
+        const contentType = res.headers.get('content-type') ?? '';
+
+        if (!res.ok || !opts.acceptContentType(contentType)) {
+          await res.body?.cancel().catch(() => {});
+
+          return {ok: false, url: finalUrl, contentType, body: null};
+        }
+
+        const body = await readLimited(res, opts.maxBytes, opts.truncate);
+
+        return {ok: true, url: finalUrl, contentType, body};
       }
 
-      const res = await customFetch(currentUrl, {
-        signal: AbortSignal.timeout(remainingMs),
-        redirect: 'manual',
-        credentials: 'omit',
+      const parsed = new URL(currentUrl);
+      const lookup = opts.lookupFn ?? defaultLookup;
+      const addrs = await lookupWithinSignal(lookup, parsed.hostname, signal);
+      if (addrs.length === 0 || addrs.some(a => !isPublicIp(a.address)))
+        return null;
+
+      const hopResult = await requestPinnedHttps(parsed, addrs, {
+        signal,
+        maxBytes: opts.maxBytes,
+        truncate: opts.truncate,
+        acceptContentType: opts.acceptContentType,
       });
 
-      const location = res.headers.get('location');
-
-      if (REDIRECT_STATUSES.has(res.status) && location) {
-        await res.body?.cancel().catch(() => {});
-
+      if (hopResult.redirectTo) {
         try {
-          currentUrl = new URL(location, currentUrl).href;
+          currentUrl = new URL(hopResult.redirectTo, currentUrl).href;
         } catch {
           return null;
         }
@@ -452,64 +517,32 @@ async function fetchPublicHttps(
         continue;
       }
 
-      const finalUrl =
-        res.url && isPublicHttpsUrl(res.url) ? res.url : currentUrl;
-
-      const contentType = res.headers.get('content-type') ?? '';
-
-      if (!res.ok || !opts.acceptContentType(contentType)) {
-        await res.body?.cancel().catch(() => {});
-
-        return {ok: false, url: finalUrl, contentType, body: null};
-      }
-
-      const body = await readLimited(res, opts.maxBytes, opts.truncate);
-
-      return {ok: true, url: finalUrl, contentType, body};
+      return hopResult.response;
     }
 
-    const parsed = new URL(currentUrl);
-    const lookup = opts.lookupFn ?? defaultLookup;
-    const addrs = await lookup(parsed.hostname).catch(() => []);
-    if (addrs.length === 0 || addrs.some(a => !isPublicIp(a.address)))
-      return null;
-    const picked = addrs[0];
-    if (!picked) return null;
-
-    const hopResult = await requestPinnedHttps(parsed, picked, {
-      timeoutMs: remainingMs,
-      maxBytes: opts.maxBytes,
-      truncate: opts.truncate,
-      acceptContentType: opts.acceptContentType,
-    });
-
-    if (hopResult.redirectTo) {
-      try {
-        currentUrl = new URL(hopResult.redirectTo, currentUrl).href;
-      } catch {
-        return null;
-      }
-
-      continue;
-    }
-
-    return hopResult.response;
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-
-  return null;
 }
 
 function requestPinnedHttps(
   parsed: URL,
-  picked: {address: string; family: number},
+  addrs: readonly {address: string; family: number}[],
   opts: {
-    timeoutMs: number;
+    signal: AbortSignal;
     maxBytes: number;
     truncate: boolean;
     acceptContentType: (contentType: string) => boolean;
   },
 ): Promise<{redirectTo?: string; response: PublicResponse | null}> {
   return new Promise(resolve => {
+    if (opts.signal.aborted) {
+      resolve({response: null});
+
+      return;
+    }
+
     let settled = false;
 
     const finish = (result: {
@@ -518,7 +551,13 @@ function requestPinnedHttps(
     }) => {
       if (settled) return;
       settled = true;
+      opts.signal.removeEventListener('abort', onAbort);
       resolve(result);
+    };
+
+    const onAbort = () => {
+      req.destroy();
+      finish({response: null});
     };
 
     const req = https.request(
@@ -529,16 +568,28 @@ function requestPinnedHttps(
         path: `${parsed.pathname}${parsed.search}`,
         method: 'GET',
         servername: parsed.hostname,
-        timeout: opts.timeoutMs,
+        signal: opts.signal,
         headers: {
           'user-agent': 'n8n-werk-icon-finder',
           accept: '*/*',
         },
         lookup: (_host, lookupOpts, cb) => {
+          const allAddrs = addrs.map(a => ({
+            address: a.address,
+            family: a.family,
+          }));
+
           if (typeof lookupOpts === 'object' && lookupOpts?.all) {
-            cb(null, [{address: picked.address, family: picked.family}]);
+            cb(null, allAddrs);
           } else {
-            cb(null, picked.address, picked.family);
+            const preferred =
+              typeof lookupOpts === 'object' && lookupOpts?.family
+                ? allAddrs.find(a => a.family === lookupOpts.family)
+                : undefined;
+
+            const chosen = preferred ?? allAddrs[0];
+            if (!chosen) cb(new Error('No public addresses'), '', 0);
+            else cb(null, chosen.address, chosen.family);
           }
         },
       },
@@ -550,7 +601,7 @@ function requestPinnedHttps(
             : undefined;
 
         if (REDIRECT_STATUSES.has(status) && location) {
-          res.resume();
+          res.destroy();
           finish({redirectTo: location, response: null});
 
           return;
@@ -564,7 +615,7 @@ function requestPinnedHttps(
         const ok = status >= 200 && status < 300;
 
         if (!ok || !opts.acceptContentType(contentType)) {
-          res.resume();
+          res.destroy();
           finish({
             response: {ok: false, url: parsed.href, contentType, body: null},
           });
@@ -607,11 +658,7 @@ function requestPinnedHttps(
       },
     );
 
-    req.on('timeout', () => {
-      req.destroy();
-      finish({response: null});
-    });
-
+    opts.signal.addEventListener('abort', onAbort, {once: true});
     req.on('error', () => finish({response: null}));
     req.end();
   });
