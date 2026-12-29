@@ -291,7 +291,7 @@ export async function runSuiteCase(
 
   if (sandbox.canEscalate) {
     try {
-      const probe = await sandbox.exec('true', {
+      const probe = await sandbox.exec('echo sandbox-probe', {
         cwd: setup.workspaceDir,
         timeoutMs: 5_000,
       });
@@ -315,12 +315,11 @@ export async function runSuiteCase(
       allowNetwork: setup.allowNetwork ?? 'off',
     });
   } else {
-    // Prevent policy: 'yolo' from promoting model shell commands outside the OS sandbox.
-    Object.defineProperty(sandbox, 'canEscalate', {
-      value: false,
-      writable: false,
-      configurable: true,
-    });
+    // Keep sandbox.canEscalate === true so LocalSandbox.exec keeps OS isolation enabled,
+    // while forcing unsandboxed: false so policy: 'yolo' can never promote commands to the host.
+    const origExec = sandbox.exec.bind(sandbox);
+    sandbox.exec = (command, execOpts = {}) =>
+      origExec(command, {...execOpts, unsandboxed: false});
   }
 
   const telemetry: ScriptModeTelemetry = {

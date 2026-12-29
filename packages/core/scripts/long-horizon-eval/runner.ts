@@ -305,7 +305,7 @@ async function createEvalSandbox(
 
   if (candidate.canEscalate) {
     try {
-      const probe = await candidate.exec('true', {
+      const probe = await candidate.exec('echo sandbox-probe', {
         cwd: wsDir,
         timeoutMs: 5_000,
       });
@@ -330,12 +330,11 @@ async function createEvalSandbox(
     });
   }
 
-  // Prevent policy: 'yolo' from promoting model shell commands outside the OS sandbox.
-  Object.defineProperty(candidate, 'canEscalate', {
-    value: false,
-    writable: false,
-    configurable: true,
-  });
+  // Keep candidate.canEscalate === true so LocalSandbox.exec keeps OS isolation enabled,
+  // while forcing unsandboxed: false so policy: 'yolo' can never promote commands to the host.
+  const origExec = candidate.exec.bind(candidate);
+  candidate.exec = (command, execOpts = {}) =>
+    origExec(command, {...execOpts, unsandboxed: false});
 
   return candidate;
 }
