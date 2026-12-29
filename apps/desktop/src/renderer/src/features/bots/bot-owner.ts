@@ -1,6 +1,7 @@
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
+import type {BotMood} from './bot-palette';
 import {type BotNodeLike, descendantIdsOf} from './bot-tree';
 
 /** A bot as the threads it runs show it. */
@@ -109,6 +110,20 @@ export function showsStuck(
     thread?.status !== 'running' &&
     thread?.status !== 'waiting'
   );
+}
+
+/**
+ * The face a bot has in a list of bots. It goes with the mark beside it: worried when a thread it runs is stuck, and busy
+ * with threads at work even while its own chat rests.
+ */
+export function botRowMood(
+  own: BotMood,
+  {waiting, stuck, busy}: {waiting: boolean; stuck: boolean; busy: boolean},
+): BotMood {
+  if (waiting) return 'waiting';
+  if (stuck) return 'stuck';
+
+  return own === 'idle' && busy ? 'working' : own;
 }
 
 const MAX_LINES = 3;

@@ -46,7 +46,7 @@ import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {BotFace} from './bot-face';
-import {showsStuck} from './bot-owner';
+import {botRowMood, showsStuck} from './bot-owner';
 import {BotWorkContext} from './bot-owner-context';
 import {moodOf} from './bot-palette';
 import {
@@ -679,7 +679,11 @@ export function BotsOverviewPage({
                               face={bot.face}
                               shape={bot.shape}
                               size={18}
-                              mood={waitText ? 'waiting' : moodOf(thread)}
+                              mood={botRowMood(moodOf(thread), {
+                                waiting: Boolean(waitText),
+                                stuck,
+                                busy: Boolean(work.get(bot.id)?.working.length),
+                              })}
                               seed={bot.id}
                             />
                             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -726,6 +730,7 @@ export function BotsOverviewPage({
                                   <TooltipTrigger
                                     render={
                                       <span
+                                        role="img"
                                         className="flex size-4 items-center justify-center"
                                         aria-label={mark.label}
                                       />

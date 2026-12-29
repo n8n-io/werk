@@ -60,9 +60,14 @@ import {menuItemDangerClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {BotFace} from '@/features/bots/bot-face';
 import {useBotFolds} from '@/features/bots/bot-folds';
-import {botRowLines, showsStuck, stuckOf} from '@/features/bots/bot-owner';
+import {
+  botRowLines,
+  botRowMood,
+  showsStuck,
+  stuckOf,
+} from '@/features/bots/bot-owner';
 import {BotWorkContext} from '@/features/bots/bot-owner-context';
-import {type BotMood, moodOf} from '@/features/bots/bot-palette';
+import {moodOf} from '@/features/bots/bot-palette';
 import {
   type BotDropTarget,
   type BotWaitingSummary,
@@ -695,8 +700,13 @@ export function BotTreeList({
             stuck,
           });
 
-          const mood = moodOf(thread);
-          const busy = Boolean(work.get(bot.id)?.working.length);
+          const ownWork = work.get(bot.id);
+          const mood = botRowMood(moodOf(thread), {
+            waiting: Boolean(waitText),
+            stuck: showsStuck(thread, ownWork?.stuck ?? []),
+            busy: Boolean(ownWork?.working.length),
+          });
+
           const routines = bot.routines.filter(r => r.prompt.trim());
           const busyReason = routineBusyReason(bot, thread);
           const foldLabel = collapsed
@@ -748,6 +758,7 @@ export function BotTreeList({
                         }}
                       >
                         <BotRowButton
+                          name={bot.name}
                           lines={lines}
                           {...ROW_TARGET}
                           data-row-main
@@ -781,12 +792,15 @@ export function BotTreeList({
                             face={bot.face}
                             shape={bot.shape}
                             size={16}
-                            mood={botRowMood(mood, Boolean(waitText), busy)}
+                            mood={mood}
                             seed={bot.id}
                           />
                         </span>
                         <span className="flex min-w-0 flex-1 items-center gap-1">
-                          <span className="pointer-events-none min-w-0 truncate type-small">
+                          <span
+                            data-bot-name
+                            className="pointer-events-none min-w-0 truncate type-small"
+                          >
                             {bot.name}
                           </span>
                           {hasChildren && (
@@ -926,13 +940,6 @@ export function BotTreeList({
   );
 }
 
-/** The face's mood on its row: a bot with threads at work looks busy even while its own chat rests. */
-function botRowMood(own: BotMood, waiting: boolean, busy: boolean): BotMood {
-  if (waiting) return 'waiting';
-
-  return own === 'idle' && busy ? 'working' : own;
-}
-
 /** The bot's own mark, or the failed dot when a thread it runs is stuck (see `showsStuck`). */
 function BotMark({
   thread,
@@ -947,15 +954,29 @@ function BotMark({
   return thread ? <ThreadStatusMark thread={thread} /> : null;
 }
 
-/** A bot row's button. Hovering it says what the bot has going, so the row itself stays quiet. */
+/**
+ * A bot row's button. Hovering it says what the bot has going, so the row itself stays quiet, led by the bot's name when
+ * the row has no room for all of it.
+ */
 function BotRowButton({
+  name,
   lines,
   ...props
-}: {lines: readonly string[]} & ComponentProps<'button'>) {
+}: {name: string; lines: readonly string[]} & ComponentProps<'button'>) {
   const ref = useRef<HTMLButtonElement>(null);
+  const [cutOff, setCutOff] = useState(false);
+
+  const measure = (open: boolean) => {
+    if (!open) return;
+    const label = ref.current
+      ?.closest('[data-bot-id]')
+      ?.querySelector('[data-bot-name]');
+
+    setCutOff(Boolean(label && label.scrollWidth > label.clientWidth));
+  };
 
   return (
-    <Tooltip>
+    <Tooltip onOpenChange={measure}>
       <TooltipTrigger render={<button ref={ref} type="button" {...props} />} />
       <TooltipContent
         side="right"
@@ -963,6 +984,7 @@ function BotRowButton({
         anchor={() => ref.current?.closest('[data-bot-id]') ?? ref.current}
         className="flex-col items-start gap-0.5"
       >
+        {cutOff && <span className="max-w-full break-words">{name}</span>}
         {lines.map((line, i) => (
           <span key={i} className="max-w-full truncate">
             {line}

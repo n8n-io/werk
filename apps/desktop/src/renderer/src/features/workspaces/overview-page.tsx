@@ -204,6 +204,7 @@ function ThreadListRow({
                 <TooltipTrigger
                   render={
                     <span
+                      role="img"
                       className="flex size-4 items-center justify-center"
                       aria-label={markLabel}
                     />

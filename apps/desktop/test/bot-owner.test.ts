@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   botRowLines,
+  botRowMood,
   computeBotWork,
   ownerOf,
   ownerStatus,
@@ -108,6 +109,20 @@ test("stuckOf adds folded bots' stuck threads only while they are folded", () =>
   assert.deepEqual(stuckOf(bots, work, 'foreman', false), []);
   assert.deepEqual(stuckOf(bots, work, 'foreman', true), ['Review › Check']);
   assert.deepEqual(stuckOf(bots, work, 'solo', true), []);
+});
+
+test("botRowMood goes with the row's mark: waiting, then stuck, then busy", () => {
+  const none = {waiting: false, stuck: false, busy: false};
+  assert.equal(
+    botRowMood('done', {...none, waiting: true, stuck: true}),
+    'waiting',
+  );
+
+  // A bot told of its failed thread has an unread chat, but doesn't smile beside a red dot.
+  assert.equal(botRowMood('done', {...none, stuck: true, busy: true}), 'stuck');
+  assert.equal(botRowMood('idle', {...none, busy: true}), 'working');
+  assert.equal(botRowMood('done', {...none, busy: true}), 'done');
+  assert.equal(botRowMood('idle', none), 'idle');
 });
 
 test('showsStuck comes before an unread chat, but not before one at work or waiting', () => {
