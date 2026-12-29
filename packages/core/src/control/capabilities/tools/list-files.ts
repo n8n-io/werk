@@ -60,9 +60,12 @@ export const listFiles = toolFromDef({
   ) {
     const locations = sandbox.locate(dir);
     const files: string[] = [];
-    const includeIgnored = /(?:^|[/\\])\.[^./\\]/.test(dir);
 
     for (const {mount, abs} of locations) {
+      const rel = path.relative(mount.path, abs);
+      const includeIgnored =
+        rel !== '' && !rel.startsWith('..') && /(?:^|[/\\])\.[^./\\]/.test(rel);
+
       const found = await filesIn(sandbox, abs, glob, signal, {
         maxDepth: max_depth,
         includeIgnored,

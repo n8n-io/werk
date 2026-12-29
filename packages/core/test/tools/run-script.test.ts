@@ -3794,7 +3794,9 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
   const {dir, sandbox} = tempSandbox();
   mkdirSync(path.join(dir, '.n8n-werk', 'pages', 'proto'), {recursive: true});
   mkdirSync(path.join(dir, 'src', 'nested', 'deep'), {recursive: true});
-  writeFileSync(path.join(dir, '.gitignore'), '.n8n-werk/\n');
+  mkdirSync(path.join(dir, '.git'));
+  writeFileSync(path.join(dir, '.gitignore'), '.n8n-werk/\n*.log\n');
+  writeFileSync(path.join(dir, 'src', 'ignored.log'), 'secret\n');
   writeFileSync(
     path.join(dir, '.n8n-werk', 'pages', 'proto', 'index.html'),
     '<h1>hi</h1>',
@@ -3831,6 +3833,8 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
           const dotFiles = await fs.list('.n8n-werk/pages/proto');
           const shallow = await fs.list('src', {maxDepth: 1});
           const hits = await fs.search('FINDME', '.');
+          const ctxHits = await fs.search('FINDME', '.', {contextLines: 1});
+          const traversalFiles = await fs.list('.n8n-werk/../src');
           const bgJob = await sh('sleep 15', {background: true});
           const stopped = bgJob.job ? await bg.stop(bgJob.job) : null;
           return {
@@ -3839,6 +3843,8 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
             dotFiles,
             shallow,
             hitPaths: hits.map(h => h.path),
+            ctxHitPaths: ctxHits.map(h => h.path),
+            traversalFiles,
             bgOk: bgJob.ok,
             bgRunning: bgJob.running,
             stoppedStatus: stopped?.status,
@@ -3856,6 +3862,8 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
         dotFiles: string[];
         shallow: string[];
         hitPaths: string[];
+        ctxHitPaths: string[];
+        traversalFiles: string[];
         bgOk: boolean;
         bgRunning: boolean;
         stoppedStatus: string;
@@ -3867,9 +3875,31 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
     assert.deepEqual(result.dotFiles, ['.n8n-werk/pages/proto/index.html']);
     assert.deepEqual(result.shallow, ['src/top.ts']);
     assert.deepEqual(result.hitPaths, ['src/top.ts']);
+    assert.deepEqual(result.ctxHitPaths, ['src/top.ts']);
+    assert.ok(!result.traversalFiles.some(f => f.endsWith('ignored.log')));
     assert.equal(result.bgOk, true);
     assert.equal(result.bgRunning, true);
     assert.equal(result.stoppedStatus, 'stopped');
+
+    // Explicit sh({background: true}) rejects cleanly when jobs are unavailable (e.g. subagents)
+    const noJobsRes = await tool.run(
+      {
+        title: 'background without jobs',
+        code: "return await sh('sleep 15', {background: true});",
+      },
+      {...ctx, jobs: undefined},
+    );
+
+    assert.equal(noJobsRes.ok, true, noJobsRes.output);
+    const noJobs = JSON.parse(noJobsRes.output) as {
+      result: {ok: boolean; output: string};
+    };
+
+    assert.equal(noJobs.result.ok, false);
+    assert.match(
+      noJobs.result.output,
+      /Background commands aren't available here/,
+    );
   } finally {
     jobs.stopAll();
     rmSync(dir, {recursive: true, force: true});

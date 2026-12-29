@@ -981,26 +981,26 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               if (opts?.ignoreCase) args.push('-i');
               if (opts?.literal) args.push('-F');
 
-              if (opts?.glob) {
-                args.push('-g', opts.glob);
-              } else if (
-                !/(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock|Cargo\.lock)$/.test(
-                  dir,
-                )
-              ) {
-                args.push(
-                  '-g',
-                  '!pnpm-lock.yaml',
-                  '-g',
-                  '!package-lock.json',
-                  '-g',
-                  '!yarn.lock',
-                  '-g',
-                  '!bun.lock',
-                  '-g',
-                  '!Cargo.lock',
-                );
-              }
+              const fileFilterArgs = opts?.glob
+                ? ['-g', opts.glob]
+                : !/(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock|Cargo\.lock)$/.test(
+                      dir,
+                    )
+                  ? [
+                      '-g',
+                      '!pnpm-lock.yaml',
+                      '-g',
+                      '!package-lock.json',
+                      '-g',
+                      '!yarn.lock',
+                      '-g',
+                      '!bun.lock',
+                      '-g',
+                      '!Cargo.lock',
+                    ]
+                  : [];
+
+              args.push(...fileFilterArgs);
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
               const targets = (await isToolOutput(
@@ -1084,7 +1084,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                         '--hidden',
                         ...(opts?.ignoreCase ? ['-i'] : []),
                         ...(opts?.literal ? ['-F'] : []),
-                        ...(opts?.glob ? ['-g', opts.glob] : []),
+                        ...fileFilterArgs,
                         '-e',
                         pattern,
                         target,

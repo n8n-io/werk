@@ -148,6 +148,14 @@ export function runCommandTool({
 
       const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
 
+      if (background && !jobs) {
+        return {
+          ok: false,
+          output: "Background commands aren't available here.",
+          summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → background unavailable`,
+        };
+      }
+
       if (jobs) {
         if (background && jobs.atBackgroundLimit()) {
           return {

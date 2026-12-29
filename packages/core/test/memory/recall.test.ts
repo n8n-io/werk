@@ -1234,4 +1234,15 @@ test('momentsOf, callsSubject, and preActionSubject inspect run_script scriptSte
 
   assert.deepEqual(momentsOf([readonlyPr]), ['pr']);
   assert.deepEqual(preActionSubject([readonlyPr]).moments, []);
+
+  // Mutating PR tools ending in _status/_comments/_reviews/_files must still trigger pre-step pauses
+  const mutatingPr = {
+    tool: 'run_script',
+    input: {
+      title: 'update PR status',
+      code: "await call('github', 'update_pull_request_status', {pullNumber: 42});",
+    },
+  };
+
+  assert.deepEqual(preActionSubject([mutatingPr]).moments, ['pr']);
 });

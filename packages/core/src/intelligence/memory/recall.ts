@@ -368,7 +368,7 @@ const PR_EXEC = /^gh pr (?:create|edit|merge|review|comment)\b/m;
 const PR_PREP = /^gh pr\b/m;
 const PR_TOOL = /pull_request|create_pr\b/i;
 const PR_TOOL_READ =
-  /^(?:get|list|search|read|view|fetch|find|check)_|_(?:read|list|get|search|view|fetch|status|diff|files|comments|reviews)$/i;
+  /^(?:get|list|search|read|view|fetch|find|check)_|^pull_request_(?:read|get|list|search|view|fetch)$/i;
 
 const isMutatingPrTool = (name: string): boolean =>
   PR_TOOL.test(name) && !PR_TOOL_READ.test(name);
