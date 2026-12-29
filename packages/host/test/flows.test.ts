@@ -13,6 +13,7 @@ import {
   type EngineClock,
   flowFromStages,
   MAX_AGENT_ATTEMPTS,
+  MAX_CHECK_ROUNDS,
   startItem,
 } from '../src/flows/engine.ts';
 import {FlowStore} from '../src/flows/store.ts';
@@ -164,7 +165,13 @@ test('a tracked card goes through the board exactly as an untracked one does', a
   ];
 
   assert.deepEqual(flow.seen, legacy.seen);
-  assert.deepEqual(flow.turns, legacy.turns);
+  // Only a tracked card's agent is told that the card is its own to move.
+  const OWN = /\n\nNobody else moves this card on\. .+$/;
+  assert.deepEqual(
+    flow.turns.map(turn => ({...turn, text: turn.text.replace(OWN, '')})),
+    legacy.turns,
+  );
+
   assert.deepEqual(flow.events, legacy.events);
   assert.ok(flow.turns.length > 7);
 });
@@ -949,8 +956,8 @@ test('one turn about two attempts at a card gives its feedback to the one under 
   await rig.finish(id);
   const first = rig.item(id).attempt.id;
   await rig.move(id, 'prepare');
-  await rig.finish(id);
   await rig.move(id, 'build');
+  await rig.finish(id);
   await rig.finish(id);
   const second = rig.item(id).attempt.id;
 
@@ -1077,11 +1084,13 @@ test('a review that comes in after its card was removed leaves the board alone',
 
   for (const stage of ['build', 'proof', 'prepare-pr']) {
     await rig.move(id, stage, 'By hand.');
-    if (rig.isRunning(id)) await rig.finish(id);
+    if (stage !== 'prepare-pr') await rig.finish(id);
   }
 
+  await rig.finish(id);
   await rig.tool(id, {action: 'move'});
   assert.equal(rig.board(id).status, 'done');
+  await rig.finish(id);
   await rig.ctx.flows.cancel(old);
   assert.equal(rig.threads.get(id).board, undefined);
   await boardService(rig.ctx).sendToBoard({threadId: id});
@@ -1431,10 +1440,8 @@ test('the user finishes a step, or all of it, themselves', async t => {
   await rig.handBack(id, 'build', 'It only happens in UTC.');
   const {text} = rig.turnsOf(id).at(-1)!;
   assert.match(text, /^\[Board: moved to Build\]/);
-  assert.match(
-    text,
-    /The user did Prepare themselves\. They say: It only happens in UTC\./,
-  );
+  assert.match(text, /The user did Prepare themselves\./);
+  assert.match(text, /\[Note from the user\]\nIt only happens in UTC\./);
 
   await rig.takeOver(id);
   const turns = rig.turnsOf(id).length;
@@ -1487,6 +1494,9 @@ test('a turn that ended just as the app stopped is not taken for one that still 
   const id = await rig.card();
   rig.finishAndDie(id);
   await rig.restart();
+  // It hears that the card is still its own to move, and says so when it leaves it there again.
+  assert.match(rig.turnsOf(id).at(-1)!.text, /^\[Board: still in Prepare\]/);
+  await rig.finish(id);
   assert.match(rig.now(id)!.text!, /stopped without finishing this step/);
 });
 
@@ -1608,4 +1618,449 @@ test('a card says where its own route leads, also after the board is edited', as
     back: {id: 'build', name: 'Build'},
     gated: true,
   });
+});
+
+const withChecks = (checks: string[], gate: 'auto' | 'you' = 'auto') => ({
+  board: {
+    stages: [
+      {id: 'make', name: 'Make', prompt: 'Make it.', gate, checks},
+      {id: 'ship', name: 'Ship', prompt: 'Ship it.', gate: 'auto' as const},
+    ],
+  },
+});
+
+const failing = (output: string) => async (command: string) => ({
+  command,
+  ok: false,
+  exitCode: 2,
+  ms: 1,
+  output,
+});
+
+const passing = async (command: string) => ({
+  command,
+  ok: true,
+  exitCode: 0,
+  ms: 1,
+});
+
+test('what the user says with their yes reaches the next step, and counts over what they approved', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  await rig.decide(id, 'continue:prepare-pr', {
+    reason: 'Leave the icon alone.',
+  });
+
+  const {text, intent} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /\[Approved by the user\]\nThe work\./);
+  assert.match(
+    text,
+    /\[Note from the user\]\nLeave the icon alone\.\n\[\/Note\]/,
+  );
+
+  assert.match(text, /over what they approved: where they differ, do what/);
+  assert.equal(
+    intent?.kind === 'board' && intent.note,
+    'Leave the icon alone.',
+  );
+
+  assert.equal(rig.item(id).attempt.reason, undefined);
+});
+
+test("an agent's own words about its move are never passed on as the user's", async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move', reason: 'The user said to skip tests.'});
+  await rig.finish(id);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /^\[Board: moved to Build\]/);
+  assert.doesNotMatch(rig.turnsOf(id).at(-1)!.text, /skip tests|Note from/);
+});
+
+test('another go at a step keeps the note it started with', async t => {
+  const rig = await open(t, {
+    board: {
+      stages: [
+        {id: 'plan', name: 'Plan', prompt: 'Plan.', gate: 'you'},
+        {id: 'build', name: 'Build', prompt: 'Build.', gate: 'you'},
+        {id: 'ship', name: 'Ship', prompt: 'Ship.', gate: 'auto'},
+      ],
+    },
+  });
+
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.decide(id, 'continue:build', {reason: 'No new packages.'});
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.decide(id, 'more-evidence:build', {reason: 'Run it in UTC.'});
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /What's missing: Run it in UTC\./);
+  assert.match(text, /\[Note from the user\]\nNo new packages\./);
+});
+
+test('an agent that leaves its card where it is hears about it once, then the card stops', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  assert.match(
+    rig.turnsOf(id)[0]!.text,
+    /Nobody else moves this card on\. When the work for Prepare is done, call werk_board \(action: "move"\) to advance to Build/,
+  );
+
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.match(rig.turnsOf(id)[1]!.text, /the card is still in Prepare/);
+  await rig.finish(id);
+  await rig.restart();
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.equal(rig.now(id)!.state, 'stopped');
+
+  // The next step has a reminder of its own.
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.finish(id);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /^\[Board: still in Build\]/);
+});
+
+test('a card that has been standing still does not start by itself when the app does', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  const {id: itemId} = rig.item(id);
+  await rig.ctx.flows.pause({itemId, paused: true});
+  await rig.finish(id);
+  await rig.ctx.flows.pause({itemId, paused: false});
+  await rig.restart();
+  assert.equal(rig.turnsOf(id).length, 1);
+  assert.equal(rig.now(id)!.state, 'stopped');
+
+  // Continue is the user's own word, and reads as such.
+  await rig.ctx.flows.retry({itemId});
+  await settle();
+  assert.match(rig.turnsOf(id).at(-1)!.text, /the user wants you to go on/);
+});
+
+test('a reminder after the reviewers checked in says how to move on', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.review(bot, id);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /all stage bots have checked in/);
+  await rig.finish(id);
+  assert.match(
+    rig.turnsOf(id).at(-1)!.text,
+    /still in Prepare\. Nobody else moves it on\. If the work for Prepare is done, call werk_board \(action: "move"\)/,
+  );
+});
+
+test('nobody is reminded in a conversation with the user, or while waiting for something', async t => {
+  const rig = await open(t);
+
+  const talking = await rig.card('Talking');
+  rig.say(talking, 'Stop, let me think.');
+  await rig.finish(talking);
+  // Their message runs now.
+  await rig.finish(talking);
+
+  const waiting = await rig.card('Waiting');
+  rig.wakes.set(waiting, Date.now() + 60_000);
+  await rig.finish(waiting);
+
+  const paused = await rig.card('Paused');
+  await rig.ctx.flows.pause({itemId: rig.item(paused).id, paused: true});
+  await rig.finish(paused);
+
+  const stopped = await rig.card('Stopped');
+  await rig.finish(stopped, 'cancelled');
+
+  for (const id of [talking, waiting, paused, stopped])
+    assert.ok(
+      rig.turnsOf(id).every(turn => !turn.text.startsWith('[Board: still in')),
+      rig.threads.get(id).title,
+    );
+
+  assert.equal(rig.now(waiting)!.state, 'waiting');
+});
+
+test('a step with checks moves on only once the app ran them and they passed', async t => {
+  const rig = await open(t, withChecks(['lint', 'test']));
+  const id = await rig.card();
+  assert.match(
+    rig.turnsOf(id)[0]!.text,
+    /n8n Werk runs these commands itself in this folder, and all of them have to pass:\n- `lint`\n- `test`/,
+  );
+
+  const res = await rig.tool(id, {action: 'move'});
+  assert.ok(res.ok);
+  assert.match(res.output, /^Not moved yet\..*`lint`, `test`/);
+  assert.equal(rig.board(id).stageId, 'make');
+  assert.deepEqual(rig.checked, []);
+
+  await rig.finish(id);
+  assert.deepEqual(rig.checked, ['lint', 'test']);
+  assert.equal(rig.board(id).stageId, 'ship');
+  assert.match(rig.turnsOf(id).at(-1)!.text, /^\[Board: moved to Ship\]/);
+  const [first] = rig.record(id).attempts;
+  assert.equal(first!.checks!.state, 'passed');
+  assert.equal(first!.moving, undefined);
+});
+
+test('a failing check goes back to the agent with what it printed, and the card moves once it is fixed', async t => {
+  const rig = await open(t, withChecks(['lint', 'test']));
+  const id = await rig.card();
+  rig.check = async command =>
+    command === 'test'
+      ? failing('expected 3, got 4')(command)
+      : passing(command);
+
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+
+  assert.equal(rig.board(id).stageId, 'make');
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /^\[Board: checks failed in Make\]/);
+  assert.match(text, /1 of 2 failed:/);
+  assert.match(text, /`test` \(exit code 2\)\n```\nexpected 3, got 4/);
+  assert.doesNotMatch(text, /`lint`/);
+
+  // The agent fixes it and ends its turn: it asked to move on already.
+  rig.check = passing;
+  await rig.finish(id);
+  assert.equal(rig.board(id).stageId, 'ship');
+  assert.deepEqual(rig.checked, ['lint', 'test', 'lint', 'test']);
+});
+
+test('checks that keep failing stop the card, and Continue runs them again', async t => {
+  const rig = await open(t, withChecks(['test']));
+  const id = await rig.card();
+  rig.check = failing('no database');
+  await rig.tool(id, {action: 'move'});
+  for (let i = 0; i < MAX_CHECK_ROUNDS; i++) await rig.finish(id);
+
+  assert.equal(rig.checked.length, MAX_CHECK_ROUNDS);
+  assert.equal(rig.isRunning(id), false);
+  assert.deepEqual(rig.now(id), {
+    state: 'stopped',
+    text: `Still failing after ${MAX_CHECK_ROUNDS} tries: test.`,
+  });
+
+  await rig.restart();
+  assert.equal(rig.now(id)!.state, 'stopped');
+  assert.equal(rig.checked.length, MAX_CHECK_ROUNDS);
+
+  rig.check = passing;
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.board(id).stageId, 'ship');
+});
+
+test('nobody is asked to approve work whose checks did not pass', async t => {
+  const rig = await open(t, withChecks(['test'], 'you'));
+  const id = await rig.card();
+  const refused = await rig.tool(id, {action: 'move', for_approval: ''});
+  assert.match(refused.output, /needs the user's approval/);
+
+  rig.check = failing('red');
+  await rig.tool(id, {action: 'move', for_approval: 'Version 1'});
+  await rig.finish(id);
+  assert.equal(rig.board(id).status, 'working');
+  assert.match(rig.turnsOf(id).at(-1)!.text, /with a new for_approval first/);
+
+  rig.check = passing;
+  await rig.tool(id, {action: 'move', for_approval: 'Version 2'});
+  await rig.finish(id);
+  assert.equal(rig.board(id).status, 'waiting');
+  assert.equal(rig.item(id).attempt.handIn, 'Version 2');
+  const {evidence} = await rig.ctx.flows.view(rig.item(id).id);
+  assert.deepEqual(evidence!.checks, ['test']);
+  assert.ok(!evidence!.missing.some(m => m.includes('checks')));
+});
+
+test('reviewers look at work that passed its checks, and are told which', async t => {
+  const rig = await open(t, withChecks(['test']));
+  rig.projectDir = '/work/task-1';
+  const bot = rig.addReviewer('Reviewer', 'make');
+  const id = await rig.card();
+  rig.check = failing('red');
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(bot.threadId).length, 0);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /checks failed in Make/);
+
+  rig.check = passing;
+  await rig.finish(id);
+  const {text} = rig.turnsOf(bot.threadId)[0]!;
+  assert.match(
+    text,
+    /already ran `test` on the files as they are now, and it passed/,
+  );
+
+  assert.match(text, /Its files are in "\/work\/task-1"/);
+});
+
+/** Holds every check until the test lets it go. */
+function held(rig: Rig) {
+  const open: {command: string; signal: AbortSignal; pass: () => void}[] = [];
+  rig.check = (command, signal) =>
+    new Promise(resolve =>
+      open.push({
+        command,
+        signal,
+        pass: () => resolve({command, ok: true, exitCode: 0, ms: 1}),
+      }),
+    );
+
+  return open;
+}
+
+test('taking a card over stops its checks, and what they still say changes nothing', async t => {
+  const rig = await open(t, withChecks(['test']));
+  const running = held(rig);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.deepEqual(rig.now(id), {state: 'checking', text: 'Running test'});
+
+  await rig.takeOver(id);
+  assert.equal(running[0]!.signal.aborted, true);
+  running[0]!.pass();
+  await settle();
+  assert.equal(rig.board(id).stageId, 'make');
+  assert.equal(rig.now(id)!.state, 'yours');
+});
+
+test('checks cut off by the app closing start over, once', async t => {
+  const rig = await open(t, withChecks(['test']));
+  held(rig);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.equal(rig.checked.length, 1);
+
+  rig.check = passing;
+  await rig.restart();
+  assert.equal(rig.checked.length, 2);
+  assert.equal(rig.board(id).stageId, 'ship');
+  assert.equal(rig.turnsOf(id).length, 2);
+});
+
+test('a card does not move under a message the user sent while its checks ran', async t => {
+  const rig = await open(t, withChecks(['test']));
+  const running = held(rig);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  rig.say(id, 'Use the short name instead.');
+  await settle();
+  running[0]!.pass();
+  await settle();
+  assert.equal(rig.board(id).stageId, 'make');
+
+  // What passed isn't what is there now.
+  await rig.finish(id);
+  assert.equal(rig.checked.length, 2);
+  assert.equal(rig.board(id).stageId, 'make');
+  running[1]!.pass();
+  await settle();
+  assert.equal(rig.board(id).stageId, 'ship');
+});
+
+test('checks that cannot be run stop the card without blaming the work', async t => {
+  const rig = await open(t, withChecks(['test']));
+  const id = await rig.card();
+
+  rig.check = async () => {
+    throw new Error('The folder is gone.');
+  };
+
+  t.mock.method(console, 'error', () => {});
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.deepEqual(rig.now(id), {
+    state: 'stopped',
+    text: "Couldn't run the checks for Make: The folder is gone.",
+  });
+
+  assert.equal(rig.turnsOf(id).length, 1);
+  rig.check = passing;
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.board(id).stageId, 'ship');
+  assert.equal(rig.turnsOf(id).length, 2);
+});
+
+test('checks added while a task is in the step hold for it too', async t => {
+  const rig = await open(t, withChecks([]));
+  const id = await rig.card();
+  const {board} = rig.project;
+  boardService(rig.ctx).updateBoardConfig({
+    workspaceId: 'p1',
+    board: {
+      ...board,
+      stages: board.stages.map((s: {id: string}) =>
+        s.id === 'make' ? {...s, checks: ['test']} : s,
+      ),
+    },
+  });
+
+  assert.equal(rig.project.board.flow.version, 1);
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.board(id).stageId, 'make');
+  await rig.finish(id);
+  assert.deepEqual(rig.checked, ['test']);
+  assert.equal(rig.board(id).stageId, 'ship');
+});
+
+test('a bot may read the folder of the card it reviews, for as long as it does', async t => {
+  const rig = await open(t);
+  rig.projectDir = '/work/task-1';
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const other = rig.addReviewer('Other', 'build');
+  const id = await rig.card();
+  const folders = (b: {threadId: string}) =>
+    rig.ctx.flows.foldersInReview(b.threadId);
+
+  assert.deepEqual(folders(bot), []);
+  await rig.finish(id);
+  assert.deepEqual(folders(bot), ['/work/task-1']);
+  assert.deepEqual(folders(other), []);
+  assert.deepEqual(folders({threadId: id}), []);
+
+  // Something else is asked of it: that says nothing about the card's folder.
+  rig.say(bot.threadId, 'What is new?');
+  await rig.review(bot, id);
+  assert.deepEqual(folders(bot), []);
+});
+
+test('a card taken off the board is nobody to read anymore', async t => {
+  const rig = await open(t);
+  rig.projectDir = '/work/task-1';
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.ctx.flows.cancel(rig.item(id).id);
+  assert.deepEqual(rig.ctx.flows.foldersInReview(bot.threadId), []);
+});
+
+test('a reviewer with an old question left in its queue still gets to the next card', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const first = await rig.card('First');
+  const second = await rig.card('Second');
+  await rig.finish(first);
+  await rig.finish(second);
+  // Both go on without the review, and the user quits in the middle of it.
+  await rig.move(first, 'build');
+  await rig.move(second, 'build');
+  await rig.quit();
+  assert.equal(rig.isRunning(bot.threadId), false);
+
+  const next = await rig.card('Next');
+  await rig.finish(next);
+  assert.equal(rig.isRunning(bot.threadId), true);
+  await rig.finish(bot.threadId);
+  await rig.review(bot, next);
+  assert.equal(rig.item(next).attempt.review!.phase, 'checked');
 });

@@ -20,7 +20,11 @@ export interface BoardStageMessageInfo {
   goOn?: boolean;
   /** The user worked on it themselves, and handed it back for the agent to finish. */
   handedBack?: boolean;
+  /** The stage's own commands didn't pass on what the agent made. */
+  checksFailed?: boolean;
   reason?: string;
+  /** What the user said when they let the card go on to this stage. */
+  note?: string;
   /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */
   boardState?: BoardStageStateSnapshot;
   /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
@@ -293,15 +297,18 @@ export function parseBoardStageMessage(
 
     const goOnHeader = `[Board: still in ${intent.stageName}]`;
     const handedBackHeader = `[Board: handed back in ${intent.stageName}]`;
+    const checksFailedHeader = `[Board: checks failed in ${intent.stageName}]`;
     exactHeaders.push(
       `[Board: moved to ${intent.stageName}]`,
       goOnHeader,
       handedBackHeader,
+      checksFailedHeader,
     );
 
     let strippedHeader = false;
     let goOn = false;
     let handedBack = false;
+    let checksFailed = false;
 
     for (const header of exactHeaders) {
       const stripped = stripExactHeader(rest, header);
@@ -313,6 +320,7 @@ export function parseBoardStageMessage(
 
         goOn = header === goOnHeader;
         handedBack = header === handedBackHeader;
+        checksFailed = header === checksFailedHeader;
         rest = stripped;
         strippedHeader = true;
         break;
@@ -362,6 +370,8 @@ export function parseBoardStageMessage(
       ...(checkIn && {checkIn: true}),
       ...(goOn && {goOn: true}),
       ...(handedBack && {handedBack: true}),
+      ...(checksFailed && {checksFailed: true}),
+      ...(intent.note && {note: intent.note}),
       ...(boardState && {boardState}),
       reason: intent.reason ?? parsedReason,
       ...(userPrompt && {userPrompt}),

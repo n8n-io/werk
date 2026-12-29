@@ -56,10 +56,17 @@ export const wantsAttention = (card: ThreadSummary): boolean =>
   (card.board?.status === 'sent-back' && !card.board.flow);
 
 const NOW: Record<
-  'working' | 'reviewing' | 'waiting' | 'yours' | 'paused' | 'stopped',
+  | 'working'
+  | 'checking'
+  | 'reviewing'
+  | 'waiting'
+  | 'yours'
+  | 'paused'
+  | 'stopped',
   CardStatus
 > = {
   working: {label: 'Working', tone: 'good', live: true},
+  checking: {label: 'Running checks', tone: 'good', live: true},
   reviewing: {label: 'In review', tone: 'good', live: true},
   waiting: {label: 'Waiting', tone: 'quiet'},
   yours: {label: 'You’re on it', tone: 'quiet'},

@@ -2,7 +2,7 @@ import {type BoardStage, stageSummary} from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {FlowItemView} from '@n8n-werk/protocol/host-api/flows';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
-import {EyeOffIcon, HandIcon, LockIcon} from 'lucide-react';
+import {EyeOffIcon, HandIcon, ListChecksIcon, LockIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
@@ -335,6 +335,17 @@ export function FlowView({
                       >
                         <LockIcon size={11} />
                         Limited tools
+                      </span>
+                    )}
+                    {stage.checks && (
+                      <span
+                        title={`Has to pass first: ${stage.checks.join(', ')}`}
+                        className="flex shrink-0 items-center gap-1 type-caption font-normal text-muted-ink"
+                      >
+                        <ListChecksIcon size={11} />
+                        {stage.checks.length === 1
+                          ? '1 check'
+                          : `${stage.checks.length} checks`}
                       </span>
                     )}
                   </span>

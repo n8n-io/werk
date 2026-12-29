@@ -62,6 +62,11 @@ export const BoardStage = z.object({
   prompt: z.string().max(4000),
   gate: BoardStageGate,
   tools: StageTools.optional(),
+  /**
+   * Commands n8n Werk runs itself, in the task's folder, before work may move on from here. All of them have to exit
+   * with 0. The agent gets what a failing one printed, and never gets to say for itself that they passed.
+   */
+  checks: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
   /** What the user said "Always allow" to while a task was in this stage. It holds here and nowhere else. */
   rules: z.array(PermissionRule).max(MAX_BOT_RULES).optional(),
 });
@@ -343,4 +348,6 @@ export interface MoveBoardCardResult {
   status: BoardCardStatus;
   pausedForGate?: boolean;
   pendingStageId?: string;
+  /** The stage's checks run first, once the agent's turn is over. The card moves on by itself if they pass. */
+  checksFirst?: string[];
 }

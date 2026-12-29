@@ -470,7 +470,9 @@ export class ApprovalFlow {
     if (!sandbox.outsideFolder || !def.policy.paths) return [];
 
     return def.policy.paths(input).flatMap(path => {
-      const directory = sandbox.outsideFolder!(path);
+      const directory = sandbox.outsideFolder!(path, {
+        write: def.policy.writes,
+      });
 
       return directory ? [{path, directory}] : [];
     });

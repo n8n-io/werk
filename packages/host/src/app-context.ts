@@ -2019,6 +2019,12 @@ export class AppContext {
       placementOverride,
     );
 
+    // A bot asked to review a card can look at it without asking, wherever its folder is.
+    if (bot && threadId)
+      runtime.sandbox.allowReading?.(
+        () => this.flows?.foldersInReview(threadId) ?? [],
+      );
+
     return {
       ...runtime,
       memoryModel:
