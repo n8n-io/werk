@@ -1054,3 +1054,27 @@ test('a merge that conflicts is left to resolve on the target, with the uncommit
   assert.equal(await localRepos.integrationInProgress(root), 'merge');
   assert.notEqual(stashList(root), '');
 });
+
+test('listWorktrees marks only the primary checkout as isMain and removeWorktree refuses to delete cwd itself', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('linked'), 'feat');
+  const wtPath = r!.path;
+
+  const fromMain = await listWorktrees(root);
+  const fromLinked = await listWorktrees(wtPath);
+  assert.equal(fromMain.length, 2);
+  assert.equal(fromMain[0]!.isMain, true);
+  assert.equal(fromMain[1]!.isMain, false);
+  // Even when run from inside the linked worktree, git lists the primary checkout first (isMain: true).
+  assert.equal(fromLinked[0]!.isMain, true);
+  assert.equal(fromLinked[0]!.path, fromMain[0]!.path);
+  assert.equal(fromLinked[1]!.isMain, false);
+  assert.equal(fromLinked[1]!.path, fromMain[1]!.path);
+
+  await assert.rejects(
+    () => localRepos.removeWorktree(wtPath, wtPath),
+    /Can't remove the checkout that git is running from/,
+  );
+
+  assert.ok(existsSync(wtPath), 'linked worktree must still exist on disk');
+});
