@@ -36,9 +36,9 @@ interface Options {
   onNewKey(): void;
   /** Cmd+Shift+N (Alt+Shift+N on web): a new sub-thread under the open thread. */
   onNewSubThreadKey(): void;
-  /** Cmd+Shift+A: archive the open thread. */
+  /** Cmd+Shift+Backspace (Ctrl+Shift+Backspace elsewhere): archive the open thread. */
   onArchiveThreadKey(): void;
-  /** Ctrl+Cmd+N (Ctrl+Alt+Shift+N elsewhere): a new worktree in the open workspace. */
+  /** Cmd+Option+N (Ctrl+Alt+Shift+N elsewhere): a new worktree in the open workspace. */
   onNewWorktreeKey(): void;
   /** Cmd+Shift+W (Alt+Shift+W on web): the open workspace's worktrees. */
   onManageWorktreesKey(): void;
@@ -312,7 +312,7 @@ export function useAppShortcuts({
     onNewSubThreadKey();
   });
 
-  // Cmd+Shift+A (Ctrl+Shift+A elsewhere) archives the open thread (with an Undo toast).
+  // Cmd+Shift+Backspace (Ctrl+Shift+Backspace elsewhere) archives the open thread (with an Undo toast).
   useCaptureKey(e => {
     if (!isShortcut('archive-thread', e)) return;
     e.preventDefault();

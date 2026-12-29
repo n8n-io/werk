@@ -51,10 +51,6 @@ const NOT_SHORTCUTS: Record<string, string> = {
     "Ctrl+N/P move in the dialog's list",
   'renderer/src/features/sidebar/manage-worktrees-dialog.tsx':
     "Ctrl+N/P and Cmd+A in the dialog's list",
-  'renderer/src/features/find/find-bar.tsx':
-    "the find field's own Enter, Cmd+G and Cmd+F",
-  'renderer/src/features/find/web-find-bar.tsx':
-    "the find field's own Enter, Cmd+G and Cmd+F",
   'renderer/src/features/onboarding/welcome-step.tsx':
     "onboarding's keys step aside for modified presses",
   'renderer/src/features/onboarding/appearance-step.tsx':
@@ -481,7 +477,19 @@ test('labels for tooltips come from the table', () => {
   assert.equal(shortcutLabel('panel-search', mac), '⇧⌘F');
   assert.equal(shortcutLabel('panel-search', win), 'Ctrl+Shift+F');
   assert.equal(shortcutLabel('panel-changes', mac), '⌃⇧G');
-  assert.equal(shortcutLabel('panel-changes', win), undefined);
+  assert.equal(shortcutLabel('panel-changes', win), 'Ctrl+Alt+G');
+  assert.equal(shortcutLabel('panel-ports', mac), '⇧⌘O');
+  assert.equal(shortcutLabel('panel-ports', win), 'Ctrl+Shift+O');
+  assert.equal(shortcutLabel('toggle-panel', mac), '⌥⌘B');
+  assert.equal(shortcutLabel('toggle-panel', win), 'Ctrl+Alt+B');
+  assert.equal(shortcutLabel('voice-toggle', mac), '⇧⌘M');
+  assert.equal(shortcutLabel('voice-toggle', win), 'Ctrl+Shift+M');
+  assert.equal(shortcutLabel('focus-composer', mac), '⌘.');
+  assert.equal(shortcutLabel('focus-composer', win), 'Ctrl+.');
+  assert.equal(shortcutLabel('archive-thread', mac), '⇧⌘⌫');
+  assert.equal(shortcutLabel('archive-thread', win), 'Ctrl+Shift+Backspace');
+  assert.equal(shortcutLabel('new-worktree', mac), '⌥⌘N');
+  assert.equal(shortcutLabel('new-worktree', win), 'Ctrl+Alt+Shift+N');
   assert.equal(shortcutLabel('next-tab', mac), '⇧⌘]');
   assert.equal(shortcutLabel('nav-back', mac), '⌘[');
   assert.equal(shortcutLabel('nav-forward', mac), '⌘]');
@@ -574,8 +582,6 @@ test("Vim-style navigation's default keys are none of the app's shortcuts, on ea
   assert.deepEqual(vimCollisions(DEFAULT_KEYMAP, false), [
     'pane.up C-k: palette',
     'pane.up C-k: palette (web)',
-    'pane.right C-l: toggle-panel',
-    'pane.right C-l: toggle-panel (web)',
     'scroll.halfDown C-d: split-right',
     'scroll.halfDown C-d: split-right (web)',
     'scroll.pageDown C-f: find',
@@ -690,4 +696,82 @@ test('no two shortcuts share a chord where they both listen', () => {
   }
 
   assert.deepEqual([...new Set(dupes)], []);
+});
+
+test('F3 and Shift+F3 step through find matches on Windows and Linux, not macOS', () => {
+  assert.equal(
+    matchesShortcut('find-next', press('F3', 'F3'), {mac: false, local: true}),
+    true,
+  );
+
+  assert.equal(
+    matchesShortcut('find-prev', press('F3', 'F3', {shiftKey: true}), {
+      mac: false,
+      local: true,
+    }),
+    true,
+  );
+
+  assert.equal(
+    matchesShortcut('find-next', press('F3', 'F3'), {mac: true, local: true}),
+    false,
+  );
+
+  assert.equal(
+    matchesShortcut('find-prev', press('F3', 'F3', {shiftKey: true}), {
+      mac: true,
+      local: true,
+    }),
+    false,
+  );
+});
+
+test('letter-based shortcuts follow non-QWERTY layouts rather than physical key position', () => {
+  // On Dvorak, pressing the physical 'KeyD' key types 'e', 'KeyH' types 'd', 'KeySemicolon' types 's', 'KeyI' types 'c'.
+  for (const mac of [true, false]) {
+    const mod = mac ? {metaKey: true} : {ctrlKey: true};
+    assert.equal(
+      matchesShortcut('switch-thread', press('e', 'KeyD', mod), {mac}),
+      true,
+    );
+
+    assert.equal(
+      matchesShortcut('switch-thread', press('.', 'KeyE', mod), {mac}),
+      false,
+    );
+
+    assert.equal(
+      matchesShortcut('split-right', press('d', 'KeyH', mod), {mac}),
+      true,
+    );
+
+    assert.equal(
+      matchesShortcut('split-right', press('e', 'KeyD', mod), {mac}),
+      false,
+    );
+
+    assert.equal(
+      matchesShortcut(
+        'split-down',
+        press('D', 'KeyH', {...mod, shiftKey: true}),
+        {mac},
+      ),
+      true,
+    );
+
+    assert.equal(
+      matchesShortcut('save-file', press('s', 'Semicolon', mod), {mac}),
+      true,
+    );
+
+    assert.equal(
+      matchesShortcut('image-copy', press('c', 'KeyI', mod), {mac}),
+      true,
+    );
+
+    assert.equal(
+      matchesShortcut('image-save', press('s', 'Semicolon', mod), {mac}),
+      true,
+    );
+  }
 });

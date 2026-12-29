@@ -4051,7 +4051,7 @@ export function App() {
           }),
         );
     },
-    // Cmd+Shift+A archives the open thread (with an Undo toast).
+    // Cmd+Shift+Backspace archives the open thread (with an Undo toast).
     archiveThread: () => {
       if (
         !thread ||

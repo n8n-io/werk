@@ -154,11 +154,6 @@ const both = (...chords: KeyChord[]): ShortcutKeys => ({
   win: chords,
 });
 
-const macOnly = (keys: ShortcutKeys): ShortcutKeys => ({
-  mac: keys.mac,
-  win: [],
-});
-
 const either = (...keys: ShortcutKeys[]): ShortcutKeys => ({
   mac: keys.flatMap(k => k.mac),
   win: keys.flatMap(k => k.win),
@@ -261,7 +256,7 @@ const SHORTCUT_DEFS = {
     label: 'Switch thread',
     description: 'Open the command palette directly on the thread switcher.',
     icon: 'threads',
-    keys: cmd(at('KeyE')),
+    keys: cmd(letter('e')),
   },
   'next-needy': {
     category: 'navigation',
@@ -302,10 +297,11 @@ const SHORTCUT_DEFS = {
     label: 'New worktree',
     description: 'Start a new worktree in the current workspace.',
     icon: 'git',
-    // Cmd+Shift+N is the sub-thread's. Off macOS, Ctrl+Alt+N starts the NVDA screen reader, so Shift joins it; by the
-    // character typed, so AltGr (Ctrl+Alt) typing a letter of its own isn't taken for it.
+    // Cmd+Shift+N is the sub-thread's. On macOS Option changes the character typed (Option+N is a dead key), so by the
+    // key's position. Off macOS, Ctrl+Alt+N starts the NVDA screen reader, so Shift joins it; by the character typed,
+    // so AltGr (Ctrl+Alt) typing a letter of its own isn't taken for it.
     keys: {
-      mac: [{mods: ['meta', 'ctrl'], ...letter('n')}],
+      mac: cmd(at('KeyN'), ['alt']).mac,
       win: [{mods: ['ctrl', 'alt', 'shift'], ...letter('n')}],
     },
   },
@@ -330,7 +326,7 @@ const SHORTCUT_DEFS = {
     label: 'Archive thread',
     description: 'Archive the current thread.',
     icon: 'archive',
-    keys: cmd(letter('a'), ['shift']),
+    keys: cmd(typed('Backspace'), ['shift']),
   },
   'undo-archive': {
     category: 'navigation',
@@ -420,14 +416,14 @@ const SHORTCUT_DEFS = {
     label: 'Split pane right',
     description: 'Split the focused pane to the right with a new tab.',
     icon: 'split-right',
-    keys: cmd(at('KeyD')),
+    keys: cmd(letter('d')),
   },
   'split-down': {
     category: 'tabs',
     label: 'Split pane down',
     description: 'Split the focused pane to the bottom with a new tab.',
     icon: 'split-down',
-    keys: cmd(at('KeyD'), ['shift']),
+    keys: cmd(letter('d'), ['shift']),
   },
   'next-tab': {
     category: 'tabs',
@@ -479,7 +475,12 @@ const SHORTCUT_DEFS = {
     label: 'Toggle right panel',
     description: 'Show or hide the right-hand panel.',
     icon: 'panel',
-    keys: cmd(letter('l')),
+    // Symmetric with Cmd/Ctrl+B for the left sidebar. On macOS Option changes the character typed, so by the key's
+    // position. Elsewhere Ctrl+Alt is AltGr, which types letters of its own, so by the character typed.
+    keys: {
+      mac: cmd(at('KeyB'), ['alt']).mac,
+      win: [{mods: ['ctrl', 'alt'], ...letter('b')}],
+    },
   },
   'panel-files': {
     category: 'panels',
@@ -500,16 +501,19 @@ const SHORTCUT_DEFS = {
     label: 'Source control',
     description: 'Open or toggle the Changes tab in the right panel.',
     icon: 'git',
-    // Cmd+Shift+G is find's, so source control takes the editor's Ctrl chord on macOS and has none elsewhere.
-    keys: macOnly(both({mods: ['ctrl', 'shift'], ...letter('g')})),
+    // Cmd+Shift+G is find's on macOS (Ctrl+Shift+G elsewhere), so source control takes Ctrl+Shift+G on macOS and
+    // Ctrl+Alt+G elsewhere (by the character typed, so AltGr isn't taken for it).
+    keys: {
+      mac: [{mods: ['ctrl', 'shift'], ...letter('g')}],
+      win: [{mods: ['ctrl', 'alt'], ...letter('g')}],
+    },
   },
   'panel-ports': {
     category: 'panels',
     label: 'Ports',
     description: 'Open or toggle the Ports tab in the right panel.',
     icon: 'ports',
-    // Ctrl+Shift+I is Chromium's dev tools off macOS.
-    keys: macOnly(cmd(letter('i'), ['shift'])),
+    keys: cmd(letter('o'), ['shift']),
   },
   find: {
     category: 'panels',
@@ -523,14 +527,29 @@ const SHORTCUT_DEFS = {
     label: 'Find next',
     description: 'Jump to the next search match.',
     icon: 'arrow-down',
-    keys: ({local}) => (local ? cmd(letter('g')) : null),
+    keys: ({local}) =>
+      local
+        ? {
+            mac: cmd(letter('g')).mac,
+            win: [...cmd(letter('g')).win, {mods: [], ...typed('F3')}],
+          }
+        : null,
   },
   'find-prev': {
     category: 'panels',
     label: 'Find previous',
     description: 'Jump to the previous search match.',
     icon: 'arrow-up',
-    keys: ({local}) => (local ? cmd(letter('g'), ['shift']) : null),
+    keys: ({local}) =>
+      local
+        ? {
+            mac: cmd(letter('g'), ['shift']).mac,
+            win: [
+              ...cmd(letter('g'), ['shift']).win,
+              {mods: ['shift'], ...typed('F3')},
+            ],
+          }
+        : null,
   },
 
   // Chat & Composer
@@ -570,7 +589,7 @@ const SHORTCUT_DEFS = {
     label: 'Expand composer',
     description: 'Toggle expanded editor mode for writing longer prompts.',
     icon: 'expand',
-    keys: cmdOrCtrl(letter('x'), ['shift']),
+    keys: cmdOrCtrl(typed('.')),
   },
   'composer-undo': {
     category: 'composer',
@@ -674,7 +693,7 @@ const SHORTCUT_DEFS = {
     label: 'Save file or artefact',
     description: 'Save edits in the code editor, diff viewer, or artefact.',
     icon: 'save',
-    keys: cmd(at('KeyS')),
+    keys: cmd(letter('s')),
   },
   'zoom-in': {
     category: 'editor',
@@ -753,7 +772,7 @@ const SHORTCUT_DEFS = {
     label: 'Copy image',
     description: 'Copy the image open in the image viewer.',
     icon: 'copy',
-    keys: cmd(at('KeyC')),
+    keys: cmd(letter('c')),
   },
   'image-save': {
     category: 'editor',
@@ -761,7 +780,7 @@ const SHORTCUT_DEFS = {
     label: 'Save image',
     description: 'Save the image open in the image viewer to a file.',
     icon: 'save',
-    keys: cmd(at('KeyS')),
+    keys: cmd(letter('s')),
   },
   'reorder-item': {
     category: 'editor',
@@ -793,8 +812,8 @@ const SHORTCUT_DEFS = {
     description: 'Start or stop realtime voice control inside n8n Werk.',
     icon: 'mic',
     keys: {
-      mac: [{mods: ['meta', 'shift'], optional: ['ctrl'], ...letter('v')}],
-      win: [{mods: ['ctrl', 'shift'], optional: ['meta'], ...letter('v')}],
+      mac: [{mods: ['meta', 'shift'], optional: ['ctrl'], ...letter('m')}],
+      win: [{mods: ['ctrl', 'shift'], optional: ['meta'], ...letter('m')}],
     },
     flag: 'voiceControl',
   },
