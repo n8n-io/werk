@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: blacksmith-2vcpu-bmi-node
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +43,7 @@ jobs:
         run: pnpm turbo run typecheck build
 
   test-host-shard:
-    runs-on: blacksmith-2vcpu-bmi-node
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -62,20 +62,39 @@ jobs:
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
       - name: Run host tests (shard ${{ matrix.shard }}/3)
         working-directory: packages/host
-        run: node --import tsx --import ./raw-loader.mjs --test --test-shard=${{ matrix.shard }}/3 'test/**/*.test.ts'
+        run: |
+          shopt -s globstar
+          files=()
+          for f in test/**/*.test.ts; do
+            [[ "$f" == "test/crash.test.ts" ]] && continue
+            files+=("$f")
+          done
+          node --import tsx --import ./raw-loader.mjs --test --test-shard=${{ matrix.shard }}/3 "${files[@]}"
+
+  test-host-crash:
+    runs-on: blacksmith-2vcpu-bmi-node
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/host'
+      - name: Run host file-backend crash tests
+        working-directory: packages/host
+        run: node --import tsx --import ./raw-loader.mjs --test test/crash.test.ts
 
   test-host:
-    needs: test-host-shard
+    needs: [test-host-shard, test-host-crash]
     if: always() && !cancelled()
     runs-on: blacksmith-2vcpu-bmi-node
     steps:
       - name: Require all host test shards to pass
         env:
           SHARDS_RESULT: ${{ needs.test-host-shard.result }}
-        run: test "$SHARDS_RESULT" = "success"
+          CRASH_RESULT: ${{ needs.test-host-crash.result }}
+        run: test "$SHARDS_RESULT" = "success" && test "$CRASH_RESULT" = "success"
 
   test-core-shard:
-    runs-on: blacksmith-2vcpu-bmi-node
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

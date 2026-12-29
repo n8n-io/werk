@@ -38,7 +38,14 @@ runs:
         NODE_OPTIONS: --max-old-space-size=5120
         WERK_SIGNED: ${{ inputs.sign == 'true' && '1' || '0' }}
       run: |
-        pnpm --filter @n8n-werk/desktop ${{ inputs.sign == 'true' && 'dist:win:signed' || (inputs.upload == 'true' && 'dist:win' || 'dist:win -- --config.compression=store') }}
+        if [[ "${{ inputs.sign }}" == "true" ]]; then
+          pnpm --filter @n8n-werk/desktop dist:win:signed
+        elif [[ "${{ inputs.upload }}" == "true" ]]; then
+          pnpm --filter @n8n-werk/desktop dist:win
+        else
+          pnpm --filter @n8n-werk/desktop exec electron-vite build
+          pnpm --filter @n8n-werk/desktop exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false --config.compression=store
+        fi
         node scripts/release-win.mjs
     - name: Install silently, check signatures, launch twice and verify Postgres persistence and terminal
       shell: bash
