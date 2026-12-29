@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
+  isClaudeCliUpdateVerified,
   parseClaudeCliNoticePreference,
   serializeClaudeCliNoticePreference,
   shouldShowClaudeCliNotice,
@@ -181,6 +182,57 @@ describe('shouldShowClaudeCliNotice', () => {
         preference: {},
         offeredVersion: '2.1.358',
         now: baseNow,
+      }),
+      false,
+    );
+  });
+});
+
+describe('isClaudeCliUpdateVerified', () => {
+  it('returns true only when installedVersion reaches or exceeds targetVersion and updateAvailable is false', () => {
+    assert.equal(
+      isClaudeCliUpdateVerified({
+        installedVersion: '2.1.358',
+        targetVersion: '2.1.358',
+        updateAvailable: false,
+      }),
+      true,
+    );
+
+    assert.equal(
+      isClaudeCliUpdateVerified({
+        installedVersion: '2.2.0',
+        targetVersion: '2.1.358',
+        updateAvailable: false,
+      }),
+      true,
+    );
+  });
+
+  it('returns false when installedVersion stayed below targetVersion even if registry lookup failed (updateAvailable: false)', () => {
+    assert.equal(
+      isClaudeCliUpdateVerified({
+        installedVersion: '2.1.354',
+        targetVersion: '2.1.358',
+        updateAvailable: false,
+      }),
+      false,
+    );
+
+    assert.equal(
+      isClaudeCliUpdateVerified({
+        installedVersion: null,
+        targetVersion: '2.1.358',
+        updateAvailable: false,
+      }),
+      false,
+    );
+
+    assert.equal(
+      isClaudeCliUpdateVerified({
+        installedVersion: '2.1.358',
+        targetVersion: '2.1.358',
+        updateAvailable: true,
       }),
       false,
     );

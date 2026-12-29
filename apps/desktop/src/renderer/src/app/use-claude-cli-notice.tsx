@@ -6,6 +6,7 @@ import {dismissNotice, showNotice} from '@/lib/notify';
 
 import {
   type ClaudeCliNoticePreference,
+  isClaudeCliUpdateVerified,
   parseClaudeCliNoticePreference,
   serializeClaudeCliNoticePreference,
   shouldShowClaudeCliNotice,
@@ -71,7 +72,13 @@ export function useClaudeCliNotice(
       try {
         const next = await runClaudeCliUpdate(credentialId);
 
-        if (next.updateAvailable || !next.installedVersion) {
+        if (
+          !isClaudeCliUpdateVerified({
+            installedVersion: next.installedVersion,
+            targetVersion,
+            updateAvailable: next.updateAvailable,
+          })
+        ) {
           offeredVersion = undefined;
           showNotice({
             id: CLAUDE_CLI_NOTICE_ID,
@@ -97,7 +104,8 @@ export function useClaudeCliNotice(
           return;
         }
 
-        offeredVersion = next.latestVersion ?? next.installedVersion;
+        offeredVersion =
+          next.latestVersion ?? next.installedVersion ?? undefined;
 
         if (next.modelsRefreshed === false) {
           showNotice({

@@ -97,3 +97,36 @@ export function shouldShowClaudeCliNotice(args: {
 
   return true;
 }
+
+function parseSemverParts(version: string): [number, number, number] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!match) return null;
+
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * Verifies that a Claude CLI update actually reached at least `targetVersion`,
+ * even if the npm registry lookup failed after updating (`updateAvailable: false`).
+ */
+export function isClaudeCliUpdateVerified(args: {
+  installedVersion: string | null;
+  targetVersion: string;
+  updateAvailable: boolean;
+}): boolean {
+  if (args.updateAvailable || !args.installedVersion) return false;
+
+  const installed = parseSemverParts(args.installedVersion);
+  const target = parseSemverParts(args.targetVersion);
+
+  if (!installed || !target) {
+    return args.installedVersion.trim() === args.targetVersion.trim();
+  }
+
+  for (let i = 0; i < 3; i++) {
+    if (installed[i]! > target[i]!) return true;
+    if (installed[i]! < target[i]!) return false;
+  }
+
+  return true;
+}

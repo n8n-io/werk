@@ -29,8 +29,10 @@ export interface ModelConfig {
   /** models.dev provider id, or "custom". */
   providerId: string;
   providerName: string;
-  /** The id sent to the provider's API. */
+  /** The canonical model id (also sent to the provider's API unless `cliModelId` overrides it for Claude CLI). */
   modelId: string;
+  /** Original Claude CLI model selector (e.g. `claude-opus-6-0[1m]`) when it differs from canonical `modelId`. */
+  cliModelId?: string;
   name: string;
   adapter: AdapterId;
   baseURL?: string;
@@ -264,7 +266,8 @@ export function configFromCatalogModel(
     source: 'catalog',
     providerId: provider.id,
     providerName: provider.name,
-    modelId: model.cliModelId ?? model.id,
+    modelId: model.id,
+    ...(model.cliModelId ? {cliModelId: model.cliModelId} : {}),
     name: model.name,
     adapter: provider.adapter,
     baseURL: provider.baseURL,

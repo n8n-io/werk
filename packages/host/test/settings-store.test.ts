@@ -2572,6 +2572,7 @@ test('subscription discovered models absent from catalog remain available, addab
       [
         {
           id: 'claude-opus-6-0',
+          cliModelId: 'claude-opus-6-0[1m]',
           name: 'Claude Opus 6.0',
           providerId: 'anthropic',
           contextWindow: 1_000_000,
@@ -2592,6 +2593,8 @@ test('subscription discovered models absent from catalog remain available, addab
     assert.ok(discoveredModel);
     assert.equal(discoveredModel.name, 'Claude Opus 6.0');
     assert.equal(discoveredModel.contextWindow, 1_000_000);
+    assert.equal(discoveredModel.modelId, 'claude-opus-6-0');
+    assert.equal(discoveredModel.cliModelId, 'claude-opus-6-0[1m]');
 
     // Explicit API key credential must NOT fall back to the subscription's discovered model.
     const apiKeyId = store.addCredential(
