@@ -39,10 +39,12 @@ const CARDS: {
 export function ProposalCard({
   item,
   call,
+  attempts,
   onAnswer,
 }: {
   item: ApprovalItem;
   call?: ToolItem;
+  attempts?: number;
   onAnswer: Answer;
 }) {
   const live = useContext(LiveProposals);
@@ -60,7 +62,10 @@ export function ProposalCard({
       proposal={proposal}
       status={item.status}
       live={live ? live.has(item.id) : true}
-      result={call && {status: call.status, summary: call.summary}}
+      result={
+        item.outcome ?? (call && {status: call.status, summary: call.summary})
+      }
+      attempts={attempts}
       onAnswer={(approved, revised, note) =>
         onAnswer(
           item.id,

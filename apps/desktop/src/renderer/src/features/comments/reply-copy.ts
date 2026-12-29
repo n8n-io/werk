@@ -1,44 +1,68 @@
+import {
+  effectiveSelectionRange,
+  rangeCrossesDetailsBoundary,
+} from '@/lib/selection-range';
+
 /** Plain-text paste gets Markdown; rich editors still get the selected HTML. */
 export function copyReplySelection(event: ClipboardEvent): void {
   const selection = getSelection();
   if (event.defaultPrevented || !event.clipboardData || !selection?.rangeCount)
     return;
-  const range = selection.getRangeAt(0);
-  if (range.collapsed) return;
+  const rawRange = selection.getRangeAt(0);
+  if (rawRange.collapsed) return;
 
-  const el = elementOf(range.commonAncestorContainer);
-  const inReply = Boolean(el?.closest('[data-quote="reply"]'));
+  const rawEl = elementOf(rawRange.commonAncestorContainer);
 
   // A selection inside a single shortened file chip copies its full workspace path.
-  if (copySingleFileChip(event, el)) return;
+  if (copySingleFileChip(event, rawEl)) return;
 
-  // Triple-clicking a trailing code block at the end of a reply can land endContainer at
-  // offset 0 of the reply footer (outside [data-quote="reply"]); still allow the single-code check.
-  const trailingReplyEdge =
-    !inReply &&
-    range.endOffset === 0 &&
-    Boolean(elementOf(range.startContainer)?.closest('[data-quote="reply"]'));
+  // Triple-clicking or dragging to the edge of a reply can land endContainer at offset 0
+  // of the next sibling (e.g. turn footer or <details>); clamp it back into the reply.
+  const replyMatch = effectiveSelectionRange(rawRange, '[data-quote="reply"]');
 
-  // Keep native copy outside a single reply, for code on its own and for spreadsheet cells.
-  if ((!inReply && !trailingReplyEdge) || el?.closest('code, pre, table'))
+  if (!replyMatch) {
+    // Chromium's StyledMarkupSerializer corrupts text/html when a selection ends at or
+    // crosses a <details>/<summary> boundary, dumping following transcript turns and UI
+    // chrome into clipboard HTML. Fall back to clean plain text for transcript selections
+    // that cross <details> (e.g. a folded "Worked for" group).
+    const inTranscript = Boolean(
+      rawEl?.closest('[data-turn]') ||
+      elementOf(rawRange.startContainer)?.closest('[data-turn]') ||
+      elementOf(rawRange.endContainer)?.closest('[data-turn]'),
+    );
+
+    if (inTranscript && rangeCrossesDetailsBoundary(rawRange)) {
+      const plain = selection.toString();
+
+      if (plain) {
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', plain);
+      }
+    }
+
     return;
+  }
 
-  const box = buildSelectionBox(range, el, inReply);
+  const range = replyMatch.range;
+  const el = elementOf(range.commonAncestorContainer);
+
+  // Keep native copy for code on its own and for spreadsheet cells.
+  if (el?.closest('code, pre, table')) return;
+
+  const box = buildSelectionBox(range, el, true, rawRange);
   if (!box) return;
 
-  if (inReply) restoreOrderedListStarts(box, range, el);
+  restoreOrderedListStarts(box, range, el);
 
   // Triple-clicking or dragging past a code block's edge can land the range boundary on an
   // adjacent empty element, lifting commonAncestorContainer out of <pre>/<code>. Keep plain code.
   const code = singleCode(box);
 
   if (code) {
-    copySingleCode(event, box, code, inReply);
+    copySingleCode(event, box, code, true);
 
     return;
   }
-
-  if (!inReply) return;
 
   const text = markdown(box).replace(/^\n+|\n+$/g, '');
   if (!text) return;
@@ -69,8 +93,9 @@ function buildSelectionBox(
   range: Range,
   el: Element | null,
   inReply: boolean,
+  boundaryRange: Range = range,
 ): HTMLDivElement | null {
-  const {fragment, diagrams} = cloneSelection(range);
+  const {fragment, diagrams} = cloneSelection(range, boundaryRange);
   // Custom file icon themes render decorative <img> inside file chips; strip them before checking for content images.
   for (const img of fragment.querySelectorAll('[data-file-path] img'))
     img.remove();
@@ -330,7 +355,10 @@ const DIAGRAM = '[data-diagram-source]';
  * the selection only touches is left out. `diagrams` says whether there were any, touched ones included: the range's
  * own text has their hidden source in it.
  */
-function cloneSelection(range: Range): {
+function cloneSelection(
+  range: Range,
+  boundaryRange: Range = range,
+): {
   fragment: DocumentFragment;
   diagrams: boolean;
 } {
@@ -349,7 +377,7 @@ function cloneSelection(range: Range): {
   clones.forEach((clone, i) => {
     const original = drawn[i];
 
-    if (!original || !coversDiagram(range, original)) {
+    if (!original || !coversDiagram(boundaryRange, original)) {
       clone.remove();
 
       return;

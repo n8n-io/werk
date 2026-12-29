@@ -14,6 +14,7 @@ import type {Job} from '../../../execution/jobs.ts';
 import {TOOL_OUTPUT_DIR, isToolOutput} from '../../../execution/tool-output.ts';
 import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
 import type {
+  ToolResult,
   ToolResultMeta,
   ToolSpillHint,
 } from '../../../shared/tool-result.ts';
@@ -496,7 +497,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           name: string,
           baseCtx: RunContext = scriptCtx,
           requireWriteAuth = false,
-        ): Promise<RunContext> => {
+        ): Promise<{
+          ctx: RunContext;
+          finish?: (outcome: {ok: boolean; summary?: string}) => void;
+        }> => {
           if (baseCtx.authorizeTool) {
             const auth = await baseCtx.authorizeTool(tool, parsedInput, name);
 
@@ -504,9 +508,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               throw new StepDeniedError(auth.refused.reason);
             }
 
-            return auth.approved
-              ? {...baseCtx, approved: auth.approved}
-              : baseCtx;
+            return {
+              ctx: auth.approved
+                ? {...baseCtx, approved: auth.approved}
+                : baseCtx,
+              ...(auth.finish ? {finish: auth.finish} : {}),
+            };
           }
 
           if (
@@ -520,7 +527,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             );
           }
 
-          return baseCtx;
+          return {ctx: baseCtx};
+        };
+
+        const finishResult = (
+          finish:
+            | ((outcome: {ok: boolean; summary?: string}) => void)
+            | undefined,
+          raw: ToolResult,
+        ) => {
+          finish?.({
+            ok: raw.ok,
+            summary:
+              raw.summary ||
+              (!raw.ok && raw.output
+                ? clip(raw.output, MAX_STEP_SUBJECT_CHARS)
+                : undefined),
+          });
         };
 
         const authorizeAndRun = async (
@@ -539,7 +562,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
           }
 
-          const nestedCtx = await authorizeNestedTool(
+          const {ctx: nestedCtx, finish} = await authorizeNestedTool(
             tool,
             parsed.input,
             name,
@@ -547,13 +570,25 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             requireWriteAuth,
           );
 
-          checkAborted();
+          try {
+            checkAborted();
 
-          const finalInput = transformInputAfterAuth
-            ? transformInputAfterAuth(parsed.input as Record<string, unknown>)
-            : parsed.input;
+            const finalInput = transformInputAfterAuth
+              ? transformInputAfterAuth(parsed.input as Record<string, unknown>)
+              : parsed.input;
 
-          return tool.run(finalInput, nestedCtx);
+            const raw = await tool.run(finalInput, nestedCtx);
+            finishResult(finish, raw);
+
+            return raw;
+          } catch (err) {
+            finish?.({
+              ok: false,
+              summary: err instanceof Error ? err.message : String(err),
+            });
+
+            throw err;
+          }
         };
 
         const runNamespaceTool = async (
@@ -608,16 +643,29 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               );
             }
 
-            const nestedCtx = await authorizeNestedTool(
+            const {ctx: nestedCtx, finish} = await authorizeNestedTool(
               tool,
               parsed.input,
               ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
               scriptCtx,
             );
 
-            const raw = await track(`${namespace}.${toolName}`, () =>
-              tool.run(parsed.input, nestedCtx),
-            );
+            let raw: ToolResult;
+
+            try {
+              raw = await track(`${namespace}.${toolName}`, () =>
+                tool.run(parsed.input, nestedCtx),
+              );
+            } catch (err) {
+              finish?.({
+                ok: false,
+                summary: err instanceof Error ? err.message : String(err),
+              });
+
+              throw err;
+            }
+
+            finishResult(finish, raw);
 
             if (!raw.ok && raw.meta?.denied) {
               throw new StepDeniedError(raw.output || raw.summary);

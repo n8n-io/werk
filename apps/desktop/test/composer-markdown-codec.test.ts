@@ -3,13 +3,19 @@ import test from 'node:test';
 
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
-import {getSchema, type JSONContent, Node as TiptapNode} from '@tiptap/react';
+import {
+  Extension,
+  getSchema,
+  type JSONContent,
+  Node as TiptapNode,
+} from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 
 import {
   docToSegments,
   pastedTextToDoc,
   pastedTextToSegments,
+  plainTextToDoc,
   segmentsToDoc,
 } from '../src/renderer/src/features/composer/composer-markdown-codec';
 import {
@@ -17,6 +23,7 @@ import {
   type Segment,
   segmentsToText,
 } from '../src/renderer/src/features/composer/segments';
+import {codeBlockClipboardHtml} from '../src/renderer/src/lib/clipboard';
 
 const IMAGES: ImageRef[] = [
   {key: 'img-1', preview: 'data:image/png;base64,AAA'},
@@ -50,6 +57,19 @@ const COMPOSER_SCHEMA = getSchema([
   }),
   TaskList,
   TaskItem.configure({nested: true}),
+  Extension.create({
+    name: 'literalParagraphAttr',
+    addGlobalAttributes() {
+      return [
+        {
+          types: ['paragraph'],
+          attributes: {
+            literal: {default: false, rendered: false},
+          },
+        },
+      ];
+    },
+  }),
   chipNode('imageChip'),
   chipNode('linkChip'),
   chipNode('mentionChip'),
@@ -486,6 +506,22 @@ test('labeled Markdown links with inline code or conflicting marks stay intact a
   const parenDoc = pastedTextToDoc(parenUrlLink);
   assertValidComposerDoc(parenDoc);
   assert.equal(segmentsToText(docToSegments(parenDoc)), parenUrlLink);
+
+  const escapedParenLink = '[docs](https://example.com/a\\(b)';
+  const escapedParenDoc = pastedTextToDoc(escapedParenLink);
+  assertValidComposerDoc(escapedParenDoc);
+  assert.equal(
+    segmentsToText(docToSegments(escapedParenDoc)),
+    escapedParenLink,
+  );
+
+  const escapedParenImg = '![img](https://example.com/a\\(b.png)';
+  const escapedParenImgDoc = pastedTextToDoc(escapedParenImg);
+  assertValidComposerDoc(escapedParenImgDoc);
+  assert.equal(
+    segmentsToText(docToSegments(escapedParenImgDoc)),
+    escapedParenImg,
+  );
 });
 
 test('multi-backtick inline code spans round-trip with sufficient fence length', () => {
@@ -520,4 +556,97 @@ test('edge-case block structures (empty comments, tables with formatted code, li
     const rt = segmentsToDoc(docToSegments(doc));
     assertValidComposerDoc(rt);
   }
+});
+
+test('plainTextToDoc keeps shell comments and Markdown syntax literal while preserving newlines', () => {
+  const shellSnippet = [
+    '# List all 12 cases',
+    'pnpm --filter @n8n-werk/core exec node --import tsx scripts/script-mode-suite/runner.ts --list',
+    '',
+    '# Run by tier or case id, and save/compare A/B runs',
+    'pnpm --filter @n8n-werk/core exec node --import tsx scripts/script-mode-suite/runner.ts \\',
+    '  --tier all --model gemini-4-neon --label baseline --save /tmp/sm-suite-baseline.json',
+  ].join('\n');
+
+  const doc = plainTextToDoc(shellSnippet);
+  assert.deepEqual(
+    doc.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  assert.equal(segmentsToText(docToSegments(doc)), shellSnippet);
+});
+
+test('plainTextToDoc does not interpret headings, emphasis, lists, quotes, or rules and normalizes CRLF', () => {
+  const raw = [
+    '## Not a heading',
+    '- not a list',
+    '> not a quote',
+    '---',
+    '**not bold** and *not italic* and `not code`',
+    '',
+    '',
+    'after extra blank line',
+  ].join('\r\n');
+
+  const doc = plainTextToDoc(raw);
+  assert.equal(
+    doc.content?.every(b => b.type === 'paragraph'),
+    true,
+  );
+
+  assert.equal(segmentsToText(docToSegments(doc)), raw.replace(/\r\n/g, '\n'));
+});
+
+test('codeBlockClipboardHtml wraps escaped code in pre/code with optional language class', () => {
+  assert.equal(
+    codeBlockClipboardHtml('# List <all> & "run"\npnpm --list', 'bash'),
+    '<pre><code class="language-bash"># List &lt;all&gt; &amp; &quot;run&quot;\npnpm --list</code></pre>',
+  );
+
+  assert.equal(
+    codeBlockClipboardHtml('plain code'),
+    '<pre><code>plain code</code></pre>',
+  );
+});
+
+test('plainTextToDoc round-trips through docToSegments and segmentsToDoc without turning comments into Markdown', () => {
+  const snippet = '# comment\nrun\n\n## not a heading\n- not a list';
+  const doc = plainTextToDoc(snippet);
+  const segs = docToSegments(doc);
+  const restored = segmentsToDoc(segs);
+
+  assert.deepEqual(
+    restored.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  // A second draft save/restore cycle must also stay literal.
+  const restoredAgain = segmentsToDoc(docToSegments(restored));
+  assert.deepEqual(
+    restoredAgain.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  assert.equal(segmentsToText(docToSegments(restoredAgain)), snippet);
+});
+
+test('multiline literal paragraph inside a blockquote prefixes every line with >', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'blockquote',
+        content: plainTextToDoc('first\n# second').content ?? [],
+      },
+    ],
+  };
+
+  const segs = docToSegments(doc);
+  assert.equal(segmentsToText(segs), '> first\n> # second');
+
+  const restored = segmentsToDoc(segs);
+  assert.equal(restored.content?.length, 1);
+  assert.equal(restored.content?.[0]?.type, 'blockquote');
+  assert.equal(restored.content?.[0]?.content?.[0]?.type, 'paragraph');
 });

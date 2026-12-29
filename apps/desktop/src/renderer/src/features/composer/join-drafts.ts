@@ -1,6 +1,16 @@
 /** True when segments hold non-whitespace text or any chip. */
 export const hasDraftContent = (segments: readonly unknown[]): boolean =>
-  segments.some(s => (typeof s === 'string' ? s.trim() !== '' : true));
+  segments.some(s => {
+    if (typeof s === 'string') return s.trim() !== '';
+
+    if (typeof s === 'object' && s !== null && 'literal' in s) {
+      return typeof (s as {literal?: unknown}).literal === 'string'
+        ? (s as {literal: string}).literal.trim() !== ''
+        : false;
+    }
+
+    return true;
+  });
 
 /**
  * What a page's box holds once another page's unsent text moves there: ahead of anything already typed there, as a

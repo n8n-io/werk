@@ -746,6 +746,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     /** The tool call waiting for the answer. */
     callId: z.string().optional(),
     action: PendingAction,
+    /** True when asked on behalf of a nested tool call (e.g. inside `run_script`), whose outcome is tracked separately from `callId`. */
+    nested: z.literal(true).optional(),
     /** Rules the client can offer to save with an approval ("don't ask again"); absent when the action can't be remembered. */
     suggest: z.array(PermissionRule).max(MAX_REMEMBERED_RULES).optional(),
   }),
@@ -766,9 +768,27 @@ export const CoreEvent = z.discriminatedUnion('type', [
   z.object({
     ...base,
     type: z.literal('approval.granted'),
+    /** Unique id for this granted proposal, matched by `approval.finished` when nested. */
+    requestId: z.string().optional(),
     /** The tool call it let run. */
     callId: z.string(),
     action: PendingAction,
+    /** True when granted on behalf of a nested tool call (e.g. inside `run_script`), whose outcome is tracked separately from `callId`. */
+    nested: z.literal(true).optional(),
+  }),
+  /**
+   * Outcome of an approved nested tool call (e.g. inside `run_script`), so its proposal card reflects its own
+   * success or failure rather than the outer call's.
+   */
+  z.object({
+    ...base,
+    type: z.literal('approval.finished'),
+    /** Matches `requestId` on the preceding `approval.request` or `approval.granted`. */
+    requestId: z.string(),
+    /** The outer tool call it ran inside. */
+    callId: z.string(),
+    ok: z.boolean(),
+    summary: z.string().optional(),
   }),
   /**
    * The model's provider applied a safety safeguard to this step: refused the reply (`blocked`), silently served a

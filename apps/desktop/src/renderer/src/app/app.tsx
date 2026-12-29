@@ -317,6 +317,10 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
+import {
+  OPEN_SETTING_EVENT,
+  type OpenSettingTarget,
+} from '@/lib/question-submit';
 import {useRailNames} from '@/lib/rail-names';
 import {
   getPinnedWorkspaces,
@@ -2308,6 +2312,35 @@ export function App() {
     setUpdatesSource(opts?.updatesSource ?? 'settings');
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
+
+  const onOpenSettingRef = useRef((target: OpenSettingTarget) => {
+    // When targeting a specific row, let highlightRow handle scrolling so it doesn't compete with section scroll.
+    openSettings(target.tab, {section: target.title ? null : target.section});
+
+    if (target.title) {
+      settingsSearch.highlightRow(target.tab, target.section, target.title);
+    }
+  });
+
+  onOpenSettingRef.current = target => {
+    openSettings(target.tab, {section: target.title ? null : target.section});
+
+    if (target.title) {
+      settingsSearch.highlightRow(target.tab, target.section, target.title);
+    }
+  };
+
+  useEffect(() => {
+    const onOpenSetting = (event: Event) => {
+      const target = (event as CustomEvent<OpenSettingTarget>).detail;
+      if (!target) return;
+      onOpenSettingRef.current(target);
+    };
+
+    window.addEventListener(OPEN_SETTING_EVENT, onOpenSetting);
+
+    return () => window.removeEventListener(OPEN_SETTING_EVENT, onOpenSetting);
+  }, []);
 
   const updateBadge = useUpdateNotice(local, () =>
     openSettings('updates', {updatesSource: 'notice'}),

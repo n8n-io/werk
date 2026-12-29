@@ -9,6 +9,8 @@ export interface ProposalCardProps<P extends AppProposal = AppProposal> {
   live?: boolean;
   /** The tool call applying it: still running, or how it went. */
   result?: {status: 'running' | 'ok' | 'error'; summary?: string};
+  /** How many consecutive failed attempts were folded into this card. */
+  attempts?: number;
   /** Approves (with `revised` when the user changed the proposal) or declines it, with a note for the agent. */
   onAnswer: (approved: boolean, revised?: P, note?: string) => Promise<void>;
 }
@@ -18,9 +20,12 @@ export {Kbd} from '@/components/ui/kbd';
 /** One quiet line for a proposal that's done with, e.g. declined. */
 export function ProposalNote({
   icon,
+  suffix,
   children,
 }: {
   icon: ReactNode;
+  /** Non-truncating trailing metadata, e.g. "(4 attempts)". */
+  suffix?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -28,7 +33,8 @@ export function ProposalNote({
       <span className="flex size-3 shrink-0 items-center justify-center">
         {icon}
       </span>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="min-w-0 truncate">{children}</span>
+      {suffix && <span className="shrink-0">{suffix}</span>}
     </div>
   );
 }

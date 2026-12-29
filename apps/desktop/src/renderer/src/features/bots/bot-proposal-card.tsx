@@ -23,6 +23,7 @@ export function BotProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<BotProposal>) {
   const [busy, setBusy] = useState(false);
@@ -53,7 +54,7 @@ export function BotProposalCard({
 
   const failed = status === 'approved' && result?.status === 'error';
   const why = failed
-    ? `Didn't apply${result?.summary ? `: ${result.summary}` : '.'}`
+    ? `Didn't apply${result?.summary ? `: ${result.summary}` : '.'}${attempts && attempts > 1 ? ` (${attempts} attempts)` : ''}`
     : [
         proposal.reason,
         proposal.sensitive &&

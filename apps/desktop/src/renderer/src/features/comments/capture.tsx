@@ -316,8 +316,12 @@ export function QuoteCapture() {
   const copy = useCallback(() => {
     const s = stateRef.current;
     if (!s) return;
-    // The pill keeps the selection, so use the same copy event as ⌘C for replies.
-    if (s.source.kind === 'reply' && s.range && document.execCommand('copy'))
+    // The pill keeps the selection, so use the same copy event as ⌘C for replies and user messages.
+    if (
+      (s.source.kind === 'reply' || s.source.kind === 'message') &&
+      s.range &&
+      document.execCommand('copy')
+    )
       return;
     void navigator.clipboard.writeText(s.text).catch(() => {});
     flashCopied();

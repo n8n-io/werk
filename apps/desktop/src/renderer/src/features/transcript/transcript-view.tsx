@@ -2760,7 +2760,9 @@ function GroupedItemBody({
               ? [
                   {
                     proposal: i.approval.action.proposal,
-                    starting: i.call?.status === 'running',
+                    starting:
+                      (i.approval.outcome?.status ?? i.call?.status) ===
+                      'running',
                   },
                 ]
               : [],
@@ -2772,6 +2774,7 @@ function GroupedItemBody({
         <ProposalCard
           item={item.approval}
           call={item.call}
+          attempts={item.attempts}
           onAnswer={onAnswer}
         />
       );

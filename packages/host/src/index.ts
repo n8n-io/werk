@@ -4,6 +4,7 @@ export {
   type Host,
   type HostHandlers,
   type HostOptions,
+  isExpectedRpcError,
 } from './create-host.ts';
 export {
   defineHostMod,

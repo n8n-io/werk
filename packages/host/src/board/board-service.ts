@@ -278,43 +278,51 @@ async function createBoardWorktree(
 ): Promise<StoredWorktree | null> {
   const {machineFor, exclusive} = worktreePlaces(ctx);
 
-  return exclusive(project.id, placement, async () => {
-    const m = machineFor(project.id, placement);
-    const roots = await m.roots();
-    if (roots.length === 0) return null;
+  return exclusive(
+    project.id,
+    placement,
+    async () => {
+      const m = machineFor(project.id, placement);
+      const roots = await m.roots();
+      if (roots.length === 0) return null;
 
-    const existing = new Set<string>(
-      (project.worktrees ?? []).flatMap(w => w.repos.map(r => r.branch)),
-    );
+      const existing = new Set<string>(
+        (project.worktrees ?? []).flatMap(w => w.repos.map(r => r.branch)),
+      );
 
-    const branch = await makeBranchName(title, existing, roots, (root, name) =>
-      m.g.branchExists(root, name),
-    );
+      const branch = await makeBranchName(
+        title,
+        existing,
+        roots,
+        (root, name) => m.g.branchExists(root, name),
+      );
 
-    const id = randomUUID();
-    await wt.fetchDefaultBranches(roots, m.g);
-    const repos = await wt.createWorktrees(
-      roots,
-      m.placeFor(id, branch),
-      branch,
-      undefined,
-      m.g,
-      m.copy,
-      {preferRemoteDefault: true},
-    );
+      const id = randomUUID();
+      await wt.fetchDefaultBranches(roots, m.g);
+      const repos = await wt.createWorktrees(
+        roots,
+        m.placeFor(id, branch),
+        branch,
+        undefined,
+        m.g,
+        m.copy,
+        {preferRemoteDefault: true},
+      );
 
-    const stored: StoredWorktree = {
-      id,
-      createdAt: Date.now(),
-      repos,
-      boardManaged: true,
-      ...(placement === 'cloud' && {placement: 'cloud' as const}),
-    };
+      const stored: StoredWorktree = {
+        id,
+        createdAt: Date.now(),
+        repos,
+        boardManaged: true,
+        ...(placement === 'cloud' && {placement: 'cloud' as const}),
+      };
 
-    ctx.store.addWorktree(project.id, stored, 'board');
+      ctx.store.addWorktree(project.id, stored, 'board');
 
-    return stored;
-  });
+      return stored;
+    },
+    true,
+  );
 }
 
 function queueStagePrompt(
@@ -468,8 +476,42 @@ function uniqueBoardBotName(
   return candidate;
 }
 
+/** Per-AppContext, per-thread tail promises so concurrent sendToBoard calls across UI handlers and board tools serialize end to end. */
+const sendLocksByCtx = new WeakMap<AppContext, Map<string, Promise<unknown>>>();
+
+function sendLocksFor(ctx: AppContext): Map<string, Promise<unknown>> {
+  let map = sendLocksByCtx.get(ctx);
+
+  if (!map) {
+    map = new Map();
+    sendLocksByCtx.set(ctx, map);
+  }
+
+  return map;
+}
+
 export function boardService(ctx: AppContext) {
   const {store} = ctx;
+  const sendLocks = sendLocksFor(ctx);
+
+  function serializeThreadSend<T>(
+    threadId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const prev = sendLocks.get(threadId) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    sendLocks.set(threadId, tail);
+    void tail.finally(() => {
+      if (sendLocks.get(threadId) === tail) sendLocks.delete(threadId);
+    });
+
+    return next;
+  }
 
   function requireProject(workspaceId: string): StoredWorkspace {
     const p = store.workspace(workspaceId);
@@ -500,138 +542,153 @@ export function boardService(ctx: AppContext) {
     requireBoardEnabled();
 
     if ('threadId' in input) {
-      const thread = requireThread(input.threadId);
+      return serializeThreadSend(input.threadId, () =>
+        sendExistingThreadToBoard(input, opts),
+      );
+    }
 
-      if (thread.archivedAt) {
-        throw new Error('Archived threads cannot be sent to the board.');
-      }
+    return sendNewThreadToBoard(input);
+  }
 
-      if (thread.reviewOf) {
-        throw new Error('Review threads cannot be sent to the board.');
-      }
+  async function sendExistingThreadToBoard(
+    input: Extract<SendToBoardInput, {threadId: string}>,
+    opts?: {enforceBotReview?: boolean},
+  ): Promise<SendToBoardResult> {
+    const thread = requireThread(input.threadId);
 
-      if (thread.privateTo) {
-        throw new Error('Private threads cannot be sent to the board.');
-      }
+    if (thread.archivedAt) {
+      throw new Error('Archived threads cannot be sent to the board.');
+    }
 
-      if (ctx.bots?.ofThread(thread.id)) {
-        throw new Error('Bot threads cannot be sent to the board.');
-      }
+    if (thread.reviewOf) {
+      throw new Error('Review threads cannot be sent to the board.');
+    }
 
-      const project = requireProject(thread.workspaceId);
+    if (thread.privateTo) {
+      throw new Error('Private threads cannot be sent to the board.');
+    }
 
-      if (ctx.bots?.ofWorkspace(project.id)) {
-        throw new Error('Bot workspaces cannot use the board.');
-      }
+    if (ctx.bots?.ofThread(thread.id)) {
+      throw new Error('Bot threads cannot be sent to the board.');
+    }
 
-      const stages = workspaceBoardStages(project.board);
-      const stage = resolveStage(stages, input.stageId);
+    const project = requireProject(thread.workspaceId);
 
-      // If already on the board, delegate to moveBoardCard so leave/enter events stay consistent.
-      if (thread.board) {
-        const worktree = thread.worktreeId
-          ? project.worktrees?.find(w => w.id === thread.worktreeId)
-          : undefined;
+    if (ctx.bots?.ofWorkspace(project.id)) {
+      throw new Error('Bot workspaces cannot use the board.');
+    }
 
-        const branch = branchOfWorktree(worktree);
+    const stages = workspaceBoardStages(project.board);
+    const stage = resolveStage(stages, input.stageId);
 
-        if (thread.board.stageId === stage.id) {
-          return {
-            threadId: thread.id,
-            worktreeId: thread.worktreeId,
-            stageId: stage.id,
-            branch,
-          };
-        }
+    // If already on the board, delegate to moveBoardCard so leave/enter events stay consistent.
+    if (thread.board) {
+      const worktree = thread.worktreeId
+        ? project.worktrees?.find(w => w.id === thread.worktreeId)
+        : undefined;
 
-        const moved = await moveBoardCard(
-          {
-            threadId: thread.id,
-            toStageId: stage.id,
-            force: !opts?.enforceBotReview,
-          },
-          {enforceBotReview: opts?.enforceBotReview},
-        );
+      const branch = branchOfWorktree(worktree);
 
+      if (thread.board.stageId === stage.id) {
         return {
-          threadId: moved.threadId,
+          threadId: thread.id,
           worktreeId: thread.worktreeId,
-          stageId: moved.stageId,
+          stageId: stage.id,
           branch,
         };
       }
 
-      const placement = ctx.effectivePlacement(thread.placement);
-
-      let worktreeId = thread.worktreeId;
-      let worktree: StoredWorktree | undefined = worktreeId
-        ? project.worktrees?.find(w => w.id === worktreeId)
-        : undefined;
-
-      if (worktree) {
-        store.markWorktreeBoardManaged(project.id, worktree.id);
-      } else {
-        if (ctx.threads.running?.(thread.id)) {
-          throw new Error(
-            'Wait for this thread to finish its current turn before moving it into a board worktree.',
-          );
-        }
-
-        const created = await createBoardWorktree(
-          ctx,
-          project,
-          thread.title,
-          placement,
-        );
-
-        if (created) {
-          worktree = created;
-          worktreeId = created.id;
-          store.setThreadsWorktree([thread.id], created.id);
-          ctx.threads.invalidate(thread.id);
-        }
-      }
-
-      const nextState: ThreadBoardState = {
-        stageId: stage.id,
-        status: 'working',
-        updatedAt: Date.now(),
-      };
-
-      store.setThreadBoard(thread.id, nextState);
-      ctx.broadcastWorkspace();
-
-      const branch = branchOfWorktree(worktree);
-      ctx.loopEvents.boardStageEntered({
-        threadId: thread.id,
-        stageId: stage.id,
-        stageName: stage.name,
-        branch,
-      });
-
-      const boardStateSnapshot = buildBoardStateSnapshot(
-        ctx,
-        project.id,
-        stages,
-        stage.id,
-        nextState.status,
+      const moved = await moveBoardCard(
+        {
+          threadId: thread.id,
+          toStageId: stage.id,
+          force: !opts?.enforceBotReview,
+        },
+        {enforceBotReview: opts?.enforceBotReview},
       );
 
-      const prompt = stageTurnMessage(stage, {
-        hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
-        boardState: boardStateSnapshot,
-      });
-
-      queueStagePrompt(ctx, thread.id, prompt, {
-        kind: 'board',
-        stageId: stage.id,
-        stageName: stage.name,
-        boardState: boardStateSnapshot,
-      });
-
-      return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
+      return {
+        threadId: moved.threadId,
+        worktreeId: thread.worktreeId,
+        stageId: moved.stageId,
+        branch,
+      };
     }
 
+    const placement = ctx.effectivePlacement(thread.placement);
+
+    let worktreeId = thread.worktreeId;
+    let worktree: StoredWorktree | undefined = worktreeId
+      ? project.worktrees?.find(w => w.id === worktreeId)
+      : undefined;
+
+    if (worktree) {
+      store.markWorktreeBoardManaged(project.id, worktree.id);
+    } else {
+      if (ctx.threads.running?.(thread.id)) {
+        throw new Error(
+          'Wait for this thread to finish its current turn before moving it into a board worktree.',
+        );
+      }
+
+      const created = await createBoardWorktree(
+        ctx,
+        project,
+        thread.title,
+        placement,
+      );
+
+      if (created) {
+        worktree = created;
+        worktreeId = created.id;
+        store.setThreadsWorktree([thread.id], created.id);
+        ctx.threads.invalidate(thread.id);
+      }
+    }
+
+    const nextState: ThreadBoardState = {
+      stageId: stage.id,
+      status: 'working',
+      updatedAt: Date.now(),
+    };
+
+    store.setThreadBoard(thread.id, nextState);
+    ctx.broadcastWorkspace();
+
+    const branch = branchOfWorktree(worktree);
+    ctx.loopEvents.boardStageEntered({
+      threadId: thread.id,
+      stageId: stage.id,
+      stageName: stage.name,
+      branch,
+    });
+
+    const boardStateSnapshot = buildBoardStateSnapshot(
+      ctx,
+      project.id,
+      stages,
+      stage.id,
+      nextState.status,
+    );
+
+    const prompt = stageTurnMessage(stage, {
+      hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
+      boardState: boardStateSnapshot,
+    });
+
+    queueStagePrompt(ctx, thread.id, prompt, {
+      kind: 'board',
+      stageId: stage.id,
+      stageName: stage.name,
+      boardState: boardStateSnapshot,
+    });
+
+    return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
+  }
+
+  async function sendNewThreadToBoard(
+    input: Exclude<SendToBoardInput, {threadId: string}>,
+  ): Promise<SendToBoardResult> {
     // New item on the board: create a worktree + thread and kick off the first stage.
     const project = requireProject(input.workspaceId);
 

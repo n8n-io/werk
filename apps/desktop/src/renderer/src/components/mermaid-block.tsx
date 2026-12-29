@@ -9,6 +9,7 @@ import {
 import {flushSync} from 'react-dom';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {codeBlockClipboardHtml} from '@/lib/clipboard';
 import {LruMap} from '@/lib/lru-map';
 import {
   drawMermaid,
@@ -191,6 +192,7 @@ export function MermaidFrame({
         )}
         <CopyButton
           text={code}
+          html={codeBlockClipboardHtml(code, 'mermaid')}
           label="Copy"
           className="inline-flex size-6 items-center justify-center opacity-100"
         />

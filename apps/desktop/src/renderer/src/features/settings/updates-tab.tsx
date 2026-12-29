@@ -4,7 +4,7 @@ import type {
   UpdateInstallSource,
   UpdateState,
 } from '@n8n-werk/protocol/host-api/ipc';
-import {ChevronRightIcon} from 'lucide-react';
+import {ChevronRightIcon, ExternalLinkIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
@@ -15,12 +15,14 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {Badge} from '@/components/ui/badge';
-import {Button} from '@/components/ui/button';
+import {Button, buttonVariants} from '@/components/ui/button';
 import {SplitMenu} from '@/components/ui/split-menu';
 import {local as localApi} from '@/lib/host';
 import {restartOffer, restartProgress} from '@/lib/restart-copy';
 import {watchRunningWork} from '@/lib/running-work';
 import {cn} from '@/lib/utils';
+
+const RELEASES_PAGE_URL = 'https://github.com/n8n-io/werk/releases/latest';
 
 /** The app's update state, kept current by main's pushes; null where the host can't update (the web client). */
 function useUpdateState(): UpdateState | null {
@@ -59,9 +61,15 @@ function describe(s: UpdateState, work: RunningWork | null): string {
 
   switch (s.status) {
     case 'disabled':
-      return s.disabledReason === 'not-in-applications'
-        ? 'Move n8n Werk to Applications to enable automatic updates.'
-        : 'The dev build doesn’t update itself.';
+      if (s.disabledReason === 'not-in-applications') {
+        return 'Move n8n Werk to Applications to enable automatic updates.';
+      }
+
+      if (s.disabledReason === 'unsupported-install') {
+        return 'Automatic updates aren’t available for this installation. Download the latest release from GitHub.';
+      }
+
+      return 'The dev build doesn’t update itself.';
     case 'checking':
       return 'Checking for updates…';
     case 'latest':
@@ -184,6 +192,10 @@ export function UpdatesTab({
     };
   }, [local]);
 
+  const manualUpdatesOnly =
+    state?.status === 'disabled' &&
+    state.disabledReason === 'unsupported-install';
+
   const checkDisabled =
     !state ||
     checking ||
@@ -196,7 +208,11 @@ export function UpdatesTab({
       <SettingsHeader title="Updates" description={blurb} />
       <SettingsSection
         title="This version"
-        hint="Updates download on their own and install when you restart."
+        hint={
+          manualUpdatesOnly
+            ? 'Download new releases manually from GitHub.'
+            : 'Updates download on their own and install when you restart.'
+        }
       >
         <SettingsCard>
           <SettingsRow
@@ -207,16 +223,29 @@ export function UpdatesTab({
                 : 'Only the desktop app updates itself.'
             }
           >
-            {!state?.restart && !canWait && (
-              <Button
-                variant="outline"
-                disabled={checkDisabled}
-                onClick={checkForUpdates}
+            {manualUpdatesOnly ? (
+              <a
+                href={RELEASES_PAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonVariants({variant: 'outline'})}
               >
-                {checking || state?.status === 'checking'
-                  ? 'Checking…'
-                  : 'Check for updates'}
-              </Button>
+                Download latest
+                <ExternalLinkIcon className="size-3.5" />
+              </a>
+            ) : (
+              !state?.restart &&
+              !canWait && (
+                <Button
+                  variant="outline"
+                  disabled={checkDisabled}
+                  onClick={checkForUpdates}
+                >
+                  {checking || state?.status === 'checking'
+                    ? 'Checking…'
+                    : 'Check for updates'}
+                </Button>
+              )
             )}
             {state?.restart && (
               <Button

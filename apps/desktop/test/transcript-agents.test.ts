@@ -479,3 +479,464 @@ test('activitySummary falls back to working… when a running run_script has no 
   assert.deepEqual(summary.done, []);
   assert.deepEqual(summary.live, ['working…']);
 });
+
+const worktreeProposal = (branch = 'feat/script-mode-improvements') => ({
+  kind: 'app' as const,
+  proposal: {
+    domain: 'worktree' as const,
+    action: 'create' as const,
+    branch,
+    base: 'origin/main',
+    from: 'main',
+    to: branch,
+    changes: [],
+    carry: false,
+  },
+});
+
+const nestedWorktreeAttempt = (
+  callId: string,
+  requestId: string,
+  ok: boolean,
+  summary: string,
+) => [
+  ev({
+    type: 'approval.granted',
+    requestId,
+    callId,
+    nested: true,
+    action: worktreeProposal(),
+  }),
+  ev({
+    type: 'approval.finished',
+    requestId,
+    callId,
+    ok,
+    summary,
+  }),
+];
+
+test('failed nested werk_worktree retries inside run_script consolidate during the turn and fold on turn finish', () => {
+  const events = [
+    ev({type: 'turn.started', text: 'move this thread to a worktree', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 'script-1',
+      tool: 'run_script',
+      input: {title: 'Move thread to worktree'},
+    }),
+    ...nestedWorktreeAttempt(
+      'script-1',
+      'req-1',
+      false,
+      'Another worktree operation on this project is still running.',
+    ),
+    ...nestedWorktreeAttempt(
+      'script-1',
+      'req-2',
+      false,
+      'Another worktree operation on this project is still running.',
+    ),
+    ...nestedWorktreeAttempt(
+      'script-1',
+      'req-3',
+      false,
+      'Another worktree operation on this project is still running.',
+    ),
+    ...nestedWorktreeAttempt(
+      'script-1',
+      'req-4',
+      false,
+      'Another worktree operation on this project is still running.',
+    ),
+    // Outer run_script caught the errors and returned normally.
+    ev({type: 'tool.finished', callId: 'script-1', ok: true, summary: 'Done'}),
+  ];
+
+  // While the turn is still running: 4 failed retries collapse into one proposal row with attempts: 4,
+  // and the outer run_script tool row is NOT hidden by the nested proposals.
+  const live = reduce(emptyTranscript, {type: 'load', events});
+  const approvalIds = live.items
+    .filter(i => i.kind === 'approval')
+    .map(i => i.id);
+
+  assert.deepEqual(approvalIds, ['req-1', 'req-2', 'req-3', 'req-4']);
+
+  const liveGrouped = groupItems(live.items);
+  const proposals = liveGrouped.filter(g => g.kind === 'proposal');
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0]?.attempts, 4);
+  assert.equal(proposals[0]?.approval.outcome?.status, 'error');
+  assert.equal(
+    liveGrouped.some(g => g.kind === 'activity'),
+    true,
+  );
+
+  // Once the turn finishes: all 4 failed attempts fold into "Worked for…", leaving zero proposal cards outside.
+  const finished = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ...events,
+      ev({type: 'assistant.delta', text: "Couldn't move the thread."}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  const finishedGrouped = groupItems(finished.items);
+  assert.deepEqual(
+    finishedGrouped.map(g => g.kind),
+    ['user', 'worked', 'assistant', 'fork-point'],
+  );
+
+  const worked = finishedGrouped[1];
+  assert.equal(worked?.kind, 'worked');
+
+  if (worked?.kind === 'worked') {
+    const foldedProposals = worked.items.filter(g => g.kind === 'proposal');
+    assert.equal(foldedProposals.length, 1);
+    assert.equal(foldedProposals[0]?.attempts, 4);
+  }
+});
+
+test('3 failed nested worktree retries then 1 success folds the failures and keeps only the succeeded card', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'move this thread', at: 1}),
+      ev({
+        type: 'tool.started',
+        callId: 'script-2',
+        tool: 'run_script',
+        input: {title: 'Retry move'},
+      }),
+      ...nestedWorktreeAttempt('script-2', 'r1', false, 'Locked'),
+      ...nestedWorktreeAttempt('script-2', 'r2', false, 'Locked'),
+      ...nestedWorktreeAttempt('script-2', 'r3', false, 'Locked'),
+      ...nestedWorktreeAttempt('script-2', 'r4', true, 'Moved'),
+      ev({
+        type: 'tool.finished',
+        callId: 'script-2',
+        ok: true,
+        summary: 'Done',
+      }),
+      ev({type: 'assistant.delta', text: 'Moved!'}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  const grouped = groupItems(t.items);
+  assert.deepEqual(
+    grouped.map(g => g.kind),
+    ['user', 'worked', 'proposal', 'assistant', 'fork-point'],
+  );
+
+  const keptProposal = grouped[2];
+  assert.equal(keptProposal?.kind, 'proposal');
+
+  if (keptProposal?.kind === 'proposal') {
+    assert.equal(keptProposal.approval.id, 'r4');
+    assert.equal(keptProposal.approval.outcome?.status, 'ok');
+    assert.equal(keptProposal.attempts, undefined);
+  }
+
+  const worked = grouped[1];
+
+  if (worked?.kind === 'worked') {
+    const foldedProposals = worked.items.filter(g => g.kind === 'proposal');
+    assert.equal(foldedProposals.length, 1);
+    assert.equal(foldedProposals[0]?.attempts, 3);
+  }
+});
+
+test('legacy approval.granted without requestId produces unique IDs on repeated callId', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'move'}),
+      ev({type: 'tool.started', callId: 'c1', tool: 'run_script', input: {}}),
+      ev({type: 'approval.granted', callId: 'c1', action: worktreeProposal()}),
+      ev({type: 'approval.granted', callId: 'c1', action: worktreeProposal()}),
+      ev({type: 'approval.granted', callId: 'c1', action: worktreeProposal()}),
+    ],
+  });
+
+  const ids = t.items.filter(i => i.kind === 'approval').map(i => i.id);
+  assert.deepEqual(ids, ['granted-c1', 'granted-c1-2', 'granted-c1-3']);
+});
+
+test('outer tool.finished finalizes any still-running nested approval as error', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'move'}),
+      ev({
+        type: 'tool.started',
+        callId: 's-crash',
+        tool: 'run_script',
+        input: {},
+      }),
+      ev({
+        type: 'approval.granted',
+        requestId: 'req-hanging',
+        callId: 's-crash',
+        nested: true,
+        action: worktreeProposal(),
+      }),
+      ev({
+        type: 'tool.finished',
+        callId: 's-crash',
+        ok: false,
+        summary: 'Timed out',
+      }),
+    ],
+  });
+
+  const approval = t.items.find(i => i.kind === 'approval');
+  assert.equal(approval?.kind, 'approval');
+
+  if (approval?.kind === 'approval') {
+    assert.deepEqual(approval.outcome, {status: 'error', summary: 'Timed out'});
+  }
+});
+
+test('failed nested thread start inside run_script does not join StartedThreadsCard', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'start threads', at: 1}),
+      ev({type: 'tool.started', callId: 's-th', tool: 'run_script', input: {}}),
+      ev({
+        type: 'approval.granted',
+        requestId: 'th-1',
+        callId: 's-th',
+        nested: true,
+        action: {
+          kind: 'app',
+          proposal: {
+            domain: 'thread',
+            threadId: 't-1',
+            title: 'Task A',
+            prompt: 'go',
+            workspaceId: 'p',
+            worktreeId: null,
+            placement: 'local',
+            places: [],
+          },
+        },
+      }),
+      ev({
+        type: 'approval.finished',
+        requestId: 'th-1',
+        callId: 's-th',
+        ok: false,
+        summary: 'Failed to create worktree',
+      }),
+      ev({type: 'tool.finished', callId: 's-th', ok: true, summary: 'Done'}),
+      ev({type: 'assistant.delta', text: 'Could not start Task A.'}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  const grouped = groupItems(t.items);
+  assert.deepEqual(
+    grouped.map(g => g.kind),
+    ['user', 'worked', 'assistant', 'fork-point'],
+  );
+});
+
+test('nested thread start tracks running -> ok outcome independently of outer run_script', () => {
+  const whileRunning = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'start thread', at: 1}),
+      ev({
+        type: 'tool.started',
+        callId: 's-th-2',
+        tool: 'run_script',
+        input: {},
+      }),
+      ev({
+        type: 'approval.granted',
+        requestId: 'th-live',
+        callId: 's-th-2',
+        nested: true,
+        action: {
+          kind: 'app',
+          proposal: {
+            domain: 'thread',
+            threadId: 't-live',
+            title: 'Task Live',
+            prompt: 'go',
+            workspaceId: 'p',
+            worktreeId: null,
+            placement: 'local',
+            places: [],
+          },
+        },
+      }),
+    ],
+  });
+
+  const runningThreads = groupItems(whileRunning.items).find(
+    g => g.kind === 'threads',
+  );
+
+  assert.equal(runningThreads?.kind, 'threads');
+
+  if (runningThreads?.kind === 'threads') {
+    assert.equal(runningThreads.items[0]?.call, undefined);
+    assert.equal(runningThreads.items[0]?.approval.outcome?.status, 'running');
+  }
+
+  const afterDone = reduce(whileRunning, {
+    type: 'event',
+    event: ev({
+      type: 'approval.finished',
+      requestId: 'th-live',
+      callId: 's-th-2',
+      ok: true,
+      summary: 'Started',
+    }),
+  });
+
+  const doneThreads = groupItems(afterDone.items).find(
+    g => g.kind === 'threads',
+  );
+
+  assert.equal(doneThreads?.kind, 'threads');
+
+  if (doneThreads?.kind === 'threads') {
+    assert.equal(doneThreads.items[0]?.approval.outcome?.status, 'ok');
+  }
+});
+
+test('repeated failed direct call_tool worktree proposals also consolidate and fold', () => {
+  const directFail = (id: string) => [
+    ev({
+      type: 'tool.started',
+      callId: id,
+      tool: 'werk_worktree',
+      input: {action: 'create', branch: 'feat/direct'},
+    }),
+    ev({
+      type: 'approval.granted',
+      requestId: `req-${id}`,
+      callId: id,
+      action: worktreeProposal('feat/direct'),
+    }),
+    ev({
+      type: 'tool.finished',
+      callId: id,
+      ok: false,
+      summary: 'Branch already checked out',
+    }),
+  ];
+
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'move', at: 1}),
+      ...directFail('d1'),
+      ...directFail('d2'),
+      ...directFail('d3'),
+      ev({type: 'assistant.delta', text: 'Could not move.'}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  const grouped = groupItems(t.items);
+  assert.deepEqual(
+    grouped.map(g => g.kind),
+    ['user', 'worked', 'assistant', 'fork-point'],
+  );
+
+  const worked = grouped[1];
+
+  if (worked?.kind === 'worked') {
+    const proposals = worked.items.filter(g => g.kind === 'proposal');
+    assert.equal(proposals.length, 1);
+    assert.equal(proposals[0]?.attempts, 3);
+  }
+});
+
+test('consecutive failed MCP proposals for different servers are NOT merged into one retry row', () => {
+  const mcpFail = (callId: string, name: string, summary: string) => [
+    ev({
+      type: 'tool.started',
+      callId,
+      tool: 'werk_mcp',
+      input: {action: 'remove', name},
+    }),
+    ev({
+      type: 'approval.request',
+      requestId: `req-${callId}`,
+      callId,
+      action: {
+        kind: 'app',
+        proposal: {
+          domain: 'mcp',
+          request: {type: 'mcp.remove', name},
+        },
+      },
+    }),
+    ev({
+      type: 'approval.resolved',
+      requestId: `req-${callId}`,
+      approved: true,
+    }),
+    ev({type: 'tool.finished', callId, ok: false, summary}),
+  ];
+
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'remove servers'}),
+      ...mcpFail('m1', 'slack', 'Slack removal failed'),
+      ...mcpFail('m2', 'linear', 'Linear removal failed'),
+      ...mcpFail('m3', 'linear', 'Linear removal failed again'),
+    ],
+  });
+
+  const proposals = groupItems(t.items).filter(g => g.kind === 'proposal');
+  assert.equal(proposals.length, 2);
+  assert.equal(proposals[0]?.attempts, undefined);
+  assert.equal(proposals[1]?.attempts, 2);
+});
+
+test('turn.finished marks still-running nested approval as interrupted error on recovery', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'move', at: 1}),
+      ev({
+        type: 'tool.started',
+        callId: 's-recover',
+        tool: 'run_script',
+        input: {},
+      }),
+      ev({
+        type: 'approval.granted',
+        requestId: 'req-recover',
+        callId: 's-recover',
+        nested: true,
+        action: worktreeProposal(),
+      }),
+      // Recovery appends only turn.finished without tool.finished or approval.finished.
+      ev({
+        type: 'turn.finished',
+        status: 'interrupted',
+        usage: step,
+      }),
+    ],
+  });
+
+  const approval = t.items.find(i => i.kind === 'approval');
+  assert.equal(approval?.kind, 'approval');
+
+  if (approval?.kind === 'approval') {
+    assert.deepEqual(approval.outcome, {
+      status: 'error',
+      summary: 'Interrupted',
+    });
+  }
+});

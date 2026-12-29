@@ -1,4 +1,8 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_MB,
+} from '@n8n-werk/protocol/host-api/inputs';
 import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
@@ -36,11 +40,20 @@ import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {
+  formatOversizedFileError,
+  isUnreadableFileError,
+  normalizeAttachmentName,
+} from './attachment-validation';
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
-import type {Attachments, PendingAttachment} from './use-attachments';
+import {
+  type Attachments,
+  mapAcceptedAttachments,
+  type PendingAttachment,
+} from './use-attachments';
 import {parseBtw} from './use-btw';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
@@ -82,7 +95,8 @@ function PendingChip({
   onRemove: () => void;
 }) {
   const {file} = attachment;
-  const kind = fileView(file.name)?.kind;
+  const normalizedName = normalizeAttachmentName(file.name);
+  const kind = fileView(normalizedName)?.kind;
   const served =
     kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio';
 
@@ -95,17 +109,46 @@ function PendingChip({
   useEffect(() => {
     if (!served) return;
     let live = true;
-    (kind === 'page'
-      ? file.text().then(html => host.stagePendingPage(html))
-      : file
-          .arrayBuffer()
-          .then(data => host.stagePendingFile(file.name, new Uint8Array(data)))
-    )
+    const label = normalizedName || 'file';
+
+    const stage = async (): Promise<string | null> => {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(label, file.size));
+      }
+
+      if (kind === 'page') {
+        const html = await file.text();
+
+        if (html.length > MAX_ATTACHMENT_BYTES) {
+          throw new Error(
+            `${label} is too large. Files must be under ${MAX_ATTACHMENT_MB} MB.`,
+          );
+        }
+
+        return host.stagePendingPage(html);
+      }
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+
+      if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(label, bytes.byteLength));
+      }
+
+      return host.stagePendingFile(normalizedName, bytes);
+    };
+
+    stage()
       .then(staged => live && setUrl(staged))
       .catch(err => {
         if (!live) return;
+        const message = isUnreadableFileError(err)
+          ? `Couldn't read ${label}. Check that the file still exists and is readable.`
+          : ipcErrorMessage(err);
+
         notify(
-          `Couldn't attach ${file.name || 'file'}: ${ipcErrorMessage(err)}`,
+          message.includes(label)
+            ? message
+            : `Couldn't attach ${label}: ${message}`,
           'error',
         );
 
@@ -115,7 +158,7 @@ function PendingChip({
     return () => {
       live = false;
     };
-  }, [file, kind, served]);
+  }, [file, kind, normalizedName, served]);
 
   const loadText = useCallback(() => file.text(), [file]);
   const view: AttachmentView | undefined =
@@ -127,7 +170,7 @@ function PendingChip({
 
   return (
     <AttachmentChip
-      name={file.name || 'Pasted image'}
+      name={normalizedName || 'Pasted image'}
       preview={attachment.preview}
       view={view}
       onRemove={onRemove}
@@ -457,12 +500,31 @@ export function Composer({
   const {add} = attachments;
   useEffect(() => {
     if (!restored) return;
-    const addedImages = add(restored.files.map(a => a.file)).filter(isImage);
-    const keys = addedImages.map(a => a.key);
+    const originalFiles = restored.files.map(a => a.file);
+    const added = add(originalFiles);
+    const byPosition = mapAcceptedAttachments(originalFiles, added);
 
-    for (const key of keys) placedImages.add(key);
+    // Preserve each original image's 1-based slot so [Image n] always maps to the same image;
+    // null slots strip tokens whose image was rejected (e.g. draft already at the 10-file cap).
+    const imageKeys: Array<string | null> = [];
+    const addedImages: PendingAttachment[] = [];
+
+    for (let i = 0; i < restored.files.length; i++) {
+      const original = restored.files[i];
+      if (!original || !isImage(original)) continue;
+      const accepted = byPosition[i] ?? null;
+
+      if (accepted) {
+        imageKeys.push(accepted.key);
+        addedImages.push(accepted);
+        placedImages.add(accepted.key);
+      } else {
+        imageKeys.push(null);
+      }
+    }
+
     const current = input.current?.get() ?? keptDrafts.get(draftKey) ?? [];
-    const message = imageTokensToSegments(restored.text, keys);
+    const message = imageTokensToSegments(restored.text, imageKeys);
     const next = segmentsToText(current).trim()
       ? [...message, '\n', ...current]
       : message;

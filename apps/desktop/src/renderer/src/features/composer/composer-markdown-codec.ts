@@ -9,6 +9,9 @@ import {
 } from '../mentions/mention';
 import type {ImageRef, Segment} from './segments';
 
+/** Clipboard MIME type tagging Markdown copied from a rendered user message so pasting restores chips and formatting. */
+export const MARKDOWN_CLIPBOARD_MIME = 'application/x-n8n-werk-markdown';
+
 /**
  * Sentinel tokens used while parsing Markdown so inline chips survive
  * `parseMarkdownToDoc()` intact and are turned straight back into Tiptap inline atom nodes.
@@ -60,6 +63,11 @@ function matchMarkdownLinkAt(line: string, start: number): string | null {
   while (j < line.length) {
     const ch = line[j];
     if (ch === undefined || /\s/.test(ch)) return null;
+
+    if (ch === '\\' && j + 1 < line.length) {
+      j += 2;
+      continue;
+    }
 
     if (ch === '(') {
       depth++;
@@ -173,6 +181,17 @@ export function segmentsToDoc(
   for (const seg of segments) {
     if (typeof seg === 'string') {
       md += protectLabeledLinks(seg, chips);
+    } else if ('literal' in seg) {
+      const lines = seg.literal.split('\n');
+      md += lines
+        .map(line => {
+          if (!line) return '';
+          const idx = chips.length;
+          chips.push({kind: 'literal', text: line});
+
+          return `${CHIP_PLACEHOLDER_PREFIX}${idx}${CHIP_PLACEHOLDER_SUFFIX}`;
+        })
+        .join('\n');
     } else if ('image' in seg) {
       let imageIndex = imageIndexByKey.get(seg.image);
 
@@ -598,15 +617,29 @@ function hydrateNodes(
     }
 
     if (node.type === 'paragraph') {
+      const hasLiteralChip = (node.content ?? []).some(c => {
+        if (c.type !== 'text' || !c.text) return false;
+
+        for (const m of c.text.matchAll(CHIP_PLACEHOLDER_RE)) {
+          if (chips[Number(m[1])]?.kind === 'literal') return true;
+        }
+
+        return false;
+      });
+
       const children = ensureInlineNodes(
         hydrateNodes(node.content ?? [], chips, false),
       );
 
-      out.push(
-        children.length
-          ? {type: 'paragraph', content: children}
-          : {type: 'paragraph'},
-      );
+      const attrs = hasLiteralChip
+        ? {...node.attrs, literal: true}
+        : node.attrs;
+
+      out.push({
+        type: 'paragraph',
+        ...(attrs ? {attrs} : {}),
+        ...(children.length ? {content: children} : {}),
+      });
 
       continue;
     }
@@ -747,6 +780,15 @@ function pushSegment(out: Segment[], seg: Segment) {
 
       return;
     }
+  } else if ('literal' in seg) {
+    if (!seg.literal) return;
+    const prev = out.at(-1);
+
+    if (typeof prev === 'object' && prev !== null && 'literal' in prev) {
+      out[out.length - 1] = {literal: prev.literal + seg.literal};
+
+      return;
+    }
   }
 
   out.push(seg);
@@ -755,6 +797,7 @@ function pushSegment(out: Segment[], seg: Segment) {
 function serializeInline(
   nodes: readonly JSONContent[] | undefined,
   out: Segment[],
+  literal = false,
 ) {
   if (!nodes) return;
 
@@ -762,6 +805,12 @@ function serializeInline(
     if (node.type === 'text') {
       let text = node.text ?? '';
       const marks = node.marks ?? [];
+
+      if (literal && marks.length === 0) {
+        pushSegment(out, {literal: text});
+        continue;
+      }
+
       const hasCode = marks.some(m => m.type === 'code');
 
       if (hasCode) {
@@ -789,7 +838,7 @@ function serializeInline(
 
       pushSegment(out, text);
     } else if (node.type === 'hardBreak') {
-      pushSegment(out, '\n');
+      pushSegment(out, literal ? {literal: '\n'} : '\n');
     } else if (node.type === 'imageChip') {
       const key = String(node.attrs?.imageKey ?? '');
       if (key) pushSegment(out, {image: key});
@@ -869,7 +918,7 @@ function serializeBlocks(
     switch (block.type) {
       case 'paragraph': {
         if (indent) pushSegment(out, indent);
-        serializeInline(block.content, out);
+        serializeInline(block.content, out, Boolean(block.attrs?.literal));
         break;
       }
 
@@ -945,6 +994,13 @@ function prefixSegments(
   for (const seg of segments) {
     if (typeof seg === 'string') {
       pushSegment(out, seg.replaceAll('\n', `\n${prefix}`));
+    } else if ('literal' in seg) {
+      const lines = seg.literal.split('\n');
+
+      lines.forEach((line, i) => {
+        if (i > 0) pushSegment(out, `\n${prefix}`);
+        if (line) pushSegment(out, {literal: line});
+      });
     } else {
       pushSegment(out, seg);
     }
@@ -1253,12 +1309,36 @@ export function pastedTextToSegments(
 }
 
 /**
- * Parses pasted plain text / Markdown (including `[@label](target)` mentions,
- * attached `[Image n]` tokens, and bare URLs) into a Tiptap JSON document.
+ * Parses pasted Markdown (such as copies from rendered user messages, including
+ * `[@label](target)` mentions, attached `[Image n]` tokens, and bare URLs)
+ * into a Tiptap JSON document.
  */
 export function pastedTextToDoc(
   text: string,
   images: readonly ImageRef[] = [],
 ): JSONContent {
   return segmentsToDoc(pastedTextToSegments(text, images), images);
+}
+
+/**
+ * Converts an external plain-text paste into literal paragraphs and hard breaks
+ * without interpreting Markdown syntax (so `# comments`, `*`, `---`, etc. stay
+ * verbatim while single and double newlines round-trip cleanly).
+ */
+export function plainTextToDoc(text: string): JSONContent {
+  const normalized = text.replace(/\r\n?/g, '\n');
+
+  if (!normalized) {
+    return {type: 'doc', content: [{type: 'paragraph'}]};
+  }
+
+  const paragraphs = normalized.split('\n\n').map(chunk => {
+    const content = linesToParagraphContent(chunk, []);
+
+    return content.length > 0
+      ? {type: 'paragraph', attrs: {literal: true}, content}
+      : {type: 'paragraph'};
+  });
+
+  return {type: 'doc', content: paragraphs};
 }

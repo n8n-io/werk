@@ -43,6 +43,8 @@ export interface SettingsSearchState {
   clearHighlight: () => void;
   /** Jump directly to a matched setting's tab, section, and row. */
   openResult: (entry: SettingsIndexEntry) => void;
+  /** Highlight a specific setting row after navigating to its tab from outside Settings. */
+  highlightRow: (tab: SettingsTabId, section: string, title: string) => void;
   /** Sidebar tab click handler that cooperates with active search. */
   selectTab: (tab: SettingsTabId) => void;
   /** Focus the sidebar search input (expanding the sidebar if collapsed). */
@@ -243,6 +245,18 @@ export function useSettingsSearch({
     setHighlight(null);
   }, []);
 
+  const highlightRow = useCallback(
+    (tab: SettingsTabId, section: string, title: string) => {
+      internalNavKeyRef.current = `${tab}:`;
+      setHighlight({
+        title,
+        section,
+        nonce: Date.now(),
+      });
+    },
+    [],
+  );
+
   const selectTab = useCallback(
     (tab: SettingsTabId) => {
       const trimmed = query.trim();
@@ -295,6 +309,7 @@ export function useSettingsSearch({
     highlight,
     clearHighlight,
     openResult,
+    highlightRow,
     selectTab,
     focusInput,
     registerFocus,

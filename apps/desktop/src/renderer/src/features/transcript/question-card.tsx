@@ -3,7 +3,11 @@ import {
   type Question,
   type QuestionAnswer,
 } from '@n8n-werk/protocol';
-import {MessageCircleQuestionIcon, SearchIcon} from 'lucide-react';
+import {
+  MessageCircleQuestionIcon,
+  SearchIcon,
+  SettingsIcon,
+} from 'lucide-react';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -22,7 +26,15 @@ import {
 import {Markdown} from '@/components/markdown';
 import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {focusArrived} from '@/lib/focus';
+import {
+  QUESTION_SUBMIT_SETTING,
+  requestOpenSetting,
+  shouldShowNextButton,
+  shouldWaitForSubmit,
+  useConfirmBeforeSubmit,
+} from '@/lib/question-submit';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -173,6 +185,7 @@ function Pending({
   };
 
   const [shared, setShared] = useState<PendingDraftState>(readShared);
+  const confirmBeforeSubmit = useConfirmBeforeSubmit();
   const {drafts, step, busy} = shared;
 
   // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
@@ -331,11 +344,28 @@ function Pending({
     };
   }
 
+  const waitForSubmit = shouldWaitForSubmit({
+    type: q.type,
+    multiple: many,
+    last,
+    confirmBeforeSubmit,
+  });
+
+  const singleSelect = q.type !== 'text' && !many;
+
   const choose = (row: Row) => {
     // Also when an own answer is removed: its text left in the field would be offered, and sent, again.
     setQuery('');
-    if (many) update(step, changeOf(row));
-    else picked(changeOf(row));
+    if (many || waitForSubmit) {
+      update(step, changeOf(row));
+
+      // Clearing the filter unmounts the temporary "own" row button; return focus to the input so Cmd+Enter still works.
+      if (row.kind === 'own') {
+        card.current
+          ?.querySelector<HTMLElement>('[data-question-input]')
+          ?.focus();
+      }
+    } else picked(changeOf(row));
   };
 
   const count = d.choices.length + (d.text.trim() ? 1 : 0);
@@ -382,17 +412,26 @@ function Pending({
       onKeyDown={onKeyDown}
       className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none transition-[border-color] duration-(--duration-fast) ease-(--ease-out) has-[[data-question-input]:focus]:border-hairline-strong/30"
     >
-      <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3.5 pb-1.5">
+      <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5">
         {step > 0 && (
-          <button
-            type="button"
-            onClick={() => go(step - 1)}
-            disabled={busy}
-            className="-ml-1 self-center text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
-            aria-label="Previous question"
-          >
-            <ChevronLeftIcon size={13} />
-          </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => go(step - 1)}
+                  disabled={busy}
+                  aria-label="Previous question"
+                  className="-ml-1.5 flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) border border-hairline-soft bg-surface-soft text-muted-ink transition-colors duration-(--duration-fast) hover:border-hairline hover:bg-surface-strong hover:text-ink disabled:opacity-40"
+                >
+                  <ChevronLeftIcon size={13} />
+                </button>
+              }
+            />
+            <TooltipContent side="top" align="start">
+              Previous question
+            </TooltipContent>
+          </Tooltip>
         )}
         <h2
           dir="auto"
@@ -461,13 +500,46 @@ function Pending({
       )}
 
       <div className="flex h-10 shrink-0 items-center gap-3 border-t border-hairline-soft bg-surface-soft pr-2 pl-4 type-caption text-muted-soft">
-        <Hints question={q} nextLabel={nextLabel} />
-        <span className="ml-auto flex items-center gap-2.5">
+        <Hints
+          question={q}
+          nextLabel={nextLabel}
+          waitForSubmit={waitForSubmit}
+        />
+        <span className="ml-auto flex items-center gap-1.5">
           {many && (
-            <span className="tabular-nums">
+            <span className="mr-1 tabular-nums">
               {count ? `${count} picked` : 'None picked'}
             </span>
           )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => requestOpenSetting(QUESTION_SUBMIT_SETTING)}
+                  disabled={busy}
+                  aria-label="Change answer submit behavior in Settings"
+                  className="flex size-6 items-center justify-center rounded-(--radius-control) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-surface-strong/60 hover:text-ink disabled:opacity-40"
+                >
+                  <SettingsIcon className="size-3.5" />
+                </button>
+              }
+            />
+            <TooltipContent side="top" className="flex-col items-start gap-0.5">
+              <span>
+                {singleSelect
+                  ? confirmBeforeSubmit
+                    ? 'Confirm before submitting'
+                    : 'Submit on click'
+                  : confirmBeforeSubmit
+                    ? 'Single-choice: confirm before submitting'
+                    : 'Single-choice: submit on click'}
+              </span>
+              <span className="font-normal text-muted-ink">
+                Click to change in Settings
+              </span>
+            </TooltipContent>
+          </Tooltip>
           <Button
             size="xs"
             variant="ghost"
@@ -477,9 +549,15 @@ function Pending({
           >
             Skip
           </Button>
-          {/* Picking one answer moves on by itself, so only pick-any and typed answers need the button, and the
-              last of several questions, to send what was answered after going back. */}
-          {(many || q.type === 'text' || (last && multi)) && (
+          {shouldShowNextButton({
+            type: q.type,
+            multiple: many,
+            last,
+            multi,
+            confirmBeforeSubmit,
+            hasStepAnswer: answers[step] !== null,
+            advancing: Boolean(shared.timer),
+          }) && (
             <Button
               size="xs"
               // Same light fill as a ticked checkbox, so finishing reads as part of picking.
@@ -633,9 +711,11 @@ const SUBMIT_KEY = shortcutHint('submit-field', '↵') ?? '↵';
 function Hints({
   question: q,
   nextLabel,
+  waitForSubmit,
 }: {
   question: Question;
   nextLabel: string;
+  waitForSubmit: boolean;
 }) {
   if (q.type === 'text')
     return <Hint keys={q.multiline ? SUBMIT_KEY : '↵'} label={nextLabel} />;
@@ -643,6 +723,13 @@ function Hints({
     return (
       <>
         <Hint keys="↵" label="Toggle" />
+        <Hint keys={SUBMIT_KEY} label={nextLabel} />
+      </>
+    );
+  if (waitForSubmit)
+    return (
+      <>
+        <Hint keys="↵" label="Pick" />
         <Hint keys={SUBMIT_KEY} label={nextLabel} />
       </>
     );
