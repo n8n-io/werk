@@ -483,6 +483,28 @@ test('FileThreadLog durable fold refuses to discard unapplied step log when save
     );
 
     assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), true);
+
+    // Explicit replacement clears the stale step log and recovery block even when the recovered run is idle,
+    // so a subsequent load with >= 4 messages cannot replay stale steps over the new conversation.
+    const replacement = [
+      user('new-1'),
+      assistant('new-2'),
+      user('new-3'),
+      assistant('new-4'),
+      user('new-5'),
+    ];
+
+    await restarted.write('t1', {
+      history: replacement,
+      events: [started(0, 'new-1'), delta(1, 'new-2'), finished(2)],
+    });
+
+    assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), false);
+
+    const afterReplace = new ThreadFiles(dir, new FileThreadLog(dir));
+    const reloaded = await afterReplace.load('t1');
+    assert.equal(reloaded.incomplete, undefined);
+    assert.deepEqual(reloaded.history, replacement);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

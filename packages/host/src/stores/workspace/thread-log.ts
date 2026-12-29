@@ -563,16 +563,24 @@ class FileRunStore implements LocalRunStore {
 
     if (step?.fold) {
       await this.fold(id, next, before?.run.foldedSeq ?? 0);
-    } else {
-      await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
+      this.loaded.set(id, next);
 
-      if (options?.replaced) {
-        this.blockedRecovery.delete(id);
-        rmSync(this.stepsFile(id), {force: true});
-      }
+      return;
     }
 
-    this.loaded.set(id, next);
+    const finalNext =
+      options?.replaced && this.blockedRecovery.has(id)
+        ? {...next, rev: Math.max(next.rev, ((kept as SavedRun).rev ?? 0) + 1)}
+        : next;
+
+    await writeFileAtomicAsync(this.file(id), JSON.stringify(finalNext));
+
+    if (options?.replaced) {
+      this.blockedRecovery.delete(id);
+      rmSync(this.stepsFile(id), {force: true});
+    }
+
+    this.loaded.set(id, finalNext);
   }
 
   private isIdle(id: string): boolean {
