@@ -338,49 +338,21 @@ function failedProposalKey(
     case 'worktree':
       return p.action === 'move_to_project'
         ? `worktree:move_to_project:${p.workspaceId}:${p.worktreeId}:${p.groupId}`
-        : `worktree:${p.action}:${p.branch}:${p.to}:${p.base ?? ''}`;
+        : `worktree:${p.action}:${p.branch}:${p.to}:${p.base ?? ''}:${p.carry ? 'carry' : ''}`;
     case 'thread':
-      return `thread:${p.action ?? 'create'}:${p.threadId}:${p.title}`;
+      return `thread:${p.action ?? 'create'}:${p.threadId}:${p.title}:${p.prompt}`;
     case 'bot':
-      return `bot:${p.action}:${p.action === 'update' ? p.botId : p.name}`;
+      return `bot:${p.action}:${p.action === 'update' ? p.botId : p.name}:${JSON.stringify(p.changes)}`;
     case 'board':
       return `board:${p.action}:${p.title}:${p.stage ?? ''}`;
     case 'workspace':
-      return `workspace:${p.action}:${p.workspaceId ?? p.to}:${p.from}`;
-
-    case 'mcp': {
-      const r = p.request;
-      const target =
-        'name' in r
-          ? r.name
-          : 'followId' in r
-            ? r.followId
-            : 'server' in r
-              ? `${r.server}:${'event' in r ? r.event : ''}`
-              : 'workspaceId' in r
-                ? (r.workspaceId ?? '')
-                : '';
-
-      return target ? `mcp:${r.type}:${target}` : null;
-    }
-
-    case 'settings': {
-      const r = p.request;
-      const detail = p.subject ?? JSON.stringify(r);
-
-      return `settings:${r.type}:${detail}`;
-    }
-
-    case 'memory': {
-      const scopeKey = JSON.stringify(p.scope);
-      const target =
-        p.change.kind === 'add'
-          ? `${p.change.fields.topic ?? ''}:${p.change.fields.text ?? ''}`
-          : p.change.entryId;
-
-      return target ? `memory:${p.change.kind}:${scopeKey}:${target}` : null;
-    }
-
+      return `workspace:${p.action}:${p.workspaceId ?? p.to}:${p.from}:${JSON.stringify(p.changes ?? [])}`;
+    case 'mcp':
+      return `mcp:${JSON.stringify(p.request)}`;
+    case 'settings':
+      return `settings:${JSON.stringify(p.request)}`;
+    case 'memory':
+      return `memory:${JSON.stringify(p.scope)}:${JSON.stringify(p.change)}`;
     default:
       return null;
   }

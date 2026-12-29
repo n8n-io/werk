@@ -476,10 +476,23 @@ function uniqueBoardBotName(
   return candidate;
 }
 
+/** Per-AppContext, per-thread tail promises so concurrent sendToBoard calls across UI handlers and board tools serialize end to end. */
+const sendLocksByCtx = new WeakMap<AppContext, Map<string, Promise<unknown>>>();
+
+function sendLocksFor(ctx: AppContext): Map<string, Promise<unknown>> {
+  let map = sendLocksByCtx.get(ctx);
+
+  if (!map) {
+    map = new Map();
+    sendLocksByCtx.set(ctx, map);
+  }
+
+  return map;
+}
+
 export function boardService(ctx: AppContext) {
   const {store} = ctx;
-  /** Per-thread tail promise so concurrent sendToBoard calls for one thread serialize end to end. */
-  const sendLocks = new Map<string, Promise<unknown>>();
+  const sendLocks = sendLocksFor(ctx);
 
   function serializeThreadSend<T>(
     threadId: string,
