@@ -284,6 +284,8 @@ export class FileThreadLog implements ThreadLog {
       const nextGen = Math.max(fileGen, runGen) + 1;
       await this.replace(id, data, {gen: nextGen});
       await this.clearJournal(id);
+
+      return nextGen;
     });
   }
 
@@ -605,7 +607,7 @@ class FileRunStore implements LocalRunStore {
     id: string,
     kept: LocalRun,
     step?: {entries: readonly LogEntry[]; fold: boolean},
-    options?: {replaced?: true},
+    options?: {replaced?: true; gen?: number},
   ): Promise<void> {
     if (this.blockedRecovery.has(id) && !options?.replaced)
       throw new MissingCheckpointError();
@@ -614,10 +616,19 @@ class FileRunStore implements LocalRunStore {
     // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
     const keep = step ? Math.max(1, step.entries.length) : 1;
     const before = this.loaded.get(id);
+
+    if (options?.replaced) {
+      // The replacement conversation is already on disk. Evict the cached run before any I/O so
+      // even if saving fails, the next load runs recovery instead of serving stale cached steps.
+      this.loaded.delete(id);
+    }
+
     const gen =
-      options?.replaced || before === undefined
-        ? await this.log.generation(id)
-        : (before.gen ?? 0);
+      options?.gen !== undefined
+        ? options.gen
+        : options?.replaced || before === undefined
+          ? await this.log.generation(id)
+          : (before.gen ?? 0);
 
     const next: SavedRun = {
       ...kept,
@@ -644,13 +655,6 @@ class FileRunStore implements LocalRunStore {
       options?.replaced && this.blockedRecovery.has(id)
         ? {...next, rev: Math.max(next.rev, ((kept as SavedRun).rev ?? 0) + 1)}
         : next;
-
-    if (options?.replaced) {
-      // The replacement conversation is already on disk. Evict the cached run before writing so
-      // even if saving the run file fails, the next load runs recovery (which sees replacedSinceSteps)
-      // instead of serving stale cached steps over the replacement conversation.
-      this.loaded.delete(id);
-    }
 
     await writeFileAtomicAsync(this.file(id), JSON.stringify(finalNext));
 

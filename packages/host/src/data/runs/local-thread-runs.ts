@@ -47,7 +47,7 @@ export interface LocalRunStore {
     id: string,
     kept: LocalRun,
     step?: {entries: readonly LogEntry[]; fold: boolean; seed?: true},
-    options?: {replaced?: true},
+    options?: {replaced?: true; gen?: number},
   ): Promise<void>;
   /** The entries the saved conversation doesn't hold yet. */
   entries(id: string, kept: LocalRun): Promise<LogEntry[]>;
@@ -248,7 +248,7 @@ export class LocalThreadRuns implements ThreadRuns {
   replace(
     id: string,
     writer: ThreadWriter | undefined,
-    write: () => Promise<void>,
+    write: () => Promise<number | void>,
   ): Promise<void> {
     return this.exclusive(id, async () => {
       const kept = await this.store.load(id);
@@ -266,14 +266,14 @@ export class LocalThreadRuns implements ThreadRuns {
                 (writer.betweenTurns && !idle)));
 
       if (moved) throw new ThreadMovedError(id);
-      await write();
+      const gen = await write();
 
       if (kept && owner === undefined)
         await this.store.save(
           id,
           {...kept, run: onReplaced(kept.run)},
           undefined,
-          {replaced: true},
+          {replaced: true, ...(typeof gen === 'number' && {gen})},
         );
     });
   }
