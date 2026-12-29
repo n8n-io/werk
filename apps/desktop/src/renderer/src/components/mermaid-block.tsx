@@ -28,21 +28,24 @@ import {MermaidDiagram, MermaidDialog} from './mermaid-diagram';
 function useMermaid(code: string, enabled: boolean): MermaidResult | undefined {
   const look = useSyncExternalStore(subscribeMermaidLook, mermaidLook);
   const [last, setLast] = useState<MermaidResult>();
+  const wasEnabled = useRef(enabled);
   const drawn = enabled ? drawnMermaid(code, look) : undefined;
   const redraw = last !== undefined;
 
   useEffect(() => {
+    const stayedEnabled = wasEnabled.current && enabled;
+    wasEnabled.current = enabled;
     if (!enabled) return;
     const obsolete = new AbortController();
 
-    // Source being typed beside it (a file's split view) is drawn once it rests.
+    // Source being typed beside it (a file's split view) is drawn once it rests; switching from code draws right away.
     const timer = setTimeout(
       () => {
         void drawMermaid(code, look, obsolete.signal).then(result => {
           if (result && !obsolete.signal.aborted) setLast(result);
         });
       },
-      redraw && !drawnMermaid(code, look) ? 250 : 0,
+      stayedEnabled && redraw && !drawnMermaid(code, look) ? 250 : 0,
     );
 
     return () => {
@@ -60,11 +63,13 @@ const CONTROL =
 function Control({
   label,
   pressed,
+  disabled,
   onClick,
   children,
 }: {
   label: string;
   pressed?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -76,9 +81,11 @@ function Control({
             type="button"
             aria-label={label}
             aria-pressed={pressed}
+            disabled={disabled}
             className={cn(
               CONTROL,
               pressed && 'bg-selected text-ink hover:bg-selected',
+              disabled && 'pointer-events-none opacity-40',
             )}
             onClick={onClick}
           />
@@ -111,12 +118,13 @@ export function MermaidFrame({
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const result = useMermaid(code, !source);
+  const empty = !code.trim();
+  const result = useMermaid(code, !source && !empty);
   const error =
-    !source && result && 'error' in result ? result.error : undefined;
+    !source && !empty && result && 'error' in result ? result.error : undefined;
 
-  const svg = result && 'svg' in result ? result.svg : undefined;
-  const showSource = source || error !== undefined;
+  const svg = !empty && result && 'svg' in result ? result.svg : undefined;
+  const showSource = source || empty || error !== undefined;
 
   // The larger view goes with its diagram, and doesn't come back by itself once the source can be drawn again.
   if (expanded && !svg) setExpanded(false);
@@ -149,18 +157,33 @@ export function MermaidFrame({
         contentEditable={false}
         className="flex h-9 items-center gap-1 ps-3.5 pe-1.5 select-none"
       >
-        <span
-          title={error}
-          role={error ? 'img' : undefined}
-          aria-label={
-            error ? `This diagram couldn't be drawn: ${error}` : undefined
-          }
-          data-label={error ? "mermaid · couldn't be drawn" : 'mermaid'}
-          className={cn(
-            'min-w-0 flex-1 truncate font-mono text-[11px] leading-5 before:content-[attr(data-label)]',
-            error ? 'text-warning-ink' : 'text-muted-soft',
-          )}
-        />
+        {error ? (
+          <div className="flex min-w-0 flex-1 items-center">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    role="img"
+                    aria-label={`This diagram couldn't be drawn: ${error}`}
+                    data-label="mermaid · couldn't be drawn"
+                    className="max-w-full truncate font-mono text-[11px] leading-5 text-warning-ink before:content-[attr(data-label)]"
+                  />
+                }
+              />
+              <TooltipContent
+                align="start"
+                className="max-w-sm font-mono text-[11px] whitespace-pre-wrap"
+              >
+                {error}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        ) : (
+          <span
+            data-label="mermaid"
+            className="min-w-0 flex-1 truncate font-mono text-[11px] leading-5 text-muted-soft before:content-[attr(data-label)]"
+          />
+        )}
         {svg && !showSource && (
           <Control label="Expand diagram" onClick={() => setExpanded(true)}>
             <Maximize2Icon size={13} />
@@ -178,6 +201,7 @@ export function MermaidFrame({
           <Control
             label="Show diagram"
             pressed={!showSource}
+            disabled={empty}
             onClick={() => onSourceChange(false)}
           >
             <WorkflowIcon size={13} />

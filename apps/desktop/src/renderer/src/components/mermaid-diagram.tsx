@@ -1,5 +1,12 @@
 import {MinusIcon, PlusIcon} from 'lucide-react';
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {
@@ -95,20 +102,28 @@ export function MermaidDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         flush
+        initialFocus={viewportRef}
         className="h-[calc(100dvh-4rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-[calc(100%-4rem)]"
       >
-        <ZoomableDiagram svg={svg} />
+        <ZoomableDiagram svg={svg} viewportRef={viewportRef} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function ZoomableDiagram({svg}: {svg: string}) {
-  const viewportRef = useRef<HTMLDivElement>(null);
+function ZoomableDiagram({
+  svg,
+  viewportRef,
+}: {
+  svg: string;
+  viewportRef: RefObject<HTMLDivElement | null>;
+}) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size | null>(null);
   const [room, setRoom] = useState<Size | null>(null);
@@ -147,7 +162,7 @@ function ZoomableDiagram({svg}: {svg: string}) {
 
       setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale * factor)));
     },
-    [scale],
+    [scale, viewportRef],
   );
 
   useLayoutEffect(() => {
@@ -163,7 +178,7 @@ function ZoomableDiagram({svg}: {svg: string}) {
 
     viewport.scrollTop +=
       box.top - frame.top + point.top * box.height - point.y;
-  }, [scale]);
+  }, [scale, viewportRef]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -177,7 +192,7 @@ function ZoomableDiagram({svg}: {svg: string}) {
     observer.observe(viewport);
 
     return () => observer.disconnect();
-  }, []);
+  }, [viewportRef]);
 
   // Not onWheel: React's listener is passive, so it couldn't stop a pinch from zooming the whole window.
   useEffect(() => {
@@ -199,10 +214,20 @@ function ZoomableDiagram({svg}: {svg: string}) {
     viewport.addEventListener('wheel', wheel, {passive: false});
 
     return () => viewport.removeEventListener('wheel', wheel);
-  }, [zoomBy]);
+  }, [zoomBy, viewportRef]);
 
   return (
-    <>
+    <div
+      className="contents"
+      onKeyDown={e => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === '+' || e.key === '=') zoomBy(STEP);
+        else if (e.key === '-') zoomBy(1 / STEP);
+        else if (e.key === '0') setZoom(null);
+        else return;
+        e.preventDefault();
+      }}
+    >
       <DialogHeader className="flex-row items-center gap-1 border-b border-hairline-soft in-data-flush:py-4.5 in-data-flush:ps-5 in-data-flush:pe-12">
         <DialogTitle className="flex-1">Diagram</DialogTitle>
         <Button
@@ -245,14 +270,6 @@ function ZoomableDiagram({svg}: {svg: string}) {
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable, so the arrow keys scroll it.
         tabIndex={0}
         className="cursor-grab touch-none overflow-auto bg-code-bg outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring active:cursor-grabbing"
-        onKeyDown={e => {
-          if (e.metaKey || e.ctrlKey || e.altKey) return;
-          if (e.key === '+' || e.key === '=') zoomBy(STEP);
-          else if (e.key === '-') zoomBy(1 / STEP);
-          else if (e.key === '0') setZoom(null);
-          else return;
-          e.preventDefault();
-        }}
         onPointerDown={e => {
           if (e.button === 0) drag.current = {x: e.clientX, y: e.clientY};
         }}
@@ -293,6 +310,6 @@ function ZoomableDiagram({svg}: {svg: string}) {
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
