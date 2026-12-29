@@ -5,7 +5,7 @@ import {createServer, type ServerResponse} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {afterEach, test} from 'node:test';
+import {after, afterEach, test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 import {gunzipSync} from 'node:zlib';
 
@@ -17,9 +17,10 @@ import {
 } from '../src/data/cloud-sync-engine.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
-import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
+import {startEmbeddedPostgres} from '../src/data/pg/local-pg.ts';
 import {migrate} from '../src/data/pg/migrations.ts';
 import {pgStorage} from '../src/data/pg/pg-storage.ts';
+import {ServerSql} from '../src/data/pg/server-sql.ts';
 import type {Storage} from '../src/data/storage.ts';
 import {
   buildSyncManifest,
@@ -258,6 +259,7 @@ async function pair(
       onRemoteApplied: async scope => {
         if (typeof scope === 'object') applied.push(scope.threadId);
       },
+      flushDebounceMs: 25,
     });
 
     engine.start();
@@ -279,12 +281,50 @@ async function pair(
   return {local, remote, server, id, start, stop, applied, retrySoon};
 }
 
+let sharedPg:
+  | Promise<{url: string; dir: string; stop: () => Promise<void>}>
+  | undefined;
+
+let pgSchemaSeq = 0;
+let pgMigrateChain: Promise<unknown> = Promise.resolve();
+
+function getSharedPg() {
+  sharedPg ??= (async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'werk-sync-turns-pg-'));
+    const cluster = await startEmbeddedPostgres({
+      databaseDir: join(dir, 'pg'),
+      persistent: false,
+    });
+
+    return {url: cluster.url, dir, stop: cluster.stop};
+  })();
+
+  return sharedPg;
+}
+
+after(async () => {
+  if (!sharedPg) return;
+  const pg = await sharedPg;
+  await pg.stop();
+  rmSync(pg.dir, {recursive: true, force: true});
+});
+
 const stores: Record<string, () => Promise<Storage>> = {
   memory: async () => memoryStorage(),
   postgres: async () => {
-    const sql = await openLocalPostgres();
+    const pg = await getSharedPg();
+    const sql = new ServerSql(
+      pg.url,
+      `sync_turns_${++pgSchemaSeq}`,
+      undefined,
+      {createSchema: true},
+    );
+
     closers.push(() => sql.close());
-    await migrate(sql);
+    // Migration 9 replaces shared memory_api functions/views across schemas, so serialize migrate() on the shared cluster.
+    const migrating = pgMigrateChain.then(() => migrate(sql));
+    pgMigrateChain = migrating.catch(() => {});
+    await migrating;
 
     return pgStorage(sql);
   },
@@ -373,7 +413,7 @@ for (const [name, open] of Object.entries(stores)) {
     const before = server.uploads();
     await turn(local, id, 'mine');
     await until(() => server.uploads() > before, 'it tried');
-    await wait(3_000);
+    await wait(200);
     assert.equal(server.uploads(), before + 1, 'it does not keep trying');
     assert.deepEqual(await remote.threadLog.runs.entries(id), steps);
     stop();
@@ -629,7 +669,7 @@ for (const [name, open] of Object.entries(stores)) {
     for (const n of [2, 3]) {
       const next = await startTurn(remote, id, `theirs ${n}`);
       server.tell(id);
-      await wait(1_500);
+      await wait(200);
       await next.finish();
     }
 
@@ -640,7 +680,7 @@ for (const [name, open] of Object.entries(stores)) {
         'every turn is on both sides',
       );
 
-    await wait(1_500);
+    await wait(200);
     for (const side of [local, remote])
       assert.equal(await copies(side, id), 2, 'the thread and one copy');
     assert.ok(
@@ -656,11 +696,11 @@ for (const [name, open] of Object.entries(stores)) {
     await turn(local, id, 'mine');
     await until(() => server.uploads() > 0, 'it was sent');
     server.tell(id);
-    await wait(3_500);
+    await wait(700);
     server.tell(id);
-    await wait(3_500);
+    await wait(700);
     const after = server.uploads();
-    await wait(6_000);
+    await wait(700);
     assert.equal(server.uploads(), after);
   });
 }
@@ -687,6 +727,7 @@ test('what was synced with one account says nothing about another', async () => 
     onProgress: () => {},
     onState: () => {},
     onRemoteApplied: async () => {},
+    flushDebounceMs: 25,
   });
 
   closers.push(() => engine.stop());
