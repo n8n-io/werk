@@ -55,6 +55,7 @@ import {
   type NetworkAccess,
   PermissionRule,
   sameRule,
+  type ScriptRuntime,
   type SubagentAccess,
 } from '@n8n-werk/protocol';
 import type {
@@ -191,6 +192,7 @@ interface StoredSettings {
   /** Absent or null: chosen automatically. */
   smallModelId?: string | null;
   subagentModelId?: string | null;
+  scriptRuntime?: ScriptRuntime;
   /** What subagents may do; `read-only` when absent. */
   subagentAccess?: SubagentAccess;
   /** Model calls one subagent run may make; 200 when absent. */
@@ -707,6 +709,17 @@ export class SettingsStore {
 
   get pushSnapshots(): boolean {
     return this.data.pushSnapshots ?? false;
+  }
+
+  get selectedScriptRuntime(): ScriptRuntime {
+    return (
+      this.scriptRuntime ??
+      (process.env.N8N_WERK_PYTHON_REPL === '1' ? 'python' : 'javascript')
+    );
+  }
+
+  get scriptRuntime(): ScriptRuntime | undefined {
+    return this.data.scriptRuntime;
   }
 
   get subagentAccess(): SubagentAccess {
@@ -1228,6 +1241,8 @@ export class SettingsStore {
       this.data.messageWhileRunning = u.messageWhileRunning;
     if (u.pushSnapshots !== undefined)
       this.data.pushSnapshots = u.pushSnapshots;
+    if (u.scriptRuntime !== undefined)
+      this.data.scriptRuntime = u.scriptRuntime;
     if (u.subagentAccess !== undefined)
       this.data.subagentAccess = u.subagentAccess;
     if (u.subagentMaxSteps !== undefined)
@@ -2621,6 +2636,7 @@ export class SettingsStore {
       favoriteModels: this.favoriteModels,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
+      scriptRuntime: this.selectedScriptRuntime,
       subagentAccess: this.subagentAccess,
       subagentMaxSteps: this.subagentMaxSteps,
       subagentTimeoutMinutes: this.subagentTimeoutMinutes,

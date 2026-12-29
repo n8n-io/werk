@@ -477,6 +477,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
+      scriptRuntime:
+        reviewer || readOnlyHeadless || isBot || isBotWork(ctx, threadId)
+          ? 'javascript'
+          : settings.scriptRuntime,
       subagents: {
         model,
         modelName,

@@ -1279,10 +1279,12 @@ function failureSummary(
 function SourceDrawer({
   source,
   code,
+  language,
   rawView,
 }: {
   source: 'script' | 'raw';
   code: string;
+  language?: string;
   rawView: {isJson: boolean; text: string};
 }): ReactElement {
   if (source === 'script') {
@@ -1290,7 +1292,7 @@ function SourceDrawer({
       <div className="border-t border-hairline bg-code-bg">
         <CodeBlock
           className="max-h-none rounded-none border-0 bg-transparent px-3 py-2.5"
-          language="javascript"
+          language={language}
           code={code}
           wrap
         />
@@ -1363,13 +1365,13 @@ export function ScriptResult({
   label: (tool: string) => string;
 }): ReactElement {
   const [source, setSource] = useState<'' | 'script' | 'raw'>('');
-  const code =
-    item.input &&
-    typeof item.input === 'object' &&
-    'code' in item.input &&
-    typeof item.input.code === 'string'
-      ? item.input.code
-      : '';
+  const input = isPlainObject(item.input) ? item.input : {};
+  const field = (['python', 'luau', 'code'] as const).find(
+    key => typeof input[key] === 'string' && input[key],
+  );
+
+  const code = field ? String(input[field]) : '';
+  const language = field === 'code' ? 'javascript' : field;
 
   const steps = item.scriptSteps ?? [];
   const {data, logs, timeout, value, text, exitCode, omitted} = decodeResult(
@@ -1424,7 +1426,14 @@ export function ScriptResult({
         )}
       </div>
 
-      {source && <SourceDrawer source={source} code={code} rawView={rawView} />}
+      {source && (
+        <SourceDrawer
+          source={source}
+          code={code}
+          language={language}
+          rawView={rawView}
+        />
+      )}
 
       <div className="flex items-center gap-3 border-t border-hairline px-3 py-1.5 text-[11px] text-muted-soft">
         <span className={cn('flex-1 tabular-nums', failed && 'text-danger')}>

@@ -325,7 +325,7 @@ export function formatBudgetedScriptOutput(
   }
 
   const resultHint = savedInState
-    ? 'full value in state._last'
+    ? 'full value in state._last via JavaScript code'
     : 'see saved output file';
 
   const fileHint = 'see saved output file';
@@ -353,7 +353,9 @@ export function formatBudgetedScriptOutput(
           : {}),
         truncated: {
           originalChars: raw.length,
-          ...(savedInState ? {savedInState: 'state._last'} : {}),
+          ...(savedInState
+            ? {savedInState: 'state._last', savedInRuntime: 'javascript'}
+            : {}),
         },
       },
     });

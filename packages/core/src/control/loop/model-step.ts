@@ -114,6 +114,7 @@ interface ModelStepState {
 }
 
 export interface ModelStepContext {
+  onModelCall?: () => void;
   opts: SessionOptions;
   state: ModelStepState;
   messages: ModelMessage[];
@@ -314,6 +315,7 @@ export async function runModelStep(
 
   const callSignal = AbortSignal.any([signal, responseAbort.signal]);
 
+  ctx.onModelCall?.();
   const result = modelWait.run(
     {
       queued: () => clearTimeout(responseTimer),

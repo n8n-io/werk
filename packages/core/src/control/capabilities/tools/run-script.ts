@@ -28,8 +28,11 @@ import {
 } from './define-tool.ts';
 import {editFile} from './edit-file.ts';
 import {listFiles} from './list-files.ts';
+import {runLuau} from './luau-repl.ts';
 import {multiEdit} from './multi-edit.ts';
+import {runPython} from './python-repl.ts';
 import {readFile} from './read-file.ts';
+import type {ReplMetrics} from './repl-reads.ts';
 import {runCommandTool, settleStopped} from './run-command.ts';
 import {
   DEFAULT_CONTEXT_MAX_RESULTS,
@@ -93,6 +96,7 @@ const DEADLINE_MARGIN_MS = 3_000;
 const runCommandInScript = runCommandTool();
 
 export interface RunScriptOptions {
+  repl?: 'python' | 'luau';
   /** Deferred/catalog namespaces accessible via `call(ns, tool, args)` and `ns.tool(args)`. */
   namespaces?: readonly ToolNamespace[];
   /** Live lookup for namespaces that connect mid-turn. */
@@ -180,6 +184,24 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         .min(1)
         .max(120)
         .describe('Short description of what this script does'),
+      ...(options.repl === 'luau' && {
+        luau: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Read-only Luau instead of code. Use read(path), ls(dir), grep(text, dir). Return one value. Only the state table persists.',
+          ),
+      }),
+      ...(options.repl === 'python' && {
+        python: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Read-only sandboxed Python subset instead of code. Use read(path), ls(dir), grep(text, dir) with positional strings. Last expression is returned; variables persist within the session.',
+          ),
+      }),
       code: z
         .string()
         .optional()
@@ -217,21 +239,43 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       {
         title,
         code = '',
+        python,
+        luau,
         files,
         timeout_ms = DEFAULT_TIMEOUT_MS,
         background = false,
       },
       ctx,
     ) {
+      const snippet = python ?? luau;
       const hasFiles = Boolean(files && files.length > 0);
 
-      if (!code.trim() && !hasFiles) {
+      if (
+        snippet !== undefined &&
+        (!options.repl ||
+          typeof snippet !== 'string' ||
+          !snippet.trim() ||
+          code ||
+          hasFiles ||
+          background)
+      )
+        return fail(
+          'Use one non-empty foreground snippet without code or files.',
+        );
+
+      if (snippet === undefined && !code.trim() && !hasFiles) {
         return fail('run_script requires non-empty code or files.');
       }
 
       const sessionState: Record<string, unknown> =
         options.state ?? ctx.scriptState ?? fallbackState;
 
+      const replMetrics: ReplMetrics = {};
+      const lookups = {readCount: 0, listCount: 0, searchCount: 0};
+      // Sum host helper latency (including approval), even for concurrent calls
+      // still pending when the script times out or another call rejects.
+      let lookupMs = 0;
+      let pendingLookups = 0;
       const scriptSteps: ScriptStep[] = [];
       let scriptStepCount = 0;
       const scriptCatalogCalls: ScriptCatalogCall[] = [];
@@ -327,6 +371,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           if (step) scriptSteps.push(step);
 
+          const lookup =
+            tool === 'read_file' || tool === 'list_files' || tool === 'search';
+
+          if (lookup) {
+            if (tool === 'read_file') lookups.readCount++;
+            else if (tool === 'list_files') lookups.listCount++;
+            else lookups.searchCount++;
+            pendingLookups++;
+            lookupMs -= performance.now();
+          }
+
           try {
             const result = await fn(...args);
 
@@ -342,6 +397,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
 
             throw err;
+          } finally {
+            if (lookup) {
+              lookupMs += performance.now();
+              pendingLookups--;
+            }
           }
         });
       };
@@ -1848,6 +1908,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             )
           : undefined;
 
+        if (snippet !== undefined) {
+          const run = options.repl === 'luau' ? runLuau : runPython;
+
+          return run(
+            snippet,
+            sessionState,
+            fsApi,
+            scriptSignal,
+            logFn,
+            replMetrics,
+          );
+        }
+
         const globals: Record<string, unknown> = Object.assign(
           Object.create(null) as Record<string, unknown>,
           {
@@ -1916,14 +1989,26 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           return {written: writtenFiles};
         }
 
+        const initStart = performance.now();
+        replMetrics.coldStart = true; // JavaScript creates a fresh VM context per script.
         const vmContext = createContext(globals);
         const wrapped = `(async () => {\n${code}\n})()`;
         checkAborted();
         const script = compileScript(wrapped);
+        replMetrics.initMs = Math.round(performance.now() - initStart);
 
-        return script.runInContext(vmContext, {
-          timeout: Math.min(timeout_ms, 5_000),
-        }) as Promise<unknown>;
+        try {
+          return script.runInContext(vmContext, {
+            timeout: Math.min(timeout_ms, 5_000),
+          }) as Promise<unknown>;
+        } catch (error) {
+          if (
+            (error as NodeJS.ErrnoException)?.code ===
+            'ERR_SCRIPT_EXECUTION_TIMEOUT'
+          )
+            replMetrics.deadlineExceeded = true;
+          throw error;
+        }
       };
 
       if (background) {
@@ -2043,17 +2128,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const images: ToolImage[] = [];
 
       // Pending operations can settle after timeout or a parallel rejection.
-      const metadata = (spill?: ToolSpillHint, value?: unknown) => {
-        if (
-          !scriptSteps.length &&
-          !scriptStepCount &&
-          !scriptCatalogCalls.length &&
-          !fileEdits.length &&
-          !spill
-        ) {
-          return {};
-        }
-
+      const metadata = (
+        output: string,
+        spill?: ToolSpillHint,
+        value?: unknown,
+      ) => {
         const meta: ToolResultMeta = {};
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
@@ -2062,12 +2141,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           meta.scriptSearches = [...scriptSearches];
         }
 
-        if (scriptStepCount > 0 || scriptCatalogCalls.length > 0) {
-          meta.scriptTelemetry = {
-            stepCount: scriptStepCount,
-            catalogCalls: scriptCatalogCalls.map(entry => ({...entry})),
-          };
-        }
+        meta.scriptTelemetry = {
+          stepCount: scriptStepCount,
+          catalogCalls: scriptCatalogCalls.map(entry => ({...entry})),
+          runtime: snippet === undefined ? 'javascript' : options.repl,
+          scriptBytes: Buffer.byteLength(snippet ?? code),
+          deadlineExceeded: timedOut,
+          outputBytes: Buffer.byteLength(output),
+          ...lookups,
+          hostLookupMs: Math.round(
+            lookupMs + pendingLookups * performance.now(),
+          ),
+          ...replMetrics,
+        };
 
         if (scriptSteps.length) {
           meta.scriptSteps = scriptSteps.map(step => ({...step}));
@@ -2195,7 +2281,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           return {
             ...res,
-            ...metadata({maxChars: MAX_OUTPUT_CHARS}),
+            ...metadata(res.output, {maxChars: MAX_OUTPUT_CHARS}),
             ...(images.length ? {images} : {}),
           };
         }
@@ -2219,6 +2305,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         return {
           ...res,
           ...metadata(
+            res.output,
             {
               maxChars: INLINE_OUTPUT_BUDGET,
               ...(formatted.previewText !== undefined
@@ -2250,7 +2337,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           `run_script failed (${title}): ${msg}${loc}${appliedTail}${jobsTail}${logTail}`,
         );
 
-        return {...res, ...metadata()};
+        return {...res, ...metadata(res.output)};
       } finally {
         settled = true;
         runAbort.abort();

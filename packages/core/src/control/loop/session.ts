@@ -9,6 +9,7 @@ import {
   type ExternalOrigin,
   type MessageIntent,
   type RecalledEntry,
+  type ScriptRuntime,
   STEERED,
   type TurnStatus,
   type Usage,
@@ -739,6 +740,7 @@ export class Session {
       at,
       messages: this.savedHistory(at),
       pending: [...pending],
+      ...(this.open && {modelCallCount: this.open.modelCallCount}),
     });
   }
 
@@ -872,6 +874,8 @@ export class Session {
     const pending: ToolResultPart[] = [...(open?.pending ?? [])];
     this.pendingResults = pending;
 
+    let modelCallCount = open?.modelCallCount ?? open?.steps ?? 0;
+    let scriptRuntimeOffered: ScriptRuntime | undefined;
     let condenseFailed = false;
     let step = 0;
 
@@ -921,6 +925,8 @@ export class Session {
 
       this.emit({
         type: 'turn.finished',
+        modelCallCount,
+        ...(scriptRuntimeOffered && {scriptRuntimeOffered}),
         status,
         ...(error ? {error} : {}),
         ...(errorSource ? {errorSource} : {}),
@@ -992,6 +998,19 @@ export class Session {
       }
 
       const systemPrompt = await this.loadTools();
+      // Use the loaded tool, not the current preference: a runtime may be unavailable.
+      const script = this.tools.run_script;
+
+      if (script) {
+        const schema = script.spec.jsonSchema as {
+          properties?: Record<string, unknown>;
+        };
+
+        scriptRuntimeOffered = 'javascript';
+        if (schema?.properties?.python) scriptRuntimeOffered = 'python';
+        if (schema?.properties?.luau) scriptRuntimeOffered = 'luau';
+      }
+
       const toolParts = toolSizes(specsOf(this.tools));
       this.budget.toolChars =
         (toolParts.tools ?? 0) + (toolParts.skills ?? 0) + (toolParts.mcp ?? 0);
@@ -1137,6 +1156,9 @@ export class Session {
               async () => {
                 const call = () =>
                   this.modelStep(
+                    () => {
+                      modelCallCount++;
+                    },
                     abort.signal,
                     usage,
                     step,
@@ -1472,6 +1494,7 @@ export class Session {
           ...(intent && {intent}),
           usage,
           steps: step + 1,
+          modelCallCount,
           pending: results,
           started: calls.flatMap(c =>
             this.runner.shown.has(c.toolCallId) ? [c.toolCallId] : [],
@@ -1975,6 +1998,7 @@ export class Session {
 
   /** One model call. Streams text to the client and returns the tool calls the model made. */
   private modelStep(
+    onModelCall: () => void,
     signal: AbortSignal,
     usage: Usage,
     step: number,
@@ -2004,6 +2028,7 @@ export class Session {
 
     return runModelStep(
       {
+        onModelCall,
         opts: this.opts,
         state: {
           get lastCallAt() {

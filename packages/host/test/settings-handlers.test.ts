@@ -86,6 +86,8 @@ async function setup(credential = true, custom = false) {
     settings,
     catalog,
     threads: {invalidateAll},
+    cloudChanged: () => false,
+    broadcastWorkspace: mock.fn(),
     broadcastSettings,
     broadcastSession,
     telemetry: {track},
@@ -103,6 +105,35 @@ async function setup(credential = true, custom = false) {
     handler: settingsHandlers(ctx),
   };
 }
+
+test('script runtime persists across restarts and invalidates sessions', async () => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {SettingsUpdate} = await import('@n8n-werk/protocol/host-api/inputs');
+  const {dir, handler, settings, invalidateAll} = await setup(false);
+  assert.equal(settings.scriptRuntime, undefined);
+  assert.equal(
+    settings.toPublic(catalog).scriptRuntime,
+    process.env.N8N_WERK_PYTHON_REPL === '1' ? 'python' : 'javascript',
+  );
+
+  assert.equal(
+    SettingsUpdate.safeParse({scriptRuntime: 'unknown'}).success,
+    false,
+  );
+
+  for (const scriptRuntime of ['python', 'luau', 'javascript']) {
+    const result = await handler.updateSettings(
+      SettingsUpdate.parse({scriptRuntime}),
+    );
+
+    assert.equal(result.scriptRuntime, scriptRuntime);
+    await settings.flush();
+    const reopened = await SettingsStore.open(testEnv(dir));
+    assert.equal(reopened.scriptRuntime, scriptRuntime);
+  }
+
+  assert.equal(invalidateAll.mock.callCount(), 3);
+});
 
 function accepted() {
   return Response.json({

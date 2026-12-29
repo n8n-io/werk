@@ -62,7 +62,7 @@ export function foldThread(
 ): FoldedThread {
   const history = [...saved.history];
   let events = [...saved.events];
-  let pending: Checkpoint['pending'] = [];
+  let checkpoint: Checkpoint | undefined;
   const asked = new Set<string>();
   let options: TurnOptions | undefined;
 
@@ -74,7 +74,7 @@ export function foldThread(
 
     if (entry.checkpoint) {
       applyCheckpoint(history, entry.checkpoint);
-      pending = entry.checkpoint.pending;
+      checkpoint = entry.checkpoint;
     }
 
     const last = events.at(-1)?.seq ?? -1;
@@ -87,7 +87,7 @@ export function foldThread(
     }
   }
 
-  const open = openTurn({history, events}, pending, asked);
+  const open = openTurn({history, events}, checkpoint, asked);
 
   return {
     history,
@@ -98,7 +98,7 @@ export function foldThread(
 
 function openTurn(
   {history, events}: ThreadData,
-  pending: Checkpoint['pending'],
+  checkpoint: Checkpoint | undefined,
   questions: ReadonlySet<string>,
 ): OpenTurn | undefined {
   const at = events.findLastIndex(e => e.type === 'turn.started');
@@ -171,7 +171,12 @@ function openTurn(
     ...(start.intent && {intent: start.intent}),
     usage,
     steps,
-    pending: pending.filter(p => !answered.has(p.toolCallId)),
+    ...(checkpoint?.modelCallCount !== undefined && {
+      modelCallCount: checkpoint.modelCallCount,
+    }),
+    pending: (checkpoint?.pending ?? []).filter(
+      p => !answered.has(p.toolCallId),
+    ),
     started,
     asked,
     ...(lost.size > 0 && {lost: [...lost]}),

@@ -228,6 +228,32 @@ function preparePostgres(unpackedModules, platform, targetArch) {
  */
 const STEPS = [
   {
+    name: 'check-script-runtimes',
+    platforms: ['darwin', 'linux', 'win32'],
+    run({unpackedModules, platform, nodeArch}) {
+      // A missing optional native dependency must fail packaging, not silently
+      // leave the experimental picker falling back to JavaScript for everyone.
+      const suffix = {darwin: '', linux: '-gnu', win32: '-msvc'}[platform];
+      const target = platform + '-' + nodeArch + suffix;
+      const monty = join(unpackedModules, '@pydantic', 'monty-' + target);
+      const worker = join(monty, platform === 'win32' ? 'monty.exe' : 'monty');
+      const luau = join(unpackedModules, 'luau-web', 'src');
+
+      for (const file of [
+        worker,
+        join(monty, 'monty.' + target + '.node'),
+        join(luau, 'index.js'),
+        join(luau, 'lib', 'Luau.Web.JSPI.js'),
+        join(luau, 'lib', 'Luau.Web.Asyncify.js'),
+      ]) {
+        if (!existsSync(file))
+          throw new Error('Missing script runtime: ' + file);
+      }
+
+      return platform !== 'win32' && ensureExecutable(worker) ? 1 : 0;
+    },
+  },
+  {
     name: 'bundle-bubblewrap',
     platforms: ['linux'],
     run({resources, nodeArch}) {

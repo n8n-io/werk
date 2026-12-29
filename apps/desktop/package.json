@@ -25,9 +25,11 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {
+    "@pydantic/monty": "1.7.0",
     "@vscode/ripgrep": "^1.18.0",
     "electron-updater": "^6.8.11",
     "embedded-postgres": "17.12.0-beta.19",
+    "luau-web": "1.5.1",
     "node-pty": "^1.1.0",
     "playwright-core": "^1.66.0",
     "sharp": "^0.35.6"

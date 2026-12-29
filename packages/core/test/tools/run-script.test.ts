@@ -598,6 +598,7 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(timeoutRes.ok, true);
+    assert.equal(timeoutRes.meta?.scriptTelemetry?.deadlineExceeded, true);
     const tParsed = JSON.parse(timeoutRes.output) as {
       timedOut: boolean;
       logs: string[];

@@ -23,6 +23,7 @@ import {
   type SessionOptions,
 } from '../../src/index.ts';
 import {tools} from '../../src/index.ts';
+import {usesState} from '../../src/intelligence/context/script-state-notes.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 type Step = ReturnType<typeof textStep>;
@@ -33,6 +34,7 @@ function thread() {
   const events: CoreEvent[] = [];
   const history: ModelMessage[] = [];
   const ran: string[] = [];
+  let checkpoint: Checkpoint | undefined;
 
   const act = (name: string, asks: boolean) =>
     toolFromDef(
@@ -65,8 +67,10 @@ function thread() {
         tools: {ask: act('ask', true), plain: act('plain', false)},
       }),
       onEvent: e => events.push(e),
-      onCheckpoint: (c: Checkpoint) =>
-        applyCheckpoint(history, structuredClone(c)),
+      onCheckpoint: c => {
+        checkpoint = structuredClone(c);
+        applyCheckpoint(history, checkpoint);
+      },
       ...rest,
     });
 
@@ -92,7 +96,16 @@ function thread() {
       ),
     );
 
-  return {open, events, history, ran, request, last, resultOf};
+  return {
+    open,
+    events,
+    history,
+    ran,
+    request,
+    last,
+    resultOf,
+    checkpoint: () => checkpoint,
+  };
 }
 
 const saved = (s: Session): OpenTurn =>
@@ -107,6 +120,8 @@ test('a question ends the work here, and the answer runs the call in another pro
   await first.session.handle({type: 'session.message', text: 'go'});
 
   assert.equal(first.session.running, false);
+  assert.equal(saved(first.session).modelCallCount, 1);
+  assert.equal(t.checkpoint()?.modelCallCount, 1);
   assert.deepEqual(t.ran, ['plain']);
   assert.ok(!t.events.some(e => e.type === 'turn.finished'));
 
@@ -134,6 +149,7 @@ test('a question ends the work here, and the answer runs the call in another pro
 
   const end = t.last();
   assert.equal(end?.type === 'turn.finished' && end.status, 'completed');
+  assert.equal(end?.type === 'turn.finished' && end.modelCallCount, 2);
 });
 
 test('a change to the app runs as the user saw it, also when the answer comes to another process', async () => {
@@ -555,6 +571,12 @@ test('an action asked anew after another took its place was never refused', asyn
 
   assert.deepEqual(t.ran, ['one']);
   assert.equal(t.events.filter(e => e.type === 'approval.request').length, 3);
+});
+
+test('session reset notes cover Python variables and explicit Luau state', () => {
+  assert.ok(usesState({python: 'x = 1'}));
+  assert.ok(usesState({luau: 'state.a = 1'}));
+  assert.equal(usesState({luau: 'return 1'}), false);
 });
 
 const keeps = {title: 'Keep', code: "state.sent = 'Ann'; return 'kept';"};

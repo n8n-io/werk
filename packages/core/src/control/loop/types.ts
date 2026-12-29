@@ -27,6 +27,8 @@ export interface Checkpoint {
   at: number;
   messages: ModelMessage[];
   pending: ToolResultPart[];
+  /** Actual model calls when pausing for approval, including retries. */
+  modelCallCount?: number;
 }
 
 /** A turn that hasn't ended, as its saved steps tell it: enough to go on with it in another process. */
@@ -34,8 +36,10 @@ export interface OpenTurn {
   startedAt: number;
   intent?: MessageIntent;
   usage: Usage;
-  /** Model calls made so far. */
+  /** Loop steps made so far. */
   steps: number;
+  /** Actual model calls; older logs only recorded steps. */
+  modelCallCount?: number;
   /** Results already in for the last reply's calls. */
   pending: ToolResultPart[];
   /** The calls of the last reply that the transcript shows as started. */
