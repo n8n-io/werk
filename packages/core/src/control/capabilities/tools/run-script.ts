@@ -1997,9 +1997,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const script = compileScript(wrapped);
         replMetrics.initMs = Math.round(performance.now() - initStart);
 
-        return script.runInContext(vmContext, {
-          timeout: Math.min(timeout_ms, 5_000),
-        }) as Promise<unknown>;
+        try {
+          return script.runInContext(vmContext, {
+            timeout: Math.min(timeout_ms, 5_000),
+          }) as Promise<unknown>;
+        } catch (error) {
+          if (
+            (error as NodeJS.ErrnoException)?.code ===
+            'ERR_SCRIPT_EXECUTION_TIMEOUT'
+          )
+            replMetrics.deadlineExceeded = true;
+          throw error;
+        }
       };
 
       if (background) {

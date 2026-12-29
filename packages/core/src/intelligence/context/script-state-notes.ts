@@ -35,7 +35,11 @@ export function usesState(
   input: unknown,
   output?: ToolResultPart['output'],
 ): boolean {
-  const code = (input as {code?: unknown} | undefined)?.code;
+  if (!input || typeof input !== 'object') return false;
+  // Python persists variables implicitly, Luau and JavaScript use explicit state.
+  if ('python' in input && typeof input.python === 'string') return true;
+  const {code: js, luau} = input as {code?: unknown; luau?: unknown};
+  const code = luau ?? js;
   if (typeof code !== 'string') return false;
 
   if (/\bstate\b/.test(code)) return true;
@@ -62,7 +66,7 @@ export function scriptStateNotes(lost: () => string | undefined): NoteSource {
 
       return {
         key,
-        text: "`state` in run_script was emptied: it is only kept in memory, so what your earlier scripts stored there is gone. Load what you still need again. A value missing from `state` doesn't mean the work wasn't done: check before you repeat anything that can't be undone, such as sending a message.",
+        text: "`state` in run_script was emptied when the session restarted. Earlier Python variables, JavaScript state and Luau state are no longer available. Load what you still need again. A value missing from `state` doesn't mean the work wasn't done: check before you repeat anything that can't be undone, such as sending a message.",
       };
     },
   };

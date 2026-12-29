@@ -5,6 +5,7 @@ import {test} from 'node:test';
 
 import {MockLanguageModelV4} from 'ai/test';
 
+import {runPython} from '../../src/control/capabilities/tools/python-repl.ts';
 import {requestPreamble} from '../../src/control/request-context.ts';
 import {harnessTools, Session} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
@@ -85,3 +86,63 @@ test('Python is opt-in, read-only, scoped to the session and leaves JavaScript a
   assert.match(results[4]?.output ?? '', /needle/);
   assert.equal((await run({python: 'x'}))[0]?.ok, false);
 });
+
+function holdWorkers() {
+  let approve!: (value: string) => void;
+  const approval = new Promise<string>(resolve => {
+    approve = resolve;
+  });
+
+  let ready!: () => void;
+  const occupied = new Promise<void>(resolve => {
+    ready = resolve;
+  });
+
+  let reads = 0;
+  const fs = {
+    async read() {
+      if (++reads === 2) ready();
+
+      return approval;
+    },
+    list: async () => [],
+    search: async () => [],
+  };
+
+  const run = (code: string, signal = new AbortController().signal) =>
+    runPython(code, {}, fs, signal, () => {});
+
+  const workers = Promise.all([run('read("a")'), run('read("b")')]);
+
+  return {run, occupied, workers, approve};
+}
+
+test('Python waits beyond checkout timeout while both workers await approval', async t => {
+  const {run, occupied, workers, approve} = holdWorkers();
+  t.after(() => approve('done'));
+  await occupied;
+  // Native checkout deadlines are unaffected by Node mock timers.
+  const timer = setTimeout(() => approve('done'), 5200);
+  t.after(() => clearTimeout(timer));
+  assert.equal(await run('42'), 42);
+  await workers;
+});
+
+test(
+  'Python cancels a queued call without waiting for an approval or losing capacity',
+  {timeout: 3000},
+  async t => {
+    const {run, occupied, workers, approve} = holdWorkers();
+    t.after(() => approve('done'));
+    await occupied;
+    const controller = new AbortController();
+    const queued = run('1', controller.signal);
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort(new Error('cancel queued call'));
+    await assert.rejects(queued, /cancel queued call/);
+    const next = run('2');
+    approve('done');
+    await workers;
+    assert.equal(await next, 2);
+  },
+);

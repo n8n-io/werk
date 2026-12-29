@@ -6,7 +6,7 @@ import {lookup, type Reads, type ReplMetrics} from './repl-reads.ts';
 const snapshots = new WeakMap<object, Uint8Array>();
 
 // Development experiment: the native worker is not shipped in release installers.
-function runtime() {
+function resolveRuntime() {
   const load = createRequire(
     typeof __filename === 'string' ? __filename : import.meta.url,
   );
@@ -36,6 +36,12 @@ function runtime() {
   return {monty, binaryPath};
 }
 
+let resolvedRuntime: ReturnType<typeof resolveRuntime> | undefined;
+
+function runtime() {
+  return (resolvedRuntime ??= resolveRuntime());
+}
+
 export function pythonAvailable(): boolean {
   try {
     return Boolean(runtime().monty.Monty);
@@ -46,10 +52,42 @@ export function pythonAvailable(): boolean {
 
 // Share workers, never sessions. Avoid paying process startup and teardown on every model step.
 let poolPromise: Promise<import('@pydantic/monty/node').Monty> | undefined;
+const maxProcesses = 2;
+const waiting: (() => void)[] = [];
 let active = 0;
 let idle: NodeJS.Timeout | undefined;
 
-function releasePool() {
+// Approvals can outlast Monty's checkout timeout. Wait here under the caller's
+// abort signal instead of entering native checkout while both workers are busy.
+async function acquireWorker(signal: AbortSignal) {
+  signal.throwIfAborted();
+
+  if (active < maxProcesses) {
+    clearTimeout(idle);
+    active++;
+
+    return;
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const grant = () => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    };
+
+    const cancel = () => {
+      waiting.splice(waiting.indexOf(grant), 1);
+      reject(signal.reason);
+    };
+
+    waiting.push(grant);
+    signal.addEventListener('abort', cancel, {once: true});
+  });
+}
+
+function releaseWorker() {
+  const next = waiting.shift();
+  if (next) return next();
   if (--active !== 0) return;
   idle = setTimeout(() => {
     const closing = poolPromise;
@@ -69,20 +107,19 @@ export async function runPython(
   metrics: ReplMetrics = {},
 ): Promise<unknown> {
   const initStart = performance.now();
-  // Cold means creating the shared pool, not an individual worker process.
-  metrics.coldStart = !poolPromise;
-  const {
-    monty: {Monty, FunctionSnapshot, MontyComplete},
-    binaryPath,
-  } = runtime();
-
-  signal.throwIfAborted();
-  clearTimeout(idle);
-  active++;
+  await acquireWorker(signal);
 
   try {
+    signal.throwIfAborted();
+    // Cold means creating the shared pool, not an individual worker process.
+    metrics.coldStart = !poolPromise;
+    const {
+      monty: {Monty, FunctionSnapshot, MontyComplete, MontyRuntimeError},
+      binaryPath,
+    } = runtime();
+
     poolPromise ??= Monty.create({
-      maxProcesses: 2,
+      maxProcesses,
       binaryPath,
       checkoutTimeout: 5,
     }).catch(error => {
@@ -142,10 +179,20 @@ export async function runPython(
       metrics.stateBytes = snapshot.byteLength;
 
       return step.output;
+    } catch (error) {
+      if (
+        error instanceof MontyRuntimeError &&
+        error.exception.typeName === 'TimeoutError' &&
+        error.exception.message.startsWith('feed time limit exceeded:')
+      ) {
+        metrics.deadlineExceeded = true;
+      }
+
+      throw error;
     } finally {
       await session.close();
     }
   } finally {
-    releasePool();
+    releaseWorker();
   }
 }

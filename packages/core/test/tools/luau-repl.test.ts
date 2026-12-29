@@ -110,6 +110,20 @@ test('Luau preserves empty helper arrays in results and session state', async ()
   assert.deepEqual(await run('return state.matches', state), []);
 });
 
+test('Luau prints do not spend the read allowance, but lookups stay bounded', async () => {
+  const logs: string[] = [];
+  assert.equal(
+    await run('for i=1,300 do print(i) end; return read("file")', {}, logs),
+    text,
+  );
+
+  assert.equal(logs.length, 300);
+  await assert.rejects(
+    run('for i=1,257 do ls() end'),
+    /Too many Luau helper calls/,
+  );
+});
+
 test('Luau interrupts busy code and aborts pending reads', async () => {
   const controller = new AbortController();
   await assert.rejects(

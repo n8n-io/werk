@@ -2,7 +2,7 @@ import type {ScriptTelemetry} from '@n8n-werk/protocol';
 
 export type ReplMetrics = Pick<
   ScriptTelemetry,
-  'initMs' | 'coldStart' | 'stateRestored' | 'stateBytes'
+  'initMs' | 'coldStart' | 'stateRestored' | 'stateBytes' | 'deadlineExceeded'
 >;
 
 export interface Reads {

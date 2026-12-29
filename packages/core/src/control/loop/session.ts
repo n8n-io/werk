@@ -740,6 +740,7 @@ export class Session {
       at,
       messages: this.savedHistory(at),
       pending: [...pending],
+      ...(this.open && {modelCallCount: this.open.modelCallCount}),
     });
   }
 
@@ -873,7 +874,7 @@ export class Session {
     const pending: ToolResultPart[] = [...(open?.pending ?? [])];
     this.pendingResults = pending;
 
-    let modelCallCount = 0;
+    let modelCallCount = open?.modelCallCount ?? open?.steps ?? 0;
     let scriptRuntimeOffered: ScriptRuntime | undefined;
     let condenseFailed = false;
     let step = 0;
@@ -1493,6 +1494,7 @@ export class Session {
           ...(intent && {intent}),
           usage,
           steps: step + 1,
+          modelCallCount,
           pending: results,
           started: calls.flatMap(c =>
             this.runner.shown.has(c.toolCallId) ? [c.toolCallId] : [],

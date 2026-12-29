@@ -88,12 +88,55 @@ for (const runtime of ['python', 'luau'] as const) {
 
       const failed = await run({[runtime]: 'read("missing")'}, false);
       assert.equal(failed.runtime, runtime);
+      assert.equal(failed.deadlineExceeded, false);
       assert.equal(failed.coldStart, runtime === 'luau');
       assert.equal(failed.stateRestored, true);
       assert.equal(failed.stateBytes, undefined);
       assert.ok((failed.initMs ?? -1) >= 0);
       assert.equal(failed.readCount, 1);
       assert.ok((failed.hostLookupMs ?? -1) >= 0);
+    },
+  );
+}
+
+test('interpreter deadlines are recorded even before the outer script deadline', async t => {
+  const python = fixture(t, 'python');
+  const luau = fixture(t, 'luau');
+  const results = await Promise.all([
+    python({python: 'while True: pass'}, false),
+    luau({luau: 'while true do end'}, false),
+  ]);
+
+  for (const metrics of results) assert.equal(metrics.deadlineExceeded, true);
+  const js = await python({code: 'while (true) {}', timeout_ms: 1000}, false);
+  assert.equal(js.deadlineExceeded, true);
+});
+
+for (const repl of ['python', 'luau'] as const) {
+  test(
+    repl + ' large results point to the JavaScript recovery path',
+    async t => {
+      const {dir, sandbox} = tempSandbox();
+      t.after(() => rmSync(dir, {recursive: true, force: true}));
+      const tool = runScriptTool({repl});
+      const ctx = {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput() {},
+      };
+
+      const snippet =
+        repl === 'python' ? '"x" * 60000' : 'return string.rep("x", 60000)';
+
+      const result = await tool.run({title: 'large', [repl]: snippet}, ctx);
+      const preview = result.meta?.spill?.previewText ?? '';
+      assert.match(preview, /via JavaScript code/);
+      const recovered = await tool.run(
+        {title: 'size', code: 'return state._last.length'},
+        ctx,
+      );
+
+      assert.equal(JSON.parse(recovered.output).result, 60000);
     },
   );
 }

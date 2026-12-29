@@ -163,14 +163,23 @@ function encode(value) {
   const [resume] = await init(guest, encode(JSON.parse(workerData.previous)));
   parentPort.postMessage({name:'ready'});
   let result = await resume();
-  for (let i=0; i<=256; i++) {
+  let lookups = 0;
+  let printBudget = 16384;
+  for (;;) {
     const [name,...args] = result;
     if (name === 'done') {
       JSON.parse(args[1]);
       parentPort.postMessage({name, value:JSON.parse(args[0]), snapshot:args[1]});
       return;
     }
-    if (i===256) throw new Error('Too many Luau helper calls');
+    if (name === 'print') {
+      // Keep logs bounded without spending the file lookup allowance.
+      if (printBudget <= 0) {
+        result = await resume('-');
+        continue;
+      }
+      printBudget -= Math.max(1, args[0].length);
+    } else if (++lookups > 256) throw new Error('Too many Luau helper calls');
     parentPort.postMessage({name,args:args.filter(v=>v!=null)});
     const reply = await new Promise(resolve=>parentPort.once('message',resolve));
     if (Buffer.byteLength(JSON.stringify(reply)) > 4 * 1024 * 1024) throw new Error('Luau read exceeds 4 MiB');
@@ -222,7 +231,11 @@ export async function runLuau(
       signal.addEventListener('abort', abort, {once: true});
       let budgetMs = 3000;
       let startedAt: number;
-      const timeout = () => reject(new Error('Luau execution timed out'));
+
+      const timeout = () => {
+        metrics.deadlineExceeded = true;
+        reject(new Error('Luau execution timed out'));
+      };
 
       const resumeTimer = () => {
         startedAt = performance.now();
