@@ -146,6 +146,16 @@ test('URL host placeholders trim trailing slashes when expanded', () => {
   assert.equal(config.headers?.Authorization, 'Bearer sk-lf-123');
 });
 
+test('URL query placeholders encode secret values when expanded', () => {
+  const entry = CURATED.find(e => e.id === 'browserbase');
+  assert.ok(entry);
+  const {config} = expandConfig(entry.config, () => 'bb_live_a+b&c=1');
+  assert.equal(
+    config.url,
+    'https://mcp.browserbase.com/mcp?browserbaseApiKey=bb_live_a%2Bb%26c%3D1',
+  );
+});
+
 const item = (server: object, status = 'active') => ({
   server: {$schema: 'x', version: '1.0.0', ...server},
   _meta: {'io.modelcontextprotocol.registry/official': {status}},

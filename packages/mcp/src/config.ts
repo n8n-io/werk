@@ -287,7 +287,7 @@ export function expandConfig(
 ): {config: McpServerConfig; missing: string[]} {
   const missing = new Set<string>();
   const fill = (s: string, isUrl = false) =>
-    s.replace(VAR, (_, name: string) => {
+    s.replace(VAR, (_, name: string, offset: number) => {
       const value = lookup(name);
       if (value === undefined) missing.add(name);
 
@@ -295,6 +295,11 @@ export function expandConfig(
         if (name === 'N8N_INSTANCE_URL') return n8nInstanceUrl(value);
         if (s.startsWith(`\${${name}}/`))
           return value.trim().replace(/\/+$/, '');
+        const queryStart = s.indexOf('?');
+
+        if (queryStart !== -1 && offset > queryStart) {
+          return encodeURIComponent(value);
+        }
       }
 
       return value ?? '';

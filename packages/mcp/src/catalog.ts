@@ -1031,9 +1031,9 @@ export const CURATED: readonly Curated[] = [
     secrets: [
       {
         name: 'GITLAB_TOKEN',
-        label: 'GitLab personal access token',
+        label: 'GitLab fine-grained personal access token',
         placeholder: 'glpat-…',
-        help: 'https://gitlab.com/-/user_settings/personal_access_tokens',
+        help: 'https://docs.gitlab.com/user/model_context_protocol/mcp_server/#authentication',
       },
     ],
   },
@@ -1047,7 +1047,7 @@ export const CURATED: readonly Curated[] = [
     tags: ['search', 'web', 'research', 'crawling'],
     config: {
       url: 'https://mcp.exa.ai/mcp',
-      headers: {Authorization: 'Bearer ${EXA_API_KEY}'},
+      headers: {'x-api-key': '${EXA_API_KEY}'},
     },
     auth: 'secret',
     secrets: [
@@ -1090,11 +1090,7 @@ export const CURATED: readonly Curated[] = [
     site: 'browserbase.com',
     tags: ['browser', 'automation', 'scraping', 'web'],
     config: {
-      url: 'https://mcp.browserbase.com/mcp',
-      headers: {
-        'x-bb-api-key': '${BROWSERBASE_API_KEY}',
-        'x-bb-project-id': '${BROWSERBASE_PROJECT_ID}',
-      },
+      url: 'https://mcp.browserbase.com/mcp?browserbaseApiKey=${BROWSERBASE_API_KEY}',
     },
     auth: 'secret',
     secrets: [
@@ -1102,12 +1098,6 @@ export const CURATED: readonly Curated[] = [
         name: 'BROWSERBASE_API_KEY',
         label: 'Browserbase API key',
         placeholder: 'bb_live_…',
-        help: 'https://www.browserbase.com/settings',
-      },
-      {
-        name: 'BROWSERBASE_PROJECT_ID',
-        label: 'Browserbase project ID',
-        placeholder: 'proj_…',
         help: 'https://www.browserbase.com/settings',
       },
     ],
