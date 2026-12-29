@@ -276,45 +276,75 @@ async function createBoardWorktree(
   title: string,
   placement: 'local' | 'cloud',
 ): Promise<StoredWorktree | null> {
-  const {machineFor, exclusive} = worktreePlaces(ctx);
+  const {machineFor, lockScope, claimWarmSlot, finishWorktreeCreate} =
+    worktreePlaces(ctx);
 
-  return exclusive(project.id, placement, async () => {
-    const m = machineFor(project.id, placement);
-    const roots = await m.roots();
-    if (roots.length === 0) return null;
+  const preM = machineFor(project.id, placement);
+  const preRoots = await preM.roots();
+  if (preRoots.length === 0) return null;
 
-    const existing = new Set<string>(
-      (project.worktrees ?? []).flatMap(w => w.repos.map(r => r.branch)),
-    );
-
-    const branch = await makeBranchName(title, existing, roots, (root, name) =>
-      m.g.branchExists(root, name),
-    );
-
-    const id = randomUUID();
-    await wt.fetchDefaultBranches(roots, m.g);
-    const repos = await wt.createWorktrees(
-      roots,
-      m.placeFor(id, branch),
-      branch,
-      undefined,
-      m.g,
-      m.copy,
-      {preferRemoteDefault: true},
-    );
-
-    const stored: StoredWorktree = {
-      id,
-      createdAt: Date.now(),
-      repos,
-      boardManaged: true,
-      ...(placement === 'cloud' && {placement: 'cloud' as const}),
-    };
-
-    ctx.store.addWorktree(project.id, stored, 'board');
-
-    return stored;
+  await wt.fetchDefaultBranches(preRoots, preM.g, {
+    ttlMs: wt.DEFAULT_FETCH_TTL_MS,
   });
+
+  const created = await lockScope(
+    project.id,
+    placement,
+    {meta: true, wait: true, label: `Creating board worktree for ${title}`},
+    async () => {
+      const m = machineFor(project.id, placement);
+      const roots = await m.roots();
+      if (roots.length === 0) return null;
+
+      const existing = new Set<string>(
+        (project.worktrees ?? []).flatMap(w => w.repos.map(r => r.branch)),
+      );
+
+      const branch = await makeBranchName(
+        title,
+        existing,
+        roots,
+        (root, name) => m.g.branchExists(root, name),
+      );
+
+      const id = randomUUID();
+      const warmPaths = claimWarmSlot(project.id, placement, roots);
+
+      const repos = await wt.createWorktrees(
+        roots,
+        m.placeFor(id, branch),
+        branch,
+        undefined,
+        m.g,
+        m.copy,
+        {preferRemoteDefault: true, skipCopy: true, warmPaths},
+      );
+
+      const stored: StoredWorktree = {
+        id,
+        createdAt: Date.now(),
+        repos,
+        boardManaged: true,
+        ...(placement === 'cloud' && {placement: 'cloud' as const}),
+      };
+
+      ctx.store.addWorktree(project.id, stored, 'board');
+
+      return {stored, repos, roots, m};
+    },
+  );
+
+  if (!created) return null;
+
+  await finishWorktreeCreate(
+    project.id,
+    placement,
+    created.repos,
+    created.roots,
+    created.m,
+  );
+
+  return created.stored;
 }
 
 function queueStagePrompt(

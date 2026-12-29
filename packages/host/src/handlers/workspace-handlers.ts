@@ -535,6 +535,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       }
 
       ctx.scripts.stopProject(id);
+      void ctx.worktreePool?.dropWorkspace(id);
 
       const deletedIds = store.deleteWorkspace(id);
       ctx.mods?.onWorkspaceDeleted(id);
