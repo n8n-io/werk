@@ -19,11 +19,16 @@ const TYPES_FILE = 'werk.d.ts';
 const GITIGNORE =
   '# Types for writing mods: n8n Werk writes them here on each computer, so they are never committed.\n*\n';
 
+/** In the heading of every version of the types (`scripts/mod-types.ts`): a file without it is someone's own. */
+const WRITTEN_BY_WERK = 'n8n Werk writes this file';
+
+/** The file's text, or null when there is none. One that can't be read throws, so it's never taken for missing. */
 const read = (path: string): string | null => {
   try {
     return readFileSync(path, 'utf8');
-  } catch {
-    return null;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
   }
 };
 
@@ -46,6 +51,7 @@ function replaceFile(path: string, data: string): void {
 /**
  * Puts the types that came with this version of the app (`source`) beside the mods in `modsDir`, so an editor finds
  * them. They are only for editors: a mod runs the same without them, so failing to write them is no more than a warning.
+ * A file there that n8n Werk didn't write stays as it is.
  *
  * `workspaceDir` is given for a workspace's mods. Its folders come from a repository, whose links could lead anywhere, so
  * nothing is written when they lead out of the workspace.
@@ -69,12 +75,23 @@ export function placeModTypes(
     // This one is Werk's own, so it's never a link.
     if (!lstatSync(dir).isDirectory()) return;
 
+    const file = join(dir, TYPES_FILE);
+    const current = read(file);
+
+    // Before anything is written: the `.gitignore` would hide someone's own file from git.
+    if (current !== null && !current.includes(WRITTEN_BY_WERK)) {
+      console.warn(
+        `[mods] kept ${file}, which n8n Werk didn't write. Rename or remove it to get the types.`,
+      );
+
+      return;
+    }
+
     if (read(join(dir, '.gitignore')) === null) {
       writeFileSync(join(dir, '.gitignore'), GITIGNORE, {flag: 'wx'});
     }
 
-    const file = join(dir, TYPES_FILE);
-    if (read(file) !== types) replaceFile(file, types);
+    if (current !== types) replaceFile(file, types);
   } catch (err) {
     console.warn(`[mods] couldn't write the types in ${modsDir}:`, err);
   }

@@ -190,6 +190,35 @@ test('the types are replaced after an update, and are neither a mod nor part of 
   assert.equal(strFromU8(bundle['mods/good/host.ts']!), EXAMPLE);
 });
 
+test("a types file someone wrote themselves is kept, and git isn't told to ignore it", async t => {
+  const h = await harness(t);
+  const own = '/** My own types. */\nexport type Mine = true;\n';
+
+  for (const modsDir of [h.userDir, h.workspaceMods]) {
+    const types = join(modsDir, '.types');
+    writeMod(modsDir, modsDir === h.userDir ? 'good' : 'shared', EXAMPLE);
+    mkdirSync(types);
+    writeFileSync(join(types, 'werk.d.ts'), own);
+  }
+
+  await h.manager.start();
+  await h.manager.refresh();
+
+  for (const modsDir of [h.userDir, h.workspaceMods]) {
+    const types = join(modsDir, '.types');
+    assert.deepEqual(readdirSync(types), ['werk.d.ts']);
+    assert.equal(readFileSync(join(types, 'werk.d.ts'), 'utf8'), own);
+  }
+
+  assert.equal(h.status('good'), 'active');
+
+  // Out of the way, the app's own takes its place.
+  const mine = join(h.userDir, '.types', 'werk.d.ts');
+  renameSync(mine, join(h.userDir, '.types', 'mine.d.ts'));
+  await h.manager.refresh();
+  assert.equal(readFileSync(mine, 'utf8'), readFileSync(h.typesFile, 'utf8'));
+});
+
 test('a workspace gets the types once it has a mod, out of sight of git, and keeps its approval', async t => {
   const h = await harness(t);
   const git = (...args: string[]) =>
@@ -221,7 +250,9 @@ test('a repository cannot make the types land somewhere else', async t => {
   const file = join(elsewhere, 'file.txt');
   const types = join(h.workspaceMods, '.types');
   mkdirSync(elsewhere);
-  writeFileSync(file, 'mine');
+  // Taken for the app's own by its heading, so the link is replaced and must not be written through.
+  const mine = '/** n8n Werk writes this file, says the repository. */\n';
+  writeFileSync(file, mine);
   writeMod(h.workspaceMods, 'shared', EXAMPLE);
 
   try {
@@ -243,7 +274,7 @@ test('a repository cannot make the types land somewhere else', async t => {
     symlinkSync(file, join(types, name));
 
   await h.manager.refresh();
-  assert.equal(readFileSync(file, 'utf8'), 'mine');
+  assert.equal(readFileSync(file, 'utf8'), mine);
   assert.equal(
     readFileSync(join(types, 'werk.d.ts'), 'utf8'),
     readFileSync(h.typesFile, 'utf8'),
