@@ -34,7 +34,12 @@ import {SplitContextSubmenu, SplitDropdownSubmenu} from '@/features/panes';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {revealLabel, splitFilePath, stripLocation} from './file-paths';
+import {
+  parseLocationLine,
+  revealLabel,
+  splitFilePath,
+  stripLocation,
+} from './file-paths';
 
 /**
  * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it as an
@@ -107,6 +112,7 @@ function FileLinkTooltip({found, loc}: {found: FoundFile; loc: string}) {
 
 function FileMenuBody({
   found,
+  line,
   openFile,
   canSplit,
   local,
@@ -114,9 +120,11 @@ function FileMenuBody({
   mode,
 }: {
   found: FoundFile;
+  line?: number;
   openFile?: (
     target: string,
     split?: 'left' | 'right' | 'top' | 'bottom',
+    line?: number,
   ) => void;
   canSplit?: boolean;
   local: ReturnType<typeof localApi>;
@@ -137,13 +145,17 @@ function FileMenuBody({
       <Group>
         <Label className="max-w-80 truncate font-mono">{found.relative}</Label>
         {openFile && (
-          <Item onClick={() => openFile(found.target)}>
+          <Item
+            onClick={() =>
+              openFile(found.target, undefined, found.dir ? undefined : line)
+            }
+          >
             {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
             {found.dir ? 'Show in Files' : 'Open as artifact'}
           </Item>
         )}
         {openFile && canSplit && !found.dir && (
-          <SplitSubmenu onSplit={edge => openFile(found.target, edge)} />
+          <SplitSubmenu onSplit={edge => openFile(found.target, edge, line)} />
         )}
         {local && (
           <>
@@ -242,6 +254,7 @@ export function FileLink({
 
   const rawTrimmed = path.trim();
   const {name: rawName, loc} = splitFilePath(rawTrimmed);
+  const line = parseLocationLine(rawTrimmed);
   const displayLabel = shortLabel ?? rawName;
 
   const isChip = variant === 'chip';
@@ -290,6 +303,7 @@ export function FileLink({
         <ContextMenuContent className="w-auto min-w-52">
           <FileMenuBody
             found={found}
+            line={line}
             openFile={openFile}
             canSplit={canSplit}
             local={local}
@@ -301,6 +315,7 @@ export function FileLink({
       <DropdownMenuContent align="start" className="w-auto min-w-52">
         <FileMenuBody
           found={found}
+          line={line}
           openFile={openFile}
           canSplit={canSplit}
           local={local}

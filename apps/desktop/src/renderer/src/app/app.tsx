@@ -2809,16 +2809,17 @@ export function App() {
   );
 
   const onSelectTreeFile = useCallback(
-    (path: string, newTab?: boolean, split?: Edge) => {
+    (path: string, newTab?: boolean, split?: Edge, line?: number) => {
       const id = openFileTab(
         path,
         newTab || split ? undefined : {from: 'tree', keep: isFileTabDirty},
       );
 
+      if (line) revealFileLine(id, line);
       if (split) openInSplit(id, split);
       else setActiveTabId(id);
     },
-    [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
+    [setActiveTabId, openFileTab, revealFileLine, openInSplit, isFileTabDirty],
   );
 
   const onRunCommandInTerminal = useCallback(
@@ -4742,9 +4743,11 @@ export function App() {
       },
       files: explorerKey
         ? {
-            open: path => {
+            open: (path, line) => {
               toThread();
-              setActiveTabId(openProjectFile(path));
+              const id = openProjectFile(path);
+              if (line) revealFileLine(id, line);
+              setActiveTabId(id);
             },
             show: dir => {
               toThread();

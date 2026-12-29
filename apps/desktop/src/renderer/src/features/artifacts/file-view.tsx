@@ -166,16 +166,19 @@ export function FileView({
   );
 
   const [note, setNote] = useState<Note>(null);
-  const [flash, setFlash] = useState<{start: number; end: number}[]>([]);
+  const [flash, setFlash] = useState<
+    {start: number; end: number; jump?: boolean}[]
+  >([]);
+
   const [comparing, setComparing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reloadGen, setReloadGen] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const draft = useDraft(scope, tab.path);
 
+  const html = !tab.diff && /\.html?$/i.test(tab.path);
   // Keep HTML in source mode after consuming the jump, including on subsequent refreshes.
-  const htmlSource =
-    /\.html?$/i.test(tab.path) && (view === 'source' || !!jump || !!draft);
+  const htmlSource = html && (view === 'source' || !!jump || !!draft);
 
   function changeView(next: Rendered) {
     // A newly mounted editor must not replay the previous highlight.
@@ -259,8 +262,11 @@ export function FileView({
           setError(null);
 
           if (line && f.type === 'text') {
-            setView('source');
-            setFlash([{start: line, end: line}]);
+            setView(v =>
+              v === 'split' && isRichMarkdown(f.relative) ? 'split' : 'source',
+            );
+
+            setFlash([{start: line, end: line, jump: true}]);
           }
 
           const {file: was, draft: d} = latest.current;
@@ -749,6 +755,19 @@ export function FileView({
             onChange={changeView}
           />
         )}
+        {html &&
+          (file?.type === 'html' || file?.type === 'text') &&
+          !comparing &&
+          !dirty && (
+            <Segmented
+              options={[
+                {value: 'rendered', label: 'Preview'},
+                {value: 'source', label: 'Source'},
+              ]}
+              value={htmlSource ? 'source' : 'rendered'}
+              onChange={changeView}
+            />
+          )}
         {dirty && !conflict ? (
           <>
             {/* A new file has nothing to go back to: closing it without saving drops it. */}

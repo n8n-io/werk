@@ -33,10 +33,12 @@ const EDITING: monaco.editor.IEditorOptions = {
   },
 };
 
-/** Lines to mark as just changed, 1-based and inclusive. */
+/** Lines to mark as just changed (or navigated to), 1-based and inclusive. */
 export interface LineRange {
   start: number;
   end: number;
+  /** Explicit navigation target (search match, review comment, file link): centers the line and moves the cursor. */
+  jump?: boolean;
 }
 
 /**
@@ -191,15 +193,28 @@ export function FileEditor({
 
   useEffect(() => {
     const e = editor.current;
-    if (!e || !flash?.length) return;
+    const model = e?.getModel();
+    if (!e || !model || !flash?.length) return;
+    const maxLine = Math.max(1, model.getLineCount());
+    const clamp = (n: number) => Math.max(1, Math.min(n, maxLine));
+
     const marks = e.createDecorationsCollection(
       flash.map(f => ({
-        range: new monaco.Range(f.start, 1, f.end, 1),
+        range: new monaco.Range(clamp(f.start), 1, clamp(f.end), 1),
         options: {isWholeLine: true, className: 'agent-changed-line'},
       })),
     );
 
-    e.revealLineInCenterIfOutsideViewport(flash[0]!.start);
+    const first = flash[0]!;
+    const target = clamp(first.start);
+
+    if (first.jump) {
+      e.setPosition({lineNumber: target, column: 1});
+      e.revealLineInCenter(target);
+    } else {
+      e.revealLineInCenterIfOutsideViewport(target);
+    }
+
     const t = setTimeout(() => marks.clear(), 4000);
 
     return () => {
