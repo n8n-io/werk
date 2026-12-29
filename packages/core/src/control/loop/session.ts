@@ -16,6 +16,7 @@ import {
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
+import {SCRIPT_MODE_SECTION} from '../../harness/script-mode.ts';
 import {
   DEFAULT_IMAGE_BYTES,
   DEFAULT_MAX_IMAGES,
@@ -49,12 +50,22 @@ import {
   type NoteSubject,
   stepBudgetNotes,
   toldIn,
+  withNotes,
   withTold,
 } from '../../intelligence/context/notes.ts';
+import {
+  lastStateScript,
+  scriptStateNotes,
+  usesState,
+} from '../../intelligence/context/script-state-notes.ts';
 import {buildSystemPrompt} from '../../intelligence/context/system-prompt.ts';
 import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
 import {modelView, withTime} from '../../intelligence/memory/index.ts';
-import {marksOf, withoutCompaction} from '../../intelligence/memory/marks.ts';
+import {
+  marksOf,
+  turnStarts,
+  withoutCompaction,
+} from '../../intelligence/memory/marks.ts';
 import type {
   CallInfo,
   ModelHarness,
@@ -68,12 +79,11 @@ import {
   PART,
   ROLE,
 } from '../../shared/constants.ts';
+import {untilAborted} from '../../shared/signal.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
-import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {
   type HistoryAccess,
-  historyTool,
   type ThreadHistoryReader,
 } from '../capabilities/history-tool.ts';
 import {
@@ -82,13 +92,15 @@ import {
   type ToolProvider,
 } from '../capabilities/providers.ts';
 import {specsOf, type Tool} from '../capabilities/tools/define-tool.ts';
-import {
-  builtinTools,
-  commandTools,
-  type Tools,
-} from '../capabilities/tools/registry.ts';
+import type {Tools} from '../capabilities/tools/registry.ts';
+import {runScriptTool} from '../capabilities/tools/run-script.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
-import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
+import {
+  ApprovalFlow,
+  narrowerPolicy,
+  PausedError,
+  waited,
+} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
   classifyEmptyReply,
@@ -118,7 +130,9 @@ import {
   closeUnansweredCalls,
   dropSignedThinking,
   lastAssistantText,
+  lastCalls,
   MAX_SEND_TOOL_RESULT_CHARS,
+  unansweredNote,
 } from './history.ts';
 import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
@@ -126,7 +140,7 @@ import {type ModelStepResult, runModelStep} from './model-step.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
 import type {SessionOptions, TurnOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
-import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
+import type {ChildOptions, ChildRun, OpenTurn, TurnResult} from './types.ts';
 
 export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
@@ -169,7 +183,6 @@ export class Session {
   private readonly noteSources: readonly NoteSource[];
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
-  private readonly historyTool: Tool;
   /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
   private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
   /** n8n Werk's tool names by the names the model sees, for tools the model harness renamed. */
@@ -197,21 +210,28 @@ export class Session {
   private turnIntent: MessageIntent | undefined;
   /** The running step's tool results before they join `messages`, so context-window notes include them live. */
   private pendingResults: readonly ToolResultPart[] = [];
+  private open: OpenTurn | undefined;
+  /** Persistent `run_script` heap (`state`) owned by the session so `reloadTools()` never wipes it. */
+  private readonly scriptState: Record<string, unknown> = Object.create(null);
+  /** The last script of an earlier session that may have used `state`, which this one starts without. */
+  private lostState: string | undefined;
 
   constructor({
     id,
     history,
     initialContextTokens,
     firstSeq,
+    open,
     ...opts
   }: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
 
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
-    this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
+    this.tools = opts.tools ?? {
+      run_script: runScriptTool({state: this.scriptState}),
+    };
 
-    this.tools = commandTools(opts.tools ?? builtinTools, Boolean(this.jobs));
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
@@ -264,6 +284,7 @@ export class Session {
       signal: () => this.abort?.signal,
       steered: () => this.steers.length > 0,
       expireAfterMs: () => this.opts.approvalTimeout?.(this.turnIntent),
+      saved: () => this.saved(),
     });
 
     this.runner = new ToolRunner({
@@ -273,9 +294,11 @@ export class Session {
       tools: () => this.tools,
       jobs: () => this.jobs,
       history: () => this.historyAccess(),
+      scriptState: () => this.scriptState,
       steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
+      saved: () => this.saved(),
       spawn: child => this.spawn(child),
     });
 
@@ -298,6 +321,7 @@ export class Session {
         compactions: this.memory.compactions(),
       })),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),
+      scriptStateNotes(() => this.lostState),
       ...(this.opts.notes ?? []),
     ];
 
@@ -305,8 +329,61 @@ export class Session {
     if (this.jobs) this.jobs.onEvent = event => this.emit(event);
 
     this.noteSources = sources;
-    // Resuming a turn that never finished: its calls without results were cut off mid-run.
-    this.closeCalls(() => 'interrupted');
+    this.open = open;
+    // A turn nobody will go on with: its calls without results were cut off mid-run.
+    if (open) this.approvals.restore(open.asked);
+    else this.closeCalls(() => 'interrupted');
+    this.lostState = lastStateScript(this.messages, open?.pending);
+  }
+
+  /** Whether this question is about one of the session's own calls: the turn stops there, and the call hasn't run. */
+  asks(requestId: string): boolean {
+    return this.approvals.questionsAsked.some(a => a.requestId === requestId);
+  }
+
+  /** The turn that stopped at a question or was left by another process, until `resume` goes on with it. */
+  get openTurn(): OpenTurn | undefined {
+    return this.open;
+  }
+
+  /** What was reported so far is saved, or the turn was stopped: a stop doesn't wait for storage that hangs. */
+  private saved(): Promise<void> {
+    return untilAborted(this.opts.saved?.(), this.abort?.signal);
+  }
+
+  /**
+   * Goes on with the saved turn. A call whose question was answered runs, or is refused, as the answer says; one that was
+   * running when its process died is reported to the model as cut off, never run again.
+   */
+  async resume(options?: TurnOptions): Promise<void> {
+    const {open} = this;
+    if (!open) throw new Error('This session has no turn to go on with');
+    this.open = undefined;
+
+    await this.runTurn(
+      '',
+      [],
+      open.intent,
+      undefined,
+      options,
+      undefined,
+      undefined,
+      open,
+    );
+  }
+
+  /** Answers a question for a user who isn't there: its call is skipped, and the turn can go on. */
+  expire(requestId: string, afterMs: number): void {
+    this.approvals.respond(requestId, {
+      approved: false,
+      expired: true,
+      note: `Nobody answered in ${waited(afterMs)}`,
+    });
+  }
+
+  /** How many messages the user steered the turn with aren't part of the conversation yet; the last ones sent. */
+  get steersWaiting(): number {
+    return this.steers.length;
   }
 
   get running(): boolean {
@@ -370,6 +447,7 @@ export class Session {
           msg.edited,
           options,
           msg.external,
+          msg.typed,
         );
 
         return;
@@ -404,7 +482,10 @@ export class Session {
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
-      return await this.runTurn(text, []);
+      const result = await this.runTurn(text, []);
+      if (!result) throw new Error('The turn stopped at a question');
+
+      return result;
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
@@ -433,6 +514,7 @@ export class Session {
   /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
   private spawn(opts: ChildOptions): ChildRun {
     const deferred = opts.deferred && [...opts.deferred];
+    const shared = this.extra.subagent;
     const asked = opts.policy ?? 'read-only';
 
     const child = new Session({
@@ -458,9 +540,13 @@ export class Session {
       }),
       tools: opts.tools,
       memory: 'compaction-only',
-      // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
-      ...(deferred && {
-        loadTools: async () => ({tools: {}, deferred}),
+      // Keep the child's service catalog separate from the tools providers explicitly share.
+      ...((deferred || shared) && {
+        loadTools: async () => ({
+          tools: shared?.tools ?? {},
+          sections: shared?.sections,
+          deferred,
+        }),
         watchWorkspace: false,
       }),
       role: opts.role,
@@ -589,9 +675,8 @@ export class Session {
    * into the conversation anyway, as the user saw them answered and won't send them again.
    */
   private keepShownSteers(): void {
-    for (const steer of this.steers.splice(0)) {
+    for (const steer of this.steers.filter(s => s.shown)) {
       steer.asking?.abort();
-      if (!steer.shown) continue;
       this.messages.push(
         withTime(
           {
@@ -603,6 +688,10 @@ export class Session {
         ),
       );
     }
+
+    // The others stay among `steersWaiting` until the turn is over, as nobody read them.
+    const unread = this.steers.filter(s => !s.shown);
+    this.steers.splice(0, this.steers.length, ...unread);
   }
 
   /**
@@ -617,6 +706,11 @@ export class Session {
     this.steers.splice(at, 1)[0]?.asking?.abort();
 
     return true;
+  }
+
+  /** Flushes any pending coalesced tool checkpoints before shutdown marks the journal closed. */
+  flushPendingCheckpoints(): void {
+    this.runner.flushCheckpoint();
   }
 
   cancel(): void {
@@ -653,6 +747,76 @@ export class Session {
     this.checkpointed = Math.min(this.checkpointed, index);
   }
 
+  /**
+   * What's left to run of a saved turn's last reply; undefined when the model goes next. Calls that were running when
+   * their process died get a result that says so, in `pending`.
+   */
+  private reopen(
+    open: OpenTurn,
+    pending: ToolResultPart[],
+  ): PendingCall[] | undefined {
+    for (const requestId of open.lost ?? [])
+      this.emit({type: 'approval.resolved', requestId, approved: false});
+
+    const {calls, answered} = lastCalls(this.messages);
+    const done = new Set([...answered, ...pending.map(p => p.toolCallId)]);
+    const left = calls.filter(c => !done.has(c.toolCallId));
+    if (left.length === 0 && pending.length === 0) return undefined;
+    const waiting = new Set(
+      open.asked.filter(a => !a.resolved).map(a => a.callId),
+    );
+
+    const refused = new Set(
+      open.asked.flatMap(a =>
+        a.resolved && !a.resolved.approved ? [a.callId] : [],
+      ),
+    );
+
+    const names = this.nameTools({
+      sessionId: this.id,
+      cacheKey: this.opts.cacheKey ?? this.id,
+      step: open.steps,
+    }).names;
+
+    return left.flatMap((call): PendingCall[] => {
+      const id = call.toolCallId;
+      const shown = open.started.includes(id);
+      // A turn stops at a question only once nothing else is at work, so what hadn't started by then never did.
+      const untouched = waiting.size > 0 && !shown;
+
+      if (waiting.has(id) || refused.has(id) || untouched)
+        return [
+          {
+            toolCallId: id,
+            toolName: names[call.toolName] ?? call.toolName,
+            modelToolName: call.toolName,
+            input: call.input,
+            ...(shown && {shown}),
+          },
+        ];
+
+      if (usesState(call.input)) this.lostState = id;
+      const output = unansweredNote(call, 'interrupted');
+      if (shown)
+        this.emit({
+          type: 'tool.finished',
+          callId: id,
+          ok: false,
+          summary: 'Cut off',
+          output,
+        });
+
+      pending.push({
+        type: PART.toolResult,
+        toolCallId: id,
+        toolName: call.toolName,
+        output: {type: OUTPUT.text, value: output},
+      });
+
+      return [];
+    });
+  }
+
   /** Answers the last reply's calls that have no result, so the history stays valid; the next checkpoint covers it. */
   private closeCalls(why: Parameters<typeof closeUnansweredCalls>[1]): void {
     const changed = closeUnansweredCalls(this.messages, why);
@@ -681,7 +845,9 @@ export class Session {
     edited?: true,
     options?: TurnOptions,
     external?: ExternalOrigin,
-  ): Promise<TurnResult> {
+    typed?: true,
+    open?: OpenTurn,
+  ): Promise<TurnResult | undefined> {
     if (this.running)
       throw new Error('A turn is already running in this session');
     const read = this.opts.readAttachment;
@@ -690,17 +856,24 @@ export class Session {
     const abort = new AbortController();
     this.abort = abort;
     this.turnIntent = intent;
-    const usage: Usage = {inputTokens: 0, outputTokens: 0};
-    const startedAt = Date.now();
-    const turnStart = this.messages.length;
+    const usage: Usage = open
+      ? {...open.usage}
+      : {inputTokens: 0, outputTokens: 0};
+
+    const startedAt = open?.startedAt ?? Date.now();
+    const turnStart = open
+      ? (turnStarts(this.messages).at(-1) ?? 0)
+      : this.messages.length;
+
     this.turnLimits = {};
     const maxSteps = options?.maxSteps ?? this.opts.maxSteps;
     this.stepBudget = stepBudgetNotes(maxSteps);
     /** Results of the current step's calls, before they join the history as one tool message. */
-    const pending: ToolResultPart[] = [];
+    const pending: ToolResultPart[] = [...(open?.pending ?? [])];
     this.pendingResults = pending;
 
     let condenseFailed = false;
+    let step = 0;
 
     const observeOnFinish =
       options?.observeOnFinish ?? this.memory.settings?.observeOnFinish ?? true;
@@ -727,6 +900,8 @@ export class Session {
 
       if (!observeOnFinish && abort.signal.aborted && status !== 'failed')
         status = 'cancelled';
+
+      if (this.checkpointed < this.messages.length) this.checkpoint();
 
       const result: TurnResult = {
         status,
@@ -774,34 +949,48 @@ export class Session {
       return result;
     };
 
-    const runtime = this.opts.runtime?.();
-    this.emit({
-      type: 'turn.started',
-      at: startedAt,
-      text,
-      ...(attachments.length ? {attachments} : {}),
-      ...(intent ? {intent} : {}),
-      ...(external ? {external} : {}),
-      ...(edited ? {edited: true} : {}),
-      ...(runtime ? {runtime} : {}),
-    });
+    if (!open) {
+      this.approvals.restore([]);
+      const runtime = this.opts.runtime?.();
+      this.emit({
+        type: 'turn.started',
+        at: startedAt,
+        text,
+        ...(attachments.length ? {attachments} : {}),
+        ...(intent ? {intent} : {}),
+        ...(external ? {external} : {}),
+        ...(edited ? {edited: true} : {}),
+        ...(typed ? {typed: true} : {}),
+        ...(runtime ? {runtime} : {}),
+      });
+    }
 
-    /** The seq after `turn.started`; still the next one while the agent hasn't said or done anything. */
-    let quietSeq = this.seq;
+    /**
+     * The seq after `turn.started`; still the next one while the agent hasn't said or done anything. A turn gone on with
+     * is never taken back.
+     */
+    let quietSeq = open ? -1 : this.seq;
 
     try {
-      const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
-      const content = read
-        ? await userContent(text, attachments, read, inputs)
-        : text;
+      if (!open) {
+        const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
+        const content = read
+          ? await userContent(text, attachments, read, inputs)
+          : text;
 
-      // Dated, so observations can say when things happened.
-      // A message the app wrote (commit, continue) is marked, so memory never reads its wording as the user's.
-      this.messages.push(
-        withTime({role: ROLE.user, content}, startedAt, intent?.kind),
-      );
+        // Dated, so observations can say when things happened.
+        // A message the app wrote (commit, continue) is marked, so memory never reads its wording as the user's.
+        this.messages.push(
+          withTime({role: ROLE.user, content}, startedAt, intent?.kind),
+        );
 
-      this.checkpoint();
+        this.checkpoint();
+      } else {
+        // Drain a waiting stop or answer before loading MCP tools or condensing memory.
+        await this.opts.takeIn?.();
+        abort.signal.throwIfAborted();
+      }
+
       const systemPrompt = await this.loadTools();
       const toolParts = toolSizes(specsOf(this.tools));
       this.budget.toolChars =
@@ -830,25 +1019,41 @@ export class Session {
         over ? 'over' : this.memory.crowded() ? 'crowded' : undefined,
       );
 
-      // Only the user's own words say what the turn is about: a message the app wrote for them (continue, retry,
-      // commit) is the same every time, and would bring up whatever shares its wording.
-      const beforeContext = this.seq;
-      const context = await this.addContext(
-        turnStart,
-        resumed,
-        intent ? undefined : text,
-      );
+      // Only the user's own words (or a task-specific opening prompt from another thread) say what the turn is about:
+      // a message the app wrote for them (continue, retry, commit) is the same every time, and would bring up whatever
+      // shares its wording.
+      // A saved turn's message has had it since its first step.
+      if (!open || !announcedContext(this.messages.slice(turnStart))) {
+        const beforeContext = this.seq;
+        const recallText =
+          !intent || (intent.kind === 'thread' && intent.started)
+            ? text
+            : undefined;
 
-      // Saying what memory brought up is not the agent saying or doing anything: the turn can still be taken back.
-      quietSeq += this.seq - beforeContext;
-      const prompt = promptSizes(systemPrompt, context);
-      this.promptSizes = {
-        ...prompt,
-        ...toolParts,
-        // The skills list and the tool catalog count with the tool definitions they describe.
-        skills: prompt.skills + (toolParts.skills ?? 0),
-        mcp: prompt.mcp + (toolParts.mcp ?? 0),
-      };
+        const context = await this.addContext(turnStart, resumed, recallText);
+
+        // Saying what memory brought up is not the agent saying or doing anything: the turn can still be taken back.
+        if (!open) quietSeq += this.seq - beforeContext;
+        const prompt = promptSizes(systemPrompt, context);
+        this.promptSizes = {
+          ...prompt,
+          ...toolParts,
+          // The skills list and the tool catalog count with the tool definitions they describe.
+          skills: prompt.skills + (toolParts.skills ?? 0),
+          mcp: prompt.mcp + (toolParts.mcp ?? 0),
+        };
+      }
+
+      let reopened = open && this.reopen(open, pending);
+
+      // Its last reply was already whole; only the end of the turn was still to be saved.
+      if (open && !reopened && this.messages.at(-1)?.role === ROLE.assistant) {
+        await this.opts.takeIn?.();
+        abort.signal.throwIfAborted();
+        if (!(await this.takeSteers())) return await finish('completed');
+      }
+
+      if (open && !reopened) await this.addNotes(open.steps - 1);
 
       /** Empty replies in a row for the current step, and the ephemeral steering hint sent on retry. */
       let emptyRetries = 0;
@@ -867,7 +1072,16 @@ export class Session {
                 : undefined,
             );
 
-      for (let step = 0; step < maxSteps; step++) {
+      // A reply with calls still to run is the step the turn stopped in.
+      const first = open ? Math.max(0, open.steps - (reopened ? 1 : 0)) : 0;
+
+      for (step = first; step < maxSteps; step++) {
+        if (this.opts.takeIn) {
+          await this.opts.takeIn();
+          abort.signal.throwIfAborted();
+          if (!reopened) await this.takeSteers();
+        }
+
         if (step > 0) await this.memory.keepFitting(turnStart);
         const over = this.budget.overLimit();
 
@@ -887,6 +1101,12 @@ export class Session {
             );
           }
 
+          // Calls of a saved turn that were still to run never will.
+          if (pending.length)
+            this.messages.push({role: ROLE.tool, content: pending.splice(0)});
+          this.approvals.closeFor(() => true);
+          this.closeCalls(() => 'not-run');
+
           return await finish(
             'context-full',
             this.budget.contextFullMessage(over),
@@ -900,172 +1120,192 @@ export class Session {
         let finishReason: string | undefined;
         let servedModelId: string | undefined;
 
-        try {
-          await chain(
-            this.opts.middleware ?? [],
-            m => m.model,
-            {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
-            async () => {
-              const call = () =>
-                this.modelStep(abort.signal, usage, step, false, 0, retryHint);
+        await this.saved();
 
-              // After compaction the prompt includes the child's private summary.
-              const privateView =
-                this.memory.compactionOnly && this.memory.compactions() > 0;
+        if (reopened) calls = reopened;
+        else {
+          try {
+            await chain(
+              this.opts.middleware ?? [],
+              m => m.model,
+              {
+                sessionId: this.id,
+                step,
+                usage: {...usage},
+                signal: abort.signal,
+              },
+              async () => {
+                const call = () =>
+                  this.modelStep(
+                    abort.signal,
+                    usage,
+                    step,
+                    false,
+                    0,
+                    retryHint,
+                  );
 
-              ({
-                calls,
-                answered,
-                empty,
-                hadReasoning,
-                finishReason,
-                servedModelId,
-              } = await (privateView
-                ? withUsage({privateContent: true}, call)
-                : call()));
-            },
-          );
-        } catch (err) {
+                // After compaction the prompt includes the child's private summary.
+                const privateView =
+                  this.memory.compactionOnly && this.memory.compactions() > 0;
+
+                ({
+                  calls,
+                  answered,
+                  empty,
+                  hadReasoning,
+                  finishReason,
+                  servedModelId,
+                } = await (privateView
+                  ? withUsage({privateContent: true}, call)
+                  : call()));
+              },
+            );
+          } catch (err) {
+            if (
+              !overflowRecovered &&
+              !abort.signal.aborted &&
+              contextOverflow(err) &&
+              this.memory.settings
+            ) {
+              overflowRecovered = true;
+              this.budget.unmeasure();
+
+              if (await this.memory.recoverFromOverflow(turnStart)) {
+                step--;
+                continue;
+              }
+            }
+
+            throw err;
+          } finally {
+            this.writing = false;
+          }
+
+          overflowRecovered = false;
+          // A reply that was cut short is saved with the end of its turn, so a saved one without calls is always whole.
+          if (calls.length || !incompleteReplyFailure(finishReason))
+            this.checkpoint();
+
+          const requestedModelId =
+            typeof this.opts.model === 'string'
+              ? this.opts.model
+              : this.opts.model.modelId;
+
           if (
-            !overflowRecovered &&
-            !abort.signal.aborted &&
-            contextOverflow(err) &&
-            this.memory.settings
+            !rerouteNotified &&
+            servedModelId &&
+            detectModelReroute(requestedModelId, servedModelId)
           ) {
-            overflowRecovered = true;
-            this.budget.unmeasure();
-
-            if (await this.memory.recoverFromOverflow(turnStart)) {
-              step--;
-              continue;
-            }
-          }
-
-          throw err;
-        } finally {
-          this.writing = false;
-        }
-
-        overflowRecovered = false;
-        this.checkpoint();
-
-        const requestedModelId =
-          typeof this.opts.model === 'string'
-            ? this.opts.model
-            : this.opts.model.modelId;
-
-        if (
-          !rerouteNotified &&
-          servedModelId &&
-          detectModelReroute(requestedModelId, servedModelId)
-        ) {
-          rerouteNotified = true;
-          this.emit({
-            type: 'safety.notice',
-            kind: 'rerouted',
-            message: reroutedMessage(requestedModelId, servedModelId),
-            requestedModel: requestedModelId,
-            servedModel: servedModelId,
-          });
-        }
-
-        // The model ended its reply without a word or a call (e.g. Gemini `MALFORMED_FUNCTION_CALL`, a transient
-        // provider error, or a thinking-only stop): ending the turn there would leave the user with nothing. A message
-        // the user sent meanwhile is something to answer; otherwise follow the empty-reply retry policy (backoff for
-        // transient errors, ephemeral steering hints for malformed calls or thinking-only stops).
-        if (empty) {
-          if (await this.takeSteers()) {
-            emptyRetries = 0;
-            retryHint = undefined;
-            continue;
-          }
-
-          const decision = decideEmptyRetry(finishReason, emptyRetries, {
-            hadReasoning,
-          });
-
-          if (decision.retry) {
-            emptyRetries++;
-            retryHint = decision.hint;
-
-            if (decision.delayMs > 0) {
-              await sleepAbortable(decision.delayMs, abort.signal);
-            }
-
-            continue;
-          }
-
-          const msg = emptyReplyMessage(finishReason, emptyRetries + 1);
-
-          if (classifyEmptyReply(finishReason) === 'safety') {
+            rerouteNotified = true;
             this.emit({
               type: 'safety.notice',
-              kind: 'blocked',
-              message: msg,
-              ...(finishReason ? {reason: finishReason} : {}),
+              kind: 'rerouted',
+              message: reroutedMessage(requestedModelId, servedModelId),
+              requestedModel: requestedModelId,
+              servedModel: servedModelId,
+            });
+          }
+
+          // The model ended its reply without a word or a call (e.g. Gemini `MALFORMED_FUNCTION_CALL`, a transient
+          // provider error, or a thinking-only stop): ending the turn there would leave the user with nothing. A message
+          // the user sent meanwhile is something to answer; otherwise follow the empty-reply retry policy (backoff for
+          // transient errors, ephemeral steering hints for malformed calls or thinking-only stops).
+          if (empty) {
+            if (await this.takeSteers()) {
+              emptyRetries = 0;
+              retryHint = undefined;
+              continue;
+            }
+
+            const decision = decideEmptyRetry(finishReason, emptyRetries, {
+              hadReasoning,
             });
 
-            return await finish('failed', msg, false, 'safety');
-          }
+            if (decision.retry) {
+              emptyRetries++;
+              retryHint = decision.hint;
 
-          return await finish('failed', msg);
-        }
+              if (decision.delayMs > 0) {
+                await sleepAbortable(decision.delayMs, abort.signal);
+              }
 
-        emptyRetries = 0;
-        retryHint = undefined;
+              continue;
+            }
 
-        // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry,
-        // draining any user steers and capping consecutive invalid steps so a stuck model can't burn the step budget.
-        if (calls.length === 0 && answered) {
-          if (await this.takeSteers()) {
-            invalidSteps = 0;
-            continue;
-          }
+            const msg = emptyReplyMessage(finishReason, emptyRetries + 1);
 
-          invalidSteps++;
-
-          if (invalidSteps >= MAX_INVALID_STEPS) {
-            return await finish(
-              'failed',
-              `The model produced ${invalidSteps} consecutive invalid tool calls that could not be executed.`,
-            );
-          }
-
-          continue;
-        }
-
-        invalidSteps = 0;
-
-        if (calls.length === 0) {
-          // The user steered while the agent was giving its final reply: it answers that before finishing.
-          if (await this.takeSteers()) continue;
-
-          // A stream that emitted partial text and then ended with an abnormal finish reason (e.g. token limit,
-          // upstream gateway error, or safety block) was cut off mid-reply: fail the turn so the user can Continue
-          // instead of silently marking a half-sentence as completed.
-          const incomplete = incompleteReplyFailure(finishReason);
-
-          if (incomplete) {
-            if (incomplete.kind === 'safety') {
+            if (classifyEmptyReply(finishReason) === 'safety') {
               this.emit({
                 type: 'safety.notice',
                 kind: 'blocked',
-                message: incomplete.message,
+                message: msg,
                 ...(finishReason ? {reason: finishReason} : {}),
               });
 
+              return await finish('failed', msg, false, 'safety');
+            }
+
+            return await finish('failed', msg);
+          }
+
+          emptyRetries = 0;
+          retryHint = undefined;
+
+          // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry,
+          // draining any user steers and capping consecutive invalid steps so a stuck model can't burn the step budget.
+          if (calls.length === 0 && answered) {
+            if (await this.takeSteers()) {
+              invalidSteps = 0;
+              continue;
+            }
+
+            invalidSteps++;
+
+            if (invalidSteps >= MAX_INVALID_STEPS) {
               return await finish(
                 'failed',
-                incomplete.message,
-                false,
-                'safety',
+                `The model produced ${invalidSteps} consecutive invalid tool calls that could not be executed.`,
               );
             }
 
-            return await finish('failed', incomplete.message);
+            continue;
           }
 
-          return await finish('completed');
+          invalidSteps = 0;
+
+          if (calls.length === 0) {
+            // The user steered while the agent was giving its final reply: it answers that before finishing.
+            await this.opts.takeIn?.();
+            if (await this.takeSteers()) continue;
+
+            // A stream that emitted partial text and then ended with an abnormal finish reason (e.g. token limit,
+            // upstream gateway error, or safety block) was cut off mid-reply: fail the turn so the user can Continue
+            // instead of silently marking a half-sentence as completed.
+            const incomplete = incompleteReplyFailure(finishReason);
+
+            if (incomplete) {
+              if (incomplete.kind === 'safety') {
+                this.emit({
+                  type: 'safety.notice',
+                  kind: 'blocked',
+                  message: incomplete.message,
+                  ...(finishReason ? {reason: finishReason} : {}),
+                });
+
+                return await finish(
+                  'failed',
+                  incomplete.message,
+                  false,
+                  'safety',
+                );
+              }
+
+              return await finish('failed', incomplete.message);
+            }
+
+            return await finish('completed');
+          }
         }
 
         // Quick replies that came in while the agent was writing show now, before its calls run.
@@ -1081,7 +1321,7 @@ export class Session {
         const blockedResults: ToolResultPart[] = [];
 
         for (const call of calls) {
-          if (call.error) {
+          if (call.error || reopened) {
             runnableCalls.push(call);
             continue;
           }
@@ -1152,7 +1392,14 @@ export class Session {
           : new Map<string, ToolResultMeta>();
 
         await this.watch?.afterTools();
-        const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
+        const order = new Map(
+          lastCalls(this.messages).calls.map((c, i) => [c.toolCallId, i]),
+        );
+
+        reopened = undefined;
+        // Every call of this reply is done, so what was answered about them doesn't count for later ones.
+        this.approvals.closeFor(() => true);
+        this.approvals.restore([]);
         pending.sort(
           (a, b) =>
             (order.get(a.toolCallId) ?? 0) - (order.get(b.toolCallId) ?? 0),
@@ -1215,6 +1462,28 @@ export class Session {
 
       return await finish('step-limit');
     } catch (err) {
+      if (err instanceof PausedError && !abort.signal.aborted) {
+        const results = [...pending];
+        const done = new Set(results.map(r => r.toolCallId));
+        this.approvals.closeFor(id => done.has(id));
+        const {calls} = lastCalls(this.messages);
+        this.open = {
+          startedAt,
+          ...(intent && {intent}),
+          usage,
+          steps: step + 1,
+          pending: results,
+          started: calls.flatMap(c =>
+            this.runner.shown.has(c.toolCallId) ? [c.toolCallId] : [],
+          ),
+          asked: this.approvals.questionsAsked,
+        };
+
+        this.checkpoint(results);
+
+        return undefined;
+      }
+
       // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
       // App-written and external channel messages don't belong in the local composer, so those stay.
       if (
@@ -1290,24 +1559,31 @@ export class Session {
     this.unwatch?.();
     this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
     this.unwatch = this.extra.onChange?.(() => this.reloadTools());
-    this.tools = assembleTools(
-      this.extra,
-      commandTools(this.opts.tools ?? builtinTools, Boolean(this.jobs)),
-      Boolean(this.opts.loadTools),
-    );
+    const defaultBuiltins: Tools = this.opts.tools
+      ? this.opts.tools
+      : this.extra.tools.run_script
+        ? {}
+        : {
+            run_script: runScriptTool({
+              namespaces: this.extra.deferred ?? [],
+              ...(this.extra.liveDeferred && {
+                liveNamespaces: this.extra.liveDeferred,
+              }),
+              state: this.scriptState,
+            }),
+          };
 
-    // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
-    // When script mode (`run_script`) is active, thread history is exposed via `history.*` inside `run_script` instead of a redundant top-level tool.
-    if (
-      !this.memory.compactionOnly &&
-      (this.memory.settings || this.opts.loadThreadHistory) &&
-      !this.tools.run_script
-    )
-      this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
-    this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
-      catalog:
-        Boolean(this.opts.loadTools) &&
-        (!this.opts.reviewProfile || Boolean(this.extra.deferred?.length)),
+    const catalog = this.catalogNamespaces();
+    this.tools = assembleTools(this.extra, defaultBuiltins, Boolean(catalog));
+
+    const sections =
+      this.tools.run_script &&
+      !this.extra.sections?.some(s => s.title === SCRIPT_MODE_SECTION.title)
+        ? [...(this.extra.sections ?? []), SCRIPT_MODE_SECTION]
+        : this.extra.sections;
+
+    this.systemPrompt = buildSystemPrompt(sections, this.opts.role, {
+      catalog: Boolean(catalog && (!this.opts.reviewProfile || catalog.length)),
     });
 
     return this.systemPrompt;
@@ -1323,6 +1599,13 @@ export class Session {
       messages: () => this.messages,
       ...(reader ? {reader} : {}),
     };
+  }
+
+  /** A child can inherit tools without a service catalog. The main session keeps a catalog even when empty. */
+  private catalogNamespaces(): ToolNamespace[] | undefined {
+    if (this.opts.parentPolicy) return this.extra.deferred;
+
+    return this.opts.loadTools ? (this.extra.deferred ?? []) : undefined;
   }
 
   /** Deferred namespaces currently reachable via `call_tool`, with live namespaces overriding static ones. */
@@ -1367,10 +1650,7 @@ export class Session {
           sandbox: this.opts.sandbox,
           policy: this.opts.policy,
           sections: this.extra.sections,
-          hasRunScript: Boolean(this.tools.run_script),
-          namespaces: this.opts.loadTools
-            ? (this.extra.deferred ?? [])
-            : undefined,
+          namespaces: this.catalogNamespaces(),
           jobs: this.jobs?.running(),
         },
         {snapshots: !before},
@@ -1430,6 +1710,19 @@ export class Session {
     this.checkpoint();
 
     return sections;
+  }
+
+  /** Adds the notes due to the end of the conversation, for a saved turn that goes on with a model call. */
+  private async addNotes(step: number): Promise<void> {
+    const at = this.messages.length - 1;
+    const message = this.messages[at];
+    if (message?.role !== ROLE.tool && message?.role !== ROLE.user) return;
+    const {notes, told} = await this.collectNotes('step', step);
+    if (!notes.length) return;
+
+    this.messages[at] = withTold(withNotes(message, notes), told);
+    this.changedFrom(at);
+    this.checkpoint();
   }
 
   /** The current step's pending tool results as a tool message, for live context-budget accounting. */
@@ -1532,6 +1825,14 @@ export class Session {
     return Object.hasOwn(this.tools, own) ? this.tools[own] : undefined;
   }
 
+  /** The tools as the model sees them, and n8n Werk's names for the ones its harness renamed. */
+  private nameTools(call: CallInfo) {
+    const named = this.harness.tools(modelToolSet(specsOf(this.tools)), call);
+    this.modelNames = named.names;
+
+    return named;
+  }
+
   /**
    * The request for a model call: the system prompt (in a message, so the harness can give it its own cache point), the
    * conversation as the model sees it, and the tools.
@@ -1556,9 +1857,7 @@ export class Session {
         : {}),
     };
 
-    const view = modelView(this.messages, {
-      scriptMode: Boolean(this.tools.run_script),
-    });
+    const view = modelView(this.messages);
 
     let messages = [...view];
 
@@ -1590,12 +1889,7 @@ export class Session {
       messages = [...messages, {role: ROLE.user, content: retryHint}];
     }
 
-    const {tools, names} = harness.tools(
-      modelToolSet(specsOf(this.tools)),
-      call,
-    );
-
-    this.modelNames = names;
+    const {tools, names} = this.nameTools(call);
     const system = harness.systemMessage(
       {
         role: ROLE.system,

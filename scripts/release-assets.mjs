@@ -60,6 +60,10 @@ export function filenames(version) {
     linux: `n8n-Werk-${version}-linux-x86_64.AppImage`,
     appImage: 'n8n-Werk-linux-x86_64.AppImage',
     linuxFeed: 'latest-linux.yml',
+    win: `n8n-Werk-${version}-setup.exe`,
+    winInstaller: 'n8n-Werk-setup.exe',
+    winMap: `n8n-Werk-${version}-setup.exe.blockmap`,
+    winFeed: 'latest.yml',
   };
 }
 
@@ -108,6 +112,7 @@ export async function verifyMetadata(version, hashes, read) {
     [names.dmg, names.loop],
     [names.cli, names.loopCli],
     [names.linux, names.appImage],
+    [names.win, names.winInstaller],
   ]) {
     assert.deepEqual(
       hashes[name],
@@ -119,6 +124,7 @@ export async function verifyMetadata(version, hashes, read) {
   for (const [feed, payloads] of [
     [names.macFeed, [names.zip, names.dmg]],
     [names.linuxFeed, [names.linux]],
+    [names.winFeed, [names.win]],
   ]) {
     const bytes = await read(feed);
     assert.equal(
@@ -142,11 +148,26 @@ export async function verifyMetadata(version, hashes, read) {
 
 export async function stagedHashes(dir, version) {
   const names = filenames(version);
-  // Avoid storing a duplicate AppImage in Actions.
-  const image = join(dir, names.linux);
-  assert(lstatSync(image).isFile(), 'Expected a regular AppImage.');
-  if (!readdirSync(dir).includes(names.appImage))
-    copyFileSync(image, join(dir, names.appImage), constants.COPYFILE_EXCL);
+  // Avoid storing duplicate desktop installers and CLI tarballs in Actions.
+  const existing = new Set(readdirSync(dir));
+
+  for (const [source, aliases, label] of [
+    [names.dmg, [names.installer, names.loop], 'macOS DMG'],
+    [names.cli, [names.loopCli], 'CLI tarball'],
+    [names.linux, [names.appImage], 'AppImage'],
+    [names.win, [names.winInstaller], 'Windows NSIS installer'],
+  ]) {
+    const srcPath = join(dir, source);
+    assert(lstatSync(srcPath).isFile(), `Expected a regular ${label}.`);
+
+    for (const alias of aliases) {
+      if (!existing.has(alias)) {
+        copyFileSync(srcPath, join(dir, alias), constants.COPYFILE_EXCL);
+        existing.add(alias);
+      }
+    }
+  }
+
   assert.deepEqual(
     readdirSync(dir).sort(),
     Object.values(names).sort(),

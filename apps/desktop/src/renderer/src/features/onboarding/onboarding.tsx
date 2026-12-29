@@ -61,6 +61,24 @@ export function Onboarding({
 
   const isLastStep = ob.stepIndex === ob.steps.length - 1;
 
+  const skipStep =
+    ob.current === 'connect' && !ob.connected
+      ? () =>
+          void ob.run(() =>
+            ob.advanceFrom('connect', undefined, {skipped: true}),
+          )
+      : ob.current === 'tools'
+        ? () =>
+            void ob.run(() =>
+              ob.advanceFrom('tools', undefined, {skipped: true}),
+            )
+        : ob.current === 'import'
+          ? () =>
+              void ob.run(() =>
+                ob.advanceFrom('import', undefined, {skipped: true}),
+              )
+          : null;
+
   return (
     <div className="relative flex h-full flex-col overflow-hidden text-ink [background:var(--color-canvas)]">
       {/* Subtle Linear-style top luminance */}
@@ -119,6 +137,9 @@ export function Onboarding({
               locked={ob.locked}
               error={ob.error}
               errorInfo={ob.errorInfo}
+              manualChatGpt={ob.manualChatGpt}
+              manualCallbackUrl={ob.manualCallbackUrl}
+              onManualCallbackUrlChange={ob.setManualCallbackUrl}
               onConnect={() => void ob.connect()}
               onCancelSignIn={ob.cancelSignIn}
               onContinue={() => {
@@ -136,11 +157,6 @@ export function Onboarding({
                   });
                 }
               }}
-              onSkipConnect={() =>
-                void ob.run(() =>
-                  ob.advanceFrom('connect', undefined, {skipped: true}),
-                )
-              }
             />
           )}
 
@@ -166,7 +182,6 @@ export function Onboarding({
               onRestartServer={ob.restartMcpServer}
               onSignOutServer={ob.signOutMcpServer}
               onRemoveServer={ob.removeMcpServer}
-              onImportSignInFile={ob.importSignInFile}
               isLastStep={isLastStep}
               busy={ob.busy}
               onContinue={() => void ob.run(() => ob.advanceFrom('tools'))}
@@ -189,7 +204,7 @@ export function Onboarding({
         </div>
       </main>
 
-      {/* Column-width footer: Back | Progress dots | Skip setup aligned to the centered stage */}
+      {/* Column-width footer: Back | Progress dots | Skip this step aligned to the centered stage */}
       <footer className="relative z-10 flex min-h-14 shrink-0 items-center justify-center px-4 pb-[env(safe-area-inset-bottom)] sm:px-6">
         <div className="grid w-full max-w-[460px] grid-cols-3 items-center gap-2">
           <div className="flex items-center justify-start">
@@ -214,14 +229,16 @@ export function Onboarding({
             />
           </div>
           <div className="flex items-center justify-end">
-            <button
-              type="button"
-              disabled={ob.busy}
-              onClick={() => void ob.skip()}
-              className="-mr-2 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
-            >
-              Skip setup
-            </button>
+            {skipStep && (
+              <button
+                type="button"
+                disabled={ob.busy}
+                onClick={skipStep}
+                className="-mr-2 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
+              >
+                Skip this step
+              </button>
+            )}
           </div>
         </div>
       </footer>

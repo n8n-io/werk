@@ -1,15 +1,15 @@
 import type {BotsView} from '@n8n-werk/protocol/host-api/bots';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 
 /** Collects bot backing project ids from both the bots list and project-level `botId` markers. */
 export function collectBotProjectIds(
   view: BotsView | null,
-  projects?: readonly Pick<Project, 'id' | 'botId'>[],
+  projects?: readonly Pick<Workspace, 'id' | 'botId'>[],
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
   if (view) {
-    for (const bot of view.bots) ids.add(bot.projectId);
+    for (const bot of view.bots) ids.add(bot.workspaceId);
   }
 
   if (projects) {

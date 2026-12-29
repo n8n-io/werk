@@ -14,7 +14,6 @@ import {
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
-import {useAccountStatus} from '@/lib/account';
 import {local} from '@/lib/host';
 
 import {shownTabs} from './shown-tabs';
@@ -30,7 +29,7 @@ export const SETTINGS_TABS = [
     icon: MonitorIcon,
     blurb: 'Set how n8n Werk looks and reads on this device.',
     keywords:
-      'appearance theme dark mode light workspace names rail sidebar overview composer send enter cmd shortcut transcript web links browser privacy telemetry analytics crash reports',
+      'appearance theme dark mode light workspace names rail sidebar overview composer send enter cmd shortcut transcript web links browser notifications sound chime audio mute alert finish privacy telemetry analytics crash reports',
   },
   {
     id: 'accessibility',
@@ -63,7 +62,7 @@ export const SETTINGS_TABS = [
     icon: SparkIcon,
     blurb: 'Manage your providers and model settings.',
     keywords:
-      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window voice mic microphone realtime speech',
+      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama lm studio lmstudio vllm local inference reasoning effort context window capabilities vision tools voice mic microphone realtime speech',
   },
   {
     id: 'agent',
@@ -95,9 +94,10 @@ export const SETTINGS_TABS = [
     id: 'mods',
     label: 'Mods',
     icon: BlocksIcon,
-    blurb: 'Add-ons you ask n8n Werk to build.',
+    blurb:
+      'Extend n8n Werk with custom panels, rail apps, artefact tabs, MCP integrations, and agent tools.',
     keywords:
-      'mods plugins extensions add-ons hooks telegram notifications custom',
+      'mods plugins extensions add-ons hooks panels rail artefact tabs mcp tools werkmod import export telegram notifications custom',
     flag: 'mods' satisfies FeatureFlagId,
   },
   {
@@ -107,8 +107,7 @@ export const SETTINGS_TABS = [
     blurb:
       'Sign in for cloud sandboxes and sync, or keep everything running locally.',
     keywords:
-      'account sign in google cloud sandbox remote api key git token sync storage optimize',
-    flag: 'cloud' satisfies FeatureFlagId,
+      'account sign in google cloud sandbox remote api key git token sync',
   },
   {
     id: 'updates',
@@ -131,7 +130,7 @@ export const SETTINGS_TABS = [
     icon: WrenchIcon,
     blurb: 'Import from other tools, or reset n8n Werk on this computer.',
     keywords:
-      'import migrate bring over claude code codex cursor orca factory reset clear delete erase wipe all data start over onboarding setup',
+      'import migrate bring over claude code codex cursor orca t3 code t3code factory reset clear delete erase wipe all data start over onboarding setup',
     localOnly: true,
   },
 ] as const;
@@ -141,12 +140,6 @@ export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
 /** The tabs to offer now: those behind a feature flag that's off, or desktop-only on web, are left out. */
 export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
   const flags = useFeatureFlags();
-  const account = useAccountStatus();
-  const signedIn = Boolean(account?.signedIn);
 
-  return shownTabs(
-    SETTINGS_TABS,
-    id => flags.enabled(id) || (id === 'cloud' && signedIn),
-    Boolean(local()),
-  );
+  return shownTabs(SETTINGS_TABS, id => flags.enabled(id), Boolean(local()));
 }

@@ -28,22 +28,22 @@ it('keeps the implicit project separate and reads only visible evidence', async 
   const reads: string[] = [];
   const ctx = {
     store: {
-      project: () => project,
+      workspace: () => project,
       threads: [
         {id: 'main'},
         {id: 'other', worktreeId: 'free'},
         {id: 'hidden', worktreeId: 'assigned', privateTo: 'bot'},
         {id: 'archived', worktreeId: 'assigned', archivedAt: 1},
         {id: 'linked', worktreeId: 'assigned', issue: {id: 'ENG-1'}},
-      ].map(t => ({...t, projectId: 'p', title: t.id})),
+      ].map(t => ({...t, workspaceId: 'p', title: t.id})),
     },
     settings: {secretValues: () => []},
     mcp: {},
     env: {},
     cloudHidden: () => false,
     memory: {
-      find: ({scopes}: {scopes: {projectId: string}[]}) => {
-        const scope = scopes[0]?.projectId ?? '';
+      find: ({scopes}: {scopes: {workspaceId: string}[]}) => {
+        const scope = scopes[0]?.workspaceId ?? '';
         queries.push(scope);
 
         return [{text: scope}, {text: 'restricted', visibility: 'team:other'}];
@@ -116,7 +116,7 @@ it('inspects a project folder inside a larger repo, but never a parent of a mana
 
     const ctx = {
       store: {
-        project: () => ({
+        workspace: () => ({
           id: 'p',
           memoryOff: true,
           sources: [{kind: 'folder', path: folder}],
@@ -168,7 +168,7 @@ for (const driver of ['clean', 'process']) {
 
     const ctx = {
       store: {
-        project: () => ({
+        workspace: () => ({
           id: 'p',
           memoryOff: true,
           sources: [{kind: 'folder', path: root}],

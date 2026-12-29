@@ -85,7 +85,7 @@ const call = async (token: string, name: string, args: unknown[] = []) =>
 
 test('only paired devices get in, and a pairing code works once', async () => {
   assert.equal(
-    (await post('/api/call', {name: 'getWorkspace', args: []})).status,
+    (await post('/api/call', {name: 'getAppState', args: []})).status,
     401,
   );
 
@@ -101,7 +101,7 @@ test('only paired devices get in, and a pairing code works once', async () => {
 test('serves portable calls and refuses desktop-only ones', async () => {
   const {token} = await pair();
 
-  const ws = await call(token, 'getWorkspace');
+  const ws = await call(token, 'getAppState');
   assert.equal(ws.ok, true);
   const view = ws.value as {placements: string[]; activePlacement: string};
   // Nothing runs until Daytona and a GitHub token are both set.
@@ -119,7 +119,7 @@ test('serves portable calls and refuses desktop-only ones', async () => {
 test('projects are repositories, never folders on the server', async () => {
   const {token} = await pair();
 
-  const folder = await call(token, 'createProject', [
+  const folder = await call(token, 'createWorkspace', [
     {name: 'Mine', sources: [{kind: 'folder', path: dir}]},
   ]);
 
@@ -132,21 +132,21 @@ test('projects are repositories, never folders on the server', async () => {
   };
 
   await call(token, 'updateSettings', [{gitToken: null}]);
-  const tokenless = await call(token, 'createProject', [input]);
+  const tokenless = await call(token, 'createWorkspace', [input]);
   assert.equal(tokenless.ok, false);
   assert.match(tokenless.error!, /need a GitHub token.*Settings → Cloud/);
 
   await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
-  const repo = await call(token, 'createProject', [input]);
+  const repo = await call(token, 'createWorkspace', [input]);
 
   assert.equal(repo.ok, true, repo.error);
-  const ws = (await call(token, 'getWorkspace')).value as {
-    projects: {name: string}[];
+  const ws = (await call(token, 'getAppState')).value as {
+    workspaces: {name: string}[];
     placements: string[];
     activePlacement: string;
   };
 
-  assert.ok(ws.projects.some(p => p.name === 'Repo'));
+  assert.ok(ws.workspaces.some(p => p.name === 'Repo'));
   assert.deepEqual(ws.placements, ['cloud']);
   assert.equal(ws.activePlacement, 'cloud');
 });
@@ -195,27 +195,27 @@ test('pushes stream to paired devices', async () => {
 
   // Any change to the workspace pushes the new view.
   await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
-  await call(token, 'createProject', [
+  await call(token, 'createWorkspace', [
     {name: 'Pushed', sources: [{kind: 'repo', url: 'https://github.com/o/p'}]},
   ]);
 
   let text = '';
 
-  while (!text.includes('"workspaceChanged"')) {
+  while (!text.includes('"appStateChanged"')) {
     const {value, done} = await reader.read();
     if (done) break;
     text += decoder.decode(value);
   }
 
   controller.abort();
-  assert.match(text, /"workspaceChanged"/);
+  assert.match(text, /"appStateChanged"/);
 });
 
 test('a client on an older contract, or none, is told to update, and the host says its own', async () => {
   const {token} = await pair();
   const none = await post(
     '/api/call',
-    {name: 'getWorkspace', args: []},
+    {name: 'getAppState', args: []},
     token,
     {},
   );
@@ -232,7 +232,7 @@ test('a client on an older contract, or none, is told to update, and the host sa
 
   assert.equal(stream.status, 426);
 
-  const ok = await post('/api/call', {name: 'getWorkspace', args: []}, token);
+  const ok = await post('/api/call', {name: 'getAppState', args: []}, token);
   assert.equal(ok.headers.get(API_VERSION_HEADER), String(HOST_API_VERSION));
 });
 
@@ -259,7 +259,7 @@ test('bytes in a call arrive as bytes, not as an object of numbered keys', async
 
 test('a revoked device is shut out', async () => {
   const {token, id} = await pair('Phone');
-  assert.equal((await call(token, 'getWorkspace')).ok, true);
+  assert.equal((await call(token, 'getAppState')).ok, true);
 
   const other = await pair('Admin');
   const res = await fetch(`${base}/api/devices/${id}`, {
@@ -269,7 +269,7 @@ test('a revoked device is shut out', async () => {
 
   assert.equal(res.status, 200);
   assert.equal(
-    (await post('/api/call', {name: 'getWorkspace', args: []}, token)).status,
+    (await post('/api/call', {name: 'getAppState', args: []}, token)).status,
     401,
   );
 });
@@ -618,7 +618,7 @@ test('POST /api/call gzips large responses when Accept-Encoding: gzip is sent, a
   const {gunzipSync} = await import('node:zlib');
 
   // Seed a project + thread with enough events to exceed the 1 KiB gzip threshold.
-  const project = server.host!.context.store.createProject({
+  const project = server.host!.context.store.createWorkspace({
     name: 'GzipProj',
     sources: [{kind: 'repo', url: 'https://github.com/example/gzip-test.git'}],
   });

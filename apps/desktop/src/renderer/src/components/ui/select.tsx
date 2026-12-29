@@ -12,11 +12,12 @@ import {
   menuItemClass,
   menuLabelClass,
   menuPopupClass,
+  menuSeparatorClass,
 } from "./menu-styles"
 
 /** Shared with SearchSelect, so both pickers look and behave alike. */
 const selectTriggerClass =
-  "flex w-fit items-center justify-between gap-1.5 rounded-xs border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm text-ink whitespace-nowrap transition-colors outline-none select-none hover:border-hairline-strong/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:border-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-ink [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+  "flex w-fit items-center justify-between gap-1.5 rounded-(--radius-control) border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm text-ink whitespace-nowrap transition-colors outline-none select-none hover:border-hairline-strong/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:border-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-ink [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
 
 const selectIconClass =
   "size-4 text-muted-ink transition-transform duration-150 group-data-popup-open/select-trigger:rotate-180"
@@ -176,7 +177,7 @@ function SelectSeparator({
   return (
     <SelectPrimitive.Separator
       data-slot="select-separator"
-      className={cn("pointer-events-none -mx-1 my-1 h-px bg-hairline-soft", className)}
+      className={cn("pointer-events-none", menuSeparatorClass, className)}
       {...props}
     />
   )

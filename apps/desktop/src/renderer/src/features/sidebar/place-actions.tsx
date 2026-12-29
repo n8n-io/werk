@@ -2,7 +2,7 @@ import type {
   BranchStatus,
   MergeBlocked,
   Placement,
-  Project,
+  Workspace,
   Worktree,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -217,7 +217,7 @@ export function mainActions({
   onFetch,
   onConflicts,
 }: {
-  project: Project;
+  project: Workspace;
   placement: Placement;
   status: BranchStatus | undefined;
   /** Its branch; null while detached. */
@@ -336,7 +336,7 @@ export function worktreeActions({
   onFetch,
   onConflicts,
 }: {
-  project: Project;
+  project: Workspace;
   worktree: Worktree;
   /** Its branches, as shown. */
   branch: string;

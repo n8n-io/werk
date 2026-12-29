@@ -1,4 +1,4 @@
-import {BIFROST_PROVIDER_ID} from '@n8n-werk/core';
+import {BIFROST_PROVIDER_ID, isLocalProvider} from '@n8n-werk/core';
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 
 import {AppContext} from './app-context';
@@ -18,6 +18,7 @@ import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {feedbackHandlers} from './handlers/feedback-handlers';
 import {fileHandlers} from './handlers/file-handlers';
+import {iconThemeHandlers} from './handlers/icon-theme-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {issueHandlers} from './handlers/issue-handlers';
 import {keymapHandlers} from './handlers/keymap-handlers';
@@ -26,7 +27,6 @@ import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {modHandlers} from './handlers/mod-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
-import {projectHandlers} from './handlers/project-handlers';
 import {scratchpadHandlers} from './handlers/scratchpad-handlers';
 import {scriptsHandlers} from './handlers/scripts-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
@@ -39,6 +39,7 @@ import {projectTaskStarter, todoHandlers} from './handlers/todo-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {voiceHandlers} from './handlers/voice-handlers';
+import {projectHandlers} from './handlers/workspace-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
 import {ticketPlan, validateProjectTicket} from './issues/issue-service';
@@ -52,6 +53,8 @@ import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {ArchivePurger} from './threads/archive-purge';
+import {continueAfterOlderApp} from './threads/older-restart';
+import {ProcessSocket} from './threads/process-socket';
 import {reviewHandlers} from './threads/review';
 import {worktreeService} from './worktrees/worktree-service';
 
@@ -60,23 +63,23 @@ function hostHandlers(ctx: AppContext) {
   const threads = threadHandlers(ctx, worktrees);
 
   const projectTicketPlan: Handlers['projectTicketPlan'] = (
-    projectId,
+    workspaceId,
     groupId,
     mode,
   ) => {
     requireProjects(ctx);
 
-    return projectLinear(ctx, projectId, groupId, mode);
+    return projectLinear(ctx, workspaceId, groupId, mode);
   };
 
   const validate: Handlers['validateProjectTicket'] = (
-    projectId,
+    workspaceId,
     groupId,
     id,
   ) => {
     requireProjects(ctx);
 
-    return validateProjectTicket(ctx, projectId, groupId, id);
+    return validateProjectTicket(ctx, workspaceId, groupId, id);
   };
 
   return {
@@ -130,6 +133,7 @@ function hostHandlers(ctx: AppContext) {
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
     ...themeHandlers(ctx),
+    ...iconThemeHandlers(ctx),
     ...keymapHandlers(ctx),
     ...importHandlers(ctx),
     ...memoryHandlers(ctx),
@@ -146,7 +150,7 @@ function hostHandlers(ctx: AppContext) {
     launchProjectTickets: projectLauncher(
       ctx,
       worktrees,
-      (projectId, groupId, ids) => ticketPlan(ctx, projectId, groupId, ids),
+      (workspaceId, groupId, ids) => ticketPlan(ctx, workspaceId, groupId, ids),
     ),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
@@ -189,6 +193,11 @@ export interface HostOptions {
   catalogRefreshIntervalMs?: number;
   /** Where the host keeps what it saves; files in the data folder for whatever's absent. */
   storage?: Partial<Storage>;
+  /**
+   * Goes on by itself with turns that were cut off and messages that waited. For the app and the server: a command line
+   * on the same data shows nobody those turns, and cuts them off again as it closes.
+   */
+  picksUpThreads?: boolean;
 }
 
 export interface Host {
@@ -200,6 +209,12 @@ export interface Host {
    * handler table, so the app can rebuild its own parts.
    */
   dispatcher(app: () => AppHandlers): Dispatcher;
+  /**
+   * Attaches or detaches a signed-in cloud account on a live desktop host without restarting it or swapping
+   * local storage. Passing `null` stops background sync and hides cloud-only features/threads while keeping
+   * all local data untouched.
+   */
+  setAccount?(account: import('./boot').HostAccount | null): Promise<void>;
   /** Stops threads, writes the last snapshots (waiting at most `snapshotMs`) and closes MCP servers. */
   dispose(snapshotMs?: number): Promise<void>;
 }
@@ -240,6 +255,7 @@ export function isExpectedRpcError(err: unknown): boolean {
 }
 
 const CATALOG_RETRY_MS = 5 * 60 * 1000;
+const PICKUP_EVERY_MS = 30_000;
 
 /**
  * Builds a host on `env`: stores, live threads, and handlers for every portable call of the host API. It needs nothing
@@ -251,13 +267,16 @@ export async function createHost({
   loadCatalog: fetchCatalog = true,
   catalogRefreshIntervalMs = CATALOG_REFRESH_INTERVAL_MS,
   storage,
+  picksUpThreads = false,
 }: HostOptions): Promise<Host> {
   const kept: Storage = {...fileStorage(env.dataDir), ...storage};
-  const settings = await SettingsStore.open(env, kept.documents);
-  const records = await WorkspaceRecords.open(
-    kept.workspace,
-    hostId(env.dataDir),
-  );
+  const [settings, records, prefetchedJournalIds] = await Promise.all([
+    SettingsStore.open(env, kept.documents),
+    WorkspaceRecords.open(kept.workspace, hostId(env.dataDir)),
+    kept.threadLog.journalIds
+      ? kept.threadLog.journalIds()
+      : Promise.resolve(null),
+  ]);
 
   const store = await WorkspaceStore.open(
     settings.takeLegacyWorkspace(),
@@ -266,6 +285,7 @@ export async function createHost({
       records,
       threadLog: kept.threadLog,
       defaultPlacement: env.cloudOnly ? 'cloud' : 'local',
+      prefetchedJournalIds,
     },
   );
 
@@ -276,7 +296,20 @@ export async function createHost({
         ? 'background'
         : fetchCatalog;
 
-  const context = await AppContext.open(settings, store, env, events, kept);
+  // A server's folder isn't kept, and nobody else on its machine uses it.
+  const processSocket = env.cloudOnly
+    ? undefined
+    : await ProcessSocket.open(env.dataDir);
+
+  const context = await AppContext.open(
+    settings,
+    store,
+    env,
+    events,
+    kept,
+    processSocket,
+  );
+
   context.catalogPolicy = catalogPolicy;
   if (catalogPolicy === 'on-demand') await context.loadCachedCatalog();
   // Cloud may have been turned off since the app last ran with a thread open there.
@@ -301,6 +334,29 @@ export async function createHost({
           c =>
             c.authKind === 'claude-subscription' ||
             c.authKind === 'chatgpt-subscription',
+        )
+        .map(async c => handlers.discoverCredentialModels(c.id)),
+    );
+  };
+
+  // An OpenAI-compatible endpoint, such as a LiteLLM proxy, lists its own models and prices, which change on its side, not
+  // with the catalog: asked again on each refresh, so spend is counted at its current rates without opening Settings.
+  // Local model servers (Ollama, LM Studio…) are left alone: they price nothing. A custom endpoint is asked wherever it
+  // is, since a LiteLLM proxy often runs on this machine or the company network; one that's down fails fast.
+  const refreshEndpoints = async () => {
+    if (env.ephemeral) return;
+
+    // One that can't be reached keeps the list it had.
+    await Promise.allSettled(
+      settings.credentials
+        .filter(
+          c =>
+            c.adapter === 'openai-compatible' &&
+            c.providerId !== BIFROST_PROVIDER_ID &&
+            c.authKind !== 'chatgpt-subscription' &&
+            c.authKind !== 'claude-subscription' &&
+            c.baseURL &&
+            !isLocalProvider(c.providerId),
         )
         .map(async c => handlers.discoverCredentialModels(c.id)),
     );
@@ -331,7 +387,10 @@ export async function createHost({
           if (disposed) return;
           refreshGateways();
           // Nothing new was downloaded, e.g. offline: subscriptions are asked once it is.
-          if (downloadedAt !== previous) await refreshSubscriptions();
+          await Promise.all([
+            refreshEndpoints(),
+            downloadedAt !== previous ? refreshSubscriptions() : undefined,
+          ]);
         })
         .finally(() => {
           refreshing = false;
@@ -363,8 +422,8 @@ export async function createHost({
 
   // Automatically remove archived threads past the configured archive window along with their blobs and orphaned worktrees.
   const archivePurger = new ArchivePurger(context, {
-    removeWorktree: (projectId, worktreeId) =>
-      handlers.removeWorktree(projectId, worktreeId, {
+    removeWorktree: (workspaceId, worktreeId) =>
+      handlers.removeWorktree(workspaceId, worktreeId, {
         threads: 'local',
         force: true,
       }),
@@ -377,6 +436,35 @@ export async function createHost({
     );
 
     archivePurger.start();
+  }
+
+  let pickupTimer: ReturnType<typeof setInterval> | undefined;
+
+  if (!env.ephemeral && !picksUpThreads)
+    await context
+      .releaseDead()
+      .catch(err =>
+        console.error("Couldn't free a crashed app's threads:", err),
+      );
+
+  if (!env.ephemeral && picksUpThreads) {
+    const pickUp = async () => {
+      if (disposed) return;
+      await context
+        .pickUp()
+        .catch(err => console.error("Couldn't pick up threads:", err));
+    };
+
+    void context
+      .restoreThreads()
+      .catch(err => console.error("Couldn't restore threads:", err))
+      .then(pickUp)
+      .then(() => continueAfterOlderApp(context))
+      .then(() => context.sendRestored())
+      .catch(err => console.error("Couldn't send queued messages:", err));
+
+    pickupTimer = setInterval(() => void pickUp(), PICKUP_EVERY_MS);
+    pickupTimer.unref?.();
   }
 
   return {
@@ -419,6 +507,8 @@ export async function createHost({
           catalogTimer = null;
         }
 
+        if (pickupTimer) clearInterval(pickupTimer);
+
         archivePurger.stop();
         // Threads in the middle of a turn haven't been snapshotted since their files last changed.
         const busy = store.threads
@@ -430,8 +520,10 @@ export async function createHost({
         context.bots.stop();
         context.threadRoutines.stop();
         context.todos.dispose();
+        const queued = context.queue.flush();
         context.queue.dispose();
         context.fileWatch.stop();
+        context.fileIndex.dispose();
         context.checkoutWatch.stop();
         context.dreamer.stop();
         context.scratchpad.stop();
@@ -441,7 +533,7 @@ export async function createHost({
             context.follows?.close(),
             context.botEvents?.close(),
             context.threads.shutdown(),
-            context.releaseAllTurnLeases(),
+            queued,
           ]),
           Math.min(1_000, snapshotMs),
         );
@@ -470,10 +562,12 @@ export async function createHost({
             store.flush(),
             context.bots.flush(),
             context.memoryCalls.flush(),
+            context.usage.close(),
           ]),
           1_000,
         );
       } finally {
+        await processSocket?.close();
         await kept.close();
       }
     },

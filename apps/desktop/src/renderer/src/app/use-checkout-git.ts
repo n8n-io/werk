@@ -5,7 +5,7 @@ import type {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {cachedWorktreeStatus} from '@/features/sidebar';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 
 /** Aligned with `useGitState` and `useWorktreeStatus` so turn-end bursts coalesce. */
 const REFRESH_DELAY_MS = 400;
@@ -37,20 +37,20 @@ export type CheckoutGit = Pick<
 };
 
 export function useCheckoutGit(
-  projectId: string | null,
+  workspaceId: string | null,
   placement: Placement,
   enabled: boolean,
   signature: string,
 ): CheckoutGit | null {
-  const key = `${placement}:${projectId}`;
+  const key = `${placement}:${workspaceId}`;
 
   const start = useMemo(
     () =>
-      projectId
+      workspaceId
         ? (checkoutGitCache.get(key) ??
-          cachedWorktreeStatus(projectId, placement))
+          cachedWorktreeStatus(workspaceId, placement))
         : null,
-    [key, projectId, placement],
+    [key, workspaceId, placement],
   );
 
   const [read, setRead] = useState<{
@@ -64,12 +64,12 @@ export function useCheckoutGit(
   const lastReloads = useRef(0);
 
   useEffect(() => {
-    if (!projectId || !enabled) return;
+    if (!workspaceId || !enabled) return;
     let live = true;
 
     const load = () =>
       void host
-        .getWorktreeStatus(projectId, placement)
+        .getWorktreeStatus(workspaceId, placement)
         .then(status => {
           if (!status) return;
           setCheckoutGitCache(key, status);
@@ -83,15 +83,26 @@ export function useCheckoutGit(
 
     shownKey.current = key;
     lastReloads.current = reloads;
-    const timer = setTimeout(load, immediate ? 0 : REFRESH_DELAY_MS);
+    let timer = setTimeout(load, immediate ? 0 : REFRESH_DELAY_MS);
+
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(load, REFRESH_DELAY_MS);
+    };
+
+    // Another thread or terminal committing/pulling in the same checkout updates the watcher even without focus changes.
+    const offWatch =
+      placement === 'local' ? local()?.onCheckoutChanged(schedule) : undefined;
+
     window.addEventListener('focus', load);
 
     return () => {
       live = false;
       clearTimeout(timer);
+      offWatch?.();
       window.removeEventListener('focus', load);
     };
-  }, [key, projectId, placement, enabled, signature, reloads]);
+  }, [key, workspaceId, placement, enabled, signature, reloads]);
 
   // Never another project's (or machine's) answer while this one's is on its way.
   const status = read?.key === key ? read.status : start;

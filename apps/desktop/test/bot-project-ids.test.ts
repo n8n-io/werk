@@ -18,8 +18,8 @@ test('collectBotProjectIds identifies bot projects from project.botId even when 
 test('collectBotProjectIds unions botsView and project.botId markers', () => {
   const view: BotsView = {
     bots: [
-      {id: 'bot-1', projectId: 'proj-bot-1'} as never,
-      {id: 'bot-legacy', projectId: 'proj-legacy'} as never,
+      {id: 'bot-1', workspaceId: 'proj-bot-1'} as never,
+      {id: 'bot-legacy', workspaceId: 'proj-legacy'} as never,
     ],
   };
 

@@ -7,6 +7,7 @@ import {ItemDetail, ItemName, ItemText} from '@/components/item-row';
 import {buttonVariants} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
+import {CommunitySectionHeader} from './community-section';
 import {N8nOnlyBadge} from './n8n-only';
 import {ServerTile} from './server-row';
 import {isN8nOnlyClient} from './sign-in-clients';
@@ -40,6 +41,7 @@ export function CatalogPicker({
       <label className="flex h-9 items-center gap-2 rounded-(--radius-control) bg-surface-card px-3 text-muted-ink focus-within:text-ink">
         <SearchIcon size={14} className="shrink-0" />
         <input
+          dir="auto"
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Search GitHub, Linear, Notion…"
@@ -60,19 +62,26 @@ export function CatalogPicker({
             />
           ))}
           {registry.length > 0 && (
-            <p className="mt-3 border-t border-hairline-soft px-2 pt-4 pb-2 type-caption text-muted-ink">
-              From the public MCP registry. n8n Werk hasn't checked these;
-              review them before adding.
-            </p>
+            <div
+              data-section="community-connections"
+              className={cn(
+                'flex flex-col gap-1.5 px-2',
+                curated.length > 0 ? 'mt-3' : 'mt-1',
+              )}
+            >
+              <CommunitySectionHeader count={registry.length} compact />
+              <div className="flex flex-col rounded-(--radius-control) border border-hairline-soft bg-surface-card/45 p-1">
+                {registry.map(e => (
+                  <CatalogItem
+                    key={e.id}
+                    entry={e}
+                    onPick={onPick}
+                    disabled={disabled}
+                  />
+                ))}
+              </div>
+            </div>
           )}
-          {registry.map(e => (
-            <CatalogItem
-              key={e.id}
-              entry={e}
-              onPick={onPick}
-              disabled={disabled}
-            />
-          ))}
           {catalog?.registry === 'searching' && (
             <p className="flex items-center gap-1.5 px-2 py-2 type-caption text-muted-ink">
               <SpinnerIcon size={12} />
@@ -128,7 +137,7 @@ function CatalogItem({
           {e.description || e.config.url || e.config.command}
         </ItemDetail>
       </ItemText>
-      <span className="flex shrink-0 items-center gap-1.5 type-caption text-muted-ink group-hover:hidden group-focus-visible:hidden">
+      <span className="flex shrink-0 items-center gap-1.5 type-caption text-muted-ink group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:hidden">
         {e.config.command
           ? 'Runs locally'
           : e.auth === 'secret'
@@ -140,7 +149,7 @@ function CatalogItem({
       <span
         className={cn(
           buttonVariants({size: 'xs'}),
-          'hidden group-hover:inline-flex group-focus-visible:inline-flex',
+          'hidden group-hover:inline-flex group-focus-visible:inline-flex [@media(hover:none)]:inline-flex',
         )}
       >
         {e.auth === 'secret' ? 'Add key' : 'Connect'}

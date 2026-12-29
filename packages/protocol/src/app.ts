@@ -7,14 +7,19 @@ import {
   HookTriggerSchema,
 } from './host-api/scripts.ts';
 import {
-  MAX_PROJECT_IMAGE_CHARS,
-  PROJECT_COLORS,
-  PROJECT_IMAGE_DATA_URL_RE,
+  MAX_WORKSPACE_IMAGE_CHARS,
+  WORKSPACE_COLORS,
+  WORKSPACE_IMAGE_DATA_URL_RE,
 } from './host-api/types.ts';
 
 export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
 import {Schedule} from './host-api/schedule.ts';
-import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
+import {
+  MemoryChange,
+  MemoryOrigin,
+  MemoryScope,
+  normalizeMemoryScope,
+} from './long-term-memory.ts';
 import {
   followSubject,
   isMcpServerRequest,
@@ -41,16 +46,16 @@ const ProposalChange = z.object({
 export type ProposalChange = z.infer<typeof ProposalChange>;
 
 /** Validated patch applied to a workspace when a `project` update proposal is approved. */
-const ProjectUpdatePatch = z.object({
+const WorkspaceUpdatePatch = z.object({
   name: z.string().max(200).optional(),
   icon: z
     .object({
-      glyph: z.string().max(40),
-      color: z.enum(PROJECT_COLORS),
+      glyph: z.string().max(64),
+      color: z.enum(WORKSPACE_COLORS),
       image: z
         .string()
-        .max(MAX_PROJECT_IMAGE_CHARS)
-        .regex(PROJECT_IMAGE_DATA_URL_RE, 'Not a supported image.')
+        .max(MAX_WORKSPACE_IMAGE_CHARS)
+        .regex(WORKSPACE_IMAGE_DATA_URL_RE, 'Not a supported image.')
         .optional(),
       background: z.boolean().optional(),
     })
@@ -104,12 +109,12 @@ const ProjectUpdatePatch = z.object({
     .optional(),
 });
 
-export type ProjectUpdatePatch = z.infer<typeof ProjectUpdatePatch>;
+export type WorkspaceUpdatePatch = z.infer<typeof WorkspaceUpdatePatch>;
 
 /** A place a new thread can run: a project's main checkout or one of its worktrees, on this computer or in its Cloud. */
 const ThreadPlace = z.object({
-  projectId: z.string(),
-  projectName: z.string().max(200),
+  workspaceId: z.string(),
+  workspaceName: z.string().max(200),
   /** Null for the project's main checkout. */
   worktreeId: z.string().nullable(),
   placement: z.enum(['local', 'cloud']),
@@ -121,7 +126,90 @@ const ThreadPlace = z.object({
  * A change to n8n Werk's own setup that the agent proposes, one kind per domain. Clients show it as a card,
  * the user may adjust it, and approving it applies it on the host with the same request the client's own UI sends.
  */
-export const AppProposal = z.discriminatedUnion('domain', [
+function normalizeLegacyThreadPlace(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const obj = raw as Record<string, unknown>;
+  if (!('projectId' in obj) && !('projectName' in obj)) return raw;
+  const {projectId, projectName, ...rest} = obj;
+
+  return {
+    ...rest,
+    workspaceId: obj.workspaceId ?? projectId,
+    workspaceName: obj.workspaceName ?? projectName,
+  };
+}
+
+/** Normalizes legacy pre-rename AppProposal records (domain: 'project', projectId, projectName) to the current shape. */
+export function normalizeAppProposal(raw: unknown): AppProposal {
+  if (!raw || typeof raw !== 'object') return raw as AppProposal;
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.domain === 'project') {
+    const {projectId, ...rest} = obj;
+
+    return {
+      ...rest,
+      domain: 'workspace',
+      ...(obj.workspaceId !== undefined || projectId !== undefined
+        ? {workspaceId: obj.workspaceId ?? projectId}
+        : {}),
+    } as AppProposal;
+  }
+
+  if (
+    obj.domain === 'worktree' &&
+    obj.action === 'move_to_project' &&
+    'projectId' in obj
+  ) {
+    const {projectId, ...rest} = obj;
+
+    return {
+      ...rest,
+      workspaceId: obj.workspaceId ?? projectId,
+    } as AppProposal;
+  }
+
+  if (obj.domain === 'thread') {
+    const hasLegacyId = 'projectId' in obj;
+    const rawPlaces = Array.isArray(obj.places) ? obj.places : undefined;
+    const hasLegacyPlace =
+      rawPlaces?.some(
+        p =>
+          p &&
+          typeof p === 'object' &&
+          ('projectId' in p || 'projectName' in p),
+      ) ?? false;
+
+    if (hasLegacyId || hasLegacyPlace) {
+      const {projectId, ...rest} = obj;
+
+      return {
+        ...rest,
+        workspaceId: obj.workspaceId ?? projectId,
+        ...(rawPlaces
+          ? {places: rawPlaces.map(normalizeLegacyThreadPlace)}
+          : {}),
+      } as AppProposal;
+    }
+  }
+
+  if (obj.domain === 'memory' && obj.scope && typeof obj.scope === 'object') {
+    const scope = obj.scope as Record<string, unknown>;
+
+    if (scope.kind === 'project' || 'projectId' in scope) {
+      return {
+        ...obj,
+        scope: normalizeMemoryScope(
+          scope as Parameters<typeof normalizeMemoryScope>[0],
+        ),
+      } as AppProposal;
+    }
+  }
+
+  return raw as AppProposal;
+}
+
+const AppProposalSchema = z.discriminatedUnion('domain', [
   z.object({
     domain: z.literal('mcp'),
     request: McpProposalRequest,
@@ -137,6 +225,8 @@ export const AppProposal = z.discriminatedUnion('domain', [
       request: SettingsRequest,
       /** What the request is about by name, e.g. a model or provider, for clients that show it as text. */
       subject: z.string().max(400).optional(),
+      /** The credentials there were when a key was asked for, to find the one the user then saved. */
+      credentialsBefore: z.array(z.string()).optional(),
     })
     .refine(
       p => !carriesApiKey(p.request),
@@ -178,6 +268,10 @@ export const AppProposal = z.discriminatedUnion('domain', [
       existing: z.boolean().optional(),
       /** switch: the worktree, or null for the main checkout. */
       worktreeId: z.string().nullable().optional(),
+      /** create: the workspace project (group) the new worktree goes to, 'default' for none; absent while projects are off. */
+      groupId: z.string().min(1).max(200).optional(),
+      /** create: that project's name, for the card; absent for none. */
+      groupName: z.string().max(200).optional(),
       /** Where the thread works now and where it would go, as the user knows them, e.g. "Local" or a worktree's name. */
       from: z.string().max(200),
       to: z.string().max(200),
@@ -190,11 +284,11 @@ export const AppProposal = z.discriminatedUnion('domain', [
     }),
   ]),
   z.object({
-    domain: z.literal('project'),
+    domain: z.literal('workspace'),
     /** Move this thread to an existing workspace, register a new workspace, or update a workspace's settings. */
     action: z.enum(['move', 'create', 'update']).default('move'),
     /** move, update: the workspace id. */
-    projectId: z.string().optional(),
+    workspaceId: z.string().optional(),
     /** The workspace the thread is in now (or being edited) and the target workspace's name. */
     from: z.string().max(200),
     to: z.string().max(200),
@@ -217,7 +311,7 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** update: what changes, in words, one row per setting, for the card. */
     changes: z.array(ProposalChange).max(30).optional(),
     /** update: the validated patch to apply to the workspace on approval. */
-    update: ProjectUpdatePatch.optional(),
+    update: WorkspaceUpdatePatch.optional(),
     /** Why the agent offers the move, creation, or settings change, in its words. */
     reason: z.string().max(500).optional(),
   }),
@@ -234,7 +328,7 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** Its first message (start), or the message to send (message); empty for update. */
     prompt: z.string().max(20_000),
     /** Where it will run: one of `places`, which the user may change on the card (start); the target's place (message/update). */
-    projectId: z.string(),
+    workspaceId: z.string(),
     worktreeId: z.string().nullable(),
     placement: z.enum(['local', 'cloud']),
     /** Every place it could run, for the card's picker (start); the target's place (message/update). */
@@ -253,6 +347,11 @@ export const AppProposal = z.discriminatedUnion('domain', [
         existing: z.boolean().optional(),
       })
       .optional(),
+    /**
+     * start: the workspace project (group) of `projectId` it would be in at the proposed place, for the card; absent
+     * for none. It holds for that place and the workspace's main checkout: picking another place drops it.
+     */
+    groupName: z.string().max(200).optional(),
     /**
      * start: the model it runs on, its reasoning effort and context window cap. This thread's unless the user asked for
      * others. Absent in proposals from older builds, which start on this thread's model.
@@ -296,6 +395,13 @@ export const AppProposal = z.discriminatedUnion('domain', [
     changes: z.array(ProposalChange).max(30),
     /** It changes what the bot may reach or do unasked (apps, access, rules, folders, policy, making bots). */
     sensitive: z.boolean().optional(),
+    /** The bot's triggers as they were and as the card shows them, so an answer to an old card changes nothing. */
+    appTriggers: z
+      .custom<{
+        before: NonNullable<BotInput['triggers']>;
+        after: NonNullable<BotInput['triggers']>;
+      }>(v => typeof v === 'object' && v !== null)
+      .optional(),
     /** Why, in the bot's words. */
     reason: z.string().max(500).optional(),
   }),
@@ -307,7 +413,12 @@ export const AppProposal = z.discriminatedUnion('domain', [
     reason: z.string().max(500).optional(),
   }),
 ]);
-export type AppProposal = z.infer<typeof AppProposal>;
+
+export const AppProposal = z.preprocess(
+  v => normalizeAppProposal(v),
+  AppProposalSchema,
+);
+export type AppProposal = z.infer<typeof AppProposalSchema>;
 export type ThreadPlace = z.infer<typeof ThreadPlace>;
 export type AppDomain = AppProposal['domain'];
 
@@ -317,23 +428,24 @@ export const APP_TOOLS = {
   settings: 'werk_settings',
   memory: 'memory',
   worktree: 'werk_worktree',
-  project: 'werk_workspace',
+  workspace: 'werk_workspace',
   thread: 'werk_threads',
   bot: 'werk_bots',
   board: 'werk_board',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
-export function describeProposal(p: AppProposal): string {
+export function describeProposal(raw: AppProposal): string {
+  const p = normalizeAppProposal(raw);
   if (p.domain === 'mcp') return describeMcp(p.request);
   if (p.domain === 'memory') return describeMemory(p);
   if (p.domain === 'worktree' && p.action === 'move_to_project')
     return `Move worktree ${p.worktreeName} from ${p.from} to ${p.to}`;
   if (p.domain === 'worktree')
     return p.action === 'create'
-      ? `Move this thread to a new worktree on ${p.branch}`
+      ? `Move this thread to a new worktree on ${p.branch}${p.groupName ? ` in the project ${p.groupName}` : ''}`
       : `Move this thread to ${p.to}`;
-  if (p.domain === 'project')
+  if (p.domain === 'workspace')
     return p.action === 'update'
       ? `Update ${p.from}'s settings: ${(p.changes ?? []).map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`
       : p.action === 'create'
@@ -348,9 +460,7 @@ export function describeProposal(p: AppProposal): string {
         ? `Schedule on the thread ${p.title}: ${p.changes?.[0]?.after ?? p.prompt}`
         : p.action === 'message'
           ? `Message the thread: ${p.title}`
-          : p.newWorktree
-            ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
-            : `Start a new thread: ${p.title}`;
+          : `Start a new thread${p.newWorktree ? ` in a new worktree on ${p.newWorktree.branch}` : ''}${p.groupName ? ` in the project ${p.groupName}` : ''}: ${p.title}`;
   if (p.domain === 'bot')
     return p.action === 'create'
       ? `Make a new bot: ${p.name}`
@@ -468,5 +578,7 @@ function describeSettings(
       return `Remove the API key for ${subject ?? 'this credential'}`;
     case 'settings.setTheme':
       return `Switch the theme to ${subject ?? r.theme}`;
+    case 'settings.setIconTheme':
+      return `Switch the file icon theme to ${subject ?? r.iconTheme}`;
   }
 }

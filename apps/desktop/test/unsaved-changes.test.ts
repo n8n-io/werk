@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {leavesProject} from '../src/renderer/src/app/leaves-project.ts';
-import {projectChanged} from '../src/renderer/src/features/projects/project-draft.ts';
+import {projectChanged} from '../src/renderer/src/features/workspaces/project-draft.ts';
 import {
   blockLeave,
   leaveBlocked,
@@ -30,9 +30,9 @@ test('removing the icon or editing another field counts as a change', () => {
 
 type Cover = Parameters<typeof leavesProject>[0]['covers'][number];
 
-const project = (projectId: string): Cover => ({
-  kind: 'project',
-  editor: {projectId},
+const project = (workspaceId: string): Cover => ({
+  kind: 'workspace',
+  editor: {workspaceId},
 });
 
 /** Settings, Memory, Scratchpad and Todos all open as a rail page. */

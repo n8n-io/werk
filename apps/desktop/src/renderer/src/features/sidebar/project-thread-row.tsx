@@ -1,5 +1,5 @@
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {memo} from 'react';
 
 import {useFeatureFlag} from '@/features/feature-flags';
@@ -19,7 +19,7 @@ export const ProjectThreadRow = memo(function ProjectThreadRow({
   onOpen,
   children,
 }: {
-  project: Project;
+  project: Workspace;
   thread: ThreadSummary;
   active: boolean;
   prefix?: React.ReactNode;
@@ -30,7 +30,7 @@ export const ProjectThreadRow = memo(function ProjectThreadRow({
   const boardOn = useFeatureFlag('board');
   const stage =
     boardOn && thread.board
-      ? (projectBoardStages(project.board).find(
+      ? (workspaceBoardStages(project.board).find(
           s => s.id === thread.board!.stageId,
         )?.name ?? thread.board.stageId)
       : null;

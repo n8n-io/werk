@@ -398,7 +398,7 @@ test('SessionCache preserves updated pagination metadata when re-saving after lo
   const t2 = turn('second', ['two']);
   const cache = new SessionCache();
   const baseInfo = {
-    projectId: 'p1',
+    workspaceId: 'p1',
     threadId: 't1',
     modelLabel: null,
     modelId: null,

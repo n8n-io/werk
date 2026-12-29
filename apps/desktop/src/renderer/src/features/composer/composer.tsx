@@ -24,6 +24,11 @@ import {
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import type {MentionScope} from '@/features/mentions';
+import {
+  COMPOSER_INPUT,
+  dismissFocusedPopup,
+  hasFocusProtectedOverlay,
+} from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -32,7 +37,7 @@ import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
-import {keptDrafts, onResetDraft} from './kept-drafts';
+import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
@@ -184,6 +189,7 @@ export function Composer({
   bot = false,
   tray,
   comments = 0,
+  pinned = false,
   onComposingChange,
   suggestion = null,
 }: {
@@ -193,6 +199,8 @@ export function Composer({
   tray?: React.ReactNode;
   /** How many comments wait in the tray: the box can send with no text, which is then their note. */
   comments?: number;
+  /** True when a pinned item (e.g. a task) waits in the tray and can be sent with or without extra instructions. */
+  pinned?: boolean;
   /** In a bot's conversation, where the dock lines up with its chat (see ComposerDock). */
   bot?: boolean;
   /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
@@ -216,9 +224,21 @@ export function Composer({
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
-  onSend: (text: string, attachments: PendingAttachment[]) => void;
+  /**
+   * `typed`: the text is what the user wrote in the box, rather than the suggested prompt taken as it was. It lets
+   * the turn act on the user's word (see `typed` on `turn.started`).
+   */
+  onSend: (
+    text: string,
+    attachments: PendingAttachment[],
+    typed: boolean,
+  ) => void;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
-  onQueue?: (text: string, attachments: PendingAttachment[]) => void;
+  onQueue?: (
+    text: string,
+    attachments: PendingAttachment[],
+    typed: boolean,
+  ) => void;
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
   onStop: () => void;
@@ -257,6 +277,17 @@ export function Composer({
       onResetDraft(key => {
         if (key !== draftKey) return;
         setDraft({key, segments: []});
+        setResets(n => n + 1);
+      }),
+    [draftKey],
+  );
+
+  // A mod filled this page's box while it was open: show what's kept now, in a fresh input.
+  useEffect(
+    () =>
+      onFillDraft(key => {
+        if (key !== draftKey) return;
+        setDraft({key, segments: keptDrafts.get(key) ?? []});
         setResets(n => n + 1);
       }),
     [draftKey],
@@ -315,7 +346,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const btwQuestion = onBtw ? parseBtw(text) : null;
   const canSend = Boolean(
-    text.trim() || attachments.items.length || comments > 0,
+    text.trim() || attachments.items.length || comments > 0 || pinned,
   );
 
   const queueing = running && onQueue !== undefined;
@@ -329,7 +360,7 @@ export function Composer({
   const focused = !disabled && focusKey === draftKey;
   const wasFocused = useRef(false);
   useEffect(() => {
-    if (wasFocused.current && !focused) {
+    if (wasFocused.current && !focused && !hasFocusProtectedOverlay()) {
       input.current?.focus();
     }
 
@@ -361,6 +392,7 @@ export function Composer({
         const target = e.target as HTMLElement | null;
         if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
         e.preventDefault();
+        dismissFocusedPopup();
         setFocused(v => !v);
       }
     };
@@ -399,8 +431,10 @@ export function Composer({
 
     if (running && !onQueue) return;
     setSentPast(suggestion);
-    if (running) onQueue?.(text.trim(), attachments.items);
-    else onSend(text.trim(), attachments.items);
+    // The agent's suggestion sent unchanged is the agent's wording, not the user's.
+    const typed = text.trim() !== suggestion?.trim();
+    if (running) onQueue?.(text.trim(), attachments.items, typed);
+    else onSend(text.trim(), attachments.items, typed);
     input.current?.set([]);
     attachments.clear();
     setFocused(false);
@@ -423,9 +457,8 @@ export function Composer({
   const {add} = attachments;
   useEffect(() => {
     if (!restored) return;
-    const keys = add(restored.files.map(a => a.file))
-      .filter(isImage)
-      .map(a => a.key);
+    const addedImages = add(restored.files.map(a => a.file)).filter(isImage);
+    const keys = addedImages.map(a => a.key);
 
     for (const key of keys) placedImages.add(key);
     const current = input.current?.get() ?? keptDrafts.get(draftKey) ?? [];
@@ -435,7 +468,7 @@ export function Composer({
       : message;
 
     if (input.current) {
-      input.current.set(next);
+      input.current.set(next, addedImages);
     } else {
       keptDrafts.set(draftKey, next);
       setDraft({key: draftKey, segments: next});
@@ -460,15 +493,17 @@ export function Composer({
           ? 'Starting the agent…'
           : comments > 0
             ? 'Add a note for these comments…'
-            : sameHint
-              ? placeholder
-              : queueing && awaiting
-                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                : queueing
-                  ? mode.placeholder
-                  : sending
-                    ? 'Starting…'
-                    : placeholder)
+            : pinned
+              ? 'Add instructions for this task, or send as is…'
+              : sameHint
+                ? placeholder
+                : queueing && awaiting
+                  ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                  : queueing
+                    ? mode.placeholder
+                    : sending
+                      ? 'Starting…'
+                      : placeholder)
       }
       onChange={onInputChange}
       onSubmit={submit}
@@ -569,7 +604,7 @@ export function Composer({
         showCloseButton={false}
         initialFocus={() =>
           document.querySelector<HTMLElement>(
-            '[role="dialog"] [data-composer-input]',
+            `[role="dialog"] ${COMPOSER_INPUT}`,
           )
         }
         overlayClassName="bg-canvas/80 backdrop-blur-md"

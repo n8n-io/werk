@@ -18,14 +18,14 @@ function linkedIssue(t: ThreadMeta) {
 
 export function createLinearTriggers(
   ctx: AppContext,
-  refresh: (ctx: AppContext, projectId: string) => void | Promise<void>,
+  refresh: (ctx: AppContext, workspaceId: string) => void | Promise<void>,
   advance = advanceLinearIssue,
   boot = Date.now(),
 ): {
   turnStarted(threadId: string): Promise<void> | undefined;
   threadPr(threadId: string, pr: BranchPr): Promise<void> | undefined;
   worktreePr(
-    projectId: string,
+    workspaceId: string,
     worktreeId: string,
     pr: BranchPr,
   ): Promise<void> | undefined;
@@ -35,7 +35,7 @@ export function createLinearTriggers(
 
   function enabled(t: ThreadMeta) {
     if (!projectsEnabled(ctx)) return false;
-    const project = ctx.store.project(t.projectId);
+    const project = ctx.store.workspace(t.workspaceId);
     if (!project) return false;
     const group =
       project.groups?.find(g =>
@@ -76,7 +76,7 @@ export function createLinearTriggers(
         const current = ctx.store.thread(t.id);
         if (!current || linkedIssue(current) !== id || !enabled(current))
           return;
-        if (await advance(ctx, id, target)) await refresh(ctx, t.projectId);
+        if (await advance(ctx, id, target)) await refresh(ctx, t.workspaceId);
       })
       .catch(error => {
         console.warn('Could not sync Linear status', error);
@@ -97,13 +97,13 @@ export function createLinearTriggers(
 
   // Threads without a worktree share the main checkout, so `worktreeId` may be absent.
   function worktreePr(
-    projectId: string,
+    workspaceId: string,
     worktreeId: string | null | undefined,
     pr: BranchPr,
   ) {
     const linked = ctx.store.threads.filter(
       t =>
-        t.projectId === projectId &&
+        t.workspaceId === workspaceId &&
         (t.worktreeId || null) === (worktreeId || null) &&
         linkedIssue(t),
     );
@@ -148,7 +148,7 @@ export function createLinearTriggers(
       const t = ctx.store.thread(threadId);
       if (!t || !linkedIssue(t)) return;
 
-      return worktreePr(t.projectId, t.worktreeId, pr);
+      return worktreePr(t.workspaceId, t.worktreeId, pr);
     },
     worktreePr,
   };

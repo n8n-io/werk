@@ -7,6 +7,7 @@ import {
 import type {CoreEvent, Usage} from '@n8n-werk/protocol';
 
 import type {ThreadData} from '../stores/workspace-store';
+import {normalizeCallId} from '../stores/workspace/event-compaction';
 
 /**
  * One line of a thread's journal: how its conversation moved on (a session checkpoint) and the events since the line
@@ -73,16 +74,27 @@ export function recoverThread(
     }
   }
 
+  return {...closeTurn({history, events}, pending), recovered: true};
+}
+
+/** Ends the turn a thread stopped in the middle of, for reading it or because nobody will go on with it. */
+export function closeTurn(
+  data: ThreadData,
+  pending: Checkpoint['pending'],
+): ThreadData {
+  const history = [...data.history];
   // Results that came in for the reply being worked through are kept; the model needn't redo those calls.
   const {answered} = lastCalls(history);
   const kept = pending.filter(p => !answered.has(p.toolCallId));
   if (kept.length) history.push({role: 'tool', content: kept});
-  const awaiting = awaitingApproval(events);
+  const awaiting = awaitingApproval(data.events);
   closeUnansweredCalls(history, c =>
-    awaiting.has(c.toolCallId) ? 'not-run' : 'interrupted',
+    awaiting.has(c.toolCallId) || awaiting.has(normalizeCallId(c.toolCallId))
+      ? 'not-run'
+      : 'interrupted',
   );
 
-  return {history, events: closeInterruptedTurn(events), recovered: true};
+  return {history, events: closeInterruptedTurn(data.events)};
 }
 
 /** A turn that was running when the app quit or crashed never finished; mark it interrupted, with what it used. */
@@ -118,15 +130,39 @@ function closeInterruptedTurn(events: CoreEvent[]): CoreEvent[] {
   ];
 }
 
-/** Calls whose approval was asked and never answered: they can't have run. */
+/**
+ * Calls whose approval was asked and never answered, with no prior approved step or output: they can't have run.
+ * A multi-step call (e.g. `run_script`) that already had an earlier approval granted or emitted output before
+ * asking again has already executed part of its work, so a crash leaves it `interrupted` rather than `not-run`.
+ */
 function awaitingApproval(events: readonly CoreEvent[]): Set<string> {
-  const resolved = new Set(
-    events.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
-  );
+  const resolved = new Set<string>();
+  const approvedCalls = new Set<string>();
+  const requestCallId = new Map<string, string>();
+  const producedOutput = new Set<string>();
+
+  for (const e of events) {
+    if (e.type === 'approval.request' && e.callId) {
+      requestCallId.set(e.requestId, e.callId);
+    } else if (e.type === 'approval.resolved') {
+      resolved.add(e.requestId);
+
+      if (e.approved) {
+        const callId = requestCallId.get(e.requestId);
+        if (callId) approvedCalls.add(callId);
+      }
+    } else if (e.type === 'tool.output' && e.callId) {
+      producedOutput.add(e.callId);
+    }
+  }
 
   return new Set(
     events.flatMap(e =>
-      e.type === 'approval.request' && e.callId && !resolved.has(e.requestId)
+      e.type === 'approval.request' &&
+      e.callId &&
+      !resolved.has(e.requestId) &&
+      !approvedCalls.has(e.callId) &&
+      !producedOutput.has(e.callId)
         ? [e.callId]
         : [],
     ),

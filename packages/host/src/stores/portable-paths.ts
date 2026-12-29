@@ -1,4 +1,4 @@
-import {isAbsolute, posix, relative, sep, win32} from 'node:path';
+import {posix, win32} from 'node:path';
 
 /**
  * Paths inside the host's data folder (the worktrees and bot folders n8n Werk keeps) are saved relative to it, as
@@ -15,10 +15,12 @@ const LEGACY_DATA_DIR_NAMES = ['n8n Loop', 'Rokura'] as const;
 const MANAGED_DATA_SUBDIRS = ['worktrees', 'bots'] as const;
 
 export function toPortable(path: string, dataDir: string): string {
-  const rel = relative(dataDir, path);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return path;
+  const isWin = dataDir.includes('\\') || /^[a-zA-Z]:/.test(dataDir);
+  const pathApi = isWin ? win32 : posix;
+  const rel = pathApi.relative(dataDir, path);
+  if (!rel || rel.startsWith('..') || pathApi.isAbsolute(rel)) return path;
 
-  return `${DATA}/${rel.split(sep).join('/')}`;
+  return `${DATA}/${rel.split(pathApi.sep).join('/')}`;
 }
 
 export function fromPortable(path: string, dataDir: string): string {
@@ -71,41 +73,52 @@ export function resolveStoredDataPath(path: string, dataDir: string): string {
   return normalizeLegacyDataPath(fromPortable(path, dataDir), dataDir);
 }
 
-interface WithWorktrees {
-  projects?: {
-    sources?: {kind: string; path?: string}[];
-    worktrees?: {repos: {path: string}[]}[];
-  }[];
+interface PathMappedWorkspace {
+  sources?: {kind: string; path?: string}[];
+  worktrees?: {repos: {path: string}[]}[];
 }
 
-/** The workspace with each managed folder path (worktrees and folder sources) mapped by `fn`. */
+interface WithWorktrees {
+  workspaces?: PathMappedWorkspace[];
+  projects?: PathMappedWorkspace[];
+}
+
+function mapWorkspaceList(
+  list: PathMappedWorkspace[],
+  fn: (path: string) => string,
+): PathMappedWorkspace[] {
+  return list.map(p => {
+    const sources = p.sources?.map(s =>
+      s.kind === 'folder' && typeof s.path === 'string'
+        ? {...s, path: fn(s.path)}
+        : s,
+    );
+
+    const worktrees = p.worktrees?.map(w => ({
+      ...w,
+      repos: w.repos.map(r => ({...r, path: fn(r.path)})),
+    }));
+
+    if (!sources && !worktrees) return p;
+
+    return {
+      ...p,
+      ...(sources && {sources}),
+      ...(worktrees && {worktrees}),
+    };
+  });
+}
+
+/** The workspace file with each managed folder path (worktrees and folder sources) mapped by `fn`. */
 export function mapWorktreePaths<T extends WithWorktrees>(
   data: T,
   fn: (path: string) => string,
 ): T {
-  if (!data.projects) return data;
+  if (!data.workspaces && !data.projects) return data;
 
   return {
     ...data,
-    projects: data.projects.map(p => {
-      const sources = p.sources?.map(s =>
-        s.kind === 'folder' && typeof s.path === 'string'
-          ? {...s, path: fn(s.path)}
-          : s,
-      );
-
-      const worktrees = p.worktrees?.map(w => ({
-        ...w,
-        repos: w.repos.map(r => ({...r, path: fn(r.path)})),
-      }));
-
-      if (!sources && !worktrees) return p;
-
-      return {
-        ...p,
-        ...(sources && {sources}),
-        ...(worktrees && {worktrees}),
-      };
-    }),
+    ...(data.workspaces && {workspaces: mapWorkspaceList(data.workspaces, fn)}),
+    ...(data.projects && {projects: mapWorkspaceList(data.projects, fn)}),
   };
 }

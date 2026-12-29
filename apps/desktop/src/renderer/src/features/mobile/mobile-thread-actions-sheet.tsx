@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {ArchiveIcon, CopyIcon, InfoIcon, Trash2Icon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -10,7 +10,7 @@ import {MobileSheet} from './mobile-sheet';
 interface MobileThreadActionsSheetProps {
   open: boolean;
   thread: ThreadSummary | null;
-  project?: Project;
+  project?: Workspace;
   worktreeName?: string;
   onClose: () => void;
   onOpenContext?: () => void;

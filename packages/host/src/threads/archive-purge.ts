@@ -8,7 +8,6 @@ import {stagedDir} from '../canvas/preview';
 import {deleteThreadBlobs} from '../data/blob-sync';
 import {sweepOrphanPreviewAssets} from '../data/optimize-storage';
 import type {DocumentStore} from '../data/storage';
-import type {ThreadMeta} from '../stores/workspace/types';
 import {VIEW_STATE_DOC} from '../view-state';
 
 /** Archived threads older than this are automatically purged along with their blobs and orphaned worktrees. */
@@ -64,7 +63,7 @@ export interface ArchivePurgeOptions {
   retentionMs?: number;
   /** Removes an orphaned worktree (even if dirty). Defaults to removing local dirs under `<dataDir>/worktrees`. */
   removeWorktree?: (
-    projectId: string,
+    workspaceId: string,
     worktreeId: string,
   ) => unknown | Promise<unknown>;
 }
@@ -135,6 +134,7 @@ export async function destroyThread(
   ctx.agentReviews.removeReviewers(id);
   ctx.threads.discard(id);
   ctx.queue.clear(id);
+  ctx.clearThreadLayout(id);
   await ctx.store.deleteThread(id);
 
   if (ctx.storage.blobs) {
@@ -161,10 +161,10 @@ export async function destroyThread(
 /** Fallback removal for local worktree directories when git can no longer reach the parent repository. */
 async function forceRemoveLocalWorktreeFallback(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   worktreeId: string,
 ): Promise<void> {
-  const project = ctx.store.project(projectId);
+  const project = ctx.store.workspace(workspaceId);
   const worktree = project?.worktrees?.find(w => w.id === worktreeId);
   if (!worktree) return;
 
@@ -182,23 +182,13 @@ async function forceRemoveLocalWorktreeFallback(
       }
     }
 
-    ctx.places?.closePlace({projectId, worktreeId});
+    ctx.places?.closePlace({workspaceId, worktreeId});
   } else {
-    ctx.terminals.closePlace({projectId, worktreeId});
+    ctx.terminals.closePlace({workspaceId, worktreeId});
   }
 
-  await ctx.mcp?.closeWorktree?.(projectId, worktreeId);
-  ctx.store.removeWorktree(projectId, worktreeId);
-}
-
-/** A live project's archived Orchestrator conversations stay readable; they go once the project is deleted. */
-function keptOrchestrator(ctx: AppContext, t: ThreadMeta): boolean {
-  return Boolean(
-    t.orchestratorGroupId &&
-    ctx.store
-      .project(t.projectId)
-      ?.groups?.some(g => g.id === t.orchestratorGroupId),
-  );
+  await ctx.mcp?.closeWorktree?.(workspaceId, worktreeId);
+  ctx.store.removeWorktree(workspaceId, worktreeId);
 }
 
 /**
@@ -227,7 +217,6 @@ export async function purgeExpiredArchivedThreads(
       typeof t.archivedAt === 'number' &&
       t.archivedAt <= cutoff &&
       !ctx.bots.ofThread(t.id) &&
-      !keptOrchestrator(ctx, t) &&
       ctx.threads.status(t.id) === 'idle',
   );
 
@@ -237,7 +226,7 @@ export async function purgeExpiredArchivedThreads(
 
   const candidateWorktrees = new Map<
     string,
-    {projectId: string; worktreeId: string}
+    {workspaceId: string; worktreeId: string}
   >();
 
   const deletedThreads: string[] = [];
@@ -251,15 +240,14 @@ export async function purgeExpiredArchivedThreads(
       typeof current.archivedAt !== 'number' ||
       current.archivedAt > cutoff ||
       ctx.bots.ofThread(meta.id) ||
-      keptOrchestrator(ctx, current) ||
       ctx.threads.status(meta.id) !== 'idle'
     ) {
       continue;
     }
 
     if (current.worktreeId) {
-      candidateWorktrees.set(`${current.projectId}:${current.worktreeId}`, {
-        projectId: current.projectId,
+      candidateWorktrees.set(`${current.workspaceId}:${current.worktreeId}`, {
+        workspaceId: current.workspaceId,
         worktreeId: current.worktreeId,
       });
     }
@@ -271,8 +259,8 @@ export async function purgeExpiredArchivedThreads(
 
   const removedWorktrees: string[] = [];
 
-  for (const {projectId, worktreeId} of candidateWorktrees.values()) {
-    const project = ctx.store.project(projectId);
+  for (const {workspaceId, worktreeId} of candidateWorktrees.values()) {
+    const project = ctx.store.workspace(workspaceId);
     const worktree = project?.worktrees?.find(w => w.id === worktreeId);
     if (!worktree) continue;
 
@@ -280,16 +268,16 @@ export async function purgeExpiredArchivedThreads(
     if (ctx.store.draftWorktreeId === worktreeId) continue;
 
     const stillUsed = ctx.store.threads.some(
-      t => t.projectId === projectId && t.worktreeId === worktreeId,
+      t => t.workspaceId === workspaceId && t.worktreeId === worktreeId,
     );
 
     if (stillUsed) continue;
 
     try {
       if (options.removeWorktree) {
-        await options.removeWorktree(projectId, worktreeId);
+        await options.removeWorktree(workspaceId, worktreeId);
       } else {
-        await forceRemoveLocalWorktreeFallback(ctx, projectId, worktreeId);
+        await forceRemoveLocalWorktreeFallback(ctx, workspaceId, worktreeId);
       }
 
       removedWorktrees.push(worktreeId);
@@ -300,7 +288,7 @@ export async function purgeExpiredArchivedThreads(
       );
 
       try {
-        await forceRemoveLocalWorktreeFallback(ctx, projectId, worktreeId);
+        await forceRemoveLocalWorktreeFallback(ctx, workspaceId, worktreeId);
         removedWorktrees.push(worktreeId);
       } catch (fallbackErr) {
         console.warn(
@@ -371,8 +359,8 @@ async function sweepOrphanWorktreeDirs(
   let removed = 0;
 
   try {
-    for (const projectId of await readdir(worktreesRoot)) {
-      const projectDir = join(worktreesRoot, projectId);
+    for (const workspaceId of await readdir(worktreesRoot)) {
+      const projectDir = join(worktreesRoot, workspaceId);
       let entries: string[];
 
       try {
@@ -383,14 +371,14 @@ async function sweepOrphanWorktreeDirs(
 
       for (const wtId of entries) {
         if (ctx.store.draftWorktreeId === wtId) continue;
-        if (liveWorktrees.has(`${projectId}/${wtId}`)) continue;
+        if (liveWorktrees.has(`${workspaceId}/${wtId}`)) continue;
         const wtDir = join(projectDir, wtId);
         if (!(await isOlderThan(wtDir, orphanCutoff))) continue;
         await rm(wtDir, {recursive: true, force: true});
         removed++;
       }
 
-      if (!liveProjects.has(projectId)) {
+      if (!liveProjects.has(workspaceId)) {
         try {
           if ((await readdir(projectDir)).length === 0) {
             await rm(projectDir, {recursive: true, force: true});
@@ -525,7 +513,7 @@ async function writeStorageGcState(
 /**
  * Mark-and-sweep orphan reconciler against `ctx.store` as source of truth:
  * - Unreferenced `threads/<uuid>*` (folders, `.turns`, `.agents`, `.imported`, legacy `.json`/`.journal.jsonl`)
- * - Unreferenced `worktrees/<projectId>/<worktreeId>` directories
+ * - Unreferenced `worktrees/<workspaceId>/<worktreeId>` directories
  * - Stale `staged/` preview files (> 24h)
  * - Unreferenced cloud `BlobStore` prefixes under `threads/<uuid>*`
  * - Unreferenced `thread_logs` / `thread_messages` / `thread_events` DB rows
@@ -539,10 +527,10 @@ export async function sweepOrphanedStorage(
   const stagedCutoff = now - (options.stagedMaxAgeMs ?? STAGED_MAX_AGE_MS);
 
   const liveThreads = new Set(ctx.store.threads.map(t => t.id));
-  const liveProjects = new Set(ctx.store.projects.map(p => p.id));
+  const liveProjects = new Set(ctx.store.workspaces.map(p => p.id));
   const liveWorktrees = new Set<string>();
 
-  for (const project of ctx.store.projects) {
+  for (const project of ctx.store.workspaces) {
     for (const wt of project.worktrees ?? []) {
       liveWorktrees.add(`${project.id}/${wt.id}`);
     }
@@ -586,7 +574,7 @@ export class ArchivePurger {
       intervalMs?: number;
       retentionMs?: number;
       removeWorktree?: (
-        projectId: string,
+        workspaceId: string,
         worktreeId: string,
       ) => unknown | Promise<unknown>;
     } = {},

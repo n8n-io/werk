@@ -9,6 +9,7 @@ export function jobNotes(jobs: Jobs): NoteSource {
   return {
     id: 'jobs',
     at: ['turn', 'step'],
+    withContext: true,
     check() {
       const {jobs: ended, lost} = jobs.takeUnreported();
       if (!ended.length && !lost.length) return undefined;
@@ -16,7 +17,7 @@ export function jobNotes(jobs: Jobs): NoteSource {
       const lines = [
         ...ended.map(
           j =>
-            `- ${j.id} (\`${j.command}\`) ${jobEnding(j)}. Its last output:\n${indent(j.last(2000).trimEnd() || '(no output)')}\n  Read more with command_output or from ${j.logFile}.`,
+            `- ${j.id} (\`${j.command}\`) ${jobEnding(j)}. Its last output:\n${indent(j.last(2000).trimEnd() || '(no output)')}\n  Read more with bg.status("${j.id}") or fs.read("${j.logFile}").`,
         ),
         ...lost.map(
           j =>

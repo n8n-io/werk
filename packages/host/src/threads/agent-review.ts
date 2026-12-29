@@ -5,8 +5,6 @@ import {
   fail,
   ok,
   toolFromDef,
-  tools as builtinTools,
-  type Tools,
 } from '@n8n-werk/core';
 import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
 import {
@@ -65,23 +63,16 @@ At most about 12 findings; the most important first.`,
     "Your final message is the review's summary, shown above the findings: one to three sentences on whether the change does what it was for, and what most needs attention. Don't list the findings again.",
 };
 
-/** The built-in tools without the ones that write files: the reviewer reads and runs, and never edits. */
-const READING_TOOLS: Tools = Object.fromEntries(
-  Object.entries(builtinTools).filter(
-    ([name]) => !['edit_file', 'multi_edit', 'write_file'].includes(name),
-  ),
-);
-
 /** Nobody watches a review: what would ask the user is refused, saying so, and the reviewer goes on without it. */
 const refuse: AskApproval = async () => ({
   approved: false,
   note: 'Refused: this is a background review and nobody is there to approve it. Go on without it.',
 });
 
-/** What a reviewer's session gets in place of a chat thread's: its role, the reading tools, and no one to ask. */
+/** What a reviewer's session gets in place of a chat thread's: its role and no one to ask. */
 export const reviewerSession = {
   role: REVIEWER_ROLE,
-  tools: READING_TOOLS,
+  policy: 'read-only',
   askApproval: refuse,
   memory: false,
 } as const;
@@ -113,6 +104,8 @@ function activityLine(tool: string, input: unknown): string | null {
   const cut = (t: string) => (t.length > 120 ? `${t.slice(0, 119)}…` : t);
 
   switch (tool) {
+    case 'run_script':
+      return cut(s(i.title) || 'Ran a script');
     case 'read_file':
       return cut(`Read ${s(i.path)}`);
     case 'list_files':
@@ -121,8 +114,6 @@ function activityLine(tool: string, input: unknown): string | null {
       return cut(`Searched for ${s(i.pattern)}`);
     case 'run_command':
       return cut(`Ran ${s(i.command)}`);
-    case 'command_output':
-      return 'Waited for a command';
     case 'spawn_agent':
       return cut(`Asked a subagent: ${s(i.description)}`);
     // A finding shows once it's accepted (see `addFinding`): a refused one wasn't noted.
@@ -215,10 +206,7 @@ export class AgentReviews {
   /** A saved review as it stands: a run marked running that nothing runs anymore was cut off. */
   settled(review: ReviewState): ReviewState {
     const run = review.agentReview;
-    if (
-      run?.status !== 'running' ||
-      this.ctx.threads.running(run.reviewThreadId)
-    )
+    if (run?.status !== 'running' || this.ctx.threads.busy(run.reviewThreadId))
       return review;
 
     return {...review, agentReview: orphaned(run)};
@@ -244,9 +232,9 @@ export class AgentReviews {
     if (!model)
       throw new Error('There is no model to review with. Add one in Settings.');
     // Throws, saying why, when the project has no folder, cloud isn't set up, or the model has no key.
-    this.ctx.runtime(parent.projectId, parentId);
+    this.ctx.runtime(parent.workspaceId, parentId);
 
-    if (this.ctx.threads.running(parentId))
+    if (this.ctx.threads.busy(parentId))
       throw new Error(
         'The agent is still working. Review its changes once it’s done.',
       );
@@ -257,7 +245,7 @@ export class AgentReviews {
     this.removeReviewers(parentId);
 
     const thread = store.createThread(
-      parent.projectId,
+      parent.workspaceId,
       `Review: ${parent.title}`,
       model.id,
       parent.worktreeId ?? undefined,
@@ -308,7 +296,17 @@ export class AgentReviews {
     ].join('\n\n');
 
     try {
-      await this.ctx.startTurn(thread.id, {text, attachments: []});
+      await this.ctx.startTurn(thread.id, {
+        text,
+        attachments: [],
+        telemetrySource: 'agent',
+      });
+
+      this.ctx.trackMessageSent?.(thread.id, {
+        delivery: 'send',
+        explicitSource: 'agent',
+        isNewThread: true,
+      });
     } catch (err) {
       this.removeReviewers(parentId);
       await this.update(parentId, prev => ({
@@ -329,8 +327,8 @@ export class AgentReviews {
     const review = await readReview(this.dir(parentId));
     const run = review.agentReview;
     if (!run || run.status !== 'running') return;
-    if (this.ctx.threads.running(run.reviewThreadId))
-      await this.ctx.threads.liveSession(run.reviewThreadId)?.cancel();
+    if (this.ctx.threads.busy(run.reviewThreadId))
+      this.ctx.stop(run.reviewThreadId);
     else
       await this.update(parentId, prev =>
         prev.agentReview?.reviewThreadId === run.reviewThreadId

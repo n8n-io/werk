@@ -100,6 +100,13 @@ function updateTheme(): void {
   root.dataset.colorMode = mode;
   root.classList.toggle('dark', mode === 'dark');
 
+  try {
+    const source = themeMode(themeCss) ?? preference;
+    void local()
+      ?.devAppearance(source)
+      .catch(() => {});
+  } catch {}
+
   // Unlayered, so it wins over the themes' layered tokens whatever the selectors' specificity.
   // Keep it before `#accessibility-contrast` so Increase contrast overrides user theme tokens too.
   if (themeCss && !style) {
@@ -148,6 +155,8 @@ function show(id: string): void {
 
 /** The theme the host says is picked; what the window shows until the themes folder disagrees. */
 let chosen: string | undefined;
+/** Incremented on every explicit local `setTheme` so an in-flight startup `getSettings()` cannot overwrite it. */
+let choiceSeq = 0;
 
 function takeChoice(id: string | undefined): void {
   if (!id || id === chosen) return;
@@ -209,8 +218,11 @@ export function applyTheme({syncHost = true}: {syncHost?: boolean} = {}): void {
       setTimeout(() => {
         if (!(globalThis.window?.n8nWerk ?? globalThis.window?.n8nLoop)) return;
         host.onSettingsChanged(s => takeChoice(s.theme));
+        const seq = choiceSeq;
         void host.getSettings().then(
-          s => takeChoice(s.theme),
+          s => {
+            if (choiceSeq === seq) takeChoice(s.theme);
+          },
           () => {},
         );
 
@@ -234,6 +246,7 @@ export function setThemePreference(value: ThemePreference): void {
 
 /** Picks `n8n` or one of the user's themes by folder name: shown at once, and kept by the host for every window. */
 export function setTheme(id: string): void {
+  choiceSeq++;
   chosen = id;
   show(id);
   void host.settings({type: 'settings.setTheme', theme: id}).catch(() => {});

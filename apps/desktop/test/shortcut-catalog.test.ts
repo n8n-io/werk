@@ -294,11 +294,11 @@ test('looks up shortcuts bound to modifier keys, multi-key ranges, and filters b
     ['pick-workspace'],
   );
 
-  // An alternate's keys lead to its shortcut too: Cmd+Shift+] as well as Ctrl+Tab is Next tab.
+  // An alternate's keys lead to its shortcut too: Cmd+Shift+] as well as Ctrl+Tab is Next tab (alongside Cmd+] Forward).
   const macBracket = shortcutsForKey(SHORTCUT_ENTRIES, 'bracket-right', true);
   assert.deepEqual(
     macBracket.map(e => e.id),
-    ['next-tab'],
+    ['nav-forward', 'next-tab'],
   );
 
   const macPanels = filterShortcuts(SHORTCUT_ENTRIES, 'panels', true);

@@ -1373,6 +1373,7 @@ function DraftCard({
     // Styled like the new-thread composer: a soft rounded box that only darkens its border on focus.
     <div className="flex flex-col gap-1 max-w-2xl rounded-lg border border-hairline bg-surface p-3 transition-[border-color] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30">
       <textarea
+        dir="auto"
         ref={ref}
         aria-label={editing ? 'Edit comment' : undefined}
         value={text}

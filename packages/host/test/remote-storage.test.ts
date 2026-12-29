@@ -508,7 +508,7 @@ describe('remote-storage (Cloud SQL single source of truth RPC)', () => {
           model: () => null,
         } as never,
         store: {
-          activeProjectId: 'p1',
+          activeWorkspaceId: 'p1',
           activeThreadId: 't-broken',
           thread: () => undefined,
         } as never,

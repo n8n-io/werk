@@ -1,3 +1,4 @@
+import type {ModArtifactContribution} from '@n8n-werk/protocol/host-api/mods';
 import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
@@ -11,8 +12,12 @@ import {
   useCommandTabs,
   useFileTabs,
 } from '@/features/artifacts';
-import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
+import {agentAsk, browsingTurnId} from '@/features/browser/agent-ask';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
+import {
+  isModArtifactTabId,
+  useModArtifactTabs,
+} from '@/features/mods/use-mod-artifact-tabs';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
 import {terminals} from '@/lib/host';
@@ -45,19 +50,22 @@ interface Options {
   explorerKey: string | null;
   /** The checkout its terminals open in: this computer's, or the project's cloud machine. */
   place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
     placement?: Placement;
   } | null;
   /** Whether the checkout is the thread's for sure: before the workspace lists the thread it's taken for Local. */
   placeKnown: boolean;
-  projectId: string | null;
+  workspaceId: string | null;
   worktreeId: string | null;
   artifacts: Artifacts;
+  modArtifacts?: readonly ModArtifactContribution[];
   items: Item[];
   running: boolean;
   /** Brings a tab to the front, or the thread's page with null. */
   setActiveTabId(id: string | null): void;
+  /** Called when the agent opens or navigates a browser tab in the current thread. */
+  onAgentBrowserOpen?: (id: string) => void;
 }
 
 /**
@@ -70,14 +78,17 @@ export function useThreadTabs({
   explorerKey,
   place,
   placeKnown,
-  projectId,
+  workspaceId,
   worktreeId,
   artifacts,
+  modArtifacts = [],
   items,
   running,
   setActiveTabId,
+  onAgentBrowserOpen,
 }: Options) {
   const artifactTabs = useArtifactTabs(threadId, artifacts);
+  const modArtifactTabs = useModArtifactTabs(explorerKey, modArtifacts);
   // Project files the user opened, from the transcript, the file tree or the palette.
   const fileTabs = useFileTabs(explorerKey);
   const openFileTab = fileTabs.open;
@@ -88,7 +99,7 @@ export function useThreadTabs({
   // The checkout's tabs are kept by the host for every thread there; this thread shows the ones it opened.
   const placement = place?.placement ?? 'local';
   const {tabs: placeTabs, loaded: placeLoaded} = usePlaceTabs(
-    projectId,
+    workspaceId,
     worktreeId,
     placement,
   );
@@ -118,12 +129,17 @@ export function useThreadTabs({
           ...(streamed !== undefined && {streamed}),
           status,
           ...(job?.state === 'running' && {jobId: job.id}),
+          // Background jobs carry their live/final output and exit code via commandState(item);
+          // only lazily hydrate tool.finished output for foreground commands without a job.
+          ...(!job && threadId && {threadId}),
+          ...(!job && item.detailsOmitted && {detailsOmitted: true}),
+          ...(!job && item.detailSeqs?.length && {detailSeqs: item.detailSeqs}),
         });
       }
     }
 
     return calls;
-  }, [commandTabs.tabs, items]);
+  }, [commandTabs.tabs, items, threadId]);
 
   // A file or folder the file tree was asked to show, for the tree it was asked in; a folder shown open, with `open`.
   const [reveal, setReveal] = useState<{
@@ -155,43 +171,60 @@ export function useThreadTabs({
     [revealPath, openFileTab],
   );
 
-  // Built-in browser tabs, opened by the user or when the agent opens a page. The agent's pages don't take the
-  // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
-  // The browser tab the agent last acted in, which the chat's peek opens.
-  const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
+  // Built-in browser tabs, opened by the user or when the agent opens a page. Agent-opened browser tabs are
+  // placed in the right split pane without stealing focus from the chat composer.
+  const [agentBrowserByThread, setAgentBrowserByThread] = useState<
+    Record<string, string>
+  >({});
+
+  const agentBrowserId = threadId
+    ? (agentBrowserByThread[threadId] ?? null)
+    : null;
+
+  const onAgentBrowserReveal = useCallback(
+    (id: string, tabThreadId?: string) => {
+      const owner = tabThreadId ?? threadId;
+
+      if (owner) {
+        setAgentBrowserByThread(prev =>
+          prev[owner] === id ? prev : {...prev, [owner]: id},
+        );
+      }
+
+      if (!tabThreadId || tabThreadId === threadId) {
+        onAgentBrowserOpen?.(id);
+      }
+    },
+    [threadId, onAgentBrowserOpen],
+  );
+
   // A page is a view of its own over the window, so a press in it never reaches the tab it's drawn in: it comes to
   // the front here instead, and its pane takes the focus as the keyboard goes to the page.
   const browserTabs = useBrowserTabs(
     threadId,
-    setAgentBrowserId,
+    onAgentBrowserReveal,
     setActiveTabId,
   );
 
   // What the agent needs from the user, shown beside a browser page so they can act without leaving it.
   const browserAsk = useMemo(() => agentAsk(items, running), [items, running]);
 
-  // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
-  const browsing = browsingNow(items, running);
-  const peekTab = browsing
-    ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
-      browserTabs.tabs.at(-1))
-    : undefined;
+  const browsingTurn = useMemo(
+    () => browsingTurnId(items, running),
+    [items, running],
+  );
 
-  // The page whose peek the user closed: it stays a tab, just not over the chat, until the agent stops browsing or
-  // moves to another page.
-  const [peekClosedId, setPeekClosedId] = useState<string | null>(null);
-  if (!browsing && peekClosedId !== null) setPeekClosedId(null);
-  const peekBrowser =
-    peekTab && peekTab.id !== peekClosedId ? peekTab : undefined;
-
-  const closePeek = useCallback(() => {
-    if (peekTab) setPeekClosedId(peekTab.id);
-  }, [peekTab]);
+  const agentBrowser =
+    browsingTurn !== null
+      ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
+        browserTabs.tabs.at(-1))
+      : undefined;
 
   // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
   const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
   const ids = [
     ...artifactTabs.tabs,
+    ...modArtifactTabs.tabs,
     ...fileTabs.tabs,
     ...commandTabs.tabs,
     ...browserTabs.tabs,
@@ -237,6 +270,7 @@ export function useThreadTabs({
   };
 
   const hasArtifactTab = artifactTabs.has;
+  const hasModArtifactTab = modArtifactTabs.has;
   const browserLoaded = browserTabs.loaded;
 
   /**
@@ -250,17 +284,26 @@ export function useThreadTabs({
     (id: string) => {
       if (isFileTabId(id) || isCommandTabId(id)) return true;
       if (isArtifactTabId(id)) return !hasArtifactTab(id);
+      if (isModArtifactTabId(id)) return !hasModArtifactTab(id);
       if (isBrowserTabId(id)) return browserLoaded;
 
       return placeKnown && placeLoaded && !placeTabs.some(t => t.id === id);
     },
-    [hasArtifactTab, browserLoaded, placeKnown, placeLoaded, placeTabs],
+    [
+      hasArtifactTab,
+      hasModArtifactTab,
+      browserLoaded,
+      placeKnown,
+      placeLoaded,
+      placeTabs,
+    ],
   );
 
   /** Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown. */
   const tabOpen = (tab: string) =>
     browserTabs.tabs.some(t => t.id === tab) ||
     artifactTabs.tabs.some(t => t.id === tab) ||
+    modArtifactTabs.tabs.some(t => t.id === tab) ||
     fileTabs.tabs.some(t => t.id === tab) ||
     commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
@@ -318,6 +361,7 @@ export function useThreadTabs({
 
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
+    else if (isModArtifactTabId(id)) modArtifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
     else if (isCommandTabId(id)) commandTabs.close(id);
     else if (place && shells)
@@ -326,9 +370,10 @@ export function useThreadTabs({
         .catch((err: unknown) => console.error(err));
   };
 
-  /** Hands what was open under one key (a new thread's page) to another (the thread it started): files and terminals. */
+  /** Hands what was open under one key (a new thread's page) to another (the thread it started): files, mod artifacts and terminals. */
   const adopt = (from: string, to: string) => {
     fileTabs.adopt(from, to);
+    modArtifactTabs.adopt(from, to);
     setOrderBy(prev => {
       const moving = prev.get(from);
       if (!moving?.length) return prev;
@@ -351,14 +396,14 @@ export function useThreadTabs({
   return {
     adopt,
     artifactTabs,
+    modArtifactTabs,
     fileTabs,
     commandTabs,
     browserTabs,
     toolTabs,
     commandCalls,
     browserAsk,
-    peekBrowser,
-    closePeek,
+    agentBrowser,
     reveal,
     revealPath,
     openProjectFile,
@@ -374,6 +419,7 @@ export function useThreadTabs({
     tabOf: (id: string | null) => ({
       tool: toolTabs.find(t => t.id === id),
       artifact: artifactTabs.tabs.find(t => t.id === id),
+      modArtifact: modArtifactTabs.tabs.find(t => t.id === id),
       file: fileTabs.tabs.find(t => t.id === id),
       command: commandTabs.tabs.find(t => t.id === id),
       browser: browserTabs.tabs.find(t => t.id === id),

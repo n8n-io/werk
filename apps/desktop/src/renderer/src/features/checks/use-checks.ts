@@ -17,7 +17,7 @@ const cleanError = (err: unknown) =>
 const POLL_MS = 15_000;
 
 const checkoutOf = (place: Place) =>
-  `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`;
+  `${place.workspaceId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`;
 
 export interface ChecksApi {
   view: ChecksView | null;
@@ -97,7 +97,9 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
 
   useEffect(() => {
     if (!active) return undefined;
-    const id = setInterval(() => void reload(), POLL_MS);
+    const id = setInterval(() => {
+      if (!document.hidden) void reload();
+    }, POLL_MS);
 
     return () => clearInterval(id);
   }, [active, reload]);

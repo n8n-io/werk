@@ -265,14 +265,8 @@ class LoopCliAgent(BaseAgent):
             # Older CLI tarballs only provide the loop binary.
             cli = 'TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 WERK_TEST=1 PATH=/opt/loop/node/bin:$PATH "$cli_bin"'
             data = "--data-dir /opt/loop/data"
-            setup = (
-                f"{cli} settings set featureFlags '{{\"scriptMode\":true}}' {data} >/dev/null && "
-                if _cli_setting("SCRIPT_MODE", "1").lower() not in ("0", "false", "no", "off")
-                else ""
-            )
-
             select_cli = 'cli_bin=/opt/loop/bin/werk; if [ ! -x "$cli_bin" ]; then cli_bin=/opt/loop/bin/loop; fi; '
-            cmd = select_cli + setup + " ".join(
+            cmd = select_cli + " ".join(
                 [
                     cli,
                     "-p",

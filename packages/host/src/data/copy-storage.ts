@@ -1,8 +1,14 @@
+import {randomUUID} from 'node:crypto';
+
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import {DOC_SYNC_META, writeDocumentUntracked} from './doc-sync-meta';
+import {gaveUp, pickupMs} from './runs/run-rules';
+import type {ThreadRuns} from './runs/thread-runs';
 import type {Storage} from './storage';
 
 /** Every document a host keeps, by name; a test checks the stores use no other. */
 export const DOCUMENT_NAMES = [
+  DOC_SYNC_META,
   'settings.json',
   'auth.json',
   'view-state.json',
@@ -91,7 +97,7 @@ export async function copyStorage(
     }
 
     if (text === undefined) continue;
-    await to.documents.write(name, text);
+    await writeDocumentUntracked(to.documents, name, text);
     count.documents++;
   }
 
@@ -131,6 +137,8 @@ export async function copyStorage(
     await to.threadLog.clearJournal(id);
     for (const entry of journal) await to.threadLog.appendJournal(id, entry);
     count.journalEntries += journal.length;
+
+    await copyRun(from.threadLog.runs, to.threadLog.runs, id);
   }
 
   if (from.scratchpad && to.scratchpad) {
@@ -139,4 +147,31 @@ export async function copyStorage(
   }
 
   return count;
+}
+
+/** An open turn goes along as it stands, a question still waiting included, and so do messages that wait. */
+async function copyRun(from: ThreadRuns, to: ThreadRuns, id: string) {
+  const run = await from.run(id);
+  if (!run) return;
+  const entries = await from.entries(id);
+  let owner: string | undefined;
+
+  if (run.state !== 'idle' && entries.length > 0) {
+    const messageId = randomUUID();
+    owner = `copy/${randomUUID()}/${randomUUID()}`;
+    await to.put(id, {messageId, body: null}, run.place);
+    const taken = await to.take(id, owner, run.place);
+
+    if (taken) {
+      await to.append(id, owner, taken.seq, {
+        entries: [...entries, {kind: 'message', messageId}],
+        ...(run.state === 'waiting' && {release: 'wait'}),
+      });
+    }
+  }
+
+  for (const item of await from.inbox(id)) await to.put(id, item, run.place);
+  // Last, as each item gives the thread its tries back.
+  const over = gaveUp(run, pickupMs(run.place), Date.now());
+  if (owner) await to.quit(id, owner, over ? 'user' : 'goes-on');
 }

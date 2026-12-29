@@ -25,6 +25,27 @@ test('a thread link copies its loop:// or werk:// address and opens the thread h
   });
 });
 
+test('a scratchpad link copies its address and opens Scratchpad at the pad and key', () => {
+  assert.deepEqual(
+    linkTarget('werk://scratchpad/status-ledger/2026-12-28%3Arelease'),
+    {
+      copy: 'werk://scratchpad/status-ledger/2026-12-28%3Arelease',
+      copyLabel: 'Copy link',
+      open: {
+        kind: 'scratchpad',
+        padId: 'status-ledger',
+        key: '2026-12-28:release',
+      },
+    },
+  );
+
+  assert.deepEqual(linkTarget('loop://scratchpad/trace-audit'), {
+    copy: 'loop://scratchpad/trace-audit',
+    copyLabel: 'Copy link',
+    open: {kind: 'scratchpad', padId: 'trace-audit'},
+  });
+});
+
 test('a mail link copies the address alone', () => {
   assert.deepEqual(linkTarget('mailto:ana%40example.com?subject=Hi'), {
     copy: 'ana@example.com',

@@ -7,6 +7,8 @@ import {test} from 'node:test';
 
 import {
   canonicalRemote,
+  exportableRemote,
+  normalizeRepoIdentity,
   refreshRepoIdentities,
 } from '../src/git/repo-identity.ts';
 import {fromPortable, toPortable} from '../src/stores/portable-paths.ts';
@@ -27,6 +29,43 @@ test('remotes get one name however they were cloned, without credentials', () =>
 
   assert.equal(canonicalRemote('/srv/repos/api'), '/srv/repos/api');
   assert.equal(canonicalRemote('file:///srv/api'), 'file:///srv/api');
+
+  assert.equal(
+    exportableRemote(
+      'https://x-access-token:ghs_123@GitHub.com/n8n-io/n8n.git',
+    ),
+    'github.com/n8n-io/n8n',
+  );
+
+  assert.equal(
+    exportableRemote('git@github.com:n8n-io/n8n.git'),
+    'github.com/n8n-io/n8n',
+  );
+
+  // Raw Git remotes reject relative local paths even when a segment contains a dot.
+  assert.equal(exportableRemote('backups.local/private.git'), null);
+  assert.equal(exportableRemote('github.com/n8n-io/n8n.git'), null);
+  assert.equal(exportableRemote('file:///Users/sam/n8n'), null);
+  assert.equal(exportableRemote('/Users/sam/n8n'), null);
+  assert.equal(exportableRemote('~/code/n8n'), null);
+  assert.equal(exportableRemote('C:\\Users\\sam\\n8n'), null);
+  assert.equal(exportableRemote(''), null);
+
+  // Single-label SSH hosts export and round-trip through bundle identity normalization.
+  assert.equal(
+    exportableRemote('ssh://git@gitlab/team/repo.git'),
+    'gitlab/team/repo',
+  );
+
+  assert.equal(normalizeRepoIdentity('gitlab/team/repo'), 'gitlab/team/repo');
+
+  assert.equal(
+    normalizeRepoIdentity('github.com/n8n-io/n8n.git'),
+    'github.com/n8n-io/n8n',
+  );
+
+  assert.equal(normalizeRepoIdentity('file:///Users/sam/n8n'), null);
+  assert.equal(normalizeRepoIdentity('/Users/sam/n8n'), null);
 });
 
 test('paths in the data folder are saved relative to it; others stay as they are', () => {
@@ -64,20 +103,20 @@ test("a project's folders record which repository they are, and worktree paths m
   run('remote', 'add', 'origin', 'git@github.com:acme/api.git');
 
   const store = await WorkspaceStore.open(null, data);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'api',
     sources: [{kind: 'folder', path: repo}],
   });
 
   await refreshRepoIdentities(store, project.id);
-  assert.deepEqual(store.project(project.id)?.sources[0]?.repo, {
+  assert.deepEqual(store.workspace(project.id)?.sources[0]?.repo, {
     remote: 'github.com/acme/api',
     defaultBranch: 'main',
   });
 
   // A worktree Rokura keeps in the data folder is saved relative to it…
   const wtPath = path.join(data, 'worktrees', project.id, 'w1', 'api');
-  store.project(project.id)!.worktrees = [
+  store.workspace(project.id)!.worktrees = [
     {
       id: 'w1',
       createdAt: 0,
@@ -85,7 +124,7 @@ test("a project's folders record which repository they are, and worktree paths m
     },
   ];
 
-  store.moveProject(project.id, 0); // any change saves
+  store.moveWorkspace(project.id, 0); // any change saves
   await store.flush();
   const saved = readFileSync(path.join(data, 'workspace.json'), 'utf8');
   assert.match(saved, /"\$data\/worktrees\//);
@@ -94,7 +133,7 @@ test("a project's folders record which repository they are, and worktree paths m
   // …and read back as a real path.
   const again = await WorkspaceStore.open(null, data);
   assert.equal(
-    again.project(project.id)?.worktrees?.[0]?.repos[0]?.path,
+    again.workspace(project.id)?.worktrees?.[0]?.repos[0]?.path,
     wtPath,
   );
 });

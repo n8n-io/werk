@@ -214,3 +214,50 @@ test('another copy of the app sees the same memory', async () => {
   await other.apply(user, add('From the other'), 'user');
   assert.equal((await store.find({scopes: [user]})).length, 2);
 });
+
+test('history() and changes() normalize legacy project/group scopes in history.jsonl', async () => {
+  const {dir, store} = fresh();
+  await store.apply(user, add('Init'), 'user');
+  const historyPath = path.join(dir, 'memory', 'history.jsonl');
+  const legacyRevision = {
+    entryId: 'm_legacy_1',
+    version: 1,
+    at: Date.now(),
+    actor: 'agent',
+    before: null,
+    after: {
+      id: 'm_legacy_1',
+      scope: {kind: 'project', projectId: 'ws-legacy'},
+      topic: 'rules',
+      text: 'Legacy workspace fact',
+      status: 'active',
+      version: 1,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      source: 'thread:t1',
+      origin: 'agent',
+      confidence: 'stated',
+    },
+  };
+
+  writeFileSync(historyPath, `${JSON.stringify(legacyRevision)}\n`, {
+    flag: 'a',
+  });
+
+  const hist = await store.history('m_legacy_1');
+  assert.equal(hist.length, 1);
+  assert.deepEqual(hist[0]!.after?.scope, {
+    kind: 'workspace',
+    workspaceId: 'ws-legacy',
+  });
+
+  const changes = await store.changes({
+    scopes: [{kind: 'workspace', workspaceId: 'ws-legacy'}],
+  });
+
+  assert.equal(changes.length, 1);
+  assert.deepEqual(changes[0]!.after?.scope, {
+    kind: 'workspace',
+    workspaceId: 'ws-legacy',
+  });
+});

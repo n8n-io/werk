@@ -1,20 +1,25 @@
 import type {MessageIntent} from '@n8n-werk/protocol';
+import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import type {
   Bot,
   BotInput,
   BotRoutine,
   BotsView,
 } from '@n8n-werk/protocol/host-api/bots';
-import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
+import type {UpdateInstallSource} from '@n8n-werk/protocol/host-api/ipc';
+import type {
+  ModArtifactContribution,
+  ModPanelContribution,
+} from '@n8n-werk/protocol/host-api/mods';
+import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
   AppSettings,
-  Project,
+  Workspace,
   QueuedMessage,
   SessionInfo,
   ThreadSummary,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
-import {Network} from 'lucide-react';
 import {
   type ComponentProps,
   type ReactNode,
@@ -25,6 +30,7 @@ import {
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
+import {collectBotProjectIds} from '@/features/bots/bot-project-ids';
 import type {BotWaitingSummary} from '@/features/bots/bot-tree';
 import {BotsOverviewPage} from '@/features/bots/bots-overview-page';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
@@ -45,13 +51,12 @@ import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {modIcon, ModSlotRenderer, type ModsState} from '@/features/mods';
-import {
-  OverviewPage,
-  ProjectPage,
-  type ProjectTabId,
-} from '@/features/projects';
 import {ScratchpadPage, type ScratchpadState} from '@/features/scratchpad';
-import {SettingsPage, type SettingsTabId} from '@/features/settings';
+import {
+  SettingsPage,
+  type SettingsSearchState,
+  type SettingsTabId,
+} from '@/features/settings';
 import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
@@ -66,8 +71,14 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {GroupPage} from '@/features/workspace-groups/page';
 import {useGroupPage} from '@/features/workspace-groups/state';
+import {
+  AllThreadsOverview,
+  OverviewPage,
+  ProjectPage,
+  type ProjectTabId,
+} from '@/features/workspaces';
 import {deferred} from '@/lib/deferred';
-import {host, local as localApi} from '@/lib/host';
+import {host} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -97,6 +108,7 @@ export type MainPageKind =
   | 'context'
   | 'project'
   | 'overview'
+  | 'threads'
   | 'board'
   | 'welcome'
   | 'start-error'
@@ -106,11 +118,7 @@ export type MainPageKind =
 
 /** What the model is told when the user continues a turn that filled the context window. */
 const CONDENSE_MESSAGE =
-  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).';
-
-/** What the model is told when the user continues an interrupted turn; the transcript shows a marker instead. */
-const RESUME_MESSAGE =
-  'Your previous turn was interrupted because n8n Werk closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs).';
 
 /** What the model is told when the user continues a turn they stopped; the transcript shows a divider instead. */
 const CONTINUE_MESSAGE =
@@ -132,28 +140,36 @@ interface Props {
   kind: MainPageKind;
   /** The element the page scrolls in, shared by every kind. */
   scroller: HTMLElement | null;
-  workspace: Workspace;
+  workspace: AppState;
+  /** The workspace as its lists show it: bots' places and conversations, which live under Bots, left out. */
+  listedWorkspace: AppState;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
   session: SessionInfo;
-  project: Project | undefined;
+  project: Workspace | undefined;
   thread: ThreadSummary | undefined;
   /** The project page's project: null while creating one. */
-  editingProject: Project | null | undefined;
+  editingProject: Workspace | null | undefined;
   projectTab: ProjectTabId;
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
+  settingsSection: string | null;
+  settingsSearch?: SettingsSearchState;
+  updatesSource?: UpdateInstallSource;
+  onSettingsSectionScrolled(): void;
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
-  todoProjects: Project[];
+  todoProjects: Workspace[];
+  onStartTaskDraftThread(task: TodoItem, workspaceId: string): Promise<void>;
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
   modPage?: {modId: string; pageId: string; title: string} | null;
   /** The mod panels that can be opened now. */
   modPanels: readonly ModPanelContribution[];
+  modArtifacts?: readonly ModArtifactContribution[];
   modContext?: {
     threadId?: string;
-    projectId?: string;
+    workspaceId?: string;
     workspacePath?: string;
     branch?: string;
   };
@@ -197,7 +213,7 @@ interface Props {
   /** True while an earlier page of events is being fetched. */
   loadingEarlierEvents?: boolean;
   /** Loads the next earlier page of events for the open thread. */
-  onLoadEarlierEvents?: () => void;
+  onLoadEarlierEvents?: () => void | Promise<boolean>;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
   readOnly?: boolean;
   transcriptStore: TranscriptStore;
@@ -213,6 +229,8 @@ interface Props {
   send: Send;
   askAgent: (text: string, intent?: MessageIntent) => Promise<void>;
   answer: Answer;
+  /** The named project the open place is in; absent in none. */
+  placeGroupId?: string;
   fork(turns: number): Promise<unknown>;
   rewind(turns: number, text: string): Promise<unknown>;
   nav: {
@@ -223,7 +241,7 @@ interface Props {
     openThread(id: string): void;
     openBot(bot: Bot): void;
     openSettings(tab?: SettingsTabId): void;
-    openProject(project: Project | null): void;
+    openProject(project: Workspace | null): void;
     closeProject(): void;
     editProject(): void;
     uncover(kind: Cover['kind']): void;
@@ -231,6 +249,8 @@ interface Props {
     closePage(kind: ThreadPage['kind']): void;
     /** Starts a new thread where the open one works; absent without a project. */
     newThread?: () => void;
+    /** Changes where the blank thread on screen starts: a worktree, or the main checkout for null. Returns false when it can't. `fresh` is for a new worktree of its own. */
+    placeThread(worktreeId: string | null, fresh?: boolean): boolean;
     showFiles(): void;
     /** Opens a mod's panel beside the conversation. */
     openModPanel(modId: string, panelId: string): void;
@@ -289,10 +309,8 @@ export function MainPage(props: Props): ReactNode {
             defaultProjectId={
               props.project?.id ?? props.todoProjects[0]?.id ?? null
             }
-            onOpenThread={id => {
-              nav.uncover('rail');
-              void host.openThread(id);
-            }}
+            onStartDraftThread={props.onStartTaskDraftThread}
+            onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
         </McpIconsContext.Provider>
@@ -322,10 +340,7 @@ export function MainPage(props: Props): ReactNode {
           threads={workspace.threads}
           settings={settings}
           onSave={save}
-          onOpenThread={id => {
-            nav.uncover('rail');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 
@@ -355,11 +370,15 @@ export function MainPage(props: Props): ReactNode {
           settings={settings}
           tab={props.settingsTab}
           provider={props.settingsProvider}
+          section={props.settingsSection}
+          updatesSource={props.updatesSource}
+          onSectionScrolled={props.onSettingsSectionScrolled}
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
           mods={props.mods}
           onAskLoopMod={props.onAskLoopMod}
+          search={props.settingsSearch}
           onCredentials={{
             add: async input =>
               void setSettings(await host.addCredential(input)),
@@ -369,19 +388,14 @@ export function MainPage(props: Props): ReactNode {
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
             signInSubscription: async (provider, credentialId) => {
-              const api = localApi();
-
-              if (!api) {
-                throw new Error(
-                  'Subscription sign-in is only available in the desktop app.',
-                );
-              }
-
-              setSettings(await api.signInSubscription(provider, credentialId));
+              setSettings(
+                await host.signInSubscription(provider, credentialId),
+              );
             },
             cancelSignIn: async provider => {
-              await localApi()?.cancelSubscriptionSignIn(provider);
+              await host.cancelSubscriptionSignIn(provider);
             },
+            applySettings: next => setSettings(next),
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),
@@ -403,10 +417,7 @@ export function MainPage(props: Props): ReactNode {
           bots={props.bots?.bots ?? []}
           settings={settings}
           onClose={() => nav.uncover('usage')}
-          onOpenThread={id => {
-            nav.uncover('usage');
-            void host.openThread(id);
-          }}
+          onOpenThread={nav.openThread}
         />
       );
 
@@ -526,16 +537,33 @@ export function MainPage(props: Props): ReactNode {
             key={project.id}
             project={project}
             onEditProject={() => nav.openProject(project)}
+            onOpenThread={nav.openThread}
             // Runs of the old automations are listed with the bot that took each over.
             threads={workspace.threads.filter(
               t =>
-                t.projectId === project.id &&
+                t.workspaceId === project.id &&
                 !t.automationId &&
                 !t.reviewOf &&
                 !t.privateTo,
             )}
           />
         )
+      );
+
+    case 'threads':
+      return (
+        <AllThreadsOverview
+          onOpenThread={nav.openThread}
+          truncated={Boolean(props.listedWorkspace.threadsTruncated)}
+          projects={props.listedWorkspace.workspaces}
+          newThreadIn={props.listedWorkspace.workspaces.find(
+            p => p.id === project?.id,
+          )}
+          // As Recent lists them: a review, a bot's own thread and an old automation's run each open from elsewhere.
+          threads={props.listedWorkspace.threads.filter(
+            t => !t.automationId && !t.reviewOf && !t.privateTo,
+          )}
+        />
       );
 
     case 'board':
@@ -547,8 +575,7 @@ export function MainPage(props: Props): ReactNode {
               project={project}
               threads={workspace.threads.filter(
                 t =>
-                  t.projectId === project.id &&
-                  !t.orchestratorGroupId &&
+                  t.workspaceId === project.id &&
                   !t.automationId &&
                   !t.reviewOf &&
                   !t.privateTo,
@@ -605,6 +632,14 @@ export function MainPage(props: Props): ReactNode {
               )
             }
             onEditProject={nav.editProject}
+            onRetry={
+              session.threadId
+                ? () => {
+                    void host.openThread(session.threadId!).catch(() => {});
+                  }
+                : undefined
+            }
+            onNewThread={nav.newThread}
           />
         )
       );
@@ -624,7 +659,7 @@ export function MainPage(props: Props): ReactNode {
     case 'new-thread': {
       if (!project) return null;
       const {worktreeId, placement} = props.place;
-      const bot = props.bots?.bots.find(b => b.projectId === project.id);
+      const bot = props.bots?.bots.find(b => b.workspaceId === project.id);
 
       // A bot's place has its one conversation, so an empty one greets you as the bot instead of offering projects.
       if (bot)
@@ -632,7 +667,11 @@ export function MainPage(props: Props): ReactNode {
           <BotHello
             bot={bot}
             waiting={
-              <ThreadsProvider threads={workspace.threads} shown={null}>
+              <ThreadsProvider
+                threads={workspace.threads}
+                projects={workspace.workspaces}
+                shown={null}
+              >
                 <StartedThreadsWaiting
                   sources={props.botWaitingMap.get(bot.id)?.delegatedWaiting}
                 />
@@ -648,19 +687,41 @@ export function MainPage(props: Props): ReactNode {
           />
         );
 
+      const botProjectIds = collectBotProjectIds(
+        props.bots,
+        workspace.workspaces,
+      );
+
       return (
         <McpIconsContext.Provider value={props.mcpIcons}>
           <NewThread
             project={project}
-            projects={workspace.projects}
+            projects={workspace.workspaces.filter(
+              p => !botProjectIds.has(p.id),
+            )}
             onProject={id => {
-              if (id !== project.id) void host.newThread(id);
+              if (id !== project.id && !botProjectIds.has(id)) {
+                void host
+                  .newThread(id)
+                  .catch((err: unknown) => console.error(err));
+              }
             }}
             onNewProject={() => nav.openProject(null)}
             worktreeId={worktreeId}
             placement={placement}
-            onPlace={id =>
-              void host.newThread(project.id, id ?? undefined, placement)
+            // Also for a project's thread still empty, like the one a new project starts with.
+            groupName={
+              project.groups?.find(
+                g =>
+                  g.id ===
+                  (props.thread && !props.thread.worktreeId
+                    ? props.thread.workspaceGroupId
+                    : workspace.activeDraftGroupId),
+              )?.name
+            }
+            groupId={props.placeGroupId}
+            onPlace={(id, fresh) =>
+              botProjectIds.has(project.id) ? false : nav.placeThread(id, fresh)
             }
             onNewWorktree={
               canNewWorktree(project.id)
@@ -672,9 +733,7 @@ export function MainPage(props: Props): ReactNode {
             threads={workspace.threads.filter(t =>
               worktreeId
                 ? t.worktreeId === worktreeId
-                : !t.orchestratorGroupId &&
-                  !t.worktreeId &&
-                  (t.placement ?? 'local') === placement,
+                : !t.worktreeId && (t.placement ?? 'local') === placement,
             )}
             onOpenThread={id => void host.openThread(id)}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
@@ -697,6 +756,7 @@ export function NewArtifact({
   local,
   nav,
   modPanels,
+  modArtifacts = [],
 }: Pick<
   Props,
   | 'tabs'
@@ -707,6 +767,7 @@ export function NewArtifact({
   | 'local'
   | 'nav'
   | 'modPanels'
+  | 'modArtifacts'
 >) {
   const threadId = session.threadId ?? null;
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
@@ -801,6 +862,30 @@ export function NewArtifact({
         if (open) showTab(open.id);
         else showNew(artifactTabs.open({group, n: null, page: 0}));
       })}
+      modArtifacts={modArtifacts.map(a => {
+        const Icon = modIcon(a.icon);
+
+        return {
+          id: `${a.modId}:${a.id}`,
+          title: a.title,
+          modName: a.modName,
+          icon: <Icon size={16} />,
+        };
+      })}
+      onOpenModArtifact={leaving((id: string) => {
+        const artifact = modArtifacts.find(a => `${a.modId}:${a.id}` === id);
+
+        if (artifact) {
+          showNew(
+            tabs.modArtifactTabs.open({
+              modId: artifact.modId,
+              artifactId: artifact.id,
+              title: artifact.title,
+              icon: artifact.icon,
+            }),
+          );
+        }
+      })}
       modPanels={modPanels.map(p => {
         const Icon = modIcon(p.icon);
 
@@ -838,7 +923,6 @@ function Transcript({
   queued,
   place,
   botWaitingMap,
-  hasItems,
   opening,
   hasEarlierEvents,
   loadingEarlierEvents,
@@ -857,31 +941,13 @@ function Transcript({
     ? {id: selectedModel.id, name: selectedModel.name}
     : undefined;
 
-  if (thread?.orchestratorGroupId && !hasItems && !opening) {
-    const project = workspace.projects.find(p => p.id === thread.projectId);
-    const group = project?.groups?.find(
-      g => g.id === thread.orchestratorGroupId,
-    );
-
-    return (
-      <div className="flex min-h-full flex-1 flex-col items-center justify-center px-6 py-12 text-center select-none">
-        <div className="mb-3 flex size-10 items-center justify-center rounded-xl border border-hairline-soft bg-surface text-muted-ink">
-          <Network size={18} />
-        </div>
-        <h2 className="type-section-title font-medium text-ink">
-          {group ? group.name + ' orchestrator' : thread.title}
-        </h2>
-        <p className="mt-1.5 max-w-md type-small text-muted-ink">
-          Coordinate work across this project. Ask for a plan, delegate tasks to
-          child threads, or review progress in the panel.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <McpIconsContext.Provider value={mcpIcons}>
-      <ThreadsProvider threads={workspace.threads} shown={session.threadId}>
+      <ThreadsProvider
+        threads={workspace.threads}
+        projects={workspace.workspaces}
+        shown={session.threadId}
+      >
         <LiveTranscriptView
           store={transcriptStore}
           threadId={session.threadId}
@@ -898,10 +964,7 @@ function Transcript({
           }}
           // A bot keeps one conversation, so it can't be forked into a second; read-only local threads can't mutate.
           onFork={
-            session.threadId &&
-            !bot &&
-            !thread?.orchestratorGroupId &&
-            !readOnly
+            session.threadId && !bot && !readOnly
               ? turns => void fork(turns)
               : undefined
           }
@@ -989,9 +1052,21 @@ function Transcript({
                 verb="Review of"
                 onOpen={id => void host.openThread(id)}
               />
-            ) : session.threadId &&
-              thread?.startedBy &&
-              (() => {
+            ) : session.threadId && thread?.imported ? (
+              <ImportedBanner
+                key={session.threadId}
+                threadId={session.threadId}
+                imported={thread.imported}
+                settings={settings}
+                modelId={session.modelId}
+              />
+            ) : undefined
+          }
+          startedByHeader={
+            bot ||
+            !session.threadId ||
+            thread?.reviewOf ||
+            !thread?.startedBy ? undefined : (() => {
                 const parent = workspace.threads.find(
                   t => t.id === thread.startedBy,
                 );
@@ -1000,7 +1075,7 @@ function Transcript({
                 if (bots?.bots.some(b => b.threadId === parent.id)) return true;
 
                 return (
-                  parent.projectId === thread.projectId &&
+                  parent.workspaceId === thread.workspaceId &&
                   (parent.worktreeId ?? null) === (thread.worktreeId ?? null) &&
                   (parent.placement ?? 'local') ===
                     (thread.placement ?? 'local')
@@ -1010,14 +1085,6 @@ function Transcript({
                 parentId={thread.startedBy}
                 threads={workspace.threads}
                 onOpen={id => void host.openThread(id)}
-              />
-            ) : session.threadId && thread?.imported ? (
-              <ImportedBanner
-                key={session.threadId}
-                threadId={session.threadId}
-                imported={thread.imported}
-                settings={settings}
-                modelId={session.modelId}
               />
             ) : undefined
           }

@@ -1,10 +1,10 @@
 import {DEFAULT_BOARD_STAGES} from '@n8n-werk/protocol/host-api/board';
 
-import {dedupeProjectSources} from '../../data/host-bindings';
+import {dedupeWorkspaceSources} from '../../data/host-bindings';
 import {migrateLegacySources, type StoredWorktree} from '../../sources';
 import type {
   Selection,
-  StoredProject,
+  StoredWorkspace,
   StoredThreadMeta,
   ThreadMeta,
 } from './types';
@@ -16,7 +16,7 @@ import type {
  * 7 updates unmodified preset board stage prompts from `loop_board` / `Loop` to `werk_board` / `n8n Werk`;
  * 8 deduplicates folder sources on projects that accumulated duplicates across hosts.
  */
-export const WORKSPACE_VERSION = 8;
+export const WORKSPACE_VERSION = 9;
 
 const LEGACY_PREPARE_PROMPT_V5 = [
   'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
@@ -97,8 +97,8 @@ const LEGACY_STAGE_PROMPTS: Record<string, readonly string[]> = {
 };
 
 function migrateBoardStagePrompts(
-  board: StoredProject['board'],
-): StoredProject['board'] {
+  board: StoredWorkspace['board'],
+): StoredWorkspace['board'] {
   if (!board?.stages?.length) return board;
 
   let changed = false;
@@ -118,8 +118,8 @@ function migrateBoardStagePrompts(
 }
 
 function migratePresetBoard(
-  board: StoredProject['board'],
-): StoredProject['board'] {
+  board: StoredWorkspace['board'],
+): StoredWorkspace['board'] {
   if (!board?.stages?.length) return board;
 
   const isLegacyThreeStagePreset =
@@ -159,18 +159,45 @@ function migratePresetBoard(
 }
 
 /** workspace.json as it's written. */
-export interface StoredWorkspace extends Selection {
+export interface StoredWorkspaceFile extends Selection {
   version: number;
-  projects: StoredProject[];
+  workspaces: StoredWorkspace[];
   threads: StoredThreadMeta[];
 }
 
 /** Brings a file an older copy of the app wrote up to WORKSPACE_VERSION. */
-export function migrateWorkspace(data: StoredWorkspace): StoredWorkspace {
-  const projects = data.projects.map(p => {
-    const legacy = p as StoredProject & {
+export function migrateWorkspace(
+  raw: Omit<StoredWorkspaceFile, 'workspaces' | 'activeWorkspaceId'> & {
+    workspaces?: StoredWorkspace[];
+    projects?: StoredWorkspace[];
+    activeWorkspaceId?: string | null;
+    activeProjectId?: string | null;
+  },
+): StoredWorkspaceFile {
+  const {
+    projects: legacyProjects,
+    activeProjectId: legacyActiveProjectId,
+    ...base
+  } = raw;
+
+  const primary = raw.workspaces ?? [];
+  const legacyList = legacyProjects ?? [];
+  const rawWorkspaces = (() => {
+    if (legacyList.length === 0) return primary;
+    if (primary.length === 0) return legacyList;
+    const seen = new Set(primary.map(w => w.id));
+
+    return [...primary, ...legacyList.filter(w => !seen.has(w.id))];
+  })();
+
+  const activeWorkspaceId =
+    raw.activeWorkspaceId || legacyActiveProjectId || null;
+
+  const data = {...base, workspaces: rawWorkspaces, activeWorkspaceId};
+  const workspaces = data.workspaces.map(p => {
+    const legacy = p as StoredWorkspace & {
       folders?: {name: string; path: string}[];
-      artifacts?: StoredProject['sources'];
+      artifacts?: StoredWorkspace['sources'];
       showing?: unknown;
       folderBranch?: unknown;
     };
@@ -197,28 +224,36 @@ export function migrateWorkspace(data: StoredWorkspace): StoredWorkspace {
       return {...kept, repos};
     });
 
-    let board = data.version < 5 ? migratePresetBoard(rest.board) : rest.board;
+    const version = data.version ?? 1;
+    let board = version < 5 ? migratePresetBoard(rest.board) : rest.board;
 
-    if (data.version < 7) board = migrateBoardStagePrompts(board);
+    if (version < 7) board = migrateBoardStagePrompts(board);
 
-    const migrated: StoredProject = {
+    const migrated: StoredWorkspace = {
       ...rest,
       ...(board && {board}),
       ...(worktrees && {worktrees}),
       sources: migrateLegacySources(legacy) ?? rest.sources,
     };
 
-    return dedupeProjectSources(migrated).project;
+    return dedupeWorkspaceSources(migrated).workspace;
   });
 
   // Threads used to be tied to a branch and moved between places after it; now they stay in their place.
-  const threads = data.threads.map(t => {
-    const {branch: _, ...rest} = t as StoredThreadMeta & {branch?: unknown};
+  const threads = (data.threads ?? []).map(t => {
+    const {
+      branch: _,
+      projectId: legacyProjectId,
+      ...rest
+    } = t as StoredThreadMeta & {branch?: unknown; projectId?: string};
 
-    return rest;
+    return {
+      ...rest,
+      workspaceId: rest.workspaceId || legacyProjectId || '',
+    };
   });
 
-  return {...data, projects, threads, version: WORKSPACE_VERSION};
+  return {...data, workspaces, threads, version: WORKSPACE_VERSION};
 }
 
 /** A thread as read from the file, with where it works filled in. */

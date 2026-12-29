@@ -58,7 +58,6 @@ function setup(
     longRunning?: boolean;
     chooseModel?: AgentToolsOptions['chooseModel'];
     modelHarness?: AgentToolsOptions['modelHarness'];
-    scriptMode?: boolean;
     workspaceKey?: string;
     onFinish?: AgentToolsOptions['onFinish'];
   } = {},
@@ -119,7 +118,11 @@ const spawn = (id: string, input: object) =>
 test('a subagent works in its own context and only its report reaches the parent', async () => {
   const {model, events, session, store} = setup([
     spawn('call-1', {task: 'Where is login defined?'}),
-    callsStep(['read_file', {path: 'auth.ts'}, 'sub-1']),
+    callsStep([
+      'run_script',
+      {title: 'read auth.ts', code: "return await fs.read('auth.ts');"},
+      'sub-1',
+    ]),
     textStep('login is defined at auth.ts:1.'),
     textStep("It's in auth.ts."),
   ]);
@@ -139,12 +142,7 @@ test('a subagent works in its own context and only its report reaches the parent
   const childCall = model.doStreamCalls[1]!;
   assert.match(JSON.stringify(childCall.prompt), /n8n Werk subagent/);
   assert.match(JSON.stringify(childCall.prompt), /Where is login defined\?/);
-  assert.deepEqual(childCall.tools?.map(t => t.name).sort(), [
-    'list_files',
-    'read_file',
-    'run_command',
-    'search',
-  ]);
+  assert.deepEqual(childCall.tools?.map(t => t.name).sort(), ['run_script']);
 
   // The parent's next call sees the report, not the file the child read.
   const parentPrompt = JSON.stringify(model.doStreamCalls[3]!.prompt);
@@ -178,7 +176,7 @@ test('a subagent works in its own context and only its report reaches the parent
   assert.ok(
     events.some(
       e =>
-        e.type === 'agent.tool' && e.tool === 'read_file' && e.status === 'ok',
+        e.type === 'agent.tool' && e.tool === 'run_script' && e.status === 'ok',
     ),
   );
 
@@ -637,7 +635,11 @@ test('a subagent that runs out of steps says how to resume it', async () => {
     [
       spawn('call-1', {task: 'Look around'}),
       ...Array.from({length: DEFAULT_SUBAGENT_MAX_STEPS}, (_, i) =>
-        callsStep(['list_files', {}, `sub-${i}`]),
+        callsStep([
+          'run_script',
+          {title: 'list files', code: 'return await fs.list();'},
+          `sub-${i}`,
+        ]),
       ),
       textStep('Done.'),
     ],
@@ -661,7 +663,11 @@ test('a subagent near its time limit is told to write its report, and finishes w
   const {model, session} = setup(
     [
       spawn('call-1', {task: 'Map the auth code'}),
-      callsStep(['list_files', {}, 'sub-1']),
+      callsStep([
+        'run_script',
+        {title: 'list files', code: 'return await fs.list();'},
+        'sub-1',
+      ]),
       textStep('Partial: login is in auth.ts.'),
       textStep('Done.'),
     ],
@@ -700,7 +706,11 @@ test('asking again for the work a stopped subagent was doing resumes it instead 
   const {model, events, session} = setup(
     [
       spawn('call-1', {description: 'Survey routes', task: 'List the routes'}),
-      callsStep(['list_files', {}, 'sub-1']),
+      callsStep([
+        'run_script',
+        {title: 'list files', code: 'return await fs.list();'},
+        'sub-1',
+      ]),
       callsStep(['list_files', {}, 'sub-2']),
       textStep('It stopped.'),
       // The same task, written a little differently, under another description.
@@ -745,7 +755,11 @@ test('a stopped subagent asked again under the same description reads the new br
   const {model, session} = setup(
     [
       spawn('call-1', {description: 'Check config', task: 'Read the config'}),
-      callsStep(['list_files', {}, 'sub-1']),
+      callsStep([
+        'run_script',
+        {title: 'list files', code: 'return await fs.list();'},
+        'sub-1',
+      ]),
       textStep('It stopped.'),
       spawn('call-2', {
         description: 'Check config',
@@ -1032,10 +1046,7 @@ test("a subagent reads connected services without asking, and can't reach the to
   assert.deepEqual(childCall.tools?.map(t => t.name).sort(), [
     'call_tool',
     'find_tools',
-    'list_files',
-    'read_file',
-    'run_command',
-    'search',
+    'run_script',
   ]);
 
   const childPrompt = JSON.stringify(childCall.prompt);
@@ -1061,7 +1072,7 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-test('read-only subagent omits background parameter and job tools from run_command', async () => {
+test('read-only subagent exposes run_script without classic command/job tools', async () => {
   const {model, session} = setup([
     spawn('call-1', {task: 'Check files'}),
     textStep('Done.'),
@@ -1071,23 +1082,13 @@ test('read-only subagent omits background parameter and job tools from run_comma
   await session.handle({type: 'session.message', text: 'check'});
 
   const childTools = model.doStreamCalls[1]!.tools!;
-  const names = childTools.map(t => t.name);
-  assert.ok(!names.includes('command_output'));
-  assert.ok(!names.includes('command_stop'));
-
-  const runCmd = childTools.find(t => t.name === 'run_command');
-  assert.ok(runCmd && runCmd.type === 'function');
-  const props = (runCmd.inputSchema as {properties: Record<string, unknown>})
-    .properties;
-
-  assert.ok(!('background' in props));
-  assert.doesNotMatch(
-    runCmd.description ?? '',
-    /background: true|command_output|command_stop/,
+  assert.deepEqual(
+    childTools.map(t => t.name),
+    ['run_script'],
   );
 });
 
-test('general subagent gets child-scoped Jobs with command_output and command_stop, isolated from parent Jobs', async () => {
+test('general subagent gets child-scoped Jobs via run_script, isolated from parent Jobs', async () => {
   const parentJobs = new Jobs();
   const {model, session} = setup(
     [
@@ -1096,11 +1097,15 @@ test('general subagent gets child-scoped Jobs with command_output and command_st
         task: 'Start a background command and read its output',
       }),
       callsStep([
-        'run_command',
-        {command: 'echo hello; sleep 2; echo done', background: true},
+        'run_script',
+        {
+          title: 'start and wait for background command',
+          code: `const started = await sh('echo hello; sleep 2; echo done', {timeoutMs: 1000});
+const waited = started.job ? await bg.wait(started.job, 10000) : started;
+return {started, waited};`,
+        },
         'sub-1',
       ]),
-      callsStep(['command_output', {wait_ms: 10_000}, 'sub-2']),
       textStep('Background job finished with done.'),
       textStep('Subagent finished.'),
     ],
@@ -1111,20 +1116,8 @@ test('general subagent gets child-scoped Jobs with command_output and command_st
 
   await session.handle({type: 'session.message', text: 'run it'});
 
-  const childTools = model.doStreamCalls[1]!.tools!;
-  const names = childTools.map(t => t.name);
-  assert.ok(names.includes('command_output'));
-  assert.ok(names.includes('command_stop'));
-
-  const runCmd = childTools.find(t => t.name === 'run_command');
-  assert.ok(runCmd && runCmd.type === 'function');
-  const props = (runCmd.inputSchema as {properties: Record<string, unknown>})
-    .properties;
-
-  assert.ok('background' in props);
-
   // Child saw its background job output and parent Jobs never saw the child's job.
-  assert.match(JSON.stringify(model.doStreamCalls[3]!.prompt), /done/);
+  assert.match(JSON.stringify(model.doStreamCalls[2]!.prompt), /done/);
   assert.equal(parentJobs.running().length, 0);
   assert.equal(parentJobs.latest(), undefined);
 });
@@ -1140,10 +1133,10 @@ test('general subagent auto-stops running background jobs in finally on completi
               task: 'Start a long-running command',
             }),
             callsStep([
-              'run_command',
+              'run_script',
               {
-                command: `echo $$ > ${pidFile}; exec sleep 60`,
-                background: true,
+                title: 'start bg sleep',
+                code: `return await sh('echo $$ > ${pidFile}; exec sleep 60', {timeoutMs: 1000});`,
               },
               'sub-1',
             ]),
@@ -1157,10 +1150,10 @@ test('general subagent auto-stops running background jobs in finally on completi
                 task: 'Start a long-running command',
               }),
               callsStep([
-                'run_command',
+                'run_script',
                 {
-                  command: `echo $$ > ${pidFile}; exec sleep 60`,
-                  background: true,
+                  title: 'start bg sleep',
+                  code: `return await sh('echo $$ > ${pidFile}; exec sleep 60', {timeoutMs: 1000});`,
                 },
                 'sub-1',
               ]),
@@ -1172,10 +1165,10 @@ test('general subagent auto-stops running background jobs in finally on completi
                 task: 'Start a long-running command',
               }),
               callsStep([
-                'run_command',
+                'run_script',
                 {
-                  command: `echo $$ > ${pidFile}; exec sleep 60`,
-                  background: true,
+                  title: 'start bg sleep',
+                  code: `return await sh('echo $$ > ${pidFile}; exec sleep 60', {timeoutMs: 1000});`,
                 },
                 'sub-1',
               ]),
@@ -1187,7 +1180,7 @@ test('general subagent auto-stops running background jobs in finally on completi
       fullAgents: true,
       policy: 'yolo',
       ...(mode === 'step-limit' ? {maxSteps: 1} : {}),
-      ...(mode === 'aborted' ? {timeoutMs: 200} : {}),
+      ...(mode === 'aborted' ? {timeoutMs: 1500} : {}),
     });
 
     if (mode === 'aborted') {
@@ -1232,7 +1225,7 @@ test('general subagent auto-stops running background jobs in finally on completi
   await runCase('aborted');
 });
 
-test('general subagent on a non-longRunning sandbox omits background parameter and job tools', async () => {
+test('general subagent on a non-longRunning sandbox still runs with run_script', async () => {
   const {model, session} = setup(
     [
       spawn('call-1', {
@@ -1250,19 +1243,9 @@ test('general subagent on a non-longRunning sandbox omits background parameter a
   await session.handle({type: 'session.message', text: 'inspect'});
 
   const childTools = model.doStreamCalls[1]!.tools!;
-  const names = childTools.map(t => t.name);
-  assert.ok(!names.includes('command_output'));
-  assert.ok(!names.includes('command_stop'));
-
-  const runCmd = childTools.find(t => t.name === 'run_command');
-  assert.ok(runCmd && runCmd.type === 'function');
-  const props = (runCmd.inputSchema as {properties: Record<string, unknown>})
-    .properties;
-
-  assert.ok(!('background' in props));
-  assert.doesNotMatch(
-    runCmd.description ?? '',
-    /background: true|command_output|command_stop/,
+  assert.deepEqual(
+    childTools.map(t => t.name),
+    ['run_script'],
   );
 });
 
@@ -1381,8 +1364,11 @@ test('resuming a completed general subagent with a follow-up task gets fresh chi
         resume: 'call-1',
       }),
       callsStep([
-        'run_command',
-        {command: 'echo $$ > bg-resume.pid; exec sleep 60', background: true},
+        'run_script',
+        {
+          title: 'start bg sleep',
+          code: "return await sh('echo $$ > bg-resume.pid; exec sleep 60', {timeoutMs: 1000});",
+        },
         'sub-1',
       ]),
       textStep('Verification job started.'),
@@ -1424,10 +1410,17 @@ test('read-only subagent allows read-only curl GET and blocks POST; thread-acces
           description: 'Fetch page read-only',
           task: `Fetch ${url}`,
         }),
-        callsStep(['run_command', {command: `curl -sS ${url}`}, 'ro-get']),
         callsStep([
-          'run_command',
-          {command: `curl -sS -X POST -d "a=1" ${url}`},
+          'run_script',
+          {title: 'curl GET', code: `return await sh('curl -sS ${url}');`},
+          'ro-get',
+        ]),
+        callsStep([
+          'run_script',
+          {
+            title: 'curl POST',
+            code: `return await sh('curl -sS -X POST -d "a=1" ${url}');`,
+          },
           'ro-post',
         ]),
         textStep('read-only done'),
@@ -1467,10 +1460,17 @@ test('read-only subagent allows read-only curl GET and blocks POST; thread-acces
           description: 'Fetch and POST page',
           task: `Fetch and POST ${url}`,
         }),
-        callsStep(['run_command', {command: `curl -sS ${url}`}, 'gen-get']),
         callsStep([
-          'run_command',
-          {command: `curl -sS -X POST -d "a=1" ${url}`},
+          'run_script',
+          {title: 'curl GET', code: `return await sh('curl -sS ${url}');`},
+          'gen-get',
+        ]),
+        callsStep([
+          'run_script',
+          {
+            title: 'curl POST',
+            code: `return await sh('curl -sS -X POST -d "a=1" ${url}');`,
+          },
           'gen-post',
         ]),
         textStep('general done'),
@@ -1556,25 +1556,27 @@ test('subagent file edits propagate to agent.tool and parent tool.finished', asy
         task: 'Update auth.ts and create notes.txt',
       }),
       callsStep([
-        'edit_file',
+        'run_script',
         {
-          path: 'auth.ts',
-          old_string: 'export function login() {}',
-          new_string: 'export function login() { return true; }',
+          title: 'edit auth.ts',
+          code: "await fs.edit('auth.ts', 'export function login() {}', 'export function login() { return true; }');",
         },
         'sub-1',
       ]),
       callsStep([
-        'multi_edit',
+        'run_script',
         {
-          path: 'auth.ts',
-          edits: [{old_string: 'return true;', new_string: 'return 1;'}],
+          title: 'multiEdit auth.ts',
+          code: "await fs.multiEdit('auth.ts', [{old_string: 'return true;', new_string: 'return 1;'}]);",
         },
         'sub-2',
       ]),
       callsStep([
-        'write_file',
-        {path: 'notes.txt', content: 'line 1\nline 2\n'},
+        'run_script',
+        {
+          title: 'write notes.txt',
+          code: "await fs.write('notes.txt', 'line 1\\nline 2\\n');",
+        },
         'sub-3',
       ]),
       textStep('Updated auth.ts and created notes.txt.'),
@@ -1642,7 +1644,7 @@ await fs.write('created.txt', 'a\\nb\\nc\\n');`,
     ],
     undefined,
     undefined,
-    {fullAgents: true, policy: 'yolo', scriptMode: true},
+    {fullAgents: true, policy: 'yolo'},
   );
 
   await session.handle({type: 'session.message', text: 'run script edits'});
@@ -1674,8 +1676,11 @@ test('stopped subagent still reports fileEdits it made before stopping', async (
         task: 'Edit auth.ts',
       }),
       callsStep([
-        'write_file',
-        {path: 'partial.txt', content: 'hello\n'},
+        'run_script',
+        {
+          title: 'write partial.txt',
+          code: "await fs.write('partial.txt', 'hello\\n');",
+        },
         'sub-1',
       ]),
       textStep('Parent saw step limit.'),

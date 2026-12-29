@@ -44,6 +44,12 @@ export type Grouped =
       id: string;
       items: {approval: ApprovalItem; call?: ToolItem}[];
     }
+  /** Several pending approvals waiting at the same time, shown in one compact card instead of stacked cards. */
+  | {
+      kind: 'approvals';
+      id: string;
+      items: ApprovalItem[];
+    }
   /** In a bot's conversation: another bot it handed work to, shown as who it asked (see `bot-turns.ts`). */
   | {
       kind: 'asked-bot';
@@ -314,7 +320,8 @@ export function groupActivity(items: Item[]): Grouped[] {
 
   const out: Grouped[] = [];
 
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
     if (
       item.kind === 'turn-end' ||
       (item.kind === 'assistant' && !item.text.trim()) ||
@@ -365,6 +372,29 @@ export function groupActivity(items: Item[]): Grouped[] {
       continue;
     }
 
+    // Keep a contiguous run of 2+ batchable approvals together in one stable card as long as
+    // at least one item in the run is still pending, so answering a single row doesn't make it
+    // vanish, shift the remaining rows, or morph the card mid-triage.
+    if (isBatchableApproval(item)) {
+      let end = i + 1;
+      while (end < items.length && isBatchableApproval(items[end]!)) end++;
+
+      if (end - i >= 2) {
+        const run = items.slice(i, end) as ApprovalItem[];
+
+        if (run.some(a => a.status === 'pending')) {
+          out.push({
+            kind: 'approvals',
+            id: `approvals-${run[0]!.id}`,
+            items: run,
+          });
+
+          i = end - 1;
+          continue;
+        }
+      }
+    }
+
     const quiet =
       item.kind === 'tool' ||
       (item.kind === 'approval' && item.status !== 'pending' && !item.expired);
@@ -395,6 +425,17 @@ export function groupActivity(items: Item[]): Grouped[] {
   }
 
   return out;
+}
+
+/** Standard approvals (excluding follow-up reply cards and expired ones) that can sit together in a batch card. */
+function isBatchableApproval(item: Item | Grouped): item is ApprovalItem {
+  return (
+    item.kind === 'approval' &&
+    !item.expired &&
+    item.action.kind !== 'app' &&
+    item.action.kind !== 'question' &&
+    !(item.action.kind === 'mcp' && item.action.followReply)
+  );
 }
 
 /** Whether the background command a wait or stop acted on was started by one of these calls. */
@@ -510,7 +551,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
   [APP_TOOLS.worktree]: 'checked worktrees',
-  [APP_TOOLS.project]: 'checked workspaces',
+  [APP_TOOLS.workspace]: 'checked workspaces',
   [APP_TOOLS.thread]: 'checked threads',
   // Their names before the renames, so older threads still read the same.
   loop_mcp: 'checked MCP servers',

@@ -2,19 +2,27 @@ import type {
   KeepAwakeMode,
   KeepAwakeState,
 } from '@n8n-werk/protocol/host-api/ipc';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {ThreadSummary, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
-  ClockIcon,
+  ChevronUpIcon,
   MessagesSquareIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
   NotebookTextIcon,
   PanelLeftIcon,
+  PinIcon,
+  PinOffIcon,
 } from 'lucide-react';
-import {type ComponentProps, memo, type ReactNode} from 'react';
+import {
+  type ComponentProps,
+  memo,
+  type ReactNode,
+  useMemo,
+  useState,
+} from 'react';
 
 import {
   BrainIcon,
@@ -46,7 +54,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
-import {Switch} from '@/components/ui/switch';
 import {
   Tooltip,
   TooltipContent,
@@ -57,11 +64,21 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
-import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
-import {ProjectTile} from '@/features/projects';
+import {
+  isModEnabledForWorkspace,
+  ModBoundary,
+  modIcon,
+  useModUiContext,
+} from '@/features/mods';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
+import {loadBotsOpen} from '@/features/sidebar/bots-open';
+import {
+  clearWorkspaceRailClick,
+  recordWorkspaceRailClick,
+} from '@/features/sidebar/rail-click';
+import {ProjectTile} from '@/features/workspaces';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
 import {useStableCallback} from '@/lib/hooks';
@@ -69,10 +86,20 @@ import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
-import {useRailBots} from '@/lib/rail-bots';
+import {platformUi} from '@/lib/platform';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {useRailScratchpad} from '@/lib/rail-scratchpad';
+import {
+  RAIL_LABELED_VISIBLE_CAP,
+  RAIL_MIN_UNPINNED,
+  RAIL_VISIBLE_CAP,
+  partitionRailWorkspaces,
+  reorderPinnedWorkspace,
+  toggleWorkspacePin,
+  usePinnedWorkspaces,
+} from '@/lib/rail-workspaces';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {RailAccountButton} from './rail-account';
@@ -81,7 +108,7 @@ import {RailAccountButton} from './rail-account';
 export type RailView =
   | {kind: 'home'}
   | {kind: 'bots'}
-  | {kind: 'project'; projectId: string}
+  | {kind: 'workspace'; workspaceId: string}
   | {kind: 'todos'}
   | {kind: 'memory'}
   | {kind: 'scratchpad'}
@@ -89,8 +116,8 @@ export type RailView =
   | {kind: 'mod'; modId: string; pageId: string}
   | {kind: 'none'};
 
-const moveProject = (id: string, index: number) =>
-  void host.moveProject(id, index);
+const moveWorkspace = (id: string, index: number) =>
+  host.moveWorkspace(id, index);
 
 /** Above this many workspaces, only the icons in view (plus overscan) mount in the rail. */
 const VIRTUALIZE_RAIL_OVER = 40;
@@ -101,7 +128,9 @@ const RAIL_LABELED_ROW_HEIGHT = 72;
 
 interface AppRailProps {
   view: RailView;
-  projects: readonly Project[];
+  projects: readonly Workspace[];
+  /** Full host workspace list (including hidden bot workspaces) so reorder indexes stay aligned. */
+  allProjects?: readonly Workspace[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
   /** True when the workspace thread list is capped, so project-wide actions must query the host. */
@@ -117,10 +146,10 @@ interface AppRailProps {
   onBots: () => void;
   onProject: (id: string) => void;
   onNewProject: () => void;
-  onNewThreadInProject: (project: Project) => void;
-  onOpenProjectOverview: (project: Project) => void;
-  onOpenProjectBoard: (project: Project) => void;
-  onEditProject: (project: Project) => void;
+  onNewThreadInProject: (project: Workspace) => void;
+  onOpenProjectOverview: (project: Workspace) => void;
+  onOpenWorkspaceBoard: (project: Workspace) => void;
+  onEditProject: (project: Workspace) => void;
   onTodos: () => void;
   onMemory: () => void;
   onScratchpad: () => void;
@@ -143,7 +172,7 @@ export function AppRail(props: AppRailProps): ReactNode {
   const onNewProject = useStableCallback(props.onNewProject);
   const onNewThreadInProject = useStableCallback(props.onNewThreadInProject);
   const onOpenProjectOverview = useStableCallback(props.onOpenProjectOverview);
-  const onOpenProjectBoard = useStableCallback(props.onOpenProjectBoard);
+  const onOpenWorkspaceBoard = useStableCallback(props.onOpenWorkspaceBoard);
   const onEditProject = useStableCallback(props.onEditProject);
   const onTodos = useStableCallback(props.onTodos);
   const onMemory = useStableCallback(props.onMemory);
@@ -163,7 +192,7 @@ export function AppRail(props: AppRailProps): ReactNode {
       onNewProject={onNewProject}
       onNewThreadInProject={onNewThreadInProject}
       onOpenProjectOverview={onOpenProjectOverview}
-      onOpenProjectBoard={onOpenProjectBoard}
+      onOpenWorkspaceBoard={onOpenWorkspaceBoard}
       onEditProject={onEditProject}
       onTodos={onTodos}
       onMemory={onMemory}
@@ -177,8 +206,8 @@ export function AppRail(props: AppRailProps): ReactNode {
 
 /** What a view marks as current, as text: the app makes the view anew on each render, so it's compared by this. */
 const viewKey = (view: RailView) =>
-  view.kind === 'project'
-    ? `project:${view.projectId}`
+  view.kind === 'workspace'
+    ? `project:${view.workspaceId}`
     : view.kind === 'mod'
       ? `mod:${view.modId}:${view.pageId}`
       : view.kind;
@@ -204,6 +233,7 @@ function sameRail(a: AppRailProps, b: AppRailProps): boolean {
 const Rail = memo(function Rail({
   view,
   projects,
+  allProjects,
   threadsByProject,
   threadsTruncated = false,
   botsNeed = null,
@@ -216,7 +246,7 @@ const Rail = memo(function Rail({
   onNewProject,
   onNewThreadInProject,
   onOpenProjectOverview,
-  onOpenProjectBoard,
+  onOpenWorkspaceBoard,
   onEditProject,
   onTodos,
   onMemory,
@@ -226,9 +256,12 @@ const Rail = memo(function Rail({
   onOpenModRail,
 }: AppRailProps) {
   const share = useBranding() === 'share';
-  const {snapshot: modUi} = useModUiContext();
+  const {snapshot: modUi, activeWorkspaceId} = useModUiContext();
+  const visibleModRailPages = modUi.railPages.filter(page =>
+    isModEnabledForWorkspace(modUi, page.modId, activeWorkspaceId),
+  );
+
   const showNames = useRailNames();
-  const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
   const toggleNamesLabel = showNames
     ? 'Hide workspace names'
@@ -236,48 +269,164 @@ const Rail = memo(function Rail({
 
   const toggleNames = () => setRailNames(!showNames);
   const iconSize = 17;
+  const tileSize = 28;
   const boardOn = useFeatureFlag('board');
   const todosOn = useFeatureFlag('todos');
-  // Projects reorder by dragging their icons, as they did in the sidebar; Alt+Shift+Up/Down on a focused one too.
-  const sort = useProjectSort(
-    projects.map(p => p.id),
-    moveProject,
+  const pinnedIds = usePinnedWorkspaces();
+  const [expanded, setExpanded] = useState(false);
+  const activeProjectId = view.kind === 'workspace' ? view.workspaceId : null;
+
+  const {
+    pinned,
+    ordered,
+    visibleUnpinned,
+    hiddenUnpinned,
+    promotedActiveId,
+    hasOverflow,
+  } = useMemo(
+    () =>
+      partitionRailWorkspaces(projects, pinnedIds, {
+        expanded,
+        activeProjectId,
+        visibleCap: showNames ? RAIL_LABELED_VISIBLE_CAP : RAIL_VISIBLE_CAP,
+        minUnpinned: showNames ? 1 : RAIL_MIN_UNPINNED,
+      }),
+    [projects, pinnedIds, expanded, activeProjectId, showNames],
+  );
+
+  const isExpanded = hasOverflow && expanded;
+  if (expanded && !hasOverflow) setExpanded(false);
+
+  const shortcutById = useMemo(() => {
+    const map = new Map<string, string>();
+    ordered.slice(0, 9).forEach((p, i) => {
+      const hint = shortcutHint('pick-workspace', String(i + 1));
+      if (hint) map.set(p.id, hint);
+    });
+
+    return map;
+  }, [ordered]);
+
+  const overflowNeed = useMemo(() => {
+    if (hiddenUnpinned.length === 0) return null;
+    const perProject: {
+      name: string;
+      need: NonNullable<ReturnType<typeof sideNeed>>;
+    }[] = [];
+
+    for (const p of hiddenUnpinned) {
+      const list = threadsByProject.get(p.id);
+      if (!list || list.length === 0) continue;
+      const n = sideNeed(list);
+      if (n) perProject.push({name: p.name, need: n});
+    }
+
+    if (perProject.length === 0) return null;
+
+    // Surface actionable states (waiting / failed / interrupted) ahead of passive running activity.
+    const priority = (text: string) => {
+      if (
+        text.includes('approval') ||
+        text.includes('question') ||
+        text.includes('input') ||
+        text.includes('waiting')
+      )
+        return 0;
+      if (
+        text.includes('failed') ||
+        text.includes('interrupted') ||
+        text.includes('error')
+      )
+        return 1;
+      if (text.includes('working') || text.includes('running')) return 2;
+
+      return 3;
+    };
+
+    perProject.sort((a, b) => priority(a.need.text) - priority(b.need.text));
+    const top = perProject[0]!;
+    const text =
+      perProject.length === 1
+        ? `${top.name} · ${top.need.text}`
+        : `${top.name} (${top.need.text}) +${perProject.length - 1} more`;
+
+    return {dot: top.need.dot, text};
+  }, [hiddenUnpinned, threadsByProject]);
+
+  const sortableUnpinned = promotedActiveId
+    ? visibleUnpinned.filter(p => p.id !== promotedActiveId)
+    : visibleUnpinned;
+
+  const moveUnpinnedProject = (id: string, targetVisibleIndex: number) => {
+    const target = sortableUnpinned[targetVisibleIndex];
+    if (!target) return;
+    const hostList = allProjects ?? projects;
+    const hostIndex = hostList.findIndex(p => p.id === target.id);
+    if (hostIndex !== -1) return moveWorkspace(id, hostIndex);
+  };
+
+  const pinnedIdsVisible = pinned.map(p => p.id);
+  const knownProjectIds = new Set(projects.map(p => p.id));
+
+  // Workspaces reorder by dragging their icons within their group; Alt+Shift+Up/Down on a focused one too.
+  const pinnedSort = useProjectSort(pinnedIdsVisible, (id, index) =>
+    reorderPinnedWorkspace(id, index, pinnedIds, knownProjectIds),
+  );
+
+  const unpinnedSort = useProjectSort(
+    sortableUnpinned.map(p => p.id),
+    moveUnpinnedProject,
   );
 
   const byId = new Map(projects.map(p => [p.id, p]));
-  const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
-  const virtualize = sort.order.length > VIRTUALIZE_RAIL_OVER;
-  const virtualRows = virtualize
-    ? sort.order.map((id, index) => ({id, index}))
-    : null;
+  const {fileManager} = platformUi(host.platform);
+  const virtualize = unpinnedSort.order.length > VIRTUALIZE_RAIL_OVER;
+  const virtualRows = virtualize ? unpinnedSort.order.map(id => ({id})) : null;
 
-  const renderProjectItem = (id: string, index: number) => {
+  const renderProjectItem = (
+    id: string,
+    isPinned: boolean,
+    groupSort: typeof pinnedSort | null,
+  ) => {
     const p = byId.get(id);
     if (!p) return null;
-    const shortcut =
-      index < 9 ? shortcutHint('pick-workspace', String(index + 1)) : undefined;
+    const shortcut = shortcutById.get(id);
 
     const threads = threadsByProject.get(id) ?? [];
     const threadIds = threads.map(t => t.id);
     const need = sideNeed(threads);
-    const active = view.kind === 'project' && view.projectId === id;
+    const active = view.kind === 'workspace' && view.workspaceId === id;
     const hasLocalFolder =
       Boolean(local()) && p.sources.some(s => s.kind === 'folder');
 
     return (
       <div
         key={id}
-        ref={sort.ref(id)}
-        style={sort.styleFor(id)}
+        ref={groupSort?.ref(id)}
+        style={groupSort?.styleFor(id)}
         className="relative"
-        onPointerDown={e => {
-          if (e.button === 0) sort.onPointerDown(id, e);
-        }}
-        onKeyDown={e => {
-          if (!isShortcut('reorder-item', e)) return;
-          e.preventDefault();
-          sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-        }}
+        onPointerDown={
+          groupSort
+            ? e => {
+                // Ignore clicks inside the portaled context menu so pressing menu items never starts a drag.
+                if (
+                  e.button === 0 &&
+                  e.currentTarget.contains(e.target as Node | null)
+                ) {
+                  groupSort.onPointerDown(id, e);
+                }
+              }
+            : undefined
+        }
+        onKeyDown={
+          groupSort
+            ? e => {
+                if (!isShortcut('reorder-item', e)) return;
+                e.preventDefault();
+                groupSort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
+              }
+            : undefined
+        }
       >
         {active && !showNames && <ActiveBar />}
         <ContextMenu>
@@ -289,17 +438,30 @@ const Rail = memo(function Rail({
                 shortcut={shortcut}
                 status={need?.text}
                 active={active}
+                pinned={isPinned}
                 tile
-                onClick={() => onProject(id)}
+                onClick={() => {
+                  recordWorkspaceRailClick({
+                    workspaceId: id,
+                    alreadyActive: active,
+                    botsExpanded: loadBotsOpen(),
+                  });
+
+                  onProject(id);
+                }}
                 dot={need?.dot ?? null}
               >
-                <ProjectTile icon={p.icon} size={28} active={active} />
+                <ProjectTile icon={p.icon} size={tileSize} active={active} />
               </RailButton>
             }
           />
           <ContextMenuContent className="min-w-48">
             <ContextMenuGroup>
               <ContextMenuLabel>{p.name}</ContextMenuLabel>
+              <ContextMenuItem onClick={() => toggleWorkspacePin(p.id)}>
+                {isPinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />}
+                {isPinned ? 'Unpin from top' : 'Pin to top'}
+              </ContextMenuItem>
               <ContextMenuItem onClick={() => onNewThreadInProject(p)}>
                 <ComposeIcon size={13} />
                 New thread
@@ -309,7 +471,7 @@ const Rail = memo(function Rail({
                 Open overview
               </ContextMenuItem>
               {boardOn && (
-                <ContextMenuItem onClick={() => onOpenProjectBoard(p)}>
+                <ContextMenuItem onClick={() => onOpenWorkspaceBoard(p)}>
                   <Columns3Icon size={13} />
                   Open board
                 </ContextMenuItem>
@@ -325,7 +487,10 @@ const Rail = memo(function Rail({
                 <ContextMenuItem
                   onClick={() =>
                     void local()
-                      ?.openPlace({projectId: p.id, worktreeId: null}, 'reveal')
+                      ?.openPlace(
+                        {workspaceId: p.id, worktreeId: null},
+                        'reveal',
+                      )
                       .catch((err: unknown) =>
                         notify(ipcErrorMessage(err), 'error'),
                       )
@@ -350,7 +515,7 @@ const Rail = memo(function Rail({
                       let offset = 0;
 
                       for (;;) {
-                        const page = await host.listProjectThreads(p.id, {
+                        const page = await host.listWorkspaceThreads(p.id, {
                           limit: 1000,
                           offset,
                         });
@@ -395,7 +560,7 @@ const Rail = memo(function Rail({
                     `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
                   )
                 ) {
-                  void host.deleteProject(p.id);
+                  void host.deleteWorkspace(p.id);
                 }
               }}
             >
@@ -442,47 +607,84 @@ const Rail = memo(function Rail({
               : 'pb-1',
           )}
         >
-          {showBots && (
-            <div className="relative">
-              {view.kind === 'bots' && !showNames && <ActiveBar />}
-              <RailButton
-                label="Bots"
-                caption="Bots"
-                showLabel={showNames}
-                status={botsNeed?.text}
-                active={view.kind === 'bots'}
-                onClick={onBots}
-                dot={botsNeed?.dot ?? null}
-              >
-                <BotIcon size={iconSize} />
-              </RailButton>
-            </div>
-          )}
+          <div className="relative">
+            {view.kind === 'bots' && !showNames && <ActiveBar />}
+            <RailButton
+              label="Bots"
+              caption="Bots"
+              showLabel={showNames}
+              status={botsNeed?.text}
+              active={view.kind === 'bots'}
+              onClick={() => {
+                clearWorkspaceRailClick();
+                telemetry.track('rail_item_clicked', {
+                  item: 'bots',
+                  already_active: view.kind === 'bots',
+                });
+
+                onBots();
+              }}
+              dot={botsNeed?.dot ?? null}
+            >
+              <BotIcon size={iconSize} />
+            </RailButton>
+          </div>
           <div className="relative">
             {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
-              label={showBots ? 'Threads' : 'Recent threads'}
-              caption={showBots ? 'Threads' : 'Recent'}
+              label="Threads"
+              caption="Threads"
               showLabel={showNames}
               active={view.kind === 'home'}
-              onClick={onHome}
+              onClick={() => {
+                clearWorkspaceRailClick();
+                telemetry.track('rail_item_clicked', {
+                  item: 'home',
+                  already_active: view.kind === 'home',
+                });
+
+                onHome();
+              }}
             >
-              {showBots ? (
-                <MessagesSquareIcon size={iconSize} />
-              ) : (
-                <ClockIcon size={iconSize} />
-              )}
+              <MessagesSquareIcon size={iconSize} />
             </RailButton>
           </div>
           <span
             aria-hidden
             className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
           />
+          {pinnedSort.order.length > 0 && (
+            <div
+              className={cn(
+                'relative flex flex-col',
+                'items-center gap-1',
+                pinnedSort.dragging && '[&_*]:pointer-events-none',
+              )}
+            >
+              {pinnedSort.order.map(id =>
+                renderProjectItem(id, true, pinnedSort),
+              )}
+            </div>
+          )}
+          {pinnedSort.order.length > 0 && visibleUnpinned.length > 0 && (
+            <span
+              aria-hidden
+              title="Pinned above"
+              className={cn(
+                'my-1 flex shrink-0 items-center justify-center gap-1 select-none',
+                showNames ? 'w-12' : 'w-6',
+              )}
+            >
+              <span className="h-px flex-1 bg-hairline-soft" />
+              <PinIcon size={9} className="shrink-0 text-muted-soft/80" />
+              <span className="h-px flex-1 bg-hairline-soft" />
+            </span>
+          )}
           {virtualRows ? (
             <div
               className={cn(
                 'relative w-full',
-                sort.dragging && '[&_*]:pointer-events-none',
+                unpinnedSort.dragging && '[&_*]:pointer-events-none',
               )}
             >
               <VirtualRows
@@ -493,28 +695,73 @@ const Rail = memo(function Rail({
                 rowKey={r => r.id}
                 renderRow={r => (
                   <div className="flex justify-center">
-                    {renderProjectItem(r.id, r.index)}
+                    {renderProjectItem(r.id, false, unpinnedSort)}
                   </div>
                 )}
               />
             </div>
           ) : (
-            <div
-              className={cn(
-                'relative flex flex-col',
-                'items-center gap-1',
-                sort.dragging && '[&_*]:pointer-events-none',
-              )}
+            unpinnedSort.order.length > 0 && (
+              <div
+                className={cn(
+                  'relative flex flex-col',
+                  'items-center gap-1',
+                  unpinnedSort.dragging && '[&_*]:pointer-events-none',
+                )}
+              >
+                {unpinnedSort.order.map(id =>
+                  renderProjectItem(id, false, unpinnedSort),
+                )}
+              </div>
+            )
+          )}
+          {promotedActiveId && renderProjectItem(promotedActiveId, false, null)}
+          {hasOverflow && (
+            <RailButton
+              label={
+                isExpanded
+                  ? 'Show fewer workspaces'
+                  : `Show ${hiddenUnpinned.length} more workspace${hiddenUnpinned.length === 1 ? '' : 's'}`
+              }
+              caption={isExpanded ? 'Show less' : 'Show more'}
+              showLabel={showNames}
+              status={isExpanded ? undefined : overflowNeed?.text}
+              active={false}
+              aria-expanded={isExpanded}
+              tile
+              dot={isExpanded ? null : (overflowNeed?.dot ?? null)}
+              onClick={() => {
+                telemetry.track('rail_item_clicked', {item: 'overflow'});
+                setExpanded(prev => !prev);
+              }}
             >
-              {sort.order.map((id, index) => renderProjectItem(id, index))}
-            </div>
+              <OverflowTile size={tileSize}>
+                {isExpanded ? (
+                  <ChevronUpIcon size={14} />
+                ) : (
+                  <span className="text-[11px] leading-none font-medium whitespace-nowrap tabular-nums">
+                    {hiddenUnpinned.length > 99
+                      ? '99+'
+                      : `+${hiddenUnpinned.length}`}
+                  </span>
+                )}
+              </OverflowTile>
+            </RailButton>
           )}
           <RailButton
             label="New workspace"
             caption="New"
             showLabel={showNames}
             active={creatingProject}
-            onClick={onNewProject}
+            onClick={() => {
+              clearWorkspaceRailClick();
+              telemetry.track('rail_item_clicked', {
+                item: 'new_workspace',
+                already_active: creatingProject,
+              });
+
+              onNewProject();
+            }}
           >
             <PlusIcon size={16} />
           </RailButton>
@@ -530,7 +777,15 @@ const Rail = memo(function Rail({
                   : undefined
               }
               active={view.kind === 'todos'}
-              onClick={onTodos}
+              onClick={() => {
+                clearWorkspaceRailClick();
+                telemetry.track('rail_item_clicked', {
+                  item: 'todos',
+                  already_active: view.kind === 'todos',
+                });
+
+                onTodos();
+              }}
               dot={todosPending ? NEED_DOT.waiting : null}
             >
               <svg
@@ -567,7 +822,15 @@ const Rail = memo(function Rail({
             active={view.kind === 'memory'}
             onPointerEnter={MemoryPage.preload}
             onFocus={MemoryPage.preload}
-            onClick={onMemory}
+            onClick={() => {
+              clearWorkspaceRailClick();
+              telemetry.track('rail_item_clicked', {
+                item: 'memory',
+                already_active: view.kind === 'memory',
+              });
+
+              onMemory();
+            }}
             dot={memorySuggestions ? NEED_DOT.waiting : null}
           >
             <BrainIcon size={iconSize} />
@@ -579,12 +842,20 @@ const Rail = memo(function Rail({
               active={view.kind === 'scratchpad'}
               onPointerEnter={ScratchpadPage.preload}
               onFocus={ScratchpadPage.preload}
-              onClick={onScratchpad}
+              onClick={() => {
+                clearWorkspaceRailClick();
+                telemetry.track('rail_item_clicked', {
+                  item: 'scratchpad',
+                  already_active: view.kind === 'scratchpad',
+                });
+
+                onScratchpad();
+              }}
             >
               <NotebookTextIcon size={iconSize} />
             </RailButton>
           )}
-          {modUi.railPages.map(page => {
+          {visibleModRailPages.map(page => {
             const Icon = modIcon(page.icon);
             const isActive =
               view.kind === 'mod' &&
@@ -608,7 +879,15 @@ const Rail = memo(function Rail({
                       ? NEED_DOT.waiting
                       : null
                   }
-                  onClick={() => onOpenModRail?.(page.modId, page.id)}
+                  onClick={() => {
+                    clearWorkspaceRailClick();
+                    telemetry.track('rail_item_clicked', {
+                      item: 'mod',
+                      already_active: isActive,
+                    });
+
+                    onOpenModRail?.(page.modId, page.id);
+                  }}
                 >
                   <Icon size={iconSize} />
                 </RailButton>
@@ -623,7 +902,15 @@ const Rail = memo(function Rail({
             active={view.kind === 'settings'}
             onPointerEnter={SettingsPage.preload}
             onFocus={SettingsPage.preload}
-            onClick={onSettings}
+            onClick={() => {
+              clearWorkspaceRailClick();
+              telemetry.track('rail_item_clicked', {
+                item: 'settings',
+                already_active: view.kind === 'settings',
+              });
+
+              onSettings();
+            }}
           >
             <SettingsIcon size={iconSize} />
           </RailButton>
@@ -641,14 +928,11 @@ const Rail = memo(function Rail({
 }, sameRail);
 
 /** What the coffee button's tooltip says under its name. */
-function keepAwakeStatus({mode, keepDisplay, active}: KeepAwakeState): string {
+function keepAwakeStatus({mode, active}: KeepAwakeState): string {
   if (mode === 'off') return 'Off';
-  const screen = keepDisplay ? ' · screen on' : '';
-  if (mode === 'always') return `Always on${screen}`;
+  if (mode === 'always') return 'Always on';
 
-  return active
-    ? `Awake now: an agent is working${screen}`
-    : `On while agents work${screen}`;
+  return active ? 'Awake now: an agent is working' : 'On while agents work';
 }
 
 /**
@@ -666,7 +950,11 @@ function KeepAwakeButton({
   if (!keepAwake) return null;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={open => {
+        if (open) telemetry.track('rail_item_clicked', {item: 'keep_awake'});
+      }}
+    >
       <DropdownMenuTrigger
         render={
           <RailButton
@@ -732,33 +1020,35 @@ function KeepAwakeButton({
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
         </div>
-        <label
-          className={cn(
-            'flex items-center justify-between gap-3 border-t border-hairline-soft bg-surface-card px-3 py-2',
-            keepAwake.mode === 'off'
-              ? 'cursor-not-allowed opacity-55'
-              : 'cursor-pointer',
-          )}
-        >
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-[12px] leading-tight font-medium text-ink">
-              Keep screen on
-            </span>
-            <span className="type-caption text-muted-soft">
-              {keepAwake.mode !== 'off' && keepAwake.keepDisplay
-                ? 'Screen stays on and unlocked.'
-                : 'Screen still turns off and locks.'}
-            </span>
-          </span>
-          <Switch
-            checked={keepAwake.keepDisplay}
-            disabled={keepAwake.mode === 'off'}
-            onCheckedChange={keepDisplay => setKeepAwake({keepDisplay})}
-            aria-label="Keep screen on"
-          />
-        </label>
+        <div className="border-t border-hairline-soft bg-surface-card px-3 py-1.5 type-caption text-muted-soft">
+          Screen stays on and unlocked while awake.
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Matches ProjectTile's 28×28 size, 8px radius, hairline inset border, and surface fill for "+N" and collapse tiles. */
+function OverflowTile({
+  size = 28,
+  children,
+}: {
+  size?: number;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex shrink-0 items-center justify-center bg-surface text-muted-ink transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) group-hover/rail-item:text-ink"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.28),
+        boxShadow: 'inset 0 0 0 1px var(--color-hairline), var(--shadow-sm)',
+      }}
+    >
+      {children}
+    </span>
   );
 }
 
@@ -785,6 +1075,7 @@ function RailButton({
   status,
   shortcut,
   dot,
+  pinned = false,
   cutout = false,
   children,
   className,
@@ -803,11 +1094,15 @@ function RailButton({
   shortcut?: string;
   /** One of NEED_DOT's classes, drawn in the top right corner. */
   dot?: string | null;
+  /** Shows a subtle pin icon next to the workspace name in the tooltip. */
+  pinned?: boolean;
   /** Rings the dot in the floor's colour, a gap that sets it apart from an icon that reaches the corner, like a bot's face. */
   cutout?: boolean;
   children: ReactNode;
 }) {
-  const ariaLabel = status ? `${label} · ${status}` : label;
+  const ariaLabel = [label, pinned ? 'pinned' : null, status]
+    .filter(Boolean)
+    .join(' · ');
 
   // With a caption the whole item is the target, so the icon's square reacts to hovering either part.
   const hover = showLabel
@@ -863,7 +1158,7 @@ function RailButton({
                     'group/rail-item flex w-16 shrink-0 flex-col items-center gap-1 rounded-[9px] pb-0.5',
                     focus,
                   )
-                : cn(base, square, focus),
+                : cn('group/rail-item', base, square, focus),
               className,
             )}
             {...props}
@@ -900,6 +1195,7 @@ function RailButton({
         shortcut={shortcut}
         status={status}
         dot={dot}
+        pinned={pinned}
       />
     </Tooltip>
   );
@@ -911,11 +1207,13 @@ function RailTooltip({
   shortcut,
   status,
   dot,
+  pinned = false,
 }: {
   label?: string;
   shortcut?: string;
   status?: string;
   dot?: string | null;
+  pinned?: boolean;
 }) {
   if (!label && !shortcut && !status) return null;
 
@@ -927,7 +1225,14 @@ function RailTooltip({
     >
       {(label || shortcut) && (
         <div className="flex items-center gap-2">
-          {label && <span>{label}</span>}
+          {(label || pinned) && (
+            <span className="inline-flex items-center gap-1.5">
+              {label && <span>{label}</span>}
+              {pinned && (
+                <PinIcon size={10} className="shrink-0 text-muted-soft" />
+              )}
+            </span>
+          )}
           {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
         </div>
       )}

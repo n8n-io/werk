@@ -4,10 +4,7 @@ import {
   ChevronRightIcon,
   ChevronsDownUpIcon,
   EllipsisIcon,
-  FileIcon,
   FilePlusIcon,
-  FolderIcon,
-  FolderOpenIcon,
   PlusIcon,
   RotateCwIcon,
 } from 'lucide-react';
@@ -23,6 +20,7 @@ import {
 } from 'react';
 
 import {isBoolean, useStoredState} from '@/app/use-stored-state';
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {PanelAction, PanelEmpty, PanelHeader} from '@/components/panel-header';
 import {scrollRowIntoView} from '@/components/scroll-row-into-view';
 import {
@@ -378,7 +376,7 @@ export function ProjectTree({
   useEffect(() => {
     if ((files && watch !== 'off') || !active || searching) return;
     const id = setInterval(() => {
-      if (editing) return;
+      if (editing || document.hidden) return;
       load(rootDir);
       for (const dir of expanded) load(dir);
     }, POLL_MS);
@@ -742,14 +740,19 @@ export function ProjectTree({
       );
 
     if ('editing' in row) {
-      const Icon = row.editing === 'new-folder' ? FolderIcon : FileIcon;
+      const isDir = row.editing === 'new-folder';
 
       return (
         <div
           style={{paddingLeft: 8 + row.depth * 12}}
           className="flex h-full items-center gap-1.5 pr-2"
         >
-          <Icon size={14} className="ml-[18px] shrink-0 text-muted-ink" />
+          <FileThemeIcon
+            name={draft.trim() || (isDir ? 'folder' : 'file')}
+            dir={isDir}
+            size={14}
+            className="ml-[18px]"
+          />
           {editInput}
         </div>
       );
@@ -764,15 +767,13 @@ export function ProjectTree({
           style={{paddingLeft: 8 + depth * 12}}
           className="flex h-full items-center gap-1.5 pr-2"
         >
-          {e.dir ? (
-            open ? (
-              <FolderOpenIcon size={14} className="shrink-0 text-muted-ink" />
-            ) : (
-              <FolderIcon size={14} className="shrink-0 text-muted-ink" />
-            )
-          ) : (
-            <FileIcon size={14} className="ml-[18px] shrink-0 text-muted-ink" />
-          )}
+          <FileThemeIcon
+            name={draft.trim() || e.name}
+            dir={e.dir}
+            open={open}
+            size={14}
+            className={e.dir ? undefined : 'ml-[18px]'}
+          />
           {editInput}
         </div>
       );
@@ -847,20 +848,10 @@ export function ProjectTree({
                     open && 'rotate-90',
                   )}
                 />
-                {open ? (
-                  <FolderOpenIcon
-                    size={14}
-                    className="shrink-0 text-muted-ink"
-                  />
-                ) : (
-                  <FolderIcon size={14} className="shrink-0 text-muted-ink" />
-                )}
+                <FileThemeIcon name={e.name} dir open={open} size={14} />
               </>
             ) : (
-              <FileIcon
-                size={14}
-                className="ml-[18px] shrink-0 text-muted-ink"
-              />
+              <FileThemeIcon name={e.name} size={14} className="ml-[18px]" />
             )}
             <span className="min-w-0 flex-1 truncate">{e.name}</span>
           </ContextMenuTrigger>
@@ -890,7 +881,7 @@ export function ProjectTree({
         </ContextMenu>
         {/* A folder's own New file, shown on hover or when its row has keyboard focus. */}
         {e.dir && onCreate && (
-          <span className="absolute inset-y-0 right-1 hidden items-center group-hover/tree:flex group-has-[:focus-visible]/tree:flex">
+          <span className="absolute inset-y-0 right-1 hidden items-center group-hover/tree:flex [@media(hover:none)]:flex group-has-[:focus-visible]/tree:flex">
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -1107,7 +1098,11 @@ function NameField({
       style={{paddingLeft: 8 + depth * 12}}
       className="flex h-full items-center gap-1.5 pr-1"
     >
-      <FileIcon size={14} className="ml-[18px] shrink-0 text-muted-ink" />
+      <FileThemeIcon
+        name={value.trim() || 'file'}
+        size={14}
+        className="ml-[18px]"
+      />
       {/* Styled as a thread's title is when renamed in the sidebar. */}
       <Input
         autoFocus

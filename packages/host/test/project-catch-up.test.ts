@@ -35,7 +35,7 @@ function setup(cards: Record<string, unknown[]>) {
   const members = Object.keys(cards).map(id => ({
     id,
     worktreeId: 'linked',
-    projectId: 'p',
+    workspaceId: 'p',
     privateTo: '',
     updatedAt,
     unread: true,
@@ -55,7 +55,7 @@ function setup(cards: Record<string, unknown[]>) {
   const ctx = {
     settings: {featureFlag: (id: string) => id === 'projects'},
     store: {
-      project: () => ({
+      workspace: () => ({
         groups: [{id: 'g', worktreeIds: ['linked']}],
         worktrees: [{id: 'linked'}],
       }),
@@ -66,13 +66,10 @@ function setup(cards: Record<string, unknown[]>) {
     threads: {
       status: (id: string) => (cards[id] ? 'waiting' : 'idle'),
       peekEvents: async (id: string) => events(id),
-      runningEvents: events,
-      liveSession: (id: string) => ({
-        handle: async (msg: unknown) => {
-          if (id === 'failed') throw new Error('session lost');
-          sent.push(msg);
-        },
-      }),
+    },
+    tell: async (id: string, msg: unknown) => {
+      if (id === 'failed') throw new Error('session lost');
+      sent.push(msg);
     },
   } as unknown as AppContext;
 
@@ -173,7 +170,7 @@ it('discards superseded results and persists only the current sanitized outcome,
   const dir = await mkdtemp(join(tmpdir(), 'loop-outcomes-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const store = await WorkspaceStore.open(dir, dir);
-  const project = store.projects[0];
+  const project = store.workspaces[0];
   assert.ok(project);
   const {id} = store.createThread(project.id, 'Fix retries');
   const turn = (seq: number) =>
@@ -194,7 +191,7 @@ it('discards superseded results and persists only the current sanitized outcome,
     env: {},
     mcp: {},
     cloudHidden: () => false,
-    bots: {ofThread: () => false, ofProject: () => false},
+    bots: {ofThread: () => false, ofWorkspace: () => false},
     settings: {
       featureFlag: (id: string) => id === 'projects',
       secretValues: () => ['keep-secret'],
@@ -256,7 +253,7 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
   const {ThreadRegistry} = await import('../src/threads/thread-registry');
   const {testEnv} = await import('./host-env');
   const store = await WorkspaceStore.open(dir, dir);
-  const project = store.projects[0];
+  const project = store.workspaces[0];
   assert.ok(project);
   const {id} = store.createThread(project.id, 'Fix retries');
   const before = {
@@ -284,9 +281,13 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
   const emit = (event: object) =>
     (
       registry as unknown as {
-        onSessionEvent(id: string, event: CoreEvent): void;
+        live: Map<string, object>;
+        onSessionEvent(id: string, t: object, event: CoreEvent): void;
       }
-    ).onSessionEvent(id, {sessionId: id, ...event} as CoreEvent);
+    ).onSessionEvent(id, registry['live'].get(id)!, {
+      sessionId: id,
+      ...event,
+    } as CoreEvent);
 
   emit({type: 'turn.started', seq: 7, text: 'Too long to fit'});
   assert.deepEqual(store.thread(id)?.catchUp, {turn: 7});
@@ -302,27 +303,22 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
   await store.flush();
 });
 
-it('skips orchestrator threads for outcome generation but allows orchestrator-delegated children', async () => {
+it('records outcomes for the threads the user started, not for the ones a thread started', async () => {
   const ran: string[] = [];
+  const base = {workspaceId: 'p', placement: 'local', worktreeId: null};
   const threads = [
+    {...base, id: 'parent', title: 'Payments', updatedAt: 1},
     {
-      id: 'orch',
-      projectId: 'p',
-      orchestratorGroupId: 'g',
-      title: 'Payments orchestrator',
-      updatedAt: 1,
-    },
-    {
+      ...base,
       id: 'child',
-      projectId: 'p',
       worktreeId: 'w',
-      startedBy: 'orch',
+      startedBy: 'parent',
       title: 'Retry worker',
       updatedAt: 2,
     },
     {
+      ...base,
       id: 'sub-child',
-      projectId: 'p',
       worktreeId: 'w',
       startedBy: 'child',
       title: 'Sub-task',
@@ -337,11 +333,11 @@ it('skips orchestrator threads for outcome generation but allows orchestrator-de
       hostId: 'h',
       threads,
       thread: (id: string) => threads.find(t => t.id === id),
-      project: () => ({id: 'p'}),
+      workspace: () => ({id: 'p'}),
       refresh: () => {},
       updateThread: () => {},
     },
-    bots: {ofThread: () => undefined, ofProject: () => undefined},
+    bots: {ofThread: () => undefined, ofWorkspace: () => undefined},
     broadcastWorkspace: () => {},
     threads: {
       status: () => 'idle',
@@ -359,10 +355,93 @@ it('skips orchestrator threads for outcome generation but allows orchestrator-de
   } as unknown as AppContext;
 
   const recordOutcome = createThreadOutcomes(ctx);
-  recordOutcome('orch');
+  recordOutcome('parent');
   recordOutcome('child');
   recordOutcome('sub-child');
   await setImmediate();
   await setImmediate();
-  assert.deepEqual(ran, ['child']);
+  assert.deepEqual(ran, ['parent']);
+});
+
+it('records Catch Up outcomes for thread-started opening turns, not follow-up thread messages', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'loop-outcomes-started-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const store = await WorkspaceStore.open(dir, dir);
+  const project = store.workspaces[0];
+  assert.ok(project);
+  const detached = store.createThread(project.id, 'Detached worktree task');
+  const followUp = store.createThread(project.id, 'Follow-up message');
+
+  const eventsByThread: Record<string, CoreEvent[]> = {
+    [detached.id]: [
+      {
+        type: 'turn.started',
+        seq: 1,
+        text: 'Implement feature X',
+        intent: {
+          kind: 'thread',
+          threadId: 'parent',
+          title: 'Parent',
+          started: true,
+        },
+      } as CoreEvent,
+      {type: 'assistant.delta', text: 'Implemented feature X.'} as CoreEvent,
+      {type: 'turn.finished', status: 'completed'} as CoreEvent,
+    ],
+    [followUp.id]: [
+      {
+        type: 'turn.started',
+        seq: 1,
+        text: 'Also check Y',
+        intent: {kind: 'thread', threadId: 'parent', title: 'Parent'},
+      } as CoreEvent,
+      {type: 'assistant.delta', text: 'Checked Y.'} as CoreEvent,
+      {type: 'turn.finished', status: 'completed'} as CoreEvent,
+    ],
+  };
+
+  const ctx = {
+    store,
+    env: {},
+    mcp: {},
+    cloudHidden: () => false,
+    bots: {ofThread: () => false, ofWorkspace: () => false},
+    settings: {
+      featureFlag: (id: string) => id === 'projects',
+      secretValues: () => [],
+      promptSuggestions: true,
+      smallModel: {},
+    },
+    events: {push: () => {}},
+    threads: {
+      status: () => 'idle',
+      peekEvents: async (id: string) => eventsByThread[id] ?? [],
+    },
+  } as unknown as AppContext;
+
+  const prompts: string[] = [];
+  const request = createThreadOutcomes(ctx, async (_, __, prompt) => {
+    prompts.push(prompt);
+
+    return {
+      title: 'Feature X implemented',
+      detail: 'Done.',
+      kind: 'change',
+    };
+  });
+
+  request(detached.id);
+  request(followUp.id);
+  await setImmediate();
+  await setImmediate();
+
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Implement feature X/);
+  assert.equal(
+    store.thread(detached.id)?.catchUp?.outcome?.title,
+    'Feature X implemented',
+  );
+
+  assert.equal(store.thread(followUp.id)?.catchUp?.outcome, undefined);
+  await store.flush();
 });

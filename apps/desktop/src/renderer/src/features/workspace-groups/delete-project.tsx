@@ -22,11 +22,11 @@ function count(n: number, word: string) {
 }
 
 export function DeleteProject({
-  projectId,
+  workspaceId,
   groupId,
   onClose,
 }: {
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   onClose: () => void;
 }): ReactNode {
@@ -36,7 +36,7 @@ export function DeleteProject({
   useEffect(() => {
     let active = true;
     void host
-      .workspaceGroupImpact(projectId, groupId)
+      .workspaceGroupImpact(workspaceId, groupId)
       .then(result => {
         if (active) setImpact(result);
       })
@@ -47,16 +47,16 @@ export function DeleteProject({
     return () => {
       active = false;
     };
-  }, [projectId, groupId]);
+  }, [workspaceId, groupId]);
 
   async function remove() {
     if (!impact || busy || error) return;
     setBusy(true);
 
     try {
-      await host.deleteWorkspaceGroup(projectId, groupId, impact.revision);
-      forgetGroup(projectId, groupId);
-      viewState.set('linear.' + projectId + '.' + groupId, undefined);
+      await host.deleteWorkspaceGroup(workspaceId, groupId, impact.revision);
+      forgetGroup(workspaceId, groupId);
+      viewState.set('linear.' + workspaceId + '.' + groupId, undefined);
       onClose();
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -80,19 +80,20 @@ export function DeleteProject({
         </DialogHeader>
         {impact && (
           <div className="space-y-3 text-sm">
-            <p>
-              <strong>
-                {impact.worktrees > 0 &&
-                  count(impact.worktrees, 'worktree') + ' and '}
-                {count(impact.threads, 'thread')}
-              </strong>{' '}
-              will move to “No project”.
-            </p>
+            {/* An unused project holds nothing to move: its empty pinned thread goes with it. */}
+            {impact.worktrees + impact.threads > 0 && (
+              <p>
+                <strong>
+                  {impact.worktrees > 0 &&
+                    count(impact.worktrees, 'worktree') + ' and '}
+                  {count(impact.threads, 'thread')}
+                </strong>{' '}
+                will move to “No project”.
+              </p>
+            )}
             <p>
               Werk will remove {count(impact.links, 'task or project link')} and
               all project notes.
-              {impact.hasOrchestrator &&
-                ' Its Orchestrator conversations will be archived.'}
             </p>
             {impact.memories > 0 && (
               <p>

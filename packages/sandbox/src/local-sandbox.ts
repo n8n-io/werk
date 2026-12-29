@@ -4,11 +4,7 @@ import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import {
-  type BubblewrapFolders,
-  LINUX_HELP,
-  spawnBubblewrap,
-} from './bubblewrap.ts';
+import {LINUX_HELP, spawnBubblewrap} from './bubblewrap.ts';
 import {CappedBuffer} from './capped-buffer.ts';
 import {commandEnv} from './env.ts';
 import {
@@ -30,6 +26,11 @@ import type {
   RunResult,
   Sandbox,
 } from './types.ts';
+import {
+  spawnWindowsSandbox,
+  windowsSandboxAvailable,
+} from './windows-sandbox.ts';
+import {prepareWindowsShellCommand} from './windows-shell.ts';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT = 64 * 1024;
@@ -39,7 +40,7 @@ export class LocalSandbox implements Sandbox {
   mounts: readonly Mount[];
   readonly description: string;
   readonly platform: Platform;
-  private readonly backend: 'seatbelt' | 'bubblewrap' | 'none';
+  private readonly backend: 'seatbelt' | 'bubblewrap' | 'windows' | 'none';
   readonly canEscalate: boolean;
   readonly longRunning = true;
   private readonly network: NetworkMode;
@@ -48,8 +49,6 @@ export class LocalSandbox implements Sandbox {
   private readonly allowed = new Set<string>();
   /** Extra folders mounted read-only inside the Linux sandbox. */
   private readonly readOnly: readonly string[];
-  /** See `LocalSandboxOptions.readOnlyMounts`. */
-  private readonly readOnlyMounts: boolean;
   /** Host-created outputs for this sandbox only, never the shared temp directory. */
   readonly toolOutputFiles?: Set<string>;
   /** Folders a retarget moved away from, each with the folder that took its place. */
@@ -70,24 +69,37 @@ export class LocalSandbox implements Sandbox {
 
     const isolation = opts.isolation ?? 'auto';
 
+    const isWslMount =
+      process.platform === 'win32' &&
+      Boolean(parseWslUnc(this.mounts[0]?.path));
+
     if (isolation === 'seatbelt' && !seatbeltAvailable()) {
       throw new Error(
         'Seatbelt isolation requested but sandbox-exec is not available',
       );
     }
 
+    if (isolation === 'windows' && !windowsSandboxAvailable()) {
+      throw new Error(
+        'Windows sandbox isolation requested but helper/csc.exe is not available',
+      );
+    }
+
     if (isolation === 'none') this.backend = 'none';
     else if (isolation === 'bubblewrap') this.backend = 'bubblewrap';
-    else this.backend = seatbeltAvailable() ? 'seatbelt' : 'none';
-    this.readOnlyMounts = Boolean(opts.readOnlyMounts);
-    // A read-only sandbox has no way out: an unsandboxed command could write anywhere.
-    this.canEscalate = this.backend !== 'none' && !this.readOnlyMounts;
+    else if (isolation === 'windows') this.backend = 'windows';
+    else if (seatbeltAvailable()) this.backend = 'seatbelt';
+    else if (!isWslMount && windowsSandboxAvailable()) this.backend = 'windows';
+    else this.backend = 'none';
+    this.canEscalate = this.backend !== 'none';
     this.readOnly = (opts.readOnly ?? []).map(resolveRealPath);
+
     this.platform = {
-      os: process.platform,
+      os: isWslMount ? 'linux' : process.platform,
       release: os.release(),
-      shell:
-        process.platform === 'win32'
+      shell: isWslMount
+        ? '/bin/sh'
+        : process.platform === 'win32'
           ? 'cmd.exe'
           : this.backend === 'bubblewrap'
             ? '/bin/bash'
@@ -102,13 +114,15 @@ export class LocalSandbox implements Sandbox {
         off: 'blocked',
       }[this.network];
 
-      this.description = `Linux Bubblewrap required: ${this.readOnlyMounts ? 'workspace read-only' : 'workspace and approved folders writable'}, private home and temp dirs, network ${network}`;
+      this.description = `Linux Bubblewrap required: workspace and approved folders writable, private home and temp dirs, network ${network}`;
     } else if (this.backend === 'seatbelt') {
-      this.description = `macOS seatbelt: ${this.readOnlyMounts ? 'workspace read-only, writes limited to temp dirs' : 'writes limited to workspace and temp dirs'}, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`;
+      this.description = `macOS seatbelt: writes limited to workspace and temp dirs, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`;
+    } else if (this.backend === 'windows') {
+      this.description =
+        'Windows restricted sandbox: privileges dropped, job-object process containment, low-integrity read-only mode (writable mode does not isolate filesystem or network)';
     } else {
-      this.description = this.readOnlyMounts
-        ? 'read-only: files can be read, but nothing written and no commands run (no OS isolation to keep them read-only)'
-        : "no OS isolation: commands run with your user's full permissions";
+      this.description =
+        "no OS isolation: commands run with your user's full permissions";
     }
   }
 
@@ -161,10 +175,6 @@ export class LocalSandbox implements Sandbox {
   }
 
   async writeFile(workspacePath: string, data: string): Promise<void> {
-    if (this.readOnlyMounts)
-      throw new Error(
-        `This sandbox is read-only: ${workspacePath} was not written.`,
-      );
     const abs = this.resolve(workspacePath);
     await mkdir(path.dirname(abs), {recursive: true});
     await writeFile(abs, data, 'utf8');
@@ -300,7 +310,13 @@ export class LocalSandbox implements Sandbox {
 
     // Resolve symlinks on the deepest existing ancestor so links can't point outside the mount.
     let existing = abs;
-    while (!existsSync(existing)) existing = path.dirname(existing);
+
+    while (!existsSync(existing)) {
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      existing = parent;
+    }
+
     const real = path.join(
       realpathSync(existing),
       path.relative(existing, abs),
@@ -324,34 +340,88 @@ export class LocalSandbox implements Sandbox {
 
   async exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
     if (opts.signal?.aborted) throw abortError(opts.signal);
-    if (this.readOnlyMounts && this.backend === 'none')
-      throw new Error(
-        'Commands are unavailable here: this sandbox is read-only, and the OS sandbox that would keep commands from writing is turned off or missing on this computer. Files can still be read.',
-      );
-
-    // Read-only never runs outside isolation, whatever the caller asks.
-    const sandboxed =
-      this.backend !== 'none' && (this.readOnlyMounts || !opts.unsandboxed);
-
+    const sandboxed = this.canEscalate && !opts.unsandboxed;
     const cwd =
       opts.cwd === undefined ? this.mounts[0]!.path : this.resolve(opts.cwd);
 
     const linux = sandboxed && this.backend === 'bubblewrap';
-    const child = linux
-      ? spawnBubblewrap(command, this.bubblewrapFolders(), cwd, this.network)
-      : (() => {
-          const [file, args] = this.buildCommand(
-            command,
-            sandboxed && this.backend === 'seatbelt',
-          );
+    const winSandboxed = sandboxed && this.backend === 'windows';
+    const wsl = process.platform === 'win32' ? parseWslUnc(cwd) : null;
 
-          return spawn(file, args, {
-            cwd,
-            env: commandEnv(process.env),
-            stdio: ['ignore', 'pipe', 'pipe'],
-            detached: process.platform !== 'win32',
-          });
-        })();
+    if (wsl && winSandboxed) {
+      throw new Error(
+        'Cannot run sandboxed commands in a WSL folder while the Windows sandbox is active: WSL execution runs outside the Windows restricted token and job object. Approve running this command unsandboxed to continue.',
+      );
+    }
+
+    const child = linux
+      ? spawnBubblewrap(
+          command,
+          {
+            mounts: this.mounts.map(m => m.path),
+            allowed: [...this.allowed],
+            readOnly: this.readOnly,
+            readOnlyFiles: [...(this.toolOutputFiles ?? [])],
+          },
+          cwd,
+          this.network,
+        )
+      : wsl
+        ? spawn(
+            'wsl.exe',
+            [
+              '-d',
+              wsl.distro,
+              '--cd',
+              wsl.linuxPath,
+              '--exec',
+              'sh',
+              '-lc',
+              command,
+            ],
+            {
+              env: commandEnv(process.env),
+              stdio: ['ignore', 'pipe', 'pipe'],
+              windowsHide: true,
+            },
+          )
+        : winSandboxed
+          ? spawnWindowsSandbox(command, {
+              cwd,
+              env: commandEnv(process.env),
+              readOnlyMounts: false,
+            })
+          : (() => {
+              if (process.platform === 'win32') {
+                const prepared = prepareWindowsShellCommand(command);
+                const proc = spawn(prepared.command, prepared.args, {
+                  cwd,
+                  env: commandEnv(process.env),
+                  stdio: ['ignore', 'pipe', 'pipe'],
+                  detached: false,
+                  windowsHide: true,
+                  windowsVerbatimArguments: true,
+                });
+
+                proc.once('close', prepared.cleanup);
+                proc.once('error', prepared.cleanup);
+
+                return proc;
+              }
+
+              const [file, args] = this.buildCommand(
+                command,
+                sandboxed && this.backend === 'seatbelt',
+              );
+
+              return spawn(file, args, {
+                cwd,
+                env: commandEnv(process.env),
+                stdio: ['ignore', 'pipe', 'pipe'],
+                detached: true,
+                windowsHide: true,
+              });
+            })();
 
     const output = new CappedBuffer(this.maxOutputBytes);
     let timedOut = false;
@@ -359,12 +429,25 @@ export class LocalSandbox implements Sandbox {
     const kill = () => {
       if (child.exitCode !== null) return;
 
-      if (process.platform !== 'win32' && child.pid) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
+      if (child.pid) {
+        if (process.platform === 'win32') {
+          try {
+            spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+              stdio: 'ignore',
+              windowsHide: true,
+            })
+              .on('error', () => {})
+              .unref();
 
-          return;
-        } catch {}
+            return;
+          } catch {}
+        } else {
+          try {
+            process.kill(-child.pid, 'SIGKILL');
+
+            return;
+          } catch {}
+        }
       }
 
       child.kill('SIGKILL');
@@ -423,31 +506,15 @@ export class LocalSandbox implements Sandbox {
     });
   }
 
-  /** What Bubblewrap binds: read-only, the mounts and approved folders join the folders that already are. */
-  private bubblewrapFolders(): BubblewrapFolders {
-    const mounts = this.mounts.map(m => m.path);
-    const readOnlyFiles = [...(this.toolOutputFiles ?? [])];
-
-    return this.readOnlyMounts
-      ? {
-          mounts: [],
-          readOnly: [...this.readOnly, ...mounts, ...this.allowed],
-          readOnlyFiles,
-        }
-      : {
-          mounts,
-          allowed: [...this.allowed],
-          readOnly: this.readOnly,
-          readOnlyFiles,
-        };
-  }
-
   private buildCommand(
     command: string,
     sandboxed: boolean,
   ): [string, string[]] {
     if (process.platform === 'win32') {
-      return [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command]];
+      return [
+        process.env.ComSpec ?? 'cmd.exe',
+        ['/d', '/s', '/c', `"${command}"`],
+      ];
     }
 
     const shell =
@@ -464,7 +531,6 @@ export class LocalSandbox implements Sandbox {
         command,
         [...this.mounts, ...[...this.allowed].map(d => ({name: d, path: d}))],
         this.network,
-        this.readOnlyMounts,
       ),
     ];
   }
@@ -510,20 +576,55 @@ function resolveRealPath(p: string): string {
   }
 }
 
-const inside = (dir: string, p: string) =>
-  p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+export const inside = (dir: string, p: string) => {
+  const wslDir = parseWslUnc(dir);
+  const wslP = parseWslUnc(p);
+
+  if (wslDir || wslP) {
+    if (!wslDir || !wslP) return false;
+    if (wslDir.distro.toLowerCase() !== wslP.distro.toLowerCase()) return false;
+    const a = wslDir.linuxPath.replace(/\/+$/, '') || '/';
+    const b = wslP.linuxPath.replace(/\/+$/, '') || '/';
+
+    return b === a || (a === '/' ? b.startsWith('/') : b.startsWith(`${a}/`));
+  }
+
+  const a = process.platform === 'win32' ? dir.toLowerCase() : dir;
+  const b = process.platform === 'win32' ? p.toLowerCase() : p;
+
+  return b === a || b.startsWith(a.endsWith(path.sep) ? a : a + path.sep);
+};
+
+function parseWslUnc(
+  p: string | undefined,
+): {distro: string; linuxPath: string} | null {
+  if (!p) return null;
+  const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\(.*))?$/i.exec(p);
+  if (!match) return null;
+  const distro = match[1]!;
+  const rest = (match[2] ?? '').replace(/\\+/g, '/').replace(/^\/+/, '');
+
+  return {distro, linuxPath: rest ? `/${rest}` : '/'};
+}
 
 function expandHome(p: string): string {
   const home = os.homedir();
   if (p === '~') return home;
 
-  return p.startsWith('~/') ? path.join(home, p.slice(2)) : p;
+  return p.startsWith('~/') || p.startsWith('~\\')
+    ? path.join(home, p.slice(2))
+    : p;
 }
 
 /** The folder to allow for a path outside the workspace: the git repository it's in, else the folder that holds it. */
 function folderFor(real: string): string {
   let dir = real;
-  while (!existsSync(dir)) dir = path.dirname(dir);
+
+  while (!existsSync(dir)) {
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
 
   try {
     if (!statSync(dir).isDirectory()) dir = path.dirname(dir);

@@ -102,10 +102,10 @@ export interface RemoteSkillSource {
 }
 
 const LEARNED_BODY = [
-  `Skills you learned for this project are listed as (learned): n8n Werk keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
+  `Skills you learned for this workspace are listed as (learned): n8n Werk keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
   `- note: after verifying a workaround, record what failed, what worked and how you checked it in one or two sentences. Works on any listed skill.`,
   `- update: fold a repeatable fix into a learned skill when verified across uses, or when the user asks. Say why in reason.`,
-  `- create: when you finished a multi-step procedure for this project that will come up again, especially one with a script that took work to get right. A single fact goes to ${APP_TOOLS.memory} instead; a procedure goes here.`,
+  `- create: when you finished a multi-step procedure for this workspace that will come up again, especially one with a script that took work to get right. A single fact goes to ${APP_TOOLS.memory} instead; a procedure goes here.`,
   `A failed command, an interruption or a one-off exception alone is not a lesson. Finish the task first. Every change is kept in its history and can be undone. A skill's scripts may keep what they need between runs in its state folder, which ${LOAD_SKILL} names.`,
 ].join('\n');
 
@@ -137,6 +137,8 @@ export async function skillsForSession(
     | readonly SkillRoot[]
     | (() => readonly SkillRoot[] | Promise<readonly SkillRoot[]>),
   excludeAppSkills?: readonly string[],
+  /** Whether remote skills load without asking, e.g. under Full access. Read on each call, as the policy may change. */
+  autoApproveRemote?: () => boolean,
 ): Promise<ToolProvider> {
   const scanLocal = async () => {
     const extra =
@@ -179,6 +181,10 @@ export async function skillsForSession(
   const approvalSetKey = (ctx: RunContext, approvalKey: string) =>
     `${ctx.approvalScope ?? ''}\0${approvalKey}`;
 
+  const isApproved = (ctx: RunContext, approvalKey: string) =>
+    approvedRemote.has(approvalSetKey(ctx, approvalKey)) ||
+    autoApproveRemote?.() === true;
+
   const required = (extraSkills ?? [])
     .filter(s => s.required)
     .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`);
@@ -186,11 +192,11 @@ export async function skillsForSession(
   const body = [
     `The context lists skills for specific tasks. Unless a skill is explicitly required, use it only when the current task clearly matches its purpose and its instructions would materially help. Shared keywords alone aren't enough. If unsure, proceed without it.`,
     `Reuse skill instructions already in context. Otherwise, call ${LOAD_SKILL} with the skill's name before starting the relevant work and follow its instructions.`,
-    ...(learned ? [LEARNED_BODY] : []),
   ].join('\n');
 
-  const context = () =>
-    [...required, renderList(byName, remoteByName)].filter(Boolean).join('\n');
+  const section = {slot: 'skills', title: 'Skills', body} as const;
+  const list = () => renderList(byName, remoteByName);
+  const context = () => [...required, list()].filter(Boolean).join('\n');
 
   const refreshContext = async () => {
     ({local: byName, remote: remoteByName} = await scanAll());
@@ -219,7 +225,7 @@ export async function skillsForSession(
         subagent: ctx.subagent,
         askApproval: ctx.askApproval,
         approvalScope: ctx.approvalScope,
-        isApproved: key => approvedRemote.has(approvalSetKey(ctx, key)),
+        isApproved: key => isApproved(ctx, key),
       };
 
       const runRemote = async (targetName: string) => {
@@ -235,7 +241,7 @@ export async function skillsForSession(
             return fail(`Skill ${targetName} has no file ${file}.`);
           }
 
-          if (!approvedRemote.has(approvalSetKey(ctx, read.approvalKey))) {
+          if (!isApproved(ctx, read.approvalKey)) {
             return fail(
               `Load and approve skill "${read.name}" before reading its supporting file "${file}".`,
             );
@@ -257,13 +263,15 @@ export async function skillsForSession(
         }
 
         const {skill: loaded} = loadedRes;
-        const setKey = approvalSetKey(ctx, loaded.approvalKey);
 
-        if (!approvedRemote.has(setKey)) {
+        if (!isApproved(ctx, loaded.approvalKey)) {
           if (!ctx.askApproval) {
-            return fail(
-              `Loading remote skill "${loaded.name}" from ${loaded.server} requires user approval.`,
-            );
+            return {
+              ...fail(
+                `Loading remote skill "${loaded.name}" from ${loaded.server} requires user approval.`,
+              ),
+              meta: {denied: true},
+            };
           }
 
           const decision = await ctx.askApproval({
@@ -285,15 +293,19 @@ export async function skillsForSession(
           });
 
           if (!decision.approved) {
-            return fail(
-              decision.note
-                ? `User declined loading skill "${loaded.name}": ${decision.note}`
-                : `User declined loading skill "${loaded.name}".`,
-            );
+            return {
+              ...fail(
+                decision.note
+                  ? `User declined loading skill "${loaded.name}": ${decision.note}`
+                  : `User declined loading skill "${loaded.name}".`,
+              ),
+              meta: {denied: true},
+            };
           }
-
-          approvedRemote.add(setKey);
         }
+
+        // Also when loaded without asking: these instructions are in the context now, whatever the policy becomes.
+        approvedRemote.add(approvalSetKey(ctx, loaded.approvalKey));
 
         const output = [
           `Skill: ${loaded.name}`,
@@ -327,7 +339,7 @@ export async function skillsForSession(
       const {skill} = resolved;
       // As listed, so notes and the state folder are the same whichever way the agent named it.
       const name = skill.name;
-      const inSandbox = skill.scope === 'project' && sandbox !== undefined;
+      const inSandbox = skill.scope === 'workspace' && sandbox !== undefined;
       const dir = inSandbox
         ? path.posix.dirname(skill.file)
         : await realpath(path.dirname(skill.file));
@@ -424,13 +436,17 @@ export async function skillsForSession(
     tools,
     sections: [
       {
-        slot: 'skills',
-        title: 'Skills',
-        body,
+        ...section,
+        body: learned ? `${body}\n${LEARNED_BODY}` : body,
         context: context(),
         refreshContext,
       },
     ],
+    // Reuse the parent's selection and approvals. Run requirements and skill edits belong to the parent.
+    subagent: {
+      tools: {[LOAD_SKILL]: loadSkill},
+      sections: [{...section, refreshContext: async () => list()}],
+    },
   };
 }
 
@@ -533,7 +549,7 @@ const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
   app: ' (built in)',
   global: '',
   learned: ' (learned)',
-  project: ' (this project)',
+  workspace: ' (this workspace)',
   runner: ' (runner)',
   mcp: ' (mcp)',
 };
@@ -543,7 +559,7 @@ const PRECEDENCE: Record<SkillInfo['scope'], number> = {
   app: 0,
   global: 1,
   learned: 2,
-  project: 3,
+  workspace: 3,
   runner: 4,
 };
 

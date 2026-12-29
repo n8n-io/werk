@@ -28,7 +28,7 @@ import {currentIssueId} from './linear-links';
 const tabs = ['All', 'Projects', 'Tickets', 'Linked'] as const;
 type Tab = (typeof tabs)[number];
 interface Props {
-  projectId: string;
+  workspaceId: string;
   group: WorkspaceGroup;
   linked?: LinearData;
   initial: Tab;
@@ -50,7 +50,7 @@ function linkOf(item: Source | LinearIssue): Link {
 }
 
 export function LinkDrawer({
-  projectId,
+  workspaceId,
   group,
   linked,
   initial,
@@ -64,7 +64,7 @@ export function LinkDrawer({
   const [error, setError] = useState('');
   const manage = tab === 'Linked';
   const {data, message} = useLinear(
-    projectId,
+    workspaceId,
     manage ? null : {query: q.trim()},
   );
 
@@ -81,7 +81,7 @@ export function LinkDrawer({
 
   const issues = selected.filter(l => l.field === 'issueIds').map(l => l.id);
   const {data: preview, message: previewMessage} = useLinear(
-    projectId,
+    workspaceId,
     projects.length ? {linearProjectIds: projects} : null,
     300,
   );
@@ -128,7 +128,7 @@ export function LinkDrawer({
     setError('');
 
     try {
-      await host.saveWorkspaceGroup(projectId, {
+      await host.saveWorkspaceGroup(workspaceId, {
         ...group,
         issueIds: [...group.issueIds, ...issues],
         linearProjectIds: [...group.linearProjectIds, ...projects],
@@ -202,8 +202,8 @@ export function LinkDrawer({
     >
       <DialogContent
         flush
-        className="top-0 right-0 left-auto flex h-dvh max-h-dvh w-full max-w-full translate-x-0 translate-y-0 flex-col rounded-none sm:max-w-[485px]"
-        overlayClassName="bg-black/30"
+        className="top-0 right-0 left-auto flex h-dvh max-h-dvh w-full max-w-full translate-x-0 translate-y-0 flex-col rounded-none sm:max-w-[485px] wco:top-10 wco:h-[calc(100dvh-2.5rem)] wco:max-h-[calc(100dvh-2.5rem)]"
+        overlayClassName="bg-overlay"
       >
         <DialogHeader className="p-6 pb-4">
           <DialogTitle className="flex items-center gap-2">

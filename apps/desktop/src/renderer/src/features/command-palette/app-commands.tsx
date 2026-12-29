@@ -9,6 +9,7 @@ import type {
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
+  ArchiveIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   BotIcon,
@@ -88,6 +89,8 @@ export const THREADS_PAGE = 'threads';
 
 const THREADS_KEY = shortcutHint('switch-thread');
 const NEW_THREAD_KEY = shortcutHint('new-thread');
+const NEW_SUB_THREAD_KEY = shortcutHint('new-sub-thread');
+const ARCHIVE_THREAD_KEY = shortcutHint('archive-thread');
 const PREV_TAB_KEY = shortcutHint('prev-tab');
 const NEXT_TAB_KEY = shortcutHint('next-tab');
 
@@ -109,14 +112,14 @@ export interface AppCommandsInput {
   threadSubagentEffort?: string | null;
   threads: ThreadSummary[];
   currentThreadId: string | null;
-  projectName: (projectId: string) => string | undefined;
+  projectName: (workspaceId: string) => string | undefined;
   /** Which checkout a thread works in, e.g. a worktree's name; undefined when there's only one to tell apart. */
   placeName?: (thread: ThreadSummary) => string | undefined;
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
   /** Opens a new thread in another project. */
-  switchProject?: (projectId: string) => void;
+  switchProject?: (workspaceId: string) => void;
   /** Set when a local thread is open: the file rows show then. */
   files?: ProjectFiles;
   /** Set when the open thread has changes to show. */
@@ -133,6 +136,10 @@ export interface AppCommandsInput {
   /** Set when the open thread has more than one tab to step between. */
   cycleTab?: (step: 1 | -1) => void;
   newThread?: () => void;
+  newSubThread?: () => void;
+  archiveThread?: () => void;
+  /** Set when a thread other than the one in sight needs the user. */
+  nextNeedy?: () => void;
   /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
   newWorktree?: () => void;
   /** Set when the open project has git or worktrees: opens the worktree manager. */
@@ -214,7 +221,7 @@ export function threadSearchCommand(
     openThread(id: string): void;
   },
 ): PaletteCommand {
-  const project = opts.projectName(t.projectId) ?? 'Threads';
+  const project = opts.projectName(t.workspaceId) ?? 'Threads';
   const place = opts.placeName?.(t);
   const age = ago(t.updatedAt);
   const where = [project, place].filter(Boolean).join(' / ');
@@ -260,6 +267,39 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       run: a.newThread,
     });
 
+  if (a.newSubThread)
+    actions.push({
+      id: 'new-sub-thread',
+      group: 'Actions',
+      label: 'New sub-thread',
+      icon: <PlusIcon />,
+      keywords: 'subthread child branch',
+      meta: NEW_SUB_THREAD_KEY,
+      run: a.newSubThread,
+    });
+
+  if (a.archiveThread)
+    actions.push({
+      id: 'archive-thread',
+      group: 'Actions',
+      label: 'Archive thread',
+      icon: <ArchiveIcon />,
+      keywords: 'close hide done',
+      meta: ARCHIVE_THREAD_KEY,
+      run: a.archiveThread,
+    });
+
+  if (a.nextNeedy)
+    actions.push({
+      id: 'next-needy',
+      group: 'Actions',
+      label: 'Next unread thread',
+      icon: <ArrowRightIcon />,
+      keywords: 'jump waiting failed attention chime sound',
+      meta: shortcutHint('next-needy'),
+      run: a.nextNeedy,
+    });
+
   if (a.newWorktree)
     actions.push({
       id: 'worktree',
@@ -267,6 +307,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'New worktree…',
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
+      meta: shortcutHint('new-worktree'),
       run: a.newWorktree,
     });
 
@@ -277,6 +318,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Manage worktrees…',
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
+      meta: shortcutHint('manage-worktrees'),
       run: a.manageWorktrees,
     });
 
@@ -569,6 +611,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     group: 'Actions',
     label: 'Toggle sidebar',
     icon: <PanelLeftIcon />,
+    meta: shortcutHint('toggle-sidebar'),
     run: a.toggleSidebar,
   });
 
@@ -596,8 +639,8 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const t of open)
     newest.set(
-      t.projectId,
-      Math.max(newest.get(t.projectId) ?? 0, t.updatedAt),
+      t.workspaceId,
+      Math.max(newest.get(t.workspaceId) ?? 0, t.updatedAt),
     );
 
   const rank = (id: string) =>
@@ -605,22 +648,26 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   const sorted = open.sort(
     (x, y) =>
-      rank(y.projectId) - rank(x.projectId) ||
-      (x.projectId < y.projectId ? -1 : x.projectId > y.projectId ? 1 : 0) ||
+      rank(y.workspaceId) - rank(x.workspaceId) ||
+      (x.workspaceId < y.workspaceId
+        ? -1
+        : x.workspaceId > y.workspaceId
+          ? 1
+          : 0) ||
       y.updatedAt - x.updatedAt,
   );
 
   const byProject = new Map<string, PaletteCommand[]>();
 
   for (const t of sorted) {
-    const project = a.projectName(t.projectId) ?? 'Threads';
+    const project = a.projectName(t.workspaceId) ?? 'Threads';
     // Where it works, so two threads with the same title in different worktrees can be told apart. The project is
     // the group's heading, so only a search, which drops the headings, needs it on the row.
     const place = a.placeName?.(t);
     const age = ago(t.updatedAt);
     const where = [project, place].filter(Boolean).join(' / ');
-    const rows = byProject.get(t.projectId) ?? [];
-    byProject.set(t.projectId, rows);
+    const rows = byProject.get(t.workspaceId) ?? [];
+    byProject.set(t.workspaceId, rows);
     rows.push({
       id: `thread:${t.id}`,
       group: project,
@@ -637,7 +684,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   // or in the project's own list from its last row.
   const threads: PaletteCommand[] = [];
 
-  for (const [projectId, rows] of byProject) {
+  for (const [workspaceId, rows] of byProject) {
     threads.push(
       ...rows.map((r, i) =>
         i < THREADS_PER_PROJECT ? r : {...r, searchOnly: true},
@@ -648,7 +695,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
     if (project && rows.length > THREADS_PER_PROJECT)
       threads.push({
-        id: `threads:${projectId}`,
+        id: `threads:${workspaceId}`,
         group: project,
         label: `${rows.length - THREADS_PER_PROJECT} more in ${project}…`,
         icon: <MessagesSquareIcon />,
@@ -705,7 +752,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             id: 'todos',
             group: 'Go to',
             label: 'Tasks',
-            keywords: 'todos checklist linear todoist reminders',
+            keywords: 'todos checklist linear plain todoist reminders',
             icon: (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                 <circle

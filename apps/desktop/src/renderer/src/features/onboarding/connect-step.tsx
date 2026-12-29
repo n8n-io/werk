@@ -23,8 +23,10 @@ import {
 } from 'react';
 
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {ChatGptManualSignInFields} from '@/features/settings/chatgpt-manual-sign-in';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
-import {local} from '@/lib/host';
+import type {ManualChatGptPending} from '@/features/settings/use-chatgpt-manual-sign-in';
+import {local, subscriptionSignIn} from '@/lib/host';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -52,7 +54,8 @@ function keyPlaceholder(provider: ProviderId): string {
   if (provider === 'openrouter') return 'sk-or-…';
   if (provider === 'google') return 'AIza…';
   if (provider === BIFROST) return 'sk-bf-…';
-  if (provider === LOCAL) return 'optional';
+  if (provider === LOCAL || provider === 'ollama' || provider === 'lmstudio')
+    return 'optional';
 
   return 'sk-…';
 }
@@ -99,10 +102,12 @@ export function ConnectStep({
   locked,
   error,
   errorInfo,
+  manualChatGpt,
+  manualCallbackUrl,
+  onManualCallbackUrlChange,
   onConnect,
   onCancelSignIn,
   onContinue,
-  onSkipConnect,
   footer,
 }: {
   provider: ProviderId;
@@ -130,12 +135,13 @@ export function ConnectStep({
   error: string | null;
   /** The code and raw detail the host sent with `error`, which picks a setup card over the plain message. */
   errorInfo?: HostErrorInfo;
+  manualChatGpt?: ManualChatGptPending | null;
+  manualCallbackUrl?: string;
+  onManualCallbackUrlChange?: (value: string) => void;
   onConnect: () => void;
   onCancelSignIn: () => void;
   onContinue: () => void;
-  /** Leaves without connecting; shown as "Skip this step" unless `footer` is given. */
-  onSkipConnect?: () => void;
-  /** Replaces the skip link under the card, e.g. a way out to Settings. */
+  /** Optional secondary action shown under the card, e.g. a way out to Settings. */
   footer?: ReactNode;
 }) {
   const [revealKey, setRevealKey] = useState(false);
@@ -189,10 +195,11 @@ export function ConnectStep({
 
   const placeholder = keyPlaceholder(provider);
   const isBifrost = provider === BIFROST;
-  const isSubscriptionProvider =
-    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+  const signIn = subscriptionSignIn(provider);
+  const isSubscriptionProvider = signIn !== null;
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+  const useManualChatGpt = useSubscription && signIn === 'callback-url';
   const hasDetectedClaude =
     useSubscription &&
     provider === 'anthropic' &&
@@ -213,34 +220,47 @@ export function ConnectStep({
       ? hasDetectedClaude
         ? 'Use Claude Code subscription'
         : 'Sign in with Claude'
-      : 'Sign in with ChatGPT';
+      : manualChatGpt
+        ? 'Connect'
+        : 'Sign in with ChatGPT';
 
   if (busy) {
     subscriptionAction =
       provider === 'anthropic' && hasDetectedClaude
         ? 'Connecting Claude Code…'
-        : 'Waiting for sign-in…';
+        : manualChatGpt
+          ? 'Connecting…'
+          : useManualChatGpt
+            ? 'Starting sign-in…'
+            : 'Waiting for sign-in…';
   } else if (chatGptProblem) {
     subscriptionAction = 'Sign in with ChatGPT again';
-  } else if (error) {
+  } else if (error && !manualChatGpt) {
     subscriptionAction = 'Try again';
   }
 
-  const needsBaseURL = !useSubscription && (provider === LOCAL || isBifrost);
+  const isLocalProvider = provider === 'ollama' || provider === 'lmstudio';
+  const isOptionalKey = provider === LOCAL || isLocalProvider;
+  const needsBaseURL =
+    !useSubscription && (provider === LOCAL || isLocalProvider || isBifrost);
+
   const effectiveKeyUrl = isBifrost ? bifrostVirtualKeysURL(baseURL) : keyUrl;
 
   let keyLabel = `${providerName} API key`;
-  if (provider === LOCAL) keyLabel = 'API key (optional)';
+  if (isOptionalKey) keyLabel = 'API key (optional)';
   else if (isBifrost) keyLabel = 'Virtual key';
 
   let cardHeading = `${providerName} API key`;
   if (isBifrost) cardHeading = 'Bifrost Gateway';
+  else if (isLocalProvider) cardHeading = `${providerName} (Local)`;
   else if (provider === LOCAL) cardHeading = 'Custom endpoint';
 
   const canSubmit = useSubscription
-    ? !busy
+    ? manualChatGpt
+      ? !busy && Boolean(manualCallbackUrl?.trim())
+      : !busy
     : !busy &&
-      (Boolean(apiKey.trim()) || provider === LOCAL) &&
+      (Boolean(apiKey.trim()) || isOptionalKey) &&
       (!needsBaseURL || Boolean(baseURL.trim()));
 
   return (
@@ -258,7 +278,7 @@ export function ConnectStep({
         <p className="mt-1.5 text-[14px] text-muted-soft">
           {showOthers
             ? 'Pick a provider to connect. You can add others later.'
-            : local()
+            : local() || subscriptionSignIn('anthropic') !== null
               ? 'Pick a provider to get started. You can add others anytime.'
               : 'Paste an API key from your preferred provider.'}
         </p>
@@ -269,6 +289,7 @@ export function ConnectStep({
           <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
             <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
             <input
+              dir="auto"
               autoFocus
               type="text"
               value={query}
@@ -544,12 +565,41 @@ export function ConnectStep({
                   </div>
                   <p className="mt-1 max-w-[340px] text-[13px] leading-relaxed text-muted-soft">
                     {chatGptProblem?.description ??
-                      (provider === 'anthropic'
-                        ? hasDetectedClaude
-                          ? 'Your local Claude Code CLI is already signed in. No browser sign-in needed.'
-                          : 'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
-                        : 'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.')}
+                      (provider === 'anthropic' ? (
+                        hasDetectedClaude ? (
+                          'Your local Claude Code CLI is already signed in. No browser sign-in needed.'
+                        ) : local() ? (
+                          'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
+                        ) : (
+                          <>
+                            Uses your Claude Pro or Max subscription via Claude
+                            Code where n8n Werk runs. Run{' '}
+                            <code className="font-mono text-ink">
+                              claude auth login
+                            </code>{' '}
+                            there first.
+                          </>
+                        )
+                      ) : useManualChatGpt ? (
+                        'Opens OpenAI in a new tab, then lets you paste the callback URL back here.'
+                      ) : (
+                        'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.'
+                      ))}
                   </p>
+
+                  {useManualChatGpt &&
+                    manualChatGpt &&
+                    onManualCallbackUrlChange && (
+                      <div className="mt-4 w-full">
+                        <ChatGptManualSignInFields
+                          pending={manualChatGpt}
+                          callbackUrl={manualCallbackUrl ?? ''}
+                          onCallbackUrlChange={onManualCallbackUrlChange}
+                          busy={busy}
+                          inputId="onboarding-chatgpt-callback-url"
+                        />
+                      </div>
+                    )}
 
                   {hasDetectedClaude && detectedClaudeSession && (
                     <div className="mt-4 flex w-full items-center justify-between gap-3 rounded-lg border border-hairline-soft bg-canvas/70 px-3.5 py-2.5 text-left">
@@ -618,7 +668,20 @@ export function ConnectStep({
                     </Alert>
                   )}
 
-                  <div className="mt-5 flex w-full items-center justify-center border-t border-hairline-soft pt-3.5">
+                  <div className="mt-5 flex w-full items-center justify-center gap-4 border-t border-hairline-soft pt-3.5">
+                    {manualChatGpt && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          refocusSignIn.current = true;
+                          onCancelSignIn();
+                        }}
+                        className="text-[12.5px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}
@@ -673,7 +736,9 @@ export function ConnectStep({
                     >
                       {isBifrost
                         ? 'Gateway URL'
-                        : 'Base URL (OpenAI-compatible)'}
+                        : isLocalProvider
+                          ? 'Server URL'
+                          : 'Base URL (OpenAI-compatible)'}
                     </label>
                     <input
                       id="onboarding-base-url"
@@ -686,7 +751,9 @@ export function ConnectStep({
                       placeholder={
                         isBifrost
                           ? 'https://bifrost.example.com'
-                          : 'http://localhost:11434/v1'
+                          : provider === 'lmstudio'
+                            ? 'http://localhost:1234/v1'
+                            : 'http://localhost:11434/v1'
                       }
                       onChange={e => onBaseURLChange(e.target.value)}
                       onKeyDown={e => {
@@ -810,32 +877,25 @@ export function ConnectStep({
             )}
           </div>
 
-          <div className="mt-5 flex justify-center">
-            {useSubscription && busy ? (
-              <button
-                key="cancel-sign-in"
-                type="button"
-                onClick={() => {
-                  refocusSignIn.current = true;
-                  onCancelSignIn();
-                }}
-                className="text-[13px] text-muted-soft transition-colors hover:text-ink"
-              >
-                Cancel sign-in
-              </button>
-            ) : (
-              (footer ?? (
+          {(useSubscription && busy) || footer ? (
+            <div className="mt-5 flex justify-center">
+              {useSubscription && busy ? (
                 <button
+                  key="cancel-sign-in"
                   type="button"
-                  disabled={busy}
-                  onClick={onSkipConnect}
-                  className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                  onClick={() => {
+                    refocusSignIn.current = true;
+                    onCancelSignIn();
+                  }}
+                  className="text-[13px] text-muted-soft transition-colors hover:text-ink"
                 >
-                  Skip this step
+                  Cancel sign-in
                 </button>
-              ))
-            )}
-          </div>
+              ) : (
+                footer
+              )}
+            </div>
+          ) : null}
         </>
       )}
     </div>

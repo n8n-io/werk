@@ -2,6 +2,7 @@ import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
   BotIcon,
   BugIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -10,13 +11,25 @@ import {
   InboxIcon,
   Loader2Icon,
   SparklesIcon,
+  TerminalIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {ImportPanel} from '@/features/onboarding/import-panel';
 import type {FinishedImport} from '@/features/onboarding/import-step';
-import {host, local} from '@/lib/host';
+import {
+  useWslDistros,
+  type WslDistroOption,
+} from '@/features/workspaces/sources';
+import {sortWslDistros} from '@/features/workspaces/wsl-picker-pure';
+import {host, local, serverFolders} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
@@ -117,11 +130,15 @@ function WorkspacePanel({
   isLocal,
   busy,
   onOpenFolder,
+  wslDistros,
 }: {
   isLocal: boolean;
   busy: boolean;
-  onOpenFolder: () => void;
+  onOpenFolder: (defaultPath?: string) => void;
+  wslDistros: readonly WslDistroOption[];
 }) {
+  const sortedWsl = sortWslDistros(wslDistros);
+
   let ctaLabel = isLocal ? 'Choose folder…' : 'New workspace';
   if (busy) ctaLabel = 'Opening workspace…';
 
@@ -136,21 +153,69 @@ function WorkspacePanel({
       <p className="mt-1 max-w-[330px] text-[13px] text-muted-soft">
         {isLocal
           ? 'n8n Werk reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
-          : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
+          : serverFolders()
+            ? 'Add folders on the server, or git repositories. n8n Werk reads and changes files only inside them.'
+            : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
       </p>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onOpenFolder}
-        className="mt-5 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-ink px-4 text-[13px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
-      >
-        {busy ? (
-          <Loader2Icon className="size-3.5 animate-spin" />
-        ) : (
-          <FolderOpenIcon className="size-3.5" />
-        )}
-        {ctaLabel}
-      </button>
+      {isLocal && sortedWsl.length > 0 ? (
+        <div className="mt-5 inline-flex items-stretch overflow-hidden rounded-lg bg-ink text-canvas">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onOpenFolder()}
+            className="inline-flex h-9 cursor-pointer items-center gap-2 px-4 text-[13px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {busy ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <FolderOpenIcon className="size-3.5" />
+            )}
+            {ctaLabel}
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Open a WSL 2 folder"
+                  className="inline-flex h-9 cursor-pointer items-center border-l border-canvas/20 px-2.5 transition-opacity hover:opacity-85 disabled:opacity-50"
+                />
+              }
+            >
+              <ChevronDownIcon className="size-3.5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[180px]">
+              {sortedWsl.map(distro => (
+                <DropdownMenuItem
+                  key={distro.name}
+                  onClick={() => onOpenFolder(distro.rootPath)}
+                >
+                  <TerminalIcon className="size-3.5 text-muted-soft" />
+                  <span className="flex-1">WSL: {distro.name}…</span>
+                  {distro.default && (
+                    <span className="text-[11px] text-muted-soft">Default</span>
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onOpenFolder()}
+          className="mt-5 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-ink px-4 text-[13px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          {busy ? (
+            <Loader2Icon className="size-3.5 animate-spin" />
+          ) : (
+            <FolderOpenIcon className="size-3.5" />
+          )}
+          {ctaLabel}
+        </button>
+      )}
     </div>
   );
 }
@@ -213,7 +278,9 @@ export function Welcome({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const openFolder = async () => {
+  const wslDistros = useWslDistros();
+
+  const openFolder = async (defaultPath?: string) => {
     setError(null);
     const api = local();
 
@@ -226,11 +293,16 @@ export function Welcome({
     setBusy(true);
 
     try {
-      const paths = await api.pickFolders();
+      const paths = await api.pickFolders(defaultPath);
       const first = paths?.[0];
       if (!paths || !first) return;
-      const name = first.split('/').filter(Boolean).pop() ?? 'Workspace';
-      await host.createProject({
+      const name =
+        first
+          .split(/[\\/]+/)
+          .filter(Boolean)
+          .pop() ?? 'Workspace';
+
+      await host.createWorkspace({
         name,
         sources: paths.map(path => ({kind: 'folder' as const, path})),
       });
@@ -244,15 +316,15 @@ export function Welcome({
   /** Starts a thread in an imported workspace, the way opening a folder does. */
   const openImported = async ({selection, result}: FinishedImport) => {
     if (result.projects === 0) return;
-    const ws = await host.getWorkspace();
+    const ws = await host.getAppState();
     const imported =
-      ws.projects.find(p =>
+      ws.workspaces.find(p =>
         p.sources.some(
           s => s.kind === 'folder' && selection.projects.includes(s.path),
         ),
-      ) ?? ws.projects[0];
+      ) ?? ws.workspaces[0];
 
-    if (!ws.activeProjectId && imported) await host.newThread(imported.id);
+    if (!ws.activeWorkspaceId && imported) await host.newThread(imported.id);
   };
 
   const tabs: {id: TabId; label: string; icon: typeof FolderOpenIcon}[] = [
@@ -346,7 +418,8 @@ export function Welcome({
               <WorkspacePanel
                 isLocal={isLocal}
                 busy={busy}
-                onOpenFolder={() => void openFolder()}
+                onOpenFolder={defaultPath => void openFolder(defaultPath)}
+                wslDistros={wslDistros}
               />
             )}
 
@@ -364,7 +437,7 @@ export function Welcome({
             {tab === 'bot' && <BotPanel onCreateBot={onCreateBot} />}
 
             {error && (
-              <div className="mt-3 rounded-md bg-danger-soft px-3 py-2 text-[12px] text-danger">
+              <div className="mt-3 rounded-md bg-error-soft px-3 py-2 text-[12px] text-danger">
                 {error}
               </div>
             )}

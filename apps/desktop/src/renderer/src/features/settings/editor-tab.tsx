@@ -1,16 +1,15 @@
-import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CommandIcon,
   CornerDownLeftIcon,
-  Loader2Icon,
-  LogOutIcon,
+  FileIcon,
+  FolderOpenIcon,
   MonitorIcon,
   MoonIcon,
   PlusIcon,
   SunIcon,
 } from 'lucide-react';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 
 import {
   SettingsCard,
@@ -22,10 +21,19 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {openKeymapFile, useUserKeymap} from '@/features/vim/user-keymap';
-import {accountInitial} from '@/lib/account';
+import {setFinishChime, useFinishChime} from '@/lib/finish-chime';
 import {local} from '@/lib/host';
+import {
+  BUILT_IN_ICON_THEME,
+  type UserIconTheme,
+  getIconThemeId,
+  getUserIconThemes,
+  openIconThemesFolder,
+  resolveIconUrl,
+  setIconTheme,
+  subscribeIconTheme,
+} from '@/lib/icon-theme';
 import {IS_MAC} from '@/lib/platform';
-import {setRailBots, useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
@@ -42,10 +50,9 @@ import {
   subscribeTheme,
   themeMode,
 } from '@/lib/theme';
-import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {setVimMode, useVimMode} from '@/lib/vim-mode';
-import {markExplicitWebSignOut} from '@/lib/web-session';
+import {linkTarget, setLinkTarget} from '@/lib/web-links';
 
 import type {Save} from './agent-tab';
 
@@ -187,14 +194,14 @@ function ThemePicker() {
   ];
 
   return (
-    <div className="flex flex-col gap-3 py-4">
+    <div data-settings-row="Theme" className="flex flex-col gap-3 py-4">
       <div className="flex flex-col gap-0.5">
         <div className="type-small font-medium text-ink">Theme</div>
         <div className="type-small text-muted-ink">
           The app's colours and surfaces.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {tiles.map(t => {
           const on = t.id === themeId;
 
@@ -243,6 +250,130 @@ function ThemePicker() {
           Your themes live in{' '}
           <code className="text-ink">~/.n8n-werk/themes</code>. Drop one in, or
           ask the agent to make one.
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ICON_PREVIEW_ITEMS: {
+  name: string;
+  dir: boolean;
+  open?: boolean;
+  indent?: boolean;
+}[] = [
+  {name: 'src', dir: true, open: true},
+  {name: 'app.ts', dir: false, indent: true},
+  {name: 'package.json', dir: false},
+];
+
+function IconThemeSwatch({pack}: {pack: UserIconTheme | null}) {
+  return (
+    <div className="flex h-16 w-full flex-col justify-center gap-1 overflow-hidden rounded-[6px] bg-floor px-2.5 py-1.5">
+      {ICON_PREVIEW_ITEMS.map(item => {
+        const src = pack
+          ? resolveIconUrl(pack, item.name, {dir: item.dir, open: item.open})
+          : null;
+
+        return (
+          <div
+            key={item.name}
+            className={cn('flex items-center gap-1.5', item.indent && 'pl-3')}
+          >
+            {src ? (
+              <img
+                src={src}
+                alt=""
+                aria-hidden="true"
+                width={12}
+                height={12}
+                className="size-3 shrink-0 object-contain select-none"
+              />
+            ) : item.dir ? (
+              <FolderOpenIcon size={12} className="shrink-0 text-muted-ink" />
+            ) : (
+              <FileIcon size={12} className="shrink-0 text-muted-ink" />
+            )}
+            <span className="truncate font-mono text-[10px] leading-none text-muted-ink">
+              {item.name}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function FileIconThemePicker() {
+  const iconThemeId = useSyncExternalStore(subscribeIconTheme, getIconThemeId);
+  const packs = useSyncExternalStore(subscribeIconTheme, getUserIconThemes);
+  const canAdd = Boolean(local());
+
+  const tiles: {id: string; name: string; pack: UserIconTheme | null}[] = [
+    {id: BUILT_IN_ICON_THEME, name: 'Default', pack: null},
+    ...packs.map(pack => ({id: pack.id, name: pack.name, pack})),
+  ];
+
+  return (
+    <div
+      data-settings-row="File icon theme"
+      className="flex flex-col gap-3 py-4"
+    >
+      <div className="flex flex-col gap-0.5">
+        <div className="type-small font-medium text-ink">File icon theme</div>
+        <div className="type-small text-muted-ink">
+          Icons for files and folders in the explorer and quick open.
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
+        {tiles.map(t => {
+          const on = t.id === iconThemeId;
+
+          return (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={on}
+              title={t.name}
+              onClick={() => setIconTheme(t.id)}
+              className={cn(
+                tile,
+                on
+                  ? 'ring-2 ring-primary'
+                  : 'ring-1 ring-hairline hover:ring-hairline-strong',
+              )}
+            >
+              <IconThemeSwatch pack={t.pack} />
+              <span className="type-small truncate px-1 pb-0.5 text-left font-medium text-ink">
+                {t.name}
+              </span>
+            </button>
+          );
+        })}
+        {canAdd && (
+          <button
+            type="button"
+            title="Opens ~/.n8n-werk/icon-themes"
+            onClick={() => void openIconThemesFolder()}
+            className={cn(
+              tile,
+              'ring-1 ring-hairline hover:ring-hairline-strong',
+            )}
+          >
+            <div className="flex h-16 w-full items-center justify-center rounded-[6px] border border-dashed border-hairline-strong text-muted-ink">
+              <PlusIcon size={16} />
+            </div>
+            <div className="type-small px-1 pb-0.5 font-medium text-muted-ink">
+              Add your own
+            </div>
+          </button>
+        )}
+      </div>
+      {canAdd && (
+        <div className="type-small text-muted-ink">
+          Your icon themes live in{' '}
+          <code className="text-ink">~/.n8n-werk/icon-themes</code>. Drop one
+          in, or ask the agent to make one.
         </div>
       )}
     </div>
@@ -326,14 +457,17 @@ function RailPicker() {
   const mode: ColorMode = dark ? 'dark' : 'light';
 
   return (
-    <div className="flex flex-col gap-3 py-4">
+    <div
+      data-settings-row="Workspace rail"
+      className="flex flex-col gap-3 py-4"
+    >
       <div className="flex flex-col gap-0.5">
         <div className="type-small font-medium text-ink">Workspace rail</div>
         <div className="type-small text-muted-ink">
           Show just the icons, or each workspace's name under its icon.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-4">
         {railOptions.map(option => {
           const on = option.names === railNames;
 
@@ -367,101 +501,6 @@ function RailPicker() {
   );
 }
 
-const TOKEN_KEY = 'rokura.deviceToken';
-
-interface WebAccount {
-  id: string;
-  email: string;
-  name: string;
-}
-
-/** Signed-in account info and Sign out button when running in the web client. */
-function WebAccountSection() {
-  const [account, setAccount] = useState<WebAccount | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void fetch(API_ROUTES.me, {credentials: 'same-origin'})
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: {account?: WebAccount} | null) => {
-        if (!live) return;
-        setAccount(data?.account ?? null);
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (live) setLoaded(true);
-      });
-
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  if (!loaded || !account) return null;
-
-  const signOut = async () => {
-    setSigningOut(true);
-    markExplicitWebSignOut();
-
-    try {
-      await fetch(API_ROUTES.signOut, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {'content-type': 'application/json'},
-      });
-    } finally {
-      try {
-        localStorage.removeItem(TOKEN_KEY);
-      } catch {
-        // Ignore storage errors.
-      }
-
-      location.reload();
-    }
-  };
-
-  return (
-    <SettingsSection title="Account" hint="Your signed-in cloud account.">
-      <SettingsCard>
-        <SettingsRow
-          icon={
-            <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
-              {accountInitial(account)}
-            </span>
-          }
-          title={signingOut ? 'Signing out' : account.name || account.email}
-          description={
-            signingOut
-              ? 'Ending your session on this browser…'
-              : account.name
-                ? account.email
-                : 'Signed in on this browser.'
-          }
-        >
-          {signingOut ? (
-            <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
-              <Loader2Icon size={13} className="animate-spin" />
-              Signing out…
-            </span>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 px-3"
-              onClick={() => void signOut()}
-            >
-              <LogOutIcon size={13} />
-              Sign out
-            </Button>
-          )}
-        </SettingsRow>
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
 export function EditorTab({
   settings,
   blurb,
@@ -477,8 +516,8 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
-  const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
+  const finishChime = useFinishChime();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
@@ -489,14 +528,13 @@ export function EditorTab({
     <>
       <SettingsHeader title="Editor" description={blurb} />
 
-      {!local() && <WebAccountSection />}
-
       <SettingsSection
         title="Appearance"
         hint="How the app's windows and panels look."
       >
         <SettingsCard>
           <ThemePicker />
+          <FileIconThemePicker />
           <SettingsRow
             title="Mode"
             description={
@@ -527,16 +565,6 @@ export function EditorTab({
       >
         <SettingsCard>
           <RailPicker />
-          <SettingsRow
-            title="Show Bots in rail"
-            description="Show the Bots overview icon in the left rail for managing your bots and routines."
-          >
-            <Switch
-              aria-label="Show Bots in rail"
-              checked={showBots}
-              onCheckedChange={setRailBots}
-            />
-          </SettingsRow>
           <SettingsRow
             title="Show Scratchpad in rail"
             description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."
@@ -650,6 +678,24 @@ export function EditorTab({
           </SettingsCard>
         </SettingsSection>
       )}
+
+      <SettingsSection
+        title="Notifications"
+        hint="How n8n Werk gets your attention while you're away."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Play sound when a turn finishes"
+            description="Play a chime when a thread or bot finishes or fails while you're not looking at it."
+          >
+            <Switch
+              aria-label="Play sound when a turn finishes"
+              checked={finishChime}
+              onCheckedChange={setFinishChime}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection
         title="Privacy"

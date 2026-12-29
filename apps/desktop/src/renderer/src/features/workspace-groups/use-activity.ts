@@ -8,7 +8,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 export function useActivity(
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   threads: ThreadSummary[],
   open: boolean,
@@ -30,7 +30,7 @@ export function useActivity(
     let active = true;
     const timer = setTimeout(() => {
       void host
-        .projectCatchUp(projectId, groupId, resumeId)
+        .projectCatchUp(workspaceId, groupId, resumeId)
         .then(items => {
           if (active) {
             setRows(items);
@@ -47,7 +47,7 @@ export function useActivity(
       clearTimeout(timer);
       active = false;
     };
-  }, [projectId, groupId, signature, retry, open, resumeId]);
+  }, [workspaceId, groupId, signature, retry, open, resumeId]);
 
   return {
     byId: new Map(rows.map(r => [r.threadId, r])),

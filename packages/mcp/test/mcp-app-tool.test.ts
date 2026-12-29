@@ -28,7 +28,7 @@ import {MockLanguageModelV4} from 'ai/test';
 
 import {
   FileTrustStore,
-  type McpProject,
+  type McpWorkspace,
   McpService,
   type McpAppToolOptions,
   type McpServiceOptions,
@@ -104,7 +104,7 @@ function setup(
   policy: ApprovalPolicy = 'ask',
   registry?: McpServiceOptions['registry'],
   follows?: McpAppToolOptions['follows'],
-  project?: McpProject,
+  workspace?: McpWorkspace,
 ) {
   const base = mkdtempSync(path.join(tmpdir(), 'loop-app-'));
   const dir = path.join(base, 'api');
@@ -135,12 +135,12 @@ function setup(
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     loadTools: async () =>
       mergeProviders(
-        await service.forSession(undefined, undefined, undefined, project),
+        await service.forSession(undefined, undefined, undefined, workspace),
         appTools({
           mcp: mcpAppTool({
             service,
             follows,
-            project,
+            workspace,
             onChanged: req => changes.push(req),
             connectTimeoutMs: 10_000,
           }),
@@ -168,7 +168,7 @@ function projectSetup(
   config: object | null = {command: 'repo'},
 ) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-app-project-'));
-  const project: McpProject = {
+  const project: McpWorkspace = {
     id: 'project',
     worktreeId: 'worktree',
     dirs: [dir],
@@ -184,12 +184,12 @@ function projectSetup(
 
 async function trustProject(
   service: McpService,
-  project: McpProject,
+  project: McpWorkspace,
 ): Promise<void> {
   await service.handle(
     {
       type: 'mcp.trust',
-      projectId: project.id,
+      workspaceId: project.id,
       worktreeId: project.worktreeId,
       files: service.view(project).untrustedFiles,
     },
@@ -932,7 +932,7 @@ test('trust proposes the exact repository files and approval trusts them without
       domain: 'mcp',
       request: {
         type: 'mcp.trust',
-        projectId: project.id,
+        workspaceId: project.id,
         worktreeId: project.worktreeId,
         files,
       },
@@ -973,7 +973,7 @@ for (const input of [
     assert.equal(request.action.proposal.request.type, 'mcp.trust');
     assert.deepEqual(request.action.proposal.request, {
       type: 'mcp.trust',
-      projectId: project.id,
+      workspaceId: project.id,
       worktreeId: project.worktreeId,
       files: service.view(project).untrustedFiles,
     });
@@ -1024,7 +1024,7 @@ test('approving trust after the repository config changes fails without trusting
   assert.equal(result?.ok, false);
   assert.match(
     result?.output ?? '',
-    /missing, changed, or outside this project/,
+    /missing, changed, or outside this workspace/,
   );
 
   assert.match(result?.output ?? '', /Call trust again/);
@@ -1085,7 +1085,7 @@ test('status proposes secret entry instead of failing read-only for a trusted re
       domain: 'mcp',
       request: {
         type: 'mcp.signIn',
-        projectId: t.project.id,
+        workspaceId: t.project.id,
         worktreeId: t.project.worktreeId,
         name: 'repo',
       },

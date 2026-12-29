@@ -85,7 +85,7 @@ test('invalid entries are reported without hiding the valid ones', () => {
   assert.match(file.error ?? '', /bad name/);
 });
 
-test('config and sign-in files are replaced whole, never rewritten in place', () => {
+test('config and auth files are replaced whole, never rewritten in place', () => {
   const {base, globalFile} = setup();
   writeJson(globalFile, {other: 1, mcpServers: {}});
   const authFile = path.join(base, 'home', 'auth.json');
@@ -116,9 +116,12 @@ test('config and sign-in files are replaced whole, never rewritten in place', ()
     b: '2',
   });
 
-  // Tokens stay private; the config keeps the mode it had.
-  assert.equal(statSync(authFile).mode & 0o777, 0o600);
-  assert.equal(statSync(globalFile).mode & 0o777, 0o644);
+  // Tokens stay private; the config keeps the mode it had (POSIX modes are not enforced on Windows NTFS).
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(authFile).mode & 0o777, 0o600);
+    assert.equal(statSync(globalFile).mode & 0o777, 0o644);
+  }
+
   assert.deepEqual(
     readdirSync(path.join(base, 'home')).filter(f => f.endsWith('.tmp')),
     [],
@@ -216,8 +219,22 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
   assert.deepEqual(service.view().secrets, ['LOOP_TEST_PREFIX']);
 });
 
+test('authKey normalizes valid URLs and falls back cleanly on malformed or empty input', () => {
+  assert.equal(
+    authKey('https://example.com/mcp?team=1#hash'),
+    'https://example.com/mcp',
+  );
+
+  assert.equal(authKey(''), '');
+  assert.equal(authKey('not a url'), 'not a url');
+});
+
 test("a server whose address isn't a web URL reports it without hiding or stopping the others", async () => {
-  const urls = new Map([['LOOP_TEST_URL', 'internal.example/mcp?key=s3cret']]);
+  const urls = new Map([
+    ['LOOP_TEST_URL', 'internal.example/mcp?key=s3cret'],
+    ['LOOP_EMPTY_URL', ''],
+  ]);
+
   const {globalFile, service} = setup({
     secrets: {names: () => [...urls.keys()], get: n => urls.get(n)},
   });
@@ -227,6 +244,8 @@ test("a server whose address isn't a web URL reports it without hiding or stoppi
       noScheme: {url: 'example.com/mcp'},
       hostPort: {url: 'localhost:3000/mcp'},
       fromSecret: {url: '${LOOP_TEST_URL}'},
+      emptySecret: {url: '${LOOP_EMPTY_URL}'},
+      spaces: {url: '   '},
       off: {url: 'example.com/mcp', disabled: true},
       remote: {url: 'https://example.com/mcp?team=1', disabled: true},
       s: server(),
@@ -236,7 +255,13 @@ test("a server whose address isn't a web URL reports it without hiding or stoppi
   const states = () =>
     new Map(service.view().servers.map(s => [s.name, s] as const));
 
-  for (const name of ['noScheme', 'hostPort', 'fromSecret']) {
+  for (const name of [
+    'noScheme',
+    'hostPort',
+    'fromSecret',
+    'emptySecret',
+    'spaces',
+  ]) {
     assert.equal(states().get(name)?.state, 'error');
     assert.match(states().get(name)?.error ?? '', /https:\/\//);
     assert.doesNotMatch(states().get(name)?.error ?? '', /s3cret/);
@@ -489,7 +514,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   assert.ok(
     offered.includes('find_tools') &&
       offered.includes('call_tool') &&
-      offered.includes('read_file'),
+      offered.includes('run_script'),
   );
 
   assert.ok(!offered.some(n => n.startsWith('mcp__')));
@@ -497,7 +522,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   assert.doesNotMatch(JSON.stringify(system), /echo/);
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nNote: When a tool's full parameter signature is shown above, call it directly with call_tool without calling find_tools first; still call find_tools when parameters are truncated/,
+    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nIf a tool's full parameter signature is shown above, you can skip find_tools; still call find_tools when parameters are truncated/,
   );
 
   const approvals = events.flatMap(e =>
@@ -669,7 +694,12 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   assert.deepEqual(deferred, []);
   assert.equal(sections?.[0]?.body, undefined);
   const body = sections?.[0]?.context ?? '';
-  assert.match(body, /- broken: couldn't start \(Command not found.*werk_mcp/);
+  assert.match(
+    body,
+    process.platform === 'win32'
+      ? /- broken: couldn't start \((?:Command not found|The command exited without starting an MCP server).*werk_mcp/
+      : /- broken: couldn't start \(Command not found.*werk_mcp/,
+  );
 });
 
 test('sign-in errors are surfaced in view() even before a server has connected', async () => {
@@ -680,12 +710,12 @@ test('sign-in errors are surfaced in view() even before a server has connected',
 
   await assert.rejects(
     () => service.signIn('slack'),
-    /Import the n8n sign-in file first/,
+    /OAuth broker is disabled/,
   );
 
   const slack = service.view().servers.find(s => s.name === 'slack');
   assert.equal(slack?.state, 'needs-auth');
-  assert.match(slack?.error ?? '', /Import the n8n sign-in file first/);
+  assert.match(slack?.error ?? '', /OAuth broker is disabled/);
 });
 
 test('MCP image content blocks are passed through on ToolResult.images', async () => {

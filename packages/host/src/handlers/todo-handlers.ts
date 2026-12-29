@@ -1,4 +1,4 @@
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -36,19 +36,19 @@ export function projectTaskStarter(
 ): Handlers['startProjectTask'] {
   const starting = new Set<string>();
 
-  return async (projectId, groupId, task, branch, title) => {
+  return async (workspaceId, groupId, task, branch, title) => {
     const {store, settings, todos} = ctx;
 
     const taskId = typeof task === 'string' ? task : task.issueId;
 
     const check = () => {
       requireProjects(ctx);
-      if (ctx.bots.ofProject(projectId))
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       if (typeof task !== 'string') return;
       requireTodos(ctx);
       const group = store
-        .project(projectId)
+        .workspace(workspaceId)
         ?.groups?.find(g => g.id === groupId);
 
       if (!group?.taskIds?.includes(taskId))
@@ -69,7 +69,7 @@ export function projectTaskStarter(
           throw new Error('Expected a direct ticket thread.');
         const fresh = await validateProjectTicket(
           ctx,
-          projectId,
+          workspaceId,
           groupId,
           taskId,
         );
@@ -78,7 +78,7 @@ export function projectTaskStarter(
           throw new Error('Ticket changed. Refresh and review again.');
       } else if (branch !== null) {
         const made = await worktrees.create(
-          projectId,
+          workspaceId,
           {branch, placement},
           false,
         );
@@ -90,12 +90,12 @@ export function projectTaskStarter(
 
       // The folder may have become a checkout since the page opened (or while validating a ticket).
       if (branch === null) {
-        const status = await worktrees.status(projectId, placement);
-        const project = store.project(projectId);
+        const status = await worktrees.status(workspaceId, placement);
+        const project = store.workspace(workspaceId);
         if (
           !project ||
           status.git ||
-          !usesProjectThreads(project) ||
+          !usesWorkspaceThreads(project) ||
           project.cloud?.state === 'ready'
         )
           throw new Error(
@@ -108,10 +108,10 @@ export function projectTaskStarter(
       try {
         check();
         if (worktreeId)
-          store.moveWorktreesToGroup(projectId, groupId, [worktreeId]);
+          store.moveWorktreesToGroup(workspaceId, groupId, [worktreeId]);
         const modelId = settings.modelFor(null)?.id;
         threadId = store.createThread(
-          projectId,
+          workspaceId,
           (typeof task === 'string' ? title : taskId + ' ' + title).slice(
             0,
             200,
@@ -142,7 +142,7 @@ export function projectTaskStarter(
       }
 
       ctx.broadcastWorkspace();
-      ctx.activate(projectId, threadId);
+      ctx.activate(workspaceId, threadId);
 
       return threadId;
     } finally {
@@ -197,16 +197,16 @@ export function todoHandlers(ctx: AppContext): TodoHandlers {
         return result;
       });
     },
-    todosRunInLoop: (id, projectId, forceNew) => {
+    todosRunInLoop: (id, workspaceId, forceNew) => {
       requireTodos(ctx);
 
-      return Promise.resolve(ctx.todos.runInLoop(id, projectId, forceNew)).then(
-        result => {
-          ctx.telemetry?.track('todo_action', {action: 'run_in_loop'});
+      return Promise.resolve(
+        ctx.todos.runInLoop(id, workspaceId, forceNew),
+      ).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'run_in_loop'});
 
-          return result;
-        },
-      );
+        return result;
+      });
     },
     todosReply: (id, text) => {
       requireTodos(ctx);

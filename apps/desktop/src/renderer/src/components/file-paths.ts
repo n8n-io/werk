@@ -1,5 +1,7 @@
+import {fileUrlToPath, isWindowsDrivePath} from '../lib/paths';
+
 /** "src/app.ts:42:7" or "src/app.ts#L42" names the file src/app.ts. */
-export const stripLocation = (text: string) =>
+export const stripLocation = (text: string): string =>
   text.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, '');
 
 /**
@@ -16,7 +18,11 @@ export function looksLikePath(text: string): boolean {
   )
     return false;
 
-  return path.includes('/') || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(path);
+  return (
+    path.includes('/') ||
+    path.includes('\\') ||
+    /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(path)
+  );
 }
 
 /**
@@ -46,14 +52,11 @@ export function hrefPath(href: string | undefined): string | null {
   if (!href || href.startsWith('#')) return null;
 
   if (href.startsWith('file://')) {
-    try {
-      return decodeURIComponent(new URL(href).pathname);
-    } catch {
-      return null;
-    }
+    return fileUrlToPath(href);
   }
 
-  if (/^[a-z][\w+.-]*:/i.test(href)) return null;
+  // Treat Windows drive letters (C:\... or C:/...) as local paths rather than URI schemes.
+  if (!isWindowsDrivePath(href) && /^[a-z][\w+.-]*:/i.test(href)) return null;
 
   try {
     return decodeURIComponent(href);
@@ -128,6 +131,12 @@ export function resolveMarkdownPaths(
     if (!candidates.includes(withLoc)) candidates.push(withLoc);
   };
 
+  if (isWindowsDrivePath(clean) || clean.startsWith('\\\\')) {
+    push(clean);
+
+    return candidates;
+  }
+
   if (clean.startsWith('/')) {
     // In Markdown, a leading slash usually means repo-root-relative (/docs/logo.png); keep the raw path as a fallback
     // for genuine absolute workspace paths (/Users/..., /workspace/...).
@@ -149,6 +158,158 @@ export function resolveMarkdownPaths(
   }
 
   return candidates;
+}
+
+/** Splits a raw file path (possibly with a :line or #L suffix) into directory prefix, display name, and location. */
+export function splitFilePath(raw: string): {
+  clean: string;
+  loc: string;
+  dir: string;
+  name: string;
+  isDir: boolean;
+} {
+  const trimmed = raw.trim();
+  const clean = stripLocation(trimmed);
+  const loc = trimmed.slice(clean.length);
+  const isDir = /[\\/]$/.test(clean) && clean.length > 1;
+  const withoutTrailing = isDir ? clean.replace(/[\\/]+$/, '') : clean;
+  const cut = Math.max(
+    withoutTrailing.lastIndexOf('/'),
+    withoutTrailing.lastIndexOf('\\'),
+  );
+
+  const dir = cut >= 0 ? withoutTrailing.slice(0, cut + 1) : '';
+  const name = cut >= 0 ? withoutTrailing.slice(cut + 1) : withoutTrailing;
+
+  return {clean, loc, dir, name, isDir};
+}
+
+/**
+ * Shortest disambiguated display label for each path in a message.
+ * Unique filenames show just the basename (e.g. `app.tsx`); duplicate basenames
+ * (e.g. `apps/desktop/package.json` and `packages/core/package.json`) include
+ * the fewest trailing parent folders needed to tell them apart.
+ */
+export function shortFileLabels(paths: Iterable<string>): Map<string, string> {
+  const canonicalParts = new Map<string, string[]>();
+  const aliases = new Map<string, string[]>();
+
+  for (const raw of paths) {
+    const {clean} = splitFilePath(raw);
+    if (!clean) continue;
+    const parts = clean
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .filter(Boolean);
+
+    if (parts.length === 0) continue;
+
+    const canonical = parts.join('/');
+    if (!canonicalParts.has(canonical)) canonicalParts.set(canonical, parts);
+
+    const group = aliases.get(canonical);
+
+    if (group) {
+      if (!group.includes(clean)) group.push(clean);
+    } else {
+      aliases.set(canonical, [clean]);
+    }
+  }
+
+  const byBase = new Map<string, string[]>();
+
+  for (const [canonical, parts] of canonicalParts) {
+    const key = parts[parts.length - 1] ?? canonical;
+    const group = byBase.get(key);
+    if (group) group.push(canonical);
+    else byBase.set(key, [canonical]);
+  }
+
+  const canonicalLabels = new Map<string, string>();
+
+  for (const group of byBase.values()) {
+    if (group.length === 1) {
+      const canonical = group[0];
+      const parts = canonical ? canonicalParts.get(canonical) : undefined;
+
+      if (canonical && parts) {
+        canonicalLabels.set(canonical, parts[parts.length - 1] ?? canonical);
+      }
+
+      continue;
+    }
+
+    disambiguateGroup(group, canonicalParts, canonicalLabels);
+  }
+
+  const labels = new Map<string, string>();
+
+  for (const [canonical, cleans] of aliases) {
+    const label = canonicalLabels.get(canonical);
+    if (!label) continue;
+    for (const clean of cleans) labels.set(clean, label);
+  }
+
+  return labels;
+}
+
+function disambiguateGroup(
+  group: string[],
+  entries: Map<string, string[]>,
+  labels: Map<string, string>,
+): void {
+  let depth = 2;
+  let remaining = group;
+
+  while (remaining.length > 0) {
+    const buckets = new Map<string, string[]>();
+
+    for (const clean of remaining) {
+      const parts = entries.get(clean);
+      if (!parts) continue;
+
+      const suffix = parts.slice(-Math.min(depth, parts.length)).join('/');
+
+      const bucket = buckets.get(suffix);
+      if (bucket) bucket.push(clean);
+      else buckets.set(suffix, [clean]);
+    }
+
+    const next: string[] = [];
+
+    for (const [suffix, bucket] of buckets) {
+      if (
+        bucket.length === 1 ||
+        bucket.every(c => (entries.get(c)?.length ?? 0) <= depth)
+      ) {
+        for (const clean of bucket) {
+          labels.set(clean, suffix);
+        }
+      } else {
+        next.push(...bucket);
+      }
+    }
+
+    remaining = next;
+    depth += 1;
+  }
+}
+
+/** Inline backtick spans in Markdown that look like file paths (skipping fenced code blocks). */
+export function extractInlinePaths(markdown: string): string[] {
+  const withoutFences = markdown.replace(
+    /(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[^\n]*(?=\n|$)|$)/g,
+    '',
+  );
+
+  const out: string[] = [];
+
+  for (const match of withoutFences.matchAll(/`([^`\n]+)`/g)) {
+    const candidate = match[1]?.trim();
+    if (candidate && looksLikePath(candidate)) out.push(candidate);
+  }
+
+  return out;
 }
 
 /** Label for revealing a file or folder in the platform's file manager. */

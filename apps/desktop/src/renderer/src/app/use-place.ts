@@ -1,25 +1,20 @@
-import type {SessionInfo, Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {AppState, SessionInfo} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useMemo} from 'react';
 
 import {useConflicts} from '@/features/conflicts';
-import {
-  placeKey,
-  rememberOrchestrator,
-  rememberPlaceView,
-  usesLocalCheckout,
-} from '@/lib/places';
+import {placeKey, rememberPlaceView, usesLocalCheckout} from '@/lib/places';
 
 /**
  * Where the open thread works (its worktree or Local, on this computer or in the cloud), the git jobs waiting there,
  * and the checkout's conflicts. A blank thread works where the draft does.
  */
 export function usePlace(
-  workspace: Workspace | null,
+  workspace: AppState | null,
   session: SessionInfo | null,
   running: boolean,
 ) {
   const threadId = session?.threadId ?? null;
-  const projectId = session?.projectId ?? null;
+  const workspaceId = session?.workspaceId ?? null;
   const thread = threadId
     ? workspace?.threads.find(t => t.id === threadId)
     : undefined;
@@ -32,8 +27,8 @@ export function usePlace(
     ? (thread?.worktreeId ?? null)
     : (workspace?.activeWorktreeId ?? null);
 
-  const project = projectId
-    ? workspace?.projects.find(p => p.id === projectId)
+  const project = workspaceId
+    ? workspace?.workspaces.find(p => p.id === workspaceId)
     : undefined;
 
   const rawWorktree = rawWorktreeId
@@ -61,8 +56,8 @@ export function usePlace(
   // What the open place shows now, so going back to it from another place returns here rather than to a new thread.
   // Read from the workspace alone, whose selection changes all at once, so a thread is never noted in a stale place.
   useEffect(() => {
-    if (!workspace?.activeProjectId) return;
-    const {activeProjectId, activeThreadId} = workspace;
+    if (!workspace?.activeWorkspaceId) return;
+    const {activeWorkspaceId, activeThreadId} = workspace;
 
     // Overview and Board aren't a place's new thread view: what's remembered for the place stays as it was.
     if (workspace.overview || workspace.board) return;
@@ -70,7 +65,7 @@ export function usePlace(
     if (activeThreadId === null) {
       rememberPlaceView(
         {
-          projectId: activeProjectId,
+          workspaceId: activeWorkspaceId,
           worktreeId: workspace.activeWorktreeId,
           placement: workspace.activePlacement ?? 'local',
         },
@@ -90,12 +85,9 @@ export function usePlace(
     )
       return;
 
-    if (open.orchestratorGroupId)
-      return rememberOrchestrator(open.projectId, open.id);
-
     rememberPlaceView(
       {
-        projectId: open.projectId,
+        workspaceId: open.workspaceId,
         worktreeId: open.worktreeId ?? null,
         placement: open.placement ?? 'local',
       },
@@ -104,18 +96,17 @@ export function usePlace(
   }, [workspace]);
 
   // Git changes waiting in the open thread's place, and the threads there (and in any other place a job waits on).
-  const checkoutProjectId = thread?.orchestratorGroupId ? null : projectId;
   const gitJobs = useMemo(
     () =>
       (workspace?.gitJobs ?? []).filter(
         j =>
-          j.projectId === checkoutProjectId &&
+          j.workspaceId === workspaceId &&
           ((j.worktreeId === worktreeId &&
             (worktreeId !== null || j.placement === placement)) ||
             (j.also?.includes(worktreeId) &&
               (worktreeId !== null || j.placement === placement))),
       ),
-    [workspace?.gitJobs, checkoutProjectId, worktreeId, placement],
+    [workspace?.gitJobs, workspaceId, worktreeId, placement],
   );
 
   const gitThreads = useMemo(() => {
@@ -129,17 +120,16 @@ export function usePlace(
 
     return (workspace?.threads ?? []).filter(
       t =>
-        t.projectId === projectId &&
-        !t.orchestratorGroupId &&
+        t.workspaceId === workspaceId &&
         ids.has(t.worktreeId ?? null) &&
         (t.worktreeId !== null || t.placement === placement),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again only when the jobs change, as before
-  }, [gitJobs, workspace?.threads, projectId]);
+  }, [gitJobs, workspace?.threads, workspaceId]);
 
   // Another non-archived thread actively running or waiting for input in the same checkout.
   const activeOtherThread = useMemo(() => {
-    if (!checkoutProjectId) return null;
+    if (!workspaceId) return null;
 
     return (
       (workspace?.threads ?? []).find(
@@ -147,27 +137,27 @@ export function usePlace(
           t.id !== threadId &&
           t.archivedAt === null &&
           t.status !== 'idle' &&
-          !t.orchestratorGroupId &&
-          t.projectId === checkoutProjectId &&
+          t.workspaceId === workspaceId &&
           (t.worktreeId ?? null) === worktreeId &&
           (worktreeId !== null || t.placement === placement),
       ) ?? null
     );
-  }, [workspace?.threads, threadId, checkoutProjectId, worktreeId, placement]);
+  }, [workspace?.threads, threadId, workspaceId, worktreeId, placement]);
 
   // One object per checkout, so effects keyed on it run when it changes, not on every render.
   const place = useMemo(
-    () => (projectId ? {projectId, worktreeId, placement} : null),
-    [projectId, worktreeId, placement],
+    () => (workspaceId ? {workspaceId, worktreeId, placement} : null),
+    [workspaceId, worktreeId, placement],
   );
 
-  const validProjectId = project ? checkoutProjectId : null;
+  const validProjectId = project ? workspaceId : null;
+  const validWorktree = !worktreeId || Boolean(rawWorktree);
   const conflictPlace = useMemo(
     () =>
-      validProjectId && !localOnCloud
-        ? {projectId: validProjectId, worktreeId}
+      validProjectId && validWorktree && !localOnCloud
+        ? {workspaceId: validProjectId, worktreeId}
         : null,
-    [validProjectId, worktreeId, localOnCloud],
+    [validProjectId, validWorktree, worktreeId, localOnCloud],
   );
 
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
@@ -183,6 +173,7 @@ export function usePlace(
 
   return {
     worktreeId,
+    validWorktree,
     placement,
     /**
      * Whether the place was read rather than guessed: a thread's comes from the workspace's list, and until it's
@@ -193,7 +184,7 @@ export function usePlace(
     localOnCloud,
     /** The checkout in view, by `placeKey`. */
     place,
-    key: projectId ? placeKey(projectId, worktreeId) : null,
+    key: workspaceId ? placeKey(workspaceId, worktreeId) : null,
     gitJobs,
     gitThreads,
     activeOtherThread,

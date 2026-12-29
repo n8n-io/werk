@@ -7,6 +7,7 @@ import {
   setActiveEditorSelection,
 } from '@/features/voice/active-selection';
 import {describeQuote} from '@/lib/comments-message';
+import {hasFocusProtectedOverlay} from '@/lib/focus';
 import {IS_MAC} from '@/lib/platform';
 
 import {type ShortcutId, shortcutChords} from '../../../../shared/shortcuts';
@@ -101,7 +102,7 @@ export function FileEditor({
     });
 
     editor.current = e;
-    if (focusFirst.current) e.focus();
+    if (focusFirst.current && !hasFocusProtectedOverlay()) e.focus();
     e.addCommand(monacoKeys('save-file'), () => on.current.onSave());
 
     const sub = model.onDidChangeContent(() =>
@@ -295,7 +296,8 @@ export function CompareEditor({
       hideUnchangedRegions: {enabled: true, contextLineCount: 3},
     });
 
-    diff.setModel({original, modified});
+    const diffViewModel = diff.createViewModel({original, modified});
+    diff.setModel(diffViewModel);
     diff
       .getModifiedEditor()
       .addCommand(monacoKeys('save-file'), () => on.current.onSave());
@@ -306,9 +308,15 @@ export function CompareEditor({
 
     return () => {
       sub.dispose();
+      // Monaco 0.52 leaks the RefCounted wrapper created inside setModel(), so disposing the editor alone
+      // never disposes the DiffEditorViewModel (or cancels its in-flight worker diff). Dispose it directly
+      // right after the editor so the cancellation token fires before the deferred model disposal.
       diff.dispose();
-      original.dispose();
-      modified.dispose();
+      diffViewModel.dispose();
+      setTimeout(() => {
+        original.dispose();
+        modified.dispose();
+      }, 0);
     };
   }, [path]);
 

@@ -66,6 +66,12 @@ function providerDetail(err: APICallError): {message?: string; code?: string} {
   return {message: message.charAt(0).toUpperCase() + message.slice(1), code};
 }
 
+/** Raised when a connection probe fails because the probed model itself is not found or not supported on this account. */
+export class ModelUnavailableError extends Error {}
+
+const MODEL_UNAVAILABLE_DETAIL =
+  /model.*not found|not supported|does not exist|isn't available/i;
+
 const ACTIONABLE_SUBSCRIPTION_ERROR =
   /could not find claude code|claude update|claude auth login|reconnect your (?:claude|chatgpt) subscription|different (?:account|chatgpt account)|not signed in to a claude plan|did not report its sign-in status|allow n8n werk to use your chatgpt plan/i;
 
@@ -132,18 +138,31 @@ export async function testModelConnection(opts: {
           );
 
           break;
-        case 404:
-          say(
-            opts.subscription
-              ? "This model isn't available on your subscription plan."
-              : "This model isn't available with this key.",
-          );
 
-          break;
+        case 404: {
+          const fallback = opts.subscription
+            ? "This model isn't available on your subscription plan."
+            : "This model isn't available with this key.";
+
+          throw new ModelUnavailableError(
+            detail.message ? `${fallback} ${detail.message}` : fallback,
+          );
+        }
       }
 
       if (err.statusCode && err.statusCode >= 500)
         say('The provider is unavailable right now. Try again.');
+
+      if (
+        err.statusCode === 400 &&
+        detail.message &&
+        MODEL_UNAVAILABLE_DETAIL.test(detail.message)
+      ) {
+        throw new ModelUnavailableError(
+          `The provider refused the request. ${detail.message}`,
+        );
+      }
+
       if (detail.message) say('The provider refused the request.');
       if (err.statusCode && err.statusCode >= 400)
         say(`The provider refused the request (HTTP ${err.statusCode}).`);

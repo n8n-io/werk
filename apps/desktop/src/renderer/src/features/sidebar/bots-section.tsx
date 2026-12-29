@@ -9,7 +9,6 @@ import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowUpToLineIcon,
   BellIcon,
-  ChevronRightIcon,
   FolderInputIcon,
   BellOffIcon,
   ClockIcon,
@@ -25,7 +24,12 @@ import {
 } from 'react';
 import {createPortal} from 'react-dom';
 
-import {MoreIcon, PlusIcon, TrashIcon} from '@/components/icons';
+import {
+  ChevronDownIcon,
+  MoreIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@/components/icons';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -59,6 +63,7 @@ import {
   type BotWaitingSummary,
   buildBotTree,
   flattenBotTree,
+  fullSiblingIndex,
   siblingCountOf,
   validMoveTargets,
   waitingLabel,
@@ -72,29 +77,39 @@ import {
   type BotTreeDrag,
   useBotTreeDnd,
 } from '@/features/bots/use-bot-tree-dnd';
+import {ROW_TARGET} from '@/features/vim/nav-targets';
 import {host} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {loadBotsOpen, saveBotsOpen} from './bots-open';
 import {
   SidebarAction,
   SidebarFold,
   SidebarFoldRow,
-  SidebarLabel,
   SidebarRow,
   SidebarRowActions,
-  SidebarRowMain,
 } from './sidebar-parts';
 import {NEED_DOT, sideNeed} from './thread-needs';
 import {ThreadStatusMark} from './thread-row';
 
-const BOTS_OPEN_KEY = 'rokura.sidebar.botsOpen';
 const BOTS_HEIGHT_KEY = 'rokura.sidebar.botsHeight';
 const INDENT = 20;
-const BASE_PAD = 4;
+/** Horizontal offset of a parent's vertical guide line, centered under its 16px face (8px row padding + 8px half-face). */
+const GUIDE_OFFSET = 15;
 const DEFAULT_HEIGHT = 290;
 const MIN_HEIGHT = 140;
 const MAX_HEIGHT = 520;
+
+/** The threads of the bots listed here: a bot hidden from this workspace doesn't light the collapsed section. */
+function threadsOf(
+  bots: readonly Bot[],
+  threads: readonly ThreadSummary[],
+): ThreadSummary[] {
+  const places = new Set(bots.map(bot => bot.workspaceId));
+
+  return threads.filter(thread => places.has(thread.workspaceId));
+}
 
 function dropProps(target: BotDropTarget | null, dragging: boolean) {
   return {
@@ -123,20 +138,20 @@ function DropSlot({
       ref={slotRef}
       aria-hidden
       data-drop-slot={target.kind}
-      style={{paddingLeft: BASE_PAD + target.depth * INDENT}}
+      style={{paddingLeft: target.depth * INDENT}}
       className="pointer-events-none relative flex h-[30px] shrink-0 items-center"
     >
       {Array.from({length: target.depth}, (_, level) => (
         <span
           key={level}
           aria-hidden
-          style={{left: BASE_PAD + level * INDENT + 8}}
+          style={{left: level * INDENT + GUIDE_OFFSET}}
           className="pointer-events-none absolute inset-y-0 w-px bg-hairline-soft"
         />
       ))}
       <div
         className={cn(
-          'ml-4 h-full flex-1 rounded-(--radius-sm) border border-dashed',
+          'h-full flex-1 rounded-(--radius-sm) border border-dashed',
           target.valid
             ? 'border-primary/75 bg-primary/12'
             : 'border-danger/75 bg-danger/10',
@@ -210,22 +225,6 @@ function BotDragGhost({drag, bots}: {drag: BotTreeDrag; bots: readonly Bot[]}) {
 
 function clampHeight(px: number): number {
   return Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.round(px)));
-}
-
-function loadBotsOpen(): boolean {
-  try {
-    return localStorage.getItem(BOTS_OPEN_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-function saveBotsOpen(open: boolean): void {
-  try {
-    localStorage.setItem(BOTS_OPEN_KEY, open ? '1' : '0');
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
 }
 
 function loadBotsHeight(): number {
@@ -328,6 +327,7 @@ const STARTERS: readonly {
  */
 export function BotsSection({
   bots,
+  allBots,
   threads,
   activeBotId,
   maxDepth,
@@ -339,7 +339,10 @@ export function BotsSection({
   onDeleteBot,
   onRunBotRoutine,
 }: {
+  /** The bots this workspace's sidebar lists. */
   bots: readonly Bot[];
+  /** Every bot, when `bots` leaves some out, so moving one keeps the others' places. */
+  allBots?: readonly Bot[];
   threads: readonly ThreadSummary[];
   activeBotId: string | null;
   maxDepth?: number;
@@ -406,11 +409,11 @@ export function BotsSection({
   if (!open && bots.length > 0) {
     collapsedNeed = bots.some(bot => waitingMap.get(bot.id)?.waiting)
       ? {dot: NEED_DOT.waiting, text: 'A bot needs your input'}
-      : sideNeed([...threads]);
+      : sideNeed(threadsOf(bots, threads));
   }
 
   return (
-    <div className="relative shrink-0 border-t border-hairline-soft px-2 pt-1">
+    <div className="relative shrink-0 border-t border-hairline-soft px-2 py-1">
       {open && bots.length > 0 && (
         <div
           role="separator"
@@ -464,6 +467,7 @@ export function BotsSection({
       {open && bots.length > 0 && (
         <BotTreeList
           bots={bots}
+          {...(allBots && {allBots})}
           threads={threads}
           activeBotId={activeBotId}
           maxDepth={maxDepth}
@@ -490,7 +494,14 @@ export function BotsSection({
         />
       )}
 
-      {open && bots.length === 0 && (
+      {open && bots.length === 0 && !!allBots?.length && (
+        <p className="px-2 pt-1 pb-3 type-caption text-muted-soft">
+          No bots in this workspace. Outside a workspace, the sidebar lists them
+          all.
+        </p>
+      )}
+
+      {open && bots.length === 0 && !allBots?.length && (
         <div className="pt-1 pb-2">
           <div className="rounded-[10px] border border-hairline-soft bg-gradient-to-b from-floor-hover/60 to-floor-hover/20 p-3">
             <div className="flex items-center gap-1.5">
@@ -518,7 +529,7 @@ export function BotsSection({
                   key={s.label}
                   type="button"
                   onClick={() => onNewBot(s.draft)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-hairline-soft bg-bg-main/45 px-2 py-0.5 text-[11px] text-muted-soft transition-colors hover:border-hairline hover:bg-selected hover:text-ink"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-hairline-soft bg-canvas/45 px-2 py-0.5 text-[11px] text-muted-soft transition-colors hover:border-hairline hover:bg-selected hover:text-ink"
                 >
                   <span>{s.label}</span>
                   <span className="text-[10px] opacity-60">{s.tag}</span>
@@ -546,6 +557,7 @@ export function BotsSection({
  */
 export function BotTreeList({
   bots,
+  allBots,
   threads,
   activeBotId,
   maxDepth,
@@ -561,6 +573,8 @@ export function BotTreeList({
   onDragChange,
 }: {
   bots: readonly Bot[];
+  /** Every bot, when `bots` leaves some out, so moving one keeps the others' places. */
+  allBots?: readonly Bot[];
   threads: readonly ThreadSummary[];
   activeBotId: string | null;
   maxDepth?: number;
@@ -586,9 +600,12 @@ export function BotTreeList({
   const destinations = useMemo(
     () =>
       new Map(
-        bots.map(bot => [bot.id, validMoveTargets(bots, bot.id, maxDepth)]),
+        bots.map(bot => [
+          bot.id,
+          validMoveTargets(bots, bot.id, maxDepth, allBots ?? bots),
+        ]),
       ),
-    [bots, maxDepth],
+    [bots, allBots, maxDepth],
   );
 
   function move(id: string, index: number, parentId: string | null) {
@@ -601,13 +618,19 @@ export function BotTreeList({
       current = bots.find(bot => bot.id === current)?.parentId ?? null;
     }
 
+    const at =
+      allBots && allBots !== bots
+        ? fullSiblingIndex(bots, allBots, id, index, parentId)
+        : index;
+
     void host
-      .moveBot(id, index, parentId)
+      .moveBot(id, at, parentId)
       .catch((error: unknown) => console.error(error));
   }
 
   const dnd = useBotTreeDnd(bots, rows, move, {
     maxDepth,
+    ...(allBots && {allBots}),
     onExpand: id => setFolded(id, false),
     onDragChange,
     boundsContainer: () => listRef.current,
@@ -637,7 +660,7 @@ export function BotTreeList({
         )}
       >
         {rows.map(row => {
-          const {bot, depth, hasChildren, collapsed} = row;
+          const {bot, depth, hasChildren, descendantCount, collapsed} = row;
           const target = drop?.targetId === bot.id ? drop : null;
           const summary = waitingMap.get(bot.id);
           const waitText = summary && waitingLabel(summary, collapsed);
@@ -649,6 +672,11 @@ export function BotTreeList({
           const active = activeBotId === bot.id;
           const routines = bot.routines.filter(r => r.prompt.trim());
           const busyReason = routineBusyReason(bot, thread);
+          const foldLabel = collapsed
+            ? descendantCount > 0
+              ? `Expand ${bot.name} (${descendantCount} hidden ${descendantCount === 1 ? 'report' : 'reports'})`
+              : `Expand ${bot.name} reports`
+            : `Collapse ${bot.name} reports`;
 
           return (
             <Fragment key={bot.id}>
@@ -665,7 +693,7 @@ export function BotTreeList({
                       data-bot-depth={depth}
                       data-bot-parent-id={row.parentId ?? ''}
                       data-bot-waiting={waitText ? 'true' : undefined}
-                      style={{paddingLeft: BASE_PAD + depth * INDENT}}
+                      style={{paddingLeft: depth * INDENT}}
                       {...dropProps(
                         target,
                         dnd.drag?.id === bot.id ||
@@ -676,70 +704,116 @@ export function BotTreeList({
                         <span
                           key={level}
                           aria-hidden
-                          style={{left: BASE_PAD + level * INDENT + 8}}
+                          style={{left: level * INDENT + GUIDE_OFFSET}}
                           className="pointer-events-none absolute inset-y-0 w-px bg-hairline-soft"
                         />
                       ))}
-                      {hasChildren ? (
-                        <button
-                          type="button"
-                          aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${bot.name} reports`}
-                          aria-expanded={!collapsed}
-                          onClick={() => toggleFold(bot.id)}
-                          className="flex h-full w-4 shrink-0 cursor-pointer items-center justify-center text-muted-ink hover:text-ink"
-                        >
-                          <ChevronRightIcon
-                            size={12}
-                            className={!collapsed ? 'rotate-90' : undefined}
-                          />
-                        </button>
-                      ) : (
-                        <span aria-hidden className="w-4 shrink-0" />
-                      )}
-                      <SidebarRowMain
-                        className="pl-1"
-                        onClick={() => onSelectBot(bot)}
-                        title={
-                          waitText ? `${bot.name} · ${waitText}` : bot.name
-                        }
-                        onPointerDown={e => dnd.onPointerDown(bot.id, e)}
-                        onKeyDown={e => {
-                          if (isShortcut('reorder-item', e)) {
-                            e.preventDefault();
-                            dnd.moveBy(row, e.key === 'ArrowUp' ? -1 : 1);
+                      <div
+                        className="relative flex h-full min-w-0 flex-1 items-center gap-2 px-2"
+                        onPointerDown={e => {
+                          if (
+                            (e.target as Element).closest('[data-bot-fold]')
+                          ) {
+                            return;
                           }
+
+                          dnd.onPointerDown(bot.id, e);
                         }}
                       >
-                        <BotFace
-                          face={bot.face}
-                          shape={bot.shape}
-                          size={16}
-                          mood={waitText ? 'waiting' : moodOf(thread)}
-                          seed={bot.id}
+                        <button
+                          type="button"
+                          {...ROW_TARGET}
+                          data-row-main
+                          aria-label={bot.name}
+                          title={
+                            waitText ? `${bot.name} · ${waitText}` : bot.name
+                          }
+                          onClick={() => onSelectBot(bot)}
+                          onKeyDown={e => {
+                            if (isShortcut('reorder-item', e)) {
+                              e.preventDefault();
+                              dnd.moveBy(row, e.key === 'ArrowUp' ? -1 : 1);
+                            } else if (
+                              hasChildren &&
+                              e.key === 'ArrowLeft' &&
+                              !collapsed
+                            ) {
+                              e.preventDefault();
+                              toggleFold(bot.id);
+                            } else if (
+                              hasChildren &&
+                              e.key === 'ArrowRight' &&
+                              collapsed
+                            ) {
+                              e.preventDefault();
+                              toggleFold(bot.id);
+                            }
+                          }}
+                          className="absolute inset-0 cursor-pointer rounded-(--radius-sm) outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring vim:focus-visible:outline-none"
                         />
-                        <SidebarLabel>{bot.name}</SidebarLabel>
+                        <span className="pointer-events-none flex shrink-0 items-center">
+                          <BotFace
+                            face={bot.face}
+                            shape={bot.shape}
+                            size={16}
+                            mood={waitText ? 'waiting' : moodOf(thread)}
+                            seed={bot.id}
+                          />
+                        </span>
+                        <span className="flex min-w-0 flex-1 items-center gap-1">
+                          <span className="pointer-events-none min-w-0 truncate type-small">
+                            {bot.name}
+                          </span>
+                          {hasChildren && (
+                            <button
+                              type="button"
+                              data-bot-fold
+                              aria-label={foldLabel}
+                              aria-expanded={!collapsed}
+                              onClick={() => toggleFold(bot.id)}
+                              className="relative inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 text-[10.5px] font-normal text-muted-soft transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                            >
+                              {collapsed && descendantCount > 0 && (
+                                <span aria-hidden className="tabular-nums">
+                                  {descendantCount}
+                                </span>
+                              )}
+                              <ChevronDownIcon
+                                size={11}
+                                aria-hidden
+                                className={cn(
+                                  'transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                                  collapsed && '-rotate-90',
+                                )}
+                              />
+                            </button>
+                          )}
+                        </span>
                         {bot.muted && (
                           <BellOffIcon
                             size={11}
                             aria-label="Notifications muted"
-                            className="shrink-0 text-muted-soft"
+                            className="pointer-events-none shrink-0 text-muted-soft"
                           />
                         )}
                         {target?.valid && target.kind === 'into' ? (
-                          <span className="shrink-0 rounded-(--radius-xs) bg-primary/20 px-1.5 py-px text-[10px] font-medium text-attention-ink">
+                          <span className="pointer-events-none shrink-0 rounded-(--radius-xs) bg-primary/20 px-1.5 py-px text-[10px] font-medium text-attention-ink">
                             Nest
                           </span>
                         ) : waitText ? (
                           <span
                             aria-label={waitText}
                             title={waitText}
-                            className={cn('shrink-0', NEED_DOT.waiting)}
+                            className={cn(
+                              'relative shrink-0',
+                              NEED_DOT.waiting,
+                            )}
                           />
                         ) : (
                           thread && <ThreadStatusMark thread={thread} />
                         )}
-                      </SidebarRowMain>
-                      <SidebarRowActions>
+                      </div>
+                      <SidebarRowActions inline>
                         <SidebarAction
                           title="Bot settings"
                           aria-label={`Settings for ${bot.name}`}

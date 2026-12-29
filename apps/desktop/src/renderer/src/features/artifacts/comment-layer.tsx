@@ -6,7 +6,7 @@ import {
   isUnsent,
 } from '@n8n-werk/protocol/host-api/comments';
 import {
-  PREVIEW_SCHEME,
+  isPreviewMessageSource,
   type PreviewMessage,
 } from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
@@ -191,7 +191,7 @@ export function CommentLayer({
       const frame = frameOf(root.current);
       if (!frame || e.source !== frame.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== PREVIEW_SCHEME) return;
+      if (!isPreviewMessageSource(msg?.source)) return;
 
       if (msg.type === 'comment-pick') latest.current.onPick(msg.anchor);
 

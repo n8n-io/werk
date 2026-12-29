@@ -45,6 +45,7 @@ type Config = Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'> &
     Pick<
       ServerConfig,
       | 'databaseUrl'
+      | 'foldersRoot'
       | 'publicUrl'
       | 'google'
       | 'allowedDomains'
@@ -106,6 +107,7 @@ export async function createCloudServer(
       options.telemetry,
     ),
     loadCatalog: options.loadCatalog,
+    picksUpThreads: true,
   });
 
   const preview = previewHandler(
@@ -117,11 +119,15 @@ export async function createCloudServer(
 
   const devices = new DeviceStore(config.dataDir);
   const http = createHttpServer({
-    gate: deviceGate(devices, {
-      dispatcher: host.dispatcher(() => noAppHandlers),
-      events: host.events,
-      preview,
-    }),
+    gate: deviceGate(
+      devices,
+      {
+        dispatcher: host.dispatcher(() => noAppHandlers),
+        events: host.events,
+        preview,
+      },
+      {foldersRoot: config.foldersRoot},
+    ),
     webDir: config.webDir,
     mcpOAuth,
     mcpOAuthProxy,
@@ -190,7 +196,7 @@ async function accountsServer(
   const directory = await AccountDirectory.open(directorySql);
   const hosts = new AccountHosts(
     {...config, databaseUrl: config.databaseUrl},
-    {...options, mcpOAuthCallback: mcpOAuth, blobs, pool},
+    {...options, mcpOAuthCallback: mcpOAuth, blobs, pool, wake: true},
   );
 
   await hosts.prepare();

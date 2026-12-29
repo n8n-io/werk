@@ -3,16 +3,16 @@ import {test} from 'node:test';
 
 import type {ApprovalPolicy} from '@n8n-werk/protocol';
 
-import {fullAccessGate} from '../src/full-access-gate.ts';
+import {fullAccessGate, skipsCards} from '../src/full-access-gate.ts';
 
 type Ctx = Parameters<typeof fullAccessGate>[0];
 
-const bot = {id: 'b1', threadId: 'bot-thread', projectId: 'bot-place'};
+const bot = {id: 'b1', threadId: 'bot-thread', workspaceId: 'bot-place'};
 
 const threads: Record<
   string,
   {
-    projectId?: string;
+    workspaceId?: string;
     startedBy?: string;
     privateTo?: string;
     fromBot?: boolean;
@@ -20,7 +20,7 @@ const threads: Record<
 > = {
   mine: {},
   child: {startedBy: 'mine'},
-  'bot-thread': {projectId: 'bot-place'},
+  'bot-thread': {workspaceId: 'bot-place'},
   'bot-private': {privateTo: 'b1'},
   'bot-visible': {startedBy: 'bot-thread'},
   'bot-nested': {fromBot: true},
@@ -29,7 +29,7 @@ const threads: Record<
 let turns: (string | undefined)[] = [];
 
 const ctx = {
-  store: {thread: (id: string) => ({projectId: 'p1', ...threads[id]})},
+  store: {thread: (id: string) => ({workspaceId: 'p1', ...threads[id]})},
   threads: {
     cachedEvents: () =>
       turns.map(kind => ({
@@ -39,7 +39,7 @@ const ctx = {
   },
   bots: {
     all: () => [bot],
-    ofProject: (id: string) => (id === bot.projectId ? bot : undefined),
+    ofWorkspace: (id: string) => (id === bot.workspaceId ? bot : undefined),
     ofThread: (id: string) => (id === bot.threadId ? bot : undefined),
   },
 } as unknown as Ctx;
@@ -63,6 +63,13 @@ test('only Full access skips the card for app changes', async () => {
     for (const policy of ['read-only', 'ask', 'auto'] as const)
       assert.equal(await decide(id, policy), 'ask');
   }
+});
+
+test("only the user's own Full access threads skip the card for MCP skills", () => {
+  assert.equal(skipsCards(ctx, 'mine', 'yolo'), true);
+  assert.equal(skipsCards(ctx, 'bot-thread', 'yolo'), false);
+  for (const policy of ['read-only', 'ask', 'auto', undefined] as const)
+    assert.equal(skipsCards(ctx, 'mine', policy), false);
 });
 
 test('Full access keeps cards the user has to fill in, other kinds of cards, and refusals', async () => {

@@ -1,4 +1,6 @@
 import {
+  accessSync,
+  constants,
   existsSync,
   readdirSync,
   readFileSync,
@@ -14,6 +16,18 @@ import type {
   ThreadSearchHit,
   ThreadSearchOptions,
 } from '../../data/pg/search-text';
+import {
+  type LocalRun,
+  type LocalRunStore,
+  LocalThreadRuns,
+} from '../../data/runs/local-thread-runs';
+import {foldThread, type LogEntry} from '../../data/runs/log-entry';
+import {onReplaced} from '../../data/runs/run-rules';
+import {
+  isRunning,
+  type ThreadRuns,
+  type ThreadWriter,
+} from '../../data/runs/thread-runs';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {
   appendLinesDurableAsync,
@@ -23,7 +37,15 @@ import {
 } from '../durable-file';
 import {fileVersion} from '../file-version';
 import {packHistory, unpackHistory} from '../thread-packing';
+import {compactEvents} from './event-compaction';
 import type {History, ThreadData} from './types';
+
+export {
+  compactEvents,
+  normalizeCallId,
+  projectEventsForView,
+  trimTailToByteBudget,
+} from './event-compaction';
 
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
@@ -67,6 +89,8 @@ export interface ThreadLogRecoverResult {
  * since. Attachments, subagent records and turn history are files beside it (see ThreadFiles), not part of the log.
  */
 export interface ThreadLog {
+  /** Who runs each thread and what waits for it; a run's steps go into the thread's journal through here. */
+  runs: ThreadRuns;
   /** The thread as last saved; empty when it has nothing saved. */
   read(id: string): Promise<ThreadData>;
   /** Only the saved events, without reading or unpacking history. */
@@ -83,6 +107,8 @@ export interface ThreadLog {
     version?: number;
     size?: number;
   }>;
+  /** Same payload as `readEventTail`, returned as pre-serialized JSON to avoid parse→stringify on RPC servers. */
+  readEventTailRaw?(id: string, limit: number): Promise<string | null>;
   /** Reads up to `limit` saved events with `seq < beforeSeq` (ascending by idx) plus total count. */
   readEventsBefore?(
     id: string,
@@ -94,18 +120,27 @@ export interface ThreadLog {
     hasMore: boolean;
     omittedFinishedTurns?: number;
   }>;
+  /** Reads specific saved events by their `seq` numbers (ascending by idx), used for lazy tool-detail hydration. */
+  readEventsBySeqs?(id: string, seqs: readonly number[]): Promise<CoreEvent[]>;
   /** Only the saved history, without reading events. */
   readHistory?(id: string): Promise<History>;
-  /** Saves the whole thread; backends that can keep only what's new do. */
-  write(id: string, data: ThreadData): Promise<void>;
+  /**
+   * Saves the whole thread, which then holds what its journal did; backends that can keep only what's new do. Refused with `ThreadMovedError` unless `writer`
+   * may, and always while somebody else runs the thread.
+   */
+  write(id: string, data: ThreadData, writer?: ThreadWriter): Promise<void>;
   /**
    * Applies an incremental prefix-preserving patch to a thread's packed messages and compacted events.
    * When `baseVersion` doesn't match the stored version, makes no changes and returns `{applied: false}`.
    */
-  writePatch?(id: string, patch: ThreadLogPatch): Promise<ThreadLogPatchResult>;
-  /** Saves multiple threads in a single bulk transaction when supported by the backend. */
+  writePatch?(
+    id: string,
+    patch: ThreadLogPatch,
+    writer?: ThreadWriter,
+  ): Promise<ThreadLogPatchResult>;
+  /** Saves multiple threads in a single bulk transaction when supported by the backend: all of them, or none. */
   writeBatch?(
-    entries: readonly {id: string; data: ThreadData}[],
+    entries: readonly {id: string; data: ThreadData; writer?: ThreadWriter}[],
   ): Promise<void>;
   /**
    * Replays any leftover running-turn journal into the saved thread on the backend itself, avoiding a full
@@ -113,7 +148,7 @@ export interface ThreadLog {
    */
   recover?(
     id: string,
-    options?: {eventsOnly?: boolean},
+    options?: {eventsOnly?: boolean; owner?: string},
   ): Promise<ThreadLogRecoverResult>;
   /** A running turn's steps so far, in order. */
   journal(id: string): Promise<JournalEntry[]>;
@@ -121,7 +156,11 @@ export interface ThreadLog {
   appendJournal(id: string, entry: JournalEntry): Promise<void>;
   clearJournal(id: string): Promise<void>;
   /** Whether another running copy of the app is writing this turn's journal right now. */
-  writtenElsewhere(id: string, journal: JournalEntry[]): Promise<boolean>;
+  writtenElsewhere(
+    id: string,
+    journal: JournalEntry[],
+    excludeOwner?: string,
+  ): Promise<boolean>;
   /** Changes whenever the saved thread does, to tell whether another copy of the app saved it. */
   version(id: string): Promise<number>;
   /** Changes whenever the saved thread or its journal does. */
@@ -139,6 +178,8 @@ export interface ThreadLog {
    */
   readEventsWithMeta?(id: string): Promise<{
     events: CoreEvent[];
+    /** The log's entries the events don't hold yet; absent from servers that keep no log. */
+    entries?: LogEntry[];
     journal: JournalEntry[];
     version: number;
     size: number;
@@ -184,8 +225,11 @@ export interface ThreadLog {
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
 export class FileThreadLog implements ThreadLog {
   private readonly lastJournalSync = new Map<string, number>();
+  readonly runs: LocalThreadRuns;
 
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string) {
+    this.runs = new LocalThreadRuns(new FileRunStore(join(dir, 'runs'), this));
+  }
 
   async read(id: string): Promise<ThreadData> {
     const path = this.threadFile(id);
@@ -194,7 +238,9 @@ export class FileThreadLog implements ThreadLog {
 
     try {
       text = readFileSync(path, 'utf8');
-    } catch {
+    } catch (err) {
+      if (!isMissing(err)) throw err;
+
       return {history: [], events: []};
     }
 
@@ -218,13 +264,45 @@ export class FileThreadLog implements ThreadLog {
     }
   }
 
-  async write(id: string, data: ThreadData): Promise<void> {
+  async write(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    await this.runs.replace(id, writer, async () => {
+      await this.replace(id, data);
+      await this.clearJournal(id);
+    });
+  }
+
+  /** Takes log entries into the saved conversation. */
+  async fold(id: string, entries: readonly LogEntry[]): Promise<void> {
+    await this.replace(id, foldThread(await this.read(id), entries));
+  }
+
+  private async replace(id: string, data: ThreadData): Promise<void> {
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
+        ...MARK,
         history: packHistory(data.history),
         events: compactEvents(data.events),
       }),
+    );
+  }
+
+  /** Marks the thread's file, so that an app from before logs saving it later can be told by the mark being gone. */
+  async mark(id: string): Promise<void> {
+    if (!(await this.savedWithoutLog(id))) return;
+    await this.replace(id, await this.read(id));
+  }
+
+  async savedWithoutLog(id: string): Promise<boolean> {
+    const path = this.threadFile(id);
+    await waitForPath(path);
+
+    return (
+      existsSync(path) && !readFileSync(path, 'utf8').startsWith(MARK_TEXT)
     );
   }
 
@@ -283,6 +361,7 @@ export class FileThreadLog implements ThreadLog {
     id: string,
     journal: JournalEntry[],
   ): Promise<boolean> {
+    if (await isRunning(this.runs, id)) return true;
     const writer = journal.at(-1)?.pid;
     // A recent write is required too, as a process id may have been reused by now.
     const recent =
@@ -301,7 +380,9 @@ export class FileThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}`;
+    const run = await this.runs.run(id);
+
+    return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}:${run?.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {
@@ -338,6 +419,7 @@ export class FileThreadLog implements ThreadLog {
     await Promise.all([waitForPath(threadPath), waitForPath(journalPath)]);
     rmSync(threadPath, {force: true});
     rmSync(journalPath, {force: true});
+    await this.runs.forget(id);
   }
 
   private threadFile(id: string): string {
@@ -350,30 +432,206 @@ export class FileThreadLog implements ThreadLog {
   }
 }
 
-/** Drops streamed tool output that a later `tool.finished` repeats, and merges consecutive text deltas. */
-export function compactEvents(events: CoreEvent[]): CoreEvent[] {
-  const finished = new Set(
-    events.flatMap(e =>
-      e.type === 'tool.finished' && e.output !== undefined ? [e.callId] : [],
-    ),
-  );
+/** First in each thread file. Apps from before logs leave it out when they save. */
+const MARK = {log: true};
+const MARK_TEXT = '{"log":true';
 
-  const out: CoreEvent[] = [];
+/** `rev` counts what was saved, to tell which of the two files is the later one. */
+interface SavedRun extends LocalRun {
+  rev: number;
+}
 
-  for (const e of events) {
-    if (e.type === 'tool.output' && finished.has(e.callId)) continue;
-    const last = out.at(-1);
+/** A step as one line of `<id>.log.jsonl`: its entries, and the run it made. */
+interface LoggedStep {
+  entries: readonly LogEntry[];
+  kept: SavedRun;
+}
 
-    if (e.type === 'assistant.delta' && last?.type === 'assistant.delta') {
-      // The merged delta takes the last seq it covers: a client that saw it has seen all of it.
-      out[out.length - 1] = {...last, text: last.text + e.text, seq: e.seq};
-      continue;
-    }
+const isMissing = (err: unknown): boolean =>
+  (err as NodeJS.ErrnoException).code === 'ENOENT';
 
-    out.push(e);
+/** The entries of `steps` from number `from` on. Of a step saved again after it failed, the last one counts. */
+function entriesFrom(
+  steps: readonly LoggedStep[],
+  from: number,
+  until: number,
+): LogEntry[] {
+  const kept: {first: number; entries: readonly LogEntry[]}[] = [];
+
+  for (const {entries, kept: after} of steps) {
+    const first = after.run.nextSeq - entries.length;
+    while (kept.length > 0 && kept.at(-1)!.first >= first) kept.pop();
+    if (first >= from && after.run.nextSeq <= until)
+      kept.push({first, entries});
   }
 
-  return out;
+  return kept.flatMap(s => s.entries);
+}
+
+/**
+ * Runs as `<id>.json` files, and the entries the thread's file doesn't hold yet as `<id>.log.jsonl`. A step is one line
+ * there, with the run it made, so a crash between the files loses nothing: the last line says how things stand, and a
+ * turn's end that the thread's file didn't take in yet is taken in again.
+ */
+class FileRunStore implements LocalRunStore {
+  private readonly loaded = new Map<string, SavedRun>();
+
+  constructor(
+    private readonly dir: string,
+    private readonly log: FileThreadLog,
+  ) {}
+
+  async load(id: string): Promise<SavedRun | undefined> {
+    const known = this.loaded.get(id);
+    if (known) return known;
+    let kept: SavedRun | undefined;
+
+    try {
+      kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as SavedRun;
+    } catch (err) {
+      // Never run, or unreadable, for which its steps say how things stand.
+      if (!isMissing(err) && !(err instanceof SyntaxError)) throw err;
+    }
+
+    const foldedSeq = kept?.run.foldedSeq ?? 0;
+    const last = (await this.steps(id)).at(-1)?.kept;
+    // A step that couldn't be saved whole is behind whatever was saved after it.
+    const ahead = last && (!kept || kept.rev < last.rev);
+    if (ahead) kept = last;
+
+    if (kept && (ahead || kept.run.state !== 'idle')) {
+      if (await this.replacedByOlderApp(id)) {
+        kept = {...kept, run: onReplaced(kept.run)};
+        await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
+        this.setAside(id);
+      } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
+        await this.fold(id, kept, foldedSeq);
+      }
+    }
+
+    if (kept) this.loaded.set(id, kept);
+
+    return kept;
+  }
+
+  async save(
+    id: string,
+    kept: LocalRun,
+    step?: {entries: readonly LogEntry[]; fold: boolean},
+  ): Promise<void> {
+    // Only this process writes here, and sends no step again once the next one is saved;
+    // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
+    const keep = step ? Math.max(1, step.entries.length) : 1;
+    const before = this.loaded.get(id);
+    const next = {
+      ...kept,
+      log: kept.log.slice(-keep),
+      rev: (before?.rev ?? 0) + 1,
+    };
+
+    if (next.run.state !== 'idle' && this.isIdle(id)) await this.log.mark(id);
+
+    if (step) {
+      const line: LoggedStep = {entries: step.entries, kept: next};
+      await appendLinesDurableAsync(this.stepsFile(id), [JSON.stringify(line)]);
+    }
+
+    if (step?.fold) await this.fold(id, next, before?.run.foldedSeq ?? 0);
+    else await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
+    this.loaded.set(id, next);
+  }
+
+  private isIdle(id: string): boolean {
+    return (this.loaded.get(id)?.run.state ?? 'idle') === 'idle';
+  }
+
+  /** An app from before logs saved the thread, or started a turn in it, since the turn left open here. */
+  private async replacedByOlderApp(id: string): Promise<boolean> {
+    return (
+      (await this.log.savedWithoutLog(id)) ||
+      (await this.log.journal(id)).length > 0
+    );
+  }
+
+  /** Keeps the steps of a turn that was replaced, where they can still be rescued by hand. */
+  private setAside(id: string): void {
+    const steps = this.stepsFile(id);
+    if (existsSync(steps))
+      renameSync(steps, join(this.dir, `${id}.replaced-${Date.now()}.jsonl`));
+  }
+
+  /** The thread's file takes in all steps from `from` on, and `kept` says so. Doing it twice gives the same. */
+  private async fold(id: string, kept: SavedRun, from: number): Promise<void> {
+    await this.log.fold(
+      id,
+      entriesFrom(await this.steps(id), from, kept.run.nextSeq),
+    );
+
+    await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
+    rmSync(this.stepsFile(id), {force: true});
+  }
+
+  async entries(id: string, {run}: LocalRun): Promise<LogEntry[]> {
+    if (run.nextSeq === run.foldedSeq) return [];
+
+    return entriesFrom(await this.steps(id), run.foldedSeq, run.nextSeq);
+  }
+
+  version(id: string): Promise<number> {
+    return this.log.version(id);
+  }
+
+  async legacy(id: string) {
+    return {
+      saved: await this.log.read(id),
+      journal: await this.log.journal(id),
+    };
+  }
+
+  seeded(id: string): Promise<void> {
+    return this.log.clearJournal(id);
+  }
+
+  async ids(): Promise<string[]> {
+    try {
+      return [
+        ...new Set(
+          readdirSync(this.dir).flatMap(n => {
+            const m = /^(.+?)(?:\.log\.jsonl|\.json)$/.exec(n);
+
+            return m ? [m[1]!] : [];
+          }),
+        ),
+      ];
+    } catch {
+      return [];
+    }
+  }
+
+  async remove(id: string): Promise<void> {
+    this.loaded.delete(id);
+    rmSync(this.file(id), {force: true});
+    rmSync(this.stepsFile(id), {force: true});
+  }
+
+  private async steps(id: string): Promise<LoggedStep[]> {
+    const path = this.stepsFile(id);
+    await waitForPath(path);
+
+    if (!existsSync(path)) return [];
+    // `readLines` takes a file it can't open for an empty one.
+    accessSync(path, constants.R_OK);
+
+    return readLines<LoggedStep>(path);
+  }
+
+  private stepsFile(id: string): string {
+    return join(this.dir, `${id}.log.jsonl`);
+  }
+
+  private file(id: string): string {
+    return join(this.dir, `${id}.json`);
+  }
 }
 
 /** Whether a process is running, e.g. another copy of the app. */

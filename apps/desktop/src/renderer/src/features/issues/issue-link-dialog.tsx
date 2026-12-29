@@ -1,7 +1,9 @@
+import type {TodoItem, TodoSourceId} from '@n8n-werk/protocol/host-api/todos';
 import type {LinearIssue} from '@n8n-werk/protocol/host-api/types';
 import {CheckIcon, SearchIcon, XIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useMemo, useState} from 'react';
 
+import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {
   Dialog,
@@ -16,7 +18,7 @@ import {cn} from '@/lib/utils';
 import {StatusIcon} from './linear';
 
 const ISSUE_REF_RE =
-  /^(?:[a-z][a-z0-9]*-\d+|(?:https?:\/\/)?linear\.app\/[^/\s]+\/issue\/[a-z][a-z0-9]*-\d+(?:[/?#]\S*)?)$/i;
+  /^(?:[a-z][a-z0-9]*-\d+|th_[a-z0-9]{6,}|(?:https?:\/\/)?linear\.app\/[^/\s]+\/issue\/[a-z][a-z0-9]*-\d+(?:[/?#]\S*)?|(?:https?:\/\/)?app\.plain\.com\/(?:workspace\/[^/\s]+\/)?thread\/[a-z0-9_-]+(?:[/?#]\S*)?)$/i;
 
 /**
  * Searchable issue picker: lists assigned & recent issues from the connected tracker, filters live, and also accepts
@@ -36,6 +38,7 @@ export function IssueLinkDialog({
 }) {
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<LinearIssue[] | null>(null);
+  const [todos, setTodos] = useState<TodoItem[] | null>(null);
   const [remote, setRemote] = useState<{
     query: string;
     items: LinearIssue[];
@@ -61,6 +64,20 @@ export function IssueLinkDialog({
       })
       .catch(() => {
         if (live) setRecent([]);
+      });
+
+    host
+      .todosSnapshot()
+      .then(snap => {
+        if (live)
+          setTodos(
+            snap.tasks.filter(
+              t => t.source !== 'linear' && !t.completed && !t.dismissed,
+            ),
+          );
+      })
+      .catch(() => {
+        if (live) setTodos([]);
       });
 
     return () => {
@@ -90,7 +107,7 @@ export function IssueLinkDialog({
     };
   }, [open, query]);
 
-  const loading = open && recent === null;
+  const loading = open && recent === null && todos === null;
 
   const items = useMemo(() => {
     const trimmed = query.trim();
@@ -112,13 +129,33 @@ export function IssueLinkDialog({
   const trimmed = query.trim();
   const isDirectRef = ISSUE_REF_RE.test(trimmed);
 
-  const linkRef = (ref: string) => {
+  const filteredTodos = useMemo(() => {
+    const list = todos ?? [];
+    const lower = query.trim().toLowerCase();
+    if (!lower) return list.slice(0, 12);
+
+    return list
+      .filter(
+        t =>
+          t.title.toLowerCase().includes(lower) ||
+          t.id.toLowerCase().includes(lower) ||
+          (t.key && t.key.toLowerCase().includes(lower)) ||
+          t.source.toLowerCase().includes(lower),
+      )
+      .slice(0, 12);
+  }, [query, todos]);
+
+  const linkRef = (ref: string, source?: TodoSourceId, key?: string) => {
     const text = ref.trim();
     if (!text || saving) return;
     setSaving(true);
     setError(null);
     host
-      .setThreadIssue(threadId, text)
+      .linkThreadTask(threadId, {
+        ref: text,
+        ...(source ? {source} : {}),
+        ...(key ? {key} : {}),
+      })
       .then(close)
       .catch((err: unknown) => setError(ipcErrorMessage(err)))
       .finally(() => setSaving(false));
@@ -133,8 +170,19 @@ export function IssueLinkDialog({
       return;
     }
 
+    // Match the visual display order: non-Linear tasks first, then Linear issues.
+    if (filteredTodos[0]) {
+      linkRef(
+        filteredTodos[0].id,
+        filteredTodos[0].source,
+        filteredTodos[0].key,
+      );
+
+      return;
+    }
+
     if (items[0]) {
-      linkRef(items[0].id);
+      linkRef(items[0].id, 'linear', items[0].id);
 
       return;
     }
@@ -148,16 +196,15 @@ export function IssueLinkDialog({
         showCloseButton={false}
         className="gap-0 overflow-hidden p-0 sm:max-w-[380px]"
       >
-        <DialogTitle className="sr-only">
-          {current ? 'Change issue' : 'Link issue'}
-        </DialogTitle>
+        <DialogTitle className="sr-only">Link task</DialogTitle>
         <form onSubmit={submit} className="flex flex-col">
           <div className="flex items-center gap-2 border-b border-hairline-soft py-2 pr-2 pl-3">
             <SearchIcon size={13} className="shrink-0 text-muted-soft" />
             <input
+              dir="auto"
               autoFocus
-              aria-label="Search issues or paste ID or URL"
-              placeholder="Search issues, or paste ID / URL…"
+              aria-label="Search tasks or paste ID or URL"
+              placeholder="Search tasks, or paste Linear / Plain URL…"
               value={query}
               spellCheck={false}
               onChange={e => {
@@ -186,14 +233,17 @@ export function IssueLinkDialog({
             </div>
 
             {isDirectRef &&
-              !items.some(
-                i => i.id.toLowerCase() === trimmed.toLowerCase(),
+              !items.some(i => i.id.toLowerCase() === trimmed.toLowerCase()) &&
+              !filteredTodos.some(
+                t =>
+                  t.id.toLowerCase() === trimmed.toLowerCase() ||
+                  t.key?.toLowerCase() === trimmed.toLowerCase(),
               ) && (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => linkRef(trimmed)}
-                  className="mb-0.5 flex w-full cursor-pointer items-center gap-2 rounded-(--radius-control) bg-hover px-2 py-1.5 text-left text-[12px] text-ink transition-colors hover:bg-selected"
+                  className="mb-0.5 flex w-full cursor-pointer items-center gap-2 rounded-(--radius-control) bg-floor-hover px-2 py-1.5 text-left text-[12px] text-ink transition-colors hover:bg-selected"
                 >
                   <span className="text-muted-soft">Link directly:</span>
                   <span className="truncate font-mono font-medium">
@@ -201,6 +251,37 @@ export function IssueLinkDialog({
                   </span>
                 </button>
               )}
+
+            {filteredTodos.length > 0 && (
+              <div className="mb-1.5 flex flex-col gap-0.5">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-soft">
+                  Tasks & Plain
+                </div>
+                {filteredTodos.map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => linkRef(t.id, t.source, t.key)}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-(--radius-control) px-2 py-1.5 text-left text-ink transition-colors hover:bg-floor-hover"
+                  >
+                    <SourceIcon
+                      source={t.source}
+                      size={13}
+                      className="shrink-0"
+                    />
+                    {t.key && (
+                      <span className="shrink-0 font-mono text-[11px] text-muted-soft">
+                        {t.key}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-[12px]">
+                      {t.title}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {items.length > 0 ? (
               <div className="flex flex-col gap-0.5">
@@ -212,12 +293,12 @@ export function IssueLinkDialog({
                       key={item.id}
                       type="button"
                       disabled={saving}
-                      onClick={() => linkRef(item.id)}
+                      onClick={() => linkRef(item.id, 'linear', item.id)}
                       className={cn(
                         'flex w-full cursor-pointer items-center gap-2 rounded-(--radius-control) px-2 py-1.5 text-left transition-colors',
                         isCurrent
                           ? 'bg-selected text-ink'
-                          : 'text-ink hover:bg-hover',
+                          : 'text-ink hover:bg-floor-hover',
                       )}
                     >
                       <StatusIcon status={item.status} size={13} />
@@ -234,11 +315,11 @@ export function IssueLinkDialog({
                   );
                 })}
               </div>
-            ) : !isDirectRef ? (
+            ) : filteredTodos.length === 0 && !isDirectRef ? (
               <div className="px-2 py-4 text-center type-caption text-muted-soft">
                 {loading
-                  ? 'Loading issues…'
-                  : 'No matching issues. Paste an issue ID or URL to link directly.'}
+                  ? 'Loading tasks…'
+                  : 'No matching tasks. Paste a task ID or URL to link directly.'}
               </div>
             ) : null}
 

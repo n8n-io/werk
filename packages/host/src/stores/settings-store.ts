@@ -13,15 +13,23 @@ import {
   chatgptRefresh,
   claudeCliAuthSchema,
   configFromBifrostModel,
+  configFromOpenAICompatibleModel,
   isBifrostChatModel,
   configFromCatalog,
   configFromCustom,
   DEFAULT_MODELS,
+  DEFAULT_SMALL_MODELS,
+  endpointPrice,
   findApiKey,
   HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
   listProviders,
+  localProviderDef,
   type ModelConfig,
+  normalizeLocalBaseURL,
   type ModelKeys,
   type ModelSubscription,
   modelFastMode,
@@ -29,6 +37,7 @@ import {
   normalizeBifrostGatewayURL,
   parseChatGptOAuth,
   snapshotCatalog,
+  validateCustomHeaders,
   validEffort,
 } from '@n8n-werk/core';
 import type {AuthStore, SecretStore} from '@n8n-werk/mcp';
@@ -66,7 +75,7 @@ import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
-import type {HostEnv} from '../env';
+import {type HostEnv, onOwnMachine} from '../env';
 import {hostId} from '../host-id';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
@@ -81,7 +90,7 @@ const CHATGPT_SUBSCRIPTION_EXCLUDED_VARIANT =
   /mini|nano|pro|audio|realtime|image|tts|search|preview|latest|chat|oss|healthcare|-\d{8}$/i;
 
 const CHATGPT_SUBSCRIPTION_SUPPORTED_FAMILY =
-  /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+)$/i;
+  /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+|5\.\d+-codex)$/i;
 
 /** Whether a settings model id is one of a subscription plan's (Claude / ChatGPT), e.g. `claude-subscription/claude-haiku-5-5`. */
 export function isPlanModelId(id: string | null | undefined): boolean {
@@ -115,8 +124,17 @@ export function chatgptSubscriptionProbeModels(catalog: Catalog): string[] {
   );
 
   const supported = sorted.filter(m => isChatGptSubscriptionModel(m.id));
+  const pool = (supported.length > 0 ? supported : sorted).map(m => m.id);
+  const smallDefault = DEFAULT_SMALL_MODELS.openai;
 
-  return (supported.length > 0 ? supported : sorted).slice(0, 4).map(m => m.id);
+  if (smallDefault && pool.includes(smallDefault)) {
+    return [smallDefault, ...pool.filter(id => id !== smallDefault)].slice(
+      0,
+      4,
+    );
+  }
+
+  return pool.slice(0, 4);
 }
 
 /** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
@@ -141,6 +159,10 @@ interface StoredCredential {
   apiKey?: string;
   /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
   gatewayModelIds?: string[];
+  /** Live models discovered via GET /models for an OpenAI-compatible credential. */
+  discoveredModelIds?: string[];
+  /** Full discovered model metadata persisted so local/custom capabilities survive restarts. */
+  discoveredModels?: CatalogModel[];
   /** Models offered by a Claude subscription from the last successful CLI discovery. */
   subscriptionModelIds?: string[];
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
@@ -217,6 +239,8 @@ interface StoredSettings {
   featureFlags?: Partial<Record<string, boolean>>;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
   theme?: string;
+  /** The picked file icon theme: a pack's folder name; Werk's default icons when absent. */
+  iconTheme?: string;
   /** Share anonymous usage & crash reports; on when absent. */
   telemetryEnabled?: boolean;
   /** Daytona's API URL and cloud defaults. Versions up to 3 also kept its API key and git token here. */
@@ -242,6 +266,8 @@ interface StoredSettings {
 interface StoredAuth {
   /** API keys, by credential id. */
   credentials?: Record<string, string>;
+  /** Custom HTTP headers (encrypted JSON), by credential id. */
+  credentialHeaders?: Record<string, string>;
   /** Daytona's API key and the git token its sandboxes use. */
   daytona?: {apiKey?: string; gitToken?: string};
   /** Values for `${NAME}` in MCP server configs. */
@@ -268,8 +294,13 @@ export class SettingsStore {
   private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
-  private readonly cloudManaged: boolean;
+  private readonly cloudEnv: Pick<HostEnv, 'cloudProvider' | 'cloudOnly'>;
   private readonly cloudOnly: boolean;
+  private readonly ownMachine: boolean;
+
+  private get cloudManaged(): boolean {
+    return Boolean(this.cloudEnv.cloudProvider || this.cloudEnv.cloudOnly);
+  }
   private readonly dataDir: string;
   private readonly installHostId: string;
 
@@ -288,15 +319,21 @@ export class SettingsStore {
   private constructor(
     env: Pick<
       HostEnv,
-      'dataDir' | 'cipher' | 'featureFlags' | 'cloudProvider' | 'cloudOnly'
+      | 'dataDir'
+      | 'cipher'
+      | 'featureFlags'
+      | 'cloudProvider'
+      | 'cloudOnly'
+      | 'ownMachine'
     >,
     docs?: DocumentStore,
   ) {
     this.docs = docs ?? new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
-    this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
+    this.cloudEnv = env;
     this.cloudOnly = Boolean(env.cloudOnly);
+    this.ownMachine = onOwnMachine(env);
     this.dataDir = env.dataDir;
     this.installHostId = hostId(env.dataDir);
     this.data = {...DEFAULTS, credentials: [], models: []};
@@ -305,13 +342,42 @@ export class SettingsStore {
   static async open(
     env: Pick<
       HostEnv,
-      'dataDir' | 'cipher' | 'featureFlags' | 'cloudProvider' | 'cloudOnly'
+      | 'dataDir'
+      | 'cipher'
+      | 'featureFlags'
+      | 'cloudProvider'
+      | 'cloudOnly'
+      | 'ownMachine'
     >,
     docs?: DocumentStore,
   ): Promise<SettingsStore> {
     const store = new SettingsStore(env, docs);
-    await store.loadAuth();
-    if ((await store.docs.version(SETTINGS)) !== 0) await store.load();
+    // Read version before content for each file (so a concurrent write never pairs an old body with a new version),
+    // while loading auth and settings in parallel.
+    const [authData, settingsData] = await Promise.all([
+      (async () => {
+        const version = await store.docs.version(AUTH);
+        const text = await store.docs.read(AUTH);
+
+        return {version, text};
+      })(),
+      (async () => {
+        const version = await store.docs.version(SETTINGS);
+        if (version === 0) return {version, text: undefined};
+        const text = await store.docs.read(SETTINGS);
+
+        return {version, text};
+      })(),
+    ]);
+
+    await store.applyAuth(authData.version, authData.text);
+
+    if (settingsData.version !== 0) {
+      await store.applySettings(settingsData.version, settingsData.text);
+    }
+
+    store.adoptTelemetryOptOutMarker();
+
     await store.flush();
 
     return store;
@@ -357,6 +423,13 @@ export class SettingsStore {
       return;
     }
 
+    await this.applyAuth(version, text);
+  }
+
+  private async applyAuth(
+    version: number,
+    text: string | undefined,
+  ): Promise<void> {
     this.available = undefined;
     this.authVersion = version;
 
@@ -383,6 +456,13 @@ export class SettingsStore {
       return false;
     }
 
+    return this.applySettings(version, text);
+  }
+
+  private async applySettings(
+    version: number,
+    text: string | undefined,
+  ): Promise<boolean> {
     this.available = undefined;
     this.version = version;
     if (text === undefined) return false;
@@ -412,6 +492,8 @@ export class SettingsStore {
 
     if (this.data.version < VERSION) this.migrate();
     this.migrateLegacySubscriptionModels();
+    this.hydrateDiscoveredModels();
+    this.adoptTelemetryOptOutMarker();
     this.syncTelemetryOptOutMarker();
 
     return true;
@@ -483,6 +565,18 @@ export class SettingsStore {
     this.save();
   }
 
+  private adoptTelemetryOptOutMarker(): void {
+    if (this.cloudOnly || this.data.telemetryEnabled !== undefined) return;
+
+    try {
+      if (existsSync(join(this.dataDir, 'telemetry-disabled'))) {
+        this.data.telemetryEnabled = false;
+      }
+    } catch {
+      // Best-effort; never fail settings load.
+    }
+  }
+
   private syncTelemetryOptOutMarker(): void {
     if (this.cloudOnly) return;
 
@@ -506,7 +600,35 @@ export class SettingsStore {
   /** The saved rules that still parse; a hand-edited file can't smuggle in a malformed one. */
   get rules(): PermissionRule[] {
     return (this.data.rules ?? []).flatMap(r => {
-      const parsed = PermissionRule.safeParse(r);
+      const raw = r as unknown as {
+        match?: Record<string, unknown>;
+        decision?: unknown;
+      };
+
+      let normalized: unknown = r;
+
+      if (raw?.match && typeof raw.match === 'object') {
+        const m = raw.match;
+
+        if (m.kind === 'external' && 'project' in m && !('workspace' in m)) {
+          const {project, ...rest} = m;
+          normalized = {...raw, match: {...rest, workspace: project}};
+        } else if (
+          m.kind === 'app' &&
+          (m.scope === 'project' || m.domain === 'project')
+        ) {
+          normalized = {
+            ...raw,
+            match: {
+              ...m,
+              ...(m.scope === 'project' && {scope: 'workspace'}),
+              ...(m.domain === 'project' && {domain: 'workspace'}),
+            },
+          };
+        }
+      }
+
+      const parsed = PermissionRule.safeParse(normalized);
 
       return parsed.success ? [parsed.data] : [];
     });
@@ -644,8 +766,16 @@ export class SettingsStore {
   }
 
   setTheme(theme: string): void {
-    if (theme === 'n8n') delete this.data.theme;
-    else this.data.theme = theme;
+    this.data.theme = theme;
+    this.save();
+  }
+
+  get iconTheme(): string {
+    return this.data.iconTheme ?? 'default';
+  }
+
+  setIconTheme(iconTheme: string): void {
+    this.data.iconTheme = iconTheme;
     this.save();
   }
 
@@ -717,6 +847,25 @@ export class SettingsStore {
         }
       }
     }
+
+    for (const encHeaders of Object.values(a.credentialHeaders ?? {})) {
+      const plain = this.decrypt(encHeaders);
+      if (!plain) continue;
+
+      try {
+        const parsed = JSON.parse(plain) as unknown;
+
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const v of Object.values(parsed as Record<string, unknown>)) {
+            if (typeof v === 'string' && v.length >= 8) {
+              yield v;
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed entries.
+      }
+    }
   }
 
   /** Daytona's connection, decrypted, or undefined when no API key is saved. */
@@ -764,6 +913,20 @@ export class SettingsStore {
 
   private catalog: Catalog = {};
   private available?: Map<string, ModelConfig>;
+  private discoveredByCredential = new Map<string, Map<string, CatalogModel>>();
+
+  private hydrateDiscoveredModels(): void {
+    this.discoveredByCredential.clear();
+
+    for (const c of this.data.credentials) {
+      if (c.discoveredModels && c.discoveredModels.length > 0) {
+        this.discoveredByCredential.set(
+          c.id,
+          new Map(c.discoveredModels.map(m => [m.id, m])),
+        );
+      }
+    }
+  }
 
   setCatalog(catalog: Catalog): void {
     this.catalog = catalog;
@@ -782,6 +945,15 @@ export class SettingsStore {
       c.subscriptionModelIds.length > 0
     ) {
       return c.subscriptionModelIds;
+    }
+
+    if (
+      c.adapter === 'openai-compatible' &&
+      !this.isSubscriptionCredential(c) &&
+      c.discoveredModelIds &&
+      c.discoveredModelIds.length > 0
+    ) {
+      return c.discoveredModelIds;
     }
 
     const provider = this.catalog[c.providerId];
@@ -808,18 +980,39 @@ export class SettingsStore {
   }
 
   private catalogModelIdForCredential(
-    c: Pick<StoredCredential, 'providerId' | 'authKind'>,
+    c: Pick<StoredCredential, 'id' | 'providerId' | 'authKind'>,
     modelId: string,
   ): string {
-    return this.isSubscriptionCredential(c)
-      ? `${c.authKind}/${modelId}`
-      : `${c.providerId}/${modelId}`;
+    if (this.isSubscriptionCredential(c)) return `${c.authKind}/${modelId}`;
+    if (c.providerId === 'custom')
+      return `custom/${c.id}/${c.providerId}/${modelId}`;
+    if (isLocalProvider(c.providerId))
+      return `${c.providerId}/${c.id}/${modelId}`;
+
+    return `${c.providerId}/${modelId}`;
   }
 
   private providerModelIds(c: StoredCredential): Set<string> {
     return new Set(
       this.catalogIds(c).map(id => this.catalogModelIdForCredential(c, id)),
     );
+  }
+
+  /**
+   * A model with the rates it should be priced at: for one an OpenAI-compatible endpoint lists (a LiteLLM proxy's own
+   * prices), only what its connection's discovery lists now, so a price saved from an earlier endpoint or an older
+   * listing never outlives it; any other model keeps its own.
+   */
+  private withDiscoveredPrice(m: ModelConfig): ModelConfig {
+    if (m.source !== 'catalog' || m.adapter !== 'openai-compatible') return m;
+    if (!m.credentialId) return m;
+    const cost = this.discoveredByCredential
+      .get(m.credentialId)
+      ?.get(m.modelId)?.cost;
+
+    const {price: _saved, ...rest} = m;
+
+    return cost ? {...rest, price: endpointPrice(cost)} : rest;
   }
 
   private isExcludedCatalogModel(
@@ -865,7 +1058,8 @@ export class SettingsStore {
       const c = this.data.credentials.find(c => c.id === m.credentialId);
       if (this.isExcludedCatalogModel(m, c)) continue;
       const fastMode = modelFastMode(this.catalog, m);
-      models.set(m.id, fastMode ? {...m, fastMode} : m);
+      const priced = this.withDiscoveredPrice(m);
+      models.set(m.id, fastMode ? {...priced, fastMode} : priced);
     }
 
     for (const c of this.data.credentials) {
@@ -875,7 +1069,17 @@ export class SettingsStore {
         const config =
           c.providerId === BIFROST_PROVIDER_ID
             ? configFromBifrostModel(id, this.catalog)
-            : configFromCatalog(this.catalog, c.providerId, id);
+            : (configFromCatalog(this.catalog, c.providerId, id) ??
+              (c.adapter === 'openai-compatible'
+                ? configFromOpenAICompatibleModel(
+                    c.providerId,
+                    c.name,
+                    id,
+                    this.catalog,
+                    this.discoveredByCredential.get(c.id)?.get(id),
+                    c.baseURL,
+                  )
+                : undefined));
 
         if (config)
           models.set(fullId, {...config, id: fullId, credentialId: c.id});
@@ -899,7 +1103,7 @@ export class SettingsStore {
     return id ? this.modelIndex().get(id) : undefined;
   }
 
-  /** True when `model` can actually be called from this host (filters out other-host / cloudOnly local subscriptions). */
+  /** True when `model` can actually be called from this host (filters out Claude subscriptions from another host, or on a host whose machine isn't its user's own). */
   isModelUsable(model: ModelConfig | undefined): boolean {
     if (!model) return false;
     const credential = this.data.credentials.find(
@@ -969,6 +1173,7 @@ export class SettingsStore {
     }
 
     const apiKey = this.decrypt(this.auth.credentials?.[credential.id]);
+    const headers = this.credentialHeaders(credential.id);
     const isBifrost = credential.providerId === BIFROST_PROVIDER_ID;
     const adapter = isBifrost
       ? bifrostAdapterForModel(model.modelId)
@@ -983,8 +1188,14 @@ export class SettingsStore {
       config: {...model, adapter, baseURL},
       keys: {
         model: apiKey,
+        ...(headers ? {headers} : {}),
         ...(credential.adapter === 'google-vertex' && !apiKey
           ? {project: credential.project, location: credential.location}
+          : {}),
+        ...(!apiKey &&
+        isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
+        Boolean(credential.baseURL)
+          ? {keyless: true}
           : {}),
       },
       env: {},
@@ -1165,7 +1376,10 @@ export class SettingsStore {
           'Enter an Express Mode API key, or both a Google Cloud project and location for ADC.',
         );
       }
-    } else if (!apiKey) {
+    } else if (
+      !apiKey &&
+      !isKeylessOpenAICompatible(input.providerId, adapter)
+    ) {
       throw new Error('Enter an API key.');
     }
 
@@ -1179,7 +1393,9 @@ export class SettingsStore {
     const baseURL =
       rawBaseURL && input.providerId === BIFROST_PROVIDER_ID
         ? normalizeBifrostGatewayURL(rawBaseURL)
-        : rawBaseURL;
+        : rawBaseURL && isLocalProvider(input.providerId)
+          ? normalizeLocalBaseURL(input.providerId, rawBaseURL)
+          : rawBaseURL;
 
     if (adapter === 'openai-compatible' && !baseURL)
       throw new Error(
@@ -1189,6 +1405,10 @@ export class SettingsStore {
       );
     const problem = baseURL ? baseURLProblem(baseURL) : null;
     if (problem) throw new Error(problem);
+
+    const normalizedHeaders = input.headers
+      ? validateCustomHeaders(input.headers)
+      : undefined;
 
     const credential: StoredCredential = {
       id: randomUUID(),
@@ -1202,6 +1422,10 @@ export class SettingsStore {
 
     this.data.credentials.push(credential);
     if (apiKey) this.setCredentialKey(credential.id, this.encrypt(apiKey));
+
+    if (normalizedHeaders && Object.keys(normalizedHeaders).length > 0) {
+      this.setCredentialHeaders(credential.id, normalizedHeaders);
+    }
 
     for (const m of this.data.models) {
       const adapterMatch =
@@ -1460,7 +1684,7 @@ export class SettingsStore {
 
   private isLocalSubscriptionUsable(credential: StoredCredential): boolean {
     if (credential.authKind !== 'claude-subscription') return true;
-    if (this.cloudOnly) return false;
+    if (!this.ownMachine) return false;
 
     if (credential.hostId && credential.hostId !== this.installHostId) {
       return false;
@@ -1574,7 +1798,10 @@ export class SettingsStore {
 
     if (this.decrypt(this.auth.credentials?.[id])) return true;
 
-    return Boolean(c?.adapter === 'google-vertex' && c.project && c.location);
+    return Boolean(
+      (c?.adapter === 'google-vertex' && c.project && c.location) ||
+      (c && isKeylessOpenAICompatible(c.providerId, c.adapter) && c.baseURL),
+    );
   }
 
   private credentialFingerprint(c: StoredCredential): string {
@@ -1588,7 +1815,7 @@ export class SettingsStore {
       }
     }
 
-    return `${c.authKind ?? ''}\n${this.auth.credentials?.[c.id]}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
+    return `${c.authKind ?? ''}\n${this.auth.credentials?.[c.id]}\n${this.auth.credentialHeaders?.[c.id] ?? ''}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
@@ -1598,12 +1825,17 @@ export class SettingsStore {
     if (
       (credential.authKind === 'claude-subscription' ||
         credential.authKind === 'chatgpt-subscription') &&
-      (u.apiKey !== undefined || u.baseURL !== undefined)
+      (u.apiKey !== undefined ||
+        u.baseURL !== undefined ||
+        u.headers !== undefined)
     ) {
       throw new Error(
-        'Subscription credentials cannot be edited with an API key or custom endpoint. Reconnect your subscription in Settings → Models.',
+        'Subscription credentials cannot be edited with an API key, custom endpoint, or custom headers. Reconnect your subscription in Settings → Models.',
       );
     }
+
+    const nextHeaders =
+      u.headers !== undefined ? validateCustomHeaders(u.headers) : undefined;
 
     // Validate all inputs before mutating the credential so a rejected update never leaves partial state behind.
     let nextBaseURL: string | undefined = credential.baseURL;
@@ -1613,7 +1845,9 @@ export class SettingsStore {
       const normalized =
         credential.providerId === BIFROST_PROVIDER_ID && u.baseURL.trim()
           ? normalizeBifrostGatewayURL(u.baseURL)
-          : u.baseURL.trim();
+          : isLocalProvider(credential.providerId) && u.baseURL.trim()
+            ? normalizeLocalBaseURL(credential.providerId, u.baseURL)
+            : u.baseURL.trim();
 
       if ((normalized || undefined) !== credential.baseURL) {
         if (!normalized && credential.adapter === 'openai-compatible')
@@ -1628,6 +1862,16 @@ export class SettingsStore {
         if (this.decrypt(this.auth.credentials?.[id]) && !u.apiKey?.trim())
           throw new Error(
             "Enter the key again when changing a credential's endpoint.",
+          );
+        // Otherwise saved custom headers (which may hold auth tokens) could be sent to a different server.
+        const existingHeaders = this.credentialHeaders(id);
+        if (
+          existingHeaders &&
+          Object.keys(existingHeaders).length > 0 &&
+          u.headers === undefined
+        )
+          throw new Error(
+            "Re-enter or clear custom headers when changing a credential's endpoint.",
           );
         nextBaseURL = normalized || undefined;
         baseURLChanged = true;
@@ -1651,6 +1895,10 @@ export class SettingsStore {
     if (baseURLChanged) {
       credential.baseURL = nextBaseURL;
       delete credential.check;
+      delete credential.discoveredModelIds;
+      delete credential.discoveredModels;
+      this.discoveredByCredential.delete(id);
+      this.available = undefined;
     }
 
     if (credential.adapter === 'google-vertex') {
@@ -1677,13 +1925,46 @@ export class SettingsStore {
       if (trimmedApiKey) {
         this.setCredentialKey(id, this.encrypt(trimmedApiKey));
         delete credential.check;
+        delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
+        this.discoveredByCredential.delete(id);
+        this.available = undefined;
       } else if (
-        credential.adapter === 'google-vertex' &&
-        credential.project &&
-        credential.location
+        (credential.adapter === 'google-vertex' &&
+          credential.project &&
+          credential.location) ||
+        (isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
+          Boolean(credential.baseURL))
       ) {
         this.setCredentialKey(id, undefined);
         delete credential.check;
+        delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
+        this.discoveredByCredential.delete(id);
+        this.available = undefined;
+      }
+    }
+
+    if (nextHeaders !== undefined) {
+      const prevHeaders = this.credentialHeaders(id) ?? {};
+      const changed =
+        JSON.stringify(prevHeaders) !== JSON.stringify(nextHeaders);
+
+      if (changed) {
+        this.setCredentialHeaders(
+          id,
+          Object.keys(nextHeaders).length > 0 ? nextHeaders : undefined,
+        );
+
+        if (credential.providerId === BIFROST_PROVIDER_ID) {
+          credential.gatewayModelIds = [];
+        }
+
+        delete credential.check;
+        delete credential.discoveredModelIds;
+        delete credential.discoveredModels;
+        this.discoveredByCredential.delete(id);
+        this.available = undefined;
       }
     }
 
@@ -1697,8 +1978,10 @@ export class SettingsStore {
     const removed = this.providerModelIds(credential);
     this.checking.delete(id);
     this.chatgptRefreshes.delete(id);
+    this.discoveredByCredential.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
+    this.setCredentialHeaders(id, undefined);
 
     const adopted = credential.adoptedModelBindings;
     const remainingCredIds = new Set(this.data.credentials.map(c => c.id));
@@ -1791,6 +2074,49 @@ export class SettingsStore {
     this.auth.credentials = keys;
   }
 
+  private credentialHeaders(id: string): Record<string, string> | undefined {
+    const raw = this.decrypt(this.auth.credentialHeaders?.[id]);
+    if (!raw) return undefined;
+
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return undefined;
+      }
+
+      const entries = Object.entries(parsed as Record<string, unknown>).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      );
+
+      return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private setCredentialHeaders(
+    id: string,
+    headers: Record<string, string> | undefined,
+  ): void {
+    const next = {...this.auth.credentialHeaders};
+
+    if (headers && Object.keys(headers).length > 0) {
+      const encrypted = this.encrypt(JSON.stringify(headers));
+
+      if (encrypted !== undefined) {
+        next[id] = encrypted;
+      } else {
+        delete next[id];
+      }
+    } else {
+      delete next[id];
+    }
+
+    this.auth.credentialHeaders =
+      Object.keys(next).length > 0 ? next : undefined;
+  }
+
   /** Enables models; ones already enabled are skipped. Returns the ids that were added. */
   addModels(inputs: AddModelInput[], catalog: Catalog): string[] {
     const added: string[] = [];
@@ -1809,22 +2135,56 @@ export class SettingsStore {
             )?.id;
         } else {
           config = configFromCatalog(catalog, input.providerId, input.modelId);
-          if (!config)
-            throw new Error(
-              `${input.providerId}/${input.modelId} is not in the model catalog.`,
-            );
-          const adapter = config.adapter;
-          config.credentialId =
-            this.checkedCredential(input.credentialId, adapter) ??
-            this.data.credentials.find(
-              c =>
-                c.providerId === config!.providerId &&
-                c.adapter === adapter &&
-                !this.isSubscriptionCredential(c),
-            )?.id ??
-            this.data.credentials.find(
-              c => c.providerId === config!.providerId && c.adapter === adapter,
-            )?.id;
+
+          if (!config) {
+            const explicit = input.credentialId
+              ? this.data.credentials.find(c => c.id === input.credentialId)
+              : undefined;
+
+            const fallbackCred =
+              explicit ??
+              this.data.credentials.find(
+                c =>
+                  c.providerId === input.providerId &&
+                  c.adapter === 'openai-compatible' &&
+                  !this.isSubscriptionCredential(c),
+              );
+
+            if (fallbackCred?.adapter === 'openai-compatible') {
+              const discoveredMeta = this.discoveredByCredential
+                .get(fallbackCred.id)
+                ?.get(input.modelId);
+
+              config = configFromOpenAICompatibleModel(
+                input.providerId,
+                fallbackCred.name,
+                input.modelId,
+                catalog,
+                discoveredMeta,
+                fallbackCred.baseURL,
+              );
+
+              config.credentialId = fallbackCred.id;
+            } else {
+              throw new Error(
+                `${input.providerId}/${input.modelId} is not in the model catalog.`,
+              );
+            }
+          } else {
+            const adapter = config.adapter;
+            config.credentialId =
+              this.checkedCredential(input.credentialId, adapter) ??
+              this.data.credentials.find(
+                c =>
+                  c.providerId === config!.providerId &&
+                  c.adapter === adapter &&
+                  !this.isSubscriptionCredential(c),
+              )?.id ??
+              this.data.credentials.find(
+                c =>
+                  c.providerId === config!.providerId && c.adapter === adapter,
+              )?.id;
+          }
         }
       } else {
         const name = input.name.trim();
@@ -1852,6 +2212,7 @@ export class SettingsStore {
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
           price: input.price,
+          capabilities: input.capabilities,
         });
 
         config.credentialId = credential.id;
@@ -1862,8 +2223,12 @@ export class SettingsStore {
           c => c.id === config.credentialId,
         );
 
-        // A custom endpoint can supply the same model as a direct connection.
-        if (endpoint?.providerId === 'custom') {
+        // A custom or local endpoint can have multiple instances supplying the same model ID.
+        if (
+          endpoint &&
+          (endpoint.providerId === 'custom' ||
+            isLocalProvider(endpoint.providerId))
+        ) {
           if (
             this.data.models.some(
               m =>
@@ -1874,7 +2239,10 @@ export class SettingsStore {
             )
           )
             continue;
-          config.id = `custom/${endpoint.id}/${config.id}`;
+          config.id =
+            endpoint.providerId === 'custom'
+              ? `custom/${endpoint.id}/${config.id}`
+              : `${endpoint.providerId}/${endpoint.id}/${input.modelId}`;
         } else if (this.isSubscriptionCredential(endpoint)) {
           // Subscription models stay separate from API-key catalog models for the same provider.
           config.id = `${endpoint.authKind}/${input.modelId}`;
@@ -1966,6 +2334,11 @@ export class SettingsStore {
       else if (u.contextLimit < 1000)
         throw new Error('Context window must be at least 1000 tokens.');
       else model.contextLimit = Math.floor(u.contextLimit);
+    }
+
+    if (u.capabilities !== undefined) {
+      if (u.capabilities === null) delete model.capabilities;
+      else model.capabilities = {...model.capabilities, ...u.capabilities};
     }
 
     if (u.credentialId !== undefined) {
@@ -2063,42 +2436,55 @@ export class SettingsStore {
       this.data.credentials.map(c => [c.id, this.providerModelIds(c)]),
     );
 
-    const credentials: CredentialSummary[] = this.data.credentials.map(c => ({
-      id: c.id,
-      name: c.name,
-      providerId: c.providerId,
-      providerName:
-        catalog[c.providerId]?.name ??
-        (c.providerId === 'custom'
-          ? 'Custom endpoint'
-          : c.providerId === BIFROST_PROVIDER_ID
-            ? 'Bifrost'
-            : c.providerId),
-      adapter: c.adapter,
-      baseURL: c.baseURL,
-      ...(c.project ? {project: c.project} : {}),
-      ...(c.location ? {location: c.location} : {}),
-      ...(c.authKind ? {authKind: c.authKind} : {}),
-      ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
-      ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
-      hasKey:
-        c.authKind === 'claude-subscription' ||
-        c.authKind === 'chatgpt-subscription'
-          ? Boolean(this.subscriptionFor(c))
-          : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
-      status: this.checking.has(c.id)
-        ? 'checking'
-        : !c.check
-          ? 'untested'
-          : c.check.ok
-            ? 'connected'
-            : 'error',
-      statusMessage: c.check?.ok === false ? c.check.message : undefined,
-      modelCount: new Set([
-        ...(supplied.get(c.id) ?? []),
-        ...available.filter(m => m.credentialId === c.id).map(m => m.id),
-      ]).size,
-    }));
+    const credentials: CredentialSummary[] = this.data.credentials.map(c => {
+      const headers = this.credentialHeaders(c.id);
+
+      return {
+        id: c.id,
+        name: c.name,
+        providerId: c.providerId,
+        providerName:
+          catalog[c.providerId]?.name ??
+          localProviderDef(c.providerId)?.name ??
+          (c.providerId === 'custom'
+            ? 'Custom endpoint'
+            : c.providerId === BIFROST_PROVIDER_ID
+              ? 'Bifrost'
+              : c.providerId),
+        adapter: c.adapter,
+        baseURL: c.baseURL,
+        ...(c.project ? {project: c.project} : {}),
+        ...(c.location ? {location: c.location} : {}),
+        ...(headers ? {headers} : {}),
+        ...(c.authKind ? {authKind: c.authKind} : {}),
+        ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
+        ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
+        hasKey:
+          c.authKind === 'claude-subscription' ||
+          c.authKind === 'chatgpt-subscription'
+            ? Boolean(this.subscriptionFor(c))
+            : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
+        status: this.checking.has(c.id)
+          ? 'checking'
+          : !c.check
+            ? 'untested'
+            : c.check.ok
+              ? 'connected'
+              : 'error',
+        statusMessage: c.check?.ok === false ? c.check.message : undefined,
+        ...(isLocalBaseURL(
+          c.baseURL ??
+            localProviderDef(c.providerId)?.defaultBaseURL ??
+            catalog[c.providerId]?.baseURL,
+        )
+          ? {isLocal: true}
+          : {}),
+        modelCount: new Set([
+          ...(supplied.get(c.id) ?? []),
+          ...available.filter(m => m.credentialId === c.id).map(m => m.id),
+        ]).size,
+      };
+    });
 
     const models: ModelSummary[] = available.map(config => {
       const credential = credentials.find(c => c.id === config.credentialId);
@@ -2106,7 +2492,12 @@ export class SettingsStore {
         ? credential.hasKey ||
           (credential.adapter === 'google-vertex' &&
             credential.project &&
-            credential.location)
+            credential.location) ||
+          (isKeylessOpenAICompatible(
+            credential.providerId,
+            credential.adapter,
+          ) &&
+            Boolean(credential.baseURL))
         : findApiKey(config);
 
       return {
@@ -2114,7 +2505,10 @@ export class SettingsStore {
         name: config.name,
         providerId: config.providerId,
         providerName:
-          config.source === 'catalog' && credential?.providerId === 'custom'
+          config.source === 'catalog' &&
+          credential &&
+          (credential.providerId === 'custom' ||
+            isLocalProvider(credential.providerId))
             ? credential.name
             : config.providerName,
         modelId: config.modelId,
@@ -2133,6 +2527,18 @@ export class SettingsStore {
           : {}),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
+        ...(config.capabilities ? {capabilities: config.capabilities} : {}),
+        ...(credential
+          ? credential.isLocal
+            ? {isLocal: true}
+            : {}
+          : isLocalBaseURL(
+                config.baseURL ??
+                  localProviderDef(config.providerId)?.defaultBaseURL ??
+                  catalog[config.providerId]?.baseURL,
+              )
+            ? {isLocal: true}
+            : {}),
         keySource: !found ? 'missing' : credential ? 'credential' : 'env',
       };
     });
@@ -2182,6 +2588,7 @@ export class SettingsStore {
       botTeamMaxDepth: this.botTeamMaxDepth,
       featureFlags: this.featureFlags,
       theme: this.theme,
+      iconTheme: this.iconTheme,
       telemetryEnabled: this.telemetryEnabled,
       hostId: this.installHostId,
       daytona: {
@@ -2229,7 +2636,12 @@ export class SettingsStore {
       credential.adapter === 'google-vertex' &&
       Boolean(credential.project && credential.location);
 
-    if (!subscription && !apiKey && !hasAdc) return undefined;
+    const isKeylessCustom =
+      isKeylessOpenAICompatible(credential.providerId, credential.adapter) &&
+      Boolean(credential.baseURL);
+
+    if (!subscription && !apiKey && !hasAdc && !isKeylessCustom)
+      return undefined;
     const provider = catalog[credential.providerId];
 
     const model =
@@ -2248,13 +2660,22 @@ export class SettingsStore {
 
     if (!model) return undefined;
 
+    const headers = this.credentialHeaders(id);
+
     return {
       config: {...model, baseURL: credential.baseURL},
       keys: subscription
         ? {subscription}
-        : apiKey
-          ? {model: apiKey}
-          : {project: credential.project, location: credential.location},
+        : {
+            ...(apiKey
+              ? {model: apiKey}
+              : hasAdc
+                ? {project: credential.project, location: credential.location}
+                : isKeylessCustom
+                  ? {keyless: true}
+                  : {}),
+            ...(headers ? {headers} : {}),
+          },
       fingerprint: this.credentialFingerprint(credential),
     };
   }
@@ -2327,28 +2748,57 @@ export class SettingsStore {
     return null;
   }
 
-  /** Returns the decrypted target for live model discovery (e.g. Bifrost or Claude subscription). */
+  /** Returns the decrypted target for live model discovery (e.g. Bifrost, OpenAI-compatible, or subscription). */
   credentialDiscoveryTarget(id: string):
     | {
         providerId: string;
+        name: string;
+        adapter: AdapterId;
         authKind?: CredentialAuthKind;
         baseURL?: string;
         apiKey?: string;
+        headers?: Record<string, string>;
         fingerprint: string;
         usable: boolean;
       }
     | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
     if (!credential) return undefined;
+    const headers = this.credentialHeaders(id);
 
     return {
       providerId: credential.providerId,
+      name: credential.name,
+      adapter: credential.adapter,
       authKind: credential.authKind,
       baseURL: credential.baseURL,
       apiKey: this.decrypt(this.auth.credentials?.[id]),
+      ...(headers ? {headers} : {}),
       fingerprint: this.credentialFingerprint(credential),
       usable: this.isLocalSubscriptionUsable(credential),
     };
+  }
+
+  /** Clears an in-flight checking state without recording a failure (e.g. when a custom endpoint has no models yet). */
+  clearCredentialCheck(id: string): void {
+    this.checking.delete(id);
+  }
+
+  /** Saves live-discovered models for an OpenAI-compatible credential so Settings can enable them with full metadata. */
+  setDiscoveredModels(
+    id: string,
+    models: CatalogModel[],
+    fingerprint: string,
+  ): void {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential || this.credentialFingerprint(credential) !== fingerprint)
+      return;
+
+    this.discoveredByCredential.set(id, new Map(models.map(m => [m.id, m])));
+    credential.discoveredModelIds = models.map(m => m.id);
+    credential.discoveredModels = models;
+    this.available = undefined;
+    this.save();
   }
 
   /** Marks a check as running, or records how it ended unless the key or endpoint changed meanwhile. */
@@ -2382,6 +2832,25 @@ export class SettingsStore {
       credential.providerId === BIFROST_PROVIDER_ID
     )
       credential.gatewayModelIds = result.models.map(m => m.id);
+
+    if (
+      result.ok &&
+      result.models &&
+      result.models.length > 0 &&
+      credential.adapter === 'openai-compatible' &&
+      credential.providerId !== BIFROST_PROVIDER_ID &&
+      !this.isSubscriptionCredential(credential)
+    ) {
+      this.discoveredByCredential.set(
+        id,
+        new Map(result.models.map(m => [m.id, m])),
+      );
+
+      credential.discoveredModelIds = result.models.map(m => m.id);
+      credential.discoveredModels = result.models;
+      this.available = undefined;
+    }
+
     if (
       result.ok &&
       result.models &&
@@ -2447,6 +2916,9 @@ export class SettingsStore {
 
     const auth: StoredAuth = {
       credentials: {...this.auth.credentials},
+      ...(this.auth.credentialHeaders
+        ? {credentialHeaders: {...this.auth.credentialHeaders}}
+        : {}),
       mcpSecrets: {
         ...readableAll(this.data.mcpSecrets),
         ...this.auth.mcpSecrets,

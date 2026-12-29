@@ -50,72 +50,76 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers: h, context: ctx} = host;
-  await h.createProject({name: 'App', sources: [{kind: 'folder', path: work}]});
-  const projectId = ctx.store.activeProjectId!;
+  await h.createWorkspace({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
+  const workspaceId = ctx.store.activeWorkspaceId!;
 
   // Secret candidates: the ignored .env.local, not the template.
-  const candidates = await h.cloudSecretCandidates(projectId);
+  const candidates = await h.cloudSecretCandidates(workspaceId);
   assert.deepEqual(
     candidates.map(c => [c.path, c.count, c.ignored]),
     [['.env.local', 2, true]],
   );
 
   // Setup is marked done the way the setup thread's first turn would.
-  ctx.store.updateCloud(projectId, {
+  ctx.store.updateCloud(workspaceId, {
     state: 'ready',
     secretFiles: ['.env.local'],
   });
 
   assert.equal(
-    ctx.workspace().projects.find(p => p.id === projectId)?.cloud?.state,
+    ctx.appState().workspaces.find(p => p.id === workspaceId)?.cloud?.state,
     'ready',
   );
 
   // The machine gets the secret file, which never reaches git.
-  const machine = ctx.cloud.machine(projectId);
+  const machine = ctx.cloud.machine(workspaceId);
   await machine.ready();
   const env = await machine.exec('cat .env.local; git status --porcelain');
   assert.match(env.output, /API_KEY=abc/);
   assert.doesNotMatch(env.output, /\.env\.local/);
 
   // Branch picker on Cloud lists and switches branches on the machine only.
-  const branches = await h.listBranches(projectId, 'feat', 'cloud');
+  const branches = await h.listBranches(workspaceId, 'feat', 'cloud');
   assert.ok(
     JSON.stringify(branches).includes('feature'),
     JSON.stringify(branches),
   );
 
-  await h.checkoutLocal(projectId, 'feature', 'cloud');
+  await h.checkoutLocal(workspaceId, 'feature', 'cloud');
   assert.match(
     (await machine.exec('git rev-parse --abbrev-ref HEAD')).output,
     /feature/,
   );
 
   assert.equal(git(work, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
-  await h.checkoutLocal(projectId, 'main', 'cloud');
+  await h.checkoutLocal(workspaceId, 'main', 'cloud');
 
   // A cloud worktree lives on the machine.
-  const cw = await h.createWorktree(projectId, {
+  const cw = await h.createWorktree(workspaceId, {
     branch: 'cloud-wt',
     placement: 'cloud',
   });
 
   const cwId = cw.worktreeId!;
   const stored = ctx.store
-    .project(projectId)!
+    .workspace(workspaceId)!
     .worktrees!.find(w => w.id === cwId)!;
 
   assert.equal(stored.placement, 'cloud');
-  const status = await h.getWorktreeStatus(projectId, 'cloud');
+  const status = await h.getWorktreeStatus(workspaceId, 'cloud');
   assert.ok(status.worktrees[cwId]);
-  const local = await h.getWorktreeStatus(projectId, 'local');
+  const local = await h.getWorktreeStatus(workspaceId, 'local');
   assert.equal(local.worktrees[cwId], undefined);
 
   // A local worktree with an unpushed commit and an uncommitted edit goes to the cloud intact.
-  const lw = await h.createWorktree(projectId, {branch: 'fix'});
+  const lw = await h.createWorktree(workspaceId, {branch: 'fix'});
   const lwId = lw.worktreeId!;
   const lwPath = ctx.store
-    .project(projectId)!
+    .workspace(workspaceId)!
     .worktrees!.find(w => w.id === lwId)!.repos[0]!.path;
 
   git(lwPath, 'config', 'user.email', 't@t');
@@ -124,14 +128,14 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
   git(lwPath, 'commit', '-am', 'local commit');
   writeFileSync(join(lwPath, 'b.txt'), 'draft\n');
 
-  const sent = await h.sendWorktreeToCloud(projectId, lwId);
+  const sent = await h.sendWorktreeToCloud(workspaceId, lwId);
   assert.match(sent.message, /1 unpushed commit/);
   const sentWt = ctx.store
-    .project(projectId)!
+    .workspace(workspaceId)!
     .worktrees!.find(w => w.id === sent.worktreeId)!;
 
   const cloudPath = sentWt.repos[0]!.path;
-  const g = ctx.cloud.git(projectId).g;
+  const g = ctx.cloud.git(workspaceId).g;
   assert.match(
     await g.git(cloudPath, ['log', '--oneline', '-3']),
     /local commit/,
@@ -151,20 +155,22 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
     'cloud commit',
   ]);
 
-  const back = await h.openCloudWorktreeLocally(projectId, sent.worktreeId!);
+  const back = await h.openCloudWorktreeLocally(workspaceId, sent.worktreeId!);
   assert.match(back.message, /Brought \d+ commit/);
   assert.match(git(lwPath, 'log', '--oneline', '-3'), /cloud commit/);
 
   // Reset removes the machine and the cloud worktrees, leaving Local alone.
-  await h.resetCloud(projectId);
+  await h.resetCloud(workspaceId);
   assert.equal(boxes.boxes.size, 0);
   assert.ok(
     !ctx.store
-      .project(projectId)!
+      .workspace(workspaceId)!
       .worktrees!.some(w => w.placement === 'cloud'),
   );
 
-  assert.ok(ctx.store.project(projectId)!.worktrees!.some(w => w.id === lwId));
+  assert.ok(
+    ctx.store.workspace(workspaceId)!.worktrees!.some(w => w.id === lwId),
+  );
 
   host.dispose();
 });

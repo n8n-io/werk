@@ -124,6 +124,8 @@ export interface CallTiming {
   quietMs: number;
   /** How many attempts were made when the session handled retries itself. */
   tries?: number;
+  /** The model that was called. */
+  modelId?: string;
   /** Set when our own first-response timeout aborted the attempt before any part arrived. */
   firstResponseTimeoutMs?: number;
   /** Set when our mid-stream stall timeout aborted the attempt after output stopped arriving. */
@@ -198,6 +200,12 @@ function networkReason(
       phase: true,
     };
   if (
+    codes.has('ETIMEDOUT') &&
+    (/\bread\b/i.test(text) ||
+      chain.some(e => (e as {syscall?: unknown} | null)?.syscall === 'read'))
+  )
+    return {text: 'The connection to the model provider timed out'};
+  if (
     codes.has('UND_ERR_CONNECT_TIMEOUT') ||
     codes.has('ETIMEDOUT') ||
     /connect timeout/i.test(text)
@@ -233,6 +241,26 @@ const TRANSIENT_STREAM_CODES = new Set([
   'ENOTFOUND',
   'ENETUNREACH',
 ]);
+
+const TIMEOUT_STREAM_CODES = new Set([
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ETIMEDOUT',
+]);
+
+/** Whether a transient stream/socket failure is specifically a timeout rather than a reset. */
+export function isConnectionTimeoutError(err: unknown): boolean {
+  const chain = causes(err);
+
+  for (const e of chain) {
+    const code = codeOf(e);
+    if (code && TIMEOUT_STREAM_CODES.has(code)) return true;
+  }
+
+  const text = chain.map(e => errorMessage(e)).join(' ');
+
+  return /body timeout|connect timeout|ETIMEDOUT/i.test(text);
+}
 
 const TRANSIENT_STREAM_PATTERN =
   /\bterminated\b|other side closed|socket hang up|body timeout|connect timeout|premature close|unexpected end of|stream\s+(?:was\s+)?(?:reset|closed|aborted|interrupted)/i;
@@ -314,16 +342,18 @@ export function turnErrorMessage(err: unknown): string {
   const policy = safetyPolicyError(err);
   if (policy) return policy.message;
 
+  const model = timing?.modelId ? ` for ${timing.modelId}` : '';
+
   if (timing?.firstResponseTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
+    return `The model provider${model} did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
   }
 
   if (timing?.streamStallTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider stopped sending mid-reply for ${duration(timing.streamStallTimeoutMs)}${tries}. Try again or switch models.`;
+    return `The model provider${model} stopped sending mid-reply for ${duration(timing.streamStallTimeoutMs)}${tries}. Try again or switch models.`;
   }
 
   const chain = causes(err);

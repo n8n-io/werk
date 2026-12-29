@@ -1,8 +1,8 @@
 import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import type {
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   AlertTriangleIcon,
@@ -38,10 +38,10 @@ import {
 } from '@/features/artifacts';
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
-import {useModUiContext} from '@/features/mods';
-import {type ProjectTabId, useProjectTabs} from '@/features/projects';
+import {isModEnabledForWorkspace, useModUiContext} from '@/features/mods';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
+import {type ProjectTabId, useProjectTabs} from '@/features/workspaces';
 import {archiveThreads} from '@/lib/archive';
 import {
   host,
@@ -127,7 +127,6 @@ export function MobileShell({
   changesCount,
   conflictsCount,
   panelAllowed,
-  orchestratorPanel,
   shownPanelTabs,
   activePanelTab,
   onPanelTab,
@@ -139,13 +138,15 @@ export function MobileShell({
   botPanelAllowed,
   botPanelHeader,
   botPanelBody,
+  botSheetOpen,
+  onBotSheetOpenChange: setBotSheetOpen,
   // Main content rendered by App
   mainContent,
 }: {
-  workspace: Workspace;
-  listedWorkspace: Workspace;
+  workspace: AppState;
+  listedWorkspace: AppState;
   threadsByProject: Map<string, ThreadSummary[]>;
-  project: Project | undefined;
+  project: Workspace | undefined;
   thread: ThreadSummary | undefined;
   place: Place | null;
   placeLabel: string | null;
@@ -157,9 +158,14 @@ export function MobileShell({
   showSettings: boolean;
   settingsTab: SettingsTabId;
   onSettingsTab: (tab: SettingsTabId) => void;
-  railNav: {title: string; label: string; content: ReactNode} | null;
+  railNav: {
+    title: string;
+    label: string;
+    pages?: ReactNode;
+    content: ReactNode;
+  } | null;
   showingUsage: boolean;
-  editingProject: Project | null | undefined;
+  editingProject: Workspace | null | undefined;
   projectTab: ProjectTabId;
   onProjectTab: (tab: ProjectTabId) => void;
   hubTitle: string | null;
@@ -168,7 +174,7 @@ export function MobileShell({
   showingContext: boolean;
   showingNewArtifact: boolean;
   onNewThread: (
-    projectId?: string,
+    workspaceId?: string,
     worktreeId?: string,
     placement?: 'local' | 'cloud',
   ) => void;
@@ -176,7 +182,7 @@ export function MobileShell({
   readOnly?: boolean;
   hasGit?: boolean;
   onNewProject: () => void;
-  onEditProject: (project: Project) => void;
+  onEditProject: (project: Workspace) => void;
   onOpenBot: (bot: Bot) => void;
   onNewBot: () => void;
   onBotSettings: (bot: Bot) => void;
@@ -195,7 +201,6 @@ export function MobileShell({
   changesCount: number;
   conflictsCount: number;
   panelAllowed: boolean;
-  orchestratorPanel: ReactNode;
   shownPanelTabs: readonly PanelTab[];
   activePanelTab: PanelTab;
   onPanelTab: (tab: PanelTab) => void;
@@ -206,6 +211,8 @@ export function MobileShell({
   botPanelAllowed: boolean;
   botPanelHeader?: ReactNode;
   botPanelBody?: ReactNode;
+  botSheetOpen: boolean;
+  onBotSheetOpenChange: (open: boolean) => void;
   mainContent: ReactNode;
 }): ReactNode {
   const [tab, setTab] = useState<MobileTab>('inbox');
@@ -216,7 +223,7 @@ export function MobileShell({
   const [origin, setOrigin] = useState<ThreadOrigin>('cloud');
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
 
-  const {snapshot: modUi} = useModUiContext();
+  const {snapshot: modUi, activeWorkspaceId} = useModUiContext();
   const [gitSheetOpen, setGitSheetOpen] = useState(false);
   const [uncontrolledToolsSheetOpen, setUncontrolledToolsSheetOpen] =
     useState(false);
@@ -235,7 +242,6 @@ export function MobileShell({
     null,
   );
 
-  const [botSheetOpen, setBotSheetOpen] = useState(false);
   const [railNavOpen, setRailNavOpen] = useState(false);
   const [actionsTarget, setActionsTarget] = useState<{
     thread: ThreadSummary;
@@ -250,9 +256,8 @@ export function MobileShell({
   const showingArtifactsTab =
     toolsTabOverride === 'artifacts' && artifactList.length > 0;
 
-  const hasToolsSheet = orchestratorPanel
-    ? panelAllowed
-    : (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
+  const hasToolsSheet =
+    (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
 
   // Preserve scroll position of each root tab when navigating away & back.
   const rootScrollRef = useRef<HTMLDivElement>(null);
@@ -358,6 +363,7 @@ export function MobileShell({
     toolsSheetOpen,
     setToolsSheetOpen,
     botSheetOpen,
+    setBotSheetOpen,
     railNavOpen,
     actionsTarget,
     onLeaveCovers,
@@ -437,22 +443,22 @@ export function MobileShell({
   const projectTabs = useProjectTabs();
 
   const projectById = useMemo(
-    () => new Map(listedWorkspace.projects.map(p => [p.id, p])),
-    [listedWorkspace.projects],
+    () => new Map(listedWorkspace.workspaces.map(p => [p.id, p])),
+    [listedWorkspace.workspaces],
   );
 
   // Pre-index all worktree names by ID for O(1) lookup in thread rows.
   const worktreeNameById = useMemo(() => {
     const map = new Map<string, string>();
 
-    for (const p of listedWorkspace.projects) {
+    for (const p of listedWorkspace.workspaces) {
       for (const w of p.worktrees) {
         map.set(w.id, w.name);
       }
     }
 
     return map;
-  }, [listedWorkspace.projects]);
+  }, [listedWorkspace.workspaces]);
 
   const botThreadById = useMemo(
     () => indexThreadsById(botThreads),
@@ -502,14 +508,27 @@ export function MobileShell({
   }, [isCloudOnly, liveThreads, origin, cloudThreads, localThreads]);
 
   const inboxNeed = useMemo(() => sideNeed(liveThreads), [liveThreads]);
-  const botsNeed = useMemo(() => sideNeed(botThreads), [botThreads]);
+  // A muted bot's new message still shows in the Bots list, but doesn't light the tab's dot.
+  const botsNeed = useMemo(() => {
+    const muted = new Set(
+      (botsView?.bots ?? []).filter(b => b.muted).map(b => b.threadId),
+    );
+
+    return sideNeed(
+      muted.size
+        ? botThreads.map(t =>
+            t.unread && muted.has(t.id) ? {...t, unread: false} : t,
+          )
+        : botThreads,
+    );
+  }, [botThreads, botsView]);
 
   const viewedProject = useMemo(
     () =>
       (viewedProjectId ? projectById.get(viewedProjectId) : undefined) ??
       project ??
-      listedWorkspace.projects[0],
-    [viewedProjectId, projectById, project, listedWorkspace.projects],
+      listedWorkspace.workspaces[0],
+    [viewedProjectId, projectById, project, listedWorkspace.workspaces],
   );
 
   const openThreadItem = useCallback(
@@ -528,7 +547,7 @@ export function MobileShell({
         targetProjectId ??
         (fromProject
           ? viewedProject?.id
-          : (project?.id ?? listedWorkspace.projects[0]?.id));
+          : (project?.id ?? listedWorkspace.workspaces[0]?.id));
 
       onNewThread(targetId, undefined, isCloudOnly ? 'cloud' : undefined);
       setReturnToProject(fromProject);
@@ -537,7 +556,7 @@ export function MobileShell({
     [
       viewedProject?.id,
       project?.id,
-      listedWorkspace.projects,
+      listedWorkspace.workspaces,
       onNewThread,
       isCloudOnly,
       navigateScreen,
@@ -573,11 +592,12 @@ export function MobileShell({
     returnToProject,
     viewedProject,
     setToolsSheetOpen,
+    setBotSheetOpen,
   ]);
 
   const handleOpenProject = useCallback(
-    (projectId: string) => {
-      setViewedProjectId(projectId);
+    (workspaceId: string) => {
+      setViewedProjectId(workspaceId);
       navigateScreen('project');
     },
     [navigateScreen],
@@ -765,7 +785,7 @@ export function MobileShell({
         >
           {tab === 'inbox' && (
             <MobileInboxView
-              projectsCount={listedWorkspace.projects.length}
+              projectsCount={listedWorkspace.workspaces.length}
               projectById={projectById}
               worktreeNameById={worktreeNameById}
               isCloudOnly={isCloudOnly}
@@ -789,7 +809,7 @@ export function MobileShell({
 
           {tab === 'workspaces' && (
             <MobileWorkspacesView
-              projects={listedWorkspace.projects}
+              projects={listedWorkspace.workspaces}
               threadsByProject={threadsByProject}
               isCloudOnly={isCloudOnly}
               cloudThreads={cloudThreads}
@@ -797,8 +817,8 @@ export function MobileShell({
               origin={origin}
               onOriginChange={handleOriginChange}
               onOpenProject={handleOpenProject}
-              onNewThreadInProject={projectId =>
-                startNewThread(false, projectId)
+              onNewThreadInProject={workspaceId =>
+                startNewThread(false, workspaceId)
               }
               onNewProject={handleNewProject}
             />
@@ -1009,7 +1029,7 @@ export function MobileShell({
                   className={cn(
                     'flex h-9 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors',
                     conflictsCount > 0
-                      ? 'bg-attention-soft text-attention-ink'
+                      ? 'bg-accent-2 text-attention-ink'
                       : changesCount > 0
                         ? 'bg-floor text-ink ring-1 ring-inset ring-hairline-soft'
                         : 'bg-floor text-muted-ink hover:text-ink',
@@ -1043,11 +1063,7 @@ export function MobileShell({
 
                     setToolsSheetOpen(true);
                   }}
-                  aria-label={
-                    orchestratorPanel
-                      ? 'Project orchestrator'
-                      : 'Workspace tools & artifacts'
-                  }
+                  aria-label="Workspace tools & artifacts"
                   className="relative flex h-9 min-w-9 items-center justify-center gap-1 rounded-full bg-floor px-2.5 text-[12px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                 >
                   <LayersIcon size={15} />
@@ -1179,7 +1195,7 @@ export function MobileShell({
         <MobileSheet
           open={toolsSheetOpen}
           onClose={() => setToolsSheetOpen(false)}
-          title={orchestratorPanel ? 'Project orchestrator' : 'Workspace'}
+          title="Workspace"
           subtitle={
             project
               ? `${project.name}${placeLabel ? ` · ${placeLabel}` : ''}`
@@ -1224,8 +1240,15 @@ export function MobileShell({
                   >
                     <span>
                       {PANEL_TAB_LABELS[t as keyof typeof PANEL_TAB_LABELS] ??
-                        modUi.panels.find(p => `mod:${p.modId}:${p.id}` === t)
-                          ?.title ??
+                        modUi.panels.find(
+                          p =>
+                            `mod:${p.modId}:${p.id}` === t &&
+                            isModEnabledForWorkspace(
+                              modUi,
+                              p.modId,
+                              activeWorkspaceId,
+                            ),
+                        )?.title ??
                         t}
                     </span>
                     {t === 'changes' && changesCount > 0 && (
@@ -1243,7 +1266,6 @@ export function MobileShell({
               className="flex min-h-0 flex-1 flex-col overflow-hidden"
               onClick={e => {
                 if (
-                  !orchestratorPanel &&
                   !showingArtifactsTab &&
                   activePanelTab === 'files' &&
                   (e.target as HTMLElement).closest('button[data-file-path]')
@@ -1310,7 +1332,7 @@ export function MobileShell({
                   })}
                 </div>
               ) : (
-                (orchestratorPanel ?? panels[activePanelTab])
+                panels[activePanelTab]
               )}
             </div>
           )}
@@ -1322,7 +1344,7 @@ export function MobileShell({
           open={botSheetOpen}
           onClose={() => setBotSheetOpen(false)}
           title={openBotOf.name}
-          subtitle="Requests & folders"
+          subtitle="Bot panel"
           tall
         >
           <div className="shrink-0 border-b border-hairline-soft px-4 py-2">
@@ -1353,6 +1375,7 @@ export function MobileShell({
                 }
               }}
             >
+              {railNav.pages}
               {railNav.content}
             </div>
           )}
@@ -1364,7 +1387,7 @@ export function MobileShell({
         thread={actionsTarget?.thread ?? null}
         project={
           actionsTarget
-            ? projectById.get(actionsTarget.thread.projectId)
+            ? projectById.get(actionsTarget.thread.workspaceId)
             : undefined
         }
         worktreeName={

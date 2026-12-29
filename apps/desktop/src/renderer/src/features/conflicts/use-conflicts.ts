@@ -34,7 +34,7 @@ export function useConflicts(
 ): ConflictsApi {
   const [state, setState] = useState<ConflictState | null>(null);
   const [busy, setBusy] = useState(false);
-  const key = place ? placeKey(place.projectId, place.worktreeId) : null;
+  const key = place ? placeKey(place.workspaceId, place.worktreeId) : null;
   const [errorState, setErrorState] = useState<{
     key: string | null;
     signal: unknown;

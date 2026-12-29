@@ -1,6 +1,13 @@
-import {CheckIcon, CopyIcon, LoaderCircleIcon, XIcon} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {
+  CheckIcon,
+  CopyIcon,
+  LoaderCircleIcon,
+  XIcon,
+} from 'lucide-react';
+import {type ReactNode, useRef, useState} from 'react';
 
+import {SplitMenu, type SplitMenuItem} from '@/components/ui/split-menu';
+import type {ShortcutId} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 /** What a notice is about: its indicator. `busy` spins, for work still running. */
@@ -8,9 +15,14 @@ export type NoticeTone = 'done' | 'info' | 'warning' | 'error' | 'busy';
 
 export interface NoticeAction {
   label: ReactNode;
+  shortcut?: ShortcutId;
   onClick: () => void;
   /** The one thing the notice asks for, in ink fill. Others are outlined. */
   primary?: boolean;
+  /** A side step such as Cancel or Release notes: plain text, so it doesn't compete with the buttons. */
+  quiet?: boolean;
+  /** Other ways to do the same thing, behind a chevron joined to the button. */
+  menu?: SplitMenuItem[];
   /** Discards or breaks something: faint red. */
   danger?: boolean;
   /** For a toggle such as Details: whether what it shows is open. */
@@ -41,18 +53,18 @@ export interface NoticeProps {
 }
 
 const DOT_HALO: Record<Exclude<NoticeTone, 'busy'>, string> = {
-  done: 'bg-emerald-500 ring-emerald-500/20 dark:bg-emerald-400 dark:ring-emerald-400/25',
-  info: 'bg-sky-500 ring-sky-500/20 dark:bg-sky-400 dark:ring-sky-400/25',
-  warning: 'bg-warning-ink ring-warning-ink/20 dark:ring-warning-ink/25',
-  error: 'bg-rose-500 ring-rose-500/20 dark:bg-rose-400 dark:ring-rose-400/25',
+  done: 'bg-success-ink ring-success-ink/20',
+  info: 'bg-info-ink ring-info-ink/20',
+  warning: 'bg-warning-ink ring-warning-ink/20',
+  error: 'bg-error-ink ring-error-ink/20',
 };
 
 const DOT_SOLID: Record<NoticeTone, string> = {
-  done: 'bg-emerald-500 dark:bg-emerald-400',
-  info: 'bg-sky-500 dark:bg-sky-400',
+  done: 'bg-success-ink',
+  info: 'bg-info-ink',
   warning: 'bg-warning-ink',
-  error: 'bg-rose-500 dark:bg-rose-400',
-  busy: 'bg-sky-500 dark:bg-sky-400',
+  error: 'bg-error-ink',
+  busy: 'bg-info-ink',
 };
 
 /** Existing app button colors: ink-filled primary, hairline outline secondary, faint red danger. */
@@ -63,8 +75,51 @@ function actionClass(a: NoticeAction, tall?: boolean): string {
     a.danger
       ? 'bg-danger/15 text-danger hover:bg-danger/25'
       : a.primary
-        ? 'bg-ink text-surface hover:bg-ink/85'
-        : 'border border-hairline bg-surface/60 text-ink hover:bg-floor-hover',
+        ? 'bg-ink text-surface hover:bg-ink/90'
+        : a.quiet
+          ? 'text-muted-ink hover:bg-floor-hover hover:text-ink'
+          : 'border border-hairline bg-surface/60 text-ink hover:bg-floor-hover',
+  );
+}
+
+function ActionButton({action: a, tall}: {action: NoticeAction; tall?: boolean}) {
+  const split = useRef<HTMLDivElement>(null);
+  const button = (
+    <button
+      type="button"
+      className={cn(actionClass(a, tall), a.menu && 'rounded-r-none pr-2.5')}
+      aria-expanded={a.expanded}
+      onClick={a.onClick}
+    >
+      {a.label}
+    </button>
+  );
+
+  if (!a.menu) return button;
+
+  return (
+    <div ref={split} className="inline-flex items-center">
+      {button}
+      <SplitMenu
+        items={a.menu}
+        anchor={split}
+        className="bg-surface-card shadow-lg"
+        // Above the notices, which float over everything else.
+        positionerClassName="z-[10000]"
+        trigger={
+          <button
+            type="button"
+            className={cn(
+              actionClass(a, tall),
+              'group/split-trigger relative rounded-l-none pr-2 pl-1.5 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-px',
+              a.primary
+                ? 'before:bg-surface/20 data-popup-open:bg-ink/90'
+                : 'border-l-0 before:bg-hairline data-popup-open:bg-floor-hover',
+            )}
+          />
+        }
+      />
+    </div>
   );
 }
 
@@ -202,15 +257,7 @@ export function Notice({
             {actions.length > 0 && (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 {actions.map((a, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    className={actionClass(a)}
-                    aria-expanded={a.expanded}
-                    onClick={a.onClick}
-                  >
-                    {a.label}
-                  </button>
+                  <ActionButton key={i} action={a} />
                 ))}
               </div>
             )}
@@ -328,15 +375,7 @@ export function Notice({
         {actions.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {actions.map((a, i) => (
-              <button
-                key={i}
-                type="button"
-                className={actionClass(a, true)}
-                aria-expanded={a.expanded}
-                onClick={a.onClick}
-              >
-                {a.label}
-              </button>
+              <ActionButton key={i} action={a} tall />
             ))}
           </div>
         )}

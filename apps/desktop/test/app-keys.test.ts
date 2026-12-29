@@ -128,17 +128,7 @@ test('main maps Slack/Discord workspace (Cmd+1…9) and tab (Ctrl+Tab, Cmd+Shift
     {kind: 'workspace', index: 3},
   );
 
-  // Unshifted Cmd+[ / ] stays free for Back/Forward; wrong modifiers and keyUp miss.
-  assert.equal(
-    windowTabKey({...input('[', {meta: true}), code: 'BracketLeft'}, 'darwin'),
-    null,
-  );
-
-  assert.equal(
-    windowTabKey({...input(']', {meta: true}), code: 'BracketRight'}, 'darwin'),
-    null,
-  );
-
+  // Wrong modifiers and keyUp miss.
   assert.equal(
     windowTabKey(
       {...input('1', {meta: true, shift: true}), code: 'Digit1'},
@@ -153,34 +143,97 @@ test('main maps Slack/Discord workspace (Cmd+1…9) and tab (Ctrl+Tab, Cmd+Shift
   );
 });
 
-test('main maps Cmd+Option+Left / Right to Back and Forward on macOS, Ctrl+Alt elsewhere', () => {
+test('main maps Cmd+[ / ] to Back and Forward on macOS, Alt+Left / Right elsewhere', () => {
   const back = {kind: 'history', direction: 'back'};
   const forward = {kind: 'history', direction: 'forward'};
-  const mac = {meta: true, alt: true};
-  const win = {control: true, alt: true};
+  const mac = {meta: true};
+  const win = {alt: true};
 
-  assert.deepEqual(windowTabKey(input('ArrowLeft', mac), 'darwin'), back);
-  assert.deepEqual(windowTabKey(input('ArrowRight', mac), 'darwin'), forward);
+  assert.deepEqual(
+    windowTabKey({...input('[', mac), code: 'BracketLeft'}, 'darwin'),
+    back,
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input(']', mac), code: 'BracketRight'}, 'darwin'),
+    forward,
+  );
+
+  // Non-US layouts (e.g. German/AZERTY) match by physical key position; JIS matches by character.
+  assert.deepEqual(
+    windowTabKey({...input('ü', mac), code: 'BracketLeft'}, 'darwin'),
+    back,
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input('+', mac), code: 'BracketRight'}, 'darwin'),
+    forward,
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input('[', mac), code: 'BracketRight'}, 'darwin'),
+    back,
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input(']', mac), code: 'Backslash'}, 'darwin'),
+    forward,
+  );
 
   for (const platform of ['linux', 'win32']) {
     assert.deepEqual(windowTabKey(input('ArrowLeft', win), platform), back);
     assert.deepEqual(windowTabKey(input('ArrowRight', win), platform), forward);
-    assert.equal(windowTabKey(input('ArrowLeft', mac), platform), null);
+    // Ctrl+[ is Escape in terminals, not Back, off macOS; Cmd+[ isn't used off macOS either.
+    assert.equal(
+      windowTabKey(
+        {...input('[', {control: true}), code: 'BracketLeft'},
+        platform,
+      ),
+      null,
+    );
+
+    assert.equal(
+      windowTabKey({...input('[', mac), code: 'BracketLeft'}, platform),
+      null,
+    );
+
+    for (const mods of [
+      {},
+      {control: true},
+      {control: true, alt: true},
+      {alt: true, shift: true},
+      {alt: true, meta: true},
+    ])
+      assert.equal(windowTabKey(input('ArrowLeft', mods), platform), null);
   }
 
-  // The text caret's own keys (by word, to the line's end, selecting) stay the caret's.
+  // On macOS, Option+Left/Right (word movement) and Cmd+Option+Left/Right stay free.
   for (const mods of [
     {},
     {alt: true},
     {meta: true},
-    {...mac, shift: true},
-    {...mac, control: true},
-    win,
+    {meta: true, alt: true},
+    {control: true, alt: true},
   ])
     assert.equal(windowTabKey(input('ArrowLeft', mods), 'darwin'), null);
 
+  for (const mods of [
+    {},
+    {control: true},
+    {alt: true},
+    {meta: true, alt: true},
+    {meta: true, control: true},
+  ])
+    assert.equal(
+      windowTabKey({...input('[', mods), code: 'BracketLeft'}, 'darwin'),
+      null,
+    );
+
   assert.equal(
-    windowTabKey({...input('ArrowLeft', mac), type: 'keyUp'}, 'darwin'),
+    windowTabKey(
+      {...input('[', mac), code: 'BracketLeft', type: 'keyUp'},
+      'darwin',
+    ),
     null,
   );
 });

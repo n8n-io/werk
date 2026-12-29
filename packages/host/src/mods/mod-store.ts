@@ -1,10 +1,16 @@
-import type {ModGroup} from '@n8n-werk/protocol/host-api/mods';
+import type {ModGroup, ModSettingValue} from '@n8n-werk/protocol/host-api/mods';
 
 import type {DocumentStore} from '../data/storage';
 import type {SecretCipher} from '../env';
 
 const MODS_DOC = 'mods.json';
 const SECRETS_DOC = 'mod-secrets.json';
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 
 export const DEFAULT_GROUP_ID = 'general';
 
@@ -17,6 +23,8 @@ export const DEFAULT_MOD_GROUPS: readonly ModGroup[] = [
 
 export interface StoredModRecord {
   enabled: boolean;
+  /** Workspace IDs where this mod is enabled; absent means all workspaces. */
+  enabledWorkspaces?: string[];
   approved: boolean;
   /** Folder path that was approved (required for workspace-scoped mods so deleting a user mod never auto-approves a shadowing workspace mod). */
   approvedPath?: string;
@@ -24,6 +32,16 @@ export interface StoredModRecord {
   approvedHash?: string;
   groupId?: string;
   storage?: Record<string, unknown>;
+  /** Isolated per-workspace storage buckets, keyed by workspace ID. */
+  workspaceStorage?: Record<string, Record<string, unknown>>;
+  settings?: Record<string, ModSettingValue>;
+  /** Per-workspace setting overrides, keyed by workspace ID then setting key. */
+  workspaceSettings?: Record<string, Record<string, ModSettingValue>>;
+  /** Host-controlled thread ownership metadata (never writable through ctx.storage). */
+  ownedThreads?: Record<
+    string,
+    {groupKey?: string; mcpServers?: string[]; systemPrompt?: string}
+  >;
 }
 
 interface StoredModsDoc {
@@ -102,11 +120,89 @@ export class ModStore {
           groups.unshift({id: DEFAULT_GROUP_ID, name: 'General'});
         }
 
+        const rawMods = isPlainRecord(parsed.mods) ? parsed.mods : {};
+        const mods: Record<string, StoredModRecord> = {};
+
+        for (const [modId, rawRec] of Object.entries(rawMods)) {
+          if (FORBIDDEN_KEYS.has(modId) || !isPlainRecord(rawRec)) {
+            continue;
+          }
+
+          const cleaned: StoredModRecord = {
+            ...(rawRec as unknown as StoredModRecord),
+          };
+
+          if (cleaned.enabledWorkspaces !== undefined) {
+            if (Array.isArray(cleaned.enabledWorkspaces)) {
+              cleaned.enabledWorkspaces = [
+                ...new Set(
+                  cleaned.enabledWorkspaces
+                    .filter((id): id is string => typeof id === 'string')
+                    .map(id => id.trim())
+                    .filter(Boolean),
+                ),
+              ];
+            } else {
+              delete cleaned.enabledWorkspaces;
+            }
+          }
+
+          if (cleaned.workspaceSettings !== undefined) {
+            if (isPlainRecord(cleaned.workspaceSettings)) {
+              const sanitized: Record<
+                string,
+                Record<string, ModSettingValue>
+              > = {};
+
+              for (const [wsId, bucket] of Object.entries(
+                cleaned.workspaceSettings,
+              )) {
+                if (FORBIDDEN_KEYS.has(wsId) || !isPlainRecord(bucket))
+                  continue;
+                sanitized[wsId] = {
+                  ...(bucket as Record<string, ModSettingValue>),
+                };
+              }
+
+              if (Object.keys(sanitized).length > 0) {
+                cleaned.workspaceSettings = sanitized;
+              } else {
+                delete cleaned.workspaceSettings;
+              }
+            } else {
+              delete cleaned.workspaceSettings;
+            }
+          }
+
+          if (cleaned.workspaceStorage !== undefined) {
+            if (isPlainRecord(cleaned.workspaceStorage)) {
+              const sanitized: Record<string, Record<string, unknown>> = {};
+
+              for (const [wsId, bucket] of Object.entries(
+                cleaned.workspaceStorage,
+              )) {
+                if (FORBIDDEN_KEYS.has(wsId) || !isPlainRecord(bucket))
+                  continue;
+                sanitized[wsId] = {...bucket};
+              }
+
+              if (Object.keys(sanitized).length > 0) {
+                cleaned.workspaceStorage = sanitized;
+              } else {
+                delete cleaned.workspaceStorage;
+              }
+            } else {
+              delete cleaned.workspaceStorage;
+            }
+          }
+
+          mods[modId] = cleaned;
+        }
+
         doc = {
           paused: Boolean(parsed.paused),
           groups,
-          mods:
-            parsed.mods && typeof parsed.mods === 'object' ? parsed.mods : {},
+          mods,
         };
       } catch {
         await documents.setAside(MODS_DOC, 'unreadable');
@@ -273,8 +369,297 @@ export class ModStore {
     this.scheduleSave();
   }
 
+  getOwnedThreads(
+    modId: string,
+  ): Record<
+    string,
+    {groupKey?: string; mcpServers?: string[]; systemPrompt?: string}
+  > {
+    return {...this.doc.mods[modId]?.ownedThreads};
+  }
+
+  setOwnedThread(
+    modId: string,
+    threadId: string,
+    meta: {groupKey?: string; mcpServers?: string[]; systemPrompt?: string},
+  ): void {
+    const current = this.doc.mods[modId]?.ownedThreads;
+    this.updateRecord(modId, {
+      ownedThreads: {...current, [threadId]: meta},
+    });
+  }
+
   allStorage(modId: string): Record<string, unknown> {
     return {...this.doc.mods[modId]?.storage};
+  }
+
+  getWorkspaceStorageValue<T = unknown>(
+    modId: string,
+    workspaceId: string,
+    key: string,
+  ): T | undefined {
+    if (FORBIDDEN_KEYS.has(workspaceId) || FORBIDDEN_KEYS.has(key)) {
+      return undefined;
+    }
+
+    const byWs = this.doc.mods[modId]?.workspaceStorage;
+    if (!byWs || !Object.hasOwn(byWs, workspaceId)) return undefined;
+    const bucket = byWs[workspaceId];
+    if (!bucket || !Object.hasOwn(bucket, key)) return undefined;
+
+    return bucket[key] as T | undefined;
+  }
+
+  setWorkspaceStorageValue(
+    modId: string,
+    workspaceId: string,
+    key: string,
+    value: unknown,
+  ): void {
+    if (FORBIDDEN_KEYS.has(workspaceId) || FORBIDDEN_KEYS.has(key)) return;
+    const rec = (this.doc.mods[modId] ??= {
+      enabled: false,
+      approved: false,
+      groupId: DEFAULT_GROUP_ID,
+    });
+
+    const byWs = (rec.workspaceStorage ??= {});
+    if (!Object.hasOwn(byWs, workspaceId)) byWs[workspaceId] = {};
+    const bucket = byWs[workspaceId]!;
+    bucket[key] = value;
+    this.scheduleSave();
+  }
+
+  deleteWorkspaceStorageValue(
+    modId: string,
+    workspaceId: string,
+    key: string,
+  ): void {
+    if (FORBIDDEN_KEYS.has(workspaceId) || FORBIDDEN_KEYS.has(key)) return;
+    const rec = this.doc.mods[modId];
+    const byWs = rec?.workspaceStorage;
+    if (!byWs || !Object.hasOwn(byWs, workspaceId)) return;
+    const bucket = byWs[workspaceId];
+    if (!bucket || !Object.hasOwn(bucket, key)) return;
+    delete bucket[key];
+
+    if (Object.keys(bucket).length === 0) {
+      delete byWs[workspaceId];
+
+      if (Object.keys(byWs).length === 0) {
+        delete rec.workspaceStorage;
+      }
+    }
+
+    this.scheduleSave();
+  }
+
+  allWorkspaceStorage(
+    modId: string,
+    workspaceId: string,
+  ): Record<string, unknown> {
+    if (FORBIDDEN_KEYS.has(workspaceId)) return {};
+    const byWs = this.doc.mods[modId]?.workspaceStorage;
+    if (!byWs || !Object.hasOwn(byWs, workspaceId)) return {};
+
+    return {...byWs[workspaceId]};
+  }
+
+  setEnabledWorkspaces(modId: string, workspaceIds: string[] | null): void {
+    const current = this.doc.mods[modId] ?? {
+      enabled: false,
+      approved: false,
+      groupId: DEFAULT_GROUP_ID,
+    };
+
+    const next: StoredModRecord = {...current};
+
+    if (workspaceIds === null) {
+      delete next.enabledWorkspaces;
+    } else {
+      next.enabledWorkspaces = [...workspaceIds];
+    }
+
+    this.doc.mods[modId] = next;
+    this.scheduleSave();
+  }
+
+  getSetting(modId: string, key: string): ModSettingValue | undefined {
+    return this.doc.mods[modId]?.settings?.[key];
+  }
+
+  hasSetting(modId: string, key: string): boolean {
+    const bucket = this.doc.mods[modId]?.settings;
+
+    return Boolean(bucket && Object.hasOwn(bucket, key));
+  }
+
+  allSettings(modId: string): Record<string, ModSettingValue> {
+    return {...this.doc.mods[modId]?.settings};
+  }
+
+  setSettings(
+    modId: string,
+    values: Record<string, ModSettingValue | null>,
+  ): void {
+    const rec = (this.doc.mods[modId] ??= {
+      enabled: false,
+      approved: false,
+      groupId: DEFAULT_GROUP_ID,
+    });
+
+    const bucket = (rec.settings ??= {});
+
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null) {
+        delete bucket[key];
+      } else {
+        bucket[key] = value;
+      }
+    }
+
+    if (Object.keys(bucket).length === 0) {
+      delete rec.settings;
+    }
+
+    this.scheduleSave();
+  }
+
+  getWorkspaceSetting(
+    modId: string,
+    workspaceId: string,
+    key: string,
+  ): ModSettingValue | undefined {
+    if (FORBIDDEN_KEYS.has(workspaceId) || FORBIDDEN_KEYS.has(key)) {
+      return undefined;
+    }
+
+    const byWs = this.doc.mods[modId]?.workspaceSettings;
+    if (!byWs || !Object.hasOwn(byWs, workspaceId)) return undefined;
+    const bucket = byWs[workspaceId];
+    if (!bucket || !Object.hasOwn(bucket, key)) return undefined;
+
+    return bucket[key];
+  }
+
+  hasWorkspaceSetting(
+    modId: string,
+    workspaceId: string,
+    key: string,
+  ): boolean {
+    if (FORBIDDEN_KEYS.has(workspaceId) || FORBIDDEN_KEYS.has(key)) {
+      return false;
+    }
+
+    const byWs = this.doc.mods[modId]?.workspaceSettings;
+    if (!byWs || !Object.hasOwn(byWs, workspaceId)) return false;
+    const bucket = byWs[workspaceId];
+
+    return Boolean(bucket && Object.hasOwn(bucket, key));
+  }
+
+  /** Removes a deleted workspace ID from all mods' enablement, settings overrides, and storage buckets. */
+  pruneWorkspace(workspaceId: string): {
+    changed: boolean;
+    affectedEnablementModIds: string[];
+  } {
+    let changed = false;
+    const affectedEnablementModIds: string[] = [];
+
+    for (const [modId, rec] of Object.entries(this.doc.mods)) {
+      if (rec.enabledWorkspaces?.includes(workspaceId)) {
+        rec.enabledWorkspaces = rec.enabledWorkspaces.filter(
+          id => id !== workspaceId,
+        );
+
+        affectedEnablementModIds.push(modId);
+        changed = true;
+      }
+
+      if (
+        rec.workspaceSettings &&
+        Object.hasOwn(rec.workspaceSettings, workspaceId)
+      ) {
+        delete rec.workspaceSettings[workspaceId];
+
+        if (Object.keys(rec.workspaceSettings).length === 0) {
+          delete rec.workspaceSettings;
+        }
+
+        changed = true;
+      }
+
+      if (
+        rec.workspaceStorage &&
+        Object.hasOwn(rec.workspaceStorage, workspaceId)
+      ) {
+        delete rec.workspaceStorage[workspaceId];
+
+        if (Object.keys(rec.workspaceStorage).length === 0) {
+          delete rec.workspaceStorage;
+        }
+
+        changed = true;
+      }
+    }
+
+    if (changed) this.scheduleSave();
+
+    return {changed, affectedEnablementModIds};
+  }
+
+  allWorkspaceSettingOverrides(
+    modId: string,
+  ): Record<string, Record<string, ModSettingValue>> | undefined {
+    const raw = this.doc.mods[modId]?.workspaceSettings;
+    if (!raw) return undefined;
+
+    const out: Record<string, Record<string, ModSettingValue>> = {};
+
+    for (const [wsId, bucket] of Object.entries(raw)) {
+      if (Object.keys(bucket).length > 0) {
+        out[wsId] = {...bucket};
+      }
+    }
+
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+
+  setWorkspaceSettings(
+    modId: string,
+    workspaceId: string,
+    values: Record<string, ModSettingValue | null>,
+  ): void {
+    if (FORBIDDEN_KEYS.has(workspaceId)) return;
+    const rec = (this.doc.mods[modId] ??= {
+      enabled: false,
+      approved: false,
+      groupId: DEFAULT_GROUP_ID,
+    });
+
+    const byWs = (rec.workspaceSettings ??= {});
+    if (!Object.hasOwn(byWs, workspaceId)) byWs[workspaceId] = {};
+    const bucket = byWs[workspaceId]!;
+
+    for (const [key, value] of Object.entries(values)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
+
+      if (value === null) {
+        delete bucket[key];
+      } else {
+        bucket[key] = value;
+      }
+    }
+
+    if (Object.keys(bucket).length === 0) {
+      delete byWs[workspaceId];
+
+      if (Object.keys(byWs).length === 0) {
+        delete rec.workspaceSettings;
+      }
+    }
+
+    this.scheduleSave();
   }
 
   getSecret(modId: string, key: string): string | undefined {

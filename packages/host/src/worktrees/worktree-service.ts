@@ -15,7 +15,11 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {type Handlers, ProjectNotFoundError} from '../dispatcher';
+import {
+  type Handlers,
+  ProjectNotFoundError,
+  WorktreeNotFoundError,
+} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {
   inspectPullRequest,
@@ -34,7 +38,7 @@ import {byRefs} from '../git/ref-cache';
 import {canonicalRemote} from '../git/repo-identity';
 import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {
   currentRepos,
   type PlaceMachine,
@@ -99,7 +103,7 @@ function classifyCloudGitError(err: unknown): Error {
 }
 
 /** Resolves a GitHub `owner/repo` slug from a project's sources, when present. */
-export function projectGitHubSlug(p: StoredProject): string | null {
+export function projectGitHubSlug(p: StoredWorkspace): string | null {
   for (const s of p.sources) {
     const remote = s.repo?.remote ?? (s.kind === 'repo' ? s.url : undefined);
     if (!remote) continue;
@@ -113,7 +117,7 @@ export function projectGitHubSlug(p: StoredProject): string | null {
 
 /** A main checkout (`worktreeId` null, on the given placement) or one of a project's worktrees. */
 interface Place {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   placement?: Placement;
 }
@@ -125,16 +129,16 @@ interface Place {
 export function worktreePlaces(ctx: AppContext) {
   const {store} = ctx;
 
-  function project(id: string): StoredProject {
-    const p = store.project(id);
+  function project(id: string): StoredWorkspace {
+    const p = store.workspace(id);
     if (!p) throw new ProjectNotFoundError();
 
     return p;
   }
 
-  function worktree(p: StoredProject, id: string) {
+  function worktree(p: StoredWorkspace, id: string) {
     const w = p.worktrees?.find(x => x.id === id);
-    if (!w) throw new Error('Worktree not found.');
+    if (!w) throw new WorktreeNotFoundError();
 
     return w;
   }
@@ -144,20 +148,19 @@ export function worktreePlaces(ctx: AppContext) {
 
   /** The machine for a placement in a project. Cloud's needs the project's Cloud set up. */
   const machineFor = (
-    projectId: string,
+    workspaceId: string,
     placement: Placement = defaultPlacement(),
-  ): PlaceMachine => placeMachine(ctx, project(projectId), placement);
+  ): PlaceMachine => placeMachine(ctx, project(workspaceId), placement);
 
   /** The project's threads working in a worktree, or in a main checkout (Local or Cloud) with null. */
   function threadsIn(
-    projectId: string,
+    workspaceId: string,
     worktreeId: string | null,
     placement: Placement = defaultPlacement(),
   ) {
     return store.threads.filter(
       t =>
-        t.projectId === projectId &&
-        !t.orchestratorGroupId &&
+        t.workspaceId === workspaceId &&
         t.worktreeId === worktreeId &&
         (worktreeId !== null || t.placement === placement),
     );
@@ -165,12 +168,12 @@ export function worktreePlaces(ctx: AppContext) {
 
   /** Files change under a thread that is mid-turn, so nothing moves while one runs. */
   function assertIdle(
-    projectId: string,
+    workspaceId: string,
     worktreeIds: (string | null)[],
     placement: Placement = defaultPlacement(),
   ): void {
     for (const id of worktreeIds) {
-      const running = threadsIn(projectId, id, placement).find(
+      const running = threadsIn(workspaceId, id, placement).find(
         t => ctx.threads.status(t.id) !== 'idle',
       );
 
@@ -205,7 +208,7 @@ export function worktreePlaces(ctx: AppContext) {
       ...(job.also ?? [])
         .filter(id => id !== place.worktreeId)
         .map(worktreeId => ({
-          projectId: place.projectId,
+          workspaceId: place.workspaceId,
           worktreeId,
           placement: place.placement,
         })),
@@ -215,7 +218,7 @@ export function worktreePlaces(ctx: AppContext) {
       let n = 0;
 
       for (const p of places) {
-        n += threadsIn(p.projectId, p.worktreeId, p.placement).filter(
+        n += threadsIn(p.workspaceId, p.worktreeId, p.placement).filter(
           t => ctx.threads.status(t.id) !== 'idle',
         ).length;
       }
@@ -229,7 +232,7 @@ export function worktreePlaces(ctx: AppContext) {
     const [label, placeName] = await Promise.all([
       job.label().catch(() => 'Git update'),
       typeof job.place === 'function'
-        ? job.place().catch(() => project(place.projectId).name)
+        ? job.place().catch(() => project(place.workspaceId).name)
         : Promise.resolve(job.place),
     ]);
 
@@ -281,15 +284,15 @@ export function worktreePlaces(ctx: AppContext) {
    * one while another is still being made or removed is ordinary, and neither depends on how the other turns out.
    */
   function exclusive<T>(
-    projectId: string,
+    workspaceId: string,
     placement: Placement,
     fn: () => Promise<T>,
     wait = false,
   ): Promise<T> {
     return ctx.gitLocks.exclusive(
-      GitLocks.project(projectId, placement),
+      GitLocks.project(workspaceId, placement),
       async () => {
-        const p = store.project(projectId);
+        const p = store.workspace(workspaceId);
         if (!p) return [];
         const worktrees = (p.worktrees ?? []).filter(
           w => placementOf(w) === placement,
@@ -304,11 +307,11 @@ export function worktreePlaces(ctx: AppContext) {
 
         try {
           if (p.cloud || ctx.env.cloudOnly)
-            roots = ctx.cloud.git(projectId).roots;
+            roots = ctx.cloud.git(workspaceId).roots;
         } catch {}
 
         return [...roots, ...worktreeRoots].map(r =>
-          GitLocks.cloudRepo(projectId, r),
+          GitLocks.cloudRepo(workspaceId, r),
         );
       },
       fn,
@@ -321,16 +324,16 @@ export function worktreePlaces(ctx: AppContext) {
     if (ctx.env.cloudOnly) return 'cloud';
 
     return place.worktreeId
-      ? placementOf(worktree(project(place.projectId), place.worktreeId))
+      ? placementOf(worktree(project(place.workspaceId), place.worktreeId))
       : (place.placement ?? defaultPlacement());
   }
 
   /** The git checkouts a place works in: the machine's main checkouts, or the worktree's copies of them. */
   async function checkoutsOf(
-    place: {projectId: string; worktreeId: string | null},
+    place: {workspaceId: string; worktreeId: string | null},
     m: PlaceMachine,
   ): Promise<string[]> {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
 
     return place.worktreeId
       ? worktree(p, place.worktreeId).repos.map(r => r.path)
@@ -476,16 +479,16 @@ export function worktreeService(ctx: AppContext) {
   ) {
     const placement = placeOf(place);
 
-    return exclusive(place.projectId, placement, async () => {
-      assertIdle(place.projectId, [place.worktreeId], placement);
-      const m = machineFor(place.projectId, placement);
+    return exclusive(place.workspaceId, placement, async () => {
+      assertIdle(place.workspaceId, [place.worktreeId], placement);
+      const m = machineFor(place.workspaceId, placement);
       const checkouts = await checkoutsOf(place, m);
 
       try {
         await fn(checkouts, m.g);
       } finally {
         changed(
-          threadsIn(place.projectId, place.worktreeId, placement).map(
+          threadsIn(place.workspaceId, place.worktreeId, placement).map(
             t => t.id,
           ),
         );
@@ -497,26 +500,26 @@ export function worktreeService(ctx: AppContext) {
 
   /** Removes a worktree and its branch (if merged), then settles its threads. Callers hold the machine's lock. */
   async function closeWorktree(
-    projectId: string,
+    workspaceId: string,
     worktreeId: string,
     input: {threads: 'archive' | 'local'; force: boolean},
   ): Promise<{warnings: string[]; conflicts: string[]}> {
-    const p = project(projectId);
+    const p = project(workspaceId);
     const w = worktree(p, worktreeId);
-    const m = machineFor(projectId, placementOf(w));
-    assertIdle(projectId, [worktreeId]);
+    const m = machineFor(workspaceId, placementOf(w));
+    assertIdle(workspaceId, [worktreeId]);
 
     if (m.placement === 'local' && !w.adopted) {
       await ctx.scripts.runHooksForTrigger(
-        {projectId, worktreeId, placement: 'local'},
+        {workspaceId, worktreeId, placement: 'local'},
         'worktree:archive',
       );
 
-      ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
+      ctx.scripts.stopPlace({workspaceId, worktreeId, placement: 'local'});
     }
 
     if (w.adopted)
-      ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
+      ctx.scripts.stopPlace({workspaceId, worktreeId, placement: 'local'});
 
     // One added from disk isn't n8n Werk's to delete: it only leaves the sidebar, its folder and branch stay.
     const removed = w.adopted
@@ -529,9 +532,9 @@ export function worktreeService(ctx: AppContext) {
 
     // Its folders are gone, so its tabs, and the shells working there, go too.
     if (m.placement === 'local')
-      ctx.places?.closePlace({projectId, worktreeId});
-    else ctx.terminals.closePlace({projectId, worktreeId});
-    const threads = threadsIn(projectId, worktreeId);
+      ctx.places?.closePlace({workspaceId, worktreeId});
+    else ctx.terminals.closePlace({workspaceId, worktreeId});
+    const threads = threadsIn(workspaceId, worktreeId);
     const activeThread = store.activeThreadId;
 
     if (input.threads === 'archive') {
@@ -543,14 +546,14 @@ export function worktreeService(ctx: AppContext) {
       }
     }
 
-    await ctx.mcp?.closeWorktree?.(projectId, worktreeId);
-    store.removeWorktree(projectId, worktreeId);
+    await ctx.mcp?.closeWorktree?.(workspaceId, worktreeId);
+    store.removeWorktree(workspaceId, worktreeId);
 
     if (
       input.threads === 'archive' &&
       threads.some(t => t.id === activeThread)
     ) {
-      ctx.activate(projectId, null, null, m.placement);
+      ctx.activate(workspaceId, null, null, m.placement);
     }
 
     changed(threads.map(t => t.id));
@@ -560,13 +563,13 @@ export function worktreeService(ctx: AppContext) {
 
   /** Merges a worktree's branch into the default branch, then closes the worktree. Callers hold the machine's lock. */
   async function land(
-    projectId: string,
+    workspaceId: string,
     worktreeId: string,
     input: {commit: boolean; switchMain: boolean},
   ): Promise<WorktreeResult> {
-    const w = worktree(project(projectId), worktreeId);
-    const m = machineFor(projectId, placementOf(w));
-    assertIdle(projectId, [null, worktreeId], m.placement);
+    const w = worktree(project(workspaceId), worktreeId);
+    const m = machineFor(workspaceId, placementOf(w));
+    assertIdle(workspaceId, [null, worktreeId], m.placement);
     let report: Awaited<ReturnType<typeof wt.mergeWorktrees>>;
 
     try {
@@ -582,7 +585,7 @@ export function worktreeService(ctx: AppContext) {
       throw err;
     }
 
-    changed(threadsIn(projectId, null, m.placement).map(t => t.id));
+    changed(threadsIn(workspaceId, null, m.placement).map(t => t.id));
 
     if (report.conflicts.length) {
       return result(
@@ -600,14 +603,14 @@ export function worktreeService(ctx: AppContext) {
     const fireLandHook = () => {
       if (m.placement === 'local') {
         void ctx.scripts.runHooksForTrigger(
-          {projectId, worktreeId: null, placement: 'local'},
+          {workspaceId, worktreeId: null, placement: 'local'},
           'worktree:land',
         );
       }
     };
 
     try {
-      const removed = await closeWorktree(projectId, worktreeId, {
+      const removed = await closeWorktree(workspaceId, worktreeId, {
         threads: 'local',
         force: false,
       });
@@ -634,10 +637,10 @@ export function worktreeService(ctx: AppContext) {
   }
 
   const readStatus = async (
-    projectId: string,
+    workspaceId: string,
     placement: Placement,
   ): Promise<WorktreeStatus> => {
-    const p = project(projectId);
+    const p = project(workspaceId);
 
     if (placement === 'cloud') {
       // Nothing to read until the machine exists; reading it would start one.
@@ -666,10 +669,10 @@ export function worktreeService(ctx: AppContext) {
       }
     }
 
-    const m = machineFor(projectId, placement);
+    const m = machineFor(workspaceId, placement);
     // The worktrees' branches are noted while the main checkouts are found: neither waits for the other.
     const [, roots] = await Promise.all([
-      refreshWorktreeBranches(ctx, projectId, m.g, placement),
+      refreshWorktreeBranches(ctx, workspaceId, m.g, placement),
       m.roots(),
     ]);
 
@@ -689,7 +692,7 @@ export function worktreeService(ctx: AppContext) {
     return {git: roots.length > 0, ...main, worktrees};
   };
 
-  /** In-flight status reads, by project, placement and cloud boxId, so concurrent callers share one git sweep. */
+  /** In-flight status reads, by project, placement, cloud boxId and workspace sources, so concurrent callers share one git sweep. */
   const inFlightStatus = new Map<
     string,
     {locks: number; result: Promise<WorktreeStatus>}
@@ -701,14 +704,19 @@ export function worktreeService(ctx: AppContext) {
    * long as no host git operation has started or finished since, and the entry is removed as soon as it settles so
    * later refreshes always see external file or git changes.
    */
-  const status: Handlers['getWorktreeStatus'] = (projectId, placement) => {
+  const status: Handlers['getWorktreeStatus'] = (workspaceId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const boxId =
-      effective === 'cloud'
-        ? (store.project(projectId)?.cloud?.boxId ?? '')
-        : '';
+    const stored = store.workspace(workspaceId);
+    const boxId = effective === 'cloud' ? (stored?.cloud?.boxId ?? '') : '';
+    const sourcesKey = (stored?.sources ?? [])
+      .map(s =>
+        s.kind === 'folder'
+          ? `f:${s.id}:${s.name}:${s.path ?? ''}`
+          : `r:${s.id}:${s.name}:${s.url}:${s.branch ?? ''}`,
+      )
+      .join('\0');
 
-    const key = `${effective}:${projectId}:${boxId}`;
+    const key = `${effective}:${workspaceId}:${boxId}:${sourcesKey}`;
     const existing = inFlightStatus.get(key);
 
     if (
@@ -720,7 +728,7 @@ export function worktreeService(ctx: AppContext) {
     }
 
     const locks = ctx.gitLocks.version;
-    const result = readStatus(projectId, effective);
+    const result = readStatus(workspaceId, effective);
     const entry = {locks, result};
 
     if (!ctx.gitLocks.anyBusy()) {
@@ -737,13 +745,13 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const localBranches: Handlers['listLocalBranches'] = async (
-    projectId,
+    workspaceId,
     placement,
     repo,
   ) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const p = project(projectId);
-    const m = machineFor(projectId, effective);
+    const p = project(workspaceId);
+    const m = machineFor(workspaceId, effective);
     const roots = await m.roots();
     const root = repo ? roots.find(r => basename(r) === repo) : roots[0];
     if (!root) return [];
@@ -793,7 +801,7 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const checkout: Handlers['checkoutLocal'] = (
-    projectId,
+    workspaceId,
     branch,
     placement,
     repo,
@@ -801,13 +809,13 @@ export function worktreeService(ctx: AppContext) {
   ) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
 
-    return exclusive(projectId, effective, async () => {
-      const m = machineFor(projectId, effective);
+    return exclusive(workspaceId, effective, async () => {
+      const m = machineFor(workspaceId, effective);
       const all = await requireRoots(m);
       const roots = repo ? all.filter(r => basename(r) === repo) : all;
       if (!roots.length)
         throw new Error(`This project has no repository called ${repo}.`);
-      assertIdle(projectId, [null], effective);
+      assertIdle(workspaceId, [null], effective);
       const warnings: string[] = [];
       const switching: string[] = [];
 
@@ -822,7 +830,7 @@ export function worktreeService(ctx: AppContext) {
         try {
           await wt.checkoutLocal(roots, branch, m.g, true);
         } finally {
-          changed(threadsIn(projectId, null, effective).map(t => t.id));
+          changed(threadsIn(workspaceId, null, effective).map(t => t.id));
         }
 
         return result(
@@ -854,7 +862,7 @@ export function worktreeService(ctx: AppContext) {
         await wt.checkoutLocal(switching, branch, m.g);
       } finally {
         // The main checkout's threads stay; their sessions pick up the files as they are now.
-        changed(threadsIn(projectId, null, effective).map(t => t.id));
+        changed(threadsIn(workspaceId, null, effective).map(t => t.id));
       }
 
       return result(
@@ -866,10 +874,14 @@ export function worktreeService(ctx: AppContext) {
     });
   };
 
-  const rename: Handlers['renameWorktree'] = (projectId, worktreeId, name) => {
-    const w = worktree(project(projectId), worktreeId);
+  const rename: Handlers['renameWorktree'] = (
+    workspaceId,
+    worktreeId,
+    name,
+  ) => {
+    const w = worktree(project(workspaceId), worktreeId);
     store.renameWorktree(
-      projectId,
+      workspaceId,
       worktreeId,
       name === w.repos[0]?.branch ? '' : name,
     );
@@ -877,25 +889,25 @@ export function worktreeService(ctx: AppContext) {
     ctx.broadcastWorkspace();
   };
 
-  const reorder: Handlers['reorderWorktrees'] = (projectId, worktreeIds) => {
-    project(projectId);
-    store.reorderWorktrees(projectId, worktreeIds);
+  const reorder: Handlers['reorderWorktrees'] = (workspaceId, worktreeIds) => {
+    project(workspaceId);
+    store.reorderWorktrees(workspaceId, worktreeIds);
     ctx.broadcastWorkspace();
   };
 
-  const swap: Handlers['swapWithLocal'] = (projectId, worktreeId) => {
-    const w = worktree(project(projectId), worktreeId);
+  const swap: Handlers['swapWithLocal'] = (workspaceId, worktreeId) => {
+    const w = worktree(project(workspaceId), worktreeId);
     const placement = placementOf(w);
 
-    return exclusive(projectId, placement, async () => {
-      const m = machineFor(projectId, placement);
-      assertIdle(projectId, [null, worktreeId], placement);
+    return exclusive(workspaceId, placement, async () => {
+      const m = machineFor(workspaceId, placement);
+      assertIdle(workspaceId, [null, worktreeId], placement);
       const toMain = w.repos.map(r => r.branch).join(', ');
       const swapped = await wt.swapWorktrees(w.repos, m.g);
-      store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
+      store.updateWorktreeRepos(workspaceId, worktreeId, swapped.repos);
       // Each branch's threads go with it, so their work stays where they left it.
-      const fromMain = threadsIn(projectId, null, placement).map(t => t.id);
-      const fromWorktree = threadsIn(projectId, worktreeId).map(t => t.id);
+      const fromMain = threadsIn(workspaceId, null, placement).map(t => t.id);
+      const fromWorktree = threadsIn(workspaceId, worktreeId).map(t => t.id);
       store.setThreadsWorktree(fromMain, worktreeId);
       store.setThreadsWorktree(fromWorktree, null);
       changed([...fromMain, ...fromWorktree]);
@@ -909,7 +921,7 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const open: Handlers['openPlace'] = async place => {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
     const w = place.worktreeId ? worktree(p, place.worktreeId) : undefined;
     if (placeOf(place) === 'cloud')
       throw new Error("A cloud place's folders are on its machine.");
@@ -920,9 +932,9 @@ export function worktreeService(ctx: AppContext) {
     if (error) throw new Error(error);
   };
 
-  const checkCloudDiskSpace = async (projectId: string) => {
+  const checkCloudDiskSpace = async (workspaceId: string) => {
     try {
-      const box = ctx.cloud.machine(projectId);
+      const box = ctx.cloud.machine(workspaceId);
       const out = await box.exec('df -Pk . | tail -n 1', {timeoutMs: 10_000});
       if (out.exitCode !== 0) return;
       const parts = out.output.trim().split(/\s+/);
@@ -947,10 +959,10 @@ export function worktreeService(ctx: AppContext) {
 
   /** The real paths of the checkouts the project's worktrees on this computer have, to tell its own from others. */
   async function trackedPaths(
-    projectId: string,
+    workspaceId: string,
     m: PlaceMachine,
   ): Promise<Set<string>> {
-    const paths = (project(projectId).worktrees ?? [])
+    const paths = (project(workspaceId).worktrees ?? [])
       .filter(w => placementOf(w) === 'local')
       .flatMap(w => w.repos.map(r => r.path));
 
@@ -966,7 +978,7 @@ export function worktreeService(ctx: AppContext) {
    * main checkout, which is Local, and not one the sidebar has already.
    */
   async function adoptCheckout(
-    projectId: string,
+    workspaceId: string,
     roots: string[],
     path: string,
     m: PlaceMachine,
@@ -986,7 +998,7 @@ export function worktreeService(ctx: AppContext) {
       throw new Error(
         'That worktree has no branch checked out. Check one out first.',
       );
-    if ((await trackedPaths(projectId, m)).has(real))
+    if ((await trackedPaths(workspaceId, m)).has(real))
       throw new Error('That worktree is in the sidebar already.');
     const main = await m.g.defaultBranch(root);
 
@@ -1001,7 +1013,7 @@ export function worktreeService(ctx: AppContext) {
   }
 
   const create = (
-    projectId: string,
+    workspaceId: string,
     input: Parameters<Handlers['createWorktree']>[1],
     activate = true,
   ) => {
@@ -1009,11 +1021,11 @@ export function worktreeService(ctx: AppContext) {
       input.placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
 
     return exclusive(
-      projectId,
+      workspaceId,
       placement,
       async () => {
-        if (placement === 'cloud') await checkCloudDiskSpace(projectId);
-        const m = machineFor(projectId, placement);
+        if (placement === 'cloud') await checkCloudDiskSpace(workspaceId);
+        const m = machineFor(workspaceId, placement);
         const roots = await requireRoots(m);
         const id = randomUUID();
         const branch = input.branch ?? `werk/${id.slice(0, 8)}`;
@@ -1027,7 +1039,7 @@ export function worktreeService(ctx: AppContext) {
               throw new Error(
                 'Only worktrees on this computer can be added from disk.',
               );
-            repos = await adoptCheckout(projectId, roots, input.adopt, m);
+            repos = await adoptCheckout(workspaceId, roots, input.adopt, m);
           } else if (input.pr) {
             if (placement !== 'local')
               throw new Error(
@@ -1085,7 +1097,7 @@ export function worktreeService(ctx: AppContext) {
         const on = repos[0]?.branch ?? branch;
         const name = input.name && input.name !== on ? input.name : undefined;
         store.addWorktree(
-          projectId,
+          workspaceId,
           {
             id,
             ...(name && {name}),
@@ -1097,12 +1109,12 @@ export function worktreeService(ctx: AppContext) {
           input.adopt ? 'import' : 'user',
         );
 
-        if (activate) ctx.activate(projectId, null, id, placement);
+        if (activate) ctx.activate(workspaceId, null, id, placement);
 
         // Its setup is whoever made it's business: the hooks are for worktrees n8n Werk makes.
         if (placement === 'local' && !input.adopt) {
           void ctx.scripts.runHooksForTrigger(
-            {projectId, worktreeId: id, placement: 'local'},
+            {workspaceId, worktreeId: id, placement: 'local'},
             'worktree:create',
           );
         }
@@ -1134,14 +1146,14 @@ export function worktreeService(ctx: AppContext) {
    * Worktrees of the project's one repository on this computer that the sidebar doesn't have, ones whose folder is gone
    * and ones with no branch checked out left out. None for a workspace of several repositories, which can't add them.
    */
-  const outside: Handlers['listOutsideWorktrees'] = async projectId => {
+  const outside: Handlers['listOutsideWorktrees'] = async workspaceId => {
     if (ctx.env.cloudOnly) return [];
-    const m = machineFor(projectId, 'local');
+    const m = machineFor(workspaceId, 'local');
     const roots = await m.roots();
     if (roots.length !== 1) return [];
     const [checkouts, tracked] = await Promise.all([
       m.g.listWorktrees(roots[0]!),
-      trackedPaths(projectId, m),
+      trackedPaths(workspaceId, m),
     ]);
 
     return checkouts
@@ -1151,21 +1163,21 @@ export function worktreeService(ctx: AppContext) {
   };
 
   /** Adds several worktrees from disk at once, without opening any: each one that can't be added says why. */
-  const importMany: Handlers['importWorktrees'] = (projectId, paths) =>
+  const importMany: Handlers['importWorktrees'] = (workspaceId, paths) =>
     exclusive(
-      projectId,
+      workspaceId,
       'local',
       async () => {
-        const m = machineFor(projectId, 'local');
+        const m = machineFor(workspaceId, 'local');
         const roots = await requireRoots(m);
         const failed: string[] = [];
         let added = 0;
 
         for (const path of paths) {
           try {
-            const repos = await adoptCheckout(projectId, roots, path, m);
+            const repos = await adoptCheckout(workspaceId, roots, path, m);
             store.addWorktree(
-              projectId,
+              workspaceId,
               {
                 id: randomUUID(),
                 createdAt: Date.now(),
@@ -1200,17 +1212,17 @@ export function worktreeService(ctx: AppContext) {
    * uncommitted changes is kept and says so.
    */
   const deleteOutside: Handlers['deleteOutsideWorktrees'] = (
-    projectId,
+    workspaceId,
     paths,
   ) =>
     exclusive(
-      projectId,
+      workspaceId,
       'local',
       async () => {
-        const m = machineFor(projectId, 'local');
+        const m = machineFor(workspaceId, 'local');
         const roots = await requireRoots(m);
         const found = new Map(
-          (await outside(projectId)).map(w => [w.path, w.branch]),
+          (await outside(workspaceId)).map(w => [w.path, w.branch]),
         );
 
         const warnings: string[] = [];
@@ -1264,13 +1276,13 @@ export function worktreeService(ctx: AppContext) {
    * open on the host. Returns the new worktree's id, or null when the workspace has no git repositories.
    */
   const createForNewThread = async (
-    projectId: string,
+    workspaceId: string,
     placement: Placement,
     text: string,
     /** A name for the branch a model wrote (or a callback that fetches it once repos are confirmed); falls back to the first words of `text`. */
     suggestedSlug?: string | null | (() => Promise<string | null>),
   ): Promise<string | null> => {
-    const m = machineFor(projectId, placement);
+    const m = machineFor(workspaceId, placement);
     if ((await m.roots()).length === 0) return null;
 
     // Fetch the model-written name outside the git lock so other git work isn't held up.
@@ -1281,13 +1293,13 @@ export function worktreeService(ctx: AppContext) {
 
     return withGitPriority('high', () =>
       exclusive(
-        projectId,
+        workspaceId,
         placement,
         async () => {
           const roots = await m.roots();
           const first = roots[0];
           if (!first) return null;
-          if (placement === 'cloud') await checkCloudDiskSpace(projectId);
+          if (placement === 'cloud') await checkCloudDiskSpace(workspaceId);
 
           const id = randomUUID();
           // Refresh remote-tracking refs in the background at normal priority so creating a new worktree doesn't block on network git fetch.
@@ -1317,7 +1329,7 @@ export function worktreeService(ctx: AppContext) {
             throw placement === 'cloud' ? classifyCloudGitError(err) : err;
           }
 
-          store.addWorktree(projectId, {
+          store.addWorktree(workspaceId, {
             id,
             createdAt: Date.now(),
             repos,
@@ -1326,7 +1338,7 @@ export function worktreeService(ctx: AppContext) {
 
           if (placement === 'local') {
             void ctx.scripts.runHooksForTrigger(
-              {projectId, worktreeId: id, placement: 'local'},
+              {workspaceId, worktreeId: id, placement: 'local'},
               'worktree:create',
             );
           }
@@ -1338,9 +1350,9 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
-  const fetch: Handlers['fetchBranches'] = async (projectId, placement) => {
+  const fetch: Handlers['fetchBranches'] = async (workspaceId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const m = machineFor(projectId, effective);
+    const m = machineFor(workspaceId, effective);
     const root = (await m.roots())[0];
     if (!root) return false;
 
@@ -1357,12 +1369,12 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const branches: Handlers['listBranches'] = async (
-    projectId,
+    workspaceId,
     query,
     placement,
   ) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const m = machineFor(projectId, effective);
+    const m = machineFor(workspaceId, effective);
     const root = (await m.roots())[0];
     if (!root) return [];
     // Side by side: each is its own git process.
@@ -1391,7 +1403,7 @@ export function worktreeService(ctx: AppContext) {
     const outside = new Map<string, string>();
 
     if (effective === 'local') {
-      const tracked = await trackedPaths(projectId, m);
+      const tracked = await trackedPaths(workspaceId, m);
 
       checkouts.forEach((w, i) => {
         if (i > 0 && w.branch && !tracked.has(w.path))
@@ -1438,14 +1450,14 @@ export function worktreeService(ctx: AppContext) {
 
   /** Names the main checkout by its checked-out branch when all repos share one, else the project name. */
   async function mainPlace(
-    projectId: string,
+    workspaceId: string,
     effective: Placement,
   ): Promise<string> {
-    const p = project(projectId);
+    const p = project(workspaceId);
     const fallback = effective === 'cloud' ? `${p.name} (Cloud)` : p.name;
 
     try {
-      const m = machineFor(projectId, effective);
+      const m = machineFor(workspaceId, effective);
       const roots = await requireRoots(m);
       const branches = new Set(
         (await Promise.all(roots.map(r => m.g.currentBranch(r)))).filter(
@@ -1462,8 +1474,8 @@ export function worktreeService(ctx: AppContext) {
     }
   }
 
-  const sync: Handlers['syncWorktree'] = (projectId, worktreeId, input) => {
-    const w = worktree(project(projectId), worktreeId);
+  const sync: Handlers['syncWorktree'] = (workspaceId, worktreeId, input) => {
+    const w = worktree(project(workspaceId), worktreeId);
     const placement = placementOf(w);
     const base = w.repos.find(r => r.baseBranch)?.baseBranch;
     const job = {
@@ -1473,10 +1485,10 @@ export function worktreeService(ctx: AppContext) {
       place: nameOf(w),
     };
 
-    return nowOrQueued({projectId, worktreeId, placement}, job, () =>
-      exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        assertIdle(projectId, [worktreeId]);
+    return nowOrQueued({workspaceId, worktreeId, placement}, job, () =>
+      exclusive(workspaceId, placement, async () => {
+        const m = machineFor(workspaceId, placement);
+        assertIdle(workspaceId, [worktreeId]);
         const repos = w.repos.map(r => ({...r}));
         const remoteBases = repos
           .filter((r): r is typeof r & {baseBranch: string} =>
@@ -1496,7 +1508,7 @@ export function worktreeService(ctx: AppContext) {
         );
 
         if (repos.some((r, i) => r.baseCommit !== w.repos[i]?.baseCommit)) {
-          store.updateWorktreeRepos(projectId, worktreeId, repos);
+          store.updateWorktreeRepos(workspaceId, worktreeId, repos);
         }
 
         return synced(report, nameOf(w), 'Brought the base branch in.');
@@ -1504,12 +1516,12 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
-  const syncMain: Handlers['syncCurrent'] = (projectId, input, placement) => {
+  const syncMain: Handlers['syncCurrent'] = (workspaceId, input, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'update' as const,
       label: async () => {
-        const m = machineFor(projectId, effective);
+        const m = machineFor(workspaceId, effective);
         const [root] = await requireRoots(m);
         const base = root && (await m.g.defaultBranch(root));
 
@@ -1517,17 +1529,17 @@ export function worktreeService(ctx: AppContext) {
           ? `Git update from ${base}`
           : 'Git update from the default branch';
       },
-      place: () => mainPlace(projectId, effective),
+      place: () => mainPlace(workspaceId, effective),
     };
 
     return nowOrQueued(
-      {projectId, worktreeId: null, placement: effective},
+      {workspaceId, worktreeId: null, placement: effective},
       job,
       () =>
-        exclusive(projectId, effective, async () => {
-          const m = machineFor(projectId, effective);
+        exclusive(workspaceId, effective, async () => {
+          const m = machineFor(workspaceId, effective);
           const repos = await currentRepos(await requireRoots(m), m.g);
-          assertIdle(projectId, [null], effective);
+          assertIdle(workspaceId, [null], effective);
           const report = await wt.syncWorktrees(
             repos,
             input.strategy,
@@ -1540,23 +1552,23 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
-  const pullMain: Handlers['pullCurrent'] = (projectId, placement) => {
+  const pullMain: Handlers['pullCurrent'] = (workspaceId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'pull' as const,
       dedupe: true,
       label: async () => 'Git pull',
-      place: () => mainPlace(projectId, effective),
+      place: () => mainPlace(workspaceId, effective),
     };
 
     return nowOrQueued(
-      {projectId, worktreeId: null, placement: effective},
+      {workspaceId, worktreeId: null, placement: effective},
       job,
       () =>
-        exclusive(projectId, effective, async () => {
-          const m = machineFor(projectId, effective);
+        exclusive(workspaceId, effective, async () => {
+          const m = machineFor(workspaceId, effective);
           const roots = await requireRoots(m);
-          assertIdle(projectId, [null], effective);
+          assertIdle(workspaceId, [null], effective);
           const warnings: string[] = [];
           const conflicts: string[] = [];
           let pulled = 0;
@@ -1627,7 +1639,7 @@ export function worktreeService(ctx: AppContext) {
               if ((await m.g.headCommit(root)) !== before) pulled++;
             }
           } finally {
-            changed(threadsIn(projectId, null, effective).map(t => t.id));
+            changed(threadsIn(workspaceId, null, effective).map(t => t.id));
           }
 
           if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
@@ -1654,19 +1666,19 @@ export function worktreeService(ctx: AppContext) {
   const lastDefaultCheck = new Map<string, number>();
 
   const checkDefaultBranch: Handlers['checkDefaultBranch'] = async (
-    projectId,
+    workspaceId,
     placement,
     force,
   ) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const p = store.project(projectId);
+    const p = store.workspace(workspaceId);
     if (!p) return {fetched: false, pulled: false};
 
     if (effective === 'cloud' && !p.cloud?.boxId) {
       return {fetched: false, pulled: false};
     }
 
-    const key = `${effective}:${projectId}`;
+    const key = `${effective}:${workspaceId}`;
     const now = Date.now();
     const last = lastDefaultCheck.get(key) ?? 0;
 
@@ -1676,7 +1688,7 @@ export function worktreeService(ctx: AppContext) {
 
     lastDefaultCheck.set(key, now);
 
-    const m = machineFor(projectId, effective);
+    const m = machineFor(workspaceId, effective);
     const roots = await m.roots();
     if (!roots.length) return {fetched: false, pulled: false};
 
@@ -1686,7 +1698,7 @@ export function worktreeService(ctx: AppContext) {
       roots.map(r =>
         effective === 'local'
           ? GitLocks.repo(r)
-          : GitLocks.cloudRepo(projectId, r),
+          : GitLocks.cloudRepo(workspaceId, r),
       ),
       () => wt.fetchDefaultBranches(roots, m.g),
     );
@@ -1694,17 +1706,17 @@ export function worktreeService(ctx: AppContext) {
     let pulled = false;
 
     const isLocalIdle = () =>
-      !threadsIn(projectId, null, effective).some(
+      !threadsIn(workspaceId, null, effective).some(
         t => ctx.threads.status(t.id) !== 'idle',
       );
 
     if (
       ctx.settings.autoPullDefaultBranch &&
-      !ctx.gitLocks.busy(GitLocks.project(projectId, effective)) &&
+      !ctx.gitLocks.busy(GitLocks.project(workspaceId, effective)) &&
       isLocalIdle()
     ) {
       try {
-        await exclusive(projectId, effective, async () => {
+        await exclusive(workspaceId, effective, async () => {
           if (!isLocalIdle()) return;
 
           for (const root of roots) {
@@ -1741,7 +1753,7 @@ export function worktreeService(ctx: AppContext) {
           }
 
           if (pulled) {
-            changed(threadsIn(projectId, null, effective).map(t => t.id));
+            changed(threadsIn(workspaceId, null, effective).map(t => t.id));
           }
         });
       } catch {
@@ -1752,14 +1764,14 @@ export function worktreeService(ctx: AppContext) {
     return {fetched: true, pulled};
   };
 
-  const merge: Handlers['mergeWorktree'] = (projectId, worktreeId, input) => {
-    const w = worktree(project(projectId), worktreeId);
+  const merge: Handlers['mergeWorktree'] = (workspaceId, worktreeId, input) => {
+    const w = worktree(project(workspaceId), worktreeId);
     const placement = placementOf(w);
     const job = {
       kind: 'merge' as const,
       also: [null] as (string | null)[],
       label: async () => {
-        const m = machineFor(projectId, placement);
+        const m = machineFor(workspaceId, placement);
         const repo = w.repos[0];
         const base = repo?.baseBranch;
         const local = base && !base.startsWith('origin/') ? base : null;
@@ -1773,34 +1785,40 @@ export function worktreeService(ctx: AppContext) {
       place: nameOf(w),
     };
 
-    return nowOrQueued({projectId, worktreeId, placement}, job, () =>
-      exclusive(projectId, placement, () => land(projectId, worktreeId, input)),
+    return nowOrQueued({workspaceId, worktreeId, placement}, job, () =>
+      exclusive(workspaceId, placement, () =>
+        land(workspaceId, worktreeId, input),
+      ),
     );
   };
 
-  const mergeMain: Handlers['mergeCurrent'] = (projectId, input, placement) => {
+  const mergeMain: Handlers['mergeCurrent'] = (
+    workspaceId,
+    input,
+    placement,
+  ) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'merge' as const,
       label: async () => {
-        const m = machineFor(projectId, effective);
+        const m = machineFor(workspaceId, effective);
         const [root] = await requireRoots(m);
         const target =
           (root && (await m.g.defaultBranch(root))) || 'the default branch';
 
         return `Merge into ${target}`;
       },
-      place: () => mainPlace(projectId, effective),
+      place: () => mainPlace(workspaceId, effective),
     };
 
     return nowOrQueued(
-      {projectId, worktreeId: null, placement: effective},
+      {workspaceId, worktreeId: null, placement: effective},
       job,
       () =>
-        exclusive(projectId, effective, async () => {
-          const m = machineFor(projectId, effective);
+        exclusive(workspaceId, effective, async () => {
+          const m = machineFor(workspaceId, effective);
           const roots = await requireRoots(m);
-          assertIdle(projectId, [null], effective);
+          assertIdle(workspaceId, [null], effective);
           let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
 
           try {
@@ -1815,7 +1833,7 @@ export function worktreeService(ctx: AppContext) {
             throw err;
           }
 
-          changed(threadsIn(projectId, null, effective).map(t => t.id));
+          changed(threadsIn(workspaceId, null, effective).map(t => t.id));
 
           if (report.conflicts.length) {
             return result(
@@ -1835,20 +1853,24 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const conflictState: Handlers['getConflicts'] = async place => {
-    const m = machineFor(place.projectId, placeOf(place));
+    const m = machineFor(place.workspaceId, placeOf(place));
 
     return conflicts.conflictState(await checkoutsOf(place, m), m.g);
   };
 
-  const remove: Handlers['removeWorktree'] = (projectId, worktreeId, input) => {
-    const w = worktree(project(projectId), worktreeId);
+  const remove: Handlers['removeWorktree'] = (
+    workspaceId,
+    worktreeId,
+    input,
+  ) => {
+    const w = worktree(project(workspaceId), worktreeId);
     const placement = placementOf(w);
 
     return exclusive(
-      projectId,
+      workspaceId,
       placement,
       async () => {
-        const removed = await closeWorktree(projectId, worktreeId, input);
+        const removed = await closeWorktree(workspaceId, worktreeId, input);
         const main = placement === 'cloud' ? 'Cloud' : 'Local';
         const done = w.adopted
           ? 'Removed the worktree from n8n Werk'
@@ -1883,11 +1905,11 @@ export function worktreeService(ctx: AppContext) {
    * network waits never hold up the sidebar's local git state.
    */
   const prs: Handlers['getWorktreePrs'] = async (
-    projectId,
+    workspaceId,
     placement = 'local',
     worktreeIds,
   ) => {
-    const p = project(projectId);
+    const p = project(workspaceId);
     const requested = worktreeIds && new Set(worktreeIds);
     const own = (p.worktrees ?? []).filter(
       w => placementOf(w) === placement && (!requested || requested.has(w.id)),
@@ -1957,14 +1979,14 @@ export function worktreeService(ctx: AppContext) {
     createForNewThread,
     fetch,
     branches,
-    pullRequests: (async (projectId, placement) => {
+    pullRequests: (async (workspaceId, placement) => {
       const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
       if (effective !== 'local') return [];
-      const m = machineFor(projectId, effective);
+      const m = machineFor(workspaceId, effective);
       const root = (await m.roots())[0];
       if (!root) return [];
       const list = await listPullRequests(root);
-      const proj = store.projects.find(p => p.id === projectId);
+      const proj = store.workspaces.find(p => p.id === workspaceId);
       const byBranch = new Map<string, string>();
 
       for (const w of proj?.worktrees ?? []) {

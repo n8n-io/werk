@@ -315,9 +315,20 @@ test('the Observer turns each turn into observations, and a turn after the cache
 
   const model = new MockLanguageModelV4({
     doStream: [
-      callsStep(['read_file', {path: 'a.txt'}, 'c1']),
+      callsStep([
+        'run_script',
+        {title: 'read a.txt', code: "return await fs.read('a.txt');"},
+        'c1',
+      ]),
       textStep('Read it.'),
-      callsStep(['read_history', {toolCallId: 'c1'}, 'c2']),
+      callsStep([
+        'run_script',
+        {
+          title: 'read history c1',
+          code: "return await history.read({toolCallId: 'c1'});",
+        },
+        'c2',
+      ]),
       textStep('Still alpha.'),
     ],
   });
@@ -347,7 +358,7 @@ test('the Observer turns each turn into observations, and a turn after the cache
   assert.match(userOf(first), /New Message History to Observe/);
   assert.match(userOf(first), /Date: /);
   assert.match(userOf(first), /read a\.txt/);
-  assert.match(userOf(first), /Result of read_file \(c1\)[^"]*alpha/);
+  assert.match(userOf(first), /Result of run_script \(c1\).*alpha/);
   assert.doesNotMatch(userOf(first), /Previous Observations/);
   const found = latestObservation(session.history);
   assert.equal(found?.observation.covers, session.history.length);
@@ -374,10 +385,7 @@ test('the Observer turns each turn into observations, and a turn after the cache
   assert.doesNotMatch(textOf(resumed), /"toolCallId":"c1"/);
   // The history itself is whole, and read_history gives back what the observations left out.
   assert.match(JSON.stringify(session.history), /"toolCallId":"c1"/);
-  assert.match(
-    textOf(model.doStreamCalls[3]!.prompt),
-    /Result of read_file \(c1\)[^"]*alpha/,
-  );
+  assert.match(textOf(model.doStreamCalls[3]!.prompt), /toolCallId.*c1.*alpha/);
 
   // Later calls in the resumed turn keep the same prefix, so it stays cached.
   assert.deepEqual(
@@ -1331,8 +1339,9 @@ test("short threads aren't observed", async () => {
   await session.handle({type: 'session.message', text: 'hello'});
   await session.settled();
   assert.equal(memory.calls.length, 0);
+  assert.ok(model.doStreamCalls[0]!.tools?.some(t => t.name === 'run_script'));
   assert.ok(
-    model.doStreamCalls[0]!.tools?.some(t => t.name === 'read_history'),
+    !model.doStreamCalls[0]!.tools?.some(t => t.name === 'read_history'),
   );
 });
 
@@ -2598,6 +2607,50 @@ test('a failed observation is tried again after a pause, between turns', async (
   session.dispose();
 });
 
+test('a permanent 4xx observer failure does not schedule automatic retries', async () => {
+  const {sandbox} = tempSandbox();
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      throw new APICallError({
+        message: 'Thinking budget is not supported for this model.',
+        url: 'https://example.test/v1/generate',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseHeaders: {},
+        responseBody: 'Thinking budget is not supported for this model.',
+        isRetryable: false,
+      });
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: observer}, observeAtShare: 0, retryMs: 10},
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'hello'});
+  await session.settled();
+  await new Promise(r => setTimeout(r, 60));
+  await session.settled();
+
+  assert.equal(calls, 1);
+  const failures = events.filter(
+    (e): e is Extract<CoreEvent, {type: 'memory.updated'}> =>
+      e.type === 'memory.updated' && e.phase === 'failed',
+  );
+
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]?.retrying, undefined);
+
+  session.dispose();
+});
+
 test('memory.retry retries a failed observation on demand and clears retrying once automatic retries are exhausted', async () => {
   const {sandbox} = tempSandbox();
   let calls = 0;
@@ -3225,6 +3278,59 @@ test('condense catches up a multi-chunk backlog even after a prior observer fail
   assert.doesNotMatch(textOf(model.doStreamCalls[0]!.prompt), /aaaa/);
 });
 
+test('a retried observation reads a smaller batch than the one that failed, and skips the rewrite', async () => {
+  const {sandbox} = tempSandbox();
+  const seed = new Session({
+    model: new MockLanguageModelV4({
+      doStream: Array.from({length: 7}, (_, i) => textStep(`Reply ${i}.`)),
+    }),
+    memory: false,
+    sandbox,
+    onEvent: () => {},
+  });
+
+  for (let i = 0; i < 7; i++) {
+    await seed.run(`turn ${i} ${'a'.repeat(35_000)}`);
+  }
+
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      // A slow model running out of time, as the first try did in WERK-90.
+      if (calls === 1)
+        throw new Error('The operation was aborted due to timeout');
+
+      return reply(`<observations>\n* 🔴 Batch ${calls}\n</observations>`, 50);
+    },
+  });
+
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Done.')]}),
+    history: [...seed.history],
+    contextWindow: 100_000,
+    memory: {
+      model: {model: observer, contextWindow: 100_000},
+      observeAtShare: 0.1,
+      retryMs: 1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('go');
+  await session.settled();
+  await new Promise(r => setTimeout(r, 20));
+  await session.settled();
+
+  assert.ok(calls >= 2, `expected a retry, got ${calls} calls`);
+  const sizes = observer.doStreamCalls.map(c => textOf(c.prompt).length);
+  assert.ok(
+    sizes[1]! < sizes[0]! * 0.75,
+    `retry read ${sizes[1]} chars, the failed try ${sizes[0]}`,
+  );
+});
+
 test('observe keeps completed batches when the abort signal fires before reflection', async () => {
   const controller = new AbortController();
   let calls = 0;
@@ -3433,7 +3539,11 @@ test('files modified while the observer is in flight are detected as changed on 
 
   const model = new MockLanguageModelV4({
     doStream: [
-      callsStep(['read_file', {path: 'live.txt'}, 'c1']),
+      callsStep([
+        'run_script',
+        {title: 'read live.txt', code: "return await fs.read('live.txt');"},
+        'c1',
+      ]),
       textStep('Read it.'),
       textStep('Checked after edit.'),
     ],

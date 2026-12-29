@@ -21,7 +21,7 @@
 - From the keyboard: Ctrl+Tab and Cmd+1 to 9 go along every pane's strip in turn; Shift+F10 on a focused tab opens
   its menu.
 - With two browser pages in view, the agent acts in the one last in front of the pane in focus.
-- Back and Forward (Cmd+Option+Left / Right, Ctrl+Alt+Left / Right off macOS) step through the tabs picked, in
+- Back and Forward (Cmd+[ / ] on macOS, Alt+Left / Right off macOS; desktop only) step through the tabs picked, in
   whichever pane: the focus moving between panes adds no step.
 
 ## How to get to it (user POV)

@@ -8,34 +8,32 @@ import {viewState} from './view-state';
  * `placement` says which (Local when left out); a worktree is on one machine already.
  */
 export interface Place {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   placement?: Placement;
 }
 
-/** Project chats have no checkout even when synced with local placement. */
+/** Whether the thread works in a checkout on the user's computer. */
 export function usesLocalCheckout(thread: ThreadSummary | undefined): boolean {
-  return (
-    !!thread && !thread.orchestratorGroupId && thread.placement !== 'cloud'
-  );
+  return !!thread && thread.placement !== 'cloud';
 }
 
 /** A checkout's key, e.g. for the conflicts page: its worktree, or the main checkout. */
-export const placeKey = (projectId: string, worktreeId: string | null) =>
-  `${projectId}:${worktreeId ?? ''}`;
+export const placeKey = (workspaceId: string, worktreeId: string | null) =>
+  `${workspaceId}:${worktreeId ?? ''}`;
 
 /**
  * A new thread's page in a place: its unsent text, files and tabs belong to that place alone. A sub-thread being
  * drafted under `parentId` has a page of its own, so each thread can have one alongside its place's.
  */
 export const newThreadKey = (
-  projectId: string,
+  workspaceId: string,
   worktreeId: string | null,
   placement: Placement,
   parentId: string | null = null,
   groupId?: string,
 ): string => {
-  const key = `new:${projectId}:${worktreeId ?? placement}`;
+  const key = `new:${workspaceId}:${worktreeId ?? placement}`;
   if (parentId) return `${key}/${parentId}`;
 
   // Plain projects share a checkout. Leave the parent slot empty for their separate drafts.
@@ -46,7 +44,7 @@ export const newThreadKey = (
 
 /** A new thread page's key read back: its project, its place ('local', 'cloud' or a worktree's id) and its parent or group. */
 export function parseNewThreadKey(key: string): {
-  projectId: string;
+  workspaceId: string;
   place: string;
   parentId: string | null;
   groupId?: string;
@@ -58,7 +56,7 @@ export function parseNewThreadKey(key: string): {
   const [place = '', parentId, groupId] = rest.slice(at + 1).split('/');
 
   return {
-    projectId: rest.slice(0, at),
+    workspaceId: rest.slice(0, at),
     place,
     parentId: parentId || null,
     groupId,
@@ -67,7 +65,7 @@ export function parseNewThreadKey(key: string): {
 
 /** Whether two places are the same checkout. */
 export const samePlace = (a: Place, b: Place) =>
-  a.projectId === b.projectId &&
+  a.workspaceId === b.workspaceId &&
   a.worktreeId === b.worktreeId &&
   (a.worktreeId !== null ||
     (a.placement ?? 'local') === (b.placement ?? 'local'));
@@ -83,18 +81,11 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (
-      t.orchestratorGroupId ||
-      t.archivedAt ||
-      t.automationId ||
-      t.reviewOf ||
-      t.privateTo
-    )
-      continue;
+    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
     if (
       !samePlace(
         {
-          projectId: t.projectId,
+          workspaceId: t.workspaceId,
           worktreeId: t.worktreeId ?? null,
           placement: t.placement,
         },
@@ -118,7 +109,7 @@ export async function openPlace(
   if (latest) await host.openThread(latest.id);
   else
     await host.newThread(
-      place.projectId,
+      place.workspaceId,
       place.worktreeId ?? undefined,
       place.placement,
     );
@@ -126,7 +117,7 @@ export async function openPlace(
 
 /** A place's key for what it last showed: Local and Cloud's main checkouts are two places. */
 const viewKey = (place: Place) =>
-  `${place.projectId}:${place.worktreeId ?? place.placement ?? 'local'}`;
+  `${place.workspaceId}:${place.worktreeId ?? place.placement ?? 'local'}`;
 
 const VIEWS_KEY = 'placeViews';
 const PROJECT_PLACES_KEY = 'projectPlaces';
@@ -167,32 +158,37 @@ function putLru<T>(
 const lastViews = (): Record<string, string | null> => kept(VIEWS_KEY);
 
 /** The place each project was last in, so going back to a project lands in its checkout as it was left. */
-const lastPlaces = (): Record<string, Place> => kept(PROJECT_PLACES_KEY);
+const lastPlaces = (): Record<string, Place> => {
+  const raw = kept<Place & {projectId?: string}>(PROJECT_PLACES_KEY);
+  const out: Record<string, Place> = {};
 
-/** Project chat has no checkout. Preserve the last place as a fallback if the chat is removed. */
-const orchestratorKey = (projectId: string) => 'lastOrchestrator.' + projectId;
+  for (const [k, v] of Object.entries(raw)) {
+    if (!v || typeof v !== 'object') continue;
+    const workspaceId = v.workspaceId ?? v.projectId;
+    if (workspaceId)
+      out[k] = {
+        workspaceId,
+        worktreeId: v.worktreeId ?? null,
+        placement: v.placement,
+      };
+  }
 
-export function rememberOrchestrator(
-  projectId: string,
-  threadId: string | undefined,
-): void {
-  const key = orchestratorKey(projectId);
-  if (viewState.get(key) !== threadId) viewState.set(key, threadId);
-}
+  return out;
+};
 
 async function findThread(
   threads: readonly ThreadSummary[],
-  projectId: string,
+  workspaceId: string,
   last: string,
 ): Promise<ThreadSummary | undefined> {
   let thread = threads.find(t => t.id === last);
 
-  if (!thread && typeof host.listProjectThreads === 'function') {
+  if (!thread && typeof host.listWorkspaceThreads === 'function') {
     try {
       let offset = 0;
 
       for (;;) {
-        const page = await host.listProjectThreads(projectId, {
+        const page = await host.listWorkspaceThreads(workspaceId, {
           limit: 1000,
           offset,
         });
@@ -211,11 +207,10 @@ async function findThread(
 
 /** Notes what a place shows now (a thread, or null for its new thread view), so going back to it returns there. */
 export function rememberPlaceView(place: Place, threadId: string | null): void {
-  rememberOrchestrator(place.projectId, undefined);
   const key = viewKey(place);
   const views = lastViews();
   const places = lastPlaces();
-  const prev = places[place.projectId];
+  const prev = places[place.workspaceId];
   const samePlaceAsBefore = prev !== undefined && samePlace(prev, place);
 
   if (
@@ -228,7 +223,7 @@ export function rememberPlaceView(place: Place, threadId: string | null): void {
     return;
 
   putLru(views, key, threadId, MAX_PLACE_VIEWS);
-  putLru(places, place.projectId, place, MAX_PROJECT_PLACES);
+  putLru(places, place.workspaceId, place, MAX_PROJECT_PLACES);
   viewState.set(VIEWS_KEY, views);
   viewState.set(PROJECT_PLACES_KEY, places);
 }
@@ -239,42 +234,30 @@ export function rememberPlaceView(place: Place, threadId: string | null): void {
  */
 export async function returnToProject(
   threads: readonly ThreadSummary[],
-  projectId: string,
-  projectsOn: boolean,
+  workspaceId: string,
 ): Promise<void> {
-  const id = projectsOn && viewState.get(orchestratorKey(projectId));
+  const last = lastPlaces()[workspaceId];
 
-  if (typeof id === 'string') {
-    const chat = await findThread(threads, projectId, id);
-
-    if (
-      chat?.projectId === projectId &&
-      chat.orchestratorGroupId &&
-      !chat.archivedAt &&
-      !chat.privateTo &&
-      !chat.automationId &&
-      !chat.reviewOf
-    ) {
-      await host.openThread(chat.id);
+  if (last) {
+    try {
+      await returnToPlace(threads, last);
 
       return;
+    } catch {
+      // Stale saved place (e.g. a removed worktree): fall back to the project's latest thread or main checkout.
     }
   }
-
-  const last = lastPlaces()[projectId];
-  if (last) return returnToPlace(threads, last);
 
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.projectId !== projectId || (!projectsOn && t.orchestratorGroupId))
-      continue;
+    if (t.workspaceId !== workspaceId) continue;
     if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
     if (!latest || t.updatedAt > latest.updatedAt) latest = t;
   }
 
   if (latest) await host.openThread(latest.id);
-  else await host.newThread(projectId);
+  else await host.newThread(workspaceId);
 }
 
 /**
@@ -290,26 +273,31 @@ export async function returnToPlace(
   const last = views[key];
 
   if (key in views && last === null) {
-    await host.newThread(
-      place.projectId,
-      place.worktreeId ?? undefined,
-      place.placement,
-    );
+    try {
+      await host.newThread(
+        place.workspaceId,
+        place.worktreeId ?? undefined,
+        place.placement,
+      );
+    } catch (err) {
+      if (!place.worktreeId || !/worktree not found/i.test(String(err)))
+        throw err;
+      await host.newThread(place.workspaceId, undefined, place.placement);
+    }
 
     return;
   }
 
   const thread = last
-    ? await findThread(threads, place.projectId, last)
+    ? await findThread(threads, place.workspaceId, last)
     : undefined;
 
   if (
     thread &&
-    !thread.orchestratorGroupId &&
     !thread.archivedAt &&
     samePlace(
       {
-        projectId: thread.projectId,
+        workspaceId: thread.workspaceId,
         worktreeId: thread.worktreeId ?? null,
         placement: thread.placement,
       },
@@ -317,7 +305,19 @@ export async function returnToPlace(
     )
   )
     await host.openThread(thread.id);
-  else await openPlace(threads, place);
+  else {
+    try {
+      await openPlace(threads, place);
+    } catch (err) {
+      if (!place.worktreeId || !/worktree not found/i.test(String(err)))
+        throw err;
+      await openPlace(threads, {
+        workspaceId: place.workspaceId,
+        worktreeId: null,
+        placement: place.placement,
+      });
+    }
+  }
 }
 
 /** What the agent is asked when a merge or rebase hit conflicts, from the sidebar's notice or the conflicts page. */

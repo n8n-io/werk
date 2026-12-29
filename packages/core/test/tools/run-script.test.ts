@@ -116,7 +116,6 @@ test('Script mode can calculate a total without sending the source rows to the m
       harnessTools({
         skills: {projectDirs: [dir], home: dir, appDir: dir},
         services: {provider: {tools: {}, deferred: [ns]}, namespaces: [ns]},
-        scriptMode: true,
       }),
   });
 
@@ -290,6 +289,63 @@ test('run_script denies mutating catalog tool under read-only policy without ask
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('run_script asks once for a folder outside the workspace it reads several files of at the same time', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const outside = tempSandbox().dir;
+  t.after(() => {
+    rmSync(dir, {recursive: true, force: true});
+    rmSync(outside, {recursive: true, force: true});
+  });
+
+  const files = ['a.txt', 'b.txt', 'c.txt'].map(f => path.join(outside, f));
+  for (const f of files) writeFileSync(f, `notes in ${path.basename(f)}`);
+
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () =>
+      step++ === 0
+        ? callsStep([
+            'run_script',
+            {
+              title: 'read notes',
+              code: `return await Promise.all(${JSON.stringify(files)}.map(f => fs.read(f)));`,
+            },
+            'c1',
+          ])
+        : textStep('done'),
+  });
+
+  const asked: string[] = [];
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'auto',
+    watchWorkspace: false,
+    loadTools: async () => ({tools: {run_script: runScriptTool()}}),
+    onEvent: ev => {
+      if (ev.type !== 'approval.request') return;
+      asked.push(ev.requestId);
+
+      // Answered late, as a user would, so every read is waiting by then.
+      setTimeout(
+        () =>
+          void session.handle({
+            type: 'approval.respond',
+            requestId: ev.requestId,
+            decision: 'approve',
+          }),
+        50,
+      );
+    },
+  });
+
+  await session.run('Read the notes');
+  assert.equal(asked.length, 1);
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  for (const f of files)
+    assert.ok(prompt.includes(`notes in ${path.basename(f)}`));
 });
 
 test('run_script enforces outside-workspace approval on fs.read', async () => {
@@ -564,7 +620,10 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(bigRes.ok, true);
-    assert.deepEqual(bigRes.meta?.spill, {maxChars: 24_000});
+    assert.equal(bigRes.meta?.spill?.maxChars, 24_000);
+    assert.equal(typeof bigRes.meta?.spill?.previewText, 'string');
+    assert.ok(bigRes.meta!.spill!.previewText!.length < 24_000);
+    assert.doesNotThrow(() => JSON.parse(bigRes.meta!.spill!.previewText!));
 
     // 3. Background script + bg.wait
     const bgStart = await tool.run(
@@ -774,7 +833,6 @@ test('run_script supports fs.readImage, hints on fs.read of an image, and forwar
       return {id: `img-${savedImages.length}`, mediaType: img.mediaType};
     },
     loadTools: async () => ({
-      omitBuiltins: true,
       tools: {run_script: runScriptTool({namespaces: [imgNs]})},
       deferred: [imgNs],
     }),
@@ -933,7 +991,7 @@ test('run_script identifies only a single file read that returns its text unchan
     `await fs.read("a.txt"); ${read}`,
     'const text = await fs.read("a.txt"); await fs.write("b.txt", text); return text',
     `log("more"); ${read}`,
-    `bg.list(); ${read}`,
+    `await bg.list(); ${read}`,
     'return (await fs.read("a.txt")).length',
     'return await fs.read("missing.txt").catch(() => "")',
   ]) {
@@ -1457,6 +1515,80 @@ test('run_script receives intact large JSON from sh(), catalog/MCP call(), and f
   }
 });
 
+test('run_script sh() accepts string[] argv and preserves newlines, backticks, quotes, and $ expansions verbatim', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const tool = runScriptTool();
+    const ctx = {
+      sandbox,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    const res = await tool.run(
+      {
+        title: 'Run sh() with argv array',
+        code: `
+          const body = [
+            'Line one.',
+            '',
+            '- Plan: \`docs/windows-plan.md\`',
+            '- Vars: $HOME $(echo nope) "double" \\'single\\' \\\\n',
+          ].join('\\n');
+          const r = await sh([
+            'node',
+            '-e',
+            'process.stdout.write(JSON.stringify(process.argv.slice(1)))',
+            '--',
+            body,
+            '',
+            "it's ok",
+          ]);
+          return {ok: r.ok, body, received: JSON.parse(r.output)};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const parsed = JSON.parse(res.output) as {
+      result: {ok: boolean; body: string; received: string[]};
+    };
+
+    assert.equal(parsed.result.ok, true);
+    assert.deepEqual(parsed.result.received, [
+      parsed.result.body,
+      '',
+      "it's ok",
+    ]);
+
+    assert.match(res.meta?.scriptSteps?.[0]?.subject ?? '', /^node -e /);
+
+    const emptyArgv = await tool.run(
+      {title: 'Empty argv fails', code: 'return await sh([]);'},
+      ctx,
+    );
+
+    assert.equal(emptyArgv.ok, false);
+    assert.match(emptyArgv.output, /non-empty string\[\] argv/);
+
+    const nonStringArgv = await tool.run(
+      {
+        title: 'Non-string argv fails',
+        code: 'return await sh(["echo", 123]);',
+      },
+      ctx,
+    );
+
+    assert.equal(nonStringArgv.ok, false);
+    assert.match(nonStringArgv.output, /argv\[1\] must be a string/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('run_script does not emit unhandledRejection when an un-awaited fs.list is aborted on script error', async () => {
   const {dir, sandbox} = tempSandbox();
   await sandbox.writeFile('a.txt', 'hello');
@@ -1891,8 +2023,8 @@ test('history.search searches compacted AND uncompacted prior turns while skippi
       {role: 'user' as const, content: 'turn 3 (active): what is TOKEN?'},
     ];
 
-    // Verify modelView in scriptMode references history.* inside run_script rather than read_history
-    const viewStr = JSON.stringify(modelView(messages, {scriptMode: true}));
+    // Verify modelView references history.* inside run_script rather than read_history
+    const viewStr = JSON.stringify(modelView(messages));
     assert.match(viewStr, /history\.\* inside run_script/);
     assert.doesNotMatch(viewStr, /Call read_history/);
 
@@ -2242,4 +2374,1418 @@ test('run_script binds namespace aliases as shorthand globals (e.g. loop.loop_mc
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('run_script always surfaces detached backgroundJobs on return, timeout, and error', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    // 1. Normal return when the script ignores sh()'s {running: true, job} result
+    const returned = await runScriptTool().run(
+      {
+        title: 'ignored detached sh',
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          return {done: true};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(returned.ok, true, returned.output);
+    const retParsed = JSON.parse(returned.output) as {
+      result: {done: boolean};
+      backgroundJobs?: Array<{id: string; command: string}>;
+    };
+
+    assert.equal(retParsed.result.done, true);
+    assert.equal(retParsed.backgroundJobs?.length, 1);
+    assert.match(retParsed.backgroundJobs![0]!.id, /^job_/);
+    jobs.stopAll();
+
+    // 2. Script timeout after a sh() detached
+    const timed = await runScriptTool().run(
+      {
+        title: 'timed out after detached sh',
+        timeout_ms: 4500,
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          await new Promise(r => setTimeout(r, 10_000));
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(timed.ok, true, timed.output);
+    const timedParsed = JSON.parse(timed.output) as {
+      timedOut: boolean;
+      backgroundJobs?: Array<{id: string; command: string}>;
+    };
+
+    assert.equal(timedParsed.timedOut, true);
+    assert.equal(timedParsed.backgroundJobs?.length, 1);
+    assert.match(timedParsed.backgroundJobs![0]!.id, /^job_/);
+    jobs.stopAll();
+
+    // 3. Script error after a sh() detached
+    const errored = await runScriptTool().run(
+      {
+        title: 'threw after detached sh',
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          throw new Error('boom after detach');
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(errored.ok, false);
+    assert.match(errored.output, /boom after detach/);
+    assert.match(
+      errored.output,
+      /Background commands still running from this script/,
+    );
+
+    assert.ok(errored.output.includes('bg.wait(id)'));
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('short run_script timeouts can start sh(), while scripts near their deadline refuse to spawn zombie jobs', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    // Short scripts (timeout_ms < 4s) still have room to start a shell command.
+    const shortOk = await runScriptTool().run(
+      {
+        title: 'short script runs sh',
+        timeout_ms: 3500,
+        code: `return (await sh('echo short-ok')).output.trim();`,
+      },
+      ctx,
+    );
+
+    assert.equal(shortOk.ok, true, shortOk.output);
+    assert.equal(
+      (JSON.parse(shortOk.output) as {result: string}).result,
+      'short-ok',
+    );
+
+    // Near the end of its timeout_ms budget, sh() is refused instead of spawning a zombie job.
+    const res = await runScriptTool().run(
+      {
+        title: 'deadline cliff',
+        timeout_ms: 3500,
+        code: `
+          await new Promise(r => setTimeout(r, 1500));
+          await sh('sleep 30');
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(res.ok, false);
+    assert.match(
+      res.output,
+      /Not enough time left before run_script timeout_ms/,
+    );
+
+    assert.equal(jobs.runningBackground().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('jobs.wake() does not prematurely detach a foreground sh() inside run_script', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    setTimeout(() => jobs.wake(), 200);
+    const res = await runScriptTool().run(
+      {
+        title: 'sh ignores wake',
+        code: `
+          const r = await sh('sleep 0.5 && echo completed');
+          return {ok: r.ok, running: r.running, out: r.output.trim()};
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const {result} = JSON.parse(res.output) as {
+      result: {ok: boolean; running?: boolean; out: string};
+    };
+
+    assert.equal(result.ok, true);
+    assert.equal(result.running, undefined);
+    assert.equal(result.out, 'completed');
+    assert.equal(jobs.runningBackground().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bg.wait(scriptId) clamps to run_script timeout_ms, wakes on jobs.wake(), and bg.stop(scriptId) settles and reports detached jobs', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    // Start a background script that detaches a job and then runs a long sleep.
+    const started = await tool.run(
+      {
+        title: 'bg script with detached job',
+        background: true,
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          await sh('sleep 30');
+        `,
+      },
+      ctx,
+    );
+
+    const {scriptId} = JSON.parse(started.output) as {scriptId: string};
+
+    // 1. bg.wait(scriptId, 60000) inside a timeout_ms: 4500 script returns cleanly before script timeout.
+    const capped = await tool.run(
+      {
+        title: 'capped wait',
+        timeout_ms: 4500,
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 60000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(capped.ok, true, capped.output);
+    const cappedParsed = JSON.parse(capped.output) as {
+      timedOut?: boolean;
+      result: {status: string; backgroundJobs?: Array<{id: string}>};
+    };
+
+    assert.equal(cappedParsed.timedOut, undefined);
+    assert.equal(cappedParsed.result.status, 'running');
+    assert.equal(cappedParsed.result.backgroundJobs?.length, 1);
+
+    // 2. bg.wait(scriptId, 30000) wakes immediately when jobs.wake() fires (mid-turn steer).
+    const t0 = Date.now();
+    setTimeout(() => jobs.wake(), 250);
+    const woken = await tool.run(
+      {
+        title: 'woken wait',
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 30000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(woken.ok, true, woken.output);
+    assert.ok(Date.now() - t0 < 5000);
+    const wokenParsed = JSON.parse(woken.output) as {
+      result: {status: string; note?: string};
+    };
+
+    assert.equal(wokenParsed.result.status, 'running');
+    assert.match(wokenParsed.result.note ?? '', /user sent a message/);
+
+    // 3. bg.stop(scriptId) settles the script's in-flight sh() and reports its detached backgroundJobs.
+    const stopped = await tool.run(
+      {
+        title: 'stop bg script',
+        code: `return await bg.stop(${JSON.stringify(scriptId)});`,
+      },
+      ctx,
+    );
+
+    assert.equal(stopped.ok, true, stopped.output);
+    const stoppedParsed = JSON.parse(stopped.output) as {
+      result: {status: string; backgroundJobs?: Array<{id: string}>};
+    };
+
+    assert.equal(stoppedParsed.result.status, 'stopped');
+    assert.equal(stoppedParsed.result.backgroundJobs?.length, 1);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bg.wait(jobId) reports stoppedBy: user and warns not to restart when the user stops the job', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    const started = await tool.run(
+      {
+        title: 'start slow job',
+        code: `return await sh('sleep 30', {timeoutMs: 1000});`,
+      },
+      ctx,
+    );
+
+    const {result} = JSON.parse(started.output) as {result: {job: string}};
+    setTimeout(() => jobs.stop(result.job, 'user'), 250);
+
+    const waited = await tool.run(
+      {
+        title: 'wait on user-stopped job',
+        code: `return await bg.wait(${JSON.stringify(result.job)}, 10000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(waited.ok, true, waited.output);
+    const parsed = JSON.parse(waited.output) as {
+      result: {status: string; stoppedBy?: string; note?: string};
+    };
+
+    assert.equal(parsed.result.status, 'stopped');
+    assert.equal(parsed.result.stoppedBy, 'user');
+    assert.match(
+      parsed.result.note ?? '',
+      /The user stopped it: don't restart/,
+    );
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bg.wait(jobId) returns immediately when already steered, and bg.wait(unknownScript) explains restart loss', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    let steered = false;
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+      steered: () => steered,
+    };
+
+    const started = await tool.run(
+      {
+        title: 'start slow job',
+        code: `return await sh('sleep 30', {timeoutMs: 1000});`,
+      },
+      ctx,
+    );
+
+    const {result} = JSON.parse(started.output) as {result: {job: string}};
+
+    steered = true;
+    const t0 = Date.now();
+    const waited = await tool.run(
+      {
+        title: 'wait while already steered',
+        code: `return await bg.wait(${JSON.stringify(result.job)}, 30000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(waited.ok, true, waited.output);
+    assert.ok(Date.now() - t0 < 2000);
+    const parsed = JSON.parse(waited.output) as {
+      result: {status: string; note?: string};
+    };
+
+    assert.equal(parsed.result.status, 'running');
+    assert.match(parsed.result.note ?? '', /user sent a message/);
+
+    const missing = await tool.run(
+      {
+        title: 'wait unknown bg script',
+        code: `return await bg.wait('scr_missing', 1000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(missing.ok, false);
+    assert.match(missing.output, /app restart or settings change/);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('repeated bg.wait() loop after a user steer does not starve the event loop, and background scripts ignore user steers', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    let steered = true;
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+      steered: () => steered,
+    };
+
+    // 1. A tight while loop calling bg.wait(jobId) while steered stays true yields and lets the job finish.
+    const started = await tool.run(
+      {
+        title: 'start brief job',
+        code: `return await sh('sleep 1.4 && echo done-loop', {timeoutMs: 1000});`,
+      },
+      ctx,
+    );
+
+    const {result} = JSON.parse(started.output) as {result: {job: string}};
+
+    const looped = await tool.run(
+      {
+        title: 'loop bg.wait while steered',
+        timeout_ms: 5000,
+        code: `
+          let iterations = 0;
+          let last;
+          while (iterations < 10) {
+            iterations++;
+            last = await bg.wait(${JSON.stringify(result.job)}, 3000);
+            if (last.status !== 'running') break;
+          }
+          return {iterations, status: last.status, out: last.output.trim()};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(looped.ok, true, looped.output);
+    const loopParsed = JSON.parse(looped.output) as {
+      result: {iterations: number; status: string; out: string};
+    };
+
+    assert.equal(loopParsed.result.status, 'exited');
+    assert.ok(loopParsed.result.iterations <= 3);
+    assert.match(loopParsed.result.out, /done-loop/);
+
+    // 2. A background script waiting on another background script is NOT interrupted by user steers / jobs.wake().
+    steered = false;
+    const worker = await tool.run(
+      {
+        title: 'worker bg script',
+        background: true,
+        code: `
+          await new Promise(r => setTimeout(r, 600));
+          return 'worker-finished';
+        `,
+      },
+      ctx,
+    );
+
+    const {scriptId: workerId} = JSON.parse(worker.output) as {
+      scriptId: string;
+    };
+
+    const watcher = await tool.run(
+      {
+        title: 'watcher bg script',
+        background: true,
+        code: `
+          const w = await bg.wait(${JSON.stringify(workerId)}, 5000);
+          return {status: w.status, result: w.result, note: w.note};
+        `,
+      },
+      ctx,
+    );
+
+    const {scriptId: watcherId} = JSON.parse(watcher.output) as {
+      scriptId: string;
+    };
+
+    // Simulate a user sending a steer mid-wait in a foreground turn.
+    setTimeout(() => {
+      steered = true;
+      jobs.wake();
+    }, 150);
+
+    // Wait for watcher to finish (with steered = false for our foreground waiter so it doesn't wake early).
+    await new Promise(r => setTimeout(r, 900));
+    const statusRes = await tool.run(
+      {
+        title: 'check watcher status',
+        code: `return bg.status(${JSON.stringify(watcherId)});`,
+      },
+      ctx,
+    );
+
+    assert.equal(statusRes.ok, true, statusRes.output);
+    const watcherStatus = JSON.parse(statusRes.output) as {
+      result: {
+        status: string;
+        result?: {status: string; result?: string; note?: string};
+      };
+    };
+
+    assert.equal(watcherStatus.result.status, 'completed');
+    assert.equal(watcherStatus.result.result?.status, 'completed');
+    assert.equal(watcherStatus.result.result?.result, 'worker-finished');
+    assert.equal(watcherStatus.result.result?.note, undefined);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script pauses timeout during slow approvals for sh(git push), fs.write, MCP call(), and askApproval, and gives sh() full post-approval budget', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  t.after(() => {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  let mutated = 0;
+  const ns = makeNamespace(() => mutated++);
+  ns.tools.gated_ask = toolFromDef({
+    description: 'Tool that calls askApproval directly',
+    readOnly: true,
+    schema: z.object({label: z.string()}),
+    async run({label}, runCtx) {
+      const decision = await runCtx.askApproval!({
+        decision: 'ask',
+        action: {
+          kind: 'mcp',
+          server: 'demo',
+          tool: 'gated_ask',
+          input: {label},
+        },
+      });
+
+      return ok(JSON.stringify({label, approved: decision.approved}), label);
+    },
+  });
+
+  // 1) Direct run_script test: approval waits 1400ms (exceeding timeout_ms = 1200ms) for sh(), fs.write(), and MCP call(),
+  // plus nested askApproval. Then sh() runs a 400ms command and completes with its full post-approval budget.
+  let authCalls = 0;
+  const tool = runScriptTool({namespaces: [ns]});
+  const directRes = await tool.run(
+    {
+      title: 'slow approvals across sh, fs.write, call, askApproval',
+      timeout_ms: 1200,
+      code: `
+        const shRes = await sh('sleep 0.35 && echo pushed-ok');
+        await fs.write('approved.txt', 'hello-approved');
+        const mcpRes = await call('demo', 'delete_item', {id: 'item-1'});
+        const askRes = await call('demo', 'gated_ask', {label: 'check'});
+        return {
+          shOk: shRes.ok,
+          shRunning: shRes.running ?? false,
+          shOut: shRes.output.trim(),
+          file: await fs.read('approved.txt'),
+          mcpRes,
+          askRes,
+        };
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async (_def, _input, name, opts) => {
+        if (
+          name === 'run_command' ||
+          name === 'write_file' ||
+          name === 'demo.delete_item'
+        ) {
+          authCalls++;
+          const wait = () =>
+            new Promise<Record<string, never>>(r =>
+              setTimeout(() => r({}), 700),
+            );
+
+          return opts?.onWait ? opts.onWait(wait) : wait();
+        }
+
+        return {};
+      },
+      askApproval: async (_gate, opts) => {
+        const wait = () =>
+          new Promise<{approved: boolean}>(r =>
+            setTimeout(() => r({approved: true}), 700),
+          );
+
+        return opts?.onWait ? opts.onWait(wait) : wait();
+      },
+    },
+  );
+
+  assert.equal(directRes.ok, true, directRes.output);
+  const directParsed = JSON.parse(directRes.output) as {
+    timedOut?: boolean;
+    result: {
+      shOk: boolean;
+      shRunning: boolean;
+      shOut: string;
+      file: string;
+      mcpRes: {deleted: string};
+      askRes: {label: string; approved: boolean};
+    };
+  };
+
+  assert.equal(directParsed.timedOut, undefined);
+  assert.equal(directParsed.result.shOk, true);
+  assert.equal(directParsed.result.shRunning, false);
+  assert.equal(directParsed.result.shOut, 'pushed-ok');
+  assert.equal(directParsed.result.file, 'hello-approved');
+  assert.deepEqual(directParsed.result.mcpRes, {deleted: 'item-1'});
+  assert.deepEqual(directParsed.result.askRes, {
+    label: 'check',
+    approved: true,
+  });
+
+  assert.equal(mutated, 1);
+  assert.equal(authCalls, 3);
+
+  // 2) Full Session test under auto policy: sh('git push ...') hits DANGEROUS_COMMANDS approval,
+  // waits longer than timeout_ms (1500ms wait vs 1200ms timeout_ms), and succeeds after approval.
+  const bareDir = path.join(dir, 'remote.git');
+  const repoDir = path.join(dir, 'repo');
+  mkdirSync(bareDir, {recursive: true});
+  mkdirSync(repoDir, {recursive: true});
+  await sandbox.exec(
+    'git init --bare remote.git && git init repo && cd repo && git config user.email test@example.com && git config user.name Test && echo hi > a.txt && git add a.txt && git commit -m init && git remote add origin ../remote.git',
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'git push after slow approval',
+          timeout_ms: 1200,
+          code: `
+            const r = await sh('git push origin HEAD', {cwd: 'repo'});
+            return {ok: r.ok, running: r.running ?? false, hasUsage: r.output.length > 0};
+          `,
+        },
+        'push-call',
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  let pushOutput: string | undefined;
+  let approvalGates = 0;
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'auto',
+    watchWorkspace: false,
+    onEvent: event => {
+      if (event.type === 'approval.request') {
+        if (
+          event.action.kind === 'exec' &&
+          /git\s+push/.test(event.action.command)
+        ) {
+          approvalGates++;
+        }
+
+        setTimeout(() => {
+          void session.handle({
+            type: 'approval.respond',
+            requestId: event.requestId,
+            decision: 'approve',
+          });
+        }, 1500);
+      } else if (
+        event.type === 'tool.finished' &&
+        event.callId === 'push-call'
+      ) {
+        pushOutput = event.output;
+      }
+    },
+    loadTools: () =>
+      harnessTools({
+        skills: {projectDirs: [dir], home: dir, appDir: dir},
+      }),
+  });
+
+  t.after(() => session.dispose());
+
+  assert.equal((await session.run('Run git push.')).status, 'completed');
+  assert.equal(approvalGates, 1);
+  assert.ok(pushOutput);
+  const pushParsed = JSON.parse(pushOutput) as {
+    timedOut?: boolean;
+    result: {ok: boolean; running: boolean; hasUsage: boolean};
+  };
+
+  assert.equal(pushParsed.timedOut, undefined);
+  assert.equal(pushParsed.result.ok, true);
+  assert.equal(pushParsed.result.running, false);
+  assert.equal(pushParsed.result.hasUsage, true);
+});
+
+test('run_script handles overlapping parallel approvals without double-counting or losing post-approval timeout enforcement', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  t.after(() => {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  let mutated = 0;
+  const ns = makeNamespace(() => mutated++);
+  const tool = runScriptTool({namespaces: [ns]});
+
+  // Overlapping approvals: call 1 waits 800ms, call 2 waits 1400ms (both exceed timeout_ms = 1000ms).
+  // Both should complete cleanly without timing out.
+  let seq = 0;
+  const parallelOk = await tool.run(
+    {
+      title: 'parallel approvals succeed',
+      timeout_ms: 1000,
+      code: `
+        const [a, b] = await Promise.all([
+          sh('echo parallel-sh'),
+          call('demo', 'delete_item', {id: 'p1'}),
+        ]);
+        return {a: a.output.trim(), b};
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async (_def, _input, _name, opts) => {
+        const delay = ++seq === 1 ? 800 : 1400;
+        const wait = () =>
+          new Promise<Record<string, never>>(r =>
+            setTimeout(() => r({}), delay),
+          );
+
+        return opts?.onWait ? opts.onWait(wait) : wait();
+      },
+    },
+  );
+
+  assert.equal(parallelOk.ok, true, parallelOk.output);
+  const okParsed = JSON.parse(parallelOk.output) as {
+    timedOut?: boolean;
+    result: {a: string; b: {deleted: string}};
+  };
+
+  assert.equal(okParsed.timedOut, undefined);
+  assert.equal(okParsed.result.a, 'parallel-sh');
+  assert.deepEqual(okParsed.result.b, {deleted: 'p1'});
+  assert.equal(mutated, 1);
+
+  // After overlapping approvals resume, the remaining execution budget is still enforced on a subsequent hang.
+  const startHang = Date.now();
+  const hangAfterApproval = await tool.run(
+    {
+      title: 'timer still fires after parallel approvals resume',
+      timeout_ms: 1000,
+      code: `
+        await Promise.all([
+          fs.write('p1.txt', '1'),
+          fs.write('p2.txt', '2'),
+        ]);
+        await new Promise(r => setTimeout(r, 3000));
+        return 'should-not-reach';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async (_def, _input, _name, opts) => {
+        const wait = () =>
+          new Promise<Record<string, never>>(r => setTimeout(() => r({}), 600));
+
+        return opts?.onWait ? opts.onWait(wait) : wait();
+      },
+    },
+  );
+
+  const elapsed = Date.now() - startHang;
+  assert.equal(hangAfterApproval.ok, true, hangAfterApproval.output);
+  const hangParsed = JSON.parse(hangAfterApproval.output) as {
+    timedOut?: boolean;
+  };
+
+  assert.equal(hangParsed.timedOut, true);
+  // 600ms paused approval + ~1000ms active timeout; must not wait the full 3000ms hang.
+  assert.ok(
+    elapsed >= 1300 && elapsed < 2600,
+    `unexpected elapsed ${elapsed}ms`,
+  );
+});
+
+test('run_script aborts promptly on ctx.signal and bg.stop while paused on approval without spawning commands', async t => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  t.after(() => {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const tool = runScriptTool();
+
+  // 1) Foreground turn abort while paused on approval cancels immediately and never spawns sh().
+  const turnAbort = new AbortController();
+  let resolveAuth!: (v: Record<string, never>) => void;
+  let authStarted!: () => void;
+  const authStartedPromise = new Promise<void>(r => (authStarted = r));
+
+  const fgPromise = tool.run(
+    {
+      title: 'abort while waiting on approval',
+      timeout_ms: 5000,
+      code: `
+        await sh('touch should-not-exist-fg.txt');
+        return 'done';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: turnAbort.signal,
+      onOutput: () => {},
+      authorizeTool: () => {
+        authStarted();
+
+        return new Promise(r => {
+          resolveAuth = r;
+        });
+      },
+    },
+  );
+
+  await authStartedPromise;
+  const abortStart = Date.now();
+  turnAbort.abort();
+  const fgRes = await fgPromise;
+  const abortElapsed = Date.now() - abortStart;
+
+  // Even if the stale approval later resolves, the command must never spawn.
+  resolveAuth({});
+  await new Promise(r => setTimeout(r, 100));
+
+  assert.equal(fgRes.ok, false);
+  assert.match(fgRes.output, /aborted/i);
+  assert.ok(abortElapsed < 500, `foreground abort took ${abortElapsed}ms`);
+  assert.throws(() => readFileSync(path.join(dir, 'should-not-exist-fg.txt')));
+
+  // 2) bg.stop(scriptId) while a background script is paused on approval aborts the approval signal
+  // (dismissing the pending card), stops promptly, and never spawns sh().
+  let resolveBgAuth!: (v: Record<string, never>) => void;
+  let bgAuthSignal: AbortSignal | undefined;
+  let bgAuthStarted!: () => void;
+  const bgAuthStartedPromise = new Promise<void>(r => (bgAuthStarted = r));
+
+  const bgStartRes = await tool.run(
+    {
+      title: 'bg script waiting on approval',
+      background: true,
+      code: `
+        await sh('touch should-not-exist-bg.txt');
+        return 'done';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: (_def, _input, _name, opts) => {
+        bgAuthSignal = opts?.signal;
+        bgAuthStarted();
+
+        return new Promise(r => {
+          resolveBgAuth = r;
+        });
+      },
+    },
+  );
+
+  assert.equal(bgStartRes.ok, true, bgStartRes.output);
+  const {scriptId} = JSON.parse(bgStartRes.output) as {scriptId: string};
+  await bgAuthStartedPromise;
+
+  const stopStart = Date.now();
+  const stopRes = await tool.run(
+    {
+      title: 'stop bg script while awaiting approval',
+      code: `return await bg.stop(${JSON.stringify(scriptId)});`,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    },
+  );
+
+  const stopElapsed = Date.now() - stopStart;
+
+  resolveBgAuth({});
+  await new Promise(r => setTimeout(r, 100));
+
+  assert.equal(stopRes.ok, true, stopRes.output);
+  const stopParsed = JSON.parse(stopRes.output) as {
+    result: {id: string; status: string};
+  };
+
+  assert.equal(stopParsed.result.status, 'stopped');
+  // Must abort the approval signal (dismissing any open card) and settle promptly without waiting 3s.
+  assert.equal(bgAuthSignal?.aborted, true);
+  assert.ok(stopElapsed < 1000, `bg.stop took ${stopElapsed}ms`);
+  assert.throws(() => readFileSync(path.join(dir, 'should-not-exist-bg.txt')));
+
+  // 3) Automatic policy checks (which do not invoke onWait) stay on run_script's execution budget and still time out.
+  const stalledPolicyRes = await tool.run(
+    {
+      title: 'stalled automatic policy check still times out',
+      timeout_ms: 1000,
+      code: `
+        await fs.write('stalled.txt', 'data');
+        return 'should-not-reach';
+      `,
+    },
+    {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => {
+        await new Promise(r => setTimeout(r, 2500));
+
+        return {};
+      },
+    },
+  );
+
+  assert.equal(stalledPolicyRes.ok, true, stalledPolicyRes.output);
+  assert.equal(
+    (JSON.parse(stalledPolicyRes.output) as {timedOut?: boolean}).timedOut,
+    true,
+  );
+
+  assert.throws(() => readFileSync(path.join(dir, 'stalled.txt')));
+});
+
+test('run_script respects reviewProfile limits, sets meta.readOnly, and uses fs.read/fs.search error names', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile(
+    'lines.txt',
+    Array.from({length: 10}, (_, i) => `match line ${i + 1}`).join('\n'),
+  );
+
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-review-ro',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+    reviewProfile: {readLines: 3, searchMatches: 2},
+  };
+
+  try {
+    const readOnlyRes = await tool.run(
+      {
+        title: 'capped read and search',
+        code: `
+          const capped = await fs.read('lines.txt');
+          const explicit = await fs.read('lines.txt', {limit: 5});
+          const matches = await fs.search('match');
+          return {
+            cappedLines: capped.split('\\n').length,
+            explicitLines: explicit.split('\\n').length,
+            matchCount: matches.length,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(readOnlyRes.ok, true, readOnlyRes.output);
+    assert.equal(readOnlyRes.meta?.readOnly, true);
+    const parsed = JSON.parse(readOnlyRes.output) as {
+      result: {cappedLines: number; explicitLines: number; matchCount: number};
+    };
+
+    assert.deepEqual(parsed.result, {
+      cappedLines: 3,
+      explicitLines: 5,
+      matchCount: 2,
+    });
+
+    const writeRes = await tool.run(
+      {
+        title: 'write is not readOnly',
+        code: `await fs.write('out.txt', 'hi'); return true;`,
+      },
+      ctx,
+    );
+
+    assert.equal(writeRes.ok, true, writeRes.output);
+    assert.equal(writeRes.meta?.readOnly, undefined);
+
+    const badRead = await tool.run(
+      {title: 'bad fs.read args', code: `return await fs.read(123);`},
+      ctx,
+    );
+
+    assert.equal(badRead.ok, false);
+    assert.match(badRead.output, /Invalid arguments for fs\.read/);
+
+    const badSearch = await tool.run(
+      {title: 'bad fs.search args', code: `return await fs.search(123);`},
+      ctx,
+    );
+
+    assert.equal(badSearch.ok, false);
+    assert.match(badSearch.output, /Invalid arguments for fs\.search/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('Session: slow approval completes without timing out, while bg.stop and parallel-branch aborts dismiss cards and ignore late Allow', async t => {
+  // 1) Slow approval (> timeout_ms) for outside-workspace fs.write pauses the timer and succeeds on Allow (WERK-58).
+  {
+    const {dir, sandbox} = tempSandbox();
+    const {dir: outside} = tempSandbox();
+    const target = path.join(outside, 'allowed.txt');
+    t.after(() => {
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(outside, {recursive: true, force: true});
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'slow outside write approval',
+            timeout_ms: 1000,
+            code: `await fs.write(${JSON.stringify(target)}, 'ok-after-wait'); return 'written';`,
+          },
+          'slow-write',
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    let sawCard = 0;
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'auto',
+      watchWorkspace: false,
+      onEvent: event => {
+        if (event.type === 'approval.request') {
+          sawCard++;
+          setTimeout(() => {
+            void session.handle({
+              type: 'approval.respond',
+              requestId: event.requestId,
+              decision: 'approve',
+            });
+          }, 1300);
+        }
+      },
+      loadTools: () =>
+        harnessTools({skills: {projectDirs: [dir], home: dir, appDir: dir}}),
+    });
+
+    t.after(() => session.dispose());
+    assert.equal(
+      (await session.run('Write outside after wait.')).status,
+      'completed',
+    );
+
+    assert.equal(sawCard, 1);
+    assert.equal(readFileSync(target, 'utf8'), 'ok-after-wait');
+  }
+
+  // 2) bg.stop() while waiting on an outside-workspace fs.write card dismisses it and ignores a late Allow (WERK-86).
+  {
+    const {dir, sandbox} = tempSandbox();
+    const {dir: outside} = tempSandbox();
+    const target = path.join(outside, 'bg-late.txt');
+    const savedRules: Array<unknown> = [];
+    t.after(() => {
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(outside, {recursive: true, force: true});
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'start bg outside write',
+            background: true,
+            code: `await fs.write(${JSON.stringify(target)}, 'must-not-write'); return 'written';`,
+          },
+          'bg-start',
+        ]),
+        callsStep([
+          'run_script',
+          {
+            title: 'stop bg script',
+            code: `
+              await new Promise(r => setTimeout(r, 100));
+              const running = (await bg.list()).filter(j => j.status === 'running');
+              for (const j of running) await bg.stop(j.id);
+              return running.length;
+            `,
+          },
+          'bg-stop',
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const requested: Array<{
+      requestId: string;
+      suggest?: Extract<CoreEvent, {type: 'approval.request'}>['suggest'];
+    }> = [];
+
+    const resolved: Array<{requestId: string; approved: boolean}> = [];
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'auto',
+      watchWorkspace: false,
+      permissions: {
+        rules: () => [],
+        remember: rules => savedRules.push(...rules),
+      },
+      onEvent: event => {
+        if (event.type === 'approval.request') {
+          requested.push({requestId: event.requestId, suggest: event.suggest});
+        } else if (event.type === 'approval.resolved') {
+          resolved.push({requestId: event.requestId, approved: event.approved});
+        }
+      },
+      loadTools: () =>
+        harnessTools({skills: {projectDirs: [dir], home: dir, appDir: dir}}),
+    });
+
+    t.after(() => session.dispose());
+    assert.equal(
+      (await session.run('Start and stop bg script.')).status,
+      'completed',
+    );
+
+    assert.equal(requested.length, 1);
+    assert.deepEqual(resolved, [
+      {requestId: requested[0]!.requestId, approved: false},
+    ]);
+
+    // Late Allow (with remember) must be a complete no-op.
+    await session.handle({
+      type: 'approval.respond',
+      requestId: requested[0]!.requestId,
+      decision: 'approve',
+      ...(requested[0]!.suggest ? {remember: requested[0]!.suggest} : {}),
+    });
+
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(savedRules.length, 0);
+    assert.ok(sandbox.outsideFolder(target));
+    assert.throws(() => readFileSync(target));
+  }
+
+  // 3) Parallel branch error in Promise.all cancels the sibling's pending approval card and ignores late Allow (WERK-86).
+  {
+    const {dir, sandbox} = tempSandbox();
+    const {dir: outside} = tempSandbox();
+    const target = path.join(outside, 'par-late.txt');
+    const savedRules: Array<unknown> = [];
+    t.after(() => {
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(outside, {recursive: true, force: true});
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'parallel branch error cancels sibling card',
+            code: `
+              await Promise.all([
+                fs.write(${JSON.stringify(target)}, 'must-not-write'),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('sibling boom')), 100)),
+              ]);
+            `,
+          },
+          'par-call',
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const requested: Array<{
+      requestId: string;
+      suggest?: Extract<CoreEvent, {type: 'approval.request'}>['suggest'];
+    }> = [];
+
+    const resolved: Array<{requestId: string; approved: boolean}> = [];
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'auto',
+      watchWorkspace: false,
+      permissions: {
+        rules: () => [],
+        remember: rules => savedRules.push(...rules),
+      },
+      onEvent: event => {
+        if (event.type === 'approval.request') {
+          requested.push({requestId: event.requestId, suggest: event.suggest});
+        } else if (event.type === 'approval.resolved') {
+          resolved.push({requestId: event.requestId, approved: event.approved});
+        }
+      },
+      loadTools: () =>
+        harnessTools({skills: {projectDirs: [dir], home: dir, appDir: dir}}),
+    });
+
+    t.after(() => session.dispose());
+    assert.equal(
+      (await session.run('Run parallel failing script.')).status,
+      'completed',
+    );
+
+    assert.equal(requested.length, 1);
+    assert.deepEqual(resolved, [
+      {requestId: requested[0]!.requestId, approved: false},
+    ]);
+
+    await session.handle({
+      type: 'approval.respond',
+      requestId: requested[0]!.requestId,
+      decision: 'approve',
+      ...(requested[0]!.suggest ? {remember: requested[0]!.suggest} : {}),
+    });
+
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(savedRules.length, 0);
+    assert.ok(sandbox.outsideFolder(target));
+    assert.throws(() => readFileSync(target));
+  }
+});
+
+test('bg.list, bg.status, and bg.stop consistently return Promises and support .catch() for both scripts and shell jobs', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    jobs,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    // Start a background script
+    const startedScript = await tool.run(
+      {
+        title: 'slow bg script',
+        background: true,
+        code: 'await new Promise(r => { state.releaseBg = r; }); return "done";',
+      },
+      ctx,
+    );
+
+    assert.ok(startedScript.ok, startedScript.output);
+    const {scriptId} = JSON.parse(startedScript.output) as {scriptId: string};
+
+    // Start a detached background shell job
+    const startedJob = await tool.run(
+      {
+        title: 'slow shell job',
+        code: 'return await sh("sleep 30", {timeoutMs: 100});',
+      },
+      ctx,
+    );
+
+    assert.ok(startedJob.ok, startedJob.output);
+    const {result: jobStart} = JSON.parse(startedJob.output) as {
+      result: {job: string};
+    };
+
+    const jobId = jobStart.job;
+    assert.ok(jobId.startsWith('job_'));
+
+    // Verify Promise return + .catch() on list, status, and stop for both script and job IDs (known and missing)
+    const check = await tool.run(
+      {
+        title: 'verify async bg helpers',
+        code: `
+          const listPromise = bg.list();
+          const listIsPromise = typeof listPromise?.then === 'function' && typeof listPromise?.catch === 'function';
+          const list = await listPromise.catch(() => null);
+
+          const scriptStatusPromise = bg.status(${JSON.stringify(scriptId)});
+          const scriptStatusIsPromise = typeof scriptStatusPromise?.then === 'function' && typeof scriptStatusPromise?.catch === 'function';
+          const scriptStatus = await scriptStatusPromise.catch(() => null);
+
+          const jobStatusPromise = bg.status(${JSON.stringify(jobId)});
+          const jobStatusIsPromise = typeof jobStatusPromise?.then === 'function' && typeof jobStatusPromise?.catch === 'function';
+          const jobStatus = await jobStatusPromise.catch(() => null);
+
+          const missingScriptStatus = await bg.status('scr_missing').catch(e => e.message);
+          const missingJobStatus = await bg.status('job_missing').catch(e => e.message);
+          const missingScriptStop = await bg.stop('scr_missing').catch(e => e.message);
+          const missingJobStop = await bg.stop('job_missing').catch(e => e.message);
+
+          const scriptStopPromise = bg.stop(${JSON.stringify(scriptId)});
+          const scriptStopIsPromise = typeof scriptStopPromise?.then === 'function' && typeof scriptStopPromise?.catch === 'function';
+          state.releaseBg?.();
+          const scriptStop = await scriptStopPromise.catch(() => null);
+
+          const jobStopPromise = bg.stop(${JSON.stringify(jobId)});
+          const jobStopIsPromise = typeof jobStopPromise?.then === 'function' && typeof jobStopPromise?.catch === 'function';
+          const jobStop = await jobStopPromise.catch(() => null);
+
+          return {
+            listIsPromise,
+            listCount: list.length,
+            scriptStatusIsPromise,
+            scriptStatus: scriptStatus.status,
+            jobStatusIsPromise,
+            jobStatus: jobStatus.status,
+            missingScriptStatus,
+            missingJobStatus,
+            missingScriptStop,
+            missingJobStop,
+            scriptStopIsPromise,
+            scriptStop: scriptStop.status,
+            jobStopIsPromise,
+            jobStop: jobStop.status,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.ok(check.ok, check.output);
+    const {result: data} = JSON.parse(check.output) as {
+      result: Record<string, unknown>;
+    };
+
+    assert.equal(data.listIsPromise, true);
+    assert.equal(data.listCount, 2);
+    assert.equal(data.scriptStatusIsPromise, true);
+    assert.equal(data.scriptStatus, 'running');
+    assert.equal(data.jobStatusIsPromise, true);
+    assert.equal(data.jobStatus, 'running');
+    assert.match(
+      String(data.missingScriptStatus),
+      /Unknown background script "scr_missing"/,
+    );
+
+    assert.match(String(data.missingJobStatus), /Unknown job "job_missing"/);
+    assert.match(
+      String(data.missingScriptStop),
+      /Unknown background script "scr_missing"/,
+    );
+
+    assert.match(String(data.missingJobStop), /Unknown job "job_missing"/);
+    assert.equal(data.scriptStopIsPromise, true);
+    assert.equal(data.scriptStop, 'stopped');
+    assert.equal(data.jobStopIsPromise, true);
+    assert.equal(data.jobStop, 'stopped');
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script Unknown namespace error hints to use call_tool and description states async bg.*, call() scope, and sandbox boundary', async t => {
+  const {dir, sandbox} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const tool = runScriptTool({
+    namespaces: [{name: 'linear', tools: {}}],
+  });
+
+  const desc = tool.spec.description;
+  assert.match(desc, /bg\.\*/);
+  assert.match(desc, /call_tool/);
+  assert.match(desc, /no `process`, `fetch`, `require`, or `import`/);
+
+  const res = await tool.run(
+    {
+      title: 'call unknown catalog namespace',
+      code: 'return await call("display", "show_view", {});',
+    },
+    {
+      sandbox,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    },
+  );
+
+  assert.equal(res.ok, false);
+  assert.match(
+    res.output,
+    /Unknown namespace "display"\. Available: linear\. For built-in catalog namespaces \(e\.g\. browser, display, werk\), use call_tool directly\./,
+  );
 });

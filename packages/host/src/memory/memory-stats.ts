@@ -172,7 +172,7 @@ export async function buildMemorySnapshot(
 
     if (e.scope.kind === 'user') snapshot.by_scope_user++;
     else if (
-      e.scope.kind === 'project' ||
+      e.scope.kind === 'workspace' ||
       e.scope.kind === 'repo' ||
       e.scope.kind === 'group'
     )

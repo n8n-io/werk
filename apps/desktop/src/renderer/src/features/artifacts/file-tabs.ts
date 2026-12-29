@@ -26,6 +26,8 @@ export interface OpenFileTabOptions {
   base?: string;
   /** Tabs that must not be replaced when reusing a sidebar-opened tab (e.g. unsaved edits or comments). */
   keep?: (tab: FileTab) => boolean;
+  /** Only reuse previews and waiting tabs in the pane being opened into. */
+  inPane?: (tab: FileTab) => boolean;
 }
 
 const PREFIX = 'file:';
@@ -51,14 +53,15 @@ export const PICK_ID = fileTabId('');
 export function openFileTabInList(
   list: readonly FileTab[],
   path: string,
-  {from, diff, base, keep}: OpenFileTabOptions = {},
+  {from, diff, base, keep, inPane = () => true}: OpenFileTabOptions = {},
 ): {id: string; tabs: FileTab[]} {
   const id = fileTabId(path, diff, base);
   const name = path.split('/').filter(Boolean).at(-1) ?? path;
   const fromTree = from === 'tree';
 
   const existing = list.find(t => t.id === id);
-  if (existing && fromTree) return {id, tabs: list.filter(t => !t.pick)};
+  if (existing && fromTree)
+    return {id, tabs: list.filter(t => !t.pick || !inPane(t))};
 
   if (existing) {
     return {
@@ -80,18 +83,20 @@ export function openFileTabInList(
   };
 
   // The waiting tab is taken first; then the clean tab the right panel opened last.
-  const waiting = list.findIndex(t => t.pick);
+  const waiting = list.findIndex(t => t.pick && inPane(t));
   const previous = !fromTree
     ? -1
     : waiting !== -1
       ? waiting
-      : list.findIndex(t => t.fromTree && !keep?.(t));
+      : list.findIndex(t => t.fromTree && inPane(t) && !keep?.(t));
 
   // Any sidebar-opened tab skipped because it is dirty becomes a kept tab so it won't be replaced later.
   const kept =
     fromTree && keep
       ? list.map(t =>
-          t.fromTree && !t.pick && keep(t) ? {...t, fromTree: false} : t,
+          t.fromTree && !t.pick && inPane(t) && keep(t)
+            ? {...t, fromTree: false}
+            : t,
         )
       : [...list];
 

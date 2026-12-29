@@ -24,18 +24,19 @@ const stored = (): Record<string, Placement> => {
     : {};
 };
 
-const emit = (projectId: string) => listeners.get(projectId)?.forEach(l => l());
+const emit = (workspaceId: string) =>
+  listeners.get(workspaceId)?.forEach(l => l());
 
 const subscribers = new Map<string, (l: () => void) => () => void>();
 
 /** A stable subscribe function per project, as useSyncExternalStore resubscribes when it changes. */
-function subscribeTo(projectId: string) {
-  let subscribe = subscribers.get(projectId);
+function subscribeTo(workspaceId: string) {
+  let subscribe = subscribers.get(workspaceId);
 
   if (!subscribe) {
     subscribe = (l: () => void) => {
-      let set = listeners.get(projectId);
-      if (!set) listeners.set(projectId, (set = new Set()));
+      let set = listeners.get(workspaceId);
+      if (!set) listeners.set(workspaceId, (set = new Set()));
       set.add(l);
 
       return () => {
@@ -43,29 +44,29 @@ function subscribeTo(projectId: string) {
       };
     };
 
-    subscribers.set(projectId, subscribe);
+    subscribers.set(workspaceId, subscribe);
   }
 
   return subscribe;
 }
 
 /** The side remembered for the project. Whether Cloud is shown at all is the `cloud` feature flag's call, not this. */
-function getSide(projectId: string): Placement {
-  let side = sides.get(projectId);
+export function getMachineSide(workspaceId: string): Placement {
+  let side = sides.get(workspaceId);
 
   if (!side) {
-    side = stored()[projectId] === 'cloud' ? 'cloud' : 'local';
-    sides.set(projectId, side);
+    side = stored()[workspaceId] === 'cloud' ? 'cloud' : 'local';
+    sides.set(workspaceId, side);
   }
 
   return side;
 }
 
-function setSide(projectId: string, side: Placement) {
-  if (getSide(projectId) === side) return;
-  sides.set(projectId, side);
-  viewState.set(KEY, {...stored(), [projectId]: side});
-  emit(projectId);
+function setSide(workspaceId: string, side: Placement) {
+  if (getMachineSide(workspaceId) === side) return;
+  sides.set(workspaceId, side);
+  viewState.set(KEY, {...stored(), [workspaceId]: side});
+  emit(workspaceId);
 }
 
 // Another window or device switched a side: projects read theirs again.
@@ -76,30 +77,33 @@ viewState.subscribe(KEY, () => {
 });
 
 /** Called by the project's places once they know whether it has a Cloud (it needs a git repository). */
-export function setSwitchable(projectId: string, value: boolean): void {
-  if ((switchable.get(projectId) ?? false) === value) return;
-  switchable.set(projectId, value);
-  emit(projectId);
+export function setSwitchable(workspaceId: string, value: boolean): void {
+  if ((switchable.get(workspaceId) ?? false) === value) return;
+  switchable.set(workspaceId, value);
+  emit(workspaceId);
 }
 
 export function useMachineSide(
-  projectId: string,
+  workspaceId: string,
 ): readonly [Placement, (side: Placement) => void] {
-  const side = useSyncExternalStore(subscribeTo(projectId), () =>
-    getSide(projectId),
+  const side = useSyncExternalStore(subscribeTo(workspaceId), () =>
+    getMachineSide(workspaceId),
   );
 
   const set = useCallback(
-    (next: Placement) => setSide(projectId, next),
-    [projectId],
+    (next: Placement) => setSide(workspaceId, next),
+    [workspaceId],
   );
 
   return [side, set] as const;
 }
 
-export function useSwitchable(projectId: string): boolean {
-  return useSyncExternalStore(
-    subscribeTo(projectId),
-    () => switchable.get(projectId) ?? false,
+export function getSwitchable(workspaceId: string): boolean {
+  return switchable.get(workspaceId) ?? false;
+}
+
+export function useSwitchable(workspaceId: string): boolean {
+  return useSyncExternalStore(subscribeTo(workspaceId), () =>
+    getSwitchable(workspaceId),
   );
 }

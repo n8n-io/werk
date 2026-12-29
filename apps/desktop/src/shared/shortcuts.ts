@@ -31,8 +31,10 @@ export type ShortcutIconName =
   | 'threads'
   | 'file-search'
   | 'compose'
+  | 'archive'
   | 'settings'
   | 'terminal'
+  | 'browser'
   | 'tab-plus'
   | 'close'
   | 'split-right'
@@ -202,15 +204,27 @@ function cmdOrCtrl(
 }
 
 /**
- * Cmd+W, Cmd+N and Cmd+T: on desktop main takes them by the character typed. A browser keeps those for itself, so on
- * the web Alt+ stands in (and Cmd+ is taken too, should the browser ever let it through), by the key's position.
+ * Cmd+W, Cmd+N and Cmd+T (Shift or not): on desktop they're matched by the character typed. A browser keeps those for
+ * itself, so on the web Alt+ stands in (and Cmd+ is taken too, should the browser ever let it through), by the key's
+ * position.
  */
-function windowKey(char: string, code: string): ShortcutDef['keys'] {
+function windowKey(
+  char: string,
+  code: string,
+  extra: ShortcutModifier[] = [],
+): ShortcutDef['keys'] {
   return ({local}) =>
     local
-      ? cmd(letter(char))
-      : either(both({mods: ['alt'], ...at(code)}), quietly(cmd(at(code))));
+      ? cmd(letter(char), extra)
+      : either(
+          both({mods: ['alt', ...extra], ...at(code)}),
+          quietly(cmd(at(code), extra)),
+        );
 }
+
+/** Ctrl+Tab: a browser switches its own tabs on it, so on the web it's only matched, should the browser let it through. */
+const browserTab = (local: boolean, keys: ShortcutKeys): ShortcutKeys =>
+  local ? keys : quietly(keys);
 
 /** The terminal's own keys: Cmd on macOS (Shift or not), Ctrl+Shift elsewhere (the Windows key or not). */
 const terminalKey = (key: KeySpec): ShortcutKeys => ({
@@ -247,6 +261,18 @@ const SHORTCUT_DEFS = {
     icon: 'threads',
     keys: cmd(at('KeyE')),
   },
+  'next-needy': {
+    category: 'navigation',
+    label: 'Next unread thread',
+    description:
+      'Go to the thread that just chimed, or the next one that needs you.',
+    icon: 'arrow-right',
+    // Off macOS, Ctrl+J is Vim-style navigation's and the shell's newline.
+    keys: {
+      mac: cmd(letter('j')).mac,
+      win: [{mods: ['ctrl', 'alt'], ...letter('j')}],
+    },
+  },
   'quick-open': {
     category: 'navigation',
     label: 'Quick open file',
@@ -257,9 +283,64 @@ const SHORTCUT_DEFS = {
   'new-thread': {
     category: 'navigation',
     label: 'New thread',
-    description: 'Start a fresh thread in the current project or worktree.',
+    description:
+      'Start a fresh thread in the current project, or in a new worktree if Settings says so.',
     icon: 'compose',
     keys: windowKey('n', 'KeyN'),
+  },
+  'new-sub-thread': {
+    category: 'navigation',
+    label: 'New sub-thread',
+    description: 'Start a sub-thread under the current thread.',
+    icon: 'compose',
+    keys: windowKey('n', 'KeyN', ['shift']),
+  },
+  'new-worktree': {
+    category: 'navigation',
+    label: 'New worktree',
+    description: 'Start a new worktree in the current workspace.',
+    icon: 'git',
+    // Cmd+Shift+N is the sub-thread's. Off macOS, Ctrl+Alt+N starts the NVDA screen reader, so Shift joins it; by the
+    // character typed, so AltGr (Ctrl+Alt) typing a letter of its own isn't taken for it.
+    keys: {
+      mac: [{mods: ['meta', 'ctrl'], ...letter('n')}],
+      win: [{mods: ['ctrl', 'alt', 'shift'], ...letter('n')}],
+    },
+  },
+  'manage-worktrees': {
+    category: 'navigation',
+    label: 'Manage worktrees',
+    description: "See, add and clean up the current workspace's worktrees.",
+    icon: 'git',
+    // A browser closes its window on Cmd+Shift+W, so the web has Alt+Shift+W.
+    keys: windowKey('w', 'KeyW', ['shift']),
+  },
+  'workspace-settings': {
+    category: 'navigation',
+    label: 'Workspace settings',
+    description: "Open the current workspace's settings.",
+    icon: 'settings',
+    // By the key's position: Shift changes the character typed.
+    keys: cmd(at('Comma'), ['shift']),
+  },
+  'archive-thread': {
+    category: 'navigation',
+    label: 'Archive thread',
+    description: 'Archive the current thread.',
+    icon: 'archive',
+    keys: cmd(letter('a'), ['shift']),
+  },
+  'undo-archive': {
+    category: 'navigation',
+    label: 'Undo archive',
+    description: 'Undo the most recent visible thread archive notification.',
+    icon: 'undo',
+    // On macOS Option changes the character typed, so by the key's position. Elsewhere Ctrl+Alt is AltGr, which types
+    // letters of its own (ż on a Polish Z), so by the character typed.
+    keys: {
+      mac: cmd(at('KeyZ'), ['alt']).mac,
+      win: [{mods: ['ctrl', 'alt'], ...letter('z')}],
+    },
   },
   settings: {
     category: 'navigation',
@@ -280,14 +361,26 @@ const SHORTCUT_DEFS = {
     label: 'Back',
     description: 'Go back to the thread, tab or page you were on before.',
     icon: 'arrow-left',
-    keys: cmd(typed('ArrowLeft'), ['alt']),
+    keys: ({local}) =>
+      local
+        ? {
+            mac: [{mods: ['meta'], codes: ['BracketLeft'], chars: ['[']}],
+            win: [{mods: ['alt'], ...typed('ArrowLeft')}],
+          }
+        : null,
   },
   'nav-forward': {
     category: 'navigation',
     label: 'Forward',
     description: 'Go forward again after going back.',
     icon: 'arrow-right',
-    keys: cmd(typed('ArrowRight'), ['alt']),
+    keys: ({local}) =>
+      local
+        ? {
+            mac: [{mods: ['meta'], codes: ['BracketRight'], chars: [']']}],
+            win: [{mods: ['alt'], ...typed('ArrowRight')}],
+          }
+        : null,
   },
 
   // Tabs & Panes
@@ -297,6 +390,13 @@ const SHORTCUT_DEFS = {
     description: 'Open the New Artefact tab in the focused pane.',
     icon: 'tab-plus',
     keys: windowKey('t', 'KeyT'),
+  },
+  'new-browser': {
+    category: 'tabs',
+    label: 'New browser tab',
+    description: 'Open a new built-in browser tab in the focused pane.',
+    icon: 'browser',
+    keys: ({local}) => (local ? cmd(letter('b'), ['shift']) : null),
   },
   'close-tab': {
     category: 'tabs',
@@ -325,20 +425,22 @@ const SHORTCUT_DEFS = {
     label: 'Next tab',
     description: 'Cycle forward through open tabs in the tab strip.',
     icon: 'tab-next',
-    keys: either(
-      cmd({codes: ['BracketRight'], chars: [']', '}']}, ['shift']),
-      both({mods: ['ctrl'], ...typed('Tab')}),
-    ),
+    keys: ({local}) =>
+      either(
+        cmd({codes: ['BracketRight'], chars: [']', '}']}, ['shift']),
+        browserTab(local, both({mods: ['ctrl'], ...typed('Tab')})),
+      ),
   },
   'prev-tab': {
     category: 'tabs',
     label: 'Previous tab',
     description: 'Cycle backward through open tabs in the tab strip.',
     icon: 'tab-prev',
-    keys: either(
-      cmd({codes: ['BracketLeft'], chars: ['[', '{']}, ['shift']),
-      both({mods: ['ctrl', 'shift'], ...typed('Tab')}),
-    ),
+    keys: ({local}) =>
+      either(
+        cmd({codes: ['BracketLeft'], chars: ['[', '{']}, ['shift']),
+        browserTab(local, both({mods: ['ctrl', 'shift'], ...typed('Tab')})),
+      ),
   },
   'pick-workspace': {
     category: 'tabs',
@@ -356,6 +458,13 @@ const SHORTCUT_DEFS = {
   },
 
   // Panels & Find
+  'toggle-sidebar': {
+    category: 'panels',
+    label: 'Toggle sidebar',
+    description: 'Show or hide the left sidebar.',
+    icon: 'panel',
+    keys: cmd(letter('b')),
+  },
   'toggle-panel': {
     category: 'panels',
     label: 'Toggle right panel',
@@ -753,12 +862,12 @@ export function matchesShortcut(
 
 /**
  * Where a key press switches to: Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+] / [ (Ctrl elsewhere) the next or previous
- * tab, Cmd+1…9 the workspace in the rail, Cmd+Option+Left / Right (Ctrl+Alt elsewhere) back or forward through visit
- * history. Main takes these on desktop, the page on the web.
+ * tab, Cmd+1…9 the workspace in the rail, and on desktop Cmd+[ / ] (Alt+Left / Right elsewhere) back or forward
+ * through visit history. Main takes these on desktop, the page on the web.
  */
 export function tabSwitch(e: KeyPress, env: ShortcutEnv): TabKeyAction | null {
-  // Previous before next: on a JIS keyboard the key that types [ sends code BracketRight,
-  // so it would match next-tab by its code before prev-tab by its character.
+  // Previous/back before next/forward: on a JIS keyboard the key that types [ sends code BracketRight,
+  // so it would match next-tab / nav-forward by its code before prev-tab / nav-back by its character.
   if (matchesShortcut('prev-tab', e, env)) return {kind: 'cycle', step: -1};
   if (matchesShortcut('next-tab', e, env)) return {kind: 'cycle', step: 1};
   if (matchesShortcut('nav-back', e, env))

@@ -4,9 +4,9 @@ import type {
   ModRenderContext,
 } from '@n8n-werk/protocol/host-api/mods';
 import type {
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, useMemo} from 'react';
 
@@ -43,7 +43,7 @@ export interface UseRightPanelOptions {
   panelBadges: Partial<Record<PanelTab, number>>;
   barPosition: BarPosition;
   setBarPosition: (position: BarPosition) => void;
-  panelDock: PanelDock;
+  panelDock?: PanelDock;
   setPanelDock: (dock: PanelDock) => void;
   workspaceGitKnown: boolean;
   workspaceHasGit: boolean;
@@ -59,11 +59,11 @@ export interface UseRightPanelOptions {
   place: Place | null;
   localTerminalRunner: ((command: string, split?: Edge) => void) | undefined;
   gitAt: Checkout | null;
-  currentProject: Project | undefined;
-  workspace: Workspace | null | undefined;
+  currentProject: Workspace | undefined;
+  workspace: AppState | null | undefined;
   localPlace: Place | null;
   changes: SourceControlProps['changes'];
-  diffs: ReturnType<typeof useFileDiffs>;
+  diffs: ReturnType<typeof useFileDiffs>['diffs'];
   statuses: SourceControlProps['statuses'];
   review: SourceControlProps['comments'];
   viewed: SourceControlProps['viewed'];

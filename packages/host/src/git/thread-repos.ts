@@ -33,7 +33,7 @@ export async function localThreadRepos(
 ): Promise<LiveRepo[]> {
   const meta = store.thread(threadId);
   if (!meta) return [];
-  const project = store.project(meta.projectId);
+  const project = store.workspace(meta.workspaceId);
   if (!project) return [];
 
   const dirs = meta.worktreeId

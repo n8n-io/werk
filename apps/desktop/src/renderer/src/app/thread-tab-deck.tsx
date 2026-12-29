@@ -1,4 +1,5 @@
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {ModRenderContext} from '@n8n-werk/protocol/host-api/mods';
 import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {type CSSProperties, type ReactNode, useMemo, useState} from 'react';
 
@@ -12,9 +13,11 @@ import {
   PickFileView,
   useDirtyPaths,
 } from '@/features/artifacts';
+import {resolveBrowserAsk} from '@/features/browser/agent-ask';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserView} from '@/features/browser/browser-view';
 import type {ReviewMenuProps} from '@/features/changes/changes-page';
+import {ModSlotRenderer} from '@/features/mods/mod-slot-renderer';
 import {ToolView} from '@/features/tabs';
 import {cn} from '@/lib/utils';
 
@@ -57,12 +60,13 @@ export interface TabSlot {
 export interface ThreadTabDeckProps {
   hasProject: boolean;
   place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
     placement?: Placement;
   } | null;
   tabs: ThreadTabsState;
   artifacts: Artifacts;
+  modContext?: ModRenderContext;
   slotOf: (id: string) => TabSlot;
   /** A tab was pressed or took the keyboard: its pane has the focus now. */
   onFocusTab: (id: string) => void;
@@ -75,8 +79,10 @@ export interface ThreadTabDeckProps {
   filePulse: number;
   askingClose: string | null;
   setAskingClose: (id: string | null) => void;
-  hiddenAsk: string | null;
-  setHiddenAsk: (id: string | null) => void;
+  chatCovered: boolean;
+  relayedAskCount: number;
+  hiddenAskIds: ReadonlySet<string>;
+  onDismissAsk: (id: string) => void;
   answer: AnswerFn;
   onOpenArtifactTab: ThreadTabsState['artifactTabs']['open'];
   onToChat: () => void;
@@ -96,6 +102,7 @@ export function ThreadTabDeck({
   place,
   tabs,
   artifacts,
+  modContext,
   slotOf,
   onFocusTab,
   artifactSidebarHost,
@@ -106,8 +113,10 @@ export function ThreadTabDeck({
   filePulse,
   askingClose,
   setAskingClose,
-  hiddenAsk,
-  setHiddenAsk,
+  chatCovered,
+  relayedAskCount,
+  hiddenAskIds,
+  onDismissAsk,
   answer,
   onOpenArtifactTab,
   onToChat,
@@ -116,7 +125,15 @@ export function ThreadTabDeck({
   onFileCreated,
   onShowFolder,
 }: ThreadTabDeckProps) {
-  const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
+  const {
+    artifactTabs,
+    modArtifactTabs,
+    fileTabs,
+    commandTabs,
+    browserTabs,
+    toolTabs,
+  } = tabs;
+
   const dirtyPaths = useDirtyPaths(explorerKey);
   const [recentFileTabIds, setRecentFileTabIds] = useState<string[]>([]);
 
@@ -153,15 +170,16 @@ export function ThreadTabDeck({
     .map(t => ({tab: t, at: slotOf(t.id)}))
     .filter(({at}) => at.shown);
 
-  const showingAsk = Boolean(
-    tabs.browserAsk &&
-    !(tabs.browserAsk.kind === 'done' && tabs.browserAsk.id === hiddenAsk),
-  );
+  const activeAsk = resolveBrowserAsk(tabs.browserAsk, {
+    chatCovered,
+    relayedAskCount,
+    hiddenAskIds,
+  });
 
-  const askBrowserId = !showingAsk
+  const askBrowserId = !activeAsk
     ? null
-    : ((tabs.peekBrowser &&
-        shownBrowsers.find(({tab}) => tab.id === tabs.peekBrowser?.id)?.tab
+    : ((tabs.agentBrowser &&
+        shownBrowsers.find(({tab}) => tab.id === tabs.agentBrowser?.id)?.tab
           .id) ??
       (keptAskBrowserId &&
         shownBrowsers.find(({tab}) => tab.id === keptAskBrowserId)?.tab.id) ??
@@ -229,6 +247,22 @@ export function ThreadTabDeck({
               onClose={() => onCloseTabNow(t.id)}
             />,
           )
+        );
+      })}
+      {modArtifactTabs.tabs.map(t => {
+        const at = slotOf(t.id);
+
+        return slot(
+          t.id,
+          at,
+          <ModSlotRenderer
+            modId={t.modId}
+            kind="artifact"
+            slotId={t.artifactId}
+            title={t.title}
+            context={{...modContext, ...(t.params ? {params: t.params} : {})}}
+            className="h-full"
+          />,
         );
       })}
       {fileTabs.tabs.map(t => {
@@ -300,15 +334,13 @@ export function ThreadTabDeck({
             focused={at.focused}
             aside={
               t.id === askBrowserId &&
-              showingAsk &&
-              tabs.browserAsk && (
+              activeAsk && (
                 <AgentPanel
-                  ask={tabs.browserAsk}
+                  ask={activeAsk}
                   onAnswer={answer}
                   onOpenChat={onToChat}
                   onDismiss={() =>
-                    tabs.browserAsk?.kind === 'done' &&
-                    setHiddenAsk(tabs.browserAsk.id)
+                    activeAsk.kind === 'done' && onDismissAsk(activeAsk.id)
                   }
                 />
               )

@@ -1,8 +1,13 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  ChatGptCallbackInputError,
+  type ChatGptManualSignInSession,
+  type ChatGptOAuth,
   chatGptOAuthSchema,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  startChatGptManualSignIn,
   claudeCliAuthSchema,
   ClaudeCliError,
   claudeCliRefresh,
@@ -10,8 +15,12 @@ import {
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  detectLocalProviders,
+  discoverOpenAICompatibleModels,
   inspectClaudeCliSession,
+  isLocalProvider,
   listProviders,
+  localProviderDef,
   minimalReasoning,
   resolveModel,
   testModelConnection,
@@ -20,6 +29,7 @@ import type {SettingsRequest, SubscriptionProvider} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {onOwnMachine} from '../env';
 import {logger} from '../log';
 import {
   applySettings,
@@ -38,6 +48,7 @@ type SettingsHandlers = Pick<
   | 'getCatalog'
   | 'refreshCatalog'
   | 'getProviders'
+  | 'detectLocalProviders'
   | 'addCredential'
   | 'updateCredential'
   | 'removeCredential'
@@ -45,6 +56,9 @@ type SettingsHandlers = Pick<
   | 'subscriptionCliStatus'
   | 'signInSubscription'
   | 'cancelSubscriptionSignIn'
+  | 'startChatGptSignIn'
+  | 'completeChatGptSignIn'
+  | 'cancelChatGptSignIn'
   | 'discoverCredentialModels'
   | 'testModelKey'
   | 'addModels'
@@ -70,7 +84,62 @@ export function settingsHandlers(
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const activeSignIns = new Map<SubscriptionProvider, AbortController>();
+  const pendingManualChatGpt = new Map<
+    string,
+    {
+      session: ChatGptManualSignInSession;
+      credentialId?: string;
+      controller: AbortController;
+    }
+  >();
+
+  const pruneManualChatGpt = () => {
+    const now = Date.now();
+
+    for (const [id, entry] of pendingManualChatGpt) {
+      if (now > entry.session.expiresAt) {
+        entry.controller.abort();
+        pendingManualChatGpt.delete(id);
+      }
+    }
+
+    while (pendingManualChatGpt.size > 16) {
+      const oldest = pendingManualChatGpt.keys().next().value;
+      if (!oldest) break;
+      pendingManualChatGpt.get(oldest)?.controller.abort();
+      pendingManualChatGpt.delete(oldest);
+    }
+  };
+
   const publicSettings = () => settings.toPublic(ctx.catalog);
+
+  const saveChatGptSubscription = (
+    auth: ChatGptOAuth,
+    credentialId?: string,
+  ) => {
+    const id = settings.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: auth.email,
+      secretJson: JSON.stringify(auth),
+      credentialId,
+    });
+
+    if (!credentialId) {
+      ctx.telemetry?.track('provider_connected', {
+        provider: 'openai',
+        billing: 'plan',
+        source: 'user',
+      });
+    }
+
+    ctx.threads.invalidateAll();
+    startCredentialCheck(ctx, id);
+    ctx.broadcastSession(false);
+    ctx.broadcastSettings();
+
+    return publicSettings();
+  };
 
   const catalogList = () => {
     const ids = new Set<string>(PRESET_PROVIDERS);
@@ -281,9 +350,18 @@ export function settingsHandlers(
           modelCount: ctx.catalog[id]?.models.length ?? 0,
           docUrl:
             ctx.catalog[id]?.docUrl ??
+            localProviderDef(id)?.docUrl ??
             (id === BIFROST_PROVIDER_ID ? BIFROST_DOC_URL : undefined),
+          ...(isLocalProvider(id) ? {local: true} : {}),
         }),
       );
+    },
+
+    async detectLocalProviders() {
+      if (ctx.env.cloudOnly) return [];
+      await ctx.refreshCatalog();
+
+      return detectLocalProviders(ctx.catalog);
     },
 
     addCredential: credential =>
@@ -301,12 +379,13 @@ export function settingsHandlers(
       return publicSettings();
     },
     async subscriptionCliStatus(provider) {
-      if (ctx.env.cloudOnly || provider !== 'anthropic') return null;
+      if (!onOwnMachine(ctx.env) || provider !== 'anthropic') return null;
 
       return inspectClaudeCliSession();
     },
     async signInSubscription(provider, credentialId) {
-      if (ctx.env.cloudOnly) {
+      // A subscription is one person's: it signs in only on a machine of their own, never on an accounts server.
+      if (!onOwnMachine(ctx.env)) {
         throw new Error(
           'Subscription sign-in is only available on the local desktop app.',
         );
@@ -338,6 +417,8 @@ export function settingsHandlers(
           const auth = await claudeSignIn({
             signal: controller.signal,
             previous,
+            // Without a desktop there's no browser here to sign in with, so only a session Claude Code already has counts.
+            login: Boolean(ctx.env.desktop),
           }).catch((err: unknown) => {
             // The UI shows a short message; what Claude Code printed goes to the log in full.
             if (err instanceof ClaudeCliError)
@@ -401,28 +482,7 @@ export function settingsHandlers(
           throw new Error('ChatGPT sign-in was canceled.');
         }
 
-        const id = settings.saveSubscriptionCredential({
-          providerId: 'openai',
-          authKind: 'chatgpt-subscription',
-          accountEmail: auth.email,
-          secretJson: JSON.stringify(auth),
-          credentialId,
-        });
-
-        if (!credentialId) {
-          ctx.telemetry?.track('provider_connected', {
-            provider: 'openai',
-            billing: 'plan',
-            source: 'user',
-          });
-        }
-
-        ctx.threads.invalidateAll();
-        startCredentialCheck(ctx, id);
-        ctx.broadcastSession(false);
-        ctx.broadcastSettings();
-
-        return publicSettings();
+        return saveChatGptSubscription(auth, credentialId);
       } finally {
         if (activeSignIns.get(provider) === controller) {
           activeSignIns.delete(provider);
@@ -433,13 +493,109 @@ export function settingsHandlers(
       activeSignIns.get(provider)?.abort();
       activeSignIns.delete(provider);
     },
+    startChatGptSignIn(credentialId) {
+      pruneManualChatGpt();
+
+      if (credentialId) {
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          credentialId,
+          'openai',
+          'chatgpt-subscription',
+        );
+      }
+
+      const previous = credentialId
+        ? chatGptOAuthSchema.safeParse(
+            settings.subscriptionSecret(credentialId),
+          ).data
+        : undefined;
+
+      const session = startChatGptManualSignIn({
+        hostId: settings.hostId,
+        previous,
+      });
+
+      pendingManualChatGpt.set(session.sessionId, {
+        session,
+        credentialId,
+        controller: new AbortController(),
+      });
+
+      return {
+        sessionId: session.sessionId,
+        authorizeUrl: session.authorizeUrl,
+      };
+    },
+    async completeChatGptSignIn(sessionId, callbackUrl) {
+      pruneManualChatGpt();
+      const entry = pendingManualChatGpt.get(sessionId);
+
+      if (!entry) {
+        throw new Error(
+          'This sign-in request has expired. Start a new connection.',
+        );
+      }
+
+      if (entry.credentialId) {
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          entry.credentialId,
+          'openai',
+          'chatgpt-subscription',
+        );
+      }
+
+      let result;
+
+      try {
+        result = await completeChatGptManualSignIn({
+          session: entry.session,
+          callbackUrl,
+          signal: entry.controller.signal,
+        });
+      } catch (error) {
+        if (!(error instanceof ChatGptCallbackInputError)) {
+          pendingManualChatGpt.delete(sessionId);
+        }
+
+        throw error;
+      }
+
+      if (result.kind === 'retry') {
+        entry.session = result.session;
+
+        return {
+          status: 'retry',
+          sessionId: result.session.sessionId,
+          authorizeUrl: result.session.authorizeUrl,
+        };
+      }
+
+      pendingManualChatGpt.delete(sessionId);
+
+      if (entry.controller.signal.aborted) {
+        throw new Error('ChatGPT sign-in was canceled.');
+      }
+
+      return {
+        status: 'connected',
+        settings: saveChatGptSubscription(result.auth, entry.credentialId),
+      };
+    },
+    cancelChatGptSignIn(sessionId) {
+      const entry = pendingManualChatGpt.get(sessionId);
+      if (!entry) return;
+      pendingManualChatGpt.delete(sessionId);
+      entry.controller.abort();
+    },
     async discoverCredentialModels(credentialId) {
       settings.refresh();
       const target = settings.credentialDiscoveryTarget(credentialId);
       if (!target) throw new Error('Credential not found.');
 
       if (target.authKind === 'claude-subscription') {
-        if (ctx.env.cloudOnly) {
+        if (!onOwnMachine(ctx.env)) {
           throw new Error(
             'Claude subscription discovery is only available on the local desktop app.',
           );
@@ -498,7 +654,7 @@ export function settingsHandlers(
             : catalogModels);
 
         return models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          ({
             id,
             name,
             contextWindow,
@@ -506,6 +662,16 @@ export function settingsHandlers(
             cost,
             releaseDate,
             lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
           }),
         );
       }
@@ -558,7 +724,7 @@ export function settingsHandlers(
               : catalogModels);
 
         return models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          ({
             id,
             name,
             contextWindow,
@@ -566,21 +732,85 @@ export function settingsHandlers(
             cost,
             releaseDate,
             lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
           }),
         );
       }
 
-      if (target.providerId !== BIFROST_PROVIDER_ID) return [];
-      if (!target.baseURL)
-        throw new Error('Set a Bifrost gateway URL to discover models.');
-      if (!target.apiKey)
-        throw new Error('Set a Bifrost virtual key to discover models.');
+      if (target.providerId === BIFROST_PROVIDER_ID) {
+        if (!target.baseURL)
+          throw new Error('Set a Bifrost gateway URL to discover models.');
+        if (!target.apiKey)
+          throw new Error('Set a Bifrost virtual key to discover models.');
+      } else if (target.adapter === 'openai-compatible') {
+        await ctx.refreshCatalog();
+        const baseURL =
+          target.baseURL ?? ctx.catalog[target.providerId]?.baseURL;
+
+        const catalogModels = ctx.catalog[target.providerId]?.models ?? [];
+
+        const discovered = baseURL
+          ? await discoverOpenAICompatibleModels(
+              baseURL,
+              target.apiKey,
+              target.providerId,
+              ctx.catalog,
+              {providerName: target.name, headers: target.headers},
+            )
+          : null;
+
+        if (discovered && discovered.length > 0) {
+          settings.setDiscoveredModels(
+            credentialId,
+            discovered,
+            target.fingerprint,
+          );
+
+          ctx.broadcastSettings();
+        }
+
+        const models = discovered ?? catalogModels;
+
+        return models.map(
+          ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
+          }),
+        );
+      } else {
+        return [];
+      }
 
       await ctx.refreshCatalog();
       const models = await discoverBifrostModels(
         target.baseURL,
         target.apiKey,
         ctx.catalog,
+        {headers: target.headers},
       );
 
       settings.setCredentialCheck(credentialId, {
@@ -624,7 +854,16 @@ export function settingsHandlers(
       }
 
       await testModelConnection(
-        resolveModel(minimalReasoning(config), {model: apiKey}, {}),
+        resolveModel(
+          minimalReasoning(config),
+          {
+            model: apiKey,
+            ...(connection.keys.headers
+              ? {headers: connection.keys.headers}
+              : {}),
+          },
+          {},
+        ),
       );
 
       // Don't overwrite a connection changed in Settings (or another window) while the test was running.

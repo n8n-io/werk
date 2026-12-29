@@ -143,10 +143,7 @@ const schema = z.object({
 
 type Input = z.infer<typeof schema>;
 
-const DESCRIPTION = `Show a page in the chat, for the user to read or try. Give html for a page you write yourself (a diagram, chart, table, walkthrough or any other visual explanation, no build): it appears inside your reply with nothing around it, in the app's light or dark mode and the design saved for the project. Or give dir for a prototype you built into this thread's pages folder (how an app, screen or component looks or behaves, design options, a designed page), shown as a card the user opens. Load the canvas or prototype skill first. The page is loaded out of sight first: one with problems is held back and the result says what to fix. Pages run sandboxed without network access.`;
-
-/** Fixed, so it can sit in the system prompt; the how-to is in the app's canvas and prototype skills. */
-const SECTION = `${SHOW_PAGE} shows a page in the chat: one you write as HTML, which appears inside your reply as part of it, to explain code, data or architecture; or a prototype you build from the project's own code to show how a UI looks or behaves. When a picture would teach faster than prose, or trying something would help the user decide, show a page instead of writing paragraphs, and never draw in ASCII. Before the first one in a thread, load the matching skill (canvas or prototype) and follow it.`;
+const DESCRIPTION = `Render an HTML page in the chat. Pass html for a self-contained visual (flow, diagram, Mermaid, chart, or visual explanation, no build): it renders inline inside your reply at chat width, auto-sized, following the app's light/dark theme via the canvas kit (load the canvas skill first). Or pass dir for static files built into this thread's pages folder (interactive prototypes, real component renders, before/after pages[] options, or rich standalone HTML pages): it renders as a card the user opens full size (load the prototype skill first). Pages are loaded out of sight before showing so script or layout issues are caught, and run sandboxed without network access.`;
 
 /** What a held-back page's result starts with. */
 const HELD =
@@ -193,15 +190,11 @@ export function pageTools({
   choices,
   inspect,
   blobs,
-  pagesFolder = true,
-  deferred = false,
   onShown,
 }: {
   threadId: string;
   threadDir: string;
   sandbox: Sandbox;
-  /** False for a thread that can't write its project folder: it has no pages folder there, only html pages. */
-  pagesFolder?: boolean;
   /** A project folder on this computer, to find its design system for canvases; absent for none. */
   designDir?: string;
   /** Fallback key for saving/recalling canvas theme choices on cloud-only projects without a local folder. */
@@ -211,11 +204,10 @@ export function pageTools({
   inspect?: PageInspector;
   /** Optional cloud blob store: used when the sandbox runs in the cloud so previews are persisted there. */
   blobs?: BlobStore;
-  deferred?: boolean;
   onShown?: (kind: 'page' | 'prototype') => void;
 }): ExtraTools {
   const mounts = sandbox.mounts;
-  const projectDir = pagesFolder ? mounts[0]?.path : undefined;
+  const projectDir = mounts[0]?.path;
   // A cloud thread's files are on another machine: its paths aren't this computer's, and only its shell reaches them.
   const remote = sandbox instanceof CloudSandbox;
 
@@ -262,7 +254,7 @@ export function pageTools({
     : isInside;
 
   const folder = projectDir
-    ? `${workspacePath(mounts, remote ? posix.join(PAGES_DIR, threadId) : join(projectPagesDir(projectDir), threadId))}/`
+    ? `${workspacePath(mounts, posix.join(remote ? PAGES_DIR : projectPagesDir(projectDir), threadId)).replace(/\\/g, '/')}/`
     : undefined;
 
   const check = (
@@ -399,6 +391,7 @@ export function pageTools({
 
     try {
       dir = resolvePath(input.dir);
+      if (!remote) dir = realish(dir);
     } catch (err) {
       return fail((err as Error).message);
     }
@@ -564,21 +557,15 @@ export function pageTools({
 
   return {
     tools: {[SHOW_PAGE]: tool},
-    sections: [
-      {
-        slot: 'app',
-        title: 'Pages',
-        body: deferred
-          ? SECTION.replace(
-              'show_page shows',
-              "show_page (in the tool catalog's display namespace) shows",
-            )
-          : SECTION,
-        ...(folder && {
-          context: `This thread's pages folder: \`${folder}\``,
-          own: true,
-        }),
-      },
-    ],
+    sections: folder
+      ? [
+          {
+            slot: 'app',
+            title: 'Pages',
+            context: `This thread's pages folder: \`${folder}\``,
+            own: true,
+          },
+        ]
+      : [],
   };
 }

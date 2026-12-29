@@ -1,3 +1,7 @@
+import {
+  type AppStateUpdate,
+  appStateClient,
+} from '@n8n-werk/protocol/host-api/app-state-delta';
 import {hostTerminalCall} from '@n8n-werk/protocol/host-api/capabilities';
 import {
   encodeHostError,
@@ -10,10 +14,6 @@ import {
 } from '@n8n-werk/protocol/host-api/ipc-channels';
 import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import {
-  type WorkspaceUpdate,
-  workspaceClient,
-} from '@n8n-werk/protocol/host-api/workspace-delta';
-import {
   contextBridge,
   type IpcRendererEvent,
   ipcRenderer,
@@ -21,17 +21,29 @@ import {
 } from 'electron';
 
 import {
+  DISTRIBUTION_ARG_PREFIX,
   HOST_PORT_CHANNEL,
   HOST_PORT_REQUEST,
   MAIN_CALLS,
   MOVING_DATA_ARG,
+  OS_DISTRO_ARG_PREFIX,
+  OS_VERSION_ARG_PREFIX,
   PACKAGED_ARG,
   SERVER_ARG,
   TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
 
+function readArgValue(prefix: string): string | undefined {
+  const match = process.argv.find(arg => arg.startsWith(prefix));
+
+  return match ? match.slice(prefix.length) || undefined : undefined;
+}
+
 const api: Record<string, unknown> = {
   platform: process.platform,
+  osVersion: readArgValue(OS_VERSION_ARG_PREFIX),
+  osDistro: readArgValue(OS_DISTRO_ARG_PREFIX),
+  distribution: readArgValue(DISTRIBUTION_ARG_PREFIX),
   // The desktop app's host runs on the user's machine: in main, or in the local server main started.
   capabilities: {local: true},
   pathForFile: (file: File) => webUtils.getPathForFile(file),
@@ -44,11 +56,11 @@ type Listener = (payload: unknown) => void;
 
 /**
  * Hands a push to its listeners; session events come batched into arrays (packages/host/src/event-batcher.ts), and the
- * workspace as changes, which listeners get applied (packages/protocol/src/host-api/workspace-delta.ts).
+ * workspace as changes, which listeners get applied (packages/protocol/src/host-api/app-state-delta.ts).
  */
 function deliver(name: string, payload: unknown, listener: Listener): void {
-  if (name === 'workspaceChanged')
-    void workspace.received(payload as WorkspaceUpdate).then(listener);
+  if (name === 'appStateChanged')
+    void appState.received(payload as AppStateUpdate).then(listener);
   else if (name === 'event' && Array.isArray(payload))
     for (const p of payload) listener(p);
   else listener(payload);
@@ -111,12 +123,36 @@ if (server) {
         {post: message => port.postMessage(message)},
         undefined,
         (name, pushPayload) => {
-          for (const listener of serverListeners.get(name) ?? [])
-            deliver(name, pushPayload, listener);
+          for (const listener of Array.from(serverListeners.get(name) ?? [])) {
+            try {
+              deliver(name, pushPayload, listener);
+            } catch (err) {
+              console.error(err);
+            }
+          }
 
-          if (name === 'workspaceChanged') {
-            for (const listener of serverListeners.get('workspaceUpdate') ?? [])
-              listener(pushPayload);
+          if (name === 'appStateChanged') {
+            for (const listener of Array.from(
+              serverListeners.get('workspaceUpdate') ?? [],
+            )) {
+              try {
+                listener(pushPayload);
+              } catch (err) {
+                console.error(err);
+              }
+            }
+          }
+
+          if (name === 'event') {
+            for (const listener of Array.from(
+              serverListeners.get('eventBatch') ?? [],
+            )) {
+              try {
+                listener(pushPayload);
+              } catch (err) {
+                console.error(err);
+              }
+            }
           }
         },
       );
@@ -179,16 +215,16 @@ for (const [name, channel] of Object.entries(invokeChannels)) {
             : ipcRenderer.invoke(channel, ...args);
 }
 
-const workspace = workspaceClient(cursor =>
-  (api.getWorkspaceChanges as (c: unknown) => Promise<never>)(cursor),
+const appState = appStateClient(cursor =>
+  (api.getAppStateChanges as (c: unknown) => Promise<never>)(cursor),
 );
 
-api.getWorkspace = () => workspace.get();
+api.getAppState = () => appState.get();
 
-// Forward raw WorkspaceUpdate deltas across contextBridge so the renderer can apply them in its own V8 world
+// Forward raw AppStateUpdate deltas across contextBridge so the renderer can apply them in its own V8 world
 // without structured-cloning the full Workspace on every push.
-api.onWorkspaceUpdate = (listener: Listener) => {
-  const channel = pushChannels.workspaceChanged;
+api.onAppStateUpdate = (listener: Listener) => {
+  const channel = pushChannels.appStateChanged;
   const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
   ipcRenderer.on(channel, handler);
   let fromServer = serverListeners.get('workspaceUpdate');
@@ -199,6 +235,22 @@ api.onWorkspaceUpdate = (listener: Listener) => {
   return () => {
     ipcRenderer.removeListener(channel, handler);
     serverListeners.get('workspaceUpdate')?.delete(listener);
+  };
+};
+
+// Forward raw CoreEvent[] batches across contextBridge once per 16ms frame so the renderer fans out in its own V8
+// world instead of crossing contextBridge N * listeners times.
+api.onEventBatch = (listener: Listener) => {
+  const channel = pushChannels.event;
+  const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  let fromServer = serverListeners.get('eventBatch');
+  if (!fromServer) serverListeners.set('eventBatch', (fromServer = new Set()));
+  fromServer.add(listener);
+
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+    serverListeners.get('eventBatch')?.delete(listener);
   };
 };
 

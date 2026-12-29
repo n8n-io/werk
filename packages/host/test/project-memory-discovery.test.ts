@@ -34,7 +34,7 @@ const talk = (user: string, answer: string) => [
 function fixture(
   opts: {more?: object[]; events?: Record<string, object[]>} = {},
 ) {
-  const base = {projectId: 'p', workspaceGroupId: 'g', title: 'Planning'};
+  const base = {workspaceId: 'p', workspaceGroupId: 'g', title: 'Planning'};
   const threads: Record<string, unknown>[] = [
     {...base, id: 'old', title: 'Old plan', updatedAt: 10},
     {...base, id: 'new', title: 'New plan', updatedAt: 30},
@@ -46,28 +46,14 @@ function fixture(
       worktreeId: 'tree',
       workspaceGroupId: undefined,
     },
-    {
-      ...base,
-      id: 'orch',
-      title: 'Orchestrator',
-      updatedAt: 5,
-      orchestratorGroupId: 'g',
-    },
+    {...base, id: 'early', title: 'Early plan', updatedAt: 5},
     {...base, id: 'silent', title: 'Never answered', updatedAt: 40},
     // None of these may be read.
-    {...base, id: 'elsewhere', projectId: 'other', updatedAt: 50},
+    {...base, id: 'elsewhere', workspaceId: 'other', updatedAt: 50},
     {...base, id: 'other-group', workspaceGroupId: 'h', updatedAt: 50},
     {...base, id: 'other-tree', worktreeId: 'tree-h', updatedAt: 50},
-    {...base, id: 'other-orch', orchestratorGroupId: 'h', updatedAt: 50},
     {...base, id: 'no-project', workspaceGroupId: undefined, updatedAt: 50},
     {...base, id: 'archived', archivedAt: 1, updatedAt: 50},
-    {
-      ...base,
-      id: 'archived-orch',
-      orchestratorGroupId: 'g',
-      archivedAt: 1,
-      updatedAt: 50,
-    },
     {...base, id: 'private', privateTo: 'someone', updatedAt: 50},
     {...base, id: 'automation', automationId: 'job', updatedAt: 50},
     {...base, id: 'bot', fromBot: 'b', updatedAt: 50},
@@ -156,7 +142,7 @@ function fixture(
       return {memoryModel: model};
     },
     store: {
-      project: (id: string) => (id === 'p' ? project : undefined),
+      workspace: (id: string) => (id === 'p' ? project : undefined),
       thread: (id: string) => threads.find(t => t.id === id),
       get threads() {
         return threads;
@@ -255,7 +241,7 @@ function fixture(
     replies,
     entries,
     proposals,
-    scope: {kind: 'group', projectId: 'p', groupId: 'g'},
+    scope: {kind: 'group', workspaceId: 'p', groupId: 'g'},
     noModel: () => (model = undefined),
   };
 }
@@ -269,18 +255,18 @@ const facts = (...list: [string, string, string?][]): DiscoverResult => ({
   reversed: [],
 });
 
-test("only the project's visible threads and its Orchestrator are read, oldest first for the model", async () => {
+test("only the project's visible threads are read, oldest first for the model", async () => {
   const f = fixture();
   const result = await f.api.discoverProjectMemory('p', 'g');
 
   // Newest first, the unanswered one included in the reading but not in the review.
-  assert.deepEqual(f.reads, ['silent', 'new', 'tree', 'old', 'orch']);
+  assert.deepEqual(f.reads, ['silent', 'new', 'tree', 'old', 'early']);
   assert.equal(result.threads, 4);
   assert.equal(f.calls.length, 1);
   assert.deepEqual(
     f.calls[0]!.threads.map(t => [t.id, t.title]),
     [
-      ['t1', 'Orchestrator'],
+      ['t1', 'Early plan'],
       ['t2', 'Old plan'],
       ['t3', 'In a worktree'],
       ['t4', 'New plan'],
@@ -290,7 +276,7 @@ test("only the project's visible threads and its Orchestrator are read, oldest f
   assert.deepEqual(result.candidates, []);
   assert.deepEqual(f.pushes.at(-1), [
     'projectMemoryDiscoveryProgress',
-    {projectId: 'p', groupId: 'g', done: 4, total: 4},
+    {workspaceId: 'p', groupId: 'g', done: 4, total: 4},
   ]);
 
   assert.deepEqual(f.entries, []);
@@ -355,7 +341,7 @@ test('candidates carry their thread, and a reversal only by a later thread of th
 
 test('what memory has, what waits, what was dismissed and near copies are dropped', async () => {
   const f = fixture();
-  const other = {kind: 'group', projectId: 'p', groupId: 'h'};
+  const other = {kind: 'group', workspaceId: 'p', groupId: 'h'};
   const add = (text: string) => ({
     kind: 'add',
     fields: {text, confidence: 'inferred'},
@@ -436,7 +422,7 @@ test('what memory has, what waits, what was dismissed and near copies are droppe
 
 test('a long project is reviewed in bounded batches, with reversals carried across them', async () => {
   const more = Array.from({length: 40}, (_, i) => ({
-    projectId: 'p',
+    workspaceId: 'p',
     workspaceGroupId: 'g',
     id: `long-${i}`,
     title: `Long ${i}`,
@@ -505,7 +491,7 @@ test('a long project is reviewed in bounded batches, with reversals carried acro
 
 test('candidates are capped, and the review stops asking once it has enough', async () => {
   const more = Array.from({length: 12}, (_, i) => ({
-    projectId: 'p',
+    workspaceId: 'p',
     workspaceGroupId: 'g',
     id: `long-${i}`,
     title: `Long ${i}`,
@@ -691,7 +677,7 @@ test('saving keeps what the user picked, from threads still in the project, once
     {text: 'Rollbacks need a second approver.', threadId: 'tree'},
     {text: 'rollbacks need a second approver', threadId: 'old'},
     {text: 'We ship on fridays', threadId: 'old'},
-    {text: 'From the Orchestrator.', threadId: 'orch'},
+    {text: 'From the early plan.', threadId: 'early'},
     {text: 'From Beta.', threadId: 'other-group'},
     {text: 'From another workspace.', threadId: 'elsewhere'},
     {text: 'From an archived thread.', threadId: 'archived'},
@@ -711,7 +697,7 @@ test('saving keeps what the user picked, from threads still in the project, once
         'thread:tree',
         'agent',
       ],
-      ['From the Orchestrator.', f.scope, 'user', 'thread:orch', 'agent'],
+      ['From the early plan.', f.scope, 'user', 'thread:early', 'agent'],
     ],
   );
 

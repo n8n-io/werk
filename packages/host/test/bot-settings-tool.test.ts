@@ -25,7 +25,7 @@ function bot(
     access: {},
     policy: 'ask',
     routines: [],
-    projectId: `p-${id}`,
+    workspaceId: `p-${id}`,
     threadId: `t-${id}`,
     createdAt: 0,
     updatedAt: 0,
@@ -38,6 +38,7 @@ function world(
   intent?: object,
   now?: () => number,
   appEvents?: BotSettingsDeps['appEvents'],
+  projects: {id: string; name: string}[] = [{id: 'p1', name: 'rokura'}],
 ) {
   const saved: {id: string | null; input: BotInput}[] = [];
   const rebuilt: string[] = [];
@@ -68,7 +69,7 @@ function world(
     appEvents,
     knownModel: id => id === 'fast',
     rebuild: id => rebuilt.push(id),
-    projects: () => [{id: 'p1', name: 'rokura'}],
+    projects: () => projects,
     ...(now && {now}),
   };
 
@@ -693,6 +694,25 @@ test('adding a trigger preserves the existing subscription and rejects stale or 
   assert.equal(w.saved.length, 1);
 });
 
+test('app triggers approved after a restart are saved, unless they changed since the card was shown', async () => {
+  const me = bot('a', 'Helper', {mcpServers: ['linear'], triggers: [stored]});
+  const triggers = [existing, {...appTrigger, prompt: 'Notify me.'}];
+  const request = {action: 'update', triggers};
+  const gate = await world(me).approval(request);
+  assert.ok(gate);
+  // All that's left after a restart is what was saved.
+  const {proposal} = JSON.parse(JSON.stringify(gate.action)) as {
+    proposal: BotProposal;
+  };
+
+  const w = world(me);
+  me.triggers = [];
+  assert.equal((await w.run(request, proposal)).ok, false);
+  me.triggers = [stored];
+  assert.ok((await w.run(request, proposal)).ok);
+  assert.deepEqual(w.saved[0]?.input.triggers, triggers);
+});
+
 test('an unrelated stale approval cannot restore app subscriptions; Werk-only edits retain normal policy', async () => {
   const me = bot('a', 'Helper', {
     mcpServers: ['linear'],
@@ -846,4 +866,65 @@ test('delayed approval recomputes inMinutes from approval time and fails expired
   assert.equal(absResult.ok, false);
   assert.match(absResult.output ?? '', /in the past/);
   assert.equal(w.saved.length, 1);
+});
+
+test('workspaces are set by name or id, cleared with [], and unknown ones are refused', async () => {
+  const update = async (
+    w: ReturnType<typeof world>,
+    bot: string,
+    workspaces: string[],
+  ) => {
+    const input = {action: 'update', bot, workspaces};
+    const a = await w.approval(input);
+    assert.ok(
+      a && a.action.kind === 'app' && a.action.proposal.domain === 'bot',
+    );
+
+    return w.run(input, a.action.proposal);
+  };
+
+  const w = world();
+  const named = await update(w, 'Scout', ['Rokura', 'p1']);
+  assert.ok(named.ok, named.error);
+  assert.deepEqual(w.saved.at(-1)?.input.workspaces, ['p1']);
+
+  await assert.rejects(
+    update(w, 'Scout', ['nowhere']),
+    /no workspace called nowhere.*rokura/,
+  );
+
+  assert.equal(w.saved.length, 1);
+
+  const own = world(bot('s', 'Lead', {workspaces: ['p1']}));
+  const cleared = await update(own, 'Lead', []);
+  assert.ok(cleared.ok, cleared.error);
+  assert.deepEqual(own.saved.at(-1)?.input.workspaces ?? [], []);
+});
+
+test('workspaces that share a name are told apart by id', async () => {
+  const twins = [
+    {id: 'p1', name: 'Client'},
+    {id: 'p2', name: 'Client'},
+  ];
+
+  const w = world(
+    bot('s', 'Lead', {workspaces: ['p1']}),
+    undefined,
+    undefined,
+    undefined,
+    twins,
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', bot: 'Lead', workspaces: ['Client']}),
+    /More than one workspace is called Client.*p1, p2/,
+  );
+
+  const input = {action: 'update', bot: 'Lead', workspaces: ['p2']};
+  const a = await w.approval(input);
+  assert.ok(a && a.action.kind === 'app' && a.action.proposal.domain === 'bot');
+
+  const moved = await w.run(input, a.action.proposal);
+  assert.ok(moved.ok, moved.error);
+  assert.deepEqual(w.saved.at(-1)?.input.workspaces, ['p2']);
 });

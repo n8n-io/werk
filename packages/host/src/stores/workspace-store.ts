@@ -4,30 +4,31 @@ import {basename, join} from 'node:path';
 
 import type {AgentStore} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
-import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
   HookTrigger,
-  ProjectHook,
-  ProjectScript,
+  WorkspaceHook,
+  WorkspaceScript,
   UpdateHookInput,
   UpdateScriptInput,
 } from '@n8n-werk/protocol/host-api/scripts';
 import type {
-  Project,
+  Workspace,
   RepoIdentity,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
-import {ProjectNotFoundError} from '../dispatcher';
+import {isLive} from '../data/runs/run-rules';
+import type {ThreadRuns, ThreadWriter} from '../data/runs/thread-runs';
+import {ProjectNotFoundError, WorktreeNotFoundError} from '../dispatcher';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
-import type {JournalEntry} from '../threads/thread-recovery';
+import {closeTurn, type JournalEntry} from '../threads/thread-recovery';
 import type {TurnHistory} from '../threads/turn-history';
-import {ProjectRepo} from './workspace/project-repo';
 import {SelectionState} from './workspace/selection-state';
 import {type ThreadDirs, ThreadFiles} from './workspace/thread-files';
 import {
@@ -39,7 +40,7 @@ import type {ThreadLog} from './workspace/thread-log';
 import type {
   History,
   StoredCloud,
-  StoredProject,
+  StoredWorkspace,
   ThreadData,
   ThreadMeta,
   ThreadRunOptions,
@@ -47,11 +48,12 @@ import type {
   WorktreeSource,
 } from './workspace/types';
 import {WorkspaceRecords} from './workspace/workspace-records';
+import {WorkspaceRepo} from './workspace/workspace-repo';
 
 export type {
   History,
   StoredCloud,
-  StoredProject,
+  StoredWorkspace,
   ThreadData,
   ThreadMeta,
   ThreadRunOptions,
@@ -59,12 +61,12 @@ export type {
 } from './workspace/types';
 
 /**
- * The host's workspace: projects (ProjectRepo), thread metadata (ThreadIndex) and what's open (SelectionState), kept
+ * The host's workspace: projects (WorkspaceRepo), thread metadata (ThreadIndex) and what's open (SelectionState), kept
  * together in workspace.json, and each thread's own files (ThreadFiles). Its methods are the operations that span them.
  */
 export class WorkspaceStore {
   readonly file: WorkspaceRecords;
-  readonly projectRepo: ProjectRepo;
+  readonly workspaceRepo: WorkspaceRepo;
   readonly threadIndex: ThreadIndex;
   readonly selection: SelectionState;
   readonly files: ThreadFiles;
@@ -87,13 +89,13 @@ export class WorkspaceStore {
     defaultPlacement?: 'local' | 'cloud',
   ) {
     this.file = file;
-    this.projectRepo = new ProjectRepo(this.file);
+    this.workspaceRepo = new WorkspaceRepo(this.file);
     this.threadIndex = new ThreadIndex(this.file);
     this.selection = new SelectionState(this.file, defaultPlacement);
     this.file.onReload = () => this.selection.check();
 
     if (!this.file.exists && legacyWorkspace) {
-      this.projectRepo.create({
+      this.workspaceRepo.create({
         name: basename(legacyWorkspace),
         sources: [{kind: 'folder', path: legacyWorkspace}],
       });
@@ -112,6 +114,7 @@ export class WorkspaceStore {
       records?: WorkspaceRecords;
       threadLog?: ThreadLog;
       defaultPlacement?: 'local' | 'cloud';
+      prefetchedJournalIds?: readonly string[] | null;
     } = {},
   ): Promise<WorkspaceStore> {
     const file = backends.records ?? (await WorkspaceRecords.inFolder(dataDir));
@@ -124,17 +127,27 @@ export class WorkspaceStore {
       backends.defaultPlacement,
     );
 
-    // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
+    // Cut off in an app from before logs: a turn that finished there left no journal.
     const interruptedIds = new Set<string>();
     const clearInterruptedIds = new Set<string>();
 
     // When the backend can list journaled threads in one query, skip N+1 per-thread journal checks for clean threads.
-    const journaled = files.log.journalIds
-      ? new Set(await files.log.journalIds())
-      : null;
+    const journaled =
+      backends.prefetchedJournalIds !== undefined
+        ? backends.prefetchedJournalIds
+          ? new Set(backends.prefetchedJournalIds)
+          : null
+        : files.log.journalIds
+          ? new Set(await files.log.journalIds())
+          : null;
+
+    // How these ended isn't settled yet; whoever picks them up says so.
+    const open = new Set((await files.log.runs.open()).map(r => r.id));
 
     await Promise.all(
       store.threads.map(async t => {
+        if (open.has(t.id)) return;
+
         if (journaled && !journaled.has(t.id)) {
           if (t.interrupted && !(await files.lastTurnInterrupted(t.id))) {
             clearInterruptedIds.add(t.id);
@@ -171,16 +184,16 @@ export class WorkspaceStore {
     return this.file.store.epoch;
   }
 
-  get projects(): readonly StoredProject[] {
-    return this.projectRepo.all;
+  get workspaces(): readonly StoredWorkspace[] {
+    return this.workspaceRepo.all;
   }
 
   get threads(): readonly ThreadMeta[] {
     return this.threadIndex.all;
   }
 
-  get activeProjectId(): string | null {
-    return this.selection.projectId;
+  get activeWorkspaceId(): string | null {
+    return this.selection.workspaceId;
   }
 
   get activeThreadId(): string | null {
@@ -220,72 +233,71 @@ export class WorkspaceStore {
       : this.selection.draftPlacement;
   }
 
-  project(id: string | null): StoredProject | undefined {
-    return this.projectRepo.get(id);
+  workspace(id: string | null): StoredWorkspace | undefined {
+    return this.workspaceRepo.get(id);
   }
 
   thread(id: string | null): ThreadMeta | undefined {
     return this.threadIndex.get(id);
   }
 
-  toPublicProject(p: StoredProject): Project {
-    return this.projectRepo.toPublic(p);
+  toPublicWorkspace(p: StoredWorkspace): Workspace {
+    return this.workspaceRepo.toPublic(p);
   }
 
   updateCloud(
-    projectId: string,
+    workspaceId: string,
     patch: Partial<StoredCloud> | null,
   ): StoredCloud | undefined {
-    return this.projectRepo.updateCloud(projectId, patch);
+    return this.workspaceRepo.updateCloud(workspaceId, patch);
   }
 
   /** The folders a thread, or a blank thread of the project, works in: the worktree's copies of git folders, if it has one. */
   mounts(
-    projectId: string,
+    workspaceId: string,
     threadId: string | null,
   ): {name: string; path: string}[] {
-    const project = this.project(projectId);
+    const project = this.workspace(workspaceId);
     if (!project) return [];
     // A cloud thread's folders are on its machine, not on this computer.
-    if (
-      this.placement(threadId) === 'cloud' ||
-      this.thread(threadId)?.orchestratorGroupId
-    )
-      return [];
+    if (this.placement(threadId) === 'cloud') return [];
 
-    return sandboxMounts(project.sources, this.worktreeOf(projectId, threadId));
+    return sandboxMounts(
+      project.sources,
+      this.worktreeOf(workspaceId, threadId),
+    );
   }
 
   /** A checkout's folders, whether or not a thread works in it: the worktree's copies of git folders, if it is one. */
   checkoutMounts(place: {
-    projectId: string;
+    workspaceId: string;
     worktreeId: string | null;
   }): {name: string; path: string}[] {
-    const project = this.project(place.projectId);
+    const project = this.workspace(place.workspaceId);
     if (!project) throw new ProjectNotFoundError();
     const worktree = place.worktreeId
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }
 
   /** The worktree a thread, or the project's blank thread (null), works in; undefined for Local or Cloud's checkout. */
   worktreeOf(
-    projectId: string,
+    workspaceId: string,
     threadId: string | null,
   ): StoredWorktree | undefined {
     const worktreeId = threadId
       ? (this.thread(threadId)?.worktreeId ?? null)
       : this.selection.draftWorktreeId;
 
-    return this.projectRepo.worktree(projectId, worktreeId);
+    return this.workspaceRepo.worktree(workspaceId, worktreeId);
   }
 
   setActive(
-    projectId: string | null,
+    workspaceId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = 'local',
@@ -293,7 +305,7 @@ export class WorkspaceStore {
     groupId?: string,
   ): void {
     this.selection.set(
-      projectId,
+      workspaceId,
       threadId,
       worktreeId,
       placement,
@@ -303,13 +315,13 @@ export class WorkspaceStore {
   }
 
   /** Opens a project's Overview: no thread open, and no blank one. */
-  setOverview(projectId: string): void {
-    this.selection.setOverview(projectId);
+  setOverview(workspaceId: string): void {
+    this.selection.setOverview(workspaceId);
   }
 
   /** Opens a project's Board: no thread open, and no blank one. */
-  setBoard(projectId: string): void {
-    this.selection.setBoard(projectId);
+  setBoard(workspaceId: string): void {
+    this.selection.setBoard(workspaceId);
   }
 
   /** Coalesces multiple mutations into a single commit; see `DataStore.batch`. */
@@ -321,37 +333,37 @@ export class WorkspaceStore {
   }
 
   addWorktree(
-    projectId: string,
+    workspaceId: string,
     worktree: StoredWorktree,
     source: WorktreeSource = 'user',
   ): void {
-    this.projectRepo.addWorktree(projectId, worktree);
+    this.workspaceRepo.addWorktree(workspaceId, worktree);
     this.onWorktreeAdded?.(worktree, source);
   }
 
   updateWorktreeRepos(
-    projectId: string,
+    workspaceId: string,
     worktreeId: string,
     repos: StoredWorktree['repos'],
   ): void {
-    this.projectRepo.updateWorktreeRepos(projectId, worktreeId, repos);
+    this.workspaceRepo.updateWorktreeRepos(workspaceId, worktreeId, repos);
   }
 
-  renameWorktree(projectId: string, worktreeId: string, name: string): void {
-    this.projectRepo.renameWorktree(projectId, worktreeId, name);
+  renameWorktree(workspaceId: string, worktreeId: string, name: string): void {
+    this.workspaceRepo.renameWorktree(workspaceId, worktreeId, name);
   }
 
-  reorderWorktrees(projectId: string, worktreeIds: readonly string[]): void {
-    this.projectRepo.reorderWorktrees(projectId, worktreeIds);
+  reorderWorktrees(workspaceId: string, worktreeIds: readonly string[]): void {
+    this.workspaceRepo.reorderWorktrees(workspaceId, worktreeIds);
   }
 
-  markWorktreeBoardManaged(projectId: string, worktreeId: string): void {
-    this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
+  markWorktreeBoardManaged(workspaceId: string, worktreeId: string): void {
+    this.workspaceRepo.markWorktreeBoardManaged(workspaceId, worktreeId);
   }
 
   /** Resolve Default to an omitted membership, and reject foreign project ids. */
-  threadGroup(projectId: string, groupId: string): string | undefined {
-    const project = this.project(projectId);
+  threadGroup(workspaceId: string, groupId: string): string | undefined {
+    const project = this.workspace(workspaceId);
     if (!project) throw new Error('Workspace not found.');
     if (groupId === 'default') return undefined;
     if (!project.groups?.some(g => g.id === groupId))
@@ -361,71 +373,58 @@ export class WorkspaceStore {
   }
 
   moveThreadToGroup(
-    projectId: string,
+    workspaceId: string,
     groupId: string,
     threadId: string,
   ): void {
     this.file.refresh();
-    const target = this.threadGroup(projectId, groupId);
+    const target = this.threadGroup(workspaceId, groupId);
     const thread = this.thread(threadId);
-    if (!thread || thread.projectId !== projectId)
+    if (!thread || thread.workspaceId !== workspaceId)
       throw new Error('Thread not found in this workspace.');
-    if (thread.worktreeId || thread.orchestratorGroupId)
-      throw new Error(
-        'Cannot move a worktree thread or orchestrator independently.',
-      );
+    if (thread.worktreeId)
+      throw new Error('Cannot move a worktree thread independently.');
     if (target) thread.workspaceGroupId = target;
     else delete thread.workspaceGroupId;
     this.file.save({kind: 'threads', ids: [threadId]});
   }
 
   moveWorktreesToGroup(
-    projectId: string,
+    workspaceId: string,
     groupId: string,
     worktreeIds: string[],
   ): void {
-    this.projectRepo.moveWorktreesToGroup(projectId, groupId, worktreeIds);
+    this.workspaceRepo.moveWorktreesToGroup(workspaceId, groupId, worktreeIds);
   }
 
-  deleteWorkspaceGroup(projectId: string, groupId: string): string[] {
-    const threads = this.threadIndex.inProject(projectId);
-    const ids = threads
-      .filter(t => t.orchestratorGroupId === groupId)
-      .map(t => t.id);
+  reorderWorkspaceGroups(
+    workspaceId: string,
+    groupIds: readonly string[],
+  ): void {
+    this.workspaceRepo.reorderWorkspaceGroups(workspaceId, groupIds);
+  }
+
+  /** Deletes a named project; its threads and worktrees go back to No project. */
+  deleteWorkspaceGroup(workspaceId: string, groupId: string): void {
+    const threads = this.threadIndex.inProject(workspaceId);
 
     this.batch(() => {
-      this.projectRepo.deleteWorkspaceGroup(projectId, groupId);
+      this.workspaceRepo.deleteWorkspaceGroup(workspaceId, groupId);
 
       for (const thread of threads) {
         if (thread.workspaceGroupId === groupId) delete thread.workspaceGroupId;
       }
 
       this.selection.check();
-
-      // Retain the marker: history must never become an ordinary Local thread.
-      if (ids.length) {
-        for (const id of ids) this.selection.closeThread(id);
-        this.updateThreads(ids, {archivedAt: Date.now()});
-      }
     });
-
-    return ids;
   }
 
-  setProjectOrchestration(
-    projectId: string,
-    groupId: string,
-    settings: NonNullable<WorkspaceGroup['orchestration']>,
-  ): void {
-    this.projectRepo.setProjectOrchestration(projectId, groupId, settings);
+  saveWorkspaceGroup(workspaceId: string, group: WorkspaceGroup): void {
+    this.workspaceRepo.saveWorkspaceGroup(workspaceId, group);
   }
 
-  saveWorkspaceGroup(projectId: string, group: WorkspaceGroup): void {
-    this.projectRepo.saveWorkspaceGroup(projectId, group);
-  }
-
-  updateBoard(projectId: string, board: StoredProject['board']): void {
-    this.projectRepo.updateBoard(projectId, board);
+  updateBoard(workspaceId: string, board: StoredWorkspace['board']): void {
+    this.workspaceRepo.updateBoard(workspaceId, board);
   }
 
   setThreadBoard(threadId: string, board: ThreadMeta['board']): void {
@@ -433,9 +432,9 @@ export class WorkspaceStore {
   }
 
   /** Forgets a worktree; its threads move to Local. */
-  removeWorktree(projectId: string, worktreeId: string): void {
+  removeWorktree(workspaceId: string, worktreeId: string): void {
     this.file.refresh();
-    if (!this.projectRepo.forgetWorktree(projectId, worktreeId)) return;
+    if (!this.workspaceRepo.forgetWorktree(workspaceId, worktreeId)) return;
     this.threadIndex.leaveWorktree(worktreeId);
     this.selection.check();
     this.file.save();
@@ -449,104 +448,113 @@ export class WorkspaceStore {
   }
 
   /** Moves a thread to another project, working in its main checkout; callers tell the windows. */
-  setThreadProject(threadId: string, projectId: string): void {
-    this.threadIndex.setProject(threadId, projectId);
+  setThreadWorkspace(threadId: string, workspaceId: string): void {
+    this.threadIndex.setProject(threadId, workspaceId);
   }
 
-  createProject(input: ProjectInput, opts?: {botId?: string}): StoredProject {
-    return this.projectRepo.create(input, opts);
+  createWorkspace(
+    input: WorkspaceInput,
+    opts?: {botId?: string},
+  ): StoredWorkspace {
+    return this.workspaceRepo.create(input, opts);
   }
 
-  setProjectBotId(id: string, botId: string): boolean {
-    return this.projectRepo.setBotId(id, botId);
+  setWorkspaceBotId(id: string, botId: string): boolean {
+    return this.workspaceRepo.setBotId(id, botId);
   }
 
   /** An account project's folder for `remote` that has no place on this host yet. */
   unboundFolder(
     remote: string,
-  ): {projectId: string; sourceId: string} | undefined {
-    return this.projectRepo.unboundFolder(remote);
+  ): {workspaceId: string; sourceId: string} | undefined {
+    return this.workspaceRepo.unboundFolder(remote);
   }
 
-  bindFolder(projectId: string, sourceId: string, path: string): void {
-    this.projectRepo.bindFolder(projectId, sourceId, path);
+  bindFolder(workspaceId: string, sourceId: string, path: string): void {
+    this.workspaceRepo.bindFolder(workspaceId, sourceId, path);
   }
 
-  updateProject(id: string, input: ProjectInput): boolean {
-    return this.projectRepo.update(id, input);
+  updateWorkspace(id: string, input: WorkspaceInput): boolean {
+    return this.workspaceRepo.update(id, input);
   }
 
-  addProjectScript(projectId: string, input: CreateScriptInput): ProjectScript {
-    return this.projectRepo.addScript(projectId, input);
+  addWorkspaceScript(
+    workspaceId: string,
+    input: CreateScriptInput,
+  ): WorkspaceScript {
+    return this.workspaceRepo.addScript(workspaceId, input);
   }
 
-  updateProjectScript(
-    projectId: string,
+  updateWorkspaceScript(
+    workspaceId: string,
     input: UpdateScriptInput,
-  ): ProjectScript {
-    return this.projectRepo.updateScript(projectId, input);
+  ): WorkspaceScript {
+    return this.workspaceRepo.updateScript(workspaceId, input);
   }
 
-  removeProjectScript(projectId: string, scriptId: string): void {
-    this.projectRepo.removeScript(projectId, scriptId);
+  removeWorkspaceScript(workspaceId: string, scriptId: string): void {
+    this.workspaceRepo.removeScript(workspaceId, scriptId);
   }
 
-  addProjectHook(projectId: string, input: CreateHookInput): ProjectHook {
-    return this.projectRepo.addHook(projectId, input);
+  addWorkspaceHook(workspaceId: string, input: CreateHookInput): WorkspaceHook {
+    return this.workspaceRepo.addHook(workspaceId, input);
   }
 
-  updateProjectHook(projectId: string, input: UpdateHookInput): ProjectHook {
-    return this.projectRepo.updateHook(projectId, input);
+  updateWorkspaceHook(
+    workspaceId: string,
+    input: UpdateHookInput,
+  ): WorkspaceHook {
+    return this.workspaceRepo.updateHook(workspaceId, input);
   }
 
-  removeProjectHook(projectId: string, hookId: string): void {
-    this.projectRepo.removeHook(projectId, hookId);
+  removeWorkspaceHook(workspaceId: string, hookId: string): void {
+    this.workspaceRepo.removeHook(workspaceId, hookId);
   }
 
-  setProjectScripts(
-    projectId: string,
+  setWorkspaceScripts(
+    workspaceId: string,
     items: readonly {id?: string; name: string; command: string}[],
-  ): {scripts: ProjectScript[]; removedIds: string[]} {
-    return this.projectRepo.setScripts(projectId, items);
+  ): {scripts: WorkspaceScript[]; removedIds: string[]} {
+    return this.workspaceRepo.setScripts(workspaceId, items);
   }
 
-  setProjectHooks(
-    projectId: string,
+  setWorkspaceHooks(
+    workspaceId: string,
     items: readonly {
       id?: string;
       trigger: HookTrigger;
       command: string;
       enabled: boolean;
     }[],
-  ): {hooks: ProjectHook[]; removedIds: string[]} {
-    return this.projectRepo.setHooks(projectId, items);
+  ): {hooks: WorkspaceHook[]; removedIds: string[]} {
+    return this.workspaceRepo.setHooks(workspaceId, items);
   }
 
   setRepoIdentities(
-    projectId: string,
+    workspaceId: string,
     identities: ReadonlyMap<string, RepoIdentity | undefined>,
   ): void {
-    this.projectRepo.setRepoIdentities(projectId, identities);
+    this.workspaceRepo.setRepoIdentities(workspaceId, identities);
   }
 
-  moveProject(id: string, index: number): void {
-    this.projectRepo.move(id, index);
+  moveWorkspace(id: string, index: number): void {
+    this.workspaceRepo.move(id, index);
   }
 
   /** Deletes the project and its threads, returning the deleted thread IDs. */
-  deleteProject(id: string): string[] {
+  deleteWorkspace(id: string): string[] {
     this.file.refresh();
     const threadIds = this.threadIndex.inProject(id).map(t => t.id);
     for (const threadId of threadIds) this.deleteThread(threadId);
-    this.projectRepo.forget(id);
-    this.selection.closeProject(id);
+    this.workspaceRepo.forget(id);
+    this.selection.closeWorkspace(id);
     this.file.save();
 
     return threadIds;
   }
 
   createThread(
-    projectId: string,
+    workspaceId: string,
     firstMessage: string,
     modelId?: string,
     worktreeId?: string,
@@ -556,20 +564,18 @@ export class WorkspaceStore {
     const parent = run?.startedBy ? this.thread(run.startedBy) : undefined;
     const groupId =
       run?.workspaceGroupId ??
-      (!worktreeId && parent?.projectId === projectId
+      (!worktreeId && parent?.workspaceId === workspaceId
         ? parent.workspaceGroupId
         : undefined);
 
     if (groupId !== undefined) {
-      if (worktreeId || run?.orchestratorGroupId)
-        throw new Error(
-          'Cannot assign a worktree thread or orchestrator to a project.',
-        );
-      run = {...run, workspaceGroupId: this.threadGroup(projectId, groupId)};
+      if (worktreeId)
+        throw new Error('Cannot assign a worktree thread to a project.');
+      run = {...run, workspaceGroupId: this.threadGroup(workspaceId, groupId)};
     }
 
     const thread = this.threadIndex.create(
-      projectId,
+      workspaceId,
       firstMessage,
       modelId,
       worktreeId,
@@ -641,10 +647,6 @@ export class WorkspaceStore {
     this.file.refresh();
     const source = this.thread(sourceId);
     if (!source) throw new Error('Thread not found.');
-    if (source.orchestratorGroupId)
-      throw new Error(
-        'A project orchestrator cannot be forked into a checkout.',
-      );
     const id = randomUUID();
     const data = cut(id);
     const thread = this.threadIndex.fork(source, id, turns, title);
@@ -668,18 +670,15 @@ export class WorkspaceStore {
     const meta = this.thread(id);
 
     if (meta) {
-      for (const mount of this.mounts(meta.projectId, id))
+      for (const mount of this.mounts(meta.workspaceId, id))
         rmSync(threadPagesRoot(mount.path, id), {recursive: true, force: true});
     }
 
     // Its snapshots, kept in the repositories it worked in: the worktree's, or the project's own for Local.
-    const project =
-      meta && !meta.orchestratorGroupId
-        ? this.project(meta.projectId)
-        : undefined;
+    const project = meta ? this.workspace(meta.workspaceId) : undefined;
 
     const worktree = meta
-      ? this.projectRepo.worktree(meta.projectId, meta.worktreeId)
+      ? this.workspaceRepo.worktree(meta.workspaceId, meta.worktreeId)
       : undefined;
 
     const repoDirs = meta?.worktreeId
@@ -702,24 +701,24 @@ export class WorkspaceStore {
   }
 
   /**
-   * Adds a thread imported from someone's export, in `projectId`'s Local checkout, owned by this host, under a new id.
+   * Adds a thread imported from someone's export, in `workspaceId`'s Local checkout, owned by this host, under a new id.
    * `build` writes its files (attachments, subagents, turn history, the bundle's context) into the folders it's given
    * and returns the thread; it appears only once that's done, and when `build` throws nothing is left behind.
    */
   async importThread(
-    projectId: string,
+    workspaceId: string,
     build: (
       dirs: ThreadDirs & {id: string},
     ) => ImportedMeta & {data: ThreadData},
   ): Promise<ThreadMeta> {
     this.file.refresh();
-    if (!this.project(projectId)) throw new Error('Project not found.');
+    if (!this.workspace(workspaceId)) throw new Error('Project not found.');
     const id = randomUUID();
 
     try {
       const {data, ...input} = build({id, ...this.files.dirs(id)});
       // Listed first: saveThread only writes threads it knows.
-      const thread = this.threadIndex.addImported(projectId, id, input);
+      const thread = this.threadIndex.addImported(workspaceId, id, input);
       await this.saveThread(id, data);
       this.onCreated?.(thread, 'import');
 
@@ -732,8 +731,7 @@ export class WorkspaceStore {
   }
 
   /**
-   * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
-   * as they are (nothing is recovered), and its folders.
+   * Everything stored for a thread, for exporting it: its conversation, an open turn's steps included, and its folders.
    */
   async threadSources(
     id: string,
@@ -753,35 +751,20 @@ export class WorkspaceStore {
     return this.files.attachmentsDir(id);
   }
 
-  private prepareRecover(id: string): boolean {
-    this.file.refresh();
-    const thread = this.thread(id);
-    if (!thread) return false;
-    this.ensureOwner(thread);
-
-    return true;
-  }
-
+  /** The thread's conversation for reading; a turn that was cut off, and isn't waiting for an answer, reads as interrupted. */
   async loadThread(id: string): Promise<ThreadData> {
-    return this.files.load(
-      id,
-      data => this.saveThread(id, data),
-      () => this.prepareRecover(id),
-    );
+    const {history, events, open, run} = await this.files.load(id);
+    const goesOn =
+      run?.state === 'waiting' || (run !== null && isLive(run, Date.now()));
+
+    return open && !goesOn
+      ? closeTurn({history, events}, open.pending)
+      : {history, events};
   }
 
-  async loadThreadEvents(id: string): Promise<{
-    events: CoreEvent[];
-    history: History | null;
-    recovered: boolean;
-    version?: number;
-    size?: number;
-  }> {
-    return this.files.loadEvents(
-      id,
-      data => this.saveThread(id, data),
-      () => this.prepareRecover(id),
-    );
+  /** The thread as its log stands, to go on from; its history only when it has to be read anyway. */
+  openThread(id: string): ReturnType<ThreadFiles['loadEvents']> {
+    return this.files.loadEvents(id);
   }
 
   async loadThreadEventTail(
@@ -808,6 +791,13 @@ export class WorkspaceStore {
     omittedFinishedTurns: number;
   } | null> {
     return this.files.loadEventsBefore(id, beforeSeq, limit);
+  }
+
+  async loadThreadEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    return this.files.loadEventsBySeqs(id, seqs);
   }
 
   async peekEvents(id: string): Promise<CoreEvent[]> {
@@ -848,26 +838,34 @@ export class WorkspaceStore {
     return this.files.eventsVersion(id);
   }
 
-  /** Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in, so it can be cleared after. */
-  async saveThread(id: string, data: ThreadData): Promise<void> {
+  /**
+   * Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in. `writer` says
+   * why this process may: its run has the thread, or it saw the latest version.
+   */
+  async saveThread(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
     this.file.refresh();
     const thread = this.thread(id);
     if (!thread) return;
-    this.ensureOwner(thread);
-    await this.files.write(id, data);
-  }
-
-  /** Saves a running turn's progress, flushed to disk before it returns, when the thread is still listed. */
-  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    const thread = this.thread(id);
-    if (!thread) return;
-    this.ensureOwner(thread);
-    await this.files.appendJournal(id, entry);
+    if (!writer || !('owner' in writer)) this.ensureOwner(thread);
+    await this.files.write(id, data, writer);
   }
 
   /** This host's unique identifier, used for thread ownership and write leases. */
   get hostId(): string {
     return this.file.hostId;
+  }
+
+  /** Whether this host currently owns the thread (or no owner has been recorded yet) and may write/recover it. */
+  ownsThread(id: string): boolean {
+    const thread = this.thread(id);
+
+    return Boolean(
+      thread && (!thread.owner || thread.owner.hostId === this.file.hostId),
+    );
   }
 
   /**
@@ -895,23 +893,16 @@ export class WorkspaceStore {
       throw new NotThreadOwner(thread.id, owner);
   }
 
-  async clearJournal(id: string): Promise<void> {
-    await this.files.clearJournal(id);
+  /** Who runs each thread, and what waits for it. */
+  get runs(): ThreadRuns {
+    return this.files.log.runs;
   }
 
-  /** Acquires or renews an expiring write lease for this host on thread `id`. */
-  async acquireThreadLease(id: string, ttlMs: number): Promise<boolean> {
-    return this.files.acquireLease(id, this.file.hostId, ttlMs);
-  }
+  /** Whether another host runs the thread right now. */
+  async runsElsewhere(id: string): Promise<boolean> {
+    const host = await this.files.runningHost(id);
 
-  /** Releases this host's write lease on thread `id`. */
-  async releaseThreadLease(id: string): Promise<void> {
-    await this.files.releaseLease(id, this.file.hostId);
-  }
-
-  /** Current unexpired lease holder for `id`, or `null`. */
-  async threadLeaseOwner(id: string): Promise<string | null> {
-    return this.files.leaseOwner(id);
+    return host !== null && host !== this.file.hostId;
   }
 
   agentStore(threadId: string): AgentStore {

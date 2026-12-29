@@ -1,7 +1,7 @@
 import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
-  Project,
   Workspace,
+  AppState,
   WorkspaceGroup,
   LinearIssue,
   Worktree,
@@ -12,7 +12,6 @@ import {
   Copy,
   GitBranch,
   MessageSquare,
-  Network,
   Plus,
   ChevronRight,
   Folder,
@@ -75,8 +74,8 @@ import {useProjectLinear} from './use-project-linear';
 
 interface Props {
   todos: TodosState;
-  project: Project;
-  workspace: Workspace;
+  project: Workspace;
+  workspace: AppState;
   create: boolean;
 }
 
@@ -105,8 +104,8 @@ function failed(err: unknown) {
 // A saved folder (or cached sidebar status) can predate git init. Only a live
 // answer for this checkout can enable a direct start.
 function useProjectMode(
-  project: Project,
-  workspace: Workspace,
+  project: Workspace,
+  workspace: AppState,
   signature: string,
 ) {
   const candidate = isPlainProject(null, project);
@@ -351,18 +350,6 @@ function Details({
         )}
         {!all && group.id !== 'default' && (
           <div className="flex items-center gap-1">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void host
-                  .openProjectOrchestrator(project.id, group.id)
-                  .catch(failed)
-              }
-            >
-              <Network size={14} />
-              Orchestrator
-            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label="Project actions"
@@ -455,7 +442,7 @@ function Details({
             </TabsList>
             <TabsContent value="Overview" keepMounted className="space-y-5">
               <CatchUp
-                projectId={project.id}
+                workspaceId={project.id}
                 group={group}
                 threads={threads}
                 trees={trees}
@@ -471,7 +458,7 @@ function Details({
                   group.notes,
                   group.description,
                 ])}
-                projectId={project.id}
+                workspaceId={project.id}
                 group={group}
                 threads={threads}
               />
@@ -487,18 +474,9 @@ function Details({
                 <ProjectMemory
                   project={project}
                   group={group}
-                  projects={workspace.projects}
+                  projects={workspace.workspaces}
                   threads={workspace.threads}
-                  // Discovery reads the Orchestrator conversation too, which the thread list leaves out.
-                  threadCount={
-                    threads.length +
-                    workspace.threads.filter(
-                      t =>
-                        t.projectId === project.id &&
-                        t.orchestratorGroupId === group.id &&
-                        !t.archivedAt,
-                    ).length
-                  }
+                  threadCount={threads.length}
                 />
               </TabsContent>
             )}
@@ -537,7 +515,7 @@ function Details({
       )}
       {action === 'delete' && (
         <DeleteProject
-          projectId={project.id}
+          workspaceId={project.id}
           groupId={group.id}
           onClose={() => setAction(undefined)}
         />
@@ -587,7 +565,9 @@ function Details({
               )}
               <Button
                 onClick={() =>
-                  void host.newThread(project.id, active.id, active.placement)
+                  void host
+                    .newThread(project.id, active.id, active.placement)
+                    .catch(() => {})
                 }
               >
                 New thread
@@ -633,7 +613,7 @@ function ProjectForm({
   onClose,
   onCreated,
 }: {
-  project: Project;
+  project: Workspace;
   editing?: WorkspaceGroup;
   groups: WorkspaceGroup[];
   onClose: () => void;
@@ -744,7 +724,7 @@ function MoveWorktrees({
   trees,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   group: WorkspaceGroup;
   trees: Worktree[];
   onClose: () => void;
@@ -820,7 +800,7 @@ function StartWork({
   issue,
   onClose,
 }: {
-  project: Project;
+  project: Workspace;
   group: WorkspaceGroup;
   issue: LinearIssue | TodoItem;
   onClose: () => void;

@@ -6,6 +6,7 @@ import {
   generateThreadNames,
   generateThreadTitle,
   minimalReasoning,
+  modelInputs,
   resolveModel,
   streamBtwAnswer,
 } from '@n8n-werk/core';
@@ -19,21 +20,22 @@ import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
 import {CloudOffError} from '../cloud/cloud';
-import type {Handlers} from '../dispatcher';
+import {type Handlers, WorktreeNotFoundError} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
-import {isPastOrchestrator} from '../issues/project-members';
 import {requireProjects} from '../issues/projects-flag';
 import type {ThreadMeta} from '../stores/workspace-store';
+import {NEW_THREAD_TITLE, titleFrom} from '../stores/workspace/thread-index';
 import {smallThreadModel} from '../thread-model';
 import {destroyThread} from '../threads/archive-purge';
 import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
 import {
   attachmentImage,
   attachmentPreview,
+  attachmentReader,
   attachmentText,
   openAttachment,
   type PreparedAttachment,
@@ -70,7 +72,10 @@ type ThreadHandlers = Pick<
   | 'openBoard'
   | 'prefetchThread'
   | 'coverThread'
+  | 'setThreadLayout'
+  | 'ackPaneCommand'
   | 'renameThread'
+  | 'pinThread'
   | 'deleteThread'
   | 'forkThread'
   | 'rewindThread'
@@ -78,6 +83,7 @@ type ThreadHandlers = Pick<
   | 'getSession'
   | 'threadEventsSince'
   | 'getEarlierThreadEvents'
+  | 'getToolCallDetail'
   | 'searchThreads'
   | 'send'
   | 'sendMessage'
@@ -101,7 +107,7 @@ type ThreadHandlers = Pick<
   | 'getThreadContext'
   | 'getAgentTranscript'
   | 'getCodeGuide'
-  | 'listProjectArtifacts'
+  | 'listWorkspaceArtifacts'
   | 'getFileDiff'
   | 'getFileDiffs'
   | 'getGitState'
@@ -141,7 +147,7 @@ export function threadHandlers(
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
-   * - Refuses if another host currently holds an active turn lease (prevents split-brain writes).
+   * - Changes nothing while another host runs the thread: what's sent waits in its inbox for that host.
    * - Reclaims ownership for this host (both cloud and desktop), so desktop isn't locked out by NotThreadOwner
    *   after web/mobile messaged a thread.
    * - On a cloud-only host, promotes placement to 'cloud' and clears any local-only worktreeId so the turn runs
@@ -151,11 +157,7 @@ export function threadHandlers(
     const thread = store.thread(threadId);
     if (!thread) return;
 
-    const leaseOwner = await store.threadLeaseOwner(threadId).catch(() => null);
-
-    if (leaseOwner && leaseOwner !== store.hostId) {
-      throw new Error('This thread is currently running on another device.');
-    }
+    if (await store.runsElsewhere(threadId)) return;
 
     let changed = false;
 
@@ -169,12 +171,11 @@ export function threadHandlers(
       changed = true;
     }
 
-    requireOrchestratorProject(thread);
     if (store.claimThreadOwnership(threadId)) changed = true;
 
-    if (ctx.env.cloudOnly && !thread.orchestratorGroupId) {
+    if (ctx.env.cloudOnly) {
       const worktree = thread.worktreeId
-        ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
+        ? store.workspaceRepo.worktree(thread.workspaceId, thread.worktreeId)
         : undefined;
 
       const dropLocalWorktree =
@@ -233,32 +234,28 @@ export function threadHandlers(
   const atKey = (
     at:
       | string
-      | {projectId: string; worktreeId: string | null; placement?: string},
+      | {workspaceId: string; worktreeId: string | null; placement?: string},
   ) =>
     typeof at === 'string'
       ? `t:${at}`
-      : `c:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+      : `c:${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
   return {
-    newThread(projectId, worktreeId, placement, parentId, groupId) {
+    newThread(workspaceId, worktreeId, placement, parentId, groupId) {
       if (groupId !== undefined) {
         requireProjects(ctx);
         if (worktreeId)
           throw new Error('A worktree already determines the project.');
-        store.threadGroup(projectId, groupId);
+        store.threadGroup(workspaceId, groupId);
       }
 
       // A sub-thread works where its parent does, and starts linked to it once its first message is sent.
       if (parentId) {
         const parent = store.thread(parentId);
-        if (!parent || parent.projectId !== projectId)
+        if (!parent || parent.workspaceId !== workspaceId)
           throw new Error('Thread not found.');
         if (parent.archivedAt)
           throw new Error('Restore the thread to start a sub-thread of it.');
-        if (parent.orchestratorGroupId)
-          throw new Error(
-            'Ask the project orchestrator to start a child thread.',
-          );
         if (
           groupId !== undefined &&
           (parent.worktreeId ||
@@ -267,10 +264,10 @@ export function threadHandlers(
           throw new Error('A sub-thread inherits its parent’s project.');
         if (parent.startedBy) throw new Error('Sub-threads go one level deep.');
         if (ctx.cloudHidden(parent)) throw new CloudOffError();
-        if (ctx.bots.ofProject(projectId))
+        if (ctx.bots.ofWorkspace(workspaceId))
           throw new Error('A bot has just the one conversation.');
         ctx.activate(
-          projectId,
+          workspaceId,
           null,
           parent.worktreeId ?? null,
           parent.placement ?? 'local',
@@ -281,16 +278,16 @@ export function threadHandlers(
         return;
       }
 
-      const project = store.project(projectId);
+      const project = store.workspace(workspaceId);
       if (!project) throw new Error('Project not found.');
       // A bot's place keeps its one conversation.
-      if (ctx.bots.ofProject(projectId))
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       const rawWorktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
 
-      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      if (worktreeId && !rawWorktree) throw new WorktreeNotFoundError();
       // On a cloud-only host, drop a local-only worktreeId so starting a new cloud thread from a synced
       // local-worktree thread opens in the cloud checkout rather than failing on the local worktree.
       const worktree =
@@ -312,19 +309,26 @@ export function threadHandlers(
                 'Cloud threads need a cloud sandbox. Set one up in Settings.')
             : 'Threads on this host run in the cloud.',
         );
-      ctx.activate(projectId, null, effectiveWorktreeId, where, null, groupId);
+      ctx.activate(
+        workspaceId,
+        null,
+        effectiveWorktreeId,
+        where,
+        null,
+        groupId,
+      );
     },
 
-    createReviewThread(projectId, worktreeId, title) {
-      const project = store.project(projectId);
+    createReviewThread(workspaceId, worktreeId, title) {
+      const project = store.workspace(workspaceId);
       if (!project) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       const rawWorktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
 
-      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      if (worktreeId && !rawWorktree) throw new WorktreeNotFoundError();
       const worktree =
         ctx.env.cloudOnly && rawWorktree && rawWorktree.placement !== 'cloud'
           ? undefined
@@ -332,14 +336,16 @@ export function threadHandlers(
 
       const where = worktree
         ? (worktree.placement ?? 'local')
-        : ctx.env.cloudOnly
-          ? 'cloud'
-          : 'local';
+        : ctx.defaultPlacementFor
+          ? ctx.defaultPlacementFor(workspaceId)
+          : ctx.env.cloudOnly
+            ? 'cloud'
+            : 'local';
 
       if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
       const modelId = settings.modelFor(null)?.id;
       const thread = store.createThread(
-        projectId,
+        workspaceId,
         title?.trim() || 'Code review',
         modelId,
         worktree?.id,
@@ -348,7 +354,7 @@ export function threadHandlers(
       );
 
       ctx.broadcastWorkspace();
-      ctx.activate(projectId, thread.id);
+      ctx.activate(workspaceId, thread.id);
 
       return thread.id;
     },
@@ -356,26 +362,25 @@ export function threadHandlers(
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      requireOrchestratorProject(meta);
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
-      ctx.activate(meta.projectId, id);
+      ctx.activate(meta.workspaceId, id);
       scheduleTopicBackfill(id);
     },
 
-    openOverview(projectId) {
-      if (!store.project(projectId)) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+    openOverview(workspaceId) {
+      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
-      ctx.store.batch(() => store.setOverview(projectId));
+      ctx.store.batch(() => store.setOverview(workspaceId));
       ctx.broadcastWorkspace();
       void ctx.broadcastSession();
     },
 
-    openBoard(projectId) {
-      if (!store.project(projectId)) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+    openBoard(workspaceId) {
+      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
-      ctx.store.batch(() => store.setBoard(projectId));
+      ctx.store.batch(() => store.setBoard(workspaceId));
       ctx.broadcastWorkspace();
       void ctx.broadcastSession();
     },
@@ -389,10 +394,22 @@ export function threadHandlers(
     coverThread(covered) {
       ctx.coverThread(covered);
     },
+    setThreadLayout(threadId, layout) {
+      ctx.setThreadLayout(threadId, layout);
+    },
+    ackPaneCommand(ack) {
+      ctx.ackPaneCommand(ack);
+    },
 
     renameThread(id, title) {
       const trimmed = title.trim();
       if (trimmed) store.updateThread(id, {title: trimmed});
+      ctx.broadcastWorkspace();
+    },
+
+    pinThread(id, pinned) {
+      if (!store.thread(id)) throw new Error('Thread not found.');
+      store.updateThread(id, {pinned: pinned || undefined});
       ctx.broadcastWorkspace();
     },
 
@@ -407,14 +424,14 @@ export function threadHandlers(
       btwRuns.delete(id);
       run(destroyThread(ctx, id).then(() => undefined));
       if (wasActive)
-        ctx.activate(meta.projectId, null, meta.worktreeId, meta.placement);
+        ctx.activate(meta.workspaceId, null, meta.worktreeId, meta.placement);
       else ctx.broadcastWorkspace();
     },
 
     async forkThread(id, turns) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      if (ctx.bots.ofProject(meta.projectId))
+      if (ctx.bots.ofWorkspace(meta.workspaceId))
         throw new Error('A bot has just the one conversation.');
       const source = await ctx.threads.data(id);
       const {
@@ -426,7 +443,7 @@ export function threadHandlers(
       );
 
       ctx.threads.seedFork(fork.id, data, persist);
-      ctx.activate(fork.projectId, fork.id);
+      ctx.activate(fork.workspaceId, fork.id);
     },
 
     async rewindThread(id, turns, text) {
@@ -434,7 +451,7 @@ export function threadHandlers(
       if (!trimmed) throw new Error('Enter a message to resend.');
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      if (ctx.threads.running(id))
+      if (ctx.threads.busy(id))
         throw new Error('Wait for the agent to finish before editing.');
 
       await claim(id);
@@ -460,9 +477,23 @@ export function threadHandlers(
       store.updateThread(id, patch);
       ctx.broadcastWorkspace();
 
-      const message = {text: trimmed, attachments, edited: true as const};
+      // Only the user edits a message of theirs, so the text is their own.
+      const message = {
+        text: trimmed,
+        attachments,
+        edited: true as const,
+        typed: true as const,
+      };
+
       if (ctx.gitQueue.holds(id)) ctx.queue.add(id, message);
       else await ctx.startTurn(id, message);
+
+      ctx.trackMessageSent?.(id, {
+        delivery: 'edit',
+        typed: true,
+        edited: true,
+        hasAttachments: attachments.length > 0,
+      });
 
       if (turns > 0) void topicTracker.onMessageSent(id, trimmed);
     },
@@ -480,19 +511,12 @@ export function threadHandlers(
       for (const id of targets) {
         const meta = store.thread(id);
         if (!meta) continue;
-        // A bot's conversation and a project's orchestrator stay; ones archived before are let back.
-        if (archived && (ctx.bots.ofThread(id) || meta.orchestratorGroupId))
-          continue;
-        if (!archived) requireOrchestratorProject(meta);
-        if (!archived && isPastOrchestrator(store, meta))
-          throw new Error(
-            'The project’s Orchestrator has a newer conversation. This one stays archived.',
-          );
+        // A bot's conversation stays; one archived before is let back.
+        if (archived && ctx.bots.ofThread(id)) continue;
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {
-            const live = ctx.threads.liveSession(id);
-            if (live) run(live.handle({type: 'session.cancel'}));
+            run(ctx.tell(id, {type: 'session.cancel'}));
           }
 
           ctx.queue.clear(id);
@@ -515,10 +539,10 @@ export function threadHandlers(
                 leftActive,
               );
 
-        if (open) ctx.activate(open.projectId, open.id);
+        if (open) ctx.activate(open.workspaceId, open.id);
         else
           ctx.activate(
-            leftActive.projectId,
+            leftActive.workspaceId,
             null,
             leftActive.worktreeId,
             leftActive.placement,
@@ -558,6 +582,12 @@ export function threadHandlers(
       return earlierEventsPage(allEvents, beforeSeq, limit);
     },
 
+    async getToolCallDetail(threadId, seqs) {
+      if (!store.thread(threadId)) throw new Error('No such thread.');
+
+      return ctx.threads.getToolCallDetail(threadId, seqs);
+    },
+
     searchThreads(query, opts) {
       return searchThreadsView(ctx, query, opts);
     },
@@ -578,23 +608,19 @@ export function threadHandlers(
                 : 'approve',
           tool_name: ctx.approvalToolName(msg.requestId),
         });
-      } else if (
-        msg.type === 'session.cancel' &&
-        ctx.threads.running(threadId)
-      ) {
+      } else if (msg.type === 'session.cancel' && ctx.threads.busy(threadId)) {
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      const session = await ctx.threads.session(threadId);
-      run(session.handle(msg));
+      await ctx.tell(threadId, msg);
     },
 
-    async sendMessage({text, attachments, intent, freshWorktree}) {
+    async sendMessage({text, attachments, intent, freshWorktree, typed}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       // The guess at this message is used up (or wasn't it); one still coming back is stale.
       if (threadId) ctx.promptSuggestions.clear(threadId);
-      const projectId = store.activeProjectId;
+      const workspaceId = store.activeWorkspaceId;
       const draftWorktreeId = store.draftWorktreeId;
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
       const draftParentId = store.draftParentId;
@@ -606,30 +632,35 @@ export function threadHandlers(
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
-        if (!projectId) throw new Error('Create a project to start.');
-        ctx.runtime(projectId, null);
+        if (!workspaceId) throw new Error('Create a project to start.');
+        ctx.runtime(workspaceId, null);
         let worktreeId = draftWorktreeId ?? undefined;
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
-        if (
-          !worktreeId &&
-          freshWorktree &&
-          !intent &&
-          !draftParentId &&
-          !draftGroupId
-        ) {
+        if (!worktreeId && freshWorktree && !intent && !draftParentId) {
           worktreeId =
             (await worktrees.createForNewThread(
-              projectId,
+              workspaceId,
               placement,
               text,
               async () => {
-                const names = await suggestNames(text, projectId);
+                const names = await suggestNames(text, workspaceId);
                 modelTitle = names.title;
 
                 return names.slug ?? names.title;
               },
             )) ?? undefined;
+
+          // Drafted in a named project, which its worktree joins, unless the project was deleted meanwhile.
+          if (
+            worktreeId &&
+            store
+              .workspace(workspaceId)
+              ?.groups?.some(g => g.id === draftGroupId)
+          )
+            store.moveWorktreesToGroup(workspaceId, draftGroupId!, [
+              worktreeId,
+            ]);
         }
 
         const title =
@@ -642,14 +673,16 @@ export function threadHandlers(
         const modelId = settings.modelFor(null)?.id;
         // It keeps the settings it starts with, so changing them later in Settings only reaches new threads.
         threadId = store.createThread(
-          projectId,
+          workspaceId,
           title,
           modelId,
           worktreeId,
           placement,
           {
             ...threadOwnSettings(settings, modelId),
-            ...(draftGroupId && {workspaceGroupId: draftGroupId}),
+            // A thread in a worktree belongs to the worktree's project.
+            ...(draftGroupId &&
+              !worktreeId && {workspaceGroupId: draftGroupId}),
             // Drafted as a sub-thread: it's listed under its parent and links back to it.
             ...(draftParentId &&
               store.thread(draftParentId) && {startedBy: draftParentId}),
@@ -659,7 +692,7 @@ export function threadHandlers(
         ctx.threads.seedEmpty(threadId);
       }
 
-      if (ctx.threads.running(threadId))
+      if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
       let saved: Attachment[];
 
@@ -677,29 +710,74 @@ export function threadHandlers(
       if (created) {
         // Only switch to the new thread if the user is still on the blank draft they sent from; don't yank them back if they navigated away while a worktree was being created.
         const stillOnDraft =
-          store.activeProjectId === projectId &&
+          store.activeWorkspaceId === workspaceId &&
           !store.activeThreadId &&
           store.draftWorktreeId === draftWorktreeId &&
           store.draftParentId === draftParentId &&
           store.draftGroupId === draftGroupId;
 
-        if (stillOnDraft) ctx.activate(projectId, threadId);
+        if (stillOnDraft) ctx.activate(workspaceId, threadId);
         else ctx.broadcastWorkspace();
       } else {
         await claim(threadId);
       }
 
+      // A thread made empty (a new project's pinned one) is titled by its first message, as one made on send is.
+      const untitled =
+        !created &&
+        !intent &&
+        Boolean(text.trim()) &&
+        store.thread(threadId)?.title === NEW_THREAD_TITLE &&
+        !(await ctx.threads.peekEvents(threadId)).some(
+          e => e.type === 'turn.started',
+        );
+
+      if (untitled) {
+        store.updateThread(threadId, {title: titleFrom(text)});
+        ctx.broadcastWorkspace();
+      }
+
       // A git change waiting to run in the thread's place goes first; the message waits for it.
-      const message = {text, attachments: saved, ...(intent ? {intent} : {})};
-      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else await ctx.startTurn(threadId, message);
+      const message = {
+        text,
+        attachments: saved,
+        ...(intent ? {intent} : {}),
+        ...userTyped(typed, intent),
+      };
+
+      if (ctx.gitQueue.holds(threadId)) {
+        const queuedId = ctx.queue.add(threadId, {
+          ...message,
+          ...(created ? {telemetryIsNewThread: true} : {}),
+        });
+
+        if (queuedId) {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'queue',
+            intent,
+            typed: Boolean(typed && !intent),
+            isNewThread: created,
+            hasAttachments: saved.length > 0,
+          });
+        }
+      } else {
+        await ctx.startTurn(threadId, message);
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'send',
+          intent,
+          typed: Boolean(typed && !intent),
+          isNewThread: created,
+          hasAttachments: saved.length > 0,
+        });
+      }
 
       if (!intent && ctx.bots?.ofThread(threadId)) {
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
       }
 
       if (created && modelTitle) topicTracker.onRetitled(threadId, modelTitle);
-      else if (created && text.trim()) void retitle(threadId, text);
+      else if ((created || untitled) && text.trim())
+        void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
 
@@ -712,6 +790,7 @@ export function threadHandlers(
       intent,
       mode: requestedMode,
       threadId: targetThreadId,
+      typed,
     }) {
       const threadId = targetThreadId ?? store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
@@ -729,6 +808,7 @@ export function threadHandlers(
         text,
         attachments: saved,
         ...(intent ? {intent} : {}),
+        ...userTyped(typed, intent),
       });
 
       // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
@@ -738,20 +818,32 @@ export function threadHandlers(
         requestedMode ??
         (ctx.bots.ofThread(threadId) ? 'steer' : settings.messageWhileRunning);
 
-      if (id && mode === 'steer') ctx.queue.steer(threadId, id);
-      else if (id && mode === 'interrupt') {
-        if (ctx.threads.running(threadId)) {
-          ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
+      if (id) {
+        let delivery: 'queue' | 'steer' | 'interrupt' | 'send' = 'queue';
+
+        if (mode === 'steer') {
+          delivery = ctx.queue.steer(threadId, id);
+        } else if (mode === 'interrupt') {
+          if (ctx.threads.busy(threadId)) {
+            ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
+          }
+
+          delivery = ctx.queue.sendNow(threadId, id);
         }
 
-        ctx.queue.sendNow(threadId, id);
+        ctx.trackMessageSent?.(threadId, {
+          delivery,
+          intent,
+          typed: Boolean(typed && !intent),
+          hasAttachments: saved.length > 0,
+        });
       }
     },
 
     queuedMessage(threadId, id, action) {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (action === 'send') {
-        if (ctx.threads.running(threadId)) {
+        if (ctx.threads.busy(threadId)) {
           ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
         }
 
@@ -794,12 +886,17 @@ export function threadHandlers(
         {
           feature: 'btw',
           threadId,
-          projectId: meta.projectId,
+          workspaceId: meta.workspaceId,
           ...(bot ? {botId: bot.id} : {}),
         },
       );
 
       const history = await ctx.threads.peekHistory(threadId);
+
+      ctx.trackMessageSent?.(threadId, {
+        delivery: 'btw',
+        typed: true,
+      });
 
       // Yield a microtask before streaming so the caller receives the returned `id` before any `btwEvent` arrives.
       queueMicrotask(() => {
@@ -811,6 +908,9 @@ export function threadHandlers(
           cacheKey: threadId,
           history,
           question,
+          readAttachment: attachmentReader(store.attachmentsDir(threadId)),
+          maxImages: settings.maxImages,
+          modelInputs: modelInputs(ctx.catalog, config),
           abortSignal: ac.signal,
           onDelta: text => {
             if (ac.signal.aborted) return;
@@ -858,31 +958,50 @@ export function threadHandlers(
                 : 'approve',
           tool_name: ctx.approvalToolName(msg.requestId),
         });
-      } else if (
-        msg.type === 'session.cancel' &&
-        ctx.threads.running(threadId)
-      ) {
+      } else if (msg.type === 'session.cancel' && ctx.threads.busy(threadId)) {
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      const session = await ctx.threads.session(threadId);
-      run(session.handle(msg));
+      await ctx.tell(threadId, msg);
     },
 
-    async messageThread(threadId, {text, attachments, intent}) {
+    async messageThread(threadId, {text, attachments, intent, typed, source}) {
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
-      if (ctx.threads.running(threadId))
+      if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
       const message = {
         text,
         attachments: saveAttachments(threadId, prepared),
         ...(intent ? {intent} : {}),
+        ...userTyped(typed, intent),
+        ...(source ? {telemetrySource: source} : {}),
       };
 
       await claim(threadId);
-      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else await ctx.startTurn(threadId, message);
+
+      if (ctx.gitQueue.holds(threadId)) {
+        const queuedId = ctx.queue.add(threadId, message);
+
+        if (queuedId) {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'queue',
+            intent,
+            typed: Boolean(typed && !intent),
+            explicitSource: source,
+            hasAttachments: message.attachments.length > 0,
+          });
+        }
+      } else {
+        await ctx.startTurn(threadId, message);
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'send',
+          intent,
+          typed: Boolean(typed && !intent),
+          explicitSource: source,
+          hasAttachments: message.attachments.length > 0,
+        });
+      }
 
       if (!intent && ctx.bots?.ofThread(threadId)) {
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
@@ -892,7 +1011,7 @@ export function threadHandlers(
     },
 
     async startThread({
-      projectId,
+      workspaceId,
       id,
       text,
       attachments,
@@ -905,14 +1024,19 @@ export function threadHandlers(
       autoTitle,
       observeOnFinish,
     }) {
-      if (!store.project(projectId)) throw new Error('Project not found.');
-      if (ctx.bots.ofProject(projectId))
+      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       if (id && store.thread(id))
         throw new Error('That thread already exists.');
       const prepared = await prepareAttachments(attachments);
-      const placement = ctx.env.cloudOnly ? 'cloud' : 'local';
-      ctx.runtime(projectId, null);
+      const placement = ctx.defaultPlacementFor
+        ? ctx.defaultPlacementFor(workspaceId)
+        : ctx.env.cloudOnly
+          ? 'cloud'
+          : 'local';
+
+      ctx.runtime(workspaceId, null, [], undefined, placement);
       // The app's model, effort and context window unless asked for others, checked as a thread the agent starts is.
       const choice =
         model || effort || contextLimit !== undefined
@@ -926,7 +1050,7 @@ export function threadHandlers(
 
       const modelId = choice?.model.id ?? settings.modelFor(null)?.id;
       const threadId = store.createThread(
-        projectId,
+        workspaceId,
         text,
         modelId,
         undefined,
@@ -940,6 +1064,7 @@ export function threadHandlers(
           ...(policy && {policy}),
           ...(unattended && {unattended}),
           ...(id && {id}),
+          source: 'cli',
         },
       ).id;
 
@@ -959,9 +1084,35 @@ export function threadHandlers(
           ? {maxSteps, observeOnFinish}
           : undefined;
 
-      const message = {text, attachments: saved, firstTurn};
-      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else await ctx.startTurn(threadId, message);
+      const message = {
+        text,
+        attachments: saved,
+        firstTurn,
+        telemetrySource: 'cli' as const,
+        telemetryIsNewThread: true,
+      };
+
+      if (ctx.gitQueue.holds(threadId)) {
+        const queuedId = ctx.queue.add(threadId, message);
+
+        if (queuedId) {
+          ctx.trackMessageSent?.(threadId, {
+            delivery: 'queue',
+            explicitSource: 'cli',
+            isNewThread: true,
+            hasAttachments: saved.length > 0,
+          });
+        }
+      } else {
+        await ctx.startTurn(threadId, message);
+        ctx.trackMessageSent?.(threadId, {
+          delivery: 'send',
+          explicitSource: 'cli',
+          isNewThread: true,
+          hasAttachments: saved.length > 0,
+        });
+      }
+
       if (autoTitle !== false && text.trim()) void retitle(threadId, text);
 
       return threadId;
@@ -984,10 +1135,11 @@ export function threadHandlers(
       return readCodeGuide(store.attachmentsDir(threadId), callId);
     },
 
-    async listProjectArtifacts(projectId, except) {
+    async listWorkspaceArtifacts(workspaceId, except) {
       const threads = store.threads
         .filter(
-          t => t.projectId === projectId && !t.archivedAt && t.id !== except,
+          t =>
+            t.workspaceId === workspaceId && !t.archivedAt && t.id !== except,
         )
         .toSorted((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, RECENT_THREADS);
@@ -1087,12 +1239,18 @@ export function threadHandlers(
     async watchCheckout(at) {
       // The folders threadGit works in; a cloud thread's are on its machine, so there's nothing here to watch.
       const meta = typeof at === 'string' ? store.thread(at) : undefined;
-      const folders =
-        typeof at !== 'string'
-          ? store.checkoutMounts(at)
-          : meta
-            ? store.mounts(meta.projectId, at)
-            : [];
+      let folders: {name: string; path: string}[] = [];
+
+      if (typeof at !== 'string') {
+        const project = store.workspace(at.workspaceId);
+        const hasWorktree =
+          !at.worktreeId ||
+          Boolean(project?.worktrees?.some(w => w.id === at.worktreeId));
+
+        if (project && hasWorktree) folders = store.checkoutMounts(at);
+      } else if (meta) {
+        folders = store.mounts(meta.workspaceId, at);
+      }
 
       await ctx.checkoutWatch.start(
         folders.map(f => ({name: f.name, abs: f.path})),
@@ -1107,7 +1265,7 @@ export function threadHandlers(
       const key =
         typeof at === 'string'
           ? at
-          : `${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+          : `${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
       const pr = await shareGitRead(`branchPr:${key}`, () =>
         threadGit(at).branchPr(),
@@ -1203,18 +1361,26 @@ export function threadHandlers(
   };
 
   /**
+   * The mark of a message the user wrote in the composer, which only the composer sets. One sent for an intent (a
+   * commit, a resume) is the app's own prompt whatever the client says.
+   */
+  function userTyped(typed: true | undefined, intent: unknown): {typed?: true} {
+    return typed && !intent ? {typed: true} : {};
+  }
+
+  /**
    * A title and a branch name for a new thread and its worktree, written by the small model in one call.
    * Best effort within a few seconds: both null (so the first words of the message are used) on any failure.
    */
   async function suggestNames(
     message: string,
-    projectId: string,
+    workspaceId: string,
   ): Promise<{title: string | null; slug: string | null}> {
     const none = {title: null, slug: null};
     if (!message.trim()) return none;
 
     try {
-      const small = smallThreadModel(ctx, undefined, projectId);
+      const small = smallThreadModel(ctx, undefined, workspaceId);
       if (!small) return none;
 
       return await generateThreadNames({
@@ -1284,27 +1450,14 @@ export function threadHandlers(
     return prepared.map(a => writeAttachment(dir, a));
   }
 
-  function requireOrchestratorProject(meta: ThreadMeta) {
-    if (!meta.orchestratorGroupId) return;
-    requireProjects(ctx);
-    if (
-      !store
-        .project(meta.projectId)
-        ?.groups?.some(g => g.id === meta.orchestratorGroupId)
-    )
-      throw new Error('The orchestrator’s project no longer exists.');
-  }
-
   /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
   async function otherThreads(at: Checkout): Promise<OtherThread[]> {
     const here = typeof at === 'string' ? store.thread(at) : at;
     if (!here) throw new Error('Thread not found.');
-    if ('orchestratorGroupId' in here && here.orchestratorGroupId) return [];
     const sameCheckout = (t: ThreadMeta) =>
-      !t.orchestratorGroupId &&
       t.id !== at &&
       !t.archivedAt &&
-      t.projectId === here.projectId &&
+      t.workspaceId === here.workspaceId &&
       t.worktreeId === here.worktreeId;
 
     return Promise.all(
@@ -1324,10 +1477,10 @@ export function threadHandlers(
     if (typeof at !== 'string') {
       if (ctx.env.cloudOnly || at.placement === 'cloud')
         return new CloudThreadGit(
-          ctx.cloud.sandbox(at.projectId, null),
+          ctx.cloud.sandbox(at.workspaceId, null),
           {
             locks: ctx.gitLocks,
-            projectId: at.projectId,
+            workspaceId: at.workspaceId,
           },
           () => ctx.cloud.gitToken,
         );
@@ -1342,22 +1495,20 @@ export function threadHandlers(
 
     const threadId = at;
     const meta = store.thread(threadId);
-    if (!meta || !store.project(meta.projectId))
+    if (!meta || !store.workspace(meta.workspaceId))
       throw new Error('Thread not found.');
-    if (meta.orchestratorGroupId)
-      throw new Error('A project orchestrator has no checkout.');
     if (ctx.isCloudThread(threadId))
       return new CloudThreadGit(
-        ctx.cloud.sandbox(meta.projectId, threadId),
+        ctx.cloud.sandbox(meta.workspaceId, threadId),
         {
           locks: ctx.gitLocks,
-          projectId: meta.projectId,
+          workspaceId: meta.workspaceId,
         },
         () => ctx.cloud.gitToken,
       );
 
     return new LocalThreadGit({
-      folders: store.mounts(meta.projectId, threadId),
+      folders: store.mounts(meta.workspaceId, threadId),
       events: () => ctx.threads.peekEvents(threadId),
       others: () => otherThreads(threadId),
       locks: ctx.gitLocks,

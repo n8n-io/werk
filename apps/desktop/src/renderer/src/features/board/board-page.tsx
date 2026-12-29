@@ -1,10 +1,10 @@
 import {
   type BoardStage,
-  projectBoardStages,
+  workspaceBoardStages,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
-  Project,
+  Workspace,
   ThreadSummary,
   Worktree,
 } from '@n8n-werk/protocol/host-api/types';
@@ -61,7 +61,7 @@ const BOARD_EVENTS = new Set([
 /** Bots that have at least one enabled trigger listening to this project + stage. */
 function botsForStage(
   bots: readonly Bot[],
-  projectId: string,
+  workspaceId: string,
   stageId: string,
 ): Bot[] {
   return bots.filter(bot =>
@@ -73,7 +73,7 @@ function botsForStage(
       )
         return false;
       const projects = t.when.match?.project;
-      if (projects?.length && !projects.includes(projectId)) return false;
+      if (projects?.length && !projects.includes(workspaceId)) return false;
       const stages = t.when.match?.stage;
       if (stages?.length && !stages.includes(stageId)) return false;
 
@@ -120,14 +120,14 @@ export function BoardPage({
   onOpenModelSettings,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   threads: ThreadSummary[];
   runningThreadIds?: ReadonlySet<string>;
   onOpenModelSettings?: () => void;
   onOpenThread: (threadId: string) => void;
 }) {
   const stages = useMemo(
-    () => projectBoardStages(project.board),
+    () => workspaceBoardStages(project.board),
     [project.board],
   );
 
@@ -225,7 +225,7 @@ export function BoardPage({
 
     try {
       await host.sendToBoard({
-        projectId: project.id,
+        workspaceId: project.id,
         title,
         ...(prompt && {prompt}),
         stageId: stages[0]!.id,
@@ -309,7 +309,7 @@ export function BoardPage({
 
   async function handleEnableBoard() {
     setError(null);
-    await host.enableBoard({projectId: project.id});
+    await host.enableBoard({workspaceId: project.id});
   }
 
   async function handleDeleteBoard() {
@@ -318,7 +318,7 @@ export function BoardPage({
     setError(null);
 
     try {
-      await host.deleteBoard({projectId: project.id});
+      await host.deleteBoard({workspaceId: project.id});
       setConfirmDeleteOpen(false);
       setEditingStageId(null);
       setSendBackCard(null);
@@ -333,7 +333,7 @@ export function BoardPage({
     const next = stages.map(s => (s.id === updated.id ? updated : s));
     setError(null);
     await host.updateBoardConfig({
-      projectId: project.id,
+      workspaceId: project.id,
       board: {
         ...project.board,
         stages: next,
@@ -520,7 +520,7 @@ export function BoardPage({
                     )}
                     <SlidersHorizontalIcon
                       size={12}
-                      className="ml-auto shrink-0 text-muted-soft opacity-0 transition-opacity group-hover:opacity-100"
+                      className="ml-auto shrink-0 text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                     />
                   </button>
 
@@ -603,7 +603,7 @@ export function BoardPage({
                               onClick={() => void handleRemove(card.id)}
                               disabled={isBusy}
                               title="Remove from board"
-                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink group-hover:opacity-100"
+                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                             >
                               <XIcon size={12} />
                             </button>
@@ -627,6 +627,7 @@ export function BoardPage({
 
                           <ModThreadBadges
                             threadId={card.id}
+                            workspaceId={project.id}
                             className="flex-wrap"
                           />
 
@@ -655,6 +656,7 @@ export function BoardPage({
                           {isSendingBack ? (
                             <div className="flex flex-col gap-1.5 pt-1">
                               <input
+                                dir="auto"
                                 type="text"
                                 autoFocus
                                 value={sendBackReason}
@@ -909,7 +911,7 @@ function BotActivityRow({
         type="button"
         disabled={!bot}
         onClick={() => bot && onOpenThread(bot.threadId)}
-        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default"
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-floor-hover hover:text-ink disabled:cursor-default"
       >
         {bot ? (
           <BotFace
@@ -942,7 +944,7 @@ function BotActivityRow({
         type="button"
         disabled={!bot}
         onClick={() => bot && onOpenThread(bot.threadId)}
-        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default"
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-floor-hover hover:text-ink disabled:cursor-default"
       >
         {bot ? (
           <BotFace
@@ -968,7 +970,7 @@ function BotActivityRow({
       type="button"
       disabled={!bot}
       onClick={() => bot && onOpenThread(bot.threadId)}
-      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors enabled:hover:bg-hairline-soft/60 hover:text-ink disabled:cursor-default"
+      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors enabled:hover:bg-floor-hover hover:text-ink disabled:cursor-default"
     >
       {bot ? (
         <BotFace face={bot.face} shape={bot.shape} size={14} seed={bot.name} />
@@ -1068,7 +1070,7 @@ function StageDrawer({
         <button
           type="button"
           onClick={onClose}
-          className="rounded p-1 text-muted-ink hover:bg-hairline-soft hover:text-ink"
+          className="rounded p-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
         >
           <XIcon size={14} />
         </button>
@@ -1087,6 +1089,7 @@ function StageDrawer({
             when it is done and calls werk_board.
           </p>
           <textarea
+            dir="auto"
             id="board-stage-prompt"
             rows={7}
             maxLength={4000}
@@ -1118,6 +1121,7 @@ function StageDrawer({
           {addingBot && (
             <div className="flex flex-col gap-2 rounded-[10px] border border-hairline bg-surface-card p-3">
               <input
+                dir="auto"
                 type="text"
                 autoFocus
                 maxLength={60}
@@ -1127,6 +1131,7 @@ function StageDrawer({
                 className="rounded-[7px] border border-hairline bg-surface px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
               />
               <textarea
+                dir="auto"
                 rows={3}
                 maxLength={4000}
                 value={botJob}

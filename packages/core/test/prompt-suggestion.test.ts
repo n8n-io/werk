@@ -84,6 +84,6 @@ test('text that only starts like JSON is still a guess', () => {
 test('the prompt suggestion instruction matches the expected wording', () => {
   assert.equal(
     PROMPT_SUGGESTION_INSTRUCTION,
-    'Do not call any tools and do not continue the task. Write the message the user is most likely to send you next, worded the way they write to you: a short, direct request of at most 20 words. Prefer a concrete next step that follows from your last reply. Reply with only that message, no quotes or preamble. Reply NO_PREDICTION only if the user has said they are done.',
+    "Write the message the user is most likely to type next, in their voice and worded the way they write: a short, direct request of at most 20 words, telling the assistant what to do. The assistant does the work, so the user never asks whether they should do it themselves. When the assistant asked for a go-ahead, give it. When it asked the user to choose, name the choice. Start with the answer itself and never repeat the assistant's question. Otherwise prefer a concrete next step that follows from the assistant's last message. Reply with only that message, no quotes, preamble or explanation. Reply NO_PREDICTION only if the user has said they are done.",
   );
 });

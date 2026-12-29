@@ -26,7 +26,7 @@ test('a host served on host.sock answers calls and pushes, owner-only, replacing
 
   const client = await connectHostSocket(dataDir);
   const changed = new Promise<void>(resolve => {
-    const off = client.on('workspaceChanged', () => {
+    const off = client.on('appStateChanged', () => {
       off();
       resolve();
     });
@@ -34,14 +34,14 @@ test('a host served on host.sock answers calls and pushes, owner-only, replacing
 
   const work = join(dataDir, 'project');
   mkdirSync(work);
-  await client.invoke('createProject', {
+  await client.invoke('createWorkspace', {
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });
 
   await changed;
-  const workspace = await client.invoke('getWorkspace');
-  assert.ok(workspace.projects.some(p => p.name === 'demo'));
+  const workspace = await client.invoke('getAppState');
+  assert.ok(workspace.workspaces.some(p => p.name === 'demo'));
   await assert.rejects(
     client.invoke('noSuchCall' as never),
     /Unknown call: noSuchCall/,
@@ -64,7 +64,7 @@ test('a client on host.sock streams the threads it works in, not only the open o
   const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const served = await serveHostSocket(dataDir, host);
   const {store} = host.context;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'demo',
     sources: [{kind: 'folder', path: work}],
   });

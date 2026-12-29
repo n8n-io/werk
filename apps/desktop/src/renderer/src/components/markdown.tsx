@@ -1,4 +1,6 @@
+import {parseScratchpadDeepLink} from '@n8n-werk/protocol';
 import {matchLinkPreview} from '@n8n-werk/protocol/host-api/link-preview';
+import {ActivityIcon, FileTextIcon, ShieldCheckIcon} from 'lucide-react';
 import {
   Children,
   createContext,
@@ -8,6 +10,7 @@ import {
   type ReactElement,
   type ReactNode,
   useContext,
+  useMemo,
 } from 'react';
 import ReactMarkdown, {
   type Components,
@@ -16,8 +19,10 @@ import ReactMarkdown, {
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {useArtifacts} from '@/features/artifacts/context';
 import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
+import {hastDir} from '@/lib/bidi';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -26,12 +31,16 @@ import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
 import {FileLink} from './file-link';
 import {
+  extractInlinePaths,
   hrefPath,
   looksLikePath,
   type MarkdownBase,
   openableUrl,
   resolveMarkdownPaths,
+  shortFileLabels,
+  stripLocation,
 } from './file-paths';
+import {copyFilePaths} from './link-chips';
 import {LinkMenu} from './link-menu';
 import {
   endsInOpenFence,
@@ -46,20 +55,25 @@ import {remarkFileLinks} from './remark-file-links';
 function styled<T extends keyof JSX.IntrinsicElements>(
   tag: T,
   classes: string,
+  dir?: 'auto' | 'ltr' | 'rtl',
 ) {
   return ({
     node: _node,
     className,
     ...props
   }: JSX.IntrinsicElements[T] & ExtraProps) =>
-    createElement(tag, {...props, className: cn(classes, className)});
+    createElement(tag, {
+      ...(dir ? {dir} : undefined),
+      ...props,
+      className: cn(classes, className),
+    });
 }
 
 // Gaps between blocks are well over the line gap, so where a paragraph or point ends is visible (WCAG 1.4.8).
 const BLOCK = 'mb-[0.95em]';
 const HEADING = 'mt-5 mb-1.5 type-h3 [--text-h3-size:15px] text-ink';
-const LIST = cn(BLOCK, 'pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
-const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
+const LIST = cn(BLOCK, 'ps-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
+const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-start';
 // A solid underline in the text's own colour marks a file, without depending on telling pink from grey (WCAG 1.4.1).
 const FILE_LINK =
   'decoration-solid decoration-current/55 decoration-1 underline-offset-[3px] hover:decoration-current';
@@ -86,6 +100,7 @@ function list(tag: 'ul' | 'ol', classes: string) {
     );
 
     return createElement(tag, {
+      dir: hastDir(node),
       ...props,
       'data-roomy': roomy || undefined,
       className: cn(LIST, classes, className),
@@ -103,7 +118,10 @@ function withPriorityTag(children: ReactNode): ReactNode {
 
   return (
     <>
-      <span className="mr-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink">
+      <span
+        dir="ltr"
+        className="me-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink"
+      >
         {match[1]}
       </span>
       {list.slice(0, -1)}
@@ -130,6 +148,7 @@ function renderCode(
     // Monospace alone marks code; a box on every identifier breaks the line into patches.
     const code = (
       <code
+        dir="ltr"
         className={cn(
           'font-mono text-[0.88em] text-ink [overflow-wrap:anywhere]',
           className,
@@ -153,23 +172,30 @@ function renderCode(
     // A file path the agent mentions can be opened, once it's found in the project.
     if (!looksLikePath(text)) return code;
 
-    return (
-      <FileLink path={text} fallback={code} className={FILE_LINK}>
-        {code}
-      </FileLink>
-    );
+    return <InlineFileLink path={text} fallback={code} />;
   }
 
   const block = text.replace(/\n$/, '');
 
   return (
-    // Its language, for a quote of code in it (features/comments).
-    <div className={cn('group/code relative', BLOCK)} data-lang={tag}>
+    // Its language, for a quote of code in it (features/comments). The label is drawn via CSS ::after so
+    // copying a reply selection never captures an extra text node after the fenced block.
+    <div
+      dir="ltr"
+      className={cn(
+        'group/code relative',
+        tag &&
+          'after:pointer-events-none after:absolute after:top-1.5 after:right-2.5 after:font-mono after:text-[11px] after:leading-5 after:text-muted-soft after:lowercase after:transition-opacity after:duration-(--duration-fast) after:content-[attr(data-lang)] hover:after:opacity-0 [@media(hover:none)]:after:right-10',
+        BLOCK,
+      )}
+      data-lang={tag}
+    >
       <CodeBlock
         code={block}
         language={highlight ? languageFor(tag) : undefined}
         // Wrapped, not scrolled: a long command cut off at the edge looks truncated, since macOS hides the scrollbar.
         wrap
+        className={tag ? 'pt-7' : undefined}
       />
       <CopyButton
         text={block}
@@ -184,6 +210,24 @@ const LINK =
   'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current';
 
 const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
+const FileLabelsContext = createContext<
+  ReadonlyMap<string, string> | undefined
+>(undefined);
+
+/** Reads message-level disambiguated short labels so duplicate basenames (e.g. two index.ts) stay distinct. */
+function InlineFileLink({path, fallback}: {path: string; fallback: ReactNode}) {
+  const labels = useContext(FileLabelsContext);
+  const shortLabel = labels?.get(stripLocation(path.trim()));
+
+  return (
+    <FileLink
+      path={path}
+      fallback={fallback}
+      variant="chip"
+      shortLabel={shortLabel}
+    />
+  );
+}
 
 // Opening in a new window routes the link through the main process, which hands it to the system browser.
 // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
@@ -196,6 +240,38 @@ function MarkdownLink({
   ...props
 }: JSX.IntrinsicElements['a'] & ExtraProps) {
   const base = useContext(MarkdownBaseContext);
+  const {openScratchpad} = useArtifacts();
+  const scratchpad = parseScratchpadDeepLink(props.href);
+
+  if (scratchpad && props.href) {
+    const PadIcon =
+      scratchpad.padId === 'status-ledger'
+        ? ActivityIcon
+        : scratchpad.padId === 'trace-audit'
+          ? ShieldCheckIcon
+          : FileTextIcon;
+
+    return (
+      <LinkMenu href={props.href}>
+        <a
+          className={cn(
+            'mx-px inline-flex cursor-pointer items-center gap-1 rounded-[6px] bg-ink/6 py-px pr-1.5 pl-1 align-baseline font-mono text-[0.86em] text-ink no-underline shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-ink)_12%,transparent)] transition-colors duration-(--duration-fast) hover:bg-ink/11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
+            className,
+          )}
+          href={props.href}
+          title={props.href}
+          onClick={e => {
+            e.preventDefault();
+            openScratchpad?.(scratchpad);
+          }}
+        >
+          <PadIcon size={12} className="shrink-0 text-muted-ink" />
+          <span>{props.children}</span>
+        </a>
+      </LinkMenu>
+    );
+  }
+
   const thread =
     props.href && kindOf(props.href) === 'thread'
       ? targetId(props.href)
@@ -274,9 +350,11 @@ function ContextualMarkdownImage(
   return <MarkdownImage {...props} base={base} />;
 }
 
-/** react-markdown drops links of schemes it doesn't know; a thread's `loop://thread/<id>` is kept, so it can be opened. */
+/** react-markdown drops links of schemes it doesn't know; thread and scratchpad `werk://` links are kept so they can be opened. */
 const urlTransform = (url: string) =>
-  kindOf(url) === 'thread' ? url : defaultUrlTransform(url);
+  kindOf(url) === 'thread' || parseScratchpadDeepLink(url) !== null
+    ? url
+    : defaultUrlTransform(url);
 
 const components: Components = {
   a: MarkdownLink,
@@ -284,7 +362,7 @@ const components: Components = {
   // Fenced blocks render their own <pre> in CodeBlock.
   pre: ({children}) => <>{children}</>,
   code: props => renderCode(props, true),
-  p: styled('p', BLOCK),
+  p: styled('p', BLOCK, 'auto'),
   // Tailwind's preflight strips list markers, so they're set here; task lists keep their checkboxes instead.
   ul: list(
     'ul',
@@ -292,7 +370,7 @@ const components: Components = {
   ),
   ol: list('ol', 'list-decimal'),
   // In a roomy list (see `list`), a point opening with a bold title gets it as a line of its own.
-  li: ({node, className, ...props}) => {
+  li: ({node, className, children, ...props}) => {
     const lead = isBoldLead(node?.children);
 
     return (
@@ -301,37 +379,50 @@ const components: Components = {
         className={cn(
           'my-[3px] marker:text-muted-ink [[data-roomy]>&]:my-[0.45em]',
           lead &&
-            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>strong:first-child]:block',
+            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>div>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>div>strong:first-child]:block',
           className,
         )}
-      />
+      >
+        <div dir="auto" className="min-w-0">
+          {children}
+        </div>
+      </li>
     );
   },
-  blockquote: styled(
-    'blockquote',
-    cn(BLOCK, 'border-l-3 border-hairline pl-3 text-body'),
+  blockquote: ({node, className, ...props}) => (
+    <blockquote
+      dir={hastDir(node)}
+      {...props}
+      className={cn(
+        BLOCK,
+        'border-s-3 border-hairline ps-3 text-body',
+        className,
+      )}
+    />
   ),
   hr: styled('hr', 'my-4 border-t border-hairline'),
   // type-h3 sorts after text-[…] utilities, so the larger sizes go through its size variable.
-  h1: styled('h1', cn(HEADING, '[--text-h3-size:18px]')),
-  h2: styled('h2', cn(HEADING, '[--text-h3-size:16px]')),
-  h3: styled('h3', HEADING),
-  h4: styled('h4', HEADING),
+  h1: styled('h1', cn(HEADING, '[--text-h3-size:18px]'), 'auto'),
+  h2: styled('h2', cn(HEADING, '[--text-h3-size:16px]'), 'auto'),
+  h3: styled('h3', HEADING, 'auto'),
+  h4: styled('h4', HEADING, 'auto'),
+  h5: styled('h5', HEADING, 'auto'),
+  h6: styled('h6', HEADING, 'auto'),
   strong: ({node: _node, className, children, ...props}) => (
     <strong className={cn('font-semibold text-ink', className)} {...props}>
       {withPriorityTag(children)}
     </strong>
   ),
-  table: ({node: _node, className, ...props}) => (
-    <div className={cn(BLOCK, 'overflow-x-auto')}>
+  table: ({node, className, ...props}) => (
+    <div dir={hastDir(node)} className={cn(BLOCK, 'overflow-x-auto')}>
       <table
         className={cn('border-collapse text-[13px]', className)}
         {...props}
       />
     </div>
   ),
-  th: styled('th', cn(CELL, 'border-hairline font-semibold text-ink')),
-  td: styled('td', CELL),
+  th: styled('th', cn(CELL, 'border-hairline font-semibold text-ink'), 'auto'),
+  td: styled('td', CELL, 'auto'),
 };
 
 /** The same, but fenced code isn't highlighted: for a code block still being streamed, which changes every token. */
@@ -431,11 +522,21 @@ export const Markdown = memo(function Markdown({
 }) {
   const blocks = markdownBlocks(text);
   const last = blocks.length - 1;
-  const plainLast = streaming && last >= 0 && endsInOpenFence(blocks[last]!);
+  const lastBlock = blocks[last];
+  const plainLast =
+    streaming && lastBlock !== undefined && endsInOpenFence(lastBlock);
+
+  const fileLabels = useMemo(
+    () => shortFileLabels(extractInlinePaths(text)),
+    [text],
+  );
 
   // react-markdown renders no wrapper, so the blocks' elements are this div's children as before.
   const content = (
-    <div className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+    <div
+      className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+      onCopy={copyFilePaths}
+    >
       {blocks.map((block, i) => (
         <MarkdownBlock
           key={i}
@@ -448,11 +549,17 @@ export const Markdown = memo(function Markdown({
     </div>
   );
 
+  const wrapped = (
+    <FileLabelsContext.Provider value={fileLabels}>
+      {content}
+    </FileLabelsContext.Provider>
+  );
+
   return base ? (
     <MarkdownBaseContext.Provider value={base}>
-      {content}
+      {wrapped}
     </MarkdownBaseContext.Provider>
   ) : (
-    content
+    wrapped
   );
 });

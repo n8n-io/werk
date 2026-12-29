@@ -64,14 +64,14 @@ export interface Launch {
   /** Where a stdio server runs. */
   cwd: string;
   /** The project checkout this server belongs to, when scoped to a repository. */
-  projectId?: string;
+  workspaceId?: string;
   worktreeId?: string;
 }
 
 export interface Connection {
   readonly server: string;
   /** The project checkout this server belongs to, when scoped to a repository. */
-  readonly projectId?: string;
+  readonly workspaceId?: string;
   readonly worktreeId?: string;
   /** The remote endpoint, when this is a URL server; used to refresh shared OAuth sign-ins. */
   readonly url?: string;
@@ -160,7 +160,7 @@ export class McpManager {
     let resolveReady!: () => void;
     const conn: Connection = {
       server,
-      ...(launch.projectId && {projectId: launch.projectId}),
+      ...(launch.workspaceId && {workspaceId: launch.workspaceId}),
       ...(launch.worktreeId && {worktreeId: launch.worktreeId}),
       ...(launch.config.url && {
         url: launch.config.url,
@@ -224,7 +224,9 @@ export class McpManager {
                       request: {
                         type: 'mcp.signIn',
                         name: conn.server,
-                        ...(conn.projectId && {projectId: conn.projectId}),
+                        ...(conn.workspaceId && {
+                          workspaceId: conn.workspaceId,
+                        }),
                         ...(conn.worktreeId && {worktreeId: conn.worktreeId}),
                       },
                     },
@@ -330,11 +332,27 @@ export class McpManager {
       let client: Client;
 
       if (config.command) {
+        // Windows cmd.exe / .cmd / .bat shims (e.g. npx, npm, pnpm) reject UNC cwds like \\wsl.localhost\...
+        // Keep the project cwd for native executables such as node or python.
+        const cmdLower = config.command.trim().toLowerCase();
+        const needsCmdShim =
+          /\.(?:cmd|bat)$/.test(cmdLower) ||
+          /^(?:cmd(?:\.exe)?|npx|npm|pnpm|yarn|corepack)$/.test(
+            cmdLower.split(/[\\/]/).pop() ?? '',
+          );
+
+        const safeCwd =
+          process.platform === 'win32' &&
+          cwd?.startsWith('\\\\') &&
+          needsCmdShim
+            ? undefined
+            : cwd;
+
         const transport = new StdioClientTransport({
           command: config.command,
           args: config.args,
           env: config.env,
-          cwd,
+          cwd: safeCwd,
           stderr: 'pipe',
         });
 
@@ -508,7 +526,7 @@ export class McpManager {
         conn.state = 'needs-auth';
       } else {
         conn.state = 'error';
-        conn.error = withStderr(describeError(err), stderr);
+        conn.error = withStderr(describeError(err, config.url), stderr);
       }
 
       await conn.client?.close().catch(() => {});
@@ -684,7 +702,16 @@ function needsSignInMessage(
     : `The ${server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`;
 }
 
-function describeError(err: unknown): string {
+function scrubUrlQuery(message: string, url?: string): string {
+  if (!url?.includes('?')) return message;
+  const parsed = URL.parse(url);
+  if (!parsed?.search) return message;
+  const clean = `${parsed.origin}${parsed.pathname}`;
+
+  return message.replaceAll(url, clean).replaceAll(parsed.search, '');
+}
+
+function describeError(err: unknown, url?: string): string {
   let message = err instanceof Error ? err.message : String(err);
 
   // Negotiation keeps the refusal in data.text instead of the error message.
@@ -703,10 +730,11 @@ function describeError(err: unknown): string {
     return `Command not found. ${message}`;
   if (/connection closed/i.test(message))
     return "The command exited without starting an MCP server. Check it's the server itself, not an installer or setup wizard.";
-  if (isUnauthorized(err) || /\b401\b|unauthorized/i.test(message))
-    return `${message}. The server didn't accept the credentials: check the Authorization header's token.`;
+  const safe = scrubUrlQuery(message, url);
+  if (isUnauthorized(err) || /\b401\b|unauthorized/i.test(safe))
+    return `${safe}. The server didn't accept the credentials: check the Authorization header's token.`;
 
-  return message;
+  return safe;
 }
 
 function withStderr(message: string, stderr: string): string {
@@ -724,6 +752,30 @@ function schemaError(err: unknown): boolean {
   );
 }
 
+class ReadOnlyToolError extends Error {}
+
+function assertReadOnlyTool(active: Connection, name: string): void {
+  const matches = active.tools.filter(t => t.name === name);
+
+  if (matches.length === 0) {
+    throw new ReadOnlyToolError(
+      `Tool "${name}" was not found on MCP server "${active.server}".`,
+    );
+  }
+
+  if (matches.length > 1) {
+    throw new ReadOnlyToolError(
+      `Tool "${name}" on MCP server "${active.server}" is ambiguous.`,
+    );
+  }
+
+  if (!isReadableTool(active, matches[0]!)) {
+    throw new ReadOnlyToolError(
+      `Tool "${name}" on MCP server "${active.server}" is not marked read-only and cannot be called by mods.`,
+    );
+  }
+}
+
 async function invokeTool(
   conn: Connection,
   client: Client,
@@ -732,17 +784,50 @@ async function invokeTool(
   signal?: AbortSignal,
   opts?: {
     approvedAsRead?: boolean;
+    readOnlyOnly?: boolean;
     pinned?: () => boolean;
     label?: string;
     askApproval?: AskApprovalFn;
     meta?: Record<string, unknown>;
   },
 ): Promise<CallToolResult> {
-  const active = conn.current?.() ?? conn;
+  let active = conn.current?.() ?? conn;
+
+  const isStable = (c: Connection) =>
+    c.state === 'connected' && c.client === client && !c.reconnecting;
+
+  if (opts?.readOnlyOnly && !isStable(active)) {
+    throw new Error(
+      `The ${active.server} MCP server connection changed before calling "${name}".`,
+    );
+  }
+
   if (active.client === client) await active.refreshTools?.();
+  active = conn.current?.() ?? active;
 
   if (opts?.pinned && !opts.pinned())
     throw new Error('The followed account or connection changed.');
+
+  if (opts?.readOnlyOnly) {
+    if (!isStable(active)) {
+      throw new Error(
+        `The ${active.server} MCP server connection changed before calling "${name}".`,
+      );
+    }
+
+    if (!active.tools.some(t => t.name === name) && active.refreshTools) {
+      await active.refreshTools(true).catch(() => {});
+      active = conn.current?.() ?? active;
+    }
+
+    if (!isStable(active)) {
+      throw new Error(
+        `The ${active.server} MCP server connection changed before calling "${name}".`,
+      );
+    }
+
+    assertReadOnlyTool(active, name);
+  }
 
   // A pinned wrapper may have passed approval as a read before discovery changed.
   if (
@@ -831,9 +916,11 @@ const notionReads = new Set([
   'notion-search',
   'notion-fetch',
   'notion-get-comments',
+  'notion-get-self',
+  'notion-query-data-sources',
 ]);
 
-function readable(conn: Connection, info: McpToolInfo): boolean {
+export function isReadableTool(conn: Connection, info: McpToolInfo): boolean {
   const hints = info.annotations;
   if (hints?.destructiveHint) return false;
   if (hints?.readOnlyHint !== undefined) return hints.readOnlyHint === true;
@@ -863,7 +950,7 @@ export function readOnlyMcpTool(
     conn.current?.() === conn &&
     conn.tools.includes(info) &&
     !conn.tools.some(other => other !== info && other.name === info.name) &&
-    readable(conn, info) &&
+    isReadableTool(conn, info) &&
     allowed(conn.server);
 
   if (!current()) return;
@@ -1236,10 +1323,16 @@ export async function callToolRaw(
   tool: string,
   input: Record<string, unknown>,
   signal?: AbortSignal,
+  opts?: {readOnlyOnly?: boolean},
 ): Promise<RawToolResult> {
-  const active = conn.current?.() ?? conn;
-  let client = active.client;
-  if (!client && active.reconnecting) client = await active.reconnecting;
+  let active = conn.current?.() ?? conn;
+
+  if (active.reconnecting) {
+    await active.reconnecting;
+    active = conn.current?.() ?? active;
+  }
+
+  const client = active.client;
 
   if (active.state === 'needs-auth') {
     return {
@@ -1258,7 +1351,15 @@ export async function callToolRaw(
     };
   }
 
-  const invoke = (c: Client) => invokeTool(active, c, tool, input, signal);
+  const invoke = (c: Client) =>
+    invokeTool(
+      active,
+      c,
+      tool,
+      input,
+      signal,
+      opts?.readOnlyOnly ? {readOnlyOnly: true} : undefined,
+    );
 
   let result: CallToolResult;
 
@@ -1266,6 +1367,7 @@ export async function callToolRaw(
     result = await withReadRetries(active, client, tool, signal, invoke);
   } catch (err) {
     if (
+      err instanceof ReadOnlyToolError ||
       err instanceof TemporaryToolError ||
       schemaError(err) ||
       signal?.aborted

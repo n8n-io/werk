@@ -4,18 +4,90 @@
       "expect": "read the frames",
       "say": "Reading the frames.",
       "tools": [
-        {"name": "read_file", "args": {"path": "frames/frame-01.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-02.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-03.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-04.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-05.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-06.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-07.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-08.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-09.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-10.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-11.png"}},
-        {"name": "read_file", "args": {"path": "frames/frame-12.png"}}
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 01",
+            "code": "return await fs.readImage(\"frames/frame-01.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 02",
+            "code": "return await fs.readImage(\"frames/frame-02.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 03",
+            "code": "return await fs.readImage(\"frames/frame-03.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 04",
+            "code": "return await fs.readImage(\"frames/frame-04.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 05",
+            "code": "return await fs.readImage(\"frames/frame-05.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 06",
+            "code": "return await fs.readImage(\"frames/frame-06.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 07",
+            "code": "return await fs.readImage(\"frames/frame-07.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 08",
+            "code": "return await fs.readImage(\"frames/frame-08.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 09",
+            "code": "return await fs.readImage(\"frames/frame-09.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 10",
+            "code": "return await fs.readImage(\"frames/frame-10.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 11",
+            "code": "return await fs.readImage(\"frames/frame-11.png\");"
+          }
+        },
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Read frame 12",
+            "code": "return await fs.readImage(\"frames/frame-12.png\");"
+          }
+        }
       ]
     },
     {
@@ -24,7 +96,10 @@
     },
     {
       "expect": "compare them again",
-      "error": {"status": 413, "message": "Request too large for the model"}
+      "error": {
+        "status": 413,
+        "message": "Request too large for the model"
+      }
     },
     {
       "expect": "compare them again",
@@ -32,11 +107,17 @@
     },
     {
       "expect": "one more look",
-      "error": {"status": 413, "message": "Request too large for the model"}
+      "error": {
+        "status": 413,
+        "message": "Request too large for the model"
+      }
     },
     {
       "expect": "one more look",
-      "error": {"status": 413, "message": "Request too large for the model"}
+      "error": {
+        "status": 413,
+        "message": "Request too large for the model"
+      }
     }
   ]
 }

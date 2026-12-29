@@ -136,39 +136,28 @@ function redactor(ctx: AppContext) {
 /** The named project's memory, or why it has none to discover for. */
 function memoryScope(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ): MemoryScope {
   requireProjects(ctx);
-  const {project, isDefault} = projectScope(ctx, projectId, groupId);
+  const {project, isDefault} = projectScope(ctx, workspaceId, groupId);
   if (isDefault) throw new Error('“No project” has no memory of its own.');
   if (project.memoryOff)
     throw new Error('Memory is turned off for this workspace.');
 
-  return {kind: 'group', projectId, groupId};
+  return {kind: 'group', workspaceId, groupId};
 }
 
 /**
  * The threads a review may read, newest first: the project's members as `isProjectMember` has them (no archived,
- * private, review, automation, bot or cloud-hidden thread, none of another project), and the project's own
- * Orchestrator conversation.
+ * private, review, automation, bot or cloud-hidden thread, none of another project).
  */
-export function discoveryThreads(
+function discoveryThreads(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
 ): ThreadMeta[] {
-  const {visible} = projectScope(ctx, projectId, groupId);
-  const orchestrators = ctx.store.threads.filter(
-    t =>
-      t.projectId === projectId &&
-      t.orchestratorGroupId === groupId &&
-      !t.archivedAt &&
-      !t.privateTo &&
-      !ctx.cloudHidden(t),
-  );
-
-  return [...visible, ...orchestrators].sort(
+  return projectScope(ctx, workspaceId, groupId).visible.toSorted(
     (a, b) => b.updatedAt - a.updatedAt,
   );
 }
@@ -229,11 +218,11 @@ export function nearlySame(a: string, b: string): boolean {
   return shared / (p.size + q.size - shared) >= 0.85;
 }
 
-function memoryModel(ctx: AppContext, projectId: string): MemoryModel {
+function memoryModel(ctx: AppContext, workspaceId: string): MemoryModel {
   let model: MemoryModel | undefined;
 
   try {
-    model = ctx.runtime(projectId, null).memoryModel;
+    model = ctx.runtime(workspaceId, null).memoryModel;
   } catch {
     // The workspace can't run a model at all; said below.
   }
@@ -271,7 +260,7 @@ interface Found {
  */
 async function readThreads(
   ctx: AppContext,
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   signal: AbortSignal,
 ): Promise<{threads: ReviewedThread[]; truncated: boolean} | null> {
@@ -280,7 +269,7 @@ async function readThreads(
   let truncated = false;
   let scanned = 0;
 
-  for (const meta of discoveryThreads(ctx, projectId, groupId)) {
+  for (const meta of discoveryThreads(ctx, workspaceId, groupId)) {
     if (read.length === DISCOVER_MAX_THREADS || scanned === MAX_SCANNED) {
       truncated = true;
       break;
@@ -304,9 +293,9 @@ async function readThreads(
   }
 
   // Reading took a while: a thread that left the project meanwhile is not shown to the model.
-  memoryScope(ctx, projectId, groupId);
+  memoryScope(ctx, workspaceId, groupId);
   const still = new Set(
-    discoveryThreads(ctx, projectId, groupId).map(t => t.id),
+    discoveryThreads(ctx, workspaceId, groupId).map(t => t.id),
   );
 
   const threads = read
@@ -416,8 +405,8 @@ export function projectMemoryDiscoveryHandlers(
   const running = new Map<string, AbortController>();
 
   return {
-    async discoverProjectMemory(projectId, groupId) {
-      const scope = memoryScope(ctx, projectId, groupId);
+    async discoverProjectMemory(workspaceId, groupId) {
+      const scope = memoryScope(ctx, workspaceId, groupId);
       const key = memoryScopeKey(scope);
       running.get(key)?.abort();
       const run = new AbortController();
@@ -430,12 +419,12 @@ export function projectMemoryDiscoveryHandlers(
       };
 
       try {
-        const read = await readThreads(ctx, projectId, groupId, signal);
+        const read = await readThreads(ctx, workspaceId, groupId, signal);
         if (!read) return cancelled;
         const {threads} = read;
         let {truncated} = read;
         if (!threads.length) return {candidates: [], threads: 0};
-        const model = memoryModel(ctx, projectId);
+        const model = memoryModel(ctx, workspaceId);
         const known = await knownTexts(ctx, scope);
         if (signal.aborted) return cancelled;
         const safe = redactor(ctx);
@@ -444,7 +433,7 @@ export function projectMemoryDiscoveryHandlers(
         let done = 0;
         const progress = () =>
           ctx.events.push('projectMemoryDiscoveryProgress', {
-            projectId,
+            workspaceId,
             groupId,
             done,
             total: threads.length,
@@ -500,14 +489,16 @@ export function projectMemoryDiscoveryHandlers(
       }
     },
 
-    cancelProjectDiscovery(projectId, groupId) {
-      running.get(memoryScopeKey({kind: 'group', projectId, groupId}))?.abort();
+    cancelProjectDiscovery(workspaceId, groupId) {
+      running
+        .get(memoryScopeKey({kind: 'group', workspaceId, groupId}))
+        ?.abort();
     },
 
-    async saveDiscoveredMemory(projectId, groupId, items) {
-      const scope = memoryScope(ctx, projectId, groupId);
+    async saveDiscoveredMemory(workspaceId, groupId, items) {
+      const scope = memoryScope(ctx, workspaceId, groupId);
       const members = new Set(
-        discoveryThreads(ctx, projectId, groupId).map(t => t.id),
+        discoveryThreads(ctx, workspaceId, groupId).map(t => t.id),
       );
 
       const known = await knownTexts(ctx, scope);
@@ -564,10 +555,10 @@ export function projectMemoryDiscoveryHandlers(
       return {saved, skipped};
     },
 
-    async dismissDiscoveredMemory(projectId, groupId, items) {
-      const scope = memoryScope(ctx, projectId, groupId);
+    async dismissDiscoveredMemory(workspaceId, groupId, items) {
+      const scope = memoryScope(ctx, workspaceId, groupId);
       const members = new Set(
-        discoveryThreads(ctx, projectId, groupId).map(t => t.id),
+        discoveryThreads(ctx, workspaceId, groupId).map(t => t.id),
       );
 
       const known = await knownTexts(ctx, scope);
@@ -579,7 +570,7 @@ export function projectMemoryDiscoveryHandlers(
 
         try {
           // Kept the way a dismissed card is: a proposal the user rejected, which a later review and the
-          // Orchestrator's own writes both look up.
+          // memory tool's own writes both look up.
           const made = await ctx.memory.propose({
             scope,
             change: {kind: 'add', fields: {text, confidence: 'inferred'}},

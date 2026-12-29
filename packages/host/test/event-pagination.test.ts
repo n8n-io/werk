@@ -58,7 +58,7 @@ test('earlierEventsPage aligns pages to turn.started and counts omittedFinishedT
   assert.equal(page2.hasMore, false);
   assert.equal(page2.earliestSeq, 0);
   assert.equal(page2.omittedFinishedTurns, 0);
-  assert.equal(page2.events.length, 10);
+  assert.equal(page2.events.length, 3); // 8 consecutive assistant.delta events compact into 1
   assert.equal(page2.events[0]!.seq, 0);
   assert.equal(page2.events.at(-1)!.seq, 9);
 

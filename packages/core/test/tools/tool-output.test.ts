@@ -81,6 +81,7 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   const session = new Session({
     model,
     sandbox,
+    tools: builtinTools,
     policy: 'yolo',
     watchWorkspace: false,
     onEvent: e => events.push(e),
@@ -154,6 +155,7 @@ test('Bubblewrap exposes only its own spills and background job logs, never the 
   const granted = t.mock.method(other, 'allowFolder');
   const events: CoreEvent[] = [];
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         callsStep(['read_file', {path: job.logFile}, 'read']),
@@ -191,6 +193,7 @@ test('parallel sessions use shared output limits and separate files for the same
   async function review(...calls: Parameters<typeof callsStep>) {
     const results = new Map<string, string>();
     const session = new Session({
+      tools: builtinTools,
       model: new MockLanguageModelV4({
         doStream: [callsStep(...calls), textStep('done')],
       }),
@@ -257,6 +260,7 @@ test('reviewProfile caps default read_file lines and search matches when script 
 
   const results = new Map<string, string>();
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         callsStep(
@@ -426,4 +430,20 @@ test('isToolOutput and isLexicalToolOutput recognize legacy n8n-loop-tool-output
   } finally {
     rmSync(legacyFile, {force: true});
   }
+});
+
+test('spillLargeOutput uses script-mode tool hints (fs.read / fs.search / sh)', async () => {
+  const text = 'x'.repeat(25_000);
+  const spilled = await spillLargeOutput(text, {
+    id: 'script-mode-spill',
+    maxChars: 24_000,
+  });
+
+  const file = /saved at (\S+?): page/.exec(spilled)?.[1];
+  assert.ok(file);
+  assert.ok(spilled.includes('fs.read(path, {offset, limit})'));
+  assert.ok(spilled.includes('fs.search'));
+  assert.ok(spilled.includes('via sh()'));
+  assert.doesNotMatch(spilled, /read_file|run_command/);
+  rmSync(file, {force: true});
 });

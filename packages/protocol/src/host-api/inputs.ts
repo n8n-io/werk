@@ -17,9 +17,9 @@ import {
   VoiceInputMode,
 } from '../index.ts';
 import {
-  MAX_PROJECT_IMAGE_CHARS,
-  PROJECT_COLORS,
-  PROJECT_IMAGE_DATA_URL_RE,
+  MAX_WORKSPACE_IMAGE_CHARS,
+  WORKSPACE_COLORS,
+  WORKSPACE_IMAGE_DATA_URL_RE,
 } from './types.ts';
 
 export {
@@ -46,7 +46,7 @@ export const Placement = z.enum(['local', 'cloud']);
  * its worktrees, which knows its own placement.
  */
 export const Place = z.strictObject({
-  projectId: Id,
+  workspaceId: Id,
   worktreeId: Id.nullable(),
   placement: Placement.optional(),
 });
@@ -167,6 +167,13 @@ export const MessageInput = z
     intent: MessageIntent.optional(),
     /** When starting a blank thread in the main checkout, make a new worktree from the default branch and start there. */
     freshWorktree: z.boolean().optional(),
+    /**
+     * True only from the composer, for text the user wrote there themselves: never for a prompt the app or anything
+     * else generated. It lets the turn act on the user's word (save to project memory without a card).
+     */
+    typed: z.literal(true).optional(),
+    /** Optional client origin for telemetry (e.g. `'cli'` for follow-up messages sent from the CLI). */
+    source: z.enum(['cli']).optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,
@@ -181,7 +188,7 @@ export type MessageInput = z.infer<typeof MessageInput>;
  */
 export const StartThreadInput = z
   .strictObject({
-    projectId: Id,
+    workspaceId: Id,
     /** The id to give it, so the client can follow its events from the first one; a new one when absent. */
     id: Id.optional(),
     text: text(200_000),
@@ -215,6 +222,11 @@ export const QueueMessageInput = z
     mode: MessageWhileRunning.optional(),
     /** Target thread to queue into; defaults to the active thread. */
     threadId: Id.optional(),
+    /**
+     * True only from the composer, for text the user wrote there themselves: never for a prompt the app or anything
+     * else generated. It lets the turn act on the user's word (save to project memory without a card).
+     */
+    typed: z.literal(true).optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,
@@ -222,22 +234,22 @@ export const QueueMessageInput = z
   );
 export type QueueMessageInput = z.infer<typeof QueueMessageInput>;
 
-export const ProjectIconInput = z.strictObject({
-  glyph: z.string().trim().min(1).max(32),
-  color: z.enum(PROJECT_COLORS),
+export const WorkspaceIconInput = z.strictObject({
+  glyph: z.string().trim().min(1).max(64),
+  color: z.enum(WORKSPACE_COLORS),
   image: z
     .string()
-    .max(MAX_PROJECT_IMAGE_CHARS)
-    .regex(PROJECT_IMAGE_DATA_URL_RE, 'Not a supported image.')
+    .max(MAX_WORKSPACE_IMAGE_CHARS)
+    .regex(WORKSPACE_IMAGE_DATA_URL_RE, 'Not a supported image.')
     .optional(),
   background: z.boolean().optional(),
 });
 
-export const ProjectInput = z.strictObject({
+export const WorkspaceInput = z.strictObject({
   name: text(200),
   sources: z.array(SourceInput).max(100),
   /** Omitted keeps the current icon, or picks a random one for a new project; null goes back to the default. */
-  icon: ProjectIconInput.nullable().optional(),
+  icon: WorkspaceIconInput.nullable().optional(),
   /** Omitted keeps the current setting. */
   warnSharedCommits: z.boolean().optional(),
   /** Keeps the project's threads out of long-term memory. Omitted keeps the current setting. */
@@ -269,7 +281,7 @@ export const ProjectInput = z.strictObject({
   /** Per-project override for cloud machine size; null follows the account default. */
   machineSize: CloudMachineSize.nullable().optional(),
 });
-export type ProjectInput = z.infer<typeof ProjectInput>;
+export type WorkspaceInput = z.infer<typeof WorkspaceInput>;
 
 /**
  * What a commit does with files other threads changed too: `own` takes only this thread's edits to them (all of a file's

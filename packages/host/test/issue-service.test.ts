@@ -20,7 +20,7 @@ import {createLinearCache} from '../src/issues/linear-cache';
 
 interface FakeThread {
   id: string;
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   placement: 'local' | 'cloud';
   issue?: ThreadIssueLink;
@@ -100,7 +100,7 @@ function setup(
 
   const ctx = {
     store: {
-      project: (id: string) => (id === project.id ? project : undefined),
+      workspace: (id: string) => (id === project.id ? project : undefined),
       get threads() {
         return threads;
       },
@@ -212,7 +212,7 @@ function setup(
 
   const thread = (t: Partial<FakeThread> & {id: string}) => {
     const made: FakeThread = {
-      projectId: 'p1',
+      workspaceId: 'p1',
       worktreeId: null,
       placement: 'local',
       ...t,
@@ -296,7 +296,7 @@ describe('issue service', () => {
     const {service, thread, broadcasts} = setup();
     const t = thread({id: 't1', worktreeId: 'w1'});
 
-    const result = await service.getProjectIssues('p1');
+    const result = await service.getWorkspaceIssues('p1');
 
     assert.deepEqual(t.issue, {id: 'CET-1296', source: 'branch'});
     assert.equal(broadcasts(), 1);
@@ -312,7 +312,7 @@ describe('issue service', () => {
     );
 
     // Nothing changes the second time, so nothing is broadcast.
-    await service.getProjectIssues('p1');
+    await service.getWorkspaceIssues('p1');
     assert.equal(broadcasts(), 1);
   });
 
@@ -323,11 +323,11 @@ describe('issue service', () => {
     firstMessages.set('t1', 'Fix UTF-8 handling, see cet-1296');
     firstMessages.set('t2', 'Nothing to link here');
 
-    await service.getProjectIssues('p1');
+    await service.getWorkspaceIssues('p1');
     assert.deepEqual(t.issue, {id: 'CET-1296', source: 'message'});
     assert.equal(reads(), 2);
 
-    await service.getProjectIssues('p1');
+    await service.getWorkspaceIssues('p1');
     assert.equal(reads(), 2);
   });
 
@@ -345,7 +345,7 @@ describe('issue service', () => {
       issue: {id: null, source: 'user'},
     });
 
-    const result = await service.getProjectIssues('p1');
+    const result = await service.getWorkspaceIssues('p1');
 
     assert.deepEqual(set.issue, {id: 'CET-7', source: 'user'});
     assert.deepEqual(unlinked.issue, {id: null, source: 'user'});
@@ -361,7 +361,7 @@ describe('issue service', () => {
     const t = s.thread({id: 't1'});
     s.firstMessages.set('t1', 'see CET-1296');
 
-    await s.service.getProjectIssues('p1');
+    await s.service.getWorkspaceIssues('p1');
 
     assert.deepEqual(t.issue, {id: null, source: 'user'});
   });
@@ -370,7 +370,7 @@ describe('issue service', () => {
     const {service, thread} = setup();
     thread({id: 't1', issue: {id: 'CET-12', source: 'user'}});
 
-    const result = await service.getProjectIssues('p1');
+    const result = await service.getWorkspaceIssues('p1');
 
     assert.equal(result.issues['CET-12']?.id, 'ENG-40');
     assert.equal(result.issues['ENG-40'], undefined);
@@ -379,7 +379,9 @@ describe('issue service', () => {
   it("reads an included issue no live thread links to, like an archived thread's", async () => {
     const {service} = setup();
 
-    const result = await service.getProjectIssues('p1', 'local', ['cet-1296']);
+    const result = await service.getWorkspaceIssues('p1', 'local', [
+      'cet-1296',
+    ]);
 
     assert.equal(result.issues['CET-1296']?.title, 'Tool node step');
   });
@@ -387,7 +389,7 @@ describe('issue service', () => {
   it("doesn't call a Linear server that is in error", async () => {
     const {service, calls} = setup({state: 'error'});
 
-    assert.equal((await service.getProjectIssues('p1')).connected, false);
+    assert.equal((await service.getWorkspaceIssues('p1')).connected, false);
     assert.equal(calls.length, 0);
   });
 
@@ -395,7 +397,7 @@ describe('issue service', () => {
     const {service, thread, calls} = setup({connected: false});
     const t = thread({id: 't1', worktreeId: 'w1'});
 
-    assert.deepEqual(await service.getProjectIssues('p1'), {
+    assert.deepEqual(await service.getWorkspaceIssues('p1'), {
       issues: {},
       statuses: {},
       connected: false,
@@ -412,7 +414,7 @@ describe('issue service', () => {
     firstMessages.set('t1', 'Deploy to cet-515720');
     firstMessages.set('t2', 'Deploy to cet-515720 then fix cet-1296');
 
-    await service.getProjectIssues('p1');
+    await service.getWorkspaceIssues('p1');
 
     assert.equal(dead.issue, undefined);
     assert.deepEqual(mixed.issue, {id: 'CET-1296', source: 'message'});
@@ -425,7 +427,7 @@ describe('issue service', () => {
     assert.equal(missingCalls(), 1);
 
     // Second poll reuses the cached miss instead of querying Linear again.
-    await service.getProjectIssues('p1');
+    await service.getWorkspaceIssues('p1');
     assert.equal(missingCalls(), 1);
   });
 
@@ -446,7 +448,7 @@ describe('issue service', () => {
       issue: {id: 'CET-515720', source: 'user'},
     });
 
-    await service.getProjectIssues('p1');
+    await service.getWorkspaceIssues('p1');
 
     assert.equal(stale.issue, undefined);
     assert.deepEqual(started.issue, {id: 'CET-515720', source: 'start'});
@@ -468,7 +470,7 @@ describe('issue service', () => {
       issue: {id: 'CET-1296', source: 'message'},
     });
 
-    const first = await service.getProjectIssues('p1');
+    const first = await service.getWorkspaceIssues('p1');
     assert.deepEqual(t.issue, {id: 'CET-1296', source: 'message'});
     assert.equal(broadcasts(), 0);
     assert.equal(first.issues['CET-1296'], undefined);
@@ -477,7 +479,7 @@ describe('issue service', () => {
     ).length;
 
     fail = false;
-    const second = await service.getProjectIssues('p1');
+    const second = await service.getWorkspaceIssues('p1');
     assert.deepEqual(t.issue, {id: 'CET-1296', source: 'message'});
     assert.equal(second.issues['CET-1296']?.title, 'Tool node step');
     assert.equal(
@@ -661,7 +663,7 @@ describe('project Linear cache', () => {
 
   it('keeps the tickets of a project whose listing failed, but not of one that is now empty', async () => {
     const {open, ctx} = fixture();
-    const group = ctx.store.project('p1')?.groups?.[0];
+    const group = ctx.store.workspace('p1')?.groups?.[0];
     const mcp = ctx.mcpService;
     assert.ok(group && mcp);
     group.issueIds = [];
@@ -699,7 +701,7 @@ describe('project Linear cache', () => {
 
   it('keeps the row and tickets of a linked project that could not be read while another one loads', async () => {
     const {open, ctx} = fixture();
-    const group = ctx.store.project('p1')?.groups?.[0];
+    const group = ctx.store.workspace('p1')?.groups?.[0];
     const mcp = ctx.mcpService;
     assert.ok(group && mcp);
     group.issueIds = [];

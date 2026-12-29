@@ -49,14 +49,14 @@ const filters = Object.keys(states) as Filter[];
 
 export function ProjectTickets({
   view,
-  projectId,
+  workspaceId,
   plain,
   group,
   threads,
   onStart,
 }: {
   view: LinearView;
-  projectId: string;
+  workspaceId: string;
   plain: boolean;
   group: WorkspaceGroup;
   threads: ThreadSummary[];
@@ -132,7 +132,7 @@ export function ProjectTickets({
             name: group.name,
             auto: group.autoLinearStatus !== false,
           }}
-          projectId={projectId}
+          workspaceId={workspaceId}
           groupId={groupId}
           onClose={() => setReview(undefined)}
           onResults={out => {
@@ -386,13 +386,13 @@ export function TaskRow({
 
 function Review({
   data,
-  projectId,
+  workspaceId,
   groupId,
   onClose,
   onResults,
 }: {
   data: ProjectTicketPlan & {name: string; auto: boolean};
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   onClose: () => void;
   onResults: (out: ProjectLaunchResult[]) => void;
@@ -414,7 +414,9 @@ function Review({
           revision: t.revision,
         }));
 
-      onResults(await host.launchProjectTickets(projectId, groupId, selected));
+      onResults(
+        await host.launchProjectTickets(workspaceId, groupId, selected),
+      );
     } catch (err) {
       setError(ipcErrorMessage(err));
       setBusy(false);

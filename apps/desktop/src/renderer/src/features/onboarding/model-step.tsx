@@ -2,6 +2,7 @@ import type {CatalogModelSummary} from '@n8n-werk/protocol/host-api/types';
 import {CheckIcon, Loader2Icon, SearchIcon, XIcon} from 'lucide-react';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 
+import {ModelCapabilityBadges} from '@/components/model-capability-badges';
 import {cn} from '@/lib/utils';
 
 import {BIFROST, LOCAL, type ProviderId} from './connect-step';
@@ -81,7 +82,10 @@ export function ModelStep({
         </p>
       </div>
 
-      {provider === LOCAL ? (
+      {(provider === LOCAL ||
+        provider === 'ollama' ||
+        provider === 'lmstudio') &&
+      catalog.length === 0 ? (
         <div className="mt-7">
           <label
             htmlFor="onboarding-local-model"
@@ -93,7 +97,13 @@ export function ModelStep({
             id="onboarding-local-model"
             autoFocus
             type="text"
-            placeholder="qwen3-coder:30b"
+            placeholder={
+              provider === 'ollama'
+                ? 'qwen3:8b'
+                : provider === 'lmstudio'
+                  ? 'qwen/qwen3-8b'
+                  : 'qwen3-coder:30b'
+            }
             value={modelId}
             onChange={e => setModelId(e.target.value)}
             onKeyDown={e => {
@@ -110,6 +120,7 @@ export function ModelStep({
           <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
             <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
             <input
+              dir="auto"
               autoFocus
               type="text"
               aria-label="Search models"
@@ -199,6 +210,10 @@ export function ModelStep({
                         {bifrostPrefix}
                       </span>
                     )}
+                    <ModelCapabilityBadges
+                      capabilities={m.capabilities}
+                      compact
+                    />
                   </div>
                   <span className="shrink-0 text-[12px] text-muted-soft tabular-nums">
                     {Math.round(m.contextWindow / 1000)}k

@@ -1,6 +1,3 @@
-import {realpathSync} from 'node:fs';
-import path from 'node:path';
-
 import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import type {ToolResultPart} from 'ai';
 
@@ -20,8 +17,9 @@ import {
   type ToolImage,
   type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
+import {fileKey} from '../capabilities/tools/file-queue.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
-import type {ApprovalFlow} from '../policy/approval-flow.ts';
+import {type ApprovalFlow, PausedError} from '../policy/approval-flow.ts';
 import type {ReviewProfile} from '../review-profile.ts';
 import {chain, type Middleware, type ToolCallInfo} from './middleware.ts';
 import type {ChildOptions, ChildRun} from './types.ts';
@@ -32,21 +30,8 @@ const MAX_EVENT_OUTPUT = 50_000;
 /** Most calls from one model reply that run at the same time. */
 const MAX_PARALLEL_CALLS = 8;
 
-const CASE_INSENSITIVE_FS =
-  process.platform === 'darwin' || process.platform === 'win32';
-
-/** Canonical overlap key for a resolved file path (resolves symlinks when present and folds case on darwin/win32). */
-function overlapKey(resolved: string): string {
-  let canonical = resolved;
-
-  try {
-    canonical = realpathSync.native(resolved);
-  } catch {
-    // File may not exist yet (e.g. write_file creating a new file); fall back to the resolved path.
-  }
-
-  return CASE_INSENSITIVE_FS ? canonical.toLowerCase() : canonical;
-}
+/** Window to coalesce rapid parallel tool checkpoints before flushing to disk/DB. */
+const CHECKPOINT_COALESCE_MS = 250;
 
 /** A call the model made, waiting to run. */
 export interface PendingCall {
@@ -57,6 +42,8 @@ export interface PendingCall {
   modelToolName?: string;
   input: unknown;
   error?: string;
+  /** The transcript shows it already: the turn was taken over with this call still to run. */
+  shown?: true;
 }
 
 /** The session options running tools reads. */
@@ -76,16 +63,29 @@ export interface ToolRunnerHost {
   tools(): Tools;
   jobs(): Jobs | undefined;
   history?(): HistoryAccess | undefined;
+  scriptState?(): Record<string, unknown> | undefined;
   /** Whether the user steered the turn with a message the agent hasn't read yet. */
   steered(): boolean;
   emit(event: CoreEventInput): void;
   checkpoint(pending: readonly ToolResultPart[]): void;
+  /** Resolves once what was reported so far is saved. */
+  saved(): Promise<void>;
   spawn(opts: ChildOptions): ChildRun;
 }
 
 /** Runs a model reply's tool calls for a session: approval, middleware, the tool itself, and its result as history keeps it. */
 export class ToolRunner {
+  private activeFlush: (() => void) | undefined;
+
+  /** The calls the transcript shows as started. */
+  readonly shown = new Set<string>();
+
   constructor(private readonly host: ToolRunnerHost) {}
+
+  /** Flushes any coalesced tool checkpoint immediately (e.g. before app shutdown). */
+  flushCheckpoint(): void {
+    this.activeFlush?.();
+  }
 
   /**
    * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
@@ -100,16 +100,17 @@ export class ToolRunner {
   ): Promise<ReadonlyMap<string, ToolResultMeta>> {
     const metas = new Map<string, ToolResultMeta>();
 
-    const runOne = async (call: PendingCall) => {
+    const runOne = async (call: PendingCall, onDone: () => void) => {
       const {part, meta} = await this.runTool(call, signal, usage);
       if (meta) metas.set(call.toolCallId, meta);
       pending.push(part);
-      this.host.checkpoint(pending);
+      onDone();
     };
 
     let i = 0;
 
     while (i < calls.length) {
+      await this.host.saved();
       let end = i;
       const batchWrites = new Set<string>();
       const batchPaths = new Set<string>();
@@ -143,17 +144,68 @@ export class ToolRunner {
       }
 
       if (end === i) {
-        await runOne(calls[i]!);
+        await runOne(calls[i]!, () => this.host.checkpoint(pending));
         i++;
         continue;
       }
 
-      const settled = await Promise.allSettled(calls.slice(i, end).map(runOne));
+      // Coalesce rapid completions within a parallel batch to avoid O(K^2) checkpoint
+      // serialization and per-tool fsync/DB transactions while preserving crash recovery
+      // for long-running sibling tools.
+      let dirty = false;
+      let coalesceTimer: ReturnType<typeof setTimeout> | undefined;
+      let hasCheckpointError = false;
+      let checkpointError: unknown;
+
+      const flushCheckpoint = () => {
+        if (coalesceTimer) {
+          clearTimeout(coalesceTimer);
+          coalesceTimer = undefined;
+        }
+
+        if (!dirty) return;
+        dirty = false;
+        this.host.checkpoint(pending);
+      };
+
+      const flushFromTimer = () => {
+        try {
+          flushCheckpoint();
+        } catch (err) {
+          if (!hasCheckpointError) {
+            hasCheckpointError = true;
+            checkpointError = err;
+          }
+        }
+      };
+
+      const scheduleCheckpoint = () => {
+        dirty = true;
+
+        if (!coalesceTimer) {
+          coalesceTimer = setTimeout(flushFromTimer, CHECKPOINT_COALESCE_MS);
+          coalesceTimer.unref?.();
+        }
+      };
+
+      this.activeFlush = flushCheckpoint;
+      let settled: PromiseSettledResult<void>[];
+
+      try {
+        settled = await Promise.allSettled(
+          calls.slice(i, end).map(call => runOne(call, scheduleCheckpoint)),
+        );
+      } finally {
+        this.activeFlush = undefined;
+        flushCheckpoint();
+      }
+
       const failed = settled.find(
         (s): s is PromiseRejectedResult => s.status === 'rejected',
       );
 
       if (failed) throw failed.reason;
+      if (hasCheckpointError) throw checkpointError;
       i = end;
     }
 
@@ -205,17 +257,7 @@ export class ToolRunner {
     const rawPaths =
       parsed.ok && def.policy.paths ? def.policy.paths(parsed.input) : [];
 
-    const paths = rawPaths.map(p => {
-      let resolved: string;
-
-      try {
-        resolved = this.host.opts.sandbox.resolve(p);
-      } catch {
-        resolved = path.resolve(p);
-      }
-
-      return overlapKey(resolved);
-    });
+    const paths = rawPaths.map(p => fileKey(this.host.opts.sandbox, p));
 
     // A write without explicit target paths can't be safely checked for overlap.
     if (writes && paths.length === 0) return none;
@@ -251,6 +293,7 @@ export class ToolRunner {
     });
 
     let timing: {startedAt: number; finishedAt: number} | undefined;
+    let midRunDenied = false;
 
     const finish = async (
       r: ToolResult,
@@ -268,11 +311,16 @@ export class ToolRunner {
           ? `${finalResult.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
           : finalResult.output;
 
+      const denied =
+        Boolean(finalResult.meta?.denied) ||
+        (!finalResult.ok && midRunDenied && toolName !== 'run_script');
+
       emit({
         type: 'tool.finished',
         callId: toolCallId,
         ...timing,
         ok: finalResult.ok,
+        ...(denied ? {denied: true} : {}),
         summary: finalResult.summary,
         output,
         ...(finalResult.meta?.exitCode !== undefined && {
@@ -283,6 +331,9 @@ export class ToolRunner {
           : {}),
         ...(finalResult.meta?.scriptSteps?.length
           ? {scriptSteps: finalResult.meta.scriptSteps}
+          : {}),
+        ...(finalResult.meta?.scriptTelemetry
+          ? {scriptTelemetry: finalResult.meta.scriptTelemetry}
           : {}),
         ...(finalResult.meta?.memoryProposal && {
           memoryProposal: finalResult.meta.memoryProposal,
@@ -347,13 +398,17 @@ export class ToolRunner {
     };
 
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
-    emit({
-      type: 'tool.started',
-      callId: toolCallId,
-      tool: shown?.tool ?? toolName,
-      at: Date.now(),
-      input: shown ? shown.input : call.input,
-    });
+    const displayTool = shown?.tool ?? toolName;
+    this.shown.add(toolCallId);
+    if (!call.shown)
+      emit({
+        type: 'tool.started',
+        callId: toolCallId,
+        tool: displayTool,
+        ...(displayTool !== toolName ? {via: toolName} : {}),
+        at: Date.now(),
+        input: shown ? shown.input : call.input,
+      });
 
     if (!def) return finish(fail(`Unknown tool "${toolName}"`));
     if (call.error) return finish(fail(`Invalid arguments: ${call.error}`));
@@ -363,6 +418,7 @@ export class ToolRunner {
     const {input} = parsed;
     const jobs = this.host.jobs();
     const history = this.host.history?.();
+    const scriptState = this.host.scriptState?.();
 
     // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
     // sees the policy.
@@ -373,17 +429,35 @@ export class ToolRunner {
       callId: toolCallId,
       ...(jobs && {jobs}),
       ...(history && {history}),
+      ...(scriptState && {scriptState}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
-      askApproval: gate =>
-        this.host.approvals.request(gate, toolCallId, signal),
-      authorizeTool: (nestedDef, nestedInput, nestedToolName) =>
-        this.host.approvals.authorize(nestedDef, nestedInput, {
-          sessionId: this.host.id,
-          callId: toolCallId,
-          toolName: nestedToolName,
-          input: nestedInput,
-          signal,
-        }),
+      askApproval: async (gate, opts) => {
+        const decision = await this.host.approvals.request(
+          gate,
+          toolCallId,
+          opts?.signal ?? signal,
+          false,
+          opts?.onWait,
+        );
+
+        if (!decision.approved) midRunDenied = true;
+
+        return decision;
+      },
+      authorizeTool: (nestedDef, nestedInput, nestedToolName, opts) =>
+        this.host.approvals.authorize(
+          nestedDef,
+          nestedInput,
+          {
+            sessionId: this.host.id,
+            callId: toolCallId,
+            toolName: nestedToolName,
+            input: nestedInput,
+            signal: opts?.signal ?? signal,
+          },
+          true,
+          opts?.onWait,
+        ),
       approvalScope: this.host.opts.approvalScope ?? this.host.id,
       steered: () => this.host.steered(),
       onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),
@@ -415,6 +489,7 @@ export class ToolRunner {
           type: 'tool.finished',
           callId: toolCallId,
           ok: false,
+          denied: true,
           summary: auth.refused.summary,
         });
 
@@ -425,6 +500,9 @@ export class ToolRunner {
       }
 
       if (auth.approved) runCtx.approved = auth.approved;
+      // That the user said yes is saved before the tool starts, so a crash can't make it look as if it never ran.
+      await this.host.saved();
+      signal.throwIfAborted();
 
       return finish(
         await chain(
@@ -443,7 +521,7 @@ export class ToolRunner {
         ),
       );
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted || err instanceof PausedError) throw err;
 
       return finish(fail(errorMessage(err)));
     }

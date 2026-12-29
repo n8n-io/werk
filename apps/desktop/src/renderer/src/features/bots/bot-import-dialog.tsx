@@ -97,6 +97,7 @@ export function BotImportDialog({
           </div>
 
           <Textarea
+            dir="ltr"
             aria-label="Bot JSON"
             value={text}
             onChange={e => {

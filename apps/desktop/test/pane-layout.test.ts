@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import {
   besideChat,
+  placeTab,
   CHAT,
   closeTab,
   focusFront,
@@ -584,4 +585,43 @@ test('openInSplit places a new tab in a new pane on the requested edge and moves
 
   // Sole tab in its own pane cannot split away from itself.
   assert.equal(openInSplit(right, 'a', 'p2', 'right', all), right);
+});
+
+test('besideChat reuses any existing right pane even when it has non-browser tabs', () => {
+  const right = splitTab(start('file:a.ts'), 'file:a.ts', 'p1', 'right', all);
+  const resolved = resolve(right, ['file:a.ts', 'web1'], null);
+  const next = besideChat(resolved, 'web1', id => id.startsWith('web'), 0.5);
+  assert.deepEqual(drawn(next, ['file:a.ts', 'web1'], null), [
+    '[chat]',
+    'file:a.ts [web1]',
+  ]);
+});
+
+test('placeTab supports explicit pane targeting, split edge, and default right-split without stealing focus', () => {
+  const single = resolve(undefined, ['file:a.ts'], null);
+  const splitRight = placeTab(single, 'file:a.ts', {}, 0.6);
+  assert.deepEqual(drawn(splitRight, ['file:a.ts'], null), [
+    '[chat]',
+    '[file:a.ts]',
+  ]);
+
+  const withRight = resolve(splitRight, ['file:a.ts', 'file:b.ts'], null);
+  const rightId = withRight.panes[1]!.id;
+  const intoRight = placeTab(withRight, 'file:b.ts', {pane: rightId}, 0.5);
+  assert.deepEqual(drawn(intoRight, ['file:a.ts', 'file:b.ts'], null), [
+    '[chat]',
+    'file:a.ts [file:b.ts]',
+  ]);
+
+  const splitBottom = placeTab(
+    resolve(intoRight, ['file:a.ts', 'file:b.ts', 'web1'], null),
+    'web1',
+    {pane: rightId, split: 'bottom'},
+    0.5,
+  );
+
+  assert.deepEqual(
+    drawn(splitBottom, ['file:a.ts', 'file:b.ts', 'web1'], null),
+    ['[chat]', 'file:a.ts [file:b.ts]', '[web1]'],
+  );
 });

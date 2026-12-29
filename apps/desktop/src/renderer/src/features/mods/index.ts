@@ -8,9 +8,11 @@ export {ModStatusPills} from './mod-status-pills';
 export {ModThreadBadges} from './mod-thread-badges';
 export {ModsTab} from './mods-tab';
 export {runModAction} from './run-mod-action';
+export {runModCommand} from './run-mod-command';
 export {useModNotices} from './use-mod-notices';
 export {
   EMPTY_MOD_UI,
+  isModEnabledForWorkspace,
   ModUiContext,
   type ModUiContextValue,
   modIcon,

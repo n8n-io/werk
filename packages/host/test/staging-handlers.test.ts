@@ -42,7 +42,7 @@ async function setup() {
   });
 
   const {store} = host.context;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'app',
     sources: [{kind: 'folder', path: app}],
   });
@@ -50,7 +50,7 @@ async function setup() {
   const thread = store.createThread(project.id, 't');
   store.setActive(project.id, thread.id);
 
-  return {host, app, id: thread.id, projectId: project.id};
+  return {host, app, id: thread.id, workspaceId: project.id};
 }
 
 test('stagePaths stages a changed file and a new one, and a deletion', async () => {
@@ -240,8 +240,8 @@ test('getUnstagedChanges lists edited, deleted and untracked files but not stage
 });
 
 test('before a thread starts, its checkout can be listed, staged, diffed, committed and discarded', async () => {
-  const {host, app, projectId} = await setup();
-  const at = {projectId, worktreeId: null};
+  const {host, app, workspaceId} = await setup();
+  const at = {workspaceId, worktreeId: null};
   writeFileSync(join(app, 'a.txt'), 'changed\n');
   writeFileSync(join(app, 'b.txt'), 'changed\n');
 
@@ -275,7 +275,10 @@ test('before a thread starts, its checkout can be listed, staged, diffed, commit
 
   await assert.rejects(
     async () =>
-      host.handlers.getStagedChanges({projectId: 'nope', worktreeId: null}, []),
+      host.handlers.getStagedChanges(
+        {workspaceId: 'nope', worktreeId: null},
+        [],
+      ),
     /Project not found/,
   );
 
@@ -283,8 +286,8 @@ test('before a thread starts, its checkout can be listed, staged, diffed, commit
 });
 
 test("a remote client's branch log call, with a null base before a pull request target, reaches the handler", async () => {
-  const {host, projectId} = await setup();
-  const at = {projectId, worktreeId: null};
+  const {host, workspaceId} = await setup();
+  const at = {workspaceId, worktreeId: null};
 
   // JSON turns the absent base into null, and the host validates what arrives.
   const args = invokes.getBranchLog.args.parse([at, null, 'release']);
@@ -348,7 +351,7 @@ async function subfolder(fresh = false) {
   });
 
   const {store} = host.context;
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'app',
     sources: [{kind: 'folder', path: app}],
   });
@@ -437,6 +440,28 @@ test('the first subfolder commit works with a file outside staged and edited aga
   );
 
   assert.equal(sh(repo, 'status', '--porcelain'), 'AM outside.txt');
+
+  await host.dispose(0);
+});
+
+test('commitChanges is refused while a merge is pending, so the merge keeps the files the thread did not touch', async () => {
+  const {host, app, id} = await setup();
+  sh(app, 'checkout', '-qb', 'side');
+  writeFileSync(join(app, 'a.txt'), 'side\n');
+  writeFileSync(join(app, 'feature.txt'), 'side\n');
+  sh(app, 'add', '.');
+  sh(app, 'commit', '-qm', 'side');
+  sh(app, 'checkout', '-q', 'main');
+  sh(app, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+  const head = sh(app, 'rev-parse', 'HEAD');
+
+  await assert.rejects(
+    async () => host.handlers.commitChanges(id, ['a.txt'], 'merge'),
+    /middle of a merge/,
+  );
+
+  assert.equal(sh(app, 'rev-parse', 'HEAD'), head);
+  sh(app, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
 
   await host.dispose(0);
 });

@@ -105,9 +105,9 @@ const project = (id: string, name = id) => ({
   accountId: 'local',
 });
 
-const thread = (id: string, projectId: string) => ({
+const thread = (id: string, workspaceId: string) => ({
   id,
-  projectId,
+  workspaceId,
   title: id,
   createdAt: 1,
   updatedAt: 1,

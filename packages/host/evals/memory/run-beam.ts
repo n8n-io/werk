@@ -53,9 +53,7 @@ import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import type {PgStorage} from '../../src/data/pg/pg-storage';
 import {plainCipher} from '../../src/key-cipher';
 import {
-  MEMORY_SQL_GUIDANCE,
   memoryScriptNamespace,
-  memorySqlTool,
   SCRIPT_MEMORY_GUIDANCE,
 } from '../../src/memory/memory-sql-tool';
 import {searchThreads} from '../../src/memory/thread-search';
@@ -63,7 +61,7 @@ import {SettingsStore} from '../../src/stores/settings-store';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
 type BeamSplit = '100K' | '500K' | '1M' | '10M';
-type Arm = 'fixed' | 'sql' | 'script_sql';
+type Arm = 'fixed' | 'script_sql';
 
 const SPLIT_COUNTS: Record<BeamSplit, number> = {
   '100K': 20,
@@ -572,12 +570,10 @@ async function main() {
   const dataDir = parseFlag(argv, '--data-dir') ?? defaultAppDataDir();
   const modelFlag = parseFlag(argv, '--model');
   const judgeModelFlag = parseFlag(argv, '--judge-model');
-  const armsArg = parseFlag(argv, '--arms') ?? 'fixed,sql';
+  const armsArg = parseFlag(argv, '--arms') ?? 'fixed,script_sql';
   const arms = armsArg
     .split(',')
-    .filter(
-      (a): a is Arm => a === 'fixed' || a === 'sql' || a === 'script_sql',
-    );
+    .filter((a): a is Arm => a === 'fixed' || a === 'script_sql');
 
   const concurrency = Math.max(
     1,
@@ -1202,7 +1198,7 @@ async function main() {
                   answer = turn.text.trim();
                   inputTokens = turn.usage.inputTokens;
                   outputTokens = turn.usage.outputTokens;
-                } else if (arm === 'script_sql') {
+                } else {
                   const memNs = memoryScriptNamespace(
                     {
                       sql: pgStorage.sql,
@@ -1267,59 +1263,6 @@ async function main() {
                   answer = turn.text.trim();
                   inputTokens = turn.usage.inputTokens;
                   outputTokens = turn.usage.outputTokens;
-                } else {
-                  const sqlTool = memorySqlTool({
-                    sql: pgStorage.sql,
-                    accountId: pgStorage.accountId,
-                    visibilities: ['private', 'org'],
-                  });
-
-                  const session = new Session({
-                    model: resolved.model,
-                    modelId: chosenModel.id,
-                    providerOptions: resolved.providerOptions,
-                    modelHarness: resolved.modelHarness,
-                    sandbox,
-                    policy: 'yolo' as ApprovalPolicy,
-                    maxSteps,
-                    tools: {query_memory: sqlTool},
-                    sections: [
-                      {
-                        slot: 'memory',
-                        title: 'Querying memory',
-                        body: MEMORY_SQL_GUIDANCE,
-                      },
-                      ...(l0MemoryContext
-                        ? [
-                            {
-                              slot: 'memory' as const,
-                              title: 'Remembered preferences & instructions',
-                              body: l0MemoryContext,
-                            },
-                          ]
-                        : []),
-                    ],
-                    watchWorkspace: false,
-                    memory: false,
-                    onEvent,
-                  });
-
-                  const prompt = [
-                    'Answer the user question below using ONLY the past conversation history stored in Postgres via `query_memory`.',
-                    useObserver
-                      ? "Past conversation turns are in `events` (`source_type = 'thread'`), per-session chronological summaries are in `events` (`source_type = 'session_summary'`), and durable preferences/facts are in `memories`."
-                      : "All past conversation turns are in the `events` view (`source_type = 'thread'`, columns: `container_id`, `turn_num`, `seq`, `role`, `title`, `body`, `occurred_at`, `occurred_iso`, `search_tsv`).",
-                    "Search with `search_tsv @@ websearch_to_tsquery('english', ...)` or `ILIKE` on `body`/`title`, then fetch surrounding turns by `container_id` and `turn_num` ordered by `seq` as needed.",
-                    'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers in `title` and dates in `occurred_iso`/`body`). If there is no evidence in the past conversations, clearly state that there is no information about it.',
-                    'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
-                    '',
-                    `User question: ${item.q.question}`,
-                  ].join('\n');
-
-                  const turn = await session.run(prompt);
-                  answer = turn.text.trim();
-                  inputTokens = turn.usage.inputTokens;
-                  outputTokens = turn.usage.outputTokens;
                 }
               } catch (err) {
                 error = err instanceof Error ? err.message : String(err);
@@ -1362,7 +1305,7 @@ async function main() {
                   : score.toFixed(2);
 
               console.log(
-                `    [${arm}] ${target.split}/${target.chatId} ${item.category.padEnd(25)} -> ${badge} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ''} tok:${totalTokens} agent:${(agentLatencyMs / 1000).toFixed(1)}s judge:${(judgeLatencyMs / 1000).toFixed(1)}s)${error ? ` ERR: ${error.slice(0, 80)}` : ''}`,
+                `    [${arm}] ${target.split}/${target.chatId} ${item.category.padEnd(25)} -> ${badge} (tools:${toolCalls}${arm === 'script_sql' ? ` sqlErr:${sqlErrors}` : ''} tok:${totalTokens} agent:${(agentLatencyMs / 1000).toFixed(1)}s judge:${(judgeLatencyMs / 1000).toFixed(1)}s)${error ? ` ERR: ${error.slice(0, 80)}` : ''}`,
               );
 
               return {

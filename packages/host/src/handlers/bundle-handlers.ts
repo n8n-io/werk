@@ -8,6 +8,7 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {type DesktopShell, requireDesktop} from '../env';
 import {currentBranch, git} from '../git/git';
+import {exportableRemote, refreshRepoIdentities} from '../git/repo-identity';
 import {
   buildThreadExport,
   finishExport,
@@ -16,6 +17,7 @@ import {
 import {
   importPreview,
   importThreadBundle,
+  matchImportProjects,
   type ReadBundle,
   readThreadBundle,
 } from '../thread-bundle/import';
@@ -125,20 +127,26 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
 
       if (!bytes) return null;
       const bundle = readThreadBundle(bytes, source);
+      await refreshRepoIdentities(ctx.store).catch(() => {});
+      const matchedProjectIds = matchImportProjects(
+        ctx.store.workspaces,
+        bundle.manifest.repos,
+      );
 
       return importPreview(
         ctx.settings,
         bundle,
         imports.add({bundle, source: source ?? 'file'}),
+        matchedProjectIds,
       );
     },
 
-    async importThread(token, projectId) {
+    async importThread(token, workspaceId) {
       const {bundle, source} = imports.get(token);
       const meta = await importThreadBundle(
         {store: ctx.store, settings: ctx.settings, homeDir: ctx.env.homeDir},
         bundle,
-        projectId,
+        workspaceId,
       );
 
       imports.drop(token);
@@ -147,7 +155,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
         source,
       });
 
-      ctx.activate(meta.projectId, meta.id);
+      ctx.activate(meta.workspaceId, meta.id);
     },
 
     discardThreadImport(token) {
@@ -185,16 +193,21 @@ class Held<T> {
 }
 
 /** Where a folder's repository stands, or null when it isn't one. */
-async function repoState(
-  dir: string,
-): Promise<{branch: string | null; commit: string} | null> {
-  // Resolving HEAD also tells us whether there's a repository with a commit to export.
-  const [commit, branch] = await Promise.all([
+async function repoState(dir: string): Promise<{
+  branch: string | null;
+  commit: string | null;
+  remote: string | null;
+} | null> {
+  const [commit, branch, origin] = await Promise.all([
     git(dir, ['rev-parse', '--verify', 'HEAD']).catch(() => null),
     currentBranch(dir),
+    git(dir, ['remote', 'get-url', 'origin']).catch(() => ''),
   ]);
 
-  return commit ? {branch, commit: commit.trim()} : null;
+  const remote = exportableRemote(origin);
+  if (!commit && !remote) return null;
+
+  return {branch, commit: commit ? commit.trim() : null, remote};
 }
 
 /** The thread's title as a file name: no separators or characters Finder or Explorer refuse. */

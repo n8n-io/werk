@@ -5,15 +5,16 @@ import {reducedMotion} from './accessibility';
 const DURATION = 280;
 const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
-/** Sent up from a row that moved without a render, so its list takes its rows' places again. */
+/** Sent when rows moved without their list's order changing, so every list takes its rows' places again. */
 const REMEASURE_EVENT = 'n8n-werk:glide-remeasure';
 
 /**
- * Has the list `row` sits in take its rows' places as they are now. Call it after rows move outside React, e.g. a row
- * folded shut before it's removed, so its removal doesn't read as the rows below jumping.
+ * Has every gliding list take its rows' places as they are now. Call it after rows move outside a list's own order,
+ * e.g. a row folded shut before it's removed, or a draft row opened above the list, so the next change doesn't read as
+ * the rows jumping from where they were before.
  */
-export function remeasureGlide(row: Element): void {
-  row.dispatchEvent(new Event(REMEASURE_EVENT, {bubbles: true}));
+export function remeasureGlide(): void {
+  window.dispatchEvent(new Event(REMEASURE_EVENT));
 }
 
 /**
@@ -44,9 +45,9 @@ export function useGlide(
       tops.current = next;
     };
 
-    el.addEventListener(REMEASURE_EVENT, measure);
+    window.addEventListener(REMEASURE_EVENT, measure);
 
-    return () => el.removeEventListener(REMEASURE_EVENT, measure);
+    return () => window.removeEventListener(REMEASURE_EVENT, measure);
     // `key` stands for `ids`, as below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, list]);

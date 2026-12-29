@@ -355,18 +355,77 @@ test('regression: Space bindings, Shift+punctuation, UTF-8 hex, and Cmd+Shift+[]
     'Next tab',
   );
 
-  assert.equal(
-    findWindowReservation({key: 'ArrowLeft', mods: ['meta', 'alt']}, true),
-    'Back',
-  );
+  assert.equal(findWindowReservation({key: '[', mods: ['meta']}, true), 'Back');
 
   assert.equal(
-    findWindowReservation({key: 'ArrowRight', mods: ['ctrl', 'alt']}, false),
+    findWindowReservation({key: ']', mods: ['meta']}, true),
     'Forward',
   );
 
   assert.equal(
+    findWindowReservation({key: 'ArrowLeft', mods: ['alt']}, false),
+    'Back',
+  );
+
+  assert.equal(
+    findWindowReservation({key: 'ArrowRight', mods: ['alt']}, false),
+    'Forward',
+  );
+
+  // macOS Option+Left (word movement) and non-macOS Ctrl+[ (Escape) stay unreserved.
+  assert.equal(
     findWindowReservation({key: 'ArrowLeft', mods: ['alt']}, true),
+    null,
+  );
+
+  assert.equal(findWindowReservation({key: '[', mods: ['ctrl']}, false), null);
+
+  // Saved terminal bindings on reserved Back/Forward keys are skipped at runtime.
+  assert.equal(
+    matchTerminalKeyBinding(
+      [
+        {
+          id: 'cmd-bracket-left',
+          key: '[',
+          mods: ['meta'],
+          action: 'text',
+          value: 'x',
+        },
+      ],
+      {
+        key: '[',
+        code: 'BracketLeft',
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        metaKey: true,
+      },
+      true,
+    ),
+    null,
+  );
+
+  assert.equal(
+    matchTerminalKeyBinding(
+      [
+        {
+          id: 'alt-left',
+          key: 'ArrowLeft',
+          mods: ['alt'],
+          action: 'escape',
+          value: 'b',
+        },
+      ],
+      {
+        key: 'ArrowLeft',
+        code: 'ArrowLeft',
+        ctrlKey: false,
+        altKey: true,
+        shiftKey: false,
+        metaKey: false,
+      },
+      false,
+    ),
     null,
   );
 
