@@ -229,10 +229,12 @@ export interface ThreadLog {
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
 export class FileThreadLog implements ThreadLog {
   private readonly lastJournalSync = new Map<string, number>();
+  private readonly runStore: FileRunStore;
   readonly runs: LocalThreadRuns;
 
   constructor(readonly dir: string) {
-    this.runs = new LocalThreadRuns(new FileRunStore(join(dir, 'runs'), this));
+    this.runStore = new FileRunStore(join(dir, 'runs'), this);
+    this.runs = new LocalThreadRuns(this.runStore);
   }
 
   async read(id: string): Promise<ThreadData> {
@@ -274,7 +276,12 @@ export class FileThreadLog implements ThreadLog {
     writer?: ThreadWriter,
   ): Promise<void> {
     await this.runs.replace(id, writer, async () => {
-      const nextGen = (await this.generation(id)) + 1;
+      const [fileGen, runGen] = await Promise.all([
+        this.generation(id),
+        this.runStore.highestGeneration(id),
+      ]);
+
+      const nextGen = Math.max(fileGen, runGen) + 1;
       await this.replace(id, data, {gen: nextGen});
       await this.clearJournal(id);
     });
@@ -305,7 +312,7 @@ export class FileThreadLog implements ThreadLog {
     );
   }
 
-  /** Monotonic replacement generation recorded in the thread file (0 if never explicitly replaced). */
+  /** Monotonic replacement generation recorded in the thread file (0 if missing or never explicitly replaced). */
   async generation(id: string): Promise<number> {
     const path = this.threadFile(id);
     await waitForPath(path);
@@ -318,8 +325,9 @@ export class FileThreadLog implements ThreadLog {
       return typeof data.gen === 'number' && Number.isInteger(data.gen)
         ? data.gen
         : 0;
-    } catch {
-      return 0;
+    } catch (err) {
+      if (isMissing(err) || err instanceof SyntaxError) return 0;
+      throw err;
     }
   }
 
@@ -515,6 +523,27 @@ class FileRunStore implements LocalRunStore {
     private readonly dir: string,
     private readonly log: FileThreadLog,
   ) {}
+
+  /** Highest replacement generation recorded across the cached run, saved run file, and pending steps. */
+  async highestGeneration(id: string): Promise<number> {
+    let highest = this.loaded.get(id)?.gen ?? 0;
+
+    try {
+      const kept = JSON.parse(readFileSync(this.file(id), 'utf8')) as SavedRun;
+      if (typeof kept.gen === 'number' && Number.isInteger(kept.gen))
+        highest = Math.max(highest, kept.gen);
+    } catch (err) {
+      if (!isMissing(err) && !(err instanceof SyntaxError)) throw err;
+    }
+
+    for (const s of await this.steps(id)) {
+      const g = s.kept.gen;
+      if (typeof g === 'number' && Number.isInteger(g))
+        highest = Math.max(highest, g);
+    }
+
+    return highest;
+  }
 
   async load(id: string): Promise<SavedRun | undefined> {
     const known = this.loaded.get(id);

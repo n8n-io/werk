@@ -583,6 +583,52 @@ test('new steps started immediately after an explicit replacement survive restar
       loaded.events.map(e => e.seq),
       [0, 1, 2],
     );
+
+    // Finish the turn so the run becomes idle, replace the conversation again, start another turn,
+    // and restart before it finishes: the idle run must have received the new generation too.
+    await restarted.runs.disown('host/p');
+    const t2 = await restarted.runs.take('t1', 'host/p2/2', 'host');
+    assert.ok(t2);
+    await restarted.runs.append('t1', 'host/p2/2', t2.seq, {
+      entries: [{kind: 'end', events: [delta(3, 'reply'), finished(4)]}],
+      release: 'finish',
+    });
+
+    await restarted.write('t1', {
+      history: [user('replaced-again')],
+      events: [started(0, 'replaced-again'), finished(1)],
+    });
+
+    await restarted.runs.put(
+      't1',
+      {messageId: 'm3', body: {text: 'after-idle-replace'}},
+      'host',
+    );
+
+    const t3 = await restarted.runs.take('t1', 'host/p/3', 'host');
+    assert.ok(t3);
+    await restarted.runs.append('t1', 'host/p/3', t3.seq, {
+      entries: [
+        {
+          kind: 'message',
+          messageId: 'm3',
+          checkpoint: {
+            at: 1,
+            messages: [user('after-idle-replace')],
+            pending: [],
+          },
+          events: [started(2, 'after-idle-replace')],
+        },
+      ],
+    });
+
+    const third = new ThreadFiles(dir, new FileThreadLog(dir));
+    const reloaded = await third.load('t1');
+    assert.equal(reloaded.history.length, 2);
+    assert.deepEqual(
+      reloaded.events.map(e => e.seq),
+      [0, 1, 2],
+    );
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

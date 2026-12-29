@@ -268,10 +268,7 @@ export class LocalThreadRuns implements ThreadRuns {
       if (moved) throw new ThreadMovedError(id);
       await write();
 
-      const pendingUnfolded =
-        kept !== undefined && kept.run.nextSeq !== kept.run.foldedSeq;
-
-      if (kept && (!idle || pendingUnfolded) && owner === undefined)
+      if (kept && owner === undefined)
         await this.store.save(
           id,
           {...kept, run: onReplaced(kept.run)},
