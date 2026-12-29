@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 443-444,3326-3327,3329-3340,3347,3355,3361-3366,3373,3381,3389,7020,8217-8218
+apps/desktop/src/renderer/src/features/mobile/mobile-shell.tsx
+  h_8a472ace01776f 137-138,213-215,257,1061,1211,1231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8592057e368ab026fedc34be61e8bd20bdaad0b5",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
