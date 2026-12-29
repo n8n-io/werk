@@ -11,7 +11,7 @@ import {
   rename,
   rm,
 } from 'node:fs/promises';
-import {delimiter, dirname, isAbsolute, join} from 'node:path';
+import {dirname, isAbsolute, join, posix} from 'node:path';
 
 import type {UpdateDownloadedEvent} from 'electron-updater';
 
@@ -101,9 +101,10 @@ export function relaunchAppImage(
     '/bin/sh',
     [
       '-c',
-      // Close inherited FDs (including the old AppImage runtime's mount keep-alive pipe), or the old FUSE mount and
-      // replaced file outlive the quit. Then wait for this process to exit so single-instance and data locks are free.
-      'for f in /proc/$$/fd/*; do f=${f##*/}; case $f in [012]|*[!0-9]*) ;; *) eval "exec $f>&-" 2>/dev/null ;; esac; done; ' +
+      // Close inherited FDs 3-9 (including the old AppImage runtime's mount keep-alive pipe), or the old FUSE mount
+      // and replaced file outlive the quit. POSIX sh / dash only support single-digit redirections (multi-digit
+      // `exec 10>&-` is parsed as `exec "10"` and aborts the shell). Then wait for this process to exit so locks free.
+      'for f in /proc/$$/fd/*; do f=${f##*/}; case $f in [3-9]) eval "exec $f>&-";; esac; done; ' +
         'i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt "$2" ]; do sleep 1; i=$((i + 1)); done; shift 2; exec "$@"',
       'werk-relaunch',
       String(process.pid),
@@ -148,10 +149,10 @@ export function launchEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       const value = next[key];
       if (value === undefined) continue;
       const kept = value
-        .split(delimiter)
+        .split(posix.delimiter)
         .filter(p => p !== appDir && !p.startsWith(appDir + '/'));
 
-      if (kept.length) next[key] = kept.join(delimiter);
+      if (kept.length) next[key] = kept.join(posix.delimiter);
       else delete next[key];
     }
   }
