@@ -15,7 +15,7 @@ A project can override this built-in skill with its own `.agents/skills/prototyp
 
 ## Where to build
 
-Build each prototype into its own folder in this thread's pages folder, which the context gives, with an index.html. That folder is this thread's and is kept out of git. `show_page` only shows what's there: it serves the folder in a sandbox without network access, so root-relative asset paths work but nothing outside the folder loads.
+Build each prototype into its own folder in this thread's pages folder, which the context gives, with an index.html. That folder is this thread's and is kept out of git. `show_page` only shows what's there: it serves the folder in a sandbox without network access, so root-relative asset paths work but nothing outside the folder loads. Web workers and WebAssembly built into the folder run too; shared workers and service workers don't.
 
 ## Render the real thing
 

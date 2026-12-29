@@ -582,6 +582,20 @@ export const ComposerInput = forwardRef<
         heading: {levels: [1, 2, 3]},
         dropcursor: false,
         gapcursor: false,
+        // Skip StarterKit's trailing paragraph after editable blocks so lists/blockquotes/
+        // headings/code blocks don't append a phantom blank line, while keeping it after
+        // non-editable blocks like horizontalRule so users can keep typing below them.
+        trailingNode: {
+          notAfter: [
+            'paragraph',
+            'bulletList',
+            'orderedList',
+            'taskList',
+            'blockquote',
+            'heading',
+            'codeBlock',
+          ],
+        },
       }),
       TaskList,
       TaskItem.configure({nested: true}),
@@ -1199,9 +1213,9 @@ export const ComposerInput = forwardRef<
           className={cn(
             'py-1 text-ink outline-none',
             fill
-              ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55] [&>.ProseMirror]:min-h-full'
+              ? 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] text-[14px]/[1.55] max-md:text-[16px]/[1.55] [&>.ProseMirror]:min-h-full'
               : cn(
-                  'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
+                  'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto [scrollbar-gutter:stable] text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
                   minLines === 4
                     ? 'min-h-[calc(4lh+0.5rem)] [&>.ProseMirror]:min-h-[4lh]'
                     : 'min-h-[calc(2lh+0.5rem)] [&>.ProseMirror]:min-h-[2lh]',
@@ -1215,7 +1229,7 @@ export const ComposerInput = forwardRef<
             dir="auto"
             data-prompt-suggestion=""
             className={cn(
-              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-hidden py-1 whitespace-pre-wrap wrap-break-word [unicode-bidi:plaintext]',
+              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] py-1 whitespace-pre-wrap wrap-break-word [unicode-bidi:plaintext]',
               fill
                 ? 'text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
                 : 'text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
