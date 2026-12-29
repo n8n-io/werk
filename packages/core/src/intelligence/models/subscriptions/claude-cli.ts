@@ -1514,8 +1514,11 @@ function synthesizeClaudeCatalogModel(
         ? {via: 'effort' as const, levels: ['low', 'medium', 'high', 'max']}
         : null;
 
+  const selector = rawWithSuffix.trim();
+
   return {
     id,
+    ...(selector && selector !== id ? {cliModelId: selector} : {}),
     name,
     providerId: 'anthropic',
     contextWindow: parseContextHint(rawWithSuffix),

@@ -264,7 +264,7 @@ export function configFromCatalogModel(
     source: 'catalog',
     providerId: provider.id,
     providerName: provider.name,
-    modelId: model.id,
+    modelId: model.cliModelId ?? model.id,
     name: model.name,
     adapter: provider.adapter,
     baseURL: provider.baseURL,

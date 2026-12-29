@@ -88,6 +88,7 @@ export function settingsHandlers(
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const activeSignIns = new Map<SubscriptionProvider, AbortController>();
+  let inFlightClaudeCliUpdate: ReturnType<typeof updateClaudeCli> | undefined;
   const pendingManualChatGpt = new Map<
     string,
     {
@@ -399,57 +400,82 @@ export function settingsHandlers(
         );
       }
 
-      const status = await updateClaudeCli();
+      const status = await (inFlightClaudeCliUpdate ??=
+        updateClaudeCli().finally(() => {
+          inFlightClaudeCliUpdate = undefined;
+        }));
 
-      if (credentialId) {
-        try {
-          settings.refresh();
-          const target = settings.credentialDiscoveryTarget(credentialId);
+      if (!credentialId) return status;
 
-          if (target?.authKind === 'claude-subscription' && target.usable) {
-            const stored = claudeCliAuthSchema.safeParse(
-              settings.subscriptionSecret(credentialId),
-            ).data;
+      let modelsRefreshed = false;
+      let refreshError: string | undefined;
 
-            if (stored) {
-              const refreshed = await claudeCliRefresh(stored);
-              const fingerprint = settings.refreshSubscriptionMetadata(
+      try {
+        settings.refresh();
+        const target = settings.credentialDiscoveryTarget(credentialId);
+
+        if (target?.authKind === 'claude-subscription' && target.usable) {
+          const stored = claudeCliAuthSchema.safeParse(
+            settings.subscriptionSecret(credentialId),
+          ).data;
+
+          if (stored) {
+            const refreshed = await claudeCliRefresh(stored);
+            const fingerprint = settings.refreshSubscriptionMetadata(
+              credentialId,
+              {
+                accountEmail: refreshed.email,
+                accountPlan: refreshed.plan,
+                secretJson: JSON.stringify(refreshed),
+              },
+              target.fingerprint,
+            );
+
+            await ctx.refreshCatalog();
+            const discovered = await discoverClaudeSubscriptionModels(
+              refreshed.configDir,
+              ctx.catalog,
+            );
+
+            if (fingerprint && discovered && discovered.length > 0) {
+              settings.setSubscriptionModels(
                 credentialId,
-                {
-                  accountEmail: refreshed.email,
-                  accountPlan: refreshed.plan,
-                  secretJson: JSON.stringify(refreshed),
-                },
-                target.fingerprint,
+                discovered,
+                fingerprint,
               );
 
-              await ctx.refreshCatalog();
-              const discovered = await discoverClaudeSubscriptionModels(
-                refreshed.configDir,
-                ctx.catalog,
-              );
-
-              if (fingerprint && discovered && discovered.length > 0) {
-                settings.setSubscriptionModels(
-                  credentialId,
-                  discovered,
-                  fingerprint,
-                );
-              }
-
-              ctx.broadcastSession(false);
-              ctx.broadcastSettings();
+              modelsRefreshed = true;
+            } else {
+              refreshError = 'Could not discover Claude models after updating.';
             }
+
+            ctx.broadcastSession(false);
+            ctx.broadcastSettings();
+          } else {
+            refreshError =
+              'Claude subscription credentials are not available on this device.';
           }
-        } catch (err: unknown) {
-          logger('settings').warn(
-            'Claude CLI updated, but model re-discovery failed',
-            {err, credentialId},
-          );
+        } else {
+          refreshError =
+            'Claude subscription credentials are not available on this device.';
         }
+      } catch (err: unknown) {
+        refreshError =
+          err instanceof Error
+            ? err.message
+            : 'Could not refresh Claude models.';
+
+        logger('settings').warn(
+          'Claude CLI updated, but model re-discovery failed',
+          {err, credentialId},
+        );
       }
 
-      return status;
+      return {
+        ...status,
+        modelsRefreshed,
+        ...(refreshError ? {refreshError} : {}),
+      };
     },
     async signInSubscription(provider, credentialId) {
       // A subscription is one person's: it signs in only on a machine of their own, never on an accounts server.

@@ -1,7 +1,6 @@
 import type {
   AppSettings,
   CatalogModelSummary,
-  ClaudeCliUpdateStatus,
   CredentialSummary,
   ModelSummary,
 } from '@n8n-werk/protocol/host-api/types';
@@ -20,6 +19,11 @@ import {
   useState,
 } from 'react';
 
+import {
+  refreshClaudeCliStatus,
+  runClaudeCliUpdate,
+  useClaudeCliUpdateState,
+} from '@/app/claude-cli-update-store';
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
 import {ModelCapabilityBadges} from '@/components/model-capability-badges';
 import {
@@ -126,11 +130,7 @@ export function ProviderPage({
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [cliStatus, setCliStatus] = useState<ClaudeCliUpdateStatus | null>(
-    null,
-  );
-
-  const [updatingCli, setUpdatingCli] = useState(false);
+  const {status: cliStatus, updating: updatingCli} = useClaudeCliUpdateState();
   const [cliUpdateError, setCliUpdateError] = useState<string | null>(null);
   const isLocalClaudeSubscription =
     c.authKind === 'claude-subscription' && canSignInHere;
@@ -200,33 +200,20 @@ export function ProviderPage({
 
   useEffect(() => {
     if (!isLocalClaudeSubscription) return;
-
-    let cancelled = false;
-
-    void host
-      .claudeCliVersion()
-      .then(status => {
-        if (!cancelled) setCliStatus(status);
-      })
-      .catch(() => {
-        if (!cancelled) setCliStatus(null);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    void refreshClaudeCliStatus();
   }, [c.id, isLocalClaudeSubscription]);
 
   const updateCli = () => {
     if (updatingCli) return;
-    setUpdatingCli(true);
     setCliUpdateError(null);
 
     void (async () => {
       try {
-        const next = await host.updateClaudeCli(c.id);
-        setCliStatus(next);
-        dismissNotice('claude-cli-update');
+        const next = await runClaudeCliUpdate(c.id);
+
+        if (!next.updateAvailable && next.installedVersion) {
+          dismissNotice('claude-cli-update');
+        }
 
         if (canDiscoverSubscription) {
           setDiscoveryError(null);
@@ -235,8 +222,6 @@ export function ProviderPage({
         }
       } catch (err) {
         setCliUpdateError(ipcErrorMessage(err));
-      } finally {
-        setUpdatingCli(false);
       }
     })();
   };

@@ -2379,6 +2379,8 @@ rl.on('line', line => {
 
     assert.equal(discovered?.[0]?.name, 'Claude Opus 6.0');
     assert.equal(discovered?.[0]?.contextWindow, 1_000_000);
+    assert.equal(discovered?.[0]?.cliModelId, 'claude-opus-6-0[1m]');
+    assert.equal(discovered?.[1]?.cliModelId, undefined);
     assert.deepEqual(discovered?.[0]?.reasoning, {
       via: 'effort',
       levels: ['low', 'medium', 'high', 'xhigh', 'max'],

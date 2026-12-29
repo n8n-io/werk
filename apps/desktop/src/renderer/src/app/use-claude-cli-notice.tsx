@@ -1,7 +1,6 @@
 import type {LocalApi} from '@n8n-werk/protocol/host-api/ipc';
 import {useEffect} from 'react';
 
-import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
 
@@ -13,6 +12,10 @@ import {
   SNOOZE_30_DAYS_MS,
   SNOOZE_7_DAYS_MS,
 } from './claude-cli-notice-logic';
+import {
+  refreshClaudeCliStatus,
+  runClaudeCliUpdate,
+} from './claude-cli-update-store';
 import {ClaudeCliWhyTooltip} from './claude-cli-why-tooltip';
 
 export const CLAUDE_CLI_NOTICE_ID = 'claude-cli-update';
@@ -66,14 +69,63 @@ export function useClaudeCliNotice(
       });
 
       try {
-        const next = await host.updateClaudeCli(credentialId);
-        const version = next.installedVersion ?? targetVersion;
-        offeredVersion = next.latestVersion ?? version;
+        const next = await runClaudeCliUpdate(credentialId);
+
+        if (next.updateAvailable || !next.installedVersion) {
+          offeredVersion = undefined;
+          showNotice({
+            id: CLAUDE_CLI_NOTICE_ID,
+            sticky: true,
+            tone: 'warning',
+            title: next.installedVersion
+              ? 'Claude CLI is still out of date'
+              : 'Could not verify Claude CLI update',
+            lines: [
+              next.installedVersion
+                ? `Still on v${next.installedVersion}. Try running "claude update" in your terminal.`
+                : 'Could not verify the installed Claude CLI version.',
+            ],
+            actions: [
+              {
+                label: 'Dismiss',
+                quiet: true,
+                onClick: () => dismissNotice(CLAUDE_CLI_NOTICE_ID),
+              },
+            ],
+          });
+
+          return;
+        }
+
+        offeredVersion = next.latestVersion ?? next.installedVersion;
+
+        if (next.modelsRefreshed === false) {
+          showNotice({
+            id: CLAUDE_CLI_NOTICE_ID,
+            sticky: true,
+            tone: 'warning',
+            title: `Claude CLI updated to v${next.installedVersion}`,
+            lines: [
+              next.refreshError
+                ? `Could not refresh models: ${next.refreshError}`
+                : 'Could not refresh models automatically. Refresh in Settings › Models › Claude subscription.',
+            ],
+            actions: [
+              {
+                label: 'Dismiss',
+                quiet: true,
+                onClick: () => dismissNotice(CLAUDE_CLI_NOTICE_ID),
+              },
+            ],
+          });
+
+          return;
+        }
 
         showNotice({
           id: CLAUDE_CLI_NOTICE_ID,
           tone: 'done',
-          title: `Claude CLI updated to v${version}`,
+          title: `Claude CLI updated to v${next.installedVersion}`,
           lines: ['Available Claude models have been refreshed.'],
         });
       } catch (err: unknown) {
@@ -104,8 +156,7 @@ export function useClaudeCliNotice(
       }
     };
 
-    void host
-      .claudeCliVersion()
+    void refreshClaudeCliStatus()
       .then(status => {
         if (cancelled || !status) return;
 

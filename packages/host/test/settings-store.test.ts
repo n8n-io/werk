@@ -2593,7 +2593,31 @@ test('subscription discovered models absent from catalog remain available, addab
     assert.equal(discoveredModel.name, 'Claude Opus 6.0');
     assert.equal(discoveredModel.contextWindow, 1_000_000);
 
-    // Adding the uncataloged model explicitly should succeed instead of throwing.
+    // Explicit API key credential must NOT fall back to the subscription's discovered model.
+    const apiKeyId = store.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Anthropic API key',
+        apiKey: 'sk-ant-test-key',
+      },
+      Object.values(catalog),
+    );
+
+    assert.throws(() => {
+      store.addModels(
+        [
+          {
+            kind: 'catalog',
+            providerId: 'anthropic',
+            modelId: 'claude-opus-6-0',
+            credentialId: apiKeyId,
+          },
+        ],
+        catalog,
+      );
+    });
+
+    // Adding the uncataloged model explicitly with the subscription credential should succeed.
     store.addModels(
       [
         {

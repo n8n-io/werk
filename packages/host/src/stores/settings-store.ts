@@ -2189,15 +2189,16 @@ export class SettingsStore {
                   !this.isSubscriptionCredential(c),
               );
 
-            const discoveredSubscription =
-              explicit && this.isSubscriptionCredential(explicit)
+            const discoveredSubscription = input.credentialId
+              ? explicit && this.isSubscriptionCredential(explicit)
                 ? explicit
-                : this.data.credentials.find(
-                    c =>
-                      c.providerId === input.providerId &&
-                      this.isSubscriptionCredential(c) &&
-                      this.discoveredByCredential.get(c.id)?.has(input.modelId),
-                  );
+                : undefined
+              : this.data.credentials.find(
+                  c =>
+                    c.providerId === input.providerId &&
+                    this.isSubscriptionCredential(c) &&
+                    this.discoveredByCredential.get(c.id)?.has(input.modelId),
+                );
 
             if (discoveredSubscription) {
               const discoveredMeta = this.discoveredByCredential
