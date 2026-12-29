@@ -842,7 +842,7 @@ export function remind(item: FlowItem, clock: EngineClock): FlowChange {
   };
 }
 
-export const isChecking = (item: FlowItem): boolean =>
+const isChecking = (item: FlowItem): boolean =>
   item.actions.some(a => a.kind === 'run-checks');
 
 /** Runs the stage's checks on what the attempt left. `afresh`: a person asked, so the agent gets its goes again. */

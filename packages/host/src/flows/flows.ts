@@ -850,19 +850,26 @@ export class Flows {
     // The session says a turn ended just before it stops running.
     await new Promise(resolve => setImmediate(resolve));
     await this.noteTurn(item.id, status);
-    if (status === 'completed') await this.advance(item.id);
+    if (status === 'completed') await this.advance(item.id, {justEnded: true});
     await this.present(item.id);
   }
 
-  /** A turn may have ended just before the app stopped, too late for the card to hear of it. */
-  private async catchUpTurn({id, threadId, attempt}: FlowItem): Promise<void> {
-    if (attempt.lastTurn) return;
+  /** A turn may have ended just before the app stopped, too late for the card to hear of it. Returns whether one did. */
+  private async catchUpTurn({
+    id,
+    threadId,
+    attempt,
+  }: FlowItem): Promise<boolean> {
+    if (attempt.lastTurn) return false;
     const events = await this.ctx.threads.events(threadId);
     const last = events.findLast(
       e => e.type === 'turn.started' || e.type === 'turn.finished',
     );
 
-    if (last?.type === 'turn.finished') await this.noteTurn(id, last.status);
+    if (last?.type !== 'turn.finished') return false;
+    await this.noteTurn(id, last.status);
+
+    return true;
   }
 
   /** Keeps how the agent's turn ended, so the card can say why nothing is happening, after a restart too. */
@@ -882,9 +889,13 @@ export class Flows {
 
   /**
    * Does what comes next once the agent finished a turn on the attempt: the stage's checks, then its reviewers, or the
-   * move it asked for. When it's up to the agent and it left the card where it was, it's told so once.
+   * move it asked for. When it's up to the agent and it left the card where it was, it's told so once, and only if that
+   * turn `justEnded`: a card that has been standing still for longer waits for the user, also when the app starts again.
    */
-  private async advance(itemId: string): Promise<void> {
+  private async advance(
+    itemId: string,
+    {justEnded = false}: {justEnded?: boolean} = {},
+  ): Promise<void> {
     await this.change(itemId, async record => {
       const {item} = record;
       const {attempt} = item;
@@ -911,7 +922,7 @@ export class Flows {
           : finishMove(item, this.movePolicy(record), clock);
       }
 
-      return (await this.leftAlone(item, events))
+      return justEnded && (await this.leftAlone(item, events))
         ? remind(item, clock)
         : {item};
     });
@@ -1548,8 +1559,8 @@ export class Flows {
         this.show(item);
         await this.recover(item.id);
         await this.refresh(item.id, false);
-        await this.catchUpTurn(item);
-        await this.advance(item.id);
+        const justEnded = await this.catchUpTurn(item);
+        await this.advance(item.id, {justEnded});
         if (item.request && !item.request.evidenceId)
           await this.present(item.id);
       } catch (err) {
@@ -1780,6 +1791,12 @@ export class Flows {
       const checks = [...record.attempts, attempt].some(a => a.checks)
         ? passedOn(await filesNow(ctx, threadId), [...record.attempts, attempt])
         : [];
+
+      // One that was cut off by quitting may have old questions waiting, and the new one would wait behind them.
+      for (const id of action.botIds ?? []) {
+        const bot = ctx.bots.all().find(b => b.id === id);
+        if (bot) this.wake(bot.threadId);
+      }
 
       ctx.loopEvents.boardStageFinished(threadId, {
         attemptId: attempt.id,

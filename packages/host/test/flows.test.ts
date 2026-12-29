@@ -1725,6 +1725,23 @@ test('an agent that leaves its card where it is hears about it once, then the ca
   assert.match(rig.turnsOf(id).at(-1)!.text, /^\[Board: still in Build\]/);
 });
 
+test('a card that has been standing still does not start by itself when the app does', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  const {id: itemId} = rig.item(id);
+  await rig.ctx.flows.pause({itemId, paused: true});
+  await rig.finish(id);
+  await rig.ctx.flows.pause({itemId, paused: false});
+  await rig.restart();
+  assert.equal(rig.turnsOf(id).length, 1);
+  assert.equal(rig.now(id)!.state, 'stopped');
+
+  // Continue is the user's own word, and reads as such.
+  await rig.ctx.flows.retry({itemId});
+  await settle();
+  assert.match(rig.turnsOf(id).at(-1)!.text, /the user wants you to go on/);
+});
+
 test('a reminder after the reviewers checked in says how to move on', async t => {
   const rig = await open(t);
   const bot = rig.addReviewer('Reviewer', 'prepare');
@@ -2025,4 +2042,25 @@ test('a card taken off the board is nobody to read anymore', async t => {
   await rig.finish(id);
   await rig.ctx.flows.cancel(rig.item(id).id);
   assert.deepEqual(rig.ctx.flows.foldersInReview(bot.threadId), []);
+});
+
+test('a reviewer with an old question left in its queue still gets to the next card', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const first = await rig.card('First');
+  const second = await rig.card('Second');
+  await rig.finish(first);
+  await rig.finish(second);
+  // Both go on without the review, and the user quits in the middle of it.
+  await rig.move(first, 'build');
+  await rig.move(second, 'build');
+  await rig.quit();
+  assert.equal(rig.isRunning(bot.threadId), false);
+
+  const next = await rig.card('Next');
+  await rig.finish(next);
+  assert.equal(rig.isRunning(bot.threadId), true);
+  await rig.finish(bot.threadId);
+  await rig.review(bot, next);
+  assert.equal(rig.item(next).attempt.review!.phase, 'checked');
 });
