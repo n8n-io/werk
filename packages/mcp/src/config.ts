@@ -291,8 +291,10 @@ export function expandConfig(
       const value = lookup(name);
       if (value === undefined) missing.add(name);
 
-      if (isUrl && name === 'N8N_INSTANCE_URL' && value) {
-        return n8nInstanceUrl(value);
+      if (isUrl && value) {
+        if (name === 'N8N_INSTANCE_URL') return n8nInstanceUrl(value);
+        if (s.startsWith(`\${${name}}/`))
+          return value.trim().replace(/\/+$/, '');
       }
 
       return value ?? '';

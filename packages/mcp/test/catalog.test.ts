@@ -120,19 +120,30 @@ test('curated search ranks names over tags over descriptions, and needs every wo
   assert.equal(searchCurated('jira')[0]?.id, 'atlassian');
   assert.deepEqual(
     searchCurated('postgres').map(e => e.id),
-    ['supabase', 'neon'],
+    ['supabase', 'neon', 'prisma', 'planetscale', 'render'],
   );
 
   assert.deepEqual(
     searchCurated('browser')
       .map(e => e.id)
       .sort(),
-    ['chrome-devtools', 'playwright'],
+    ['browserbase', 'chrome-devtools', 'playwright'],
   );
 
   assert.deepEqual(searchCurated('browser chrome')[0]?.id, 'chrome-devtools');
   assert.deepEqual(searchCurated('no such thing'), []);
   assert.equal(searchCurated('').length, CURATED.length);
+});
+
+test('URL host placeholders trim trailing slashes when expanded', () => {
+  const entry = CURATED.find(e => e.id === 'langfuse');
+  assert.ok(entry);
+  const {config} = expandConfig(entry.config, name =>
+    name === 'LANGFUSE_HOST' ? ' https://us.cloud.langfuse.com/ ' : 'sk-lf-123',
+  );
+
+  assert.equal(config.url, 'https://us.cloud.langfuse.com/api/public/mcp');
+  assert.equal(config.headers?.Authorization, 'Bearer sk-lf-123');
 });
 
 const item = (server: object, status = 'active') => ({
