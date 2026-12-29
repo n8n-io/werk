@@ -754,17 +754,19 @@ export function PlaceTree({
               shortName={issue?.title}
               alias={alias}
               hideFinishedIcon={showPrBadge}
+              tag={
+                projectName && (
+                  // It gives up its room first, so the branch beside it stays readable.
+                  <span
+                    title={projectName}
+                    className="max-w-24 min-w-12 shrink-[999] truncate rounded-(--radius-xs) bg-floor-hover px-1 type-caption text-muted-soft"
+                  >
+                    {projectName}
+                  </span>
+                )
+              }
               trailing={
                 <>
-                  {/* The label gives up its room first, so the branch beside it stays readable. */}
-                  {projectName && (
-                    <span
-                      title={projectName}
-                      className="max-w-24 min-w-12 shrink-[999] truncate rounded-(--radius-xs) bg-floor-hover px-1 type-caption text-muted-soft"
-                    >
-                      {projectName}
-                    </span>
-                  )}
                   {showPrBadge && pr && (
                     <PrMark
                       pr={pr}
