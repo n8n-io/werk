@@ -889,3 +889,34 @@ test('claimWarm is not invoked when branch validation fails', async () => {
     rmSync(base, {recursive: true, force: true});
   }
 });
+
+test('GitLocks: background lock never causes a foreground wait=false operation to fail fast', async () => {
+  const locks = new GitLocks();
+  let releaseBg!: () => void;
+  const bgGate = new Promise<void>(r => (releaseBg = r));
+  const order: string[] = [];
+
+  const bg = locks.acquire(
+    ['meta:/r'],
+    async () => {
+      order.push('bg-start');
+      await bgGate;
+      order.push('bg-end');
+    },
+    {wait: true, background: true, label: 'Pre-warming worktree'},
+  );
+
+  await tick();
+  const fg = locks.acquire(
+    ['meta:/r'],
+    async () => {
+      order.push('fg');
+    },
+    {wait: false, label: 'Merging feat/x'},
+  );
+
+  releaseBg();
+  await Promise.all([bg, fg]);
+  assert.deepEqual(order, ['bg-start', 'bg-end', 'fg']);
+  assert.equal(locks.anyBusy(), false);
+});

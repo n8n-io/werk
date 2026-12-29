@@ -203,6 +203,7 @@ export class WorktreePool {
 
   private async warmNow(workspaceId: string, roots: string[]): Promise<void> {
     const metaKeys = roots.map(r => GitLocks.meta(r));
+    if (this.locks.anyBusyKeys(metaKeys)) return;
 
     await withGitPriority('normal', async () => {
       try {
@@ -274,7 +275,7 @@ export class WorktreePool {
             this.ready.set(workspaceId, slot);
             if (previous) void this.discardSlot(previous);
           },
-          {wait: true, label: 'Pre-warming worktree'},
+          {wait: true, background: true, label: 'Pre-warming worktree'},
         );
       } catch (err) {
         log.warn(`Pre-warming worktree slot for ${workspaceId} failed`, err);

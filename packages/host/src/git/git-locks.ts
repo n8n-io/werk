@@ -17,6 +17,8 @@ export interface LockAcquireOptions {
   wait?: boolean;
   /** Short human-readable description of this operation, shown when another op is blocked on it. */
   label?: string;
+  /** Background housekeeping work (e.g. pool pre-warming) that never causes foreground `wait: false` ops to fail fast. */
+  background?: boolean;
 }
 
 /**
@@ -36,7 +38,7 @@ export class GitLocks {
   /** Active/waiting holders per key in FIFO order, keyed by unique token so identical labels never collide. */
   private readonly holders = new Map<
     string,
-    Array<{id: symbol; label?: string}>
+    Array<{id: symbol; label?: string; background?: boolean}>
   >();
   private changes = 0;
 
@@ -88,11 +90,21 @@ export class GitLocks {
     return keys.some(k => this.busy(k));
   }
 
+  /** Whether any foreground (non-background) work holds or waits for any of `keys`. */
+  private anyForegroundBusy(keys: readonly string[]): boolean {
+    return keys.some(key =>
+      (this.holders.get(key) ?? []).some(entry => !entry.background),
+    );
+  }
+
   /** The label of the current holder blocking any of `keys`, if one was provided. */
   holderOf(keys: readonly string[]): string | undefined {
     for (const key of keys) {
       const list = this.holders.get(key);
-      const found = list?.find(entry => entry.label)?.label;
+      const found =
+        list?.find(entry => !entry.background && entry.label)?.label ??
+        list?.find(entry => entry.label)?.label;
+
       if (found) return found;
     }
 
@@ -104,6 +116,7 @@ export class GitLocks {
     keys: readonly string[],
     work: () => Promise<T>,
     label?: string,
+    background = false,
   ): Promise<T> {
     const unique = [...new Set(keys)];
     const before = unique.map(k => this.tails.get(k) ?? Promise.resolve());
@@ -116,7 +129,7 @@ export class GitLocks {
       this.tails.set(key, done);
       this.users.set(key, (this.users.get(key) ?? 0) + 1);
       const list = this.holders.get(key);
-      const entry = {id: token, label};
+      const entry = {id: token, label, background};
       if (list) list.push(entry);
       else this.holders.set(key, [entry]);
     }
@@ -156,10 +169,12 @@ export class GitLocks {
     work: () => Promise<T>,
     options: LockAcquireOptions = {},
   ): Promise<T> {
-    const {wait = false, label} = options;
+    const {wait = false, label, background = false} = options;
     const unique = [...new Set(keys)];
 
-    if (!wait && unique.some(k => this.busy(k))) {
+    // Only fail fast against foreground holders; background housekeeping (e.g. pool pre-warming) is waited on
+    // transparently so it never breaks user-initiated merge/swap/checkout operations.
+    if (!wait && this.anyForegroundBusy(unique)) {
       const holder = this.holderOf(unique);
       throw new Error(
         holder
@@ -168,7 +183,7 @@ export class GitLocks {
       );
     }
 
-    return this.run(unique, work, label);
+    return this.run(unique, work, label, background);
   }
 
   /** Git work on one repository folder, after any other on it. */
