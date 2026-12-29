@@ -62,11 +62,6 @@ export async function refreshWorktreeBranches(
   g: Git = localRepos,
   placement: 'local' | 'cloud' = 'local',
 ): Promise<boolean> {
-  // A project with a worktree operation under way has checkouts mid-change, so nothing reads them as settled.
-  const moving = () =>
-    ctx.gitLocks.busy(GitLocks.project(workspaceId, placement));
-
-  if (moving()) return false;
   const {store} = ctx;
   const project = store.workspace(workspaceId);
   const worktrees = (project?.worktrees ?? []).filter(
@@ -74,6 +69,25 @@ export async function refreshWorktreeBranches(
   );
 
   if (!project || !worktrees.length) return false;
+
+  const repoRoots = [
+    ...new Set(
+      worktrees.flatMap(w => w.repos.map(r => r.repoRoot)).filter(Boolean),
+    ),
+  ];
+
+  const metaKeys = repoRoots.map(r =>
+    placement === 'local'
+      ? GitLocks.meta(r)
+      : GitLocks.cloudMeta(workspaceId, r),
+  );
+
+  // A project with a worktree operation under way has checkouts mid-change, so nothing reads them as settled.
+  const moving = () =>
+    ctx.gitLocks.busy(GitLocks.project(workspaceId, placement)) ||
+    ctx.gitLocks.anyBusyKeys(metaKeys);
+
+  if (moving()) return false;
   let found: Promise<string[]> | undefined;
   const roots = () => (found ??= gitRoots(project, g));
 

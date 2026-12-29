@@ -165,6 +165,7 @@ import {
   workspaceView,
 } from './views/workspace';
 import {WorkspaceFileIndex} from './workspace/file-index';
+import {WorktreePool} from './worktrees/worktree-pool';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
@@ -218,6 +219,8 @@ export class AppContext {
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
   readonly gitLocks = new GitLocks();
+  /** Lazy 1-slot pre-warmed detached worktree pool per active local workspace. */
+  readonly worktreePool: WorktreePool;
   /** Session and lifecycle MCP runtime: either the managed `McpService`, an injected runtime, or an empty runtime. */
   readonly mcp: McpRuntime;
   /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
@@ -1353,6 +1356,7 @@ export class AppContext {
       },
     });
 
+    this.worktreePool = new WorktreePool(env.dataDir, this.gitLocks);
     this.gitQueue = new GitQueue({
       busy: place =>
         this.threadsIn(place).filter(id => this.threads.status(id) !== 'idle'),

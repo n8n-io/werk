@@ -175,12 +175,25 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         !t.worktreeId &&
         ctx.threads.status(t.id) === 'idle' &&
         !ctx.isStartingTurn(t.id) &&
-        ctx.queue.list(t.id).length === 0 &&
-        !(await ctx.threads.peekEvents(t.id)).some(
-          e => e.type === 'turn.started',
+        ctx.queue.list(t.id).length === 0
+      ) {
+        const liveEvents = await ctx.threads.peekEvents(t.id).catch(() => null);
+        if (
+          liveEvents === null ||
+          liveEvents.some(e => e.type === 'turn.started')
         )
-      )
+          continue;
+
+        const loaded = await store.openThread?.(t.id).catch(() => null);
+        if (
+          loaded === null ||
+          loaded?.incomplete ||
+          loaded?.events.some(e => e.type === 'turn.started')
+        )
+          continue;
+
         unused.push(t.id);
+      }
     }
 
     return unused;
@@ -535,6 +548,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       }
 
       ctx.scripts.stopProject(id);
+      void ctx.worktreePool?.dropWorkspace(id);
 
       const deletedIds = store.deleteWorkspace(id);
       ctx.mods?.onWorkspaceDeleted(id);

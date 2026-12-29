@@ -503,9 +503,9 @@ export function issueService(
           refs = [];
           firstMessagePlainRefs.set(t.id, refs);
         } else {
-          const events = await ctx.threads.peekEvents(t.id);
+          const events = await ctx.threads.peekEvents(t.id).catch(() => []);
           const firstTurn = events.find(e => e.type === 'turn.started');
-          if (!firstTurn) continue;
+          if (firstTurn?.type !== 'turn.started') continue;
           refs = extractPlainRefs(firstTurn.text).slice(0, MAX_CANDIDATES);
           firstMessagePlainRefs.set(t.id, refs);
         }

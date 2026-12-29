@@ -3,7 +3,7 @@ import type {ThreadData} from '../stores/workspace/types';
 import type {JournalEntry} from '../threads/thread-recovery';
 import {MemoryBackend} from './memory-backend';
 import {type LocalRun, LocalThreadRuns} from './runs/local-thread-runs';
-import {foldThread, type LogEntry} from './runs/log-entry';
+import {foldForSave, type LogEntry} from './runs/log-entry';
 import {hostOf, isLive} from './runs/run-rules';
 import type {ThreadWriter} from './runs/thread-runs';
 import {MemoryScratchpadStorage} from './scratchpad-storage';
@@ -83,7 +83,7 @@ class MemoryThreadLog implements ThreadLog {
       const entries = [...this.unfolded(id), ...(step?.entries ?? [])];
 
       if (step?.fold) {
-        const {history, events} = foldThread(await this.read(id), entries);
+        const {history, events} = foldForSave(await this.read(id), entries);
         this.threads.set(id, {
           data: JSON.stringify({history, events}),
           version: this.next++,

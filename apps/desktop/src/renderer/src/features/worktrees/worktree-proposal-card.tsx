@@ -264,7 +264,6 @@ function MovedCard({
         )
       }
       label={moving ? 'Moving this thread' : 'Moved this thread'}
-      className="w-fit max-w-full"
     >
       <div className="flex items-start gap-2.5 px-3 py-2.5">
         <RunMark state={moving ? 'running' : 'done'} />

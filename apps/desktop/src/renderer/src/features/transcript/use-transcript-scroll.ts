@@ -10,26 +10,78 @@ export interface Place {
   turn: number;
   key?: string;
   offset: number;
+  /** Visible item inside the turn (e.g. an activity row in an expanded Worked block) for sub-turn anchoring. */
+  itemKey?: string;
+  itemOffset?: number;
+}
+
+/** Snapshot taken before fetching an earlier page of events from the host, so layout can compensate scrollTop. */
+export interface PrependSnapshot {
+  threadId: string | null;
+  prevCount: number;
+  prevItemCount: number;
+  prevFirstItemId: string | undefined;
+}
+
+/**
+ * Whether earlier items were prepended at the front of the transcript since `pending` was captured.
+ * Checks the leading item id rather than segment count alone, so prepending into a split leading turn
+ * still compensates scrollTop, while new items appended at the end mid-fetch do not consume it early.
+ */
+export function didPrepend(
+  pending: PrependSnapshot | null,
+  threadId: string | null,
+  itemCount: number,
+  firstItemId: string | undefined,
+): boolean {
+  if (!pending || pending.threadId !== threadId) return false;
+
+  return (
+    itemCount > pending.prevItemCount && firstItemId !== pending.prevFirstItemId
+  );
 }
 
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
 export const places = new Map<string, Place>();
+
+export function turnElByKey(
+  endEl: HTMLElement | null,
+  key: string | undefined,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent || !key) return null;
+
+  return (
+    parent.querySelector<HTMLElement>(
+      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
+    ) ?? null
+  );
+}
+
+export function scrollItemEl(
+  endEl: HTMLElement | null,
+  itemKey: string | undefined,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent || !itemKey) return null;
+
+  return (
+    parent.querySelector<HTMLElement>(
+      `[data-scroll-item="${CSS.escape(itemKey)}"]`,
+    ) ?? null
+  );
+}
 
 export function turnEl(
   endEl: HTMLElement | null,
   turn: number,
   key?: string,
 ): HTMLElement | null {
+  const byKey = turnElByKey(endEl, key);
+  if (byKey) return byKey;
+
   const parent = endEl?.parentElement;
   if (!parent) return null;
-
-  if (key) {
-    const byKey = parent.querySelector<HTMLElement>(
-      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
-    );
-
-    if (byKey) return byKey;
-  }
 
   return (
     parent.querySelector<HTMLElement>(`:scope > [data-turn="${turn}"]`) ?? null
@@ -42,24 +94,53 @@ export function viewTop(scroller: Element): number {
     : scroller.getBoundingClientRect().top;
 }
 
+function firstVisibleScrollItem(
+  row: HTMLElement,
+  top: number,
+): {itemKey: string; itemOffset: number} | null {
+  const items = Array.from(
+    row.querySelectorAll<HTMLElement>('[data-scroll-item]'),
+  );
+
+  let match: {el: HTMLElement; top: number} | null = null;
+
+  for (const item of items) {
+    const box = item.getBoundingClientRect();
+    if (box.height <= 0 || box.bottom <= top) continue;
+
+    // Prefer an innermost visible item (e.g. a tool row inside an activity group) over its wrapper,
+    // since an outer activity group's id comes from its first tool and changes when earlier tools prepend.
+    if (match && !match.el.contains(item)) break;
+    match = {el: item, top: box.top};
+  }
+
+  return match?.el.dataset.scrollItem
+    ? {itemKey: match.el.dataset.scrollItem, itemOffset: match.top - top}
+    : null;
+}
+
 export function firstVisibleTurn(
   endEl: HTMLElement | null,
   scroller: Element,
 ): Place | null {
   const top = viewTop(scroller);
-  const rows =
+  const rows = Array.from(
     endEl?.parentElement?.querySelectorAll<HTMLElement>(
       ':scope > [data-turn]',
-    ) ?? [];
+    ) ?? [],
+  );
 
   for (const row of rows) {
     const box = row.getBoundingClientRect();
     if (box.bottom <= top) continue;
 
+    const item = firstVisibleScrollItem(row, top);
+
     return {
       turn: Number(row.dataset.turn),
       key: row.dataset.turnKey,
       offset: box.top - top,
+      ...item,
     };
   }
 

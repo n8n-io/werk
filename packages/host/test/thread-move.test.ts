@@ -212,11 +212,10 @@ test('worktree switch waits for an in-flight project git lock instead of failing
 
   let releaseFirst!: () => void;
   const firstDone = new Promise<void>(r => (releaseFirst = r));
-  const first = gitLocks.exclusive(
-    GitLocks.project('ws', 'local'),
-    async () => [],
-    () => firstDone,
-  );
+  const first = gitLocks.acquire([GitLocks.repo('/wt-two')], () => firstDone, {
+    wait: true,
+    label: 'Updating API',
+  });
 
   let settled = false;
   const applying = host
