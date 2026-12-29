@@ -3,6 +3,7 @@ import {
   claudeCliAuthSchema,
   claudeCliRefresh,
   configFromCatalog,
+  configFromCatalogModel,
   configFromOpenAICompatibleModel,
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
@@ -483,7 +484,16 @@ export function startCredentialCheck(
                 ctx.catalog,
                 probe.config.providerId,
                 discoveredModels[0]!.id,
-              ) ?? probe.config)
+              ) ??
+              configFromCatalogModel(
+                ctx.catalog[probe.config.providerId] ?? {
+                  id: probe.config.providerId,
+                  name: probe.config.providerName,
+                  adapter: probe.config.adapter,
+                  baseURL: probe.config.baseURL,
+                },
+                discoveredModels[0]!,
+              ))
             : probe.config;
 
         await testModelConnection(

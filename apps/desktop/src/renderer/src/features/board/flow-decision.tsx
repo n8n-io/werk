@@ -4,7 +4,7 @@ import type {
   FlowItemView,
 } from '@n8n-werk/protocol/host-api/flows';
 import {CircleAlertIcon, EyeOffIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
 import {Button} from '@/components/ui/button';
@@ -26,6 +26,11 @@ import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 
+import {
+  initialFlowDecisionState,
+  receiveFlowView,
+  reloadFlowEvidence,
+} from './flow-decision-state';
 import {answerLabel, choiceLabel, questionOf, timelineOf} from './flow-text';
 
 const SHOWN_FILES = 8;
@@ -49,13 +54,11 @@ export function FlowDecision({
   onClose: () => void;
   onOpenThread: (threadId: string) => void;
 }) {
-  const [view, setView] = useState<FlowItemView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
+  const [state, setState] = useState(initialFlowDecisionState);
   const [busy, setBusy] = useState(false);
-  const [decided, setDecided] = useState<string | null>(null);
-  /** The evidence the panel opened on: what the person has been reading may be replaced under them. */
-  const [openedOn, setOpenedOn] = useState<string | undefined>();
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const {view, error, reason, pendingView, decided} = state;
 
   useEffect(() => {
     let live = true;
@@ -64,10 +67,14 @@ export function FlowDecision({
       void host.getFlowItem(itemId).then(
         next => {
           if (!live) return;
-          setView(next);
-          setOpenedOn(was => was ?? next.evidence?.id);
+          setState(was => receiveFlowView(was, next));
         },
-        err => live && setError(messageOf(err)),
+        err =>
+          live &&
+          setState(was => ({
+            ...was,
+            error: messageOf(err),
+          })),
       );
 
     load();
@@ -81,11 +88,16 @@ export function FlowDecision({
     };
   }, [itemId, revision]);
 
+  function reloadEvidence() {
+    setState(reloadFlowEvidence);
+    contentRef.current?.scrollTo({top: 0});
+  }
+
   async function decide(choice: FlowChoice) {
     const request = view?.item.request;
-    if (!view || !request || busy) return;
+    if (!view || !request || busy || pendingView) return;
     setBusy(true);
-    setError(null);
+    setState(was => ({...was, error: null}));
     // Named after what they saw and chose, so trying again after a lost answer gets that answer.
     const commandId = `${itemId}:${view.item.revision}:${choice.id}`;
 
@@ -100,10 +112,10 @@ export function FlowDecision({
       });
 
       if (!view.evaluated) return onClose();
-      setView(await host.getFlowItem(itemId));
-      setDecided(commandId);
+      const next = await host.getFlowItem(itemId);
+      setState(was => receiveFlowView({...was, decided: commandId}, next));
     } catch (err) {
-      setError(messageOf(err));
+      setState(was => ({...was, error: messageOf(err)}));
     } finally {
       setBusy(false);
     }
@@ -114,11 +126,12 @@ export function FlowDecision({
   );
 
   const request = decided ? undefined : view?.item.request;
+  const stale = Boolean(request && pendingView);
   const stage = view?.stages.find(s => s.id === view.item.stageId)?.name;
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent ref={contentRef} className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             {comparison
@@ -148,19 +161,25 @@ export function FlowDecision({
           )}
         </DialogHeader>
 
-        {!error &&
-          request &&
-          openedOn &&
-          view?.evidence &&
-          view.evidence.id !== openedOn && (
-            <p
-              role="alert"
-              className="rounded-[8px] bg-warning-ink/10 px-2.5 py-2 text-[12px] leading-snug text-warning-ink"
+        {stale && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-[8px] bg-warning-ink/10 px-2.5 py-2 text-[12px] leading-snug text-warning-ink"
+          >
+            <span>
+              New evidence arrived while you had this open. Reload to review it
+              from the top before continuing.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={reloadEvidence}
             >
-              The work changed while you had this open. This is what there is
-              now.
-            </p>
-          )}
+              Reload evidence
+            </Button>
+          </div>
+        )}
 
         {error && (
           <p
@@ -206,7 +225,10 @@ export function FlowDecision({
             <Textarea
               aria-label="Reason"
               value={reason}
-              onChange={e => setReason(e.target.value)}
+              disabled={stale}
+              onChange={e =>
+                setState(was => ({...was, reason: e.target.value}))
+              }
               rows={2}
               placeholder="Why, or what's missing (optional). The agent reads it when you send the work back or ask for more."
               className="text-[12.5px]"
@@ -217,12 +239,32 @@ export function FlowDecision({
                 An evaluator answers this too. You see its answer after yours.
               </p>
             )}
+            {stale && (
+              <p
+                role="alert"
+                className="rounded-[8px] bg-warning-ink/10 px-2.5 py-2 text-[12px] leading-snug text-warning-ink"
+              >
+                New evidence arrived while you had this open. Reload to review
+                it from the top before continuing.
+              </p>
+            )}
             <DialogFooter>
+              {stale && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={reloadEvidence}
+                >
+                  Reload evidence
+                </Button>
+              )}
               <Choices
                 view={view}
                 choices={request.choices}
-                busy={busy}
-                ready={request.kind !== 'gate' || Boolean(view.evidence)}
+                busy={busy || stale}
+                ready={
+                  (request.kind !== 'gate' || Boolean(view.evidence)) && !stale
+                }
                 onDecide={c => void decide(c)}
               />
             </DialogFooter>

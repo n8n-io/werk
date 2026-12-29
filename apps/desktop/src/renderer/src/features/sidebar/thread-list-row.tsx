@@ -23,6 +23,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {menuMetaClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ownerStatus} from '@/features/bots/bot-owner';
+import {useThreadOwner} from '@/features/bots/bot-owner-context';
 import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip, TaskChip} from '@/features/issues/linear';
@@ -110,17 +112,23 @@ export const ThreadListRow = memo(function ThreadListRow({
   const from = thread.workspaceGroupId ?? 'default';
   const item = {id: thread.id, name: thread.title, thread: true};
   const mark = hasMark(thread);
+  const owner = useThreadOwner(thread);
+  const markLabel =
+    (owner && ownerStatus(owner, thread)) ?? sideNeed([thread])?.label;
+
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
   const mainRef = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [linking, setLinking] = useState(false);
-  const [dropdownMounted, setDropdownMounted] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [contextAnchor, setContextAnchor] = useState<{
-    x: number;
-    y: number;
+  // Both the hover ⋯ button and right-click share one lazily mounted DropdownMenu so a
+  // DropdownMenuTrigger is always present; without a trigger, Base UI leaves the root's
+  // floatingNodeId undefined and opening any submenu (e.g. Task) closes the menu as a sibling.
+  const [menu, setMenu] = useState<{
+    open: boolean;
+    kind: 'button' | 'context';
+    anchor?: {getBoundingClientRect: () => DOMRect};
   } | null>(null);
 
   const topicHover = useThreadTopicHover(thread, renaming);
@@ -305,7 +313,7 @@ export const ThreadListRow = memo(function ThreadListRow({
           ref={mainRef}
           data-thread-row=""
           aria-current={active ? 'page' : undefined}
-          aria-description={mark ? sideNeed([thread])?.label : undefined}
+          aria-description={mark ? markLabel : undefined}
           className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
@@ -412,12 +420,17 @@ export const ThreadListRow = memo(function ThreadListRow({
         <PinIcon size={11} />
       </button>
       <SidebarRowActions inline>
-        {dropdownMounted ? (
+        {menu ? (
           <DropdownMenu
-            open={dropdownOpen}
+            open={menu.open}
             onOpenChange={open => {
-              setDropdownOpen(open);
-              if (!open) setDropdownMounted(false);
+              setMenu(m =>
+                open
+                  ? {open: true, kind: 'button'}
+                  : m
+                    ? {...m, open: false}
+                    : {open: false, kind: 'button'},
+              );
             }}
           >
             <DropdownMenuTrigger
@@ -431,22 +444,21 @@ export const ThreadListRow = memo(function ThreadListRow({
               <MoreIcon size={14} />
             </DropdownMenuTrigger>
             <DropdownMenuContent
-              align="end"
-              sideOffset={6}
+              anchor={menu.kind === 'context' ? menu.anchor : undefined}
+              align={menu.kind === 'context' ? 'start' : 'end'}
+              side="bottom"
+              sideOffset={menu.kind === 'context' ? 0 : 6}
               finalFocus={false}
               className="min-w-48"
             >
-              {dropdownOpen ? menuItems() : null}
+              {menuItems()}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
           <SidebarAction
             title="Thread actions"
             aria-label={`Actions for ${thread.title}`}
-            onClick={() => {
-              setDropdownMounted(true);
-              setDropdownOpen(true);
-            }}
+            onClick={() => setMenu({open: true, kind: 'button'})}
           >
             <MoreIcon size={14} />
           </SidebarAction>
@@ -483,37 +495,18 @@ export const ThreadListRow = memo(function ThreadListRow({
         if (renaming) return;
         e.preventDefault();
         e.stopPropagation();
-        setContextAnchor({x: e.clientX, y: e.clientY});
+        const {clientX: x, clientY: y} = e;
+        setMenu({
+          open: true,
+          kind: 'context',
+          anchor: {
+            getBoundingClientRect: () =>
+              DOMRect.fromRect({x, y, width: 0, height: 0}),
+          },
+        });
       }}
     >
       {row}
-      {contextAnchor && (
-        <DropdownMenu
-          open
-          onOpenChange={open => {
-            if (!open) setContextAnchor(null);
-          }}
-        >
-          <DropdownMenuContent
-            anchor={{
-              getBoundingClientRect: () =>
-                DOMRect.fromRect({
-                  x: contextAnchor.x,
-                  y: contextAnchor.y,
-                  width: 0,
-                  height: 0,
-                }),
-            }}
-            align="start"
-            side="bottom"
-            sideOffset={0}
-            finalFocus={false}
-            className="min-w-48"
-          >
-            {menuItems()}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
       {topicHover.open && topicHover.pos && (
         <ThreadTopicHoverCard
           thread={thread}

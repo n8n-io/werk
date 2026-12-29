@@ -5,6 +5,7 @@ import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
 import {dismissFocusedPopup} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
+import {local as desktopLocal} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
 import {type ShortcutId, isShortcut} from '@/lib/shortcuts';
 import {
@@ -35,9 +36,9 @@ interface Options {
   onNewKey(): void;
   /** Cmd+Shift+N (Alt+Shift+N on web): a new sub-thread under the open thread. */
   onNewSubThreadKey(): void;
-  /** Cmd+Shift+A: archive the open thread. */
+  /** Cmd+Shift+Backspace (Ctrl+Shift+Backspace elsewhere): archive the open thread. */
   onArchiveThreadKey(): void;
-  /** Ctrl+Cmd+N (Ctrl+Alt+Shift+N elsewhere): a new worktree in the open workspace. */
+  /** Cmd+Option+N (Ctrl+Alt+Shift+N elsewhere): a new worktree in the open workspace. */
   onNewWorktreeKey(): void;
   /** Cmd+Shift+W (Alt+Shift+W on web): the open workspace's worktrees. */
   onManageWorktreesKey(): void;
@@ -57,6 +58,8 @@ interface Options {
   onNextNeedy(): void;
   /** Cmd+1 to Cmd+9: that 1-based workspace in the rail. */
   onPickWorkspace(index: number): void;
+  /** Cmd+[ / ] (Alt+Left / Right elsewhere, desktop only): a step through visit history, like the title-bar arrows. */
+  onHistory(direction: 'back' | 'forward'): void;
   /** Escape: closes an active takeover sidebar; returns true when handled. */
   onEscapeKey?(): boolean;
 }
@@ -73,7 +76,12 @@ function useCaptureKey(onKey: (e: KeyboardEvent) => void, enabled = true) {
 
       if (
         (e.target as Element | null)?.closest?.('.xterm') &&
-        matchTerminalKeyBinding(getTerminalSettings().keyBindings, e, IS_MAC)
+        matchTerminalKeyBinding(
+          getTerminalSettings().keyBindings,
+          e,
+          IS_MAC,
+          Boolean(desktopLocal()),
+        )
       ) {
         return;
       }
@@ -109,6 +117,7 @@ export function useAppShortcuts({
   onCycleTab,
   onNextNeedy,
   onPickWorkspace,
+  onHistory,
   onEscapeKey,
 }: Options) {
   const palette = useRef<PaletteHandle>(null);
@@ -119,6 +128,7 @@ export function useAppShortcuts({
   const settingsKey = useLatest(onSettingsKey);
   const cycleTab = useLatest(onCycleTab);
   const pickWorkspace = useLatest(onPickWorkspace);
+  const stepHistory = useLatest(onHistory);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
@@ -207,8 +217,9 @@ export function useAppShortcuts({
   }, !local);
 
   // Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ] switch tabs; Cmd+1…9 switches workspaces in the rail (Slack /
-  // Discord style). Sent by main on desktop so focused preview frames or browser tabs don't swallow them; caught here
-  // on the web.
+  // Discord style); Cmd+[ / ] (Alt+Left / Right elsewhere, desktop only) go back and forward. Sent by main on desktop
+  // so focused preview frames, terminals, editors or browser tabs don't swallow them; tab/workspace keys are caught
+  // here on the web.
   useEffect(
     () =>
       local?.onTabKey(action => {
@@ -217,9 +228,11 @@ export function useAppShortcuts({
         palette.current?.close();
         setQuickOpen(false);
         if (action.kind === 'cycle') cycleTab.current(action.step);
+        else if (action.kind === 'history')
+          stepHistory.current(action.direction);
         else pickWorkspace.current(action.index);
       }),
-    [local, cycleTab, pickWorkspace],
+    [local, cycleTab, pickWorkspace, stepHistory],
   );
 
   useCaptureKey(e => {
@@ -231,6 +244,7 @@ export function useAppShortcuts({
     palette.current?.close();
     setQuickOpen(false);
     if (action.kind === 'cycle') cycleTab.current(action.step);
+    else if (action.kind === 'history') stepHistory.current(action.direction);
     else pickWorkspace.current(action.index);
   }, !local);
 
@@ -298,7 +312,7 @@ export function useAppShortcuts({
     onNewSubThreadKey();
   });
 
-  // Cmd+Shift+A (Ctrl+Shift+A elsewhere) archives the open thread (with an Undo toast).
+  // Cmd+Shift+Backspace (Ctrl+Shift+Backspace elsewhere) archives the open thread (with an Undo toast).
   useCaptureKey(e => {
     if (!isShortcut('archive-thread', e)) return;
     e.preventDefault();

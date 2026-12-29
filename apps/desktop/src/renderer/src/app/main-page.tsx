@@ -1072,7 +1072,9 @@ function Transcript({
                 );
 
                 if (!parent) return true;
-                if (bots?.bots.some(b => b.threadId === parent.id)) return true;
+                // A bot's thread opens with the bot's own message, which says who started it and opens its chat.
+                if (bots?.bots.some(b => b.threadId === parent.id))
+                  return false;
 
                 return (
                   parent.workspaceId === thread.workspaceId &&

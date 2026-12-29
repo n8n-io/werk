@@ -19,6 +19,8 @@ import type {IconFinder} from './icons.ts';
 type Curated = Omit<McpCatalogEntry, 'source' | 'icon'> & {
   /** The vendor's site, where its logo is found. */
   site: string;
+  /** Additional vendor-owned domains that share this entry's bundled logo. */
+  sites?: readonly string[];
   /** A bundled logo (data URL), used instead of looking one up on the site. */
   icon?: string;
   /** More words people search for it by. */
@@ -38,18 +40,47 @@ const TODOIST_ICON = `data:image/svg+xml;base64,${Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 290 290"><rect x="4" y="4" width="282" height="282" rx="35" fill="#fff"/><path fill="#E44332" d="m277 2839c-117-28-223-126-257-237-19-61-20-90-18-317l3-250 253-144c206-117 261-144 292-144 32 0 125 49 549 288 572 322 526 304 631 241 57-33 76-70 48-93-7-6-274-159-593-339-566-320-581-328-635-328-52 0-66 6-270 123-118 68-230 132-248 143l-33 20 3-107 3-108 245-140c233-134 248-141 300-141 54 0 67 7 516 261 529 300 535 303 566 303 13 0 52-17 88-38 57-33 65-41 65-67 0-27-9-34-105-89-926-524-1096-616-1130-616-28 0-92 32-286 141-137 78-252 143-256 146-5 2-8-49-8-114v-119l253-144c221-127 257-144 297-144s96 28 545 282c375 211 509 282 534 282 19 0 59-15 97-36 55-31 64-40 64-64 0-27-28-44-577-353-318-179-592-332-610-341-61-30-55-33-382 153-116 67-213 121-216 121s-5-114-5-254c0-227 2-261 20-320 27-87 103-171 192-212l63-29h1170 1170l67 32c81 38 142 97 177 172l26 56v1135 1135l-26 56c-35 75-96 134-177 172l-67 32-1150 2c-649 1-1166-3-1188-8z" transform="matrix(.1 0 0 -.1 0 290)"/></svg>',
 ).toString('base64')}`;
 
-/** The bundled logo of the curated server a config came from, matched by its URL. */
-export function curatedIcon(config: McpServerConfig): string | undefined {
-  if (!config.url) return undefined;
+function normalizeUrl(url: string): string {
+  return url.replace(/\/+$/, '');
+}
 
-  return CURATED.find(e => e.icon && e.config.url === config.url)?.icon;
+function hostMatchesSite(url: string, site: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const target = site.toLowerCase();
+
+    return host === target || host.endsWith(`.${target}`);
+  } catch {
+    return false;
+  }
+}
+
+/** The bundled logo of the curated server a config came from, matched by its URL or vendor domain. */
+export function curatedIcon(config: McpServerConfig): string | undefined {
+  const {url} = config;
+  if (!url) return undefined;
+  const normalized = normalizeUrl(url);
+
+  return (
+    CURATED.find(
+      e => e.icon && e.config.url && normalizeUrl(e.config.url) === normalized,
+    )?.icon ??
+    CURATED.find(
+      e =>
+        e.icon &&
+        [e.site, ...(e.sites ?? [])].some(site => hostMatchesSite(url, site)),
+    )?.icon
+  );
 }
 
 /** The display name of the curated server a config came from, matched by its URL. */
 export function curatedName(config: McpServerConfig): string | undefined {
   if (!config.url) return undefined;
+  const normalized = normalizeUrl(config.url);
 
-  return CURATED.find(e => e.config.url === config.url)?.name;
+  return CURATED.find(
+    e => e.config.url && normalizeUrl(e.config.url) === normalized,
+  )?.name;
 }
 
 export const N8N_MCP_URL = '${N8N_INSTANCE_URL}/mcp-server/http';
@@ -78,6 +109,7 @@ export const CURATED: readonly Curated[] = [
     description: 'Find, run and build workflows.',
     homepage: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
     site: 'n8n.io',
+    sites: ['n8n.cloud'],
     tags: ['workflows', 'automation'],
     icon: N8N_ICON,
     config: {url: N8N_MCP_URL},
@@ -1541,7 +1573,7 @@ export class McpCatalogSource {
 
   list(q: McpCatalogQuery = {}): McpCatalog {
     if (q.url) {
-      const icon = this.opts.icons?.get(q.url);
+      const icon = curatedIcon({url: q.url}) ?? this.opts.icons?.get(q.url);
 
       return {entries: [], registry: 'off', ...(icon ? {icon} : {})};
     }
@@ -1597,7 +1629,13 @@ export class McpCatalogSource {
     return found && this.withIcon(found, registryIconUrl(found));
   }
 
-  private curated({site, tags: _, icon, ...e}: Curated): McpCatalogEntry {
+  private curated({
+    site,
+    sites: _sites,
+    tags: _,
+    icon,
+    ...e
+  }: Curated): McpCatalogEntry {
     if (icon) return {...e, source: 'curated', icon};
 
     return this.withIcon({...e, source: 'curated'}, `https://${site}/`);

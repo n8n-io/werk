@@ -68,6 +68,8 @@ export class Rig {
   dead = false;
   /** The checkout every thread works in; none, as in a project without git, unless the test sets it. */
   repo: string | undefined;
+  /** The project folder Canvas uses (mounts[0]); defaults to `repo` when unset. */
+  projectDir: string | undefined;
   /** The evaluator's model. */
   evaluate: Evaluate = () => assert.fail('the evaluator is off');
   readonly pushed: {name: string; value: unknown}[] = [];
@@ -162,6 +164,11 @@ export class Rig {
         return [...threads.values()];
       },
       workspace: (id: string) => (id === project.id ? project : undefined),
+      mounts: () => {
+        const dir = this.projectDir ?? this.repo;
+
+        return dir ? [{name: 'app', path: dir}] : [];
+      },
       runs: {inbox: async (id: string) => this.inbox.get(id) ?? []},
       thread: (id: string) => threads.get(id),
       createThread: (

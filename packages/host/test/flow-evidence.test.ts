@@ -757,3 +757,80 @@ test('proof too big for the evaluator is named without being read', async t => {
   assert.match(text, /a-huge\.log \(40000 bytes\) not shown: it is too long/);
   assert.match(text, /It passes\./);
 });
+
+test('proof in a nested project folder is captured, read by the evaluator, and checked on approval', async t => {
+  const ctx = await open(t, {evaluator: true});
+  const {rig, judge, write, view, dir} = ctx;
+  const nested = join(dir, 'apps/web');
+  mkdirSync(nested, {recursive: true});
+  rig.repo = nested;
+  rig.projectDir = nested;
+
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  write('apps/web/index.ts', 'export const ok = true;\n');
+  write(`apps/web/.n8n-werk/pages/${id}/proof/check.md`, 'Nested proof v1.');
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  await until(() => judge.asked.length === 1);
+
+  assert.deepEqual(
+    (await view(id)).evidence!.proof.map(p => p.path),
+    ['check.md'],
+  );
+
+  assert.match(judge.asked[0]!.question.proof, /Nested proof v1\./);
+
+  // Replacing the proof in the nested project folder invalidates approval.
+  write(`apps/web/.n8n-werk/pages/${id}/proof/check.md`, 'Nested proof v2.');
+  await assert.rejects(() => rig.decide(id, MOVE_ON), /proof\/check\.md/);
+});
+
+test('proof in a non-git project folder is captured, read by the evaluator, and checked on approval', async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flow-evidence-nogit-')));
+  const rig = await Rig.open();
+  const judge = new Judge();
+  rig.repo = undefined;
+  rig.projectDir = dir;
+  rig.evaluate = judge.evaluate;
+  await rig.ctx.flows.configure({
+    workspaceId: 'p1',
+    evaluator: {enabled: true, dailyLimit: 20},
+  });
+
+  t.after(() => {
+    rig.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const writeProof = (id: string, name: string, text: string) => {
+    const file = join(dir, `.n8n-werk/pages/${id}/proof/${name}`);
+    mkdirSync(join(file, '..'), {recursive: true});
+    writeFileSync(file, text);
+  };
+
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  writeProof(id, 'notes.md', 'Non-git proof v1.');
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  await until(() => judge.asked.length === 1);
+
+  const v = await rig.ctx.flows.view(rig.item(id).id);
+  assert.deepEqual(
+    v.evidence!.proof.map(p => p.path),
+    ['notes.md'],
+  );
+
+  assert.match(judge.asked[0]!.question.proof, /Non-git proof v1\./);
+
+  // Replacing the proof without git still invalidates approval.
+  writeProof(id, 'notes.md', 'Non-git proof v2.');
+  await assert.rejects(() => rig.decide(id, MOVE_ON), /proof\/notes\.md/);
+});
