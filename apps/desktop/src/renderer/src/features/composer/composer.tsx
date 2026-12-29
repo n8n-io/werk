@@ -49,7 +49,11 @@ import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
-import type {Attachments, PendingAttachment} from './use-attachments';
+import {
+  type Attachments,
+  mapAcceptedAttachments,
+  type PendingAttachment,
+} from './use-attachments';
 import {parseBtw} from './use-btw';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
@@ -496,12 +500,31 @@ export function Composer({
   const {add} = attachments;
   useEffect(() => {
     if (!restored) return;
-    const addedImages = add(restored.files.map(a => a.file)).filter(isImage);
-    const keys = addedImages.map(a => a.key);
+    const originalFiles = restored.files.map(a => a.file);
+    const added = add(originalFiles);
+    const byPosition = mapAcceptedAttachments(originalFiles, added);
 
-    for (const key of keys) placedImages.add(key);
+    // Preserve each original image's 1-based slot so [Image n] always maps to the same image;
+    // null slots strip tokens whose image was rejected (e.g. draft already at the 10-file cap).
+    const imageKeys: Array<string | null> = [];
+    const addedImages: PendingAttachment[] = [];
+
+    for (let i = 0; i < restored.files.length; i++) {
+      const original = restored.files[i];
+      if (!original || !isImage(original)) continue;
+      const accepted = byPosition[i] ?? null;
+
+      if (accepted) {
+        imageKeys.push(accepted.key);
+        addedImages.push(accepted);
+        placedImages.add(accepted.key);
+      } else {
+        imageKeys.push(null);
+      }
+    }
+
     const current = input.current?.get() ?? keptDrafts.get(draftKey) ?? [];
-    const message = imageTokensToSegments(restored.text, keys);
+    const message = imageTokensToSegments(restored.text, imageKeys);
     const next = segmentsToText(current).trim()
       ? [...message, '\n', ...current]
       : message;

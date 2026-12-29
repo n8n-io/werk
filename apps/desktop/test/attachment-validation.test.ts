@@ -13,6 +13,7 @@ import {
   normalizeAttachmentName,
   validateIncomingAttachments,
 } from '../src/renderer/src/features/composer/attachment-validation.ts';
+import {imageTokensToSegments} from '../src/renderer/src/features/composer/segments.ts';
 
 const MB = 1024 * 1024;
 
@@ -200,4 +201,20 @@ test('isUnreadableFileError recognizes browser file read DOMExceptions', () => {
     isUnreadableFileError(new Error('Files must be under 20 MB.')),
     false,
   );
+});
+
+test('imageTokensToSegments preserves image positions and strips references to rejected images', () => {
+  // Image 1 was rejected (null), Image 2 was accepted ('a2'): [Image 1] is stripped, [Image 2] points to a2.
+  assert.deepEqual(
+    imageTokensToSegments('Compare [Image 1] with [Image 2] please', [
+      null,
+      'a2',
+    ]),
+    ['Compare ', ' with ', {image: 'a2'}, ' please'],
+  );
+
+  // All images rejected (e.g. draft already had 10 files): [Image 1] is stripped instead of left as plain text.
+  assert.deepEqual(imageTokensToSegments('Look at [Image 1]', [null]), [
+    'Look at ',
+  ]);
 });

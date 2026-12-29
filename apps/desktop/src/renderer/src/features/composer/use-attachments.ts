@@ -29,6 +29,26 @@ export interface AddAttachmentsOptions {
   silent?: boolean;
 }
 
+/** Maps each incoming file to its newly added attachment (or `null` when skipped by validation). */
+export function mapAcceptedAttachments(
+  incoming: readonly File[],
+  added: readonly PendingAttachment[],
+): Array<PendingAttachment | null> {
+  let cursor = 0;
+
+  return incoming.map(file => {
+    const match = added[cursor];
+
+    if (match && match.file === file) {
+      cursor += 1;
+
+      return match;
+    }
+
+    return null;
+  });
+}
+
 export type Attachments = ReturnType<typeof useAttachments>;
 
 let nextKey = 0;
