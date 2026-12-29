@@ -784,6 +784,7 @@ async function withInstallEnv(
     await rm(dir, {recursive: true, force: true});
   });
 
+  t.mock.method(globalThis, 'fetch', async () => Response.json([]));
   delete process.env.LOOP_UPDATE_FEED;
   delete process.env.WERK_UPDATE_FEED;
   Object.defineProperty(process, 'platform', {value: opts.platform});
@@ -857,10 +858,10 @@ test('disables updates cleanly for extracted Linux AppImages without APPIMAGE en
   await extracted.handlers().updateCheck();
   assert.equal(fakeUpdater.checkCalls, 0);
 
-  // Snap sandbox on Linux.
+  // Snap sandbox on Linux (no APPIMAGE env).
   await withInstallEnv(t, {
     platform: 'linux',
-    appImage: '<valid>',
+    appImage: undefined,
     snap: '/snap/n8n-werk/1',
     hasUpdateYml: true,
   });
@@ -875,6 +876,25 @@ test('disables updates cleanly for extracted Linux AppImages without APPIMAGE en
   assert.equal(
     (await snap.handlers().updateState()).disabledReason,
     'unsupported-install',
+  );
+
+  // Valid AppImage launched from a Snap-packaged terminal (inherits SNAP alongside valid APPIMAGE).
+  await withInstallEnv(t, {
+    platform: 'linux',
+    appImage: '<valid>',
+    snap: '/snap/code/123',
+    hasUpdateYml: true,
+  });
+
+  const fromSnapTerminal = new Updater(
+    () => {},
+    async () => {},
+    noWork,
+  );
+
+  assert.equal(
+    (await fromSnapTerminal.handlers().updateState()).status,
+    'idle',
   );
 });
 
@@ -1014,4 +1034,18 @@ test('deduplicates errors that electron-updater both emits and rejects from chec
 
   assert.equal(tracked.filter(e => e === 'update_failed').length, 1);
   assert.equal(captured.length, 1);
+
+  // A subsequent retry throwing the exact same cached Error instance must still settle (never stuck in 'checking').
+  fakeUpdater.onCheck = () => {
+    fakeUpdater.emit('checking-for-update');
+    fakeUpdater.emit('error', err);
+
+    return Promise.reject(err);
+  };
+
+  await updater.handlers().updateCheck();
+
+  assert.equal((await updater.handlers().updateState()).status, 'error');
+  assert.equal(tracked.filter(e => e === 'update_failed').length, 2);
+  assert.equal(captured.length, 2);
 });

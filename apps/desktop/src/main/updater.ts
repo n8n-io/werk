@@ -206,8 +206,8 @@ export class Updater {
   private firstCheckTimer?: ReturnType<typeof setTimeout>;
   /** Periodic check interval, cleared if updates become disabled. */
   private checkInterval?: ReturnType<typeof setInterval>;
-  /** Errors already processed via electron-updater's 'error' event before checkForUpdates() rejects. */
-  private readonly handledErrors = new WeakSet<Error>();
+  /** Errors already processed during the in-flight check(), preventing double handling when electron-updater both emits 'error' and rejects. */
+  private activeCheckErrors?: Set<Error>;
   /** The next look at whether agents are done, while a restart waits for them. */
   private idleTimer?: ReturnType<typeof setTimeout>;
   /** Where the user triggered the pending restart, forwarded to `update_installed` telemetry. */
@@ -250,16 +250,16 @@ export class Updater {
 
     // On Linux, electron-updater only supports self-updating an AppImage (with APPIMAGE pointing
     // to the image file) or a packaged deb/rpm/pacman install. Extracted AppImages (--appimage-extract),
-    // Snap sandboxes, and local unpacked builds cannot auto-update.
-    if (process.platform === 'linux') {
-      if (process.env.SNAP) return 'unsupported-install';
+    // Snap installs (which do not set APPIMAGE), and local unpacked builds cannot auto-update.
+    // Check APPIMAGE before SNAP so launching a valid AppImage from a Snap-packaged terminal still updates.
+    if (
+      process.platform === 'linux' &&
+      !hasSupportedLinuxPackageType(process.resourcesPath)
+    ) {
+      const appImage = process.env.APPIMAGE;
 
-      if (!hasSupportedLinuxPackageType(process.resourcesPath)) {
-        const appImage = process.env.APPIMAGE;
-
-        if (!appImage || !isAbsolute(appImage) || !isRegularFile(appImage)) {
-          return 'unsupported-install';
-        }
+      if (!appImage || !isAbsolute(appImage) || !isRegularFile(appImage)) {
+        return 'unsupported-install';
       }
     }
 
@@ -364,8 +364,8 @@ export class Updater {
   }
 
   private handleError(e: Error): void {
-    if (this.handledErrors.has(e)) return;
-    this.handledErrors.add(e);
+    if (this.activeCheckErrors?.has(e)) return;
+    this.activeCheckErrors?.add(e);
 
     const stage: 'check' | 'download' | 'install' =
       this.state.status === 'downloading'
@@ -442,6 +442,7 @@ export class Updater {
     }
 
     this.checking = true;
+    this.activeCheckErrors = new Set();
 
     try {
       const updater = await this.loadUpdater();
@@ -449,6 +450,7 @@ export class Updater {
     } catch (e) {
       this.handleError(e as Error);
     } finally {
+      this.activeCheckErrors = undefined;
       this.checking = false;
     }
 
