@@ -74,11 +74,7 @@ export function McpProposalCard({
     );
   }
 
-  if (
-    status === 'approved' &&
-    result?.status === 'error' &&
-    (!live || threadEvent)
-  )
+  if (status === 'approved' && result?.status === 'error')
     return (
       <ProposalNote
         icon={<CircleAlertIcon size={12} />}

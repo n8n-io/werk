@@ -405,7 +405,9 @@ function isUnresolvedAuth(item: Item): boolean {
 
 function isOpenPending(item: Item): boolean {
   return (
-    (item.kind === 'approval' && item.status === 'pending') ||
+    (item.kind === 'approval' &&
+      (item.status === 'pending' ||
+        (item.nested && item.outcome?.status === 'running'))) ||
     (item.kind === 'tool' &&
       (item.status === 'running' || item.agent?.status === 'running'))
   );
@@ -1495,6 +1497,21 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       const finishPending = (item: Item): Item => {
         if (item.kind === 'approval' && item.status === 'pending')
           return {...item, status: 'rejected'};
+        if (
+          item.kind === 'approval' &&
+          item.nested &&
+          item.outcome?.status === 'running'
+        )
+          return {
+            ...item,
+            outcome: {
+              status: 'error',
+              summary:
+                e.status === 'cancelled'
+                  ? 'Stopped'
+                  : (e.error ?? 'Interrupted'),
+            },
+          };
         if (item.kind !== 'tool') return item;
         const agent =
           item.agent?.status === 'running'
@@ -1530,8 +1547,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         const updated = finishPending(item);
 
         if (updated !== item) {
-          if (item.kind === 'approval') dirty.push('approvals');
-          else if (
+          if (item.kind === 'approval') {
+            dirty.push('approvals');
+            if (item.nested) dirty.push('proposals');
+          } else if (
             item.kind === 'tool' &&
             (item.tool === 'run_command' || item.tool === 'run_script')
           )

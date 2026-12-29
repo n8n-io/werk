@@ -858,3 +858,85 @@ test('repeated failed direct call_tool worktree proposals also consolidate and f
     assert.equal(proposals[0]?.attempts, 3);
   }
 });
+
+test('consecutive failed MCP proposals for different servers are NOT merged into one retry row', () => {
+  const mcpFail = (callId: string, name: string, summary: string) => [
+    ev({
+      type: 'tool.started',
+      callId,
+      tool: 'werk_mcp',
+      input: {action: 'remove', name},
+    }),
+    ev({
+      type: 'approval.request',
+      requestId: `req-${callId}`,
+      callId,
+      action: {
+        kind: 'app',
+        proposal: {
+          domain: 'mcp',
+          request: {type: 'mcp.remove', name},
+        },
+      },
+    }),
+    ev({
+      type: 'approval.resolved',
+      requestId: `req-${callId}`,
+      approved: true,
+    }),
+    ev({type: 'tool.finished', callId, ok: false, summary}),
+  ];
+
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'remove servers'}),
+      ...mcpFail('m1', 'slack', 'Slack removal failed'),
+      ...mcpFail('m2', 'linear', 'Linear removal failed'),
+      ...mcpFail('m3', 'linear', 'Linear removal failed again'),
+    ],
+  });
+
+  const proposals = groupItems(t.items).filter(g => g.kind === 'proposal');
+  assert.equal(proposals.length, 2);
+  assert.equal(proposals[0]?.attempts, undefined);
+  assert.equal(proposals[1]?.attempts, 2);
+});
+
+test('turn.finished marks still-running nested approval as interrupted error on recovery', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'move', at: 1}),
+      ev({
+        type: 'tool.started',
+        callId: 's-recover',
+        tool: 'run_script',
+        input: {},
+      }),
+      ev({
+        type: 'approval.granted',
+        requestId: 'req-recover',
+        callId: 's-recover',
+        nested: true,
+        action: worktreeProposal(),
+      }),
+      // Recovery appends only turn.finished without tool.finished or approval.finished.
+      ev({
+        type: 'turn.finished',
+        status: 'interrupted',
+        usage: step,
+      }),
+    ],
+  });
+
+  const approval = t.items.find(i => i.kind === 'approval');
+  assert.equal(approval?.kind, 'approval');
+
+  if (approval?.kind === 'approval') {
+    assert.deepEqual(approval.outcome, {
+      status: 'error',
+      summary: 'Interrupted',
+    });
+  }
+});

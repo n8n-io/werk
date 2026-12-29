@@ -337,14 +337,52 @@ function failedProposalKey(
   switch (p.domain) {
     case 'worktree':
       return p.action === 'move_to_project'
-        ? `worktree:move_to_project:${p.worktreeName}:${p.to}`
-        : `worktree:${p.action}:${p.branch ?? p.to}`;
+        ? `worktree:move_to_project:${p.workspaceId}:${p.worktreeId}:${p.groupId}`
+        : `worktree:${p.action}:${p.branch}:${p.to}:${p.base ?? ''}`;
     case 'thread':
-      return `thread:${p.action ?? 'create'}:${p.title}`;
+      return `thread:${p.action ?? 'create'}:${p.threadId}:${p.title}`;
     case 'bot':
-      return `bot:${p.action}:${p.name}`;
+      return `bot:${p.action}:${p.action === 'update' ? p.botId : p.name}`;
+    case 'board':
+      return `board:${p.action}:${p.title}:${p.stage ?? ''}`;
+    case 'workspace':
+      return `workspace:${p.action}:${p.workspaceId ?? p.to}:${p.from}`;
+
+    case 'mcp': {
+      const r = p.request;
+      const target =
+        'name' in r
+          ? r.name
+          : 'followId' in r
+            ? r.followId
+            : 'server' in r
+              ? `${r.server}:${'event' in r ? r.event : ''}`
+              : 'workspaceId' in r
+                ? (r.workspaceId ?? '')
+                : '';
+
+      return target ? `mcp:${r.type}:${target}` : null;
+    }
+
+    case 'settings': {
+      const r = p.request;
+      const detail = p.subject ?? JSON.stringify(r);
+
+      return `settings:${r.type}:${detail}`;
+    }
+
+    case 'memory': {
+      const scopeKey = JSON.stringify(p.scope);
+      const target =
+        p.change.kind === 'add'
+          ? `${p.change.fields.topic ?? ''}:${p.change.fields.text ?? ''}`
+          : p.change.entryId;
+
+      return target ? `memory:${p.change.kind}:${scopeKey}:${target}` : null;
+    }
+
     default:
-      return `${p.domain}:${'action' in p ? String(p.action) : ''}`;
+      return null;
   }
 }
 
