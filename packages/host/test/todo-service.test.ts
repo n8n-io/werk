@@ -827,4 +827,97 @@ describe('TodoService', () => {
     const snap = await handlers.todosSnapshot();
     assert.equal(snap.tasks.length, 0);
   });
+
+  it('clears stale sync errors and triggers re-sync when source scope changes or source is disabled', async () => {
+    const {ctx, mcpCalls} = makeMockCtx();
+    let failPlain = true;
+
+    const origServer = ctx.mcpService!.server.bind(ctx.mcpService);
+    const origCall = ctx.mcpService!.callToolRaw.bind(ctx.mcpService);
+
+    ctx.mcpService!.server = (name: string) => {
+      if (name === 'plain') {
+        return {
+          name: 'plain',
+          state: 'connected',
+          signedIn: true,
+          tools: [{name: 'list_threads'}],
+        } as never;
+      }
+
+      return origServer(name);
+    };
+
+    ctx.mcpService!.callToolRaw = async (
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+    ) => {
+      if (server === 'plain') {
+        mcpCalls.push({server, tool, args});
+
+        if (failPlain) {
+          return {ok: false, text: '', error: 'Plain sync failed'};
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {id: 'th_1', ref: 'T-1', title: 'Support ticket', status: 'TODO'},
+            ],
+          }),
+        };
+      }
+
+      return origCall(server, tool, args);
+    };
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    await svc.sync('plain');
+    let plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.connectionState, 'error');
+    assert.equal(plainStatus?.error, 'Plain sync failed');
+
+    // Switching scope should clear the stale error immediately and trigger a fresh sync.
+    failPlain = false;
+    const afterScope = await svc.updateSource({
+      id: 'plain',
+      scope: 'assigned-to-me',
+    });
+
+    assert.equal(afterScope.connectionState, 'connected');
+
+    // Wait briefly for the async resync triggered by updateSource.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.connectionState, 'connected');
+    assert.match(plainStatus?.error ?? '', /showing all threads/i);
+    assert.equal(
+      svc.snapshot().tasks.some(t => t.id === 'plain:th_1'),
+      true,
+    );
+
+    // Switching back to 'all' clears the fallback notice and syncs cleanly.
+    await svc.updateSource({id: 'plain', scope: 'all'});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.connectionState, 'connected');
+    assert.equal(plainStatus?.error, undefined);
+
+    // Disabling a source with an error clears the error state.
+    failPlain = true;
+    await svc.sync('plain');
+    assert.equal(
+      svc.snapshot().sources.find(s => s.id === 'plain')?.connectionState,
+      'error',
+    );
+
+    const disabled = await svc.updateSource({id: 'plain', enabled: false});
+    assert.equal(disabled.config.enabled, false);
+    assert.equal(disabled.error, undefined);
+    assert.equal(disabled.connectionState, 'connected');
+  });
 });
