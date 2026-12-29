@@ -144,6 +144,7 @@ import {
   places,
   type PrependSnapshot,
   turnEl,
+  turnElByKey,
   useFollowEnd,
   useKeepPlace,
   viewTop,
@@ -1093,14 +1094,12 @@ export function TranscriptView({
     if (!onLoadEarlierEvents || loadingEarlierEvents) return;
     setFailedLoadThread(null);
     captureAnchor();
-    const scroller = follow.scroller();
     const requestThreadId = threadId;
     prepending.current = {
       threadId: requestThreadId,
       prevCount: segments.length,
       prevItemCount: items.length,
       prevFirstItemId: items[0]?.id,
-      prevHeight: scroller?.scrollHeight ?? 0,
     };
 
     const result = onLoadEarlierEvents();
@@ -1120,7 +1119,6 @@ export function TranscriptView({
     onLoadEarlierEvents,
     loadingEarlierEvents,
     captureAnchor,
-    follow,
     threadId,
     segments.length,
     items,
@@ -1199,16 +1197,19 @@ export function TranscriptView({
     );
 
     if (prev.threadId === threadId && (hidden !== prev.hidden || prepended)) {
-      const prevHeight = prepended
-        ? prepending.current!.prevHeight
-        : follow.lastHeight();
+      const prevHeight = follow.lastHeight();
 
       if (prepended) prepending.current = null;
 
       const anchor = liveAnchor.current;
 
-      if (anchor && !prepended) {
-        const el = turnEl(end.current, anchor.turn, anchor.key);
+      if (anchor) {
+        // On a host prepend, match strictly by key so an anchor whose own leading turn was split
+        // doesn't match the expanded turn's unchanged top edge; otherwise preserve the visible turn's
+        // exact position, immune to content streamed below while the fetch was in flight.
+        const el = prepended
+          ? turnElByKey(end.current, anchor.key)
+          : turnEl(end.current, anchor.turn, anchor.key);
 
         if (el) {
           scroller.scrollTop +=
@@ -1221,7 +1222,8 @@ export function TranscriptView({
         }
       }
 
-      // Compensate by scrollHeight delta when earlier turns are prepended so the viewport stays anchored.
+      // Fallback when the anchored turn itself was split (key changed) or no anchor exists:
+      // use the live lastHeight rather than a stale pre-fetch height so turns added below mid-fetch aren't counted.
       const delta = scroller.scrollHeight - prevHeight;
 
       if (delta !== 0) {

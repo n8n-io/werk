@@ -18,7 +18,6 @@ export interface PrependSnapshot {
   prevCount: number;
   prevItemCount: number;
   prevFirstItemId: string | undefined;
-  prevHeight: number;
 }
 
 /**
@@ -42,21 +41,30 @@ export function didPrepend(
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
 export const places = new Map<string, Place>();
 
+export function turnElByKey(
+  endEl: HTMLElement | null,
+  key: string | undefined,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent || !key) return null;
+
+  return (
+    parent.querySelector<HTMLElement>(
+      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
+    ) ?? null
+  );
+}
+
 export function turnEl(
   endEl: HTMLElement | null,
   turn: number,
   key?: string,
 ): HTMLElement | null {
+  const byKey = turnElByKey(endEl, key);
+  if (byKey) return byKey;
+
   const parent = endEl?.parentElement;
   if (!parent) return null;
-
-  if (key) {
-    const byKey = parent.querySelector<HTMLElement>(
-      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
-    );
-
-    if (byKey) return byKey;
-  }
 
   return (
     parent.querySelector<HTMLElement>(`:scope > [data-turn="${turn}"]`) ?? null

@@ -21,7 +21,6 @@ test('didPrepend returns false when pending is null or for another thread', () =
     prevCount: 2,
     prevItemCount: 4,
     prevFirstItemId: 'item-1',
-    prevHeight: 1000,
   };
 
   assert.equal(didPrepend(null, 't1', 6, 'item-0'), false);
@@ -44,7 +43,6 @@ test('didPrepend detects earlier events prepended into the same leading turn', (
     prevCount: 1,
     prevItemCount: tail.items.length,
     prevFirstItemId: tail.items[0]?.id,
-    prevHeight: 1200,
   };
 
   // Prepend earlier events from that same turn (turn.started + earlier tool call).
@@ -77,7 +75,6 @@ test('didPrepend ignores items appended at the end while an earlier-page fetch i
     prevCount: 1,
     prevItemCount: tail.items.length,
     prevFirstItemId: tail.items[0]?.id,
-    prevHeight: 800,
   };
 
   // A new turn arrives at the end while loadEarlierEvents is still pending.
@@ -101,7 +98,6 @@ test('didPrepend handles empty pages and initially empty transcripts', () => {
     prevCount: 0,
     prevItemCount: 0,
     prevFirstItemId: undefined,
-    prevHeight: 0,
   };
 
   assert.equal(didPrepend(emptySnap, 't1', 0, undefined), false);
