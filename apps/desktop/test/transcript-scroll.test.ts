@@ -218,6 +218,65 @@ test('explicit 1px upward trackpad wheel stays in reading until user scrolls dow
   assert.equal(scrollDown.reachedEnd, true);
 });
 
+test('resizing the window taller to expose the actual bottom resumes following even after upward wheel', () => {
+  const m = createScrollMachine();
+  syncScrollMachine(m, {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  // User scrolls up 20px via wheel.
+  applyUserUnfollow(m, {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  applyScrollEvent(m, {scrollTop: 4180, scrollHeight: 5000, clientHeight: 800});
+  assert.equal(m.mode, 'reading');
+
+  // Window grows 100px taller: browser clamps scrollTop down to 4100 (actual bottom, dist = 0).
+  const t = applyScrollEvent(m, {
+    scrollTop: 4100,
+    scrollHeight: 5000,
+    clientHeight: 900,
+  });
+
+  assert.equal(m.mode, 'following');
+  assert.equal(t.reachedEnd, true);
+  assert.equal(t.away, false);
+
+  // Same via ResizeObserver when no scroll event fires first.
+  const m2 = createScrollMachine();
+  syncScrollMachine(m2, {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  applyUserUnfollow(m2, {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  applyScrollEvent(m2, {
+    scrollTop: 4180,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  const r = applyResizeEvent(m2, 'scroller', {
+    scrollTop: 4100,
+    scrollHeight: 5000,
+    clientHeight: 900,
+  });
+
+  assert.equal(m2.mode, 'following');
+  assert.equal(r.reachedEnd, true);
+});
+
 test('genuine upward scroll unfollows even for small movements near the bottom', () => {
   const m = createScrollMachine();
   syncScrollMachine(m, {

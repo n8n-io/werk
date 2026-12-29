@@ -153,6 +153,10 @@ export function applyScrollEvent(
   const up = isUpwardScroll(state, m);
   const down = m.scrollTop > state.lastTop;
   const dist = distanceFromEnd(m);
+  const reachedBottomByResize =
+    (m.clientHeight > state.lastClientHeight ||
+      m.scrollHeight < state.lastHeight) &&
+    dist <= SCROLL_EPSILON;
 
   state.lastTop = m.scrollTop;
   state.lastHeight = m.scrollHeight;
@@ -180,7 +184,7 @@ export function applyScrollEvent(
       reachedEnd = true;
     }
   } else if (state.userScrolledUp) {
-    if (down) {
+    if (down || reachedBottomByResize) {
       state.userScrolledUp = false;
 
       if (dist <= FOLLOW_SLACK) {
@@ -239,6 +243,7 @@ export function applyResizeEvent(
   m: ScrollMetrics,
 ): ScrollTransition {
   let unfollowed = false;
+  let reachedEnd = false;
   let shouldPin = false;
 
   if (state.mode === 'following') {
@@ -254,6 +259,18 @@ export function applyResizeEvent(
     } else {
       shouldPin = true;
     }
+  } else if (state.mode === 'reading') {
+    const reachedBottomByResize =
+      (m.clientHeight > state.lastClientHeight ||
+        m.scrollHeight < state.lastHeight) &&
+      distanceFromEnd(m) <= SCROLL_EPSILON;
+
+    if (reachedBottomByResize) {
+      state.mode = 'following';
+      state.pendingFoldExpand = false;
+      state.userScrolledUp = false;
+      reachedEnd = true;
+    }
   }
 
   if (!shouldPin) {
@@ -264,7 +281,7 @@ export function applyResizeEvent(
 
   return {
     unfollowed,
-    reachedEnd: false,
+    reachedEnd,
     shouldPin,
     away: isAwayFromEnd(state.mode, m),
   };
