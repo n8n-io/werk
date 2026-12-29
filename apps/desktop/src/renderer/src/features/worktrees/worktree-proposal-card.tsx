@@ -37,6 +37,7 @@ export function WorktreeProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<WorktreeProposal>) {
   const [busy, setBusy] = useState(false);
@@ -59,8 +60,13 @@ export function WorktreeProposalCard({
   if (status === 'approved') {
     if (result?.status === 'error')
       return (
-        <ProposalNote icon={<AlertIcon size={12} />}>
-          Couldn't move: {result.summary}
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
+          Couldn't move: {result.summary ?? 'Failed'}
         </ProposalNote>
       );
 
@@ -257,8 +263,7 @@ function MovedCard({
           <GitBranchIcon size={14} />
         )
       }
-      label="Moved this thread"
-      progress={moving ? 'moving' : undefined}
+      label={moving ? 'Moving this thread' : 'Moved this thread'}
       className="w-fit max-w-full"
     >
       <div className="flex items-start gap-2.5 px-3 py-2.5">

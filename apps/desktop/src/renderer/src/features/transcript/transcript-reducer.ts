@@ -142,6 +142,10 @@ export type Item =
       /** What was asked, or what was approved when the user changed it. */
       action: PendingAction;
       status: 'pending' | 'approved' | 'rejected';
+      /** True when this approval came from a nested tool call (e.g. inside `run_script`), tracked separately from `callId`. */
+      nested?: boolean;
+      /** Outcome of this approval's own execution (for nested calls whose result is independent of the outer `callId`). */
+      outcome?: {status: 'running' | 'ok' | 'error'; summary?: string};
       /** Nobody answered it in time in a run nobody watched (a bot's routine), so its call was skipped. */
       expired?: boolean;
       /** Rules the user can save with the approval so the agent doesn't ask again. */
@@ -1186,7 +1190,41 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         };
       });
 
-      return withDirtySnapshots(state.items, next, dirty);
+      const hasPendingNested = next.items.some(
+        item =>
+          item.kind === 'approval' &&
+          item.nested &&
+          item.callId === e.callId &&
+          item.outcome?.status === 'running',
+      );
+
+      const finalized = hasPendingNested
+        ? {
+            ...next,
+            items: next.items.map(item =>
+              item.kind === 'approval' &&
+              item.nested &&
+              item.callId === e.callId &&
+              item.outcome?.status === 'running'
+                ? {
+                    ...item,
+                    outcome: {
+                      status: 'error' as const,
+                      summary: e.ok
+                        ? 'Did not finish'
+                        : (e.summary ?? 'Script failed'),
+                    },
+                  }
+                : item,
+            ),
+          }
+        : next;
+
+      return withDirtySnapshots(
+        state.items,
+        finalized,
+        hasPendingNested ? [...dirty, 'proposals'] : dirty,
+      );
     }
 
     case 'context.updated':
@@ -1213,6 +1251,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             callId: e.callId,
             action: e.action,
             status: 'pending',
+            ...(e.nested ? {nested: true} : {}),
             ...(e.suggest?.length ? {suggest: e.suggest} : {}),
           }),
         },
@@ -1221,26 +1260,41 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
     // Only threads, worktrees and bots it made or changed get their card; other changes that ran without asking stay
     // tool calls.
-    case 'approval.granted':
-      return e.action.kind === 'app' &&
-        (e.action.proposal.domain === 'thread' ||
-          e.action.proposal.domain === 'worktree' ||
-          e.action.proposal.domain === 'bot')
-        ? withDirtySnapshots(
-            state.items,
-            {
-              ...state,
-              items: append(state.items, {
-                kind: 'approval',
-                id: `granted-${e.callId}`,
-                callId: e.callId,
-                action: e.action,
-                status: 'approved',
-              }),
-            },
-            ['proposals'],
-          )
-        : state;
+    case 'approval.granted': {
+      if (
+        e.action.kind !== 'app' ||
+        (e.action.proposal.domain !== 'thread' &&
+          e.action.proposal.domain !== 'worktree' &&
+          e.action.proposal.domain !== 'bot')
+      )
+        return state;
+
+      let id = e.requestId ?? `granted-${e.callId}`;
+
+      if (!e.requestId && indexFor(state.items).byId.has(id)) {
+        let n = 2;
+        while (indexFor(state.items).byId.has(`${id}-${n}`)) n++;
+        id = `${id}-${n}`;
+      }
+
+      return withDirtySnapshots(
+        state.items,
+        {
+          ...state,
+          items: append(state.items, {
+            kind: 'approval',
+            id,
+            callId: e.callId,
+            action: e.action,
+            status: 'approved',
+            ...(e.nested
+              ? {nested: true, outcome: {status: 'running' as const}}
+              : {}),
+          }),
+        },
+        ['proposals'],
+      );
+    }
 
     case 'approval.resolved':
       return withDirtySnapshots(
@@ -1251,11 +1305,31 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                 ...item,
                 status: e.approved ? 'approved' : 'rejected',
                 action: e.action ?? item.action,
+                ...(e.approved && item.nested
+                  ? {outcome: {status: 'running' as const}}
+                  : {}),
                 ...(e.expired && {expired: true}),
               }
             : item,
         ),
         e.approved ? ['approvals', 'proposals'] : ['approvals'],
+      );
+
+    case 'approval.finished':
+      return withDirtySnapshots(
+        state.items,
+        update(state, e.requestId, item =>
+          item.kind === 'approval'
+            ? {
+                ...item,
+                outcome: {
+                  status: e.ok ? 'ok' : 'error',
+                  ...(e.summary ? {summary: e.summary} : {}),
+                },
+              }
+            : item,
+        ),
+        ['proposals'],
       );
 
     case 'agent.started':

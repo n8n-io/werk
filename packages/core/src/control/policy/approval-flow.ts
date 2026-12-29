@@ -42,7 +42,7 @@ export type ApprovalOutcome =
       /** Nobody answered within the turn's `expireAfterMs`: skipped rather than refused. */
       expired?: boolean;
     }
-  | {approved: true; action: PendingAction};
+  | {approved: true; action: PendingAction; requestId?: string};
 
 /** The client's answer to an `approval.request`. */
 export interface ApprovalDecision {
@@ -133,8 +133,13 @@ export interface Refusal {
   reason: string;
 }
 
+/** Reports how a nested approved tool call finished, so its proposal card reflects its own outcome. */
+export type ApprovalFinish = (outcome: {ok: boolean; summary?: string}) => void;
+
 /** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
-export type Authorization = {refused: Refusal} | {approved?: PendingAction};
+export type Authorization =
+  | {refused: Refusal}
+  | {approved?: PendingAction; finish?: ApprovalFinish};
 
 /** An open card asking to reach a folder outside the workspace, shared by every call that needs the folder. */
 interface FolderCard {
@@ -412,6 +417,22 @@ export class ApprovalFlow {
     } else if (asked && !(answer && same) && gate?.decision !== 'ask')
       this.close(asked, true);
 
+    const finishFor = (requestId: string): ApprovalFinish => {
+      let emitted = false;
+
+      return outcome => {
+        if (emitted) return;
+        emitted = true;
+        this.host.emit({
+          type: 'approval.finished',
+          requestId,
+          callId: info.callId,
+          ok: outcome.ok,
+          ...(outcome.summary ? {summary: outcome.summary} : {}),
+        });
+      };
+    };
+
     if (gate?.decision === 'ask' || (gate && answer && same)) {
       const decision = await this.request(
         gate,
@@ -419,10 +440,16 @@ export class ApprovalFlow {
         requestSignal,
         !nested,
         onWait,
+        nested,
       );
 
       return decision.approved
-        ? {approved: decision.action}
+        ? {
+            approved: decision.action,
+            ...(nested && decision.requestId
+              ? {finish: finishFor(decision.requestId)}
+              : {}),
+          }
         : {refused: rejection(decision)};
     }
 
@@ -431,12 +458,21 @@ export class ApprovalFlow {
     if (!gate || (gate === gated && gate.decision !== 'allow')) return {};
 
     // Said, so the transcript can show the change as it shows one approved on a card.
-    if (gate.action.kind === 'app')
+    if (gate.action.kind === 'app') {
+      const requestId = randomUUID();
       this.host.emit({
         type: 'approval.granted',
+        requestId,
         callId: info.callId,
         action: gate.action,
+        ...(nested ? {nested: true} : {}),
       });
+
+      return {
+        approved: gate.action,
+        ...(nested ? {finish: finishFor(requestId)} : {}),
+      };
+    }
 
     return {approved: gate.action};
   }
@@ -561,6 +597,7 @@ export class ApprovalFlow {
     signal: AbortSignal | undefined = this.host.signal(),
     own = false,
     onWait?: <T>(wait: () => Promise<T>) => Promise<T>,
+    nested = false,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
     if (signal?.aborted)
@@ -574,7 +611,7 @@ export class ApprovalFlow {
 
       return gate.action.kind === 'external' && !(own && opts.pauses)
         ? this.shareFolderCard(gate, gate.action.directory, callId, signal)
-        : this.showCard(gate, callId, signal, own);
+        : this.showCard(gate, callId, signal, own, nested);
     };
 
     return onWait ? onWait(wait) : wait();
@@ -632,6 +669,7 @@ export class ApprovalFlow {
     callId: string,
     signal: AbortSignal | undefined,
     own = false,
+    nested = false,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
     // The user already wrote to the agent, which hasn't read it yet: that comes before anything it would ask.
@@ -730,6 +768,7 @@ export class ApprovalFlow {
         requestId,
         callId,
         action: gate.action,
+        ...(nested ? {nested: true} : {}),
         ...(suggest.length ? {suggest} : {}),
       });
     });
@@ -864,7 +903,7 @@ export class ApprovalFlow {
     resolved({approved, ...(action !== gate.action && {action})});
     if (remembered) this.cascadeRememberedRules(remembered);
 
-    return {approved, action};
+    return {approved, action, requestId};
   }
 
   /**

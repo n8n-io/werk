@@ -108,46 +108,51 @@ export function threadStarterHost(
     placement: 'local' | 'cloud',
     source: 'agent' | 'bot',
   ) {
-    return exclusive(workspaceId, placement, async () => {
-      const m = machineFor(workspaceId, placement);
-      const roots = await requireRoots(m);
-      const id = randomUUID();
+    return exclusive(
+      workspaceId,
+      placement,
+      async () => {
+        const m = machineFor(workspaceId, placement);
+        const roots = await requireRoots(m);
+        const id = randomUUID();
 
-      if (!existing && (!base || base.startsWith('origin/'))) {
-        await wt.fetchDefaultBranches(roots, m.g);
-      }
+        if (!existing && (!base || base.startsWith('origin/'))) {
+          await wt.fetchDefaultBranches(roots, m.g);
+        }
 
-      const repos = existing
-        ? await wt.existingBranchWorktrees(
-            roots,
-            m.placeFor(id, branch),
-            branch,
-            m.g,
-            m.copy,
-          )
-        : await wt.createWorktrees(
-            roots,
-            m.placeFor(id, branch),
-            branch,
-            base ?? undefined,
-            m.g,
-            m.copy,
-            {preferRemoteDefault: true},
-          );
+        const repos = existing
+          ? await wt.existingBranchWorktrees(
+              roots,
+              m.placeFor(id, branch),
+              branch,
+              m.g,
+              m.copy,
+            )
+          : await wt.createWorktrees(
+              roots,
+              m.placeFor(id, branch),
+              branch,
+              base ?? undefined,
+              m.g,
+              m.copy,
+              {preferRemoteDefault: true},
+            );
 
-      store.addWorktree(
-        workspaceId,
-        {
-          id,
-          createdAt: Date.now(),
-          repos,
-          ...(placement === 'cloud' && {placement: 'cloud' as const}),
-        },
-        source,
-      );
+        store.addWorktree(
+          workspaceId,
+          {
+            id,
+            createdAt: Date.now(),
+            repos,
+            ...(placement === 'cloud' && {placement: 'cloud' as const}),
+          },
+          source,
+        );
 
-      return {id, repos};
-    });
+        return {id, repos};
+      },
+      true,
+    );
   }
 
   /** A bot's place holds its one conversation and nothing else, so no thread starts there. */

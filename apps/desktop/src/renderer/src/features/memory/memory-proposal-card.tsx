@@ -36,6 +36,7 @@ export function MemoryProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<MemoryProposal>) {
   const {change} = proposal;
@@ -62,7 +63,12 @@ export function MemoryProposalCard({
   if (status === 'approved') {
     if (result?.status === 'error')
       return (
-        <ProposalNote icon={<AlertIcon size={12} />}>
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
           Didn't save: {result.summary}
         </ProposalNote>
       );

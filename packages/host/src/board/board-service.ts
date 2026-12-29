@@ -278,43 +278,51 @@ async function createBoardWorktree(
 ): Promise<StoredWorktree | null> {
   const {machineFor, exclusive} = worktreePlaces(ctx);
 
-  return exclusive(project.id, placement, async () => {
-    const m = machineFor(project.id, placement);
-    const roots = await m.roots();
-    if (roots.length === 0) return null;
+  return exclusive(
+    project.id,
+    placement,
+    async () => {
+      const m = machineFor(project.id, placement);
+      const roots = await m.roots();
+      if (roots.length === 0) return null;
 
-    const existing = new Set<string>(
-      (project.worktrees ?? []).flatMap(w => w.repos.map(r => r.branch)),
-    );
+      const existing = new Set<string>(
+        (project.worktrees ?? []).flatMap(w => w.repos.map(r => r.branch)),
+      );
 
-    const branch = await makeBranchName(title, existing, roots, (root, name) =>
-      m.g.branchExists(root, name),
-    );
+      const branch = await makeBranchName(
+        title,
+        existing,
+        roots,
+        (root, name) => m.g.branchExists(root, name),
+      );
 
-    const id = randomUUID();
-    await wt.fetchDefaultBranches(roots, m.g);
-    const repos = await wt.createWorktrees(
-      roots,
-      m.placeFor(id, branch),
-      branch,
-      undefined,
-      m.g,
-      m.copy,
-      {preferRemoteDefault: true},
-    );
+      const id = randomUUID();
+      await wt.fetchDefaultBranches(roots, m.g);
+      const repos = await wt.createWorktrees(
+        roots,
+        m.placeFor(id, branch),
+        branch,
+        undefined,
+        m.g,
+        m.copy,
+        {preferRemoteDefault: true},
+      );
 
-    const stored: StoredWorktree = {
-      id,
-      createdAt: Date.now(),
-      repos,
-      boardManaged: true,
-      ...(placement === 'cloud' && {placement: 'cloud' as const}),
-    };
+      const stored: StoredWorktree = {
+        id,
+        createdAt: Date.now(),
+        repos,
+        boardManaged: true,
+        ...(placement === 'cloud' && {placement: 'cloud' as const}),
+      };
 
-    ctx.store.addWorktree(project.id, stored, 'board');
+      ctx.store.addWorktree(project.id, stored, 'board');
 
-    return stored;
-  });
+      return stored;
+    },
+    true,
+  );
 }
 
 function queueStagePrompt(
