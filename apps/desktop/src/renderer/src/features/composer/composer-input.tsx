@@ -582,9 +582,20 @@ export const ComposerInput = forwardRef<
         heading: {levels: [1, 2, 3]},
         dropcursor: false,
         gapcursor: false,
-        // Disable StarterKit's default TrailingNode so lists/blockquotes/headings don't
-        // append a phantom blank paragraph at the bottom of the composer.
-        trailingNode: false,
+        // Skip StarterKit's trailing paragraph after editable blocks so lists/blockquotes/
+        // headings/code blocks don't append a phantom blank line, while keeping it after
+        // non-editable blocks like horizontalRule so users can keep typing below them.
+        trailingNode: {
+          notAfter: [
+            'paragraph',
+            'bulletList',
+            'orderedList',
+            'taskList',
+            'blockquote',
+            'heading',
+            'codeBlock',
+          ],
+        },
       }),
       TaskList,
       TaskItem.configure({nested: true}),
@@ -1218,7 +1229,7 @@ export const ComposerInput = forwardRef<
             dir="auto"
             data-prompt-suggestion=""
             className={cn(
-              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-hidden py-1 whitespace-pre-wrap wrap-break-word [unicode-bidi:plaintext]',
+              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] py-1 whitespace-pre-wrap wrap-break-word [unicode-bidi:plaintext]',
               fill
                 ? 'text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
                 : 'text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
