@@ -463,6 +463,26 @@ test('FileThreadLog durable fold refuses to discard unapplied step log when save
 
     // The step log must still exist on disk so unapplied entries are not discarded.
     assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), true);
+
+    // On restart, partial reads still work, mutating writes are blocked while recovery is stuck,
+    // and the step log is preserved until the thread is explicitly replaced.
+    const restarted = new FileThreadLog(dir);
+    const files = new ThreadFiles(dir, restarted);
+    const loaded = await files.load('t1');
+    assert.equal(loaded.incomplete, true);
+    assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), true);
+
+    await assert.rejects(
+      () =>
+        restarted.runs.put(
+          't1',
+          {messageId: 'm2', body: {text: 'next'}},
+          'host',
+        ),
+      /A checkpoint is missing/,
+    );
+
+    assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), true);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

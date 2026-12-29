@@ -47,6 +47,7 @@ export interface LocalRunStore {
     id: string,
     kept: LocalRun,
     step?: {entries: readonly LogEntry[]; fold: boolean; seed?: true},
+    options?: {replaced?: true},
   ): Promise<void>;
   /** The entries the saved conversation doesn't hold yet. */
   entries(id: string, kept: LocalRun): Promise<LogEntry[]>;
@@ -266,7 +267,12 @@ export class LocalThreadRuns implements ThreadRuns {
 
       if (moved) throw new ThreadMovedError(id);
       if (kept && !idle && owner === undefined)
-        await this.store.save(id, {...kept, run: onReplaced(kept.run)});
+        await this.store.save(
+          id,
+          {...kept, run: onReplaced(kept.run)},
+          undefined,
+          {replaced: true},
+        );
       await write();
     });
   }

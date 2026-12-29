@@ -21,7 +21,11 @@ import {
   type LocalRunStore,
   LocalThreadRuns,
 } from '../../data/runs/local-thread-runs';
-import {foldForSave, type LogEntry} from '../../data/runs/log-entry';
+import {
+  foldForSave,
+  type LogEntry,
+  MissingCheckpointError,
+} from '../../data/runs/log-entry';
 import {onReplaced} from '../../data/runs/run-rules';
 import {
   isRunning,
@@ -478,6 +482,8 @@ function entriesFrom(
  */
 class FileRunStore implements LocalRunStore {
   private readonly loaded = new Map<string, SavedRun>();
+  /** Threads whose crash-recovery fold failed with a missing checkpoint; readable, but blocked from mutating until replaced. */
+  private readonly blockedRecovery = new Set<string>();
 
   constructor(
     private readonly dir: string,
@@ -496,7 +502,6 @@ class FileRunStore implements LocalRunStore {
       if (!isMissing(err) && !(err instanceof SyntaxError)) throw err;
     }
 
-    const previous = kept;
     const foldedSeq = kept?.run.foldedSeq ?? 0;
     const last = (await this.steps(id)).at(-1)?.kept;
     // A step that couldn't be saved whole is behind whatever was saved after it.
@@ -511,10 +516,16 @@ class FileRunStore implements LocalRunStore {
       } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
         try {
           await this.fold(id, kept, foldedSeq);
+          this.blockedRecovery.delete(id);
         } catch (err) {
-          // Keep the pre-fold state and step log intact rather than discarding unapplied entries.
+          // Transient disk/IO errors propagate so the next load retries recovery.
+          if (!(err instanceof MissingCheckpointError)) throw err;
+          // Missing checkpoint: keep partial reads working with the unapplied step log intact,
+          // and block mutating saves until the thread is explicitly replaced.
           console.error(`Couldn't finish folding thread ${id} on load:`, err);
-          kept = previous ?? {...kept, run: {...kept.run, foldedSeq}};
+          this.blockedRecovery.add(id);
+
+          return {...kept, run: {...kept.run, foldedSeq}};
         }
       }
     }
@@ -528,7 +539,11 @@ class FileRunStore implements LocalRunStore {
     id: string,
     kept: LocalRun,
     step?: {entries: readonly LogEntry[]; fold: boolean},
+    options?: {replaced?: true},
   ): Promise<void> {
+    if (this.blockedRecovery.has(id) && !options?.replaced)
+      throw new MissingCheckpointError();
+
     // Only this process writes here, and sends no step again once the next one is saved;
     // keep every seq of the latest step so retrying a multi-entry step stays idempotent.
     const keep = step ? Math.max(1, step.entries.length) : 1;
@@ -550,8 +565,11 @@ class FileRunStore implements LocalRunStore {
       await this.fold(id, next, before?.run.foldedSeq ?? 0);
     } else {
       await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
-      if (!step && next.run.foldedSeq === next.run.nextSeq)
+
+      if (options?.replaced) {
+        this.blockedRecovery.delete(id);
         rmSync(this.stepsFile(id), {force: true});
+      }
     }
 
     this.loaded.set(id, next);
@@ -626,6 +644,7 @@ class FileRunStore implements LocalRunStore {
 
   async remove(id: string): Promise<void> {
     this.loaded.delete(id);
+    this.blockedRecovery.delete(id);
     rmSync(this.file(id), {force: true});
     rmSync(this.stepsFile(id), {force: true});
   }

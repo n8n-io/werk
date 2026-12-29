@@ -126,10 +126,18 @@ export function alreadyFolded(
   return seqs.every(s => s <= lastSaved);
 }
 
+/** Thrown when a durable fold encounters a checkpoint that cannot follow on from the saved history. */
+export class MissingCheckpointError extends Error {
+  constructor() {
+    super("A checkpoint is missing; the history can't be rebuilt.");
+    this.name = 'MissingCheckpointError';
+  }
+}
+
 /**
  * Folds `entries` onto `saved` for a durable write. Allows an incomplete replay only when `saved`
  * already holds every event in `entries` (crash recovery after the thread file was written);
- * otherwise throws so the caller refuses to advance the run or discard unapplied log entries.
+ * otherwise throws `MissingCheckpointError` so the caller refuses to advance the run or discard unapplied log entries.
  */
 export function foldForSave(
   saved: ThreadData,
@@ -139,7 +147,7 @@ export function foldForSave(
   if (!folded.incomplete) return folded;
   if (alreadyFolded(saved, entries)) return saved;
 
-  throw new Error("A checkpoint is missing; the history can't be rebuilt.");
+  throw new MissingCheckpointError();
 }
 
 function openTurn(
