@@ -10,6 +10,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  InfoIcon,
   Loader2Icon,
   ShieldCheckIcon,
   TerminalIcon,
@@ -90,7 +91,7 @@ export function AddCredentialDialog({
   onConfigure,
 }: {
   providerId?: string;
-  initialAuthMode?: 'subscription' | 'api-key';
+  initialAuthMode?: 'subscription' | 'claude-cli-config' | 'api-key';
   credentials?: CredentialSummary[];
   onClose: () => void;
   onAdd: (input: CredentialInput) => Promise<void>;
@@ -111,8 +112,10 @@ export function AddCredentialDialog({
 
   const [vertexAuth, setVertexAuth] = useState<'adc' | 'api-key'>('adc');
   const [subscriptionAuth, setSubscriptionAuth] = useState<
-    'subscription' | 'api-key'
+    'subscription' | 'claude-cli-config' | 'api-key'
   >(initialAuthMode);
+
+  const [configDir, setConfigDir] = useState('');
 
   const [signingInProvider, setSigningInProvider] =
     useState<SubscriptionProvider | null>(null);
@@ -162,9 +165,14 @@ export function AddCredentialDialog({
   const isBifrost = providerId === BIFROST;
   const isLocal = isLocalProviderId(providerId);
   const isSubscriptionProvider = subscriptionSignIn(providerId) !== null;
+  const canUseClaudeCliConfig =
+    providerId === 'anthropic' && subscriptionSignIn('anthropic') === 'host';
 
   const useSubscription =
     isSubscriptionProvider && subscriptionAuth === 'subscription';
+
+  const useClaudeCliConfig =
+    canUseClaudeCliConfig && subscriptionAuth === 'claude-cli-config';
 
   const useManualChatGpt =
     useSubscription && subscriptionSignIn(providerId) === 'callback-url';
@@ -210,7 +218,7 @@ export function AddCredentialDialog({
 
   // A known provider only needs its key; name and endpoint are tucked away.
   // Local providers (Ollama / LM Studio) show their endpoint URL up front and tuck name + optional key away.
-  const showMore = !useSubscription && (custom || more);
+  const showMore = !useSubscription && !useClaudeCliConfig && (custom || more);
 
   // Presets first, then a generic endpoint, then everything else alphabetically.
   const groups = useMemo<SearchSelectGroup[]>(() => {
@@ -236,6 +244,12 @@ export function AddCredentialDialog({
     if (!id || signingIn) return;
     setProviderId(id);
     setBaseURL('');
+    setConfigDir('');
+
+    if (id !== 'anthropic' && subscriptionAuth === 'claude-cli-config') {
+      setSubscriptionAuth('api-key');
+    }
+
     setHeaderRows([emptyHeaderRow()]);
     setError(null);
   };
@@ -249,13 +263,15 @@ export function AddCredentialDialog({
       : !manual.busy
     : useSubscription
       ? !signingIn
-      : (useAdc
-          ? Boolean(project.trim() && location.trim())
-          : optionalKey || Boolean(apiKey.trim())) &&
-        ((!custom && !isBifrost && !isLocal) ||
-          (!needsURL && !isBifrost) ||
-          Boolean(effectiveBaseURL)) &&
-        Boolean(custom || provider);
+      : useClaudeCliConfig
+        ? true
+        : (useAdc
+            ? Boolean(project.trim() && location.trim())
+            : optionalKey || Boolean(apiKey.trim())) &&
+          ((!custom && !isBifrost && !isLocal) ||
+            (!needsURL && !isBifrost) ||
+            Boolean(effectiveBaseURL)) &&
+          Boolean(custom || provider);
 
   const closedRef = useRef(false);
   const signingInProviderRef = useRef<SubscriptionProvider | null>(null);
@@ -334,6 +350,23 @@ export function AddCredentialDialog({
         }
 
         if (!closedRef.current) setSigningInProvider(null);
+      }
+
+      return;
+    }
+
+    if (useClaudeCliConfig) {
+      try {
+        await onAdd({
+          name,
+          providerId: 'anthropic',
+          authKind: 'claude-cli-config',
+          ...(configDir.trim() ? {configDir: configDir.trim()} : {}),
+        });
+
+        onClose();
+      } catch (err) {
+        setError(ipcErrorMessage(err));
       }
 
       return;
@@ -563,15 +596,46 @@ export function AddCredentialDialog({
             )}
             {isSubscriptionProvider && (
               <Field>
-                <FieldLabel htmlFor="credential-subscription-auth">
-                  Authentication
-                </FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="credential-subscription-auth">
+                    Authentication
+                  </FieldLabel>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          className="text-muted-ink transition-colors hover:text-ink"
+                          aria-label="About this authentication method"
+                        />
+                      }
+                    >
+                      <InfoIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="right"
+                      className="max-w-64 leading-relaxed"
+                    >
+                      <span>
+                        {subscriptionAuth === 'claude-cli-config'
+                          ? 'Uses your local ~/.claude/settings.json (gateway URL, API key, or apiKeyHelper). No Claude account sign-in needed.'
+                          : subscriptionAuth === 'api-key'
+                            ? 'Connects directly with an API key billed per token.'
+                            : providerId === 'anthropic'
+                              ? 'Uses your local Claude Code sign-in with your Claude Pro or Max plan.'
+                              : 'Uses your ChatGPT Plus or Pro plan via browser sign-in.'}
+                      </span>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
                 <Select
                   value={subscriptionAuth}
                   disabled={signingIn}
                   onValueChange={value => {
                     if (!value || signingIn) return;
-                    setSubscriptionAuth(value as 'subscription' | 'api-key');
+                    setSubscriptionAuth(
+                      value as 'subscription' | 'claude-cli-config' | 'api-key',
+                    );
+
                     setError(null);
                   }}
                   items={[
@@ -582,6 +646,14 @@ export function AddCredentialDialog({
                           ? 'Claude subscription (Pro / Max)'
                           : 'ChatGPT subscription (Plus / Pro)',
                     },
+                    ...(canUseClaudeCliConfig
+                      ? [
+                          {
+                            value: 'claude-cli-config',
+                            label: 'Claude Code (my configuration)',
+                          },
+                        ]
+                      : []),
                     {value: 'api-key', label: 'API key'},
                   ]}
                 >
@@ -597,6 +669,11 @@ export function AddCredentialDialog({
                         ? 'Claude subscription (Pro / Max)'
                         : 'ChatGPT subscription (Plus / Pro)'}
                     </SelectItem>
+                    {canUseClaudeCliConfig && (
+                      <SelectItem value="claude-cli-config">
+                        Claude Code (my configuration)
+                      </SelectItem>
+                    )}
                     <SelectItem value="api-key">API key</SelectItem>
                   </SelectContent>
                 </Select>
@@ -604,9 +681,33 @@ export function AddCredentialDialog({
             )}
             {isVertex && (
               <Field>
-                <FieldLabel htmlFor="credential-vertex-auth">
-                  Authentication
-                </FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="credential-vertex-auth">
+                    Authentication
+                  </FieldLabel>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          className="text-muted-ink transition-colors hover:text-ink"
+                          aria-label="About this authentication method"
+                        />
+                      }
+                    >
+                      <InfoIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="right"
+                      className="max-w-64 leading-relaxed"
+                    >
+                      <span>
+                        {vertexAuth === 'adc'
+                          ? 'Uses your local gcloud Application Default Credentials session.'
+                          : 'Connects directly with a Vertex AI Express Mode API key.'}
+                      </span>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
                 <Select
                   value={vertexAuth}
                   onValueChange={value =>
@@ -697,6 +798,58 @@ export function AddCredentialDialog({
                   />
                 )}
               </div>
+            ) : useClaudeCliConfig ? (
+              <>
+                <button
+                  type="button"
+                  className="-mt-1 flex items-center gap-1 self-start type-caption text-muted-ink transition-colors hover:text-ink"
+                  onClick={() => setMore(m => !m)}
+                  aria-expanded={more}
+                >
+                  <ChevronRightIcon
+                    className={cn(
+                      'size-3.5 transition-transform',
+                      more && 'rotate-90',
+                    )}
+                  />
+                  Advanced
+                </button>
+                {more && (
+                  <>
+                    <Field>
+                      <FieldLabel
+                        htmlFor="credential-config-dir"
+                        className="type-small font-medium text-ink"
+                      >
+                        Config directory
+                      </FieldLabel>
+                      <Input
+                        id="credential-config-dir"
+                        value={configDir}
+                        onChange={e => setConfigDir(e.target.value)}
+                        placeholder="~/.claude"
+                        className="h-8 font-mono type-small"
+                        spellCheck={false}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel
+                        htmlFor="credential-name"
+                        className="type-small font-medium text-ink"
+                      >
+                        Name
+                      </FieldLabel>
+                      <Input
+                        id="credential-name"
+                        value={name}
+                        onChange={e => setName(e.target.value)}
+                        placeholder="Claude Code (local config)"
+                        className="h-8 type-small"
+                      />
+                    </Field>
+                  </>
+                )}
+              </>
             ) : useAdc ? (
               <>
                 <Field>
@@ -842,7 +995,7 @@ export function AddCredentialDialog({
                 )}
               </>
             )}
-            {!custom && !useSubscription && (
+            {!custom && !useSubscription && !useClaudeCliConfig && (
               <button
                 type="button"
                 className="-mt-1 flex items-center gap-1 self-start type-caption text-muted-ink transition-colors hover:text-ink"
@@ -879,29 +1032,29 @@ export function AddCredentialDialog({
                 />
               </Field>
             )}
-            {showMore &&
-              !isBifrost &&
-              !isLocal &&
-              (custom || needsURL || provider?.baseURL) && (
-                <Field>
-                  <FieldLabel
-                    htmlFor="credential-url"
-                    className="type-small font-medium text-ink"
-                  >
-                    Base URL
-                  </FieldLabel>
-                  <Input
-                    id="credential-url"
-                    value={baseURL}
-                    onChange={e => setBaseURL(e.target.value)}
-                    placeholder={
-                      provider?.baseURL ?? 'https://api.example.com/v1'
-                    }
-                    className="h-8 font-mono type-small"
-                    spellCheck={false}
-                  />
-                </Field>
-              )}
+            {showMore && !isBifrost && !isLocal && !useAdc && (
+              <Field>
+                <FieldLabel
+                  htmlFor="credential-url"
+                  className="type-small font-medium text-ink"
+                >
+                  Base URL
+                </FieldLabel>
+                <Input
+                  id="credential-url"
+                  value={baseURL}
+                  onChange={e => setBaseURL(e.target.value)}
+                  placeholder={
+                    provider?.baseURL ??
+                    (providerId === 'anthropic'
+                      ? 'https://api.anthropic.com/v1'
+                      : 'https://api.example.com/v1')
+                  }
+                  className="h-8 font-mono type-small"
+                  spellCheck={false}
+                />
+              </Field>
+            )}
             {showMore && (
               <CustomHeadersField
                 rows={headerRows}
