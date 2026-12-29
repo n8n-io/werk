@@ -1,0 +1,14 @@
+spike/window-mods/policy/main.js
+  h_8a472ace01776f 19-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5bdf5141a13495cfc13589e07909663466010ff5",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
