@@ -16,6 +16,10 @@ export interface TelemetryCaptureOptions {
  */
 export interface TelemetryAdapter {
   readonly name: string;
+  evaluateFlag?(
+    key: string,
+    distinctId: string,
+  ): Promise<string | boolean | undefined>;
   capture(
     event: string,
     properties: Record<string, unknown>,
@@ -54,6 +58,11 @@ export interface TelemetryClient {
   setSuperProperties(properties: TelemetrySuperProperties): void;
   setEnabled(enabled: boolean): void;
   isEnabled(): boolean;
+  /** Silent evaluation for a desktop install, never an account or anonymous fallback. */
+  evaluateInstallFlag?(
+    key: string,
+    installId: string,
+  ): Promise<string | boolean | undefined>;
   setDefaultDistinctId(distinctId: string): void;
   flush(): Promise<void>;
   shutdown(): Promise<void>;

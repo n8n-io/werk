@@ -175,6 +175,20 @@ export interface TelemetryEventMap {
       | 'cli'
       | 'mod';
   };
+  $feature_flag_called: {
+    $feature_flag: string;
+    $feature_flag_response: string;
+    '$feature/werk-script-runtime-v1': string;
+  };
+  script_runtime_trial_turn: {
+    variant: 'control' | 'python' | 'luau';
+    fallback: boolean;
+    active_duration_ms: number;
+    script_error_count: number;
+    script_call_count: number;
+    outcome: 'completed' | 'cancelled' | 'error';
+    cost_usd?: number;
+  };
   turn_completed: {
     script_runtime_selected?: ScriptLanguage;
     script_runtime_offered?: ScriptLanguage;

@@ -46,6 +46,26 @@ export function createTelemetryClient(
   }
 
   return {
+    async evaluateInstallFlag(key, installId) {
+      if (
+        !enabled ||
+        superProperties.runtime !== 'desktop-server' ||
+        !installId ||
+        installId === 'anonymous-host' ||
+        installId !== anonymousDistinctId ||
+        installId !== superProperties.install_id
+      )
+        return;
+
+      try {
+        const value = await adapter.evaluateFlag?.(key, installId);
+
+        return enabled && installId === anonymousDistinctId ? value : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+
     track<E extends TelemetryEventName>(
       event: E,
       properties: TelemetryEventMap[E],

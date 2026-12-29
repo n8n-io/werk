@@ -9,6 +9,7 @@ import {
   effectiveContextWindow,
   formatAttributionLabel,
   loadCatalog,
+  type Session,
   type SettingsHost,
   snapshotCatalog,
   suggestNextPrompt,
@@ -27,6 +28,7 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
+import type {ScriptRuntime} from '@n8n-werk/protocol';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   PaneCommand,
@@ -87,7 +89,7 @@ import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
-import {fullAccessGate} from './full-access-gate';
+import {fullAccessGate, isBotWork} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
@@ -139,6 +141,7 @@ import {
 } from './threads/message-telemetry';
 import type {ProcessSocket} from './threads/process-socket';
 import {PromptSuggestions} from './threads/prompt-suggestions';
+import {ScriptRuntimeTrial} from './threads/script-runtime-trial';
 import {scriptProperties, TurnMetrics} from './threads/script-telemetry';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
@@ -255,6 +258,20 @@ export class AppContext {
   readonly usage: UsageLedger;
   /** Provider-agnostic product analytics and error tracking client. */
   readonly telemetry: TelemetryClient;
+  readonly scriptTrial?: ScriptRuntimeTrial;
+  private readonly loadedScripts = new WeakMap<Session, ScriptRuntime>();
+
+  trialRuntime(threadId: string): ScriptRuntime | undefined {
+    return this.activeTurns.get(threadId)?.metrics.assignment?.runtime;
+  }
+
+  scriptLoaded(threadId: string, runtime: ScriptRuntime): void {
+    const session = this.threads.liveSession(threadId);
+    if (session) this.loadedScripts.set(session, runtime);
+    const assignment = this.activeTurns.get(threadId)?.metrics.assignment;
+    if (assignment?.runtime === runtime) this.scriptTrial?.offer(assignment);
+  }
+
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
   /** Terminal tabs on projects' cloud machines, and their shells; every client sees the same ones. */
@@ -308,7 +325,7 @@ export class AppContext {
       firstTokenAt?: number;
       metrics: TurnMetrics;
       toolCalls: number;
-      costUsd: number;
+      costUsd?: number;
       modelId?: string;
       isBot: boolean;
     }
@@ -430,6 +447,17 @@ export class AppContext {
     this.telemetry = env.telemetry ?? noopTelemetry;
     this.telemetry.setEnabled(settings.telemetryEnabled);
     this.telemetry.setSuperProperties({feature_flags: settings.featureFlags});
+
+    if (env.desktop && !env.ephemeral && !env.reviewProfile && !env.cloudOnly) {
+      this.scriptTrial = new ScriptRuntimeTrial(
+        env.dataDir,
+        settings,
+        this.telemetry,
+      );
+
+      void this.scriptTrial.refresh();
+    }
+
     // First, so every model call from here on is recorded.
     this.usage = composeUsage(this, () => this);
     this.scratchpad = new ScratchpadStore(
@@ -870,7 +898,7 @@ export class AppContext {
           const active = this.activeTurns.get(threadId);
 
           if (active && typeof event.step?.cost === 'number') {
-            active.costUsd += event.step.cost;
+            active.costUsd = (active.costUsd ?? 0) + event.step.cost;
           }
         }
 
@@ -1165,8 +1193,20 @@ export class AppContext {
                   : 'completed';
 
             const durationMs = Math.max(0, Date.now() - activeTurn.startedAt);
+            const summary = activeTurn.metrics.summary(
+              activeTurn.startedAt,
+              durationMs,
+            );
+
+            activeTurn.metrics.finishTrial(
+              event.scriptRuntimeOffered,
+              summary.active_duration_ms,
+              outcome,
+              activeTurn.costUsd,
+            );
+
             this.telemetry.track('turn_completed', {
-              ...activeTurn.metrics.summary(activeTurn.startedAt, durationMs),
+              ...summary,
               model_call_count: event.modelCallCount,
               script_runtime_offered: event.scriptRuntimeOffered,
               provider: modelCfg?.providerId ?? 'unknown',
@@ -1188,7 +1228,7 @@ export class AppContext {
                     output_tokens: event.usage.outputTokens,
                   }
                 : {}),
-              ...(activeTurn.costUsd > 0
+              ...(activeTurn.costUsd !== undefined && activeTurn.costUsd > 0
                 ? {cost_usd: Number(activeTurn.costUsd.toFixed(6))}
                 : {}),
               // The model the turn started on: `modelFor` falls back to another model once a plan is signed out.
@@ -1213,6 +1253,29 @@ export class AppContext {
             this.pendingTurnTokens.get(threadId) ?? ++this.nextTurnToken;
 
           this.pendingTurnTokens.delete(threadId);
+          const regular =
+            this.scriptTrial &&
+            meta &&
+            !meta.reviewOf &&
+            !meta.unattended &&
+            !isBot &&
+            !this.bots.ofThread(threadId) &&
+            !isBotWork(this, threadId);
+
+          const assignment = regular
+            ? this.scriptTrial?.assignment()
+            : undefined;
+
+          const session = this.threads.liveSession(threadId);
+          const loaded = session && this.loadedScripts.get(session);
+          const requested =
+            assignment?.runtime ??
+            (regular ? settings.selectedScriptRuntime : 'javascript');
+
+          // Session caches both the schema and prompt. Reload just the tools before loadTools runs.
+          if (session && loaded && loaded !== requested) session.reloadTools();
+          else if (assignment && loaded === assignment.runtime)
+            this.scriptTrial?.offer(assignment);
           this.activeTurns.set(threadId, {
             turnToken,
             startedAt: Date.now(),
@@ -1220,8 +1283,9 @@ export class AppContext {
             metrics: new TurnMetrics(
               settings.selectedScriptRuntime,
               meta?.effort ?? modelCfg?.effort ?? undefined,
+              assignment,
+              this.scriptTrial,
             ),
-            costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,
           });

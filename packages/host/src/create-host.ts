@@ -532,7 +532,7 @@ export async function createHost({
             context.mods.stop(),
             context.follows?.close(),
             context.botEvents?.close(),
-            context.threads.shutdown(),
+            context.threads.shutdown().then(() => context.scriptTrial?.flush()),
             queued,
           ]),
           Math.min(1_000, snapshotMs),

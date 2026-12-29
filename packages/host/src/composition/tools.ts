@@ -480,7 +480,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       scriptRuntime:
         reviewer || readOnlyHeadless || isBot || isBotWork(ctx, threadId)
           ? 'javascript'
-          : settings.scriptRuntime,
+          : (ctx.trialRuntime(threadId) ?? settings.scriptRuntime),
       subagents: {
         model,
         modelName,
@@ -729,6 +729,18 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           ]
         : []),
     );
+
+    if (!opts?.noWait && ctx.scriptTrial) {
+      const schema = tools.tools.run_script?.spec.jsonSchema as {
+        properties?: Record<string, unknown>;
+      };
+
+      if (schema) {
+        if (schema.properties?.python) ctx.scriptLoaded(threadId, 'python');
+        else if (schema.properties?.luau) ctx.scriptLoaded(threadId, 'luau');
+        else ctx.scriptLoaded(threadId, 'javascript');
+      }
+    }
 
     return tools;
   };

@@ -95,6 +95,13 @@ export function createPostHogNodeAdapter(
   return {
     name: 'posthog-node',
 
+    async evaluateFlag(key, distinctId) {
+      if (!enabled) return;
+      const flags = await client.evaluateFlags(distinctId, {flagKeys: [key]});
+
+      return flags.getFlag(key, {sendFeatureFlagEvents: false});
+    },
+
     capture(
       event: string,
       properties: Record<string, unknown>,

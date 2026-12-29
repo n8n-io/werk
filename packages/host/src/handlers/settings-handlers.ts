@@ -80,7 +80,7 @@ export function settingsHandlers(
       | 'cloudChanged'
       | 'broadcastWorkspace'
     > &
-    Partial<Pick<AppContext, 'mods'>>,
+    Partial<Pick<AppContext, 'mods' | 'scriptTrial'>>,
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const activeSignIns = new Map<SubscriptionProvider, AbortController>();
@@ -245,6 +245,8 @@ export function settingsHandlers(
 
         if (rest.telemetryEnabled !== undefined) {
           ctx.telemetry?.setEnabled(settings.telemetryEnabled);
+          ctx.scriptTrial?.reset();
+          void ctx.scriptTrial?.refresh();
         }
 
         if (prevFlags) {

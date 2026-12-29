@@ -912,6 +912,65 @@ describe('Browser telemetry', () => {
     assert.equal(implicit.env, 'test');
   });
 
+  it('silently evaluates flags only for an opted-in desktop install, never the signed-in account', async () => {
+    const requests: string[] = [];
+    const server = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        const payload = JSON.parse(
+          (req.headers['content-encoding'] === 'gzip'
+            ? gunzipSync(raw)
+            : raw
+          ).toString(),
+        );
+
+        requests.push(payload.distinct_id ?? 'unexpected capture');
+        res.writeHead(200, {'content-type': 'application/json'});
+        res.end(JSON.stringify({featureFlags: {trial: 'control'}}));
+      });
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const {port} = server.address() as {port: number};
+    const adapter = createPostHogNodeAdapter({
+      apiKey: 'phc_test_key',
+      host: 'http://127.0.0.1:' + port,
+      flushInterval: 0,
+      fetchRetryCount: 0,
+    });
+
+    const client = createTelemetryClient({
+      adapter,
+      superProperties: {runtime: 'cli'},
+    });
+
+    try {
+      const id = 'host_12345678';
+      client.identify('account');
+      assert.equal(await client.evaluateInstallFlag?.('trial', id), undefined);
+      client.setDefaultDistinctId(id);
+      client.setSuperProperties({install_id: id});
+      assert.equal(await client.evaluateInstallFlag?.('trial', id), undefined);
+      client.setSuperProperties({runtime: 'desktop-server'});
+      client.setEnabled(false);
+      assert.equal(await client.evaluateInstallFlag?.('trial', id), undefined);
+      client.setEnabled(true);
+      assert.equal(
+        await client.evaluateInstallFlag?.('trial', 'account'),
+        undefined,
+      );
+
+      assert.equal(await client.evaluateInstallFlag?.('trial', id), 'control');
+      await client.flush();
+      assert.deepEqual(requests, [id]);
+    } finally {
+      await client.shutdown();
+      server.close();
+    }
+  });
+
   it('node adapter stays silent on HTTP errors, keeps working after blips, and bounds blackhole shutdown', async () => {
     const logged: unknown[][] = [];
     const origError = console.error;

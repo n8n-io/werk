@@ -1,6 +1,8 @@
 import type {ScriptRuntime, ScriptTelemetry} from '@n8n-werk/protocol';
 import type {TelemetryEventMap} from '@n8n-werk/telemetry';
 
+import type {Assignment, ScriptRuntimeTrial} from './script-runtime-trial';
+
 /** Explicit allowlist: never forward catalog targets, script input or output. */
 export function scriptProperties(
   metrics: ScriptTelemetry | undefined,
@@ -29,6 +31,7 @@ export function scriptProperties(
 export class TurnMetrics {
   private readonly calls = {javascript: 0, python: 0, luau: 0};
   private errors = 0;
+  private failures = 0;
   private deadlines = 0;
   private lookups = 0;
   private bytes = 0;
@@ -40,6 +43,8 @@ export class TurnMetrics {
   constructor(
     readonly selected: ScriptRuntime,
     readonly effort?: string,
+    readonly assignment?: Assignment,
+    private readonly trial?: ScriptRuntimeTrial,
   ) {}
 
   toolStarted(now: number): void {
@@ -49,6 +54,10 @@ export class TurnMetrics {
   script(metrics: ScriptTelemetry | undefined, failed: boolean): void {
     if (!metrics?.runtime) return;
     this.calls[metrics.runtime]++;
+    const failure = failed || Boolean(metrics.deadlineExceeded);
+    if (failure) this.failures++;
+    if (this.assignment)
+      this.trial?.record(this.assignment, metrics.runtime, failure);
     if (failed) this.errors++;
     if (metrics.deadlineExceeded) this.deadlines++;
     this.bytes += metrics.scriptBytes ?? 0;
@@ -56,6 +65,26 @@ export class TurnMetrics {
       (metrics.readCount ?? 0) +
       (metrics.listCount ?? 0) +
       (metrics.searchCount ?? 0);
+  }
+
+  finishTrial(
+    offered: ScriptRuntime | undefined,
+    activeDuration: number,
+    outcome: TelemetryEventMap['turn_completed']['outcome'],
+    costUsd?: number,
+  ): void {
+    if (!this.assignment || offered !== this.assignment.runtime) return;
+    const {variant, fallback} = this.assignment;
+    this.trial?.finish({
+      variant,
+      fallback,
+      outcome,
+      active_duration_ms: activeDuration,
+      script_error_count: this.failures,
+      script_call_count:
+        this.calls.javascript + this.calls.python + this.calls.luau,
+      ...(costUsd !== undefined && {cost_usd: Number(costUsd.toFixed(6))}),
+    });
   }
 
   approvalRequested(id: string, now: number): void {
@@ -71,7 +100,9 @@ export class TurnMetrics {
   summary(
     start: number,
     duration: number,
-  ): Partial<TelemetryEventMap['turn_completed']> {
+  ): Partial<TelemetryEventMap['turn_completed']> & {
+    active_duration_ms: number;
+  } {
     const pending = this.waiting.size
       ? Math.max(0, start + duration - this.waitingSince)
       : 0;
