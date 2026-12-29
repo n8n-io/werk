@@ -1,7 +1,13 @@
-import {lstatSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {join} from 'node:path';
-
-import {writeFileAtomic} from '../stores/durable-file';
 
 /** Beside the mods, which import `../.types/werk.d.ts`. The dot keeps it from being taken for a mod. */
 const TYPES_DIR = '.types';
@@ -17,6 +23,22 @@ const read = (path: string): string | null => {
     return null;
   }
 };
+
+/**
+ * Replaces a file, or a link in its place. The repository can hold a link under any name it can guess, so the new file
+ * gets one it can't.
+ */
+function replaceFile(path: string, data: string): void {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, data, {flag: 'wx'});
+
+  try {
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, {force: true});
+    throw err;
+  }
+}
 
 /**
  * Puts the types that came with this version of the app (`source`) beside the mods in `modsDir`, so an editor finds
@@ -36,7 +58,7 @@ export function placeModTypes(modsDir: string, source: string): void {
     }
 
     const file = join(dir, TYPES_FILE);
-    if (read(file) !== types) writeFileAtomic(file, types, 0o644);
+    if (read(file) !== types) replaceFile(file, types);
   } catch (err) {
     console.warn(`[mods] couldn't write the types in ${modsDir}:`, err);
   }

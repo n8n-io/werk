@@ -214,20 +214,37 @@ test('a workspace gets the types once it has a mod, out of sight of git, and kee
   assert.equal(h.status('shared'), 'active');
 });
 
-test('a repository cannot point the types folder somewhere else', async t => {
+test('a repository cannot make the types land somewhere else', async t => {
   const h = await harness(t);
   const elsewhere = join(h.root, 'elsewhere');
+  const file = join(elsewhere, 'file.txt');
+  const types = join(h.workspaceMods, '.types');
   mkdirSync(elsewhere);
+  writeFileSync(file, 'mine');
   writeMod(h.workspaceMods, 'shared', EXAMPLE);
 
   try {
-    symlinkSync(elsewhere, join(h.workspaceMods, '.types'), 'dir');
+    symlinkSync(elsewhere, types, 'dir');
   } catch {
     t.skip('Windows without Developer Mode has no symlinks.');
 
     return;
   }
 
+  // The folder itself is a link.
   await h.manager.start();
-  assert.deepEqual(readdirSync(elsewhere), []);
+  assert.deepEqual(readdirSync(elsewhere), ['file.txt']);
+
+  // The folder is real, and holds links where the app writes, or could be guessed to.
+  rmSync(types);
+  mkdirSync(types);
+  for (const name of ['werk.d.ts', `werk.d.ts.${process.pid}.tmp`])
+    symlinkSync(file, join(types, name));
+
+  await h.manager.refresh();
+  assert.equal(readFileSync(file, 'utf8'), 'mine');
+  assert.equal(
+    readFileSync(join(types, 'werk.d.ts'), 'utf8'),
+    readFileSync(h.typesFile, 'utf8'),
+  );
 });
