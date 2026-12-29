@@ -598,6 +598,8 @@ export const invokes = {
   rewindThread: returns()(
     z.tuple([Id, z.number().int().min(0).max(100_000), z.string().min(1)]),
   ),
+  /** Restores a thread whose history log has a missing checkpoint to its last valid prefix, archiving the unapplied step log. */
+  repairThreadHistory: returns()(z.tuple([Id])),
   /**
    * Builds a thread's export, cleaned of secrets and its folders, and holds it for the user to review; nothing is
    * written yet. Save or discard it by the summary's token.

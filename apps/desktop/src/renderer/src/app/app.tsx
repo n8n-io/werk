@@ -64,7 +64,7 @@ import {
   rememberBot,
   runRoutineNow,
   useBotProjectIds,
-  useBots,
+  useBotsState,
 } from '@/features/bots';
 import {computeBotWork} from '@/features/bots/bot-owner';
 import {useBotOwners} from '@/features/bots/bot-owner-context';
@@ -131,6 +131,7 @@ import {
   useHasDraft,
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
+import {ThreadRecoveryBar} from '@/features/composer/thread-recovery-bar';
 import {
   ContextPanel,
   ContextToggle,
@@ -804,7 +805,8 @@ export function App() {
   const where = usePlace(workspace, session, transcript.running);
   const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
   // What the rail picked for the project column: Home, or a project.
-  const botsView = useBots();
+  const botsState = useBotsState();
+  const botsView = botsState.view;
   const botWaitingMap = useMemo(
     () => computeBotWaitingMap(botsView?.bots ?? [], workspace?.threads ?? []),
     [botsView?.bots, workspace?.threads],
@@ -3693,6 +3695,8 @@ export function App() {
         content: (
           <BotsOverviewNav
             botsView={botsView}
+            status={botsState.status}
+            onRetry={botsState.retry}
             threads={botThreads}
             maxDepth={settings.botTeamMaxDepth}
             waitingMap={botWaitingMap}
@@ -4561,6 +4565,9 @@ export function App() {
         }
         above={
           <>
+            {session.threadId && session.historyIncomplete && (
+              <ThreadRecoveryBar threadId={session.threadId} />
+            )}
             {openBotOf ? (
               // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
               // show in the conversation, as sent.
@@ -7881,6 +7888,9 @@ export function App() {
                   onMemoryView={setMemoryView}
                   usage={usage}
                   bots={botsView}
+                  botsStatus={botsState.status}
+                  botsError={botsState.error}
+                  onRetryBots={botsState.retry}
                   botThreads={botThreads}
                   botWaitingMap={botWaitingMap}
                   onSelectBot={openBotFromRail}
@@ -8164,6 +8174,9 @@ export function App() {
                     place={place}
                     placeLabel={placeStep?.label ?? null}
                     botsView={botsView}
+                    botsStatus={botsState.status}
+                    botsError={botsState.error}
+                    onRetryBots={botsState.retry}
                     botThreads={botThreads}
                     openBotOf={openBotOf}
                     memoryPendingCount={memory.pending.length}

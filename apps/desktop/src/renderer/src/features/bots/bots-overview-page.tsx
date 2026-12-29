@@ -11,6 +11,7 @@ import {
   ClockIcon,
   LayoutGridIcon,
   PlayIcon,
+  RotateCwIcon,
   SearchIcon,
   Settings2Icon,
   XIcon,
@@ -62,6 +63,7 @@ import {
   routineLine,
   routineScheduleLabel,
 } from './run-routine';
+import type {BotsLoadStatus} from './use-bots';
 
 export type BotsOverviewTab = 'all' | 'waiting' | 'routines';
 
@@ -123,6 +125,8 @@ export function BotsOverviewPages({
  */
 export function BotsOverviewNav({
   botsView,
+  status = botsView === null ? 'loading' : 'ready',
+  onRetry,
   threads,
   maxDepth,
   waitingMap,
@@ -135,6 +139,8 @@ export function BotsOverviewNav({
   onRunBotRoutine,
 }: {
   botsView: BotsView | null;
+  status?: BotsLoadStatus;
+  onRetry?: () => void;
   threads: readonly ThreadSummary[];
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
@@ -177,6 +183,25 @@ export function BotsOverviewNav({
             onDeleteBot={onDeleteBot}
             onRunBotRoutine={onRunBotRoutine}
           />
+        ) : status === 'error' ? (
+          <div className="flex flex-col items-start gap-1.5 px-2.5 py-2">
+            <p className="type-caption text-muted-ink">
+              Couldn&apos;t load bots.
+            </p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="cursor-pointer type-caption text-ink underline-offset-2 hover:underline"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        ) : status === 'loading' ? (
+          <p className="px-2.5 py-2 type-caption text-muted-soft">
+            Loading bots…
+          </p>
         ) : (
           <p className="px-2.5 py-2 type-caption text-muted-soft">
             No bots yet.
@@ -194,6 +219,9 @@ export function BotsOverviewNav({
  */
 export function BotsOverviewPage({
   botsView,
+  status = botsView === null ? 'loading' : 'ready',
+  error = null,
+  onRetry,
   threads,
   maxDepth,
   waitingMap,
@@ -205,6 +233,9 @@ export function BotsOverviewPage({
   onRunBotRoutine,
 }: {
   botsView: BotsView | null;
+  status?: BotsLoadStatus;
+  error?: string | null;
+  onRetry?: () => void;
   threads: readonly ThreadSummary[];
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
@@ -469,7 +500,37 @@ export function BotsOverviewPage({
           </div>
         )}
 
-        {!hasBots ? (
+        {!hasBots && status === 'error' ? (
+          <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+            <div className="flex max-w-[380px] flex-col items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
+                <BotIcon size={17} strokeWidth={1.6} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
+                  Couldn&apos;t load bots
+                </h2>
+                <p className="type-caption leading-relaxed text-muted-ink">
+                  {error || 'The bots list could not be loaded right now.'}
+                </p>
+              </div>
+              {onRetry && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-1 h-8 px-3.5 type-caption"
+                  onClick={onRetry}
+                >
+                  <RotateCwIcon size={12.5} /> Try again
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : !hasBots && status === 'loading' ? (
+          <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+            <p className="type-caption text-muted-soft">Loading bots…</p>
+          </div>
+        ) : !hasBots ? (
           <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
             <div className="flex max-w-[340px] flex-col items-center gap-3">
               <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">

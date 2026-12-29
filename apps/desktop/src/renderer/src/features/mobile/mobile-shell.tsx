@@ -84,6 +84,9 @@ export function MobileShell({
   place,
   placeLabel,
   botsView,
+  botsStatus,
+  botsError,
+  onRetryBots,
   botThreads,
   openBotOf,
   memoryPendingCount,
@@ -153,6 +156,9 @@ export function MobileShell({
   place: Place | null;
   placeLabel: string | null;
   botsView: BotsView | null;
+  botsStatus?: 'loading' | 'ready' | 'error';
+  botsError?: string | null;
+  onRetryBots?: () => void;
   botThreads: ThreadSummary[];
   openBotOf: Bot | undefined;
   memoryPendingCount: number;
@@ -827,6 +833,9 @@ export function MobileShell({
           {tab === 'bots' && (
             <MobileBotsView
               bots={botsView?.bots ?? []}
+              status={botsStatus}
+              error={botsError}
+              onRetry={onRetryBots}
               botThreadById={botThreadById}
               onOpenBot={handleOpenBot}
               onBotSettings={handleBotSettings}

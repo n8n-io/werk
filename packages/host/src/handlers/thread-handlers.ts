@@ -79,6 +79,7 @@ type ThreadHandlers = Pick<
   | 'deleteThread'
   | 'forkThread'
   | 'rewindThread'
+  | 'repairThreadHistory'
   | 'archiveThreads'
   | 'getSession'
   | 'threadEventsSince'
@@ -496,6 +497,22 @@ export function threadHandlers(
       });
 
       if (turns > 0) void topicTracker.onMessageSent(id, trimmed);
+    },
+
+    async repairThreadHistory(id) {
+      const meta = store.thread(id);
+      if (!meta) throw new Error('Thread not found.');
+      if (ctx.threads.busy(id))
+        throw new Error('Wait for the agent to finish before repairing.');
+
+      await claim(id);
+      btwRuns.get(id)?.abort();
+      btwRuns.delete(id);
+
+      await ctx.threads.repairHistory(id);
+      ctx.broadcastWorkspace();
+      await ctx.broadcastSession();
+      if (ctx.bots.ofThread(id)) ctx.events.push('botsChanged', null);
     },
 
     archiveThreads(ids, archived, next) {

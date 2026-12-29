@@ -166,6 +166,8 @@ interface LiveThread {
   updating?: Promise<void>;
   /** The thread's catch-up as it was before the running turn started, put back if that turn is withdrawn. */
   catchUpBefore?: ThreadMeta['catchUp'];
+  /** True when an out-of-range checkpoint was skipped while loading this thread; writes stay blocked until repaired. */
+  historyIncomplete?: boolean;
 }
 
 export interface ThreadRegistryDeps {
@@ -1308,6 +1310,53 @@ export class ThreadRegistry {
     return {attachments: target.attachments ?? []};
   }
 
+  /** Whether the loaded thread skipped an out-of-range checkpoint and needs repair before further writes. */
+  historyIncomplete(threadId: string): boolean {
+    return Boolean(this.live.get(threadId)?.historyIncomplete);
+  }
+
+  /**
+   * Restores a thread with a missing/out-of-range checkpoint to its last valid prefix,
+   * archiving any unapplied step log on disk and unblocking future writes.
+   */
+  async repairHistory(threadId: string): Promise<void> {
+    const t = await this.get(threadId);
+    if (t.session?.running)
+      throw new Error('Wait for the agent to finish before repairing.');
+
+    await t.writeQueue;
+
+    if (t.session) {
+      t.session.dispose();
+      t.session = null;
+    }
+
+    t.sandbox = undefined;
+    t.stale = false;
+    t.open = t.openOptions = t.shownEnd = undefined;
+    t.asking.clear();
+
+    if (this.runs.owner(threadId)) {
+      await this.runs.quitOne(threadId, 'user');
+      this.runs.drop(threadId);
+    }
+
+    this.parked.delete(threadId);
+    this.lastStatus.delete(threadId);
+
+    const loaded = await this.deps.store.loadThread(threadId);
+    const hasOpenTurn =
+      loaded.events.findLastIndex(e => e.type === 'turn.started') >
+      loaded.events.findLastIndex(e => e.type === 'turn.finished');
+
+    const repaired = hasOpenTurn ? closeTurn(loaded, []) : loaded;
+
+    await this.deps.store.saveThread(threadId, repaired);
+    this.live.delete(threadId);
+    this.tailCache.delete(threadId);
+    this.deps.onThreadChanged(threadId);
+  }
+
   /** The thread's session if already loaded in memory; null otherwise. */
   liveSession(threadId: string): Session | null {
     return this.live.get(threadId)?.session ?? null;
@@ -2017,7 +2066,9 @@ export class ThreadRegistry {
 
     const load = (async (): Promise<LiveThread> => {
       const data = await this.deps.store.openThread(id);
-      const {events, history, open, options, run, version, size} = data;
+      const {events, history, open, options, run, version, size, incomplete} =
+        data;
+
       const mine = this.runs.owner(id) !== undefined;
       const left =
         open !== undefined &&
@@ -2048,6 +2099,7 @@ export class ThreadRegistry {
         bytes: size,
         writeQueue: Promise.resolve(),
         writing: false,
+        ...(incomplete && {historyIncomplete: true}),
       };
 
       if (waiting) this.parked.add(id);
