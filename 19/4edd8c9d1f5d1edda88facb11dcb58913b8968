@@ -1,0 +1,14 @@
+docs/plans/window-mods.md
+  h_8a472ace01776f 1-212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "194edd8c9d1f5d1edda88facb11dcb58913b8968",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
