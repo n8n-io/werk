@@ -85,7 +85,12 @@ function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
         return [
           {
             ...entry,
-            text: `${r.name} checked it`,
+            text:
+              r.verdict === 'changes'
+                ? `${r.name} asked for changes`
+                : r.verdict === 'pass'
+                  ? `${r.name} checked it and found nothing to change`
+                  : `${r.name} checked it`,
             ...(r.feedback && {detail: r.feedback}),
           },
         ];
@@ -97,7 +102,10 @@ function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
           text:
             r.status === 'failed'
               ? `${r.name} couldn't finish its review`
-              : `${r.name} stopped reviewing this stage, so it never answered`,
+              : r.status === 'skipped'
+                ? `You went on without ${r.name}'s review`
+                : `${r.name} stopped reviewing this stage, so it never answered`,
+          ...(r.problem && {detail: r.problem}),
         },
       ];
     }),
@@ -125,11 +133,22 @@ export function timelineOf(view: FlowItemView): TimelineEntry[] {
 
   return [
     ...all.flatMap(a => attemptEntries(a, stages)),
-    ...decisions.map(d => ({
-      key: d.id,
-      at: d.at,
-      text: decisionText(d, stages) + attemptText(d),
-      ...(d.reason && {detail: d.reason}),
-    })),
+    ...decisions.map(d => {
+      const approved =
+        d.requestId && d.outcome === 'continue'
+          ? all.find(a => a.id === d.attemptId)?.handIn
+          : undefined;
+
+      const detail = [d.reason, approved && `What you approved: ${approved}`]
+        .filter(Boolean)
+        .join('\n');
+
+      return {
+        key: d.id,
+        at: d.at,
+        text: decisionText(d, stages) + attemptText(d),
+        ...(detail && {detail}),
+      };
+    }),
   ].sort((a, b) => a.at - b.at);
 }

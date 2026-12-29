@@ -56,7 +56,9 @@ interface CachedThreadSummary {
 }
 const threadSummaryCache = new WeakMap<object, CachedThreadSummary>();
 
-type ThreadViewCtx = Pick<AppContext, 'threads' | 'queue'>;
+type ThreadViewCtx = Pick<AppContext, 'threads' | 'queue'> & {
+  flows?: Pick<AppContext['flows'], 'standing'>;
+};
 
 /** Builds a public `ThreadSummary` for `t`, reusing a cached view when none of its visible fields changed. */
 function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
@@ -68,8 +70,11 @@ function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
   const archivedAt = t.archivedAt ?? null;
   const interrupted = t.interrupted ?? false;
   const failed = t.failed ?? false;
+  // What a tracked card is doing also depends on its reviewers, so it's worked out anew each time.
+  const now = t.board?.flow && ctx.flows?.standing(t.id);
+  const cacheable = queued.length === 0 && !now;
 
-  if (queued.length === 0) {
+  if (cacheable) {
     const cached = threadSummaryCache.get(t);
 
     if (
@@ -105,9 +110,12 @@ function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
     ...(lastTurnStatus && {lastTurnStatus}),
     ...(waitingFrom.length && {waitingFrom}),
     ...(queuedBots.length && {queuedBots}),
+    ...(now && {
+      board: {...t.board!, flow: {...t.board!.flow!, now}},
+    }),
   };
 
-  if (queued.length === 0) {
+  if (cacheable) {
     threadSummaryCache.set(t, {
       rev,
       updatedAt: t.updatedAt,
@@ -179,7 +187,10 @@ export function workspaceView(
   ctx: Pick<
     AppContext,
     'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden' | 'queue'
-  > & {bots?: Pick<AppContext['bots'], 'all'>},
+  > & {
+    bots?: Pick<AppContext['bots'], 'all'>;
+    flows?: Pick<AppContext['flows'], 'standing'>;
+  },
 ): AppState {
   const {store} = ctx;
   const where = placements(ctx);

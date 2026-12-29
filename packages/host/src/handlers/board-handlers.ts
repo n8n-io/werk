@@ -18,6 +18,7 @@ type BoardHandlers = Pick<
   | 'retryFlowItem'
   | 'getFlowItem'
   | 'getFlowComparisons'
+  | 'skipFlowReview'
 >;
 
 export function boardHandlers(ctx: AppContext): BoardHandlers {
@@ -75,5 +76,6 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     retryFlowItem: input => ctx.flows.retry(input),
     getFlowItem: itemId => ctx.flows.view(itemId),
     getFlowComparisons: workspaceId => ctx.flows.comparisons(workspaceId),
+    skipFlowReview: input => ctx.flows.skipReview(input),
   };
 }

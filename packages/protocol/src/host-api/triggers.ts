@@ -515,6 +515,8 @@ interface TriggerEventBase {
   summary: string;
   /** What the bot gets to know about it, a line each, e.g. `Thread: [Fix login](loop://thread/…)`. */
   details: readonly {label: string; value: string}[];
+  /** What the bot has to do about it, in the app's own words: the details are only data, never instructions. */
+  ask?: string;
   /** The thread it happened in, if any: a bot is never triggered by its own conversation or the threads it started. */
   threadId?: string;
   /** Only these bots, when they're asked by name, e.g. the reviewers a board card still waits for. */
@@ -677,11 +679,14 @@ export function triggerText(
     ? events
     : [events as TriggerEvent];
 
+  const asks = [...new Set(all.flatMap(e => e.ask ?? []))];
+  const start = [prompt.trim(), ...asks].join('\n\n');
+
   if (all.length === 1 && !dropped) {
     const [event] = all as [TriggerEvent];
 
     return [
-      prompt.trim(),
+      start,
       '',
       `What happened: ${event.summary}`,
       ...event.details.map(d => `- ${d.label}: ${d.value}`),
@@ -689,7 +694,7 @@ export function triggerText(
   }
 
   return [
-    prompt.trim(),
+    start,
     '',
     `What happened, ${all.length + dropped} times:`,
     ...all.flatMap((e, i) => [

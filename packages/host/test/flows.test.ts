@@ -139,12 +139,20 @@ async function playThrough(t: TestContext, flow: boolean) {
       delete intent.attemptIds;
       delete intent.triggerId;
 
-      return {...turn, intent};
+      // What a flow asks of its reviewers on top: an answer it can hold them to.
+      const text = turn.text
+        .replace(/\n\nBefore you end this turn.*/, '')
+        // And of an agent that needs approval: what it is for, which the next stage then gets.
+        .replace(/\n\nMoving on from .* for_approval, in full\./, '')
+        .replace(/\[Approved by the user\][^]*approve it again\.\n\n/, '');
+
+      return {...turn, text, intent};
     }),
     events: rig.emitted.map(({at: _at, botIds: _bots, ...event}) => {
       const {attempt: _attempt, ...fields} = event.fields;
+      const {ask: _ask, ...rest} = event;
 
-      return {...event, fields};
+      return {...rest, fields};
     }),
   });
 }
@@ -237,7 +245,7 @@ test('a person sends work back, then the old reviewer reports success: nothing a
   assert.equal(second.number, 2);
 
   const revision = rig.item(id).revision;
-  await rig.finish(reviewer.threadId);
+  await rig.review(reviewer, id);
   assert.equal(rig.item(id).attempt.id, second.id);
   assert.equal(rig.item(id).revision, revision);
   assert.equal(rig.item(id).attempt.review, undefined);
@@ -413,7 +421,7 @@ test('a review lost in a restart is asked for again, only from the bots that did
   await rig.restart();
   assert.equal(rig.turnsOf(a.threadId).length, 1);
   assert.equal(rig.turnsOf(b.threadId).length, 2);
-  await rig.finish(b.threadId);
+  await rig.review(b, id);
   assert.match(rig.turnsOf(id).at(-1)!.text, /all stage bots have checked in/);
   // What the first one said was saved with its review, though the queue it waited in is gone.
   assert.match(rig.turnsOf(id).at(-1)!.text, /Add a test\./);
@@ -432,7 +440,7 @@ test("a reviewer's turn cut short is left to carry on, and its answer still coun
     intent: {kind: 'resume'},
   });
 
-  await rig.finish(bot.threadId);
+  await rig.review(bot, id);
   assert.equal(rig.board(id).botReview.phase, 'checked');
 });
 
@@ -446,7 +454,7 @@ test('a review that failed or never came is not a review that passed', async t =
   assert.equal(rig.board(id).botReview.phase, 'waiting');
   assert.match(
     rig.board(id).flow.problem,
-    /Reviewer couldn't finish reviewing/,
+    /Reviewer has no answer: it ran into an error/,
   );
 
   rig.say(id, 'Go on.');
@@ -461,7 +469,7 @@ test('a review that failed or never came is not a review that passed', async t =
   await settle();
   assert.equal(rig.board(id).flow.problem, undefined);
   assert.equal(rig.turnsOf(bot.threadId).length, 2);
-  await rig.finish(bot.threadId);
+  await rig.review(bot, id);
   const review = rig.item(id).attempt.review!;
   assert.equal(review.phase, 'checked');
   assert.deepEqual(
@@ -772,7 +780,7 @@ test('a reviewer asked twice before a restart is asked once after it', async t =
   assert.equal(rig.turnsOf(bot.threadId).length, 1);
   await rig.restart();
   assert.equal(rig.turnsOf(bot.threadId).length, 2);
-  await rig.finish(bot.threadId);
+  await rig.review(bot, id);
   assert.equal(rig.turnsOf(bot.threadId).length, 2);
   assert.equal(rig.board(id).botReview.phase, 'checked');
 });
@@ -927,7 +935,7 @@ test('a reviewer at work during a pause is still accounted for after a stop', as
   rig.finishAndDie(a.threadId);
   await rig.restart();
   assert.equal(rig.turnsOf(a.threadId).length, 2);
-  await rig.finish(a.threadId);
+  await rig.review(a, id);
   assert.deepEqual(rig.board(id).botReview.pendingBotIds, [b.id]);
 });
 
@@ -993,7 +1001,7 @@ test('a review question saved just before the app stopped is not asked a second 
   assert.equal(rig.turnsOf(bot.threadId).length, 0);
   await rig.restart();
   assert.equal(rig.turnsOf(bot.threadId).length, 1);
-  await rig.finish(bot.threadId);
+  await rig.review(bot, id);
   assert.equal(rig.board(id).botReview.phase, 'checked');
 });
 
@@ -1013,14 +1021,14 @@ test('a reviewer cut off in the middle of a turn goes on with it, and is not ask
   const bot = rig.addReviewer('Reviewer', 'prepare');
   const first = await rig.card();
   await rig.finish(first);
-  await rig.finish(bot.threadId);
+  await rig.review(bot, first);
   const second = await rig.card();
   await rig.finish(second);
   assert.equal(rig.turnsOf(bot.threadId).length, 2);
   await rig.restart();
   assert.equal(rig.ctx.queue.list(bot.threadId).length, 0);
   assert.equal(rig.turnsOf(bot.threadId).length, 2);
-  await rig.finish(bot.threadId);
+  await rig.review(bot, second);
   assert.equal(rig.board(second).botReview.phase, 'checked');
 });
 
@@ -1080,6 +1088,279 @@ test('a review that comes in after its card was removed leaves the board alone',
   const next = rig.board(id).flow.itemId;
   assert.notEqual(next, old);
 
-  await rig.finish(bot.threadId);
+  await rig.review(bot, id);
   assert.equal(rig.board(id).flow.itemId, next);
 });
+
+test('a reviewer that finds a gap but cannot say so has not passed the work', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+
+  // Its message to the card failed, and its turn ended well all the same.
+  await rig.finish(bot.threadId);
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  assert.equal(rig.turnsOf(id).length, 1);
+
+  // It's asked for its answer once more, in words of its own.
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  assert.match(rig.turnsOf(bot.threadId)[1]!.text, /ended without your answer/);
+
+  // Silent again, it hasn't reviewed anything, and the card says so instead of going on.
+  await rig.finish(bot.threadId);
+  assert.equal(rig.turnsOf(bot.threadId).length, 2);
+  assert.equal((await rig.tool(id, {action: 'move'})).ok, false);
+  assert.deepEqual(rig.now(id), {
+    state: 'stopped',
+    text: 'Reviewer has no answer: it ended without saying what it found.',
+    canSkipReview: true,
+    threadId: bot.threadId,
+  });
+
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.now(id)!.state, 'reviewing');
+  await rig.review(bot, id, 'changes', 'The empty list crashes.');
+  assert.match(rig.turnsOf(id).at(-1)!.text, /The empty list crashes/);
+  assert.equal(rig.item(id).attempt.review!.reviewers[0]!.verdict, 'changes');
+});
+
+test("a reviewer says in its answer what it found, and can't pass what it couldn't see", async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  const other = await rig.card('Another');
+  await rig.finish(id);
+
+  for (const [input, why] of [
+    [{verdict: 'changes'}, /what has to change/],
+    [{verdict: 'unable'}, /why you couldn't/],
+    [{}, /Say your verdict/],
+    [{verdict: 'pass', thread_id: other}, /weren't asked to review that card/],
+  ] as const) {
+    const res = await rig.tool(bot.threadId, {action: 'review', ...input});
+    assert.equal(res.ok, false);
+    assert.match(res.output, why);
+  }
+
+  // The agent can't review its own work.
+  const own = await rig.tool(id, {action: 'review', verdict: 'pass'});
+  assert.match(own.output, /Only a bot that reviews/);
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+
+  await rig.review(bot, id, 'unable', 'The branch is not on this computer.');
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  assert.equal(
+    rig.now(id)!.text,
+    'Reviewer has no answer: The branch is not on this computer.',
+  );
+
+  assert.equal(rig.turnsOf(id).length, 1);
+});
+
+test('an answer stands, however the turn that gave it ends', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.tool(bot.threadId, {action: 'review', verdict: 'pass'});
+  await rig.finish(bot.threadId, 'cancelled');
+  assert.equal(rig.board(id).botReview.phase, 'checked');
+  assert.equal(rig.board(id).flow.problem, undefined);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /No stage bots raised any gaps/);
+});
+
+test('a person can go on without a reviewer that has no answer, and nobody calls that a pass', async t => {
+  const rig = await open(t);
+  const [good, bad] = [
+    rig.addReviewer('Good', 'prepare'),
+    rig.addReviewer('Bad', 'prepare'),
+  ];
+
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.finish(bad.threadId, 'cancelled');
+  const skip = () =>
+    rig.ctx.flows.skipReview({
+      itemId: rig.item(id).id,
+      expectedRevision: rig.item(id).revision,
+    });
+
+  // One is still at it, and is waited for.
+  assert.equal(rig.now(id)!.state, 'reviewing');
+  await skip();
+  await settle();
+  assert.equal(rig.board(id).botReview.phase, 'waiting');
+  await rig.review(good, id);
+  assert.equal(rig.board(id).botReview.phase, 'checked');
+  assert.deepEqual(
+    rig.item(id).attempt.review!.reviewers.map(r => [r.name, r.status]),
+    [
+      ['Good', 'checked'],
+      ['Bad', 'skipped'],
+    ],
+  );
+
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /Bad did not review this work/);
+  assert.doesNotMatch(text, /No stage bots raised any gaps/);
+  assert.ok((await rig.tool(id, {action: 'move'})).ok);
+  await assert.rejects(skip(), /reviewed already/);
+});
+
+test('stopping a reviewer does not hold up the cards behind it', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'prepare');
+  const ids = [
+    await rig.card('One'),
+    await rig.card('Two'),
+    await rig.card('Three'),
+  ] as const;
+
+  for (const id of ids) await rig.finish(id);
+  assert.equal(rig.now(ids[0])!.state, 'reviewing');
+  assert.deepEqual(rig.now(ids[1]), {
+    state: 'waiting',
+    text: 'Reviewer is busy with something else first.',
+    threadId: bot.threadId,
+  });
+
+  await rig.finish(bot.threadId, 'cancelled');
+  assert.match(rig.now(ids[0])!.text!, /it was stopped/);
+  assert.equal(rig.now(ids[1])!.state, 'reviewing');
+  await rig.review(bot, ids[1]);
+  await rig.review(bot, ids[2]);
+
+  // Asked again, it looks at the one it was stopped on.
+  await rig.ctx.flows.retry({itemId: rig.item(ids[0]).id});
+  await settle();
+  await rig.review(bot, ids[0]);
+  for (const id of ids) assert.equal(rig.board(id).botReview.phase, 'checked');
+});
+
+for (const titles of [['One'], ['One', 'Two']])
+  test(`quitting while a reviewer has ${titles.length} to look at leaves no card stuck after the start`, async t => {
+    const rig = await open(t);
+    const bot = rig.addReviewer('Reviewer', 'prepare');
+    const ids: string[] = [];
+    for (const title of titles) ids.push(await rig.card(title));
+    for (const id of ids) await rig.finish(id);
+    await rig.quit();
+    assert.ok(rig.isRunning(bot.threadId));
+
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids.find(x => rig.now(x)?.state === 'reviewing')!;
+      await rig.review(bot, id);
+    }
+
+    for (const id of ids)
+      assert.equal(rig.board(id).botReview.phase, 'checked');
+    // Each was asked about once more at most.
+    assert.ok(rig.turnsOf(bot.threadId).length <= ids.length + 1);
+  });
+
+test('a card says what it is really doing, and retry gets one that stopped going', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+
+  const retry = async () => {
+    await rig.ctx.flows.retry({itemId: rig.item(id).id});
+    await settle();
+  };
+
+  assert.deepEqual(rig.now(id), {state: 'working'});
+  rig.asking.add(id);
+  assert.equal(rig.now(id)!.state, 'needs-you');
+
+  // The model was down.
+  await rig.finish(id, 'failed');
+  assert.match(rig.now(id)!.text!, /ran into an error/);
+  await rig.restart();
+  assert.match(rig.now(id)!.text!, /ran into an error/);
+  await retry();
+  assert.deepEqual(rig.now(id), {state: 'working'});
+  assert.match(rig.turnsOf(id).at(-1)!.text, /still in Prepare/);
+  assert.match(
+    rig.turnsOf(id).at(-1)!.text,
+    /nothing is sent or created twice/,
+  );
+
+  // It said it would check back, and set a time for it.
+  rig.wakes.set(id, 5);
+  await rig.finish(id);
+  assert.deepEqual(rig.now(id), {
+    state: 'waiting',
+    text: 'Its agent checks back later.',
+    at: 5,
+  });
+
+  // It forgot to.
+  rig.wakes.delete(id);
+  assert.match(rig.now(id)!.text!, /stopped without finishing this step/);
+
+  await retry();
+  await rig.finish(id, 'cancelled');
+  assert.equal(rig.now(id)!.text, 'Its agent was stopped.');
+  await rig.ctx.flows.pause({itemId: rig.item(id).id, paused: true});
+  assert.deepEqual(rig.now(id), {state: 'paused'});
+  await rig.ctx.flows.pause({itemId: rig.item(id).id, paused: false});
+
+  // The next attempt starts with a clean slate.
+  await rig.move(id, 'proof');
+  assert.deepEqual(rig.now(id), {state: 'working'});
+  await rig.tool(id, {action: 'move'});
+  assert.deepEqual(rig.now(id), {state: 'needs-you'});
+  await rig.finish(id);
+  await rig.decide(id, 'continue:prepare-pr');
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.now(id), undefined);
+});
+
+test('an agent cut off by quitting says so, and its step is not started twice', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.quit();
+  assert.equal(rig.isRunning(id), false);
+  assert.match(rig.now(id)!.text!, /cut off when n8n Werk closed/);
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.match(rig.turnsOf(id)[1]!.text, /^\[Board: still in Prepare\]/);
+  assert.ok((await rig.tool(id, {action: 'move'})).ok);
+});
+
+test('instructions behind a turn the user stopped go out on retry', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id, 'cancelled');
+  assert.match(rig.now(id)!.text!, /its next instructions are waiting/);
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.turnsOf(id).length, 2);
+  assert.match(rig.turnsOf(id)[1]!.text, /moved to Build/);
+});
+
+for (const prompt of ['Close the ticket.', ''])
+  test(`a gate on the last stage is kept, ${prompt ? 'with' : 'without'} instructions`, async t => {
+    const rig = await open(t, {
+      board: {
+        stages: [
+          {id: 'do', name: 'Do', prompt: 'Do it.', gate: 'auto'},
+          {id: 'wrap', name: 'Wrap up', prompt, gate: 'you'},
+        ],
+      },
+    });
+
+    const id = await rig.card();
+    await rig.tool(id, {action: 'move'});
+    await rig.finish(id);
+    assert.equal(rig.board(id).status, 'working');
+    const res = await rig.tool(id, {action: 'move'});
+    assert.match(res.output, /requires user approval/);
+    assert.equal(rig.board(id).status, 'waiting');
+    await rig.finish(id);
+    await rig.decide(id, 'continue:done');
+    assert.equal(rig.board(id).status, 'done');
+  });

@@ -1,3 +1,4 @@
+import type {TurnStatus} from '@n8n-werk/protocol';
 import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
 import type {
   FlowAction,
@@ -13,6 +14,7 @@ import type {
   FlowReviewer,
   FlowStage,
   FlowTransition,
+  FlowVerdict,
 } from '@n8n-werk/protocol/host-api/flows';
 
 /** Attempts at a stage agents may start by themselves before they have to ask. */
@@ -155,14 +157,14 @@ const action = (
   clock: EngineClock,
   kind: FlowAction['kind'],
   attemptId: string,
-  botIds?: string[],
+  ask: Pick<FlowAction, 'botIds' | 'again'> = {},
 ): FlowAction => ({
   id: clock.id(),
   kind,
   attemptId,
   state: 'pending',
   tries: 0,
-  ...(botIds && {botIds}),
+  ...ask,
 });
 
 export function startItem(
@@ -205,6 +207,8 @@ interface Leave {
   evidenceId?: string;
   commandId?: string;
   override?: true;
+  /** What the person said yes to, for the next attempt to act on. */
+  approved?: string;
 }
 
 /** Ends the current attempt with a decision and starts the next one, or finishes the item. */
@@ -218,6 +222,7 @@ function leave(
     evidenceId,
     commandId,
     override,
+    approved,
   }: Leave,
   history: readonly FlowAttempt[],
   clock: EngineClock,
@@ -225,11 +230,14 @@ function leave(
   const now = clock.now();
   const {to, outcome} = transition;
   const target = to === null ? undefined : flowStage(item, to);
-  // A last stage with nothing to do is only a place to end up in.
+  // A last stage with nothing to do is only a place to end up in, unless a person has to agree there.
   const over =
     !target ||
     (!target.prompt.trim() &&
-      target.transitions.some(t => t.outcome === 'continue' && t.to === null));
+      target.transitions.some(
+        t =>
+          t.outcome === 'continue' && t.to === null && t.decidedBy === 'worker',
+      ));
 
   const decision: FlowDecision = {
     id: clock.id(),
@@ -279,6 +287,7 @@ function leave(
             : 'entered',
     fromStageId: item.stageId,
     ...(reason && {reason}),
+    ...(approved && {approved}),
     startedAt: now,
   };
 
@@ -364,6 +373,8 @@ export interface WorkerReport {
   /** Where to; the next stage, or the one before, when left out. */
   toStageId?: string;
   reason?: string;
+  /** What a person would approve, in full. */
+  handIn?: string;
 }
 
 /**
@@ -414,7 +425,22 @@ export function reportOutcome(
   }
 
   if (report.outcome === 'continue') {
-    if (item.request) return {item};
+    const handIn = report.handIn?.trim();
+
+    if (item.request) {
+      if (item.request.kind !== 'gate' || !handIn) return {item};
+      if (handIn === item.attempt.handIn) return {item};
+
+      // It changed what it's asking for: the person decides on this, not on what was there before.
+      return {
+        item: {
+          ...item,
+          revision: item.revision + 1,
+          attempt: {...item.attempt, handIn},
+          updatedAt: clock.now(),
+        },
+      };
+    }
 
     const review = item.attempt.review;
     if (policy.reviewers > 0 && !review)
@@ -429,14 +455,21 @@ export function reportOutcome(
         `Stage bots are still checking in for "${stage.name}". Wait for them to finish before moving on.`,
       );
 
-    if (transition.decidedBy === 'person' || policy.gatedNow)
+    if (transition.decidedBy === 'person' || policy.gatedNow) {
+      if (!handIn)
+        throw new FlowRefused(
+          'invalid',
+          `Moving on from ${stage.name} needs the user's approval, and they see only what you hand in, not this conversation. Call move again with for_approval set to exactly what they would approve, in full: the whole email, message, post or plan, or for code what changed and how you checked it.`,
+        );
+
       return ask(
-        item,
+        {...item, attempt: {...item.attempt, handIn}},
         'gate',
         stage.transitions.map(choiceOf),
         undefined,
         clock,
       );
+    }
   } else {
     const target = flowStage(item, transition.to!);
 
@@ -531,6 +564,8 @@ export function decideRequest(
       requestId: input.requestId,
       evidenceId: item.request.evidenceId,
       commandId: input.commandId,
+      ...(item.request.kind === 'gate' &&
+        choice.outcome === 'continue' && {approved: item.attempt.handIn}),
     },
     history,
     clock,
@@ -610,15 +645,62 @@ export function requestReview(
     },
     [
       ...item.actions,
-      action(
-        clock,
-        'request-review',
-        item.attempt.id,
-        bots.map(b => b.id),
-      ),
+      action(clock, 'request-review', item.attempt.id, {
+        botIds: bots.map(b => b.id),
+      }),
     ],
     clock,
   );
+}
+
+/** The agent's turn on the current attempt ended. The card's question, if there is one, stays what it was. */
+export function turnEnded(
+  item: FlowItem,
+  ended: {status: TurnStatus; error?: string},
+  clock: EngineClock,
+): FlowChange {
+  const {problem: _was, ...rest} = item;
+  const failed = item.attempt.review?.reviewers.some(
+    r => r.status === 'failed',
+  );
+
+  return {
+    item: {
+      ...(failed ? item : rest),
+      attempt: {...item.attempt, lastTurn: {...ended, at: clock.now()}},
+    },
+  };
+}
+
+/** Tells an agent that stopped halfway to go on with the stage. */
+export function nudge(item: FlowItem, clock: EngineClock): FlowChange {
+  return {
+    item: {
+      ...item,
+      revision: item.revision + 1,
+      actions: [
+        ...item.actions.filter(a => a.kind !== 'nudge'),
+        action(clock, 'nudge', item.attempt.id),
+      ],
+      updatedAt: clock.now(),
+    },
+  };
+}
+
+/** Why a review is held up, in a sentence for the card. */
+export function reviewProblem(
+  reviewers: readonly FlowReviewer[],
+): string | undefined {
+  const failed = reviewers.filter(r => r.status === 'failed');
+  if (failed.length === 0) return undefined;
+
+  return failed
+    .map(r =>
+      r.problem
+        ? `${r.name} has no answer: ${r.problem}`
+        : `${r.name} couldn't finish reviewing.`,
+    )
+    .join(' ');
 }
 
 function withReview(
@@ -627,7 +709,7 @@ function withReview(
   actions: FlowAction[],
   clock: EngineClock,
 ): FlowChange {
-  const failed = review.reviewers.filter(r => r.status === 'failed');
+  const problem = reviewProblem(review.reviewers);
   const {problem: _was, ...rest} = item;
 
   return {
@@ -639,50 +721,124 @@ function withReview(
         review.phase === 'checked'
           ? [...actions, action(clock, 'check-in', item.attempt.id)]
           : actions,
-      ...(failed.length > 0 && {
-        problem: `${failed.map(r => r.name).join(' and ')} couldn't finish reviewing.`,
-      }),
+      ...(problem && {problem}),
       updatedAt: clock.now(),
     },
   };
 }
 
+/** What a stage bot said about the attempt, by giving its verdict or by messaging the card's thread. */
+export interface ReviewAnswer {
+  verdict: FlowVerdict;
+  feedback?: string;
+}
+
 /**
- * A stage bot is done with the attempt. Only its answer on this attempt counts, one that failed leaves its review
- * open, and one that no longer reviews the stage is marked as such rather than as having agreed.
+ * A stage bot gave its answer on the attempt, or its turn ended without one (`answer` left out, `problem` when it was
+ * cut short). Silence is never a pass: a bot that says nothing is asked once more, and then its review has failed. One
+ * that no longer reviews the stage is marked as such rather than as having agreed.
  */
 export function checkInReviewer(
   item: FlowItem,
-  answer: {botId: string; ok: boolean; feedback?: string},
+  {
+    botId,
+    answer,
+    problem,
+  }: {botId: string; answer?: ReviewAnswer; problem?: string},
   activeBotIds: ReadonlySet<string>,
   clock: EngineClock,
 ): FlowChange {
   const review = item.attempt.review;
   if (review?.phase !== 'waiting') return {item};
-  if (!review.reviewers.some(r => r.botId === answer.botId)) return {item};
+  const asked = review.reviewers.find(r => r.botId === botId);
+  // Once it has answered, how its turn ends doesn't matter anymore.
+  if (!asked || (!answer && asked.status !== 'pending')) return {item};
 
   const at = clock.now();
-  const reviewers = review.reviewers.map((r): FlowReviewer => {
-    if (r.botId === answer.botId)
+  const remind = !answer && !problem && !asked.reminded;
+
+  const answered = (): FlowReviewer => {
+    const {problem: _was, verdict: _said, feedback: _told, ...rest} = asked;
+    if (remind) return {...rest, reminded: true};
+    if (!answer || answer.verdict === 'unable')
       return {
-        ...r,
-        status: answer.ok ? 'checked' : 'failed',
-        ...(answer.feedback && {feedback: answer.feedback}),
+        ...rest,
+        status: 'failed',
+        problem: answer
+          ? (answer.feedback ?? "it couldn't look at the work.")
+          : (problem ?? 'it ended without saying what it found.'),
         at,
       };
 
-    return r.status !== 'checked' && !activeBotIds.has(r.botId)
+    return {
+      ...rest,
+      status: 'checked',
+      verdict: answer.verdict,
+      ...(answer.feedback && {feedback: answer.feedback}),
+      at,
+    };
+  };
+
+  const reviewers = review.reviewers.map((r): FlowReviewer => {
+    if (r.botId === botId) return answered();
+
+    return (r.status === 'pending' || r.status === 'failed') &&
+      !activeBotIds.has(r.botId)
       ? {...r, status: 'removed', at}
       : r;
   });
 
-  return withReview(item, settle(reviewers), item.actions, clock);
+  return withReview(
+    item,
+    settle(reviewers),
+    remind
+      ? [
+          ...item.actions,
+          action(clock, 'request-review', item.attempt.id, {
+            botIds: [botId],
+            again: true,
+          }),
+        ]
+      : item.actions,
+    clock,
+  );
+}
+
+/**
+ * A person goes on without the reviewers that have no answer, bar the ones still `atWork`. It's on record that they
+ * never agreed.
+ */
+export function skipReviewers(
+  item: FlowItem,
+  expectedRevision: number,
+  atWork: ReadonlySet<string>,
+  clock: EngineClock,
+): FlowChange {
+  mustBeOpen(item);
+  mustBeCurrent(item, expectedRevision);
+  const review = item.attempt.review;
+  if (review?.phase !== 'waiting')
+    throw new FlowRefused('stale', 'This work has been reviewed already.');
+
+  return withReview(
+    item,
+    settle(
+      review.reviewers.map(r =>
+        (r.status === 'pending' || r.status === 'failed') &&
+        !atWork.has(r.botId)
+          ? {...r, status: 'skipped', at: clock.now()}
+          : r,
+      ),
+    ),
+    item.actions,
+    clock,
+  );
 }
 
 /** A review is over once every reviewer has checked the work or stopped reviewing. One that failed keeps it open. */
 function settle(reviewers: FlowReviewer[]): FlowReview {
   const over = reviewers.every(
-    r => r.status === 'checked' || r.status === 'removed',
+    r => r.status !== 'pending' && r.status !== 'failed',
   );
 
   return {phase: over ? 'checked' : 'waiting', reviewers};
@@ -703,7 +859,7 @@ export function refreshReview(
   const again: string[] = [];
 
   const reviewers = review.reviewers.map((r): FlowReviewer => {
-    if (r.status === 'checked' || r.status === 'removed') return r;
+    if (r.status !== 'pending' && r.status !== 'failed') return r;
     if (!activeBotIds.has(r.botId))
       return {...r, status: 'removed', at: clock.now()};
     if (r.status !== 'failed' || !askFailed) return r;
@@ -720,7 +876,7 @@ export function refreshReview(
     [
       ...item.actions,
       ...(again.length
-        ? [action(clock, 'request-review', item.attempt.id, again)]
+        ? [action(clock, 'request-review', item.attempt.id, {botIds: again})]
         : []),
     ],
     clock,

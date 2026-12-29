@@ -57,6 +57,13 @@ import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {BoardOnboarding} from './board-onboarding';
+import {
+  type CardStatus,
+  cardStatus,
+  isStuck,
+  needsUser,
+  wantsAttention,
+} from './card-status';
 import {ExistingThreadPicker} from './existing-thread-picker';
 import {FlowCardNotes} from './flow-card';
 import {FlowDecision} from './flow-decision';
@@ -202,10 +209,7 @@ export function BoardPage({
   }, [stages, boardThreads]);
 
   const attentionCount = useMemo(
-    () =>
-      boardThreads.filter(
-        t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
-      ).length,
+    () => boardThreads.filter(wantsAttention).length,
     [boardThreads],
   );
 
@@ -488,7 +492,7 @@ export function BoardPage({
           )}
           {attentionCount > 0 && (
             <span className="rounded-full bg-warning-ink/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
-              {attentionCount} needs you
+              {attentionCount} {attentionCount === 1 ? 'needs' : 'need'} you
             </span>
           )}
         </div>
@@ -670,9 +674,10 @@ export function BoardPage({
                           key={card.id}
                           className={cn(
                             'group flex flex-col gap-2 rounded-[11px] border bg-surface-card p-3 transition-colors',
-                            b.status === 'waiting'
+                            needsUser(card)
                               ? 'border-warning-ink/40'
-                              : b.status === 'sent-back'
+                              : isStuck(card) ||
+                                  (b.status === 'sent-back' && !b.flow?.now)
                                 ? 'border-danger/40'
                                 : 'border-hairline-soft hover:border-hairline',
                           )}
@@ -729,10 +734,7 @@ export function BoardPage({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-ink">
-                            <StatusPill
-                              status={b.status}
-                              running={card.status === 'running'}
-                            />
+                            <StatusPill status={cardStatus(card)} />
                             {b.flow && b.flow.attempt > 1 && (
                               <span
                                 title="How many times this stage was started"
@@ -774,6 +776,15 @@ export function BoardPage({
                                   host.retryFlowItem({itemId: b.flow!.itemId}),
                                 )
                               }
+                              onSkipReview={() =>
+                                void handleFlow(card.id, () =>
+                                  host.skipFlowReview({
+                                    itemId: b.flow!.itemId,
+                                    expectedRevision: b.flow!.revision,
+                                  }),
+                                )
+                              }
+                              onOpenThread={onOpenThread}
                               onResume={() =>
                                 void handleFlow(card.id, () =>
                                   host.pauseFlowItem({
@@ -785,12 +796,13 @@ export function BoardPage({
                             />
                           )}
 
-                          {(b.botReview?.phase === 'waiting' ||
+                          {((b.botReview?.phase === 'waiting' &&
+                            !b.flow?.now) ||
                             card.queuedBots?.length ||
                             b.lastBotFeedback) && (
                             <BotActivityRow
                               waitingBotIds={
-                                b.botReview?.phase === 'waiting'
+                                b.botReview?.phase === 'waiting' && !b.flow?.now
                                   ? b.botReview.pendingBotIds
                                   : undefined
                               }
@@ -1022,49 +1034,31 @@ export function BoardPage({
   );
 }
 
-function StatusPill({
-  status,
-  running,
-}: {
-  status: 'working' | 'waiting' | 'sent-back' | 'done';
-  running: boolean;
-}) {
-  if (status === 'waiting') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink">
-        <span className="size-1.5 rounded-full bg-warning-ink" />
-        Waiting for you
-      </span>
-    );
-  }
+const PILL_TONE = {
+  good: ['bg-success-ink/12 text-success-ink', 'bg-success-ink'],
+  warn: ['bg-warning-ink/15 text-warning-ink', 'bg-warning-ink'],
+  bad: ['bg-danger/15 text-danger', 'bg-danger'],
+  quiet: ['bg-surface text-muted-ink', 'bg-muted-soft'],
+} as const;
 
-  if (status === 'sent-back') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-1.5 py-0.5 text-[10.5px] font-medium text-danger">
-        <span className="size-1.5 rounded-full bg-danger" />
-        Sent back
-      </span>
-    );
-  }
-
-  if (status === 'done') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-success-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-success-ink">
-        <span className="size-1.5 rounded-full bg-success-ink" />
-        Done
-      </span>
-    );
-  }
+function StatusPill({status}: {status: CardStatus}) {
+  const [pill, dot] = PILL_TONE[status.tone];
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-success-ink/12 px-1.5 py-0.5 text-[10.5px] font-medium text-success-ink">
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium',
+        pill,
+      )}
+    >
       <span
         className={cn(
-          'size-1.5 rounded-full bg-success-ink',
-          running && 'animate-pulse',
+          'size-1.5 rounded-full',
+          dot,
+          status.live && 'animate-pulse',
         )}
       />
-      {running ? 'Working' : 'In stage'}
+      {status.label}
     </span>
   );
 }
