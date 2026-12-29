@@ -290,6 +290,14 @@ test('realDataDir resolves macOS, Linux, and Windows user data folders', async (
   );
 });
 
+test('the test app starts muted unless sound is asked for', async () => {
+  const {appArgs} = await import('../lib/instance.mjs');
+
+  assert.ok(appArgs().includes('--mute-audio'));
+  assert.ok(appArgs({sound: false}).includes('--mute-audio'));
+  assert.ok(!appArgs({sound: true}).includes('--mute-audio'));
+});
+
 test('prependPath uses the given delimiter and updates case-insensitive Path keys', async () => {
   const {prependPath} = await import('../lib/instance.mjs');
 
