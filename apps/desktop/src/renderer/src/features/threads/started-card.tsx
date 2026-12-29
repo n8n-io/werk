@@ -63,16 +63,18 @@ export function RunCard({
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
-        <span className="flex shrink-0 text-muted-ink">{icon}</span>
-        <span className="shrink-0">{label}</span>
-        {progress && (
-          <span className="min-w-0 truncate type-caption font-normal text-muted-ink">
-            · {progress}
-          </span>
-        )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="flex shrink-0 text-muted-ink">{icon}</span>
+          <span className="shrink-0">{label}</span>
+          {progress && (
+            <span className="min-w-0 truncate type-caption font-normal text-muted-ink">
+              · {progress}
+            </span>
+          )}
+        </span>
         {chip && (
-          <span className="ml-auto inline-flex h-5 max-w-[180px] shrink-0 items-center rounded-full border border-hairline-soft bg-surface px-2 type-caption font-normal text-muted-ink">
+          <span className="ml-auto inline-flex h-5 max-w-[min(180px,100%)] min-w-0 items-center rounded-full border border-hairline-soft bg-surface px-2 type-caption font-normal text-muted-ink">
             <span className="truncate">{chip}</span>
           </span>
         )}
