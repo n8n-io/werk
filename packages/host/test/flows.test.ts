@@ -1521,3 +1521,21 @@ test('instructions behind an agent the user quit on wait for them, and the card 
   await settle();
   assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
 });
+
+test('a note that cannot be sent holds up the card, and the card says why', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  rig.say(id, 'Mind the time zone.');
+  rig.startError = 'No key for this model.';
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.equal(rig.now(id)!.state, 'stopped');
+  assert.match(rig.now(id)!.text!, /No key for this model/);
+
+  rig.startError = undefined;
+  await rig.ctx.flows.retry({itemId: rig.item(id).id});
+  await settle();
+  assert.equal(rig.now(id)!.state, 'working');
+  await rig.finish(id);
+  assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
+});

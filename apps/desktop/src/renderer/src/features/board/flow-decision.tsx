@@ -232,7 +232,7 @@ export function FlowDecision({
                 An evaluator answers this too. You see its answer after yours.
               </p>
             )}
-            <DialogFooter>
+            <DialogFooter className="sm:flex-wrap">
               <Button
                 type="button"
                 variant="ghost"

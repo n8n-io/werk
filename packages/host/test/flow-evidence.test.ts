@@ -277,6 +277,7 @@ test('what is missing is said, not passed over', async t => {
 test('a person reads what they approve, and the next stage gets exactly that', async t => {
   const ctx = await open(t);
   const {rig, view} = ctx;
+  rig.repo = undefined;
   const id = await rig.card('Refund for T-103');
   await rig.tool(id, {action: 'move'});
   await rig.finish(id);
@@ -294,6 +295,8 @@ test('a person reads what they approve, and the next stage gets exactly that', a
   await rig.tool(id, {action: 'move', for_approval: 'Hi Ana, no refund.'});
   await present(rig, id);
   assert.equal((await view(id)).item.attempt.handIn, 'Hi Ana, no refund.');
+  // No code, so nothing is said to be missing about files or proof.
+  assert.deepEqual((await view(id)).evidence!.missing, []);
 
   // The user talks it over with the agent, which changes the draft: an OK for the old one no longer counts.
   const {revision, request} = rig.item(id);

@@ -24,7 +24,7 @@ export function HandBackDialog({
 }: {
   flow: FlowCardState;
   stageId: string;
-  stages: readonly Pick<BoardStage, 'id' | 'name'>[];
+  stages: readonly Pick<BoardStage, 'id' | 'name' | 'gate'>[];
   onClose: () => void;
 }) {
   const [note, setNote] = useState('');
@@ -33,6 +33,8 @@ export function HandBackDialog({
   const at = stages.findIndex(s => s.id === stageId);
   const stage = stages[at]?.name ?? stageId;
   const next = at < 0 ? undefined : stages[at + 1];
+  // Going on skips the approval, so the button people press first brings the final text back to them.
+  const gated = stages[at]?.gate === 'you';
 
   async function handBack(toStageId: string | null) {
     if (busy) return;
@@ -57,13 +59,26 @@ export function HandBackDialog({
     }
   }
 
+  const goOn = next && (
+    <Button
+      type="button"
+      variant={gated ? 'outline' : 'default'}
+      disabled={busy}
+      onClick={() => void handBack(next.id)}
+    >
+      Go on to {next.name}
+    </Button>
+  );
+
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Hand it back</DialogTitle>
           <DialogDescription>
-            The agent goes on from what you did, in this same thread.
+            {gated && next
+              ? `Finish ${stage} brings the result back for your approval. Going on to ${next.name} skips that.`
+              : 'The agent goes on from what you did, in this same thread.'}
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -88,23 +103,16 @@ export function HandBackDialog({
           >
             It’s all done
           </Button>
+          {gated && goOn}
           <Button
             type="button"
-            variant={next ? 'outline' : 'default'}
+            variant={next && !gated ? 'outline' : 'default'}
             disabled={busy}
             onClick={() => void handBack(stageId)}
           >
             Finish {stage}
           </Button>
-          {next && (
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={() => void handBack(next.id)}
-            >
-              Go on to {next.name}
-            </Button>
-          )}
+          {!gated && goOn}
         </DialogFooter>
       </DialogContent>
     </Dialog>

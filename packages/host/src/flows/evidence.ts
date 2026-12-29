@@ -232,7 +232,10 @@ export async function captureEvidence(
   /** Something about the files is left out, so finding none doesn't mean there are none. */
   let unsure = false;
 
-  if (repos.length === 0)
+  /** An email, a post or a plan: what the agent handed in is all there is to see. */
+  const onlyWords = repos.length === 0 && Boolean(item.attempt.handIn);
+
+  if (repos.length === 0 && !onlyWords)
     missing.push(
       'There is no git repository, so changes to files are not shown.',
     );
@@ -255,7 +258,7 @@ export async function captureEvidence(
 
   if (found.length > 0 && files.length === 0 && !unsure)
     missing.push('No files were changed.');
-  if (proof.length === 0)
+  if (proof.length === 0 && !onlyWords)
     missing.push(
       'The agent saved no proof files (screenshots, recordings, logs).',
     );

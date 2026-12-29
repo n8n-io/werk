@@ -162,6 +162,9 @@ function AppRow({
   const {only} = access ?? {};
   // Ones picked earlier that the app no longer has stay listed: they'd count again if it got them back.
   const all = [...new Set([...changes, ...(only ?? [])])];
+  const allowed = only
+    ? `${only.length} of ${all.length} changes`
+    : 'Any change';
 
   return (
     <Row label={label}>
@@ -173,12 +176,12 @@ function AppRow({
                 type="button"
                 size="sm"
                 variant="ghost"
-                aria-label={`What it may change in ${label}`}
+                aria-label={`${allowed} in ${label}`}
                 className="h-6 gap-1 px-1.5 text-[11.5px] text-muted-ink"
               />
             }
           >
-            {only ? `${only.length} of ${all.length} changes` : 'Any change'}
+            {allowed}
             <ChevronDownIcon size={11} />
           </PopoverTrigger>
           <PopoverContent align="end" className="w-72 p-1.5">

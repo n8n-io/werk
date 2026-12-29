@@ -211,6 +211,9 @@ const resultOf = (itemId: string, d: FlowDecision): FlowDecisionResult => ({
  * of it; the board card, the bots' events and the thread's messages all follow from what was saved.
  */
 export class Flows {
+  /** Why a message the user typed in a card's thread couldn't start a turn, for as long as one waits there. */
+  private readonly unsent = new Map<string, string>();
+
   private constructor(
     private readonly ctx: AppContext,
     private readonly store: FlowStore,
@@ -1037,15 +1040,22 @@ export class Flows {
     if (store.thread(threadId)?.interrupted)
       return {state: 'stopped', text: CARD_STOPPED.interrupted};
     const {lastTurn} = item.attempt;
-    const ended = threads.lastTurnStatus(threadId) ?? lastTurn?.status;
 
-    if (queue.list(threadId).some(m => !m.botQueue))
-      return ended === undefined || ended === 'completed'
-        ? {state: 'waiting', text: 'Its next instructions are on their way.'}
-        : {
-            state: 'stopped',
-            text: 'Its agent was stopped, so its next instructions are waiting.',
-          };
+    if (queue.list(threadId).some(m => !m.botQueue)) {
+      if (this.ctx.gitQueue?.holds(threadId))
+        return {
+          state: 'waiting',
+          text: 'Its next instructions go out once the git change is done.',
+        };
+      const reason = this.unsent.get(threadId);
+
+      return {
+        state: 'stopped',
+        text: reason
+          ? `A message in its thread couldn't be sent: ${reason}`
+          : 'Its agent was stopped, so its next instructions are waiting.',
+      };
+    }
 
     const wakes = this.ctx.threadRoutines
       .list(threadId)
@@ -1225,6 +1235,14 @@ export class Flows {
       return this.cantReview(threadId, intent.attemptIds, reason);
     const flow = boardFlow(intent);
     const item = this.itemOf(threadId);
+
+    // One the user typed. The card's own instructions wait behind it.
+    if (item && !flow) {
+      this.unsent.set(threadId, reason.slice(0, 500));
+      // Once the message is back in the queue.
+      setImmediate(() => this.ctx.broadcastWorkspace());
+    }
+
     if (!flow || item?.id !== flow.itemId) return;
 
     await this.change(item.id, ({item: now}) => {

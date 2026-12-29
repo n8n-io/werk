@@ -1328,6 +1328,7 @@ function StageDrawer({
         </div>
         <button
           type="button"
+          aria-label="Close stage settings"
           onClick={onClose}
           className="rounded p-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
         >
