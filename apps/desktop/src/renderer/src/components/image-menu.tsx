@@ -1,3 +1,7 @@
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_NAME_LENGTH,
+} from '@n8n-werk/protocol/host-api/inputs';
 import {CopyIcon, DownloadIcon} from 'lucide-react';
 import {useEffect, type ReactElement} from 'react';
 
@@ -83,7 +87,7 @@ function useImageActions(name: string, src: string) {
       const blob = await imageBlob(src);
       const suggested = fileName(name, blob.type);
 
-      if (api) {
+      if (api && blob.size <= MAX_ATTACHMENT_BYTES) {
         const path = await api.saveImage(
           suggested,
           new Uint8Array(await blob.arrayBuffer()),
@@ -173,7 +177,7 @@ function downloadBlob(blob: Blob, filename: string): void {
 /** The name to suggest when saving: the attachment's, with the extension of what the bytes really are. */
 function fileName(name: string, type: string): string {
   const ext = EXTENSIONS[type];
-  if (!ext) return name;
+  if (!ext) return name.slice(0, MAX_ATTACHMENT_NAME_LENGTH);
   const dot = name.lastIndexOf('.');
   const current = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
   if (current === ext || (ext === 'jpg' && current === 'jpeg')) return name;
@@ -182,5 +186,7 @@ function fileName(name: string, type: string): string {
       ? name.slice(0, dot)
       : name;
 
-  return `${base || 'image'}.${ext}`;
+  const maxBase = Math.max(1, MAX_ATTACHMENT_NAME_LENGTH - ext.length - 1);
+
+  return `${(base || 'image').slice(0, maxBase)}.${ext}`;
 }

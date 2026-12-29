@@ -1,9 +1,19 @@
 import {MAX_ATTACHMENTS} from '@n8n-werk/protocol';
-import type {AttachmentInput} from '@n8n-werk/protocol/host-api/inputs';
-import {useCallback, useEffect, useState} from 'react';
+import {
+  type AttachmentInput,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_MEDIA_TYPE_LENGTH,
+} from '@n8n-werk/protocol/host-api/inputs';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {local} from '@/lib/host';
+import {notify} from '@/lib/notify';
 
+import {
+  formatOversizedFileError,
+  normalizeAttachmentName,
+  validateIncomingAttachments,
+} from './attachment-validation';
 import {joinDrafts, joinFiles} from './join-drafts';
 import {keptDrafts, onResetDraft, resetNewThread} from './kept-drafts';
 
@@ -12,6 +22,31 @@ export interface PendingAttachment {
   file: File;
   /** A data URL for images, once read. */
   preview?: string;
+}
+
+export interface AddAttachmentsOptions {
+  isDirectory?: (file: File, index: number) => boolean;
+  silent?: boolean;
+}
+
+/** Maps each incoming file to its newly added attachment (or `null` when skipped by validation). */
+export function mapAcceptedAttachments(
+  incoming: readonly File[],
+  added: readonly PendingAttachment[],
+): Array<PendingAttachment | null> {
+  let cursor = 0;
+
+  return incoming.map(file => {
+    const match = added[cursor];
+
+    if (match && match.file === file) {
+      cursor += 1;
+
+      return match;
+    }
+
+    return null;
+  });
 }
 
 export type Attachments = ReturnType<typeof useAttachments>;
@@ -28,6 +63,11 @@ export function useAttachments(draftKey: string) {
     {},
   );
 
+  const byDraftRef = useRef(byDraft);
+  useLayoutEffect(() => {
+    byDraftRef.current = byDraft;
+  }, [byDraft]);
+
   const items = byDraft[draftKey] ?? EMPTY;
 
   // A new thread's page archived from the sidebar drops what was attached there.
@@ -37,6 +77,7 @@ export function useAttachments(draftKey: string) {
         setByDraft(all => {
           if (!(key in all)) return all;
           const {[key]: _, ...rest} = all;
+          byDraftRef.current = rest;
 
           return rest;
         }),
@@ -50,15 +91,33 @@ export function useAttachments(draftKey: string) {
         const next = fn(all[draftKey] ?? EMPTY);
         keptDrafts.setAttachments(draftKey, next.length);
         const {[draftKey]: _, ...rest} = all;
+        const updated = next.length ? {...rest, [draftKey]: next} : rest;
+        byDraftRef.current = updated;
 
-        return next.length ? {...rest, [draftKey]: next} : rest;
+        return updated;
       }),
     [draftKey],
   );
 
   const add = useCallback(
-    (files: Iterable<File>) => {
-      const added = [...files].map(file => ({key: `a${nextKey++}`, file}));
+    (files: Iterable<File>, options?: AddAttachmentsOptions) => {
+      const incoming = [...files];
+      if (incoming.length === 0) return [];
+
+      const existingCount = (byDraftRef.current[draftKey] ?? EMPTY).length;
+      const {accepted, notice} = validateIncomingAttachments(
+        incoming,
+        existingCount,
+        {isDirectory: options?.isDirectory},
+      );
+
+      if (notice && !options?.silent) {
+        notify(notice, 'error');
+      }
+
+      if (accepted.length === 0) return [];
+
+      const added = accepted.map(file => ({key: `a${nextKey++}`, file}));
       update(prev => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
 
       for (const {key, file} of added) {
@@ -75,7 +134,7 @@ export function useAttachments(draftKey: string) {
 
       return added;
     },
-    [update],
+    [draftKey, update],
   );
 
   const remove = useCallback(
@@ -106,8 +165,10 @@ export function useAttachments(draftKey: string) {
 
       setByDraft(all => {
         const {[draftKey]: _, ...rest} = all;
+        const updated = moved.length ? {...rest, [to]: moved} : rest;
+        byDraftRef.current = updated;
 
-        return moved.length ? {...rest, [to]: moved} : rest;
+        return updated;
       });
 
       return true;
@@ -128,17 +189,68 @@ export async function toAttachmentInputs(
       const path = local()?.pathForFile(file);
       if (path) return {path};
 
+      const name = normalizeAttachmentName(file.name);
+
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(name, file.size));
+      }
+
+      const data = new Uint8Array(await file.arrayBuffer());
+
+      if (data.byteLength > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(name, data.byteLength));
+      }
+
       return {
-        name: file.name,
-        mediaType: file.type,
-        data: new Uint8Array(await file.arrayBuffer()),
+        name,
+        mediaType: file.type.slice(0, MAX_ATTACHMENT_MEDIA_TYPE_LENGTH),
+        data,
       };
     }),
   );
 }
 
+/** Extracts dropped files along with a directory detector from `dataTransfer.items` when available. */
+function extractDroppedFiles(dt: DataTransfer): {
+  files: File[];
+  isDirectory?: (file: File, index: number) => boolean;
+} {
+  if (dt.items && dt.items.length > 0) {
+    const files: File[] = [];
+    const directories = new Set<number>();
+
+    for (let i = 0; i < dt.items.length; i++) {
+      const item = dt.items[i];
+      if (!item || item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (!file) continue;
+      const entry = (
+        item as DataTransferItem & {
+          webkitGetAsEntry?: () => {isDirectory?: boolean} | null;
+        }
+      ).webkitGetAsEntry?.();
+
+      if (entry?.isDirectory) directories.add(files.length);
+      files.push(file);
+    }
+
+    if (files.length > 0) {
+      return {
+        files,
+        isDirectory: directories.size
+          ? (_file, idx) => directories.has(idx)
+          : undefined,
+      };
+    }
+  }
+
+  return {files: [...dt.files]};
+}
+
 /** Lets an area take dropped files. `dragging` is true while files are held over it. */
-export function useFileDrop(onFiles: (files: FileList) => void) {
+export function useFileDrop(
+  onFiles: (files: Iterable<File>, options?: AddAttachmentsOptions) => void,
+) {
   const [dragging, setDragging] = useState(false);
   const hasFiles = (e: React.DragEvent) =>
     e.dataTransfer.types.includes('Files');
@@ -158,7 +270,8 @@ export function useFileDrop(onFiles: (files: FileList) => void) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDragging(false);
-      onFiles(e.dataTransfer.files);
+      const {files, isDirectory} = extractDroppedFiles(e.dataTransfer);
+      onFiles(files, {isDirectory});
     },
   };
 

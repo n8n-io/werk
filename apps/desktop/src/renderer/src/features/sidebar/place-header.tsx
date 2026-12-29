@@ -114,6 +114,7 @@ export function PlaceHeader({
   beforeName,
   shortName,
   alias,
+  tag,
   trailing,
   hideFinishedIcon = false,
 }: {
@@ -181,6 +182,8 @@ export function PlaceHeader({
    * shares with others. The full branch stays in the tooltip.
    */
   alias?: string;
+  /** At the row's right end, just before the time: the project a closed worktree belongs to. */
+  tag?: ReactNode;
   /** At the row's right end, always in view (hover actions keep their own slot before it): a worktree's PR mark. */
   trailing?: ReactNode;
   /** Keep the normal place icon instead of a merged/closed PR icon when the trailing PR badge already shows it. */
@@ -529,6 +532,7 @@ export function PlaceHeader({
               </span>
               {/* Heading a list, the actions reveal inline on hover or focus (like ThreadListRow) so at rest no
               empty slot is reserved before the trailing badges, while keeping them visible and clickable on hover. */}
+              {!removing && tag}
               {fold && !removing && (
                 <span className="flex shrink-0 items-center">
                   {finished && lastActive > 0 && (

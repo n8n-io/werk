@@ -1083,3 +1083,96 @@ test('two due routines for the same bot run across separate ticks instead of dro
   assert.deepEqual(sent, ['Run first', 'Run second']);
   assert.equal(bots.all()[0]!.routines.length, 0);
 });
+
+test('view isolates a bot whose thread events fail to load and recovers once readable', async () => {
+  let places = 0;
+  let broken = true;
+  const eventsByThread = new Map<string, CoreEvent[]>();
+
+  const bots = await Bots.open({
+    documents: new MemoryDocuments(),
+    makePlace: () => {
+      places++;
+
+      return {workspaceId: `p${places}`, threadId: `t${places}`};
+    },
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: async threadId => {
+      if (threadId === 't1' && broken) {
+        throw new Error(
+          "A checkpoint is missing; the history can't be rebuilt.",
+        );
+      }
+
+      return eventsByThread.get(threadId) ?? [];
+    },
+    thread: () => undefined,
+    changed: () => {},
+    now: () => NINE,
+  });
+
+  const first = bots.save(null, {...input, name: 'Broken Bot'});
+  const second = bots.save(null, {...input, name: 'Healthy Bot'});
+  eventsByThread.set(first.threadId, [
+    {
+      type: 'turn.started',
+      sessionId: first.threadId,
+      seq: 0,
+      text: 'Check status',
+    },
+    {
+      type: 'assistant.delta',
+      sessionId: first.threadId,
+      seq: 1,
+      text: 'Recovered reply',
+    },
+    {
+      type: 'turn.finished',
+      sessionId: first.threadId,
+      seq: 2,
+      status: 'completed',
+      usage: {inputTokens: 0, outputTokens: 0},
+    },
+  ]);
+
+  eventsByThread.set(second.threadId, [
+    {
+      type: 'turn.started',
+      sessionId: second.threadId,
+      seq: 0,
+      text: 'Ping',
+    },
+    {
+      type: 'assistant.delta',
+      sessionId: second.threadId,
+      seq: 1,
+      text: 'All clear',
+    },
+    {
+      type: 'turn.finished',
+      sessionId: second.threadId,
+      seq: 2,
+      status: 'completed',
+      usage: {inputTokens: 0, outputTokens: 0},
+    },
+  ]);
+
+  const degraded = await bots.view();
+  assert.deepEqual(
+    degraded.bots.map(b => b.id),
+    [first.id, second.id],
+  );
+
+  assert.equal(degraded.last?.[first.id], undefined);
+  assert.equal(degraded.last?.[second.id], 'All clear');
+
+  // The failure must not poison lastLines cache: once readable, the bot recovers.
+  broken = false;
+  const recovered = await bots.view();
+  assert.equal(recovered.last?.[first.id], 'Recovered reply');
+  assert.equal(recovered.last?.[second.id], 'All clear');
+});

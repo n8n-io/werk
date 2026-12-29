@@ -286,6 +286,48 @@ interface BudgetedPayloadInput {
   meta: {calls: number; durationMs: number};
 }
 
+function describeValueShape(val: unknown): string {
+  if (typeof val === 'string') {
+    const lines = val ? val.split('\n').length : 0;
+
+    return `${val.length} chars, ${lines} lines`;
+  }
+
+  if (Array.isArray(val)) return `Array(${val.length})`;
+
+  if (val && typeof val === 'object') {
+    return `Object(${Object.keys(val as Record<string, unknown>).length} keys)`;
+  }
+
+  return typeof val;
+}
+
+function summarizeStateLast(
+  val: unknown,
+): string | Record<string, string> | undefined {
+  if (typeof val === 'string' || Array.isArray(val)) {
+    return describeValueShape(val);
+  }
+
+  if (val && typeof val === 'object') {
+    const entries = Object.entries(val as Record<string, unknown>);
+    if (!entries.length) return undefined;
+    const out: Record<string, string> = {};
+
+    for (const [k, v] of entries.slice(0, 12)) {
+      out[k] = describeValueShape(v);
+    }
+
+    if (entries.length > 12) {
+      out['…'] = `+${entries.length - 12} more keys`;
+    }
+
+    return out;
+  }
+
+  return undefined;
+}
+
 /** Serializes a script payload, compacting oversized fields structurally within `budgetChars` and storing the unclipped result in `state._last`. */
 export function formatBudgetedScriptOutput(
   input: BudgetedPayloadInput,
@@ -324,8 +366,12 @@ export function formatBudgetedScriptOutput(
     sessionState._last = input.result;
   }
 
+  const stateLastShape = savedInState
+    ? summarizeStateLast(normalizedResult)
+    : undefined;
+
   const resultHint = savedInState
-    ? 'full value in state._last'
+    ? 'full value in state._last — slice state._last instead of re-reading'
     : 'see saved output file';
 
   const fileHint = 'see saved output file';
@@ -353,7 +399,12 @@ export function formatBudgetedScriptOutput(
           : {}),
         truncated: {
           originalChars: raw.length,
-          ...(savedInState ? {savedInState: 'state._last'} : {}),
+          ...(savedInState
+            ? {
+                savedInState: 'state._last',
+                ...(stateLastShape !== undefined ? {stateLastShape} : {}),
+              }
+            : {}),
         },
       },
     });

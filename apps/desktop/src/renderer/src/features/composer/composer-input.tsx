@@ -7,6 +7,7 @@ import {EditorState} from '@tiptap/pm/state';
 import {
   type Editor,
   EditorContent,
+  Extension,
   mergeAttributes,
   Node as TiptapNode,
   NodeViewWrapper,
@@ -45,7 +46,9 @@ import {cn} from '@/lib/utils';
 
 import {
   docToSegments,
+  MARKDOWN_CLIPBOARD_MIME,
   pastedTextToDoc,
+  plainTextToDoc,
   segmentsToDoc,
 } from './composer-markdown-codec';
 import {acceptsPromptSuggestion} from './prompt-suggestion';
@@ -602,6 +605,22 @@ export const ComposerInput = forwardRef<
       Placeholder.configure({
         placeholder: () => placeholderRef.current,
       }),
+      Extension.create({
+        name: 'literalParagraphAttr',
+        addGlobalAttributes() {
+          return [
+            {
+              types: ['paragraph'],
+              attributes: {
+                literal: {
+                  default: false,
+                  rendered: false,
+                },
+              },
+            },
+          ];
+        },
+      }),
       createImageChipExtension(imagesRef),
       createLinkChipExtension(),
       createMentionChipExtension(),
@@ -666,6 +685,7 @@ export const ComposerInput = forwardRef<
         }
 
         const rawSegments = dt.getData(SEGMENTS_MIME);
+        const rawMarkdown = dt.getData(MARKDOWN_CLIPBOARD_MIME);
         const plain = dt.getData('text/plain');
 
         if (rawSegments && plain) {
@@ -695,10 +715,16 @@ export const ComposerInput = forwardRef<
                 const blocks = doc.content ?? [];
 
                 if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
-                  ed.chain()
+                  const chain = ed
+                    .chain()
                     .focus()
-                    .insertContent(blocks[0].content ?? [])
-                    .run();
+                    .insertContent(blocks[0].content ?? []);
+
+                  if (blocks[0].attrs?.literal) {
+                    chain.updateAttributes('paragraph', {literal: true});
+                  }
+
+                  chain.run();
                 } else {
                   ed.chain().focus().insertContent(blocks).run();
                 }
@@ -727,21 +753,12 @@ export const ComposerInput = forwardRef<
           return true;
         }
 
-        const html = dt.getData('text/html');
-
-        if (html && html.includes('data-image-key=')) {
-          // Let ProseMirror parse the HTML (our ImageChipNode.parseHTML handles span[data-image-key]).
-          return false;
-        }
-
-        // Plain text / Markdown paste (including copies from rendered user messages):
-        // parse Markdown structure, [@label](target) mentions, [Image n] chips, and bare URLs.
-        if (plain && !html) {
+        if (rawMarkdown) {
           event.preventDefault();
           const ed = editorRef.current;
 
           if (ed) {
-            const doc = pastedTextToDoc(plain, imagesRef.current);
+            const doc = pastedTextToDoc(rawMarkdown, imagesRef.current);
             const blocks = doc.content ?? [];
 
             if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
@@ -757,7 +774,49 @@ export const ComposerInput = forwardRef<
           return true;
         }
 
+        const html = dt.getData('text/html');
+
+        if (html && html.includes('data-image-key=')) {
+          // Let ProseMirror parse the HTML (our ImageChipNode.parseHTML handles span[data-image-key]).
+          return false;
+        }
+
+        // External plain-text paste (terminal, Copy buttons without HTML, Cmd+Shift+V):
+        // insert literally without interpreting Markdown syntax like `# comments`.
+        if (plain && !html) {
+          event.preventDefault();
+          const ed = editorRef.current;
+
+          if (ed) {
+            const doc = plainTextToDoc(plain);
+            const blocks = doc.content ?? [];
+
+            if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
+              const chain = ed
+                .chain()
+                .focus()
+                .insertContent(blocks[0].content ?? []);
+
+              if (blocks[0].attrs?.literal) {
+                chain.updateAttributes('paragraph', {literal: true});
+              }
+
+              chain.run();
+            } else if (blocks.length > 0) {
+              ed.chain().focus().insertContent(blocks).run();
+            }
+          }
+
+          return true;
+        }
+
         return false;
+      },
+      handleDOMEvents: {
+        // ProseMirror marks every Escape as taken, even one it does nothing with. With no list open here the key is
+        // the window's: to dismiss a side question, leave for Vim's normal mode, or stop the agent (pressed twice).
+        keydown: (_view, event) =>
+          event.key === 'Escape' && !event.isComposing && !slashRef.current,
       },
       handleKeyDown(view, event) {
         if (event.isComposing) return false;

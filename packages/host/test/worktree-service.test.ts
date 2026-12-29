@@ -7,6 +7,8 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -910,6 +912,214 @@ test('worktrees made outside n8n Werk can be deleted from disk, keeping dirty on
   assert.ok(!/\bmerged\b/.test(branches) && /\bahead\b/.test(branches));
 
   host.dispose();
+});
+
+test('workspace opened on a linked worktree excludes itself from external worktrees, adoption, and heldBy', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-wts-linked-')));
+  const mainRepo = join(dir, 'main-repo');
+  const featureWt = join(dir, 'feature-wt');
+  const otherWt = join(dir, 'other-wt');
+  mkdirSync(mainRepo);
+  git(mainRepo, 'init', '-q', '-b', 'main');
+  git(mainRepo, 'config', 'user.email', 't@t');
+  git(mainRepo, 'config', 'user.name', 't');
+  commit(mainRepo, 'f.txt', 'a\n', 'init');
+  git(mainRepo, 'worktree', 'add', '-q', '-b', 'feature', featureWt);
+  git(mainRepo, 'worktree', 'add', '-q', '-b', 'other', otherWt);
+
+  const host = await createHost({
+    env: testEnv(join(dir, 'data')),
+    loadCatalog: false,
+  });
+
+  try {
+    const {handlers: h, context: ctx} = host;
+    await h.createWorkspace({
+      name: 'Feature WT',
+      sources: [{kind: 'folder', path: featureWt}],
+    });
+
+    const workspaceId = ctx.store.activeWorkspaceId!;
+
+    // Only the genuinely external worktree is listed — neither the workspace's own folder nor the main repo.
+    const found = await h.listOutsideWorktrees(workspaceId);
+    assert.deepEqual(
+      found.map(w => w.branch),
+      ['other'],
+    );
+
+    // listLocalBranches: main is held by main-repo; feature (Local's own branch) is not held elsewhere.
+    const localBranches = await h.listLocalBranches(workspaceId);
+    const mainChoice = localBranches.find(b => b.name === 'main');
+    const featureChoice = localBranches.find(b => b.name === 'feature');
+    assert.equal(mainChoice?.heldBy, 'main-repo');
+    assert.equal(featureChoice?.heldBy, null);
+
+    // listBranches: feature is in Local, main is in another checkout, other is adoptable as an outside worktree.
+    const allBranches = await h.listBranches(workspaceId, '');
+    const featureAll = allBranches.find(b => b.name === 'feature');
+    const mainAll = allBranches.find(b => b.name === 'main');
+    const otherAll = allBranches.find(b => b.name === 'other');
+    assert.equal(featureAll?.taken, 'in Local');
+    assert.equal(featureAll?.worktreePath, undefined);
+    assert.equal(mainAll?.taken, 'has a worktree');
+    assert.equal(mainAll?.worktreePath, undefined);
+    assert.equal(otherAll?.taken, null);
+    assert.equal(otherAll?.worktreePath, realpathSync(otherWt));
+
+    // Importing the workspace's own folder or the primary checkout is rejected.
+    const imported = await h.importWorktrees(workspaceId, [
+      featureWt,
+      mainRepo,
+    ]);
+
+    assert.match(imported.message, /Added 0 worktrees/);
+    assert.equal(imported.warnings.length, 2);
+
+    // Deleting rejects both the workspace's own folder and the primary checkout, and only deletes otherWt.
+    const deleted = await h.deleteOutsideWorktrees(workspaceId, [
+      featureWt,
+      mainRepo,
+      otherWt,
+    ]);
+
+    assert.match(deleted.message, /Deleted 1 worktree/);
+    assert.equal(deleted.warnings.length, 2);
+    assert.ok(
+      existsSync(featureWt),
+      'open workspace folder must remain on disk',
+    );
+
+    assert.ok(existsSync(mainRepo), 'primary repo folder must remain on disk');
+    assert.ok(
+      !existsSync(otherWt),
+      'genuinely external worktree should be deleted',
+    );
+  } finally {
+    host.dispose();
+  }
+});
+
+test('external worktrees exclude checkouts owned by other workspaces (including subdirectory workspaces and tracked worktrees)', async () => {
+  const {dir, h, work, worktree, host, workspaceId: wsA} = await setup();
+
+  try {
+    // Workspace A creates a Werk-managed worktree.
+    const {path: werkWt} = await worktree('werk-owned');
+
+    // Workspace B is opened directly on a linked worktree.
+    const wsBWt = join(dir, 'ws-b-wt');
+    git(work, 'worktree', 'add', '-q', '-b', 'ws-b', wsBWt);
+    await h.createWorkspace({
+      name: 'Workspace B',
+      sources: [{kind: 'folder', path: wsBWt}],
+    });
+
+    const wsB = host.context.store.activeWorkspaceId!;
+
+    // Workspace C is opened on a subdirectory inside a linked worktree.
+    const wsCWt = join(dir, 'ws-c-wt');
+    git(work, 'worktree', 'add', '-q', '-b', 'ws-c', wsCWt);
+    const subDir = join(wsCWt, 'packages', 'sub');
+    mkdirSync(subDir, {recursive: true});
+    await h.createWorkspace({
+      name: 'Workspace C',
+      sources: [{kind: 'folder', path: subDir}],
+    });
+
+    // A genuinely external worktree not owned by any workspace.
+    const extWt = join(dir, 'genuinely-ext');
+    git(work, 'worktree', 'add', '-q', '-b', 'ext', extWt);
+
+    // Neither Workspace A nor Workspace B lists any checkout owned by another workspace.
+    assert.deepEqual(
+      (await h.listOutsideWorktrees(wsA)).map(w => w.branch),
+      ['ext'],
+    );
+
+    assert.deepEqual(
+      (await h.listOutsideWorktrees(wsB)).map(w => w.branch),
+      ['ext'],
+    );
+
+    // Attempting to delete another workspace's folder or tracked worktree is refused.
+    const resA = await h.deleteOutsideWorktrees(wsA, [wsBWt, wsCWt]);
+    assert.match(resA.message, /Deleted 0 worktrees/);
+    assert.ok(existsSync(wsBWt));
+    assert.ok(existsSync(wsCWt));
+
+    const resB = await h.deleteOutsideWorktrees(wsB, [werkWt, wsCWt]);
+    assert.match(resB.message, /Deleted 0 worktrees/);
+    assert.ok(existsSync(werkWt));
+    assert.ok(existsSync(wsCWt));
+  } finally {
+    host.dispose();
+  }
+});
+
+test('workspace opened on a linked worktree of a bare repo excludes itself and the bare repo', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-wts-bare-')));
+  const bare = join(dir, 'repo.git');
+  const seed = join(dir, 'seed');
+  mkdirSync(seed);
+  git(dir, 'init', '-q', '--bare', '-b', 'main', bare);
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'config', 'user.email', 't@t');
+  git(seed, 'config', 'user.name', 't');
+  commit(seed, 'f.txt', 'hi\n', 'init');
+  git(seed, 'remote', 'add', 'origin', bare);
+  git(seed, 'push', '-q', 'origin', 'main');
+
+  const wsWt = join(dir, 'ws-wt');
+  const extWt = join(dir, 'ext-wt');
+  git(bare, 'worktree', 'add', '-q', wsWt, 'main');
+  git(bare, 'worktree', 'add', '-q', '-b', 'ext', extWt);
+
+  const host = await createHost({
+    env: testEnv(join(dir, 'data')),
+    loadCatalog: false,
+  });
+
+  try {
+    const {handlers: h, context: ctx} = host;
+    await h.createWorkspace({
+      name: 'Bare WT',
+      sources: [{kind: 'folder', path: wsWt}],
+    });
+
+    const workspaceId = ctx.store.activeWorkspaceId!;
+
+    const found = await h.listOutsideWorktrees(workspaceId);
+    assert.deepEqual(
+      found.map(w => w.branch),
+      ['ext'],
+    );
+  } finally {
+    host.dispose();
+  }
+});
+
+test('deleteOutsideWorktrees rejects a stale path replaced by a symlink to another external worktree', async () => {
+  const {dir, h, work, host, workspaceId} = await setup();
+
+  try {
+    const wtA = join(dir, 'out', 'wt-a');
+    const wtB = join(dir, 'out', 'wt-b');
+    git(work, 'worktree', 'add', '-q', '-b', 'branch-a', wtA);
+    git(work, 'worktree', 'add', '-q', '-b', 'branch-b', wtB);
+
+    // User saw wtA in the list; before confirming, wtA is removed and replaced with a symlink to wtB.
+    rmSync(wtA, {recursive: true, force: true});
+    git(work, 'worktree', 'prune');
+    symlinkSync(wtB, wtA, 'dir');
+
+    const res = await h.deleteOutsideWorktrees(workspaceId, [wtA]);
+    assert.match(res.message, /Deleted 0 worktrees/);
+    assert.ok(res.warnings.some(w => /isn't a worktree outside/.test(w)));
+    assert.ok(existsSync(wtB), 'symlink target worktree B must not be deleted');
+  } finally {
+    host.dispose();
+  }
 });
 
 test('syncWorktree fetches non-default remote base branches (origin/<branch>) before syncing', async () => {

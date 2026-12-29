@@ -160,16 +160,46 @@ export class ThreadFiles {
    * before the rest was read, so whoever takes the thread can tell by it whether this is still all there is.
    */
   async load(id: string): Promise<LoadedThread> {
-    const run = await this.log.runs.run(id);
-    // Before what's saved: when the turn ends meanwhile, its steps are in both rather than in neither.
-    const steps = await this.steps(id);
-    const [saved, version, size] = await Promise.all([
-      this.log.read(id),
-      this.log.version(id),
-      this.log.size(id),
-    ]);
+    const readOnce = async () => {
+      const run = await this.log.runs.run(id);
+      // Before what's saved: when the turn ends meanwhile, its steps are in both rather than in neither.
+      const steps = await this.steps(id);
+      const [saved, version, size] = await Promise.all([
+        this.log.read(id),
+        this.log.version(id),
+        this.log.size(id),
+      ]);
 
-    return {...foldThread(saved, steps), run, version, size};
+      return {
+        run,
+        steps,
+        saved,
+        version,
+        size,
+        folded: foldThread(saved, steps),
+      };
+    };
+
+    let attempt = await readOnce();
+
+    // A turn that shrank history (compaction, rewind, or a withdrawn turn) may have finished folding
+    // between reading steps and reading the saved file. Re-read once so both come from the same state.
+    if (attempt.folded.incomplete && attempt.steps.length > 0) {
+      attempt = await readOnce();
+    }
+
+    if (attempt.folded.incomplete) {
+      console.warn(
+        `Thread ${id} had an out-of-range checkpoint in its log (saved history length ${attempt.saved.history.length}); keeping the valid prefix.`,
+      );
+    }
+
+    return {
+      ...attempt.folded,
+      run: attempt.run,
+      version: attempt.version,
+      size: attempt.size,
+    };
   }
 
   /** As `load`, leaving out the history when that saves reading it, which is most of the time. */
@@ -270,8 +300,24 @@ export class ThreadFiles {
   /** The thread's history with an open turn's steps, read only. */
   async peekHistory(id: string): Promise<History> {
     const steps = await this.steps(id);
-    if (steps.length > 0)
-      return foldThread(await this.log.read(id), steps).history;
+
+    if (steps.length > 0) {
+      const saved = await this.log.read(id);
+      const folded = foldThread(saved, steps);
+      if (!folded.incomplete) return folded.history;
+
+      const retrySteps = await this.steps(id);
+      const retrySaved = await this.log.read(id);
+      const retried = foldThread(retrySaved, retrySteps);
+
+      if (retried.incomplete) {
+        console.warn(
+          `Thread ${id} had an out-of-range checkpoint in its log (saved history length ${retrySaved.history.length}); keeping the valid prefix.`,
+        );
+      }
+
+      return retried.history;
+    }
 
     return this.log.readHistory
       ? this.log.readHistory(id)

@@ -34,6 +34,11 @@ import {
   subscribeIconTheme,
 } from '@/lib/icon-theme';
 import {IS_MAC} from '@/lib/platform';
+import {
+  QUESTION_SUBMIT_SETTING,
+  setConfirmBeforeSubmit,
+  useConfirmBeforeSubmit,
+} from '@/lib/question-submit';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
@@ -512,6 +517,7 @@ export function EditorTab({
 }) {
   const theme = useSyncExternalStore(subscribeTheme, getThemePreference);
   const themeId = useSyncExternalStore(subscribeTheme, getThemeId);
+  const confirmBeforeSubmit = useConfirmBeforeSubmit();
   const themes = useSyncExternalStore(subscribeTheme, getUserThemes);
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
@@ -650,12 +656,22 @@ export function EditorTab({
         </SettingsCard>
       </SettingsSection>
 
-      {local() && (
-        <SettingsSection
-          title="Transcript"
-          hint="How messages look and behave in a thread."
-        >
-          <SettingsCard>
+      <SettingsSection
+        title="Transcript"
+        hint="How messages look and behave in a thread."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title={QUESTION_SUBMIT_SETTING.title}
+            description="Wait for the Answer or Send button on single-choice and yes/no questions instead of submitting as soon as you pick. Multi-question cards still advance automatically until the last step."
+          >
+            <Switch
+              aria-label={QUESTION_SUBMIT_SETTING.title}
+              checked={confirmBeforeSubmit}
+              onCheckedChange={setConfirmBeforeSubmit}
+            />
+          </SettingsRow>
+          {local() && (
             <SettingsRow
               title="Open web links in"
               description={`Side by side keeps chat on the left and browser tabs on the right. ${IS_MAC ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
@@ -675,9 +691,9 @@ export function EditorTab({
                 }}
               />
             </SettingsRow>
-          </SettingsCard>
-        </SettingsSection>
-      )}
+          )}
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection
         title="Notifications"

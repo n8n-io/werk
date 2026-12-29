@@ -66,6 +66,7 @@ export function chordTokens(
   return [
     ...names.filter(([mod]) => has(mod)).map(([, m, w]) => (mac ? m : w)),
     keyLabel,
+    ...(chord.twice ? [keyLabel] : []),
   ];
 }
 
@@ -90,7 +91,10 @@ export function shortcutLabel(
   const chord = shortcutChords(id, env).find(c => !c.quiet);
   if (!chord) return undefined;
 
-  return joined(chordTokens(chord, env.mac, keyLabel), env.mac, options);
+  const tokens = chordTokens(chord, env.mac, keyLabel);
+
+  // One key after another, not held together.
+  return chord.twice ? tokens.join(' ') : joined(tokens, env.mac, options);
 }
 
 /**

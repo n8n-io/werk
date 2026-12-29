@@ -71,6 +71,12 @@ const SCHEMA = z.object({
     .max(600_000)
     .optional()
     .describe('How long to wait for it (default 120000).'),
+  background: z
+    .boolean()
+    .optional()
+    .describe(
+      'Start as a background job right away (returns {running: true, job} after a brief startup grace).',
+    ),
   outside_sandbox: z
     .boolean()
     .optional()
@@ -132,7 +138,7 @@ export function runCommandTool({
       input,
       {sandbox, signal, onOutput, callId, jobs, steered, approved},
     ) {
-      const {command, cwd, timeout_ms, outside_sandbox} = input;
+      const {command, cwd, timeout_ms, background, outside_sandbox} = input;
       // Where it was allowed to run, which can be further out than the agent asked for, or not as far.
       const outside =
         approved?.kind === 'exec' ? approved.outsideSandbox : outside_sandbox;
@@ -141,13 +147,29 @@ export function runCommandTool({
 
       const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
 
+      if (background && !jobs) {
+        return {
+          ok: false,
+          output: "Background commands aren't available here.",
+          summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → background unavailable`,
+        };
+      }
+
       if (jobs) {
+        if (background && jobs.atBackgroundLimit()) {
+          return {
+            ok: false,
+            output: `Could not start background command because ${jobs.backgroundLimitMessage()}`,
+            summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → background limit reached`,
+          };
+        }
+
         const job = jobs.start(sandbox, {
           callId: callId ?? '',
           command,
           cwd,
           unsandboxed,
-          background: false,
+          background: Boolean(background),
           onOutput,
         });
 
@@ -156,7 +178,11 @@ export function runCommandTool({
         // free, in which case we keep waiting until it finishes or hits its real timeout instead of killing it early.
         const baseLimit = timeout_ms ?? DEFAULT_TIMEOUT_MS;
         const unread = !jobs.atBackgroundLimit() && Boolean(steered?.());
-        const limit = unread ? START_GRACE_MS : baseLimit;
+        const limit = background
+          ? Math.min(START_GRACE_MS, baseLimit)
+          : unread
+            ? START_GRACE_MS
+            : baseLimit;
 
         // sh() opts out of mid-wait wake so a mid-turn message doesn't detach a command mid-script while the script carries on without it.
         const ended = await job.wait(limit, signal, {

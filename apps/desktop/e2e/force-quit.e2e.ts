@@ -183,6 +183,7 @@ test('a question is still there after a crash, and its answer goes on with the t
   await crash({expect: 'SQLite', say: 'Going with SQLite.'});
   await shows('Which database?');
   await werkctl('click', 'button', '/^SQLite/');
+  await werkctl('click', 'button', 'Answer');
   await shows('Going with SQLite.');
 });
 

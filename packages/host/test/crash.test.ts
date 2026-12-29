@@ -127,10 +127,12 @@ async function all(jobs: (() => Promise<unknown>)[]): Promise<void> {
   assert.equal(failed.length, 0, failed.join('\n\n'));
 }
 
+const onlyBackend = process.env['CRASH_TEST_BACKEND'];
+
 for (const backend of [
   'files',
   ...(process.env['LOOP_TEST_PG_URL'] ? ['postgres'] : []),
-])
+].filter(b => !onlyBackend || b === onlyBackend))
   test(
     `the app can be killed at any save on ${backend}, even twice`,
     {timeout: 600_000},

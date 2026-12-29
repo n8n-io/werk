@@ -1210,6 +1210,8 @@ export interface SessionInfo {
   error: string | null;
   /** Where the fix for `error` lives (`'thread'` when loading the thread itself failed). */
   errorSource: 'workspace' | 'settings' | 'cloud' | 'thread' | null;
+  /** True when an out-of-range checkpoint was skipped while loading this thread; readable, but writes are blocked until repaired. */
+  historyIncomplete?: boolean;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
   /**

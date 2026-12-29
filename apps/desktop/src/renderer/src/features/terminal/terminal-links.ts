@@ -101,7 +101,7 @@ export function openTerminalUrl(
 export function createFileLinkProvider(
   terminal: Terminal,
   mac: boolean,
-  onOpenFile: (path: string) => void,
+  onOpenFile: (path: string, line?: number) => void,
 ): ILinkProvider {
   return {
     provideLinks(bufferLineNumber, callback) {
@@ -130,7 +130,7 @@ export function createFileLinkProvider(
         text: m.text,
         activate(event) {
           if (!isLinkModifierPressed(event, mac)) return;
-          onOpenFile(m.path);
+          onOpenFile(m.path, m.line);
         },
       }));
 

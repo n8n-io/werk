@@ -296,7 +296,18 @@ export function wslGitHost(
       await run(distro, [
         'sh',
         '-c',
-        'mkdir -p "$(dirname "$2")" && if [ ! -e "$2" ]; then cp -- "$1" "$2"; fi',
+        'mkdir -p "$(dirname "$2")" && if [ ! -e "$2" ]; then cp --reflink=auto -- "$1" "$2" 2>/dev/null || cp -- "$1" "$2"; fi',
+        '--',
+        toLinux(from),
+        toLinux(to),
+      ]);
+    },
+
+    async rename(from, to) {
+      await run(distro, [
+        'sh',
+        '-c',
+        'mkdir -p "$(dirname "$2")" && mv -- "$1" "$2"',
         '--',
         toLinux(from),
         toLinux(to),
@@ -304,6 +315,10 @@ export function wslGitHost(
     },
 
     async remove(abs) {
+      await run(distro, ['rm', '-rf', '--', toLinux(abs)]);
+    },
+
+    async removeAsync(abs) {
       await run(distro, ['rm', '-rf', '--', toLinux(abs)]);
     },
   };

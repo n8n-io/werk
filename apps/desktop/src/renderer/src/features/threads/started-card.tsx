@@ -59,21 +59,23 @@ export function RunCard({
   return (
     <div
       className={cn(
-        'overflow-hidden rounded-[16px] border border-hairline bg-surface-card',
+        'w-fit max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card',
         className,
       )}
     >
-      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
-        <span className="flex text-muted-ink">{icon}</span>
-        {label}
-        {progress && (
-          <span className="type-caption font-normal text-muted-ink">
-            · {progress}
-          </span>
-        )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="flex shrink-0 text-muted-ink">{icon}</span>
+          <span className="shrink-0">{label}</span>
+          {progress && (
+            <span className="min-w-0 truncate type-caption font-normal text-muted-ink">
+              · {progress}
+            </span>
+          )}
+        </span>
         {chip && (
-          <span className="ml-auto inline-flex h-5 max-w-[180px] items-center truncate rounded-full border border-hairline-soft bg-surface px-2 type-caption font-normal text-muted-ink">
-            {chip}
+          <span className="ml-auto inline-flex h-5 max-w-[min(180px,100%)] min-w-0 items-center rounded-full border border-hairline-soft bg-surface px-2 type-caption font-normal text-muted-ink">
+            <span className="truncate">{chip}</span>
           </span>
         )}
       </div>
@@ -192,6 +194,10 @@ export function StartedThreadsCard({
   const threads = useContext(ThreadsContext);
   const shown = useContext(ShownThreadContext);
   const projects = useContext(ProjectsContext);
+  const currentWorkspaceId = shown
+    ? threads.find(t => t.id === shown)?.workspaceId
+    : undefined;
+
   const rows = started.map(s => {
     const thread = threads.find(t => t.id === s.proposal.threadId);
     // A message this thread sent, still waiting for that thread's turn to end.
@@ -203,6 +209,7 @@ export function StartedThreadsCard({
     return {
       ...s,
       thread,
+      workspaceId: thread?.workspaceId ?? s.proposal.workspaceId,
       project: workspaceNameOf(s.proposal, projects, thread?.workspaceId),
       state: (s.starting
         ? 'running'
@@ -224,6 +231,10 @@ export function StartedThreadsCard({
 
   const named = new Set(rows.map(r => r.project));
   const shared = named.size === 1 ? [...named][0] : undefined;
+  const sameWorkspace =
+    !!currentWorkspaceId &&
+    rows.length > 0 &&
+    rows.every(r => r.workspaceId === currentWorkspaceId);
 
   const card = (
     <RunCard
@@ -238,7 +249,7 @@ export function StartedThreadsCard({
             : 'Threads'
       }
       progress={progress}
-      chip={shared}
+      chip={sameWorkspace ? undefined : shared}
     >
       <ul>
         {rows.map(r => (

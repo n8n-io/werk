@@ -17,7 +17,13 @@ import {
   GitBranchIcon,
   InfoIcon,
 } from 'lucide-react';
-import {type ReactNode, useContext, useState} from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
 
 import {
   ChevronDownIcon,
@@ -26,6 +32,11 @@ import {
   TrashIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import {
   Dialog,
   DialogContent,
@@ -61,6 +72,7 @@ import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
+import {HideClosedItem} from './hide-closed-item';
 import {IssueHeading} from './issue-heading';
 import {MoreFewer} from './more-fewer';
 import {NeedMark} from './need-mark';
@@ -162,6 +174,12 @@ export interface PlaceShared {
   onManageHidden?: () => void;
   /** Hides a worktree from the sidebar without deleting it from disk. */
   onHideWorktree?: (worktreeId: string) => void;
+  /** The project each worktree is in, where one tree lists several projects' worktrees. */
+  groupOf?: (worktreeId: string) => string;
+  /** Told the thread rows the shared Closed section shows, top to bottom, as ids joined by newlines. */
+  onListed?: (ids: string) => void;
+  /** The named project of each worktree in one, to say so on its row in the shared Closed section. */
+  projectNames?: ReadonlyMap<string, string>;
 }
 
 /** A worktree being made: what its row shows until it lands. */
@@ -214,6 +232,7 @@ export function PlaceTree({
   group,
   listed,
   hideClosedSection,
+  closedOnly = false,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -242,6 +261,11 @@ export function PlaceTree({
   listed?: ReadonlySet<string>;
   /** Keep finished worktrees inline instead of splitting out a nested Closed section (when the caller already groups by PR state). */
   hideClosedSection?: boolean;
+  /**
+   * Draw the Closed section and nothing else: the one that serves every project folder while closed threads are
+   * hidden. The folders are then given no finished worktrees.
+   */
+  closedOnly?: boolean;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts, openPr} = shared;
   /** Drawn as part of a status group, or a folded No issue: only some places, no new or outside worktrees. */
@@ -262,8 +286,29 @@ export function PlaceTree({
   const [folds, setFolded] = usePlaceFolds(project.id);
   const foldScope = folderFoldScope(pl, shared.groupId);
   // Without project folders, finished work moves to a Closed section, folded to its one line until opened. Folders
-  // keep it in place: there a merge changes only the icon.
-  const separatesClosed = !projectsOn && !inStatus && !hideClosedSection;
+  // keep it in place, where a merge changes only the icon, unless the user hid closed threads.
+  const separatesClosed =
+    (!projectsOn || closedOnly) && !inStatus && !hideClosedSection;
+
+  // The rows each place in the shared Closed section shows, for the order archiving moves through.
+  const [listedBy, setListedBy] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+
+  const noteListed = useCallback((place: string, ids: string) => {
+    setListedBy(prev => {
+      if (!ids) {
+        if (!prev.has(place)) return prev;
+        const next = new Map(prev);
+        next.delete(place);
+
+        return next;
+      }
+
+      return prev.get(place) === ids ? prev : new Map(prev).set(place, ids);
+    });
+  }, []);
+
   const finishedKey = `${pl}:closed-open`;
   const finishedOpen = folds.has(finishedKey);
 
@@ -663,6 +708,8 @@ export function PlaceTree({
             ? `PR #${pr.number} closed without merging.`
             : null;
 
+    const projectName = shared.projectNames?.get(w.id);
+
     const isBoardWorktree =
       boardOn && Boolean(w.boardManaged || own.some(t => Boolean(t.board)));
 
@@ -692,8 +739,9 @@ export function PlaceTree({
         activeThreadId={shared.activeThreadId}
         drafting={shared.draftPlace === w.id}
         draftParentId={shared.draftParentId ?? null}
-        defaultFolded={!projectsOn && finished !== null}
+        defaultFolded={(!projectsOn || closedOnly) && finished !== null}
         forceFolded={sortable?.dragging ?? false}
+        onListed={closedOnly ? noteListed : undefined}
         onOpenThread={shared.onOpenThread}
         header={fold => (
           <>
@@ -734,6 +782,17 @@ export function PlaceTree({
               shortName={issue?.title}
               alias={alias}
               hideFinishedIcon={showPrBadge}
+              tag={
+                projectName && (
+                  // It gives up its room first, so the branch beside it stays readable.
+                  <span
+                    title={projectName}
+                    className="max-w-24 min-w-12 shrink-[999] truncate rounded-(--radius-xs) bg-floor-hover px-1 type-caption text-muted-soft"
+                  >
+                    {projectName}
+                  </span>
+                )
+              }
               trailing={
                 <>
                   {showPrBadge && pr && (
@@ -823,7 +882,12 @@ export function PlaceTree({
                   ? e => {
                       // Option-drag and the keyboard shortcuts still sort within this folder.
                       if (e.altKey) sortable?.onPointerDown?.(e);
-                      else dragProject(e, w, shared.groupId);
+                      else
+                        dragProject(
+                          e,
+                          w,
+                          shared.groupOf?.(w.id) ?? shared.groupId,
+                        );
                     }
                   : sortable?.onPointerDown
               }
@@ -1051,10 +1115,15 @@ export function PlaceTree({
 
     return (
       // Each worktree under it keeps its own space below; folded to its heading, the heading takes that space.
-      <div key={key} className={cn(shown.length === 0 && 'mb-1.5')}>
+      <div
+        key={key}
+        data-tree-place
+        className={cn(shown.length === 0 && 'mb-1.5')}
+      >
         <IssueHeading
           issueId={issueId}
           issue={issues?.[pl]?.issues[issueId]}
+          showStatus={group !== 'status'}
           count={members.length}
           folded={folded || sortable.dragging}
           onToggle={() => setFolded(foldKey, !folded)}
@@ -1066,7 +1135,10 @@ export function PlaceTree({
         />
         {shown.length > 0 && (
           // One level in, on the same guide line a place's threads hang on.
-          <div className="ml-[15px] border-l border-hairline-soft pl-1">
+          <div
+            data-issue-worktrees=""
+            className="ml-[15px] border-l border-hairline-soft pl-1"
+          >
             {shown.map(w => {
               const entry = activeById.get(w.id);
 
@@ -1199,6 +1271,15 @@ export function PlaceTree({
     ? finishedPage.shown
     : finishedEntries.filter(({w, info}) => isPinnedWorktree(w, info));
 
+  const {onListed} = shared;
+  const closedListed = shownFinishedEntries
+    .flatMap(({w}) => listedBy.get(w.id) || [])
+    .join('\n');
+
+  useEffect(() => {
+    onListed?.(closedListed);
+  }, [onListed, closedListed]);
+
   // What the folded section keeps out of sight; a row in view shows its own dot.
   const hiddenFinishedThreads = finishedOpen
     ? []
@@ -1220,9 +1301,11 @@ export function PlaceTree({
       ? `Its ${totalThreads === 1 ? 'thread is' : `${totalThreads} threads are`} archived. `
       : '';
 
+    const scope = closedOnly ? ' across all projects' : '';
+
     if (
       !confirm(
-        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
+        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}${scope}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
       )
     )
       return;
@@ -1260,13 +1343,15 @@ export function PlaceTree({
   return (
     <>
       {/* Threads assigned before git was initialized stay in their folder. Only Default owns the checkout. */}
-      {(mainThreads.length > 0 ||
-        mainDrafting ||
-        (!inStatus && (isDefault || hasMainDraft))) &&
+      {!closedOnly &&
+        (mainThreads.length > 0 ||
+          mainDrafting ||
+          (!inStatus && (isDefault || hasMainDraft))) &&
         (isDefault ? localGroup : threadsGroup)}
-      {activeWorktreeGroups}
-      {pending}
-      {pl === 'local' &&
+      {!closedOnly && activeWorktreeGroups}
+      {!closedOnly && pending}
+      {!closedOnly &&
+      pl === 'local' &&
       !inStatus &&
       shared.outsideCount &&
       shared.onImportWorktrees ? (
@@ -1290,7 +1375,10 @@ export function PlaceTree({
           </span>
         </button>
       ) : null}
-      {!inStatus && shared.hiddenCount && shared.onManageHidden ? (
+      {!closedOnly &&
+      !inStatus &&
+      shared.hiddenCount &&
+      shared.onManageHidden ? (
         <button
           type="button"
           onClick={shared.onManageHidden}
@@ -1322,46 +1410,63 @@ export function PlaceTree({
                 'has-[[data-need]]:opacity-100 dark:has-[[data-need]]:opacity-100',
             )}
           >
-            <SidebarFoldRow>
-              <SidebarFold
-                open={finishedOpen}
-                count={finishedEntries.length}
-                onClick={() => setFolded(finishedKey, !finishedOpen)}
-              >
-                Closed
-              </SidebarFold>
-              <span className="mr-auto ml-0.5 flex">
-                <NeedMark
-                  threads={hiddenFinishedThreads}
-                  onOpenThread={shared.onOpenThread}
-                />
-              </span>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <SidebarAction
-                      title="Closed worktrees actions"
-                      aria-label="Closed worktrees actions"
-                    />
-                  }
-                >
-                  <MoreIcon size={14} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={6}
-                  className="min-w-44"
-                >
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={cleanupAllFinished}
+            <ContextMenu disabled={!closedOnly}>
+              <ContextMenuTrigger>
+                <SidebarFoldRow>
+                  <SidebarFold
+                    open={finishedOpen}
+                    count={finishedEntries.length}
+                    onClick={() => setFolded(finishedKey, !finishedOpen)}
                   >
-                    <TrashIcon size={13} />
-                    Delete all
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </SidebarFoldRow>
+                    Closed
+                  </SidebarFold>
+                  <span className="mr-auto ml-0.5 flex">
+                    <NeedMark
+                      threads={hiddenFinishedThreads}
+                      onOpenThread={shared.onOpenThread}
+                    />
+                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <SidebarAction
+                          title="Closed worktrees actions"
+                          aria-label="Closed worktrees actions"
+                        />
+                      }
+                    >
+                      <MoreIcon size={14} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      sideOffset={6}
+                      className="min-w-44"
+                    >
+                      {closedOnly && (
+                        <HideClosedItem workspaceId={project.id} />
+                      )}
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={cleanupAllFinished}
+                      >
+                        <TrashIcon size={13} />
+                        Delete all
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </SidebarFoldRow>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <HideClosedItem workspaceId={project.id} />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={cleanupAllFinished}
+                >
+                  <TrashIcon size={13} />
+                  Delete all
+                </DropdownMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
             {shownFinishedEntries.length > 0 && (
               <div>
                 {shownFinishedEntries.map(({w, info}) =>

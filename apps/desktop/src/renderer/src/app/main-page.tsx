@@ -179,6 +179,9 @@ interface Props {
   scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  botsStatus?: 'loading' | 'ready' | 'error';
+  botsError?: string | null;
+  onRetryBots?: () => void;
   botThreads: readonly ThreadSummary[];
   botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
   onSelectBot: (bot: Bot) => void;
@@ -320,6 +323,9 @@ export function MainPage(props: Props): ReactNode {
       return (
         <BotsOverviewPage
           botsView={props.bots}
+          status={props.botsStatus}
+          error={props.botsError}
+          onRetry={props.onRetryBots}
           threads={props.botThreads}
           maxDepth={settings.botTeamMaxDepth}
           waitingMap={props.botWaitingMap}

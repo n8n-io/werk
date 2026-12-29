@@ -63,7 +63,9 @@ export interface BoxGit {
   tempPath(): string;
   writeFile(abs: string, data: string): Promise<void>;
   copyFile(from: string, to: string): Promise<void>;
+  rename?(from: string, to: string): Promise<void>;
   remove(abs: string): Promise<void>;
+  removeAsync?(abs: string): Promise<void>;
 }
 
 /** A file put on the machine each time it starts, e.g. a `.env` from this computer. Never committed. */
@@ -203,10 +205,20 @@ export class CloudSandbox implements Sandbox {
 
           return parent.git.copyFile(from, to);
         },
+        rename: async (from, to) => {
+          await this.ensureMountsReady();
+
+          return parent.git.rename?.(from, to);
+        },
         remove: async abs => {
           await this.ensureMountsReady();
 
           return parent.git.remove(abs);
+        },
+        removeAsync: async abs => {
+          await this.ensureMountsReady();
+
+          return (parent.git.removeAsync ?? parent.git.remove)(abs);
         },
       };
 
@@ -260,14 +272,28 @@ export class CloudSandbox implements Sandbox {
         const res = await this.withBox(id =>
           provider.exec(
             id,
-            `mkdir -p ${shq(posix.dirname(to))} && cp -n ${shq(from)} ${shq(to)}`,
+            `mkdir -p ${shq(posix.dirname(to))} && if [ ! -e ${shq(to)} ]; then cp --reflink=auto -- ${shq(from)} ${shq(to)} 2>/dev/null || cp -- ${shq(from)} ${shq(to)}; fi`,
           ),
         );
 
         if (res.exitCode !== 0)
           throw new Error(`Couldn't copy ${from}: ${res.stderr.trim()}`);
       },
+      rename: async (from, to) => {
+        const res = await this.withBox(id =>
+          provider.exec(
+            id,
+            `mkdir -p ${shq(posix.dirname(to))} && mv -- ${shq(from)} ${shq(to)}`,
+          ),
+        );
+
+        if (res.exitCode !== 0)
+          throw new Error(`Couldn't move ${from}: ${res.stderr.trim()}`);
+      },
       remove: async abs => {
+        await this.withBox(id => provider.exec(id, `rm -rf ${shq(abs)}`));
+      },
+      removeAsync: async abs => {
         await this.withBox(id => provider.exec(id, `rm -rf ${shq(abs)}`));
       },
     };

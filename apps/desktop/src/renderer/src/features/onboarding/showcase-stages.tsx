@@ -724,6 +724,7 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
             icon={<PlugIcon size={14} />}
             label="3 connected apps"
             progress="done · 1.8s"
+            className="w-full"
           >
             <div className="divide-y divide-hairline-soft">
               {[

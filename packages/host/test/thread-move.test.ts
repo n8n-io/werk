@@ -148,3 +148,106 @@ test('approval cannot follow a thread to another workspace or overwrite a newer 
   await assert.rejects(host.apply(approved), /changed since/);
   assert.deepEqual(writes, []);
 });
+
+test('worktree switch waits for an in-flight project git lock instead of failing immediately', async () => {
+  const {GitLocks} = await import('../src/git/git-locks');
+  const gitLocks = new GitLocks();
+  const retargets: string[] = [];
+  let movedTo: string | null = null;
+  const project = {
+    id: 'ws',
+    name: 'Product',
+    sources: [],
+    worktrees: [
+      {id: 'one', name: 'Search', repos: []},
+      {
+        id: 'two',
+        name: 'API',
+        repos: [{repoRoot: '/r', path: '/wt-two', branch: 'feat/api'}],
+      },
+    ],
+  };
+
+  const thread = {
+    id: 'th-1',
+    workspaceId: 'ws',
+    worktreeId: 'one' as string | null,
+    placement: 'local' as const,
+  };
+
+  const host = threadWorktreeHost(
+    {
+      gitLocks,
+      threads: {
+        retarget: (id: string) => retargets.push(id),
+        invalidate: () => {},
+      },
+      store: {
+        thread: () => thread,
+        workspace: () => project,
+        setThreadsWorktree: (_ids: string[], wtId: string | null) => {
+          movedTo = wtId;
+          thread.worktreeId = wtId;
+        },
+        toPublicWorkspace: () => ({
+          id: 'ws',
+          name: 'Product',
+          sources: [],
+          worktrees: [],
+        }),
+      },
+      settings: {
+        featureFlag: () => false,
+        worktreeCopy: [],
+      },
+      effectivePlacement: () => 'local',
+      broadcastWorkspace: () => {},
+      broadcastSession: () => {},
+      broadcastThreads: () => {},
+      activeRun: () => undefined,
+      env: {cloudOnly: false, worktreesDir: '/tmp'},
+    } as unknown as AppContext,
+    'th-1',
+  );
+
+  let releaseFirst!: () => void;
+  const firstDone = new Promise<void>(r => (releaseFirst = r));
+  const first = gitLocks.acquire([GitLocks.repo('/wt-two')], () => firstDone, {
+    wait: true,
+    label: 'Updating API',
+  });
+
+  let settled = false;
+  const applying = host
+    .apply({
+      domain: 'worktree',
+      action: 'switch',
+      worktreeId: 'two',
+      branch: 'feat/api',
+      base: null,
+      from: 'Search',
+      to: 'API',
+      changes: [],
+      carry: false,
+    })
+    .then(res => {
+      settled = true;
+
+      return res;
+    });
+
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(
+    settled,
+    false,
+    'switch should wait for the active project lock',
+  );
+
+  releaseFirst();
+  await first;
+  const summary = await applying;
+  assert.equal(settled, true);
+  assert.equal(movedTo, 'two');
+  assert.deepEqual(retargets, ['th-1']);
+  assert.match(summary, /API/);
+});

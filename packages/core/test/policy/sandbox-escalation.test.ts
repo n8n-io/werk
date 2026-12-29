@@ -245,6 +245,50 @@ test('a command runs where it was allowed to, not where the agent asked for', as
   assert.deepEqual(seen, [false, true, true]);
 });
 
+test('a command started in the background runs where it was allowed to as well', async () => {
+  const seen: {background: boolean; unsandboxed: boolean}[] = [];
+  const jobs = {
+    atBackgroundLimit: () => false,
+    start: (
+      _sandbox: Sandbox,
+      opts: {background: boolean; unsandboxed: boolean},
+    ) => {
+      seen.push({background: opts.background, unsandboxed: opts.unsandboxed});
+
+      return {
+        running: false,
+        result: {exitCode: 0, output: 'ok'},
+        wait: async () => 'done',
+      };
+    },
+  };
+
+  const run = (asks: boolean, outsideSandbox?: boolean) =>
+    builtinTools.run_command!.run(
+      {command: 'ls', background: true, ...(asks && {outside_sandbox: true})},
+      {
+        sandbox: fakeSandbox(true),
+        jobs,
+        approved: {
+          kind: 'exec',
+          command: 'ls',
+          ...(outsideSandbox && {outsideSandbox}),
+        },
+      } as never,
+    );
+
+  await run(true);
+  await run(true, true);
+  await run(false, true);
+  await run(false);
+  assert.deepEqual(seen, [
+    {background: true, unsandboxed: false},
+    {background: true, unsandboxed: true},
+    {background: true, unsandboxed: true},
+    {background: true, unsandboxed: false},
+  ]);
+});
+
 test('"Always allow" is saved for the place the question named, whatever happens until the answer', async () => {
   let here = {id: 'draft', name: 'Draft'};
   const saved: unknown[] = [];

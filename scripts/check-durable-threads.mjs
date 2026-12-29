@@ -154,11 +154,10 @@ const java = process.env.JAVA_HOME
 
 execFileSync(java, ['-version'], {stdio: 'ignore'});
 const jar = await checker();
-let failed = 0;
 
-for (const c of CASES) {
+const runCase = async (c, workers) => {
   const began = Date.now();
-  const out = await check(java, jar, c, availableParallelism());
+  const out = await check(java, jar, c, workers);
   const broken = /(?:Invariant|property) (\w+) is violated/.exec(out)?.[1];
   const states = /([\d,]+) distinct states found/.exec(
     out.slice(out.lastIndexOf('states generated')),
@@ -168,11 +167,46 @@ for (const c of CASES) {
     ? broken !== undefined && c.breaks.test(broken)
     : out.includes('No error has been found');
 
+  return {
+    c,
+    ok,
+    broken,
+    states,
+    out,
+    sec: Math.round((Date.now() - began) / 1000),
+  };
+};
+
+const cpus = availableParallelism();
+const heavyIdx = CASES.findIndex(
+  c => c.name === 'two messages, one with a question',
+);
+
+const heavy = CASES[heavyIdx];
+const light = CASES.filter((_, i) => i !== heavyIdx);
+
+// Run the single large state-space check alongside the 7 small checks instead of sequentially.
+const [heavyRes, lightRes] = await Promise.all([
+  runCase(heavy, Math.max(1, cpus - 1)),
+  (async () => {
+    const out = [];
+    for (const c of light) out.push(await runCase(c, 1));
+
+    return out;
+  })(),
+]);
+
+const results = [...lightRes];
+results.splice(heavyIdx, 0, heavyRes);
+
+let failed = 0;
+
+for (const {c, ok, broken, states, out, sec} of results) {
   if (!ok) failed++;
   console.log(
     `${ok ? 'ok  ' : 'FAIL'} ${c.breaks ? 'breaks if ' : ''}${c.name}: ${
       broken ? `${broken} is violated` : `${states ?? 'no'} states`
-    } (${Math.round((Date.now() - began) / 1000)}s)`,
+    } (${sec}s)`,
   );
 
   if (!ok) console.log(out.split('\n').slice(-60).join('\n'));

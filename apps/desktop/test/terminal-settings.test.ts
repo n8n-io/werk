@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {findFileLinks} from '../src/renderer/src/features/terminal/terminal-links.ts';
+import {
+  createFileLinkProvider,
+  findFileLinks,
+} from '../src/renderer/src/features/terminal/terminal-links.ts';
 import {
   formatCwdHint,
   parseOsc52,
@@ -121,6 +124,33 @@ test('findFileLinks extracts file paths with optional line/col and skips URLs', 
       line: 7,
     },
   ]);
+});
+
+test('createFileLinkProvider passes both path and parsed line number on Cmd/Ctrl+click', () => {
+  const opened: Array<{path: string; line: number | undefined}> = [];
+  const fakeTerminal = {
+    buffer: {
+      active: {
+        getLine: () => ({
+          translateToString: () => '  src/long-module.ts:150:4',
+        }),
+      },
+    },
+  } as unknown as Parameters<typeof createFileLinkProvider>[0];
+
+  const provider = createFileLinkProvider(fakeTerminal, true, (path, line) => {
+    opened.push({path, line});
+  });
+
+  provider.provideLinks(1, links => {
+    assert.equal(links?.length, 1);
+    links![0]!.activate(
+      {metaKey: true, ctrlKey: false} as MouseEvent,
+      links![0]!.text,
+    );
+  });
+
+  assert.deepEqual(opened, [{path: 'src/long-module.ts', line: 150}]);
 });
 
 test('parseOsc52 decodes UTF-8 writes and rejects queries', () => {

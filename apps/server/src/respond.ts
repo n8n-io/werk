@@ -6,8 +6,8 @@ import {
   HOST_API_VERSION,
 } from '@n8n-werk/protocol/host-api/wire';
 
-/** Largest request body accepted: attachments travel inside calls. */
-const MAX_BODY = 25 * 1024 * 1024;
+/** Largest request body accepted: base64-encoded 20 MB attachments expand to ~26.7 MB plus JSON overhead. */
+const MAX_BODY = 30 * 1024 * 1024;
 /** Minimum JSON response size before applying gzip compression. */
 const GZIP_THRESHOLD = 1024;
 /** Payloads at or above this size are gzipped asynchronously on libuv's threadpool so they never block the event loop. */

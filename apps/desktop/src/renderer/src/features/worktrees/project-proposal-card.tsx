@@ -31,6 +31,7 @@ export function ProjectProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<ProjectProposal>) {
   const creating = proposal.action === 'create';
@@ -58,7 +59,12 @@ export function ProjectProposalCard({
   if (status === 'approved') {
     if (result?.status === 'error')
       return (
-        <ProposalNote icon={<AlertIcon size={12} />}>
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
           {updating
             ? `Couldn't update ${proposal.from}: ${result.summary}`
             : creating

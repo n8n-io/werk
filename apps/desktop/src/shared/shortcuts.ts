@@ -87,6 +87,8 @@ export interface KeyChord {
   readonly label?: string;
   /** Matched but never shown: a leniency (Ctrl as well as Cmd), not a way to press it worth listing. */
   readonly quiet?: boolean;
+  /** Pressed twice in a row: each press matches, and the handler counts them. */
+  readonly twice?: boolean;
 }
 
 /** A shortcut's chords on macOS and elsewhere, the first shown one being how it's listed; none where it's absent. */
@@ -638,6 +640,13 @@ const SHORTCUT_DEFS = {
       'Commit, send a review note, answer a question, or save a memory, to-do, schedule or export note.',
     icon: 'send',
     keys: cmdOrCtrl(typed('Enter'), [], ['shift', 'alt']),
+  },
+  'stop-agent': {
+    category: 'composer',
+    label: 'Stop the agent',
+    description: 'Press Esc twice while the agent is working to stop it.',
+    icon: 'close',
+    keys: both({mods: [], ...typed('Escape'), twice: true}),
   },
   dismiss: {
     category: 'composer',

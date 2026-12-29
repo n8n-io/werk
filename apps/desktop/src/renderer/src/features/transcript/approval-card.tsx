@@ -438,6 +438,24 @@ function compactMcpArgs(input: unknown): string | null {
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+/** The batch card's title. `waiting` counts only the approvals still to be answered, not the ones already settled. */
+function approvalBatchTitle(
+  waiting: number,
+  {
+    server,
+    tool,
+    commands,
+  }: {server?: string | null; tool?: string | null; commands: boolean},
+): string {
+  const count = (noun: string) =>
+    `${waiting} ${noun}${waiting === 1 ? '' : 's'}`;
+
+  if (server && tool) return `${count(`${tool} call`)} from ${server}`;
+  if (server) return `${count('action')} from ${server}`;
+
+  return `${count(commands ? 'command' : 'approval')} waiting`;
+}
+
 /** Grouped card for 2+ concurrent pending approvals, with per-item inspection and batch actions. */
 export function ApprovalBatchCard({
   items,
@@ -545,13 +563,11 @@ export function ApprovalBatchCard({
   const scope = commonRule && pendingItems[0]?.scope;
   const where = scope ? ` in ${scope.name}` : '';
 
-  const title = sameTool
-    ? `${items.length} ${firstTool} calls from ${firstServer}`
-    : sameServer
-      ? `${items.length} actions from ${firstServer}`
-      : allExec
-        ? `${items.length} commands waiting`
-        : `${items.length} approvals waiting`;
+  const title = approvalBatchTitle(pendingItems.length, {
+    server: sameServer ? firstServer : null,
+    tool: sameTool ? firstTool : null,
+    commands: allExec,
+  });
 
   const moveFocusIfVim = () => {
     const card = cardRef.current;
@@ -652,7 +668,7 @@ export function ApprovalBatchCard({
         </span>
         {resolvedCount > 0 && (
           <span className="flex h-5 shrink-0 items-center type-caption text-muted-ink">
-            {pendingItems.length} left
+            {resolvedCount} answered
           </span>
         )}
       </div>

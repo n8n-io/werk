@@ -17,11 +17,16 @@ export type AppActionId = Extract<
   | 'next-needy'
   | 'new-worktree'
   | 'manage-worktrees'
+  | 'workspace-settings'
+  | 'new-tab'
+  | 'new-browser'
+  | 'close-tab'
   | 'next-tab'
   | 'prev-tab'
   | 'toggle-terminal'
   | 'split-right'
   | 'split-down'
+  | 'toggle-panel'
 >;
 
 /** What decides whether an action can run, as the app is right now. */
@@ -53,6 +58,13 @@ export interface AppActionFacts {
   /** Whether the thread's tabs are on screen. */
   showsTabs: boolean;
   tabCount: number;
+  /** What's in front in the pane with the focus: the chat, a pinned tab, or any other tab or page. */
+  frontTab: 'chat' | 'pinned' | 'other';
+  /** Whether a thread is open, also one the thread list doesn't have yet. */
+  hasThread: boolean;
+  /** Whether a side panel can show here: a thread's, a bot chat's, or the page's own. */
+  hasPanel: boolean;
+  isDesktopApp: boolean;
   isMobile: boolean;
 }
 
@@ -86,13 +98,34 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
     case 'manage-worktrees':
       return f.canManageWorktrees ? null : whyNoWorktrees(f);
 
+    case 'workspace-settings':
+      if (!f.hasProject) return 'Open a workspace first.';
+
+      return f.inBotWorkspace ? "Not in a bot's workspace." : null;
+
+    case 'new-tab':
+      return whyNoTabs(f);
+
+    case 'new-browser':
+      if (!f.isDesktopApp) return 'Browser tabs need the desktop app.';
+
+      return whyNoTabs(f) ?? (f.hasThread ? null : 'Open a thread first.');
+
+    case 'close-tab': {
+      const no = whyNoThreadPage(f);
+      if (no) return no;
+      if (f.frontTab === 'other') return null;
+      if (f.frontTab === 'pinned') return 'This tab is pinned. Unpin it first.';
+
+      return "The chat can't be closed.";
+    }
+
     case 'next-tab':
     case 'prev-tab':
-      if (!f.hasProject) return 'Open a workspace first.';
-      if (f.covered) return 'Go back to the workspace first.';
-      if (f.onOverview) return 'Open a thread first.';
-
-      return f.showsTabs && f.tabCount > 1 ? null : 'Only one tab is open.';
+      return (
+        whyNoThreadPage(f) ??
+        (f.showsTabs && f.tabCount > 1 ? null : 'Only one tab is open.')
+      );
 
     case 'toggle-terminal':
       if (!f.hasProject) return 'Open a workspace first.';
@@ -102,10 +135,33 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
 
     case 'split-right':
     case 'split-down':
-      return f.showsTabs && !f.isMobile
-        ? null
-        : 'Open a thread on desktop to split panes.';
+      return f.isMobile
+        ? 'Open a thread on desktop to split panes.'
+        : whyNoTabs(f);
+
+    case 'toggle-panel':
+      return f.hasPanel ? null : 'This page has no side panel.';
   }
+}
+
+/** Why no thread's page (or a new thread's) is in front; null when one is. */
+function whyNoThreadPage(f: AppActionFacts): string | null {
+  if (!f.hasProject) return 'Open a workspace first.';
+  if (f.covered) return 'Go back to the workspace first.';
+
+  return f.onOverview ? 'Open a thread first.' : null;
+}
+
+/** Why no tab strip is on screen to open something in. A bot's conversation has none until something opens beside it. */
+function whyNoTabs(f: AppActionFacts): string | null {
+  if (f.showsTabs) return null;
+
+  return (
+    whyNoThreadPage(f) ??
+    (f.inBotChat
+      ? 'Open something beside this conversation first.'
+      : 'Not available from this page.')
+  );
 }
 
 /**

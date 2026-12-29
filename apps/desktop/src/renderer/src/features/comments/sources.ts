@@ -6,6 +6,10 @@
 import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 
 import {describeQuote, type QuoteWhere} from '@/lib/comments-message';
+import {
+  clampRangeToContainer,
+  effectiveSelectionRange,
+} from '@/lib/selection-range';
 
 import type {QuoteSource} from './offer';
 import {expandRangeFilePaths} from './reply-copy';
@@ -42,7 +46,13 @@ const source = (
 });
 
 /** What a selection is of and how to find it again; null when it isn't in something that can be quoted. */
-export function sourceOf(range: Range): QuoteSource | null {
+export function sourceOf(rawRange: Range): QuoteSource | null {
+  const matched = effectiveSelectionRange(
+    rawRange,
+    '[data-quote-tool], [data-view], [data-quote]',
+  );
+
+  const range = matched ? matched.range : rawRange;
   const el = elementOf(range.commonAncestorContainer);
   if (!el || el.closest('[data-quote-ui], input, textarea')) return null;
   const raw = range.toString();
@@ -57,7 +67,12 @@ export function sourceOf(range: Range): QuoteSource | null {
       tool.dataset.quoteSubject || tool.dataset.quoteTool || 'tool',
     );
 
-    const onRow = !!el.closest('summary');
+    const startSummary = elementOf(rawRange.startContainer)?.closest('summary');
+    const onRow = Boolean(
+      el.closest('summary') ||
+      (startSummary && clampRangeToContainer(rawRange, startSummary)),
+    );
+
     const what =
       tool.dataset.quoteTool === 'run_command'
         ? onRow

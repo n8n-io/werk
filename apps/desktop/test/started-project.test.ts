@@ -176,4 +176,44 @@ test('StartedThreadsCard renders the live project name from ThreadsProvider', as
 
   assert.match(movedHtml, /Destination project/);
   assert.doesNotMatch(movedHtml, /Renamed project/);
+  assert.match(movedHtml, /\bw-fit\b/);
+  assert.match(movedHtml, /\bmax-w-full\b/);
+
+  const parent: ThreadSummary = {
+    ...thread,
+    id: 'parent-1',
+    workspaceId: 'proj-1',
+    waitingFrom: undefined,
+  };
+
+  const sameWorkspaceHtml = renderToStaticMarkup(
+    createElement(
+      ThreadsProvider,
+      {
+        threads: [parent, thread],
+        projects: [{id: 'proj-1', name: 'Renamed project'}],
+        shown: 'parent-1',
+      },
+      createElement(StartedThreadsCard, {started: [{proposal: queued}]}),
+    ),
+  );
+
+  assert.doesNotMatch(sameWorkspaceHtml, /Renamed project/);
+
+  const otherWorkspaceHtml = renderToStaticMarkup(
+    createElement(
+      ThreadsProvider,
+      {
+        threads: [parent, {...thread, workspaceId: 'proj-2'}],
+        projects: [
+          {id: 'proj-1', name: 'Renamed project'},
+          {id: 'proj-2', name: 'Other workspace'},
+        ],
+        shown: 'parent-1',
+      },
+      createElement(StartedThreadsCard, {started: [{proposal: queued}]}),
+    ),
+  );
+
+  assert.match(otherWorkspaceHtml, /Other workspace/);
 });

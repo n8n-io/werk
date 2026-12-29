@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {
   hrefPath,
   looksLikePath,
+  parseLocationLine,
   resolveMarkdownPaths,
   revealLabel,
 } from '../src/renderer/src/components/file-paths.ts';
@@ -79,6 +80,14 @@ test('file-paths handles Windows paths without treating drive letters as URI sch
 
   assert.equal(revealLabel('win32'), 'Show in Explorer');
   assert.equal(revealLabel('darwin'), 'Reveal in Finder');
+
+  assert.equal(parseLocationLine('src/app.ts:42'), 42);
+  assert.equal(parseLocationLine('src/app.ts:42:7'), 42);
+  assert.equal(parseLocationLine('src/app.ts#L42'), 42);
+  assert.equal(parseLocationLine('src/app.ts#L42-L50'), 42);
+  assert.equal(parseLocationLine('C:\\Users\\me\\README.md:12'), 12);
+  assert.equal(parseLocationLine('src/app.ts:0'), undefined);
+  assert.equal(parseLocationLine('src/app.ts'), undefined);
 });
 
 test('terminal OSC 7 and session shortCwd handle Windows paths', () => {

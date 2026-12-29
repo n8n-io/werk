@@ -50,7 +50,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const HELP = {
   launch:
-    '[--fresh] [--show] [--model script.json]  start the fake model and the dev build (window hidden unless --show), seed the fake profile, run doctor; --model loads turns before the app starts, for a run it goes on with by itself',
+    '[--fresh] [--show] [--sound] [--model script.json]  start the fake model and the dev build (window hidden unless --show, muted unless --sound), seed the fake profile, run doctor; --model loads turns before the app starts, for a run it goes on with by itself',
   'force-quit':
     'kill the app mid-work as a crash would, keeping its data; launch starts it again',
   quit: 'quit the app as the user does, keeping its data; launch starts it again',
@@ -210,6 +210,7 @@ const commands = {
     const result = await launch({
       fresh: Boolean(flags.fresh),
       show: Boolean(flags.show),
+      sound: Boolean(flags.sound),
       script: typeof flags.model === 'string' ? flags.model : undefined,
     });
 

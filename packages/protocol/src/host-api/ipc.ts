@@ -124,7 +124,10 @@ import {
   RepoName,
   MergeCurrentInput,
   MergeWorktreeInput,
+  ATTACHMENT_NAME_ERROR,
+  ATTACHMENT_SIZE_ERROR,
   MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_NAME_LENGTH,
   MessageInput,
   ModelUpdate,
   Place,
@@ -608,6 +611,8 @@ export const invokes = {
   rewindThread: returns()(
     z.tuple([Id, z.number().int().min(0).max(100_000), z.string().min(1)]),
   ),
+  /** Restores a thread whose history log has a missing checkpoint to its last valid prefix, archiving the unapplied step log. */
+  repairThreadHistory: returns()(z.tuple([Id])),
   /**
    * Builds a thread's export, cleaned of secrets and its folders, and holds it for the user to review; nothing is
    * written yet. Save or discard it by the summary's token.
@@ -759,26 +764,34 @@ export const invokes = {
   /** Opens an attached file in its default app: the original when it's still there, else the thread's copy. */
   openAttachment: returns()(z.tuple([Id, Attachment.shape.id])),
   /** Holds an HTML file that's about to be sent and returns a sandboxed URL to view it at. */
-  stagePendingPage: returns<string>()(z.tuple([z.string().max(20_000_000)])),
+  stagePendingPage: returns<string>()(
+    z.tuple([z.string().max(MAX_ATTACHMENT_BYTES, ATTACHMENT_SIZE_ERROR)]),
+  ),
   /**
    * Holds a PDF, video or audio file that's about to be sent and returns a URL to view it at, or null when the app
    * doesn't show its kind of file.
    */
   stagePendingFile: returns<string | null>()(
     z.tuple([
-      z.string().max(500),
+      z.string().max(MAX_ATTACHMENT_NAME_LENGTH, ATTACHMENT_NAME_ERROR),
       z
         .instanceof(Uint8Array)
-        .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES),
+        .refine(
+          d => d.byteLength <= MAX_ATTACHMENT_BYTES,
+          ATTACHMENT_SIZE_ERROR,
+        ),
     ]),
   ),
   /** Asks where to save an image the user is viewing, suggesting its name, and writes it there; null when they cancel. */
   saveImage: returns<string | null>()(
     z.tuple([
-      z.string().max(500),
+      z.string().max(MAX_ATTACHMENT_NAME_LENGTH, ATTACHMENT_NAME_ERROR),
       z
         .instanceof(Uint8Array)
-        .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES),
+        .refine(
+          d => d.byteLength <= MAX_ATTACHMENT_BYTES,
+          ATTACHMENT_SIZE_ERROR,
+        ),
     ]),
   ),
   /** An attached text file's contents (text, Markdown, CSV, JSON), or null when it isn't one or isn't readable. */
@@ -2173,7 +2186,7 @@ export interface UpdateState {
   /** Download progress, 0 to 100. */
   percent?: number;
   /** Why updates are disabled, when status is 'disabled'. */
-  disabledReason?: 'dev' | 'not-in-applications';
+  disabledReason?: 'dev' | 'not-in-applications' | 'unsupported-install';
   error?: string;
   /**
    * Set while a restart waits for agents to finish: what it still waits for (null when the host can't say), and once

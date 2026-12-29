@@ -6,7 +6,9 @@ export type VoicePanelTab =
   | 'ports'
   | 'scripts'
   | 'schedules'
-  | 'issue';
+  | 'issue'
+  | 'requests'
+  | 'folders';
 
 export type VoiceSettingsTab =
   | 'editor'
@@ -270,8 +272,14 @@ export interface VoiceAppBridge {
     threadId?: string;
     title?: string;
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
-  newWorktree: (workspaceId?: string) => Promise<void> | void;
-  manageWorktrees?: (workspaceId?: string) => Promise<void> | void;
+  /** Opens the workspace's new worktree dialog, or says why it can't. */
+  newWorktree: (
+    workspaceId?: string,
+  ) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
+  /** Opens the workspace's worktree manager, or says why it can't. */
+  manageWorktrees?: (
+    workspaceId?: string,
+  ) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   switchProject: (workspaceId: string) => Promise<void> | void;
   sendMessage: (opts: {
     text: string;

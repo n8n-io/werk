@@ -154,7 +154,12 @@ export function ProjectTree({
   askNew?: boolean;
   selected: string | null;
   /** A file was clicked. */
-  onSelect: (path: string, newTab?: boolean, split?: Edge) => void;
+  onSelect: (
+    path: string,
+    newTab?: boolean,
+    split?: Edge,
+    line?: number,
+  ) => void;
   /** Changes on each Cmd+Shift+F, to open a search in the files' contents. */
   search?: number;
   /**

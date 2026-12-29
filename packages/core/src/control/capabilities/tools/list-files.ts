@@ -29,6 +29,14 @@ export const listFiles = toolFromDef({
       .optional()
       .describe('Directory in the workspace (default: the workspace root)'),
     glob: z.string().optional(),
+    max_depth: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        'Maximum directory depth to traverse (1 = immediate children only)',
+      ),
     offset: z
       .number()
       .int()
@@ -47,14 +55,22 @@ export const listFiles = toolFromDef({
   }),
   paths: ({path: dir}) => (dir ? [dir] : []),
   async run(
-    {path: dir = '.', glob, offset = 0, limit = DEFAULT_LIST_LIMIT},
+    {path: dir = '.', glob, max_depth, offset = 0, limit = DEFAULT_LIST_LIMIT},
     {sandbox, signal},
   ) {
     const locations = sandbox.locate(dir);
     const files: string[] = [];
 
     for (const {mount, abs} of locations) {
-      const found = await filesIn(sandbox, abs, glob, signal);
+      const rel = path.relative(mount.path, abs);
+      const includeIgnored =
+        rel !== '' && !rel.startsWith('..') && /(?:^|[/\\])\.[^./\\]/.test(rel);
+
+      const found = await filesIn(sandbox, abs, glob, signal, {
+        maxDepth: max_depth,
+        includeIgnored,
+      });
+
       files.push(
         ...(locations.length > 1
           ? found.map(f => `${mount.name}/${f}`)
@@ -92,10 +108,15 @@ async function filesIn(
   dir: string,
   glob: string | undefined,
   signal: AbortSignal,
+  opts?: {maxDepth?: number; includeIgnored?: boolean},
 ): Promise<string[]> {
   const args = [
     '--files',
     '--hidden',
+    ...(opts?.includeIgnored ? ['--no-ignore', '-g', '!node_modules'] : []),
+    ...(opts?.maxDepth !== undefined
+      ? ['--max-depth', String(opts.maxDepth)]
+      : []),
     '-g',
     '!.git',
     ...(glob ? ['-g', glob] : []),
@@ -107,7 +128,7 @@ async function filesIn(
     r = await sandbox.run('rg', args, {cwd: dir, signal});
   } catch (err) {
     if ((err as {code?: unknown}).code === 'ENOENT')
-      return walk(sandbox, dir, glob);
+      return walk(sandbox, dir, glob, opts?.maxDepth);
     throw err;
   }
 
@@ -125,17 +146,23 @@ async function walk(
   sandbox: Sandbox,
   root: string,
   glob?: string,
+  maxDepth?: number,
 ): Promise<string[]> {
   const re = glob ? globToRegExp(glob) : null;
   const out: string[] = [];
 
-  const visit = async (dir: string) => {
+  const visit = async (dir: string, depth: number) => {
     for (const entry of await sandbox.readDir(dir)) {
       if (out.length >= MAX_WALK_ENTRIES) return;
       const abs = path.join(dir, entry.name);
 
       if (entry.dir) {
-        if (!IGNORED_DIRS.has(entry.name)) await visit(abs);
+        if (
+          !IGNORED_DIRS.has(entry.name) &&
+          (maxDepth === undefined || depth < maxDepth)
+        ) {
+          await visit(abs, depth + 1);
+        }
       } else {
         const rel = path.relative(root, abs).split(path.sep).join('/');
         if (!re || re.test(rel)) out.push(rel);
@@ -143,7 +170,7 @@ async function walk(
     }
   };
 
-  await visit(root);
+  await visit(root, 1);
 
   return out.sort();
 }

@@ -11,6 +11,7 @@ import {
  */
 export type Segment =
   | string
+  | {literal: string}
   | {url: string}
   | {image: string}
   | {mention: Mention};
@@ -36,6 +37,7 @@ export function segmentsToText(
   return segments
     .map(s => {
       if (typeof s === 'string') return s;
+      if ('literal' in s) return s.literal;
       if ('mention' in s) return mentionText(s.mention);
 
       return 'url' in s ? s.url : imageLabel(images, s.image);
@@ -62,23 +64,31 @@ function withMentions(
   return out;
 }
 
-/** The `[Image n]` written for each image chip, read back into chips for the given image keys, in order; mentions too. */
+/**
+ * The `[Image n]` written for each image chip, read back into chips for the given image keys, in order; mentions too.
+ * A `null` slot marks an original image that wasn't restored (e.g. rejected by validation), so its `[Image n]` token
+ * is stripped instead of being left as plain text that could point at a different image later.
+ */
 export function imageTokensToSegments(
   text: string,
-  keys: readonly string[],
+  keys: readonly (string | null)[],
 ): Segment[] {
   return withMentions(text, run => imageTokens(run, keys));
 }
 
-function imageTokens(text: string, keys: readonly string[]): Segment[] {
+function imageTokens(
+  text: string,
+  keys: readonly (string | null)[],
+): Segment[] {
   const out: Segment[] = [];
   let at = 0;
 
   for (const m of text.matchAll(/\[Image (\d+)\]/g)) {
-    const key = keys[Number(m[1]) - 1];
-    if (!key) continue;
+    const idx = Number(m[1]) - 1;
+    if (idx < 0 || idx >= keys.length) continue;
+    const key = keys[idx];
     if (m.index > at) out.push(text.slice(at, m.index));
-    out.push({image: key});
+    if (key) out.push({image: key});
     at = m.index + m[0].length;
   }
 

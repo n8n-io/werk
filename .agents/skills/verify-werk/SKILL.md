@@ -36,6 +36,7 @@ pnpm werkctl seed project demo --task my-change     # a git repo with one commit
   review guides), sets the approval policy to `auto`, and runs `doctor`.
 - The window stays hidden so it never covers the user's screen; `launch --show` opens it (in the background) for
   someone to watch. Clicking the test app's Dock icon also shows it.
+- The app is muted so its chimes aren't taken for the user's own app; `launch --sound` lets it play, for work on sounds.
 - To try a real model: `pnpm werkctl profile <name>` with a profile from `.n8n-loop/verify/models.json`.
 - State lives in `$TMPDIR/loop-verify/<hash>/`: `data/` (the app's data folder), `home/` (its `~/.n8n-loop`),
   `repos/<name>` (projects you seeded), `logs/`.

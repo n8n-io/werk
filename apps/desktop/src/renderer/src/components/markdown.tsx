@@ -23,6 +23,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
 import {hastDir} from '@/lib/bidi';
+import {codeBlockClipboardHtml} from '@/lib/clipboard';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -204,6 +205,7 @@ function renderCode(
       />
       <CopyButton
         text={block}
+        html={codeBlockClipboardHtml(block, tag)}
         label="Copy"
         className="absolute top-2 right-2 bg-code-bg group-hover/code:opacity-100"
       />

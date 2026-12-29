@@ -3,6 +3,7 @@
 const BOOLEAN = new Set([
   'fresh',
   'show',
+  'sound',
   'keep-data',
   'interactive',
   'double',

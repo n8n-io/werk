@@ -103,6 +103,13 @@ const subscribeExpanded = (l: () => void) => {
   };
 };
 
+/** Which thread groups show their sub-threads, for a list that needs the answer for several at once. */
+export function useExpandedThreadGroups(): (rootId: string) => boolean {
+  useSyncExternalStore(subscribeExpanded, () => expandedVersion);
+
+  return rootId => expandedIds.has(rootId);
+}
+
 export function useThreadGroupExpanded(
   rootId: string,
 ): readonly [boolean, () => void] {

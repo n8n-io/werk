@@ -1,7 +1,7 @@
 import type {ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {type LocalRun, LocalThreadRuns} from './local-thread-runs';
-import {foldThread, type LogEntry} from './log-entry';
+import {foldForSave, type LogEntry} from './log-entry';
 import {hostOf, OWNER_MS} from './run-rules';
 import type {ThreadRuns} from './thread-runs';
 
@@ -98,7 +98,7 @@ function olderServerRuns(call: Call): ThreadRuns {
       const entries = [...(logs.get(id) ?? []), ...(step?.entries ?? [])];
 
       if (step?.fold) {
-        const {history, events} = foldThread(await read(id), entries);
+        const {history, events} = foldForSave(await read(id), entries);
         await call<null>('threadLog.write', id, {history, events});
       } else if (!step?.seed)
         for (const {checkpoint, events = []} of step?.entries ?? [])
