@@ -99,7 +99,7 @@ test("a bot's thread that needs you or is stuck keeps the face and gets the app'
 test("a bot's finished thread keeps its face with the unread dot, and shows nothing once read", () => {
   const done = mark({unread: true});
   assert.ok(done.includes(FACE) && done.includes('bg-unread'));
-  assert.ok(done.includes('aria-label="Foreman finished this"'));
+  assert.ok(done.includes('aria-label="Unread, run by Foreman"'));
   assert.equal(mark({}), '');
 });
 

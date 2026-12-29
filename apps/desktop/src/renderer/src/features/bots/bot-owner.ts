@@ -41,7 +41,8 @@ export function ownerStatus(
 
   if (isStuck(thread)) return `${owner.name} is stuck`;
 
-  return thread.unread ? `${owner.name} finished this` : null;
+  // Not "finished": a message left for it, or the user marking it, makes a thread unread too.
+  return thread.unread ? `Unread, run by ${owner.name}` : null;
 }
 
 /** The titles of the threads a bot has going, and of those in the user's lists that stopped on an error. */

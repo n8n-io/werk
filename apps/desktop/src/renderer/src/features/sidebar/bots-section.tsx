@@ -703,7 +703,7 @@ export function BotTreeList({
           const ownWork = work.get(bot.id);
           const mood = botRowMood(moodOf(thread), {
             waiting: Boolean(waitText),
-            stuck: showsStuck(thread, ownWork?.stuck ?? []),
+            stuck: showsStuck(thread, stuck),
             busy: Boolean(ownWork?.working.length),
           });
 
@@ -986,7 +986,7 @@ function BotRowButton({
       >
         {cutOff && <span className="max-w-full break-words">{name}</span>}
         {lines.map((line, i) => (
-          <span key={i} className="max-w-full truncate">
+          <span key={i} className="max-w-full break-words">
             {line}
           </span>
         ))}

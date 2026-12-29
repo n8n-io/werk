@@ -58,7 +58,7 @@ test('ownerStatus says what the bot does or needs, and nothing once settled', ()
   assert.equal(said({status: 'waiting'}), 'Foreman needs your input');
   assert.equal(said({failed: true}), 'Foreman is stuck');
   assert.equal(said({interrupted: true}), 'Foreman is stuck');
-  assert.equal(said({unread: true}), 'Foreman finished this');
+  assert.equal(said({unread: true}), 'Unread, run by Foreman');
   assert.equal(said({failed: true, unread: true}), 'Foreman is stuck');
   assert.equal(said({}), null);
   // Picked up again: what it does now wins over how the last turn ended.
