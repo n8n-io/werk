@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {setTimeout as delay} from 'node:timers/promises';
 
 import {
   luauAvailable,
@@ -83,6 +84,32 @@ test('Luau guest has no interop, host, reflection or coroutine globals', async (
   await assert.rejects(run('return read'), /Unsupported/);
 });
 
+test('Luau excludes host approval time from the execution budget', async () => {
+  const result = await runLuau(
+    'return read("file")',
+    {},
+    {...reads, read: () => delay(3100, text)},
+    new AbortController().signal,
+    () => {},
+  );
+
+  assert.equal(result, text);
+});
+
+test('Luau preserves empty helper arrays in results and session state', async () => {
+  const state = {};
+  const result = await runLuau(
+    'state.matches = grep("nomatch"); return {matches=state.matches, files=ls(), object={}}',
+    state,
+    {...reads, search: async () => [], list: async () => []},
+    new AbortController().signal,
+    () => {},
+  );
+
+  assert.deepEqual(result, {matches: [], files: [], object: {}});
+  assert.deepEqual(await run('return state.matches', state), []);
+});
+
 test('Luau interrupts busy code and aborts pending reads', async () => {
   const controller = new AbortController();
   await assert.rejects(
@@ -103,7 +130,7 @@ test('Luau interrupts busy code and aborts pending reads', async () => {
     {name: 'AbortError'},
   );
 
-  await assert.rejects(run('while true do end'), /timed out/);
+  await assert.rejects(run('read("file"); while true do end'), /timed out/);
   await assert.rejects(
     run('return string.rep("x",80*1024*1024)'),
     /memory|abort|worker stopped/i,

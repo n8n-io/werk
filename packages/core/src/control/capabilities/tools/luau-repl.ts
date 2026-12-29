@@ -26,6 +26,8 @@ export function luauAvailable(): boolean {
 // pass JS callbacks, arrays or objects through luau-web's interop layer.
 const driver = String.raw`
 local guest, previous = ...
+-- Empty arrays and objects are both tables. Keep their origin outside guest data.
+local arrays = setmetatable({}, {__mode='k'})
 
 -- Length-prefixed UTF-8 data, not executable Luau, even for file contents.
 local function decode(data)
@@ -39,8 +41,9 @@ local function decode(data)
         local stop = data:find(':',pos,true)
         local n = tonumber(data:sub(pos,stop-1))
         pos = stop+1
-        if tag == '{' then
+        if tag == '{' or tag == '[' then
             local result = {}
+            if tag == '[' then arrays[result] = true end
             for i=1,n do
                 local key = take()
                 result[key] = take()
@@ -73,7 +76,7 @@ local function encode(root)
                 return string.format('\\u%04x',string.byte(c))
             end) .. '"')
         elseif kind == 'table' then
-            local array = #value > 0
+            local array = #value > 0 or (arrays[value] and next(value) == nil)
             append(array and '[' or '{')
             local count = 0
             for k,v in next,value do
@@ -147,7 +150,7 @@ function encode(value) {
   if (typeof value === 'boolean') return value ? 't' : 'f';
   if (typeof value === 'object') {
     const entries = Array.isArray(value) ? value.map((v,i)=>[i+1,v]) : Object.entries(value);
-    return '{' + entries.length + ':' + entries.map(([k,v])=>encode(k)+encode(v)).join('');
+    return (Array.isArray(value) ? '[' : '{') + entries.length + ':' + entries.map(([k,v])=>encode(k)+encode(v)).join('');
   }
   const s = String(value);
   return (typeof value === 'number' ? 'n' : 's') + Buffer.byteLength(s) + ':' + s;
@@ -212,10 +215,16 @@ export async function runLuau(
     return await new Promise<unknown>((resolve, reject) => {
       abort = () => reject(signal.reason);
       signal.addEventListener('abort', abort, {once: true});
-      timer = setTimeout(
-        () => reject(new Error('Luau execution timed out')),
-        3000,
-      );
+      let budgetMs = 3000;
+      let startedAt: number;
+      const timeout = () => reject(new Error('Luau execution timed out'));
+
+      const resumeTimer = () => {
+        startedAt = performance.now();
+        timer = setTimeout(timeout, budgetMs);
+      };
+
+      resumeTimer();
 
       worker.once('error', reject);
       worker.once('exit', () => reject(new Error('Luau worker stopped')));
@@ -241,8 +250,15 @@ export async function runLuau(
             return;
           }
 
+          // A host lookup can wait for user approval. Charge only worker time.
+          clearTimeout(timer);
+          budgetMs -= performance.now() - startedAt;
+          if (budgetMs <= 0) return timeout();
+
           const result = await lookup(fs, name, args);
-          if (!closed) worker.postMessage(result);
+          if (closed) return;
+          resumeTimer();
+          worker.postMessage(result);
         } catch (error) {
           reject(error);
         }
