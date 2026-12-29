@@ -23,10 +23,12 @@ const CONTROL =
  * its tooltip), its title and how many worktrees are under it. It sits back like a place's row heading its threads,
  * and folds its worktrees the same way: a click on the row. It has no PR mark or actions of its own; those are each
  * worktree's. Its dot shows the most urgent need of the threads folded out of sight, and a click on it opens that one.
+ * In a project's tree it takes a worktree row's columns: the fold chevron in the icon slot, then the status with the ID.
  */
 export function IssueHeading({
   issueId,
   issue,
+  showStatus = true,
   count,
   folded,
   onToggle,
@@ -39,6 +41,8 @@ export function IssueHeading({
   issueId: string;
   /** The issue, once read; until then the heading is its ID. */
   issue?: LinearIssue;
+  /** Off where the list is already grouped by status, as on a worktree's row. */
+  showStatus?: boolean;
   /** How many worktrees are under it, shown or folded. */
   count: number;
   folded: boolean;
@@ -61,7 +65,7 @@ export function IssueHeading({
       active={active}
       header
       className={cn(
-        'h-[26px]',
+        'h-[26px] in-[.project-tree]:h-7',
         dragging &&
           'bg-surface-card/90 shadow-xs ring-1 ring-hairline-soft select-none',
       )}
@@ -87,7 +91,21 @@ export function IssueHeading({
           onToggle();
         }}
       >
-        <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+        {/* First, so project-tree.css keeps it in the slot, as on the Threads row. */}
+        <span
+          data-place-chevron=""
+          className="hidden h-5 w-4 shrink-0 items-center justify-center text-muted-soft"
+        >
+          <ChevronDownIcon
+            size={12}
+            aria-hidden
+            className={cn(
+              'transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+              folded && '-rotate-90',
+            )}
+          />
+        </span>
+        <span className="flex h-5 w-4 shrink-0 items-center justify-center in-[.project-tree]:hidden">
           {issue ? (
             <StatusIcon status={issue.status} size={12} />
           ) : (
@@ -95,7 +113,12 @@ export function IssueHeading({
           )}
         </span>
         <span className="mr-auto flex min-w-0 items-center gap-1">
-          <IssueChip id={issueId} issue={issue} showStatus={false} />
+          <IssueChip
+            id={issueId}
+            issue={issue}
+            showStatus={showStatus}
+            statusClassName="hidden in-[.project-tree]:block"
+          />
           <button
             type="button"
             data-place-name
@@ -114,7 +137,7 @@ export function IssueHeading({
             size={12}
             aria-hidden
             className={cn(
-              'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+              'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none in-[.project-tree]:hidden',
               folded && '-rotate-90',
             )}
           />
