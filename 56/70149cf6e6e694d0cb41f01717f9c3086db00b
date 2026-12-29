@@ -1,0 +1,22 @@
+apps/desktop/src/main/electron-env.ts
+  h_8a472ace01776f 224
+apps/desktop/src/server/index.ts
+  h_8a472ace01776f 200
+packages/host/src/app-context.ts
+  h_8a472ace01776f 2329-2335,2342
+packages/host/src/env.ts
+  h_8a472ace01776f 236-240
+packages/host/test/create-host.test.ts
+  h_8a472ace01776f 8,17-24,77-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5670149cf6e6e694d0cb41f01717f9c3086db00b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
