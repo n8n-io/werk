@@ -668,8 +668,13 @@ for (const [name, open] of Object.entries(stores)) {
 
     for (const n of [2, 3]) {
       const next = await startTurn(remote, id, `theirs ${n}`);
+      const uploadsBefore = server.uploads();
       server.tell(id);
-      await wait(200);
+      await until(
+        () => server.uploads() > uploadsBefore,
+        `it retried while theirs ${n} was running`,
+      );
+
       await next.finish();
     }
 
