@@ -9,10 +9,7 @@
  */
 
 export interface StdioStreamLike {
-  on(event: 'error', listener: (err: unknown) => void): unknown;
-  off?(event: 'error', listener: (err: unknown) => void): unknown;
-  removeListener?(event: 'error', listener: (err: unknown) => void): unknown;
-  listenerCount?(event: 'error'): number;
+  emit(event: string | symbol, ...args: unknown[]): boolean;
   write?: (...args: unknown[]) => boolean;
 }
 
@@ -55,47 +52,60 @@ function extractWriteCallback(
 /**
  * Installs an `EPIPE` guard on a single stdio-like stream.
  *
- * - Suppresses `EPIPE` `'error'` events and synchronous `EPIPE` throws from
- *   `write()`, then short-circuits subsequent writes to that broken stream so
- *   logging does not repeatedly hit a dead pipe.
- * - Preserves default unhandled-error behavior for non-`EPIPE` stream errors
- *   when no other `'error'` listener is attached.
+ * - Intercepts `EPIPE` at `stream.emit` (rather than attaching an `'error'`
+ *   listener) so `stream.listenerCount('error')` remains 0 and Node's `Console`
+ *   preserves its normal `ignoreErrors` handling for non-`EPIPE` console write
+ *   failures.
+ * - Suppresses `EPIPE` `'error'` events, synchronous `EPIPE` throws from
+ *   `write()`, and follow-up `ERR_STREAM_DESTROYED` / `ERR_STREAM_WRITE_AFTER_END`
+ *   events after `EPIPE`, then short-circuits subsequent writes to that broken
+ *   stream so logging does not repeatedly hit a dead pipe.
+ * - Delegates all non-`EPIPE` events straight to the original `emit` so
+ *   unhandled non-`EPIPE` stream errors still surface normally.
  * - Idempotent per stream; returns a disposer that restores the stream.
  */
 export function guardStdioStream(
   stream: StdioStreamLike | null | undefined,
 ): () => void {
-  if (!stream || typeof stream.on !== 'function') return () => {};
+  if (!stream || typeof stream.emit !== 'function') return () => {};
 
   if (guardedStreams.has(stream)) return () => {};
 
   guardedStreams.add(stream);
   let broken = false;
 
-  const onError = (err: unknown): void => {
-    if (isEpipeError(err)) {
-      broken = true;
+  const originalEmit = stream.emit;
+  let wrappedEmit:
+    | ((event: string | symbol, ...args: unknown[]) => boolean)
+    | undefined;
 
-      return;
+  wrappedEmit = function (
+    this: unknown,
+    event: string | symbol,
+    ...args: unknown[]
+  ): boolean {
+    if (event === 'error') {
+      const err = args[0];
+
+      if (isEpipeError(err)) {
+        broken = true;
+
+        return true;
+      }
+
+      if (broken && isBrokenPipeFollowupError(err)) {
+        return true;
+      }
     }
 
-    if (broken && isBrokenPipeFollowupError(err)) {
-      return;
-    }
-
-    // Preserve Node's default unhandled-error behavior when no other 'error'
-    // listener is attached to this stream.
-    const count =
-      typeof stream.listenerCount === 'function'
-        ? stream.listenerCount('error')
-        : 1;
-
-    if (count <= 1) {
-      throw err;
-    }
+    return originalEmit.apply(this, [event, ...args]);
   };
 
-  stream.on('error', onError);
+  try {
+    stream.emit = wrappedEmit;
+  } catch {
+    wrappedEmit = undefined;
+  }
 
   const originalWrite =
     typeof stream.write === 'function' ? stream.write : undefined;
@@ -129,7 +139,7 @@ export function guardStdioStream(
     try {
       stream.write = wrappedWrite;
     } catch {
-      // Non-writable property on exotic streams; the 'error' listener still guards async EPIPE.
+      // Non-writable property on exotic streams; wrapped emit still guards async EPIPE.
       wrappedWrite = undefined;
     }
   }
@@ -141,10 +151,12 @@ export function guardStdioStream(
     disposed = true;
     guardedStreams.delete(stream);
 
-    if (typeof stream.off === 'function') {
-      stream.off('error', onError);
-    } else if (typeof stream.removeListener === 'function') {
-      stream.removeListener('error', onError);
+    if (wrappedEmit && stream.emit === wrappedEmit) {
+      try {
+        stream.emit = originalEmit;
+      } catch {
+        // Ignore if property became non-writable.
+      }
     }
 
     if (wrappedWrite && stream.write === wrappedWrite) {

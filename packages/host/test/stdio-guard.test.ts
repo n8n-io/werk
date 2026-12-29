@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {Console} from 'node:console';
 import {EventEmitter} from 'node:events';
+import {Writable} from 'node:stream';
 import {describe, it} from 'node:test';
-import {fileURLToPath} from 'node:url';
 
 import {
   guardStdioStream,
@@ -143,6 +144,32 @@ describe('stdio-guard', () => {
     }
   });
 
+  it('preserves listenerCount(error) === 0 so Node Console ignoreErrors handles non-EPIPE console failures', () => {
+    const stream = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(errnoError('EIO', 'input/output error'));
+      },
+    });
+
+    const dispose = guardStdioStream(stream as unknown as StdioStreamLike);
+
+    try {
+      assert.equal(stream.listenerCount('error'), 0);
+
+      const testConsole = new Console({
+        stdout: stream,
+        stderr: stream,
+        ignoreErrors: true,
+      });
+
+      assert.doesNotThrow(() => {
+        testConsole.log('hello');
+      });
+    } finally {
+      dispose();
+    }
+  });
+
   it('delivers non-EPIPE errors to other attached error listeners without throwing', () => {
     const stream = new FakeStdioStream();
     const dispose = guardStdioStream(stream);
@@ -182,28 +209,28 @@ describe('stdio-guard', () => {
 
   it('is idempotent and restores the stream on dispose()', () => {
     const stream = new FakeStdioStream();
+    const originalEmit = stream.emit;
     const originalWrite = stream.write;
 
     const dispose1 = guardStdioStream(stream);
     const dispose2 = guardStdioStream(stream);
 
-    assert.equal(stream.listenerCount('error'), 1);
+    assert.equal(stream.listenerCount('error'), 0);
+    assert.notEqual(stream.emit, originalEmit);
 
     dispose2();
-    assert.equal(stream.listenerCount('error'), 1);
+    assert.notEqual(stream.emit, originalEmit);
 
     dispose1();
-    assert.equal(stream.listenerCount('error'), 0);
+    assert.equal(stream.emit, originalEmit);
     assert.equal(stream.write, originalWrite);
   });
 
   it('prevents uncaughtException crashes in a real Node process when stdout pipe closes', async () => {
-    const modulePath = fileURLToPath(
-      new URL('../src/stdio-guard.ts', import.meta.url),
-    );
+    const moduleUrl = new URL('../src/stdio-guard.ts', import.meta.url).href;
 
     const childScript = `
-      import {installStdioEpipeGuard} from ${JSON.stringify(modulePath)};
+      import {installStdioEpipeGuard} from ${JSON.stringify(moduleUrl)};
       installStdioEpipeGuard();
 
       let uncaughtCount = 0;
