@@ -2,10 +2,19 @@ import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {scrollBehavior} from '../../lib/motion';
 
-/** Where the reader was in a thread they scrolled up in: a turn by its index (and segment key), and how far its top was below the view's. */
 /** Extra turns kept above a saved scroll place so scrolling slightly up doesn't trigger an immediate load. */
 export const KEEP_PLACE_BUFFER = 2;
 
+/** How close to the bottom, in pixels, still counts as reading the latest. */
+export const FOLLOW_SLACK = 32;
+
+/** Distance from the bottom (px) before showing the jump-to-latest pill. */
+export const AWAY_THRESHOLD = 280;
+
+/** Subpixel tolerance (px) so HiDPI fractional scrollTop rounding never registers as an upward scroll. */
+export const SCROLL_EPSILON = 1;
+
+/** Where the reader was in a thread they scrolled up in: a turn by its index (and segment key), and how far its top was below the view's. */
 export interface Place {
   turn: number;
   key?: string;
@@ -14,6 +23,296 @@ export interface Place {
 
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
 export const places = new Map<string, Place>();
+
+/**
+ * Explicit scroll state machine modes for the transcript:
+ * - `following`: pinned to the bottom; layout growth and viewport resizes stay pinned.
+ * - `jumping`: smooth-scrolling back to the bottom after clicking "Follow/Jump to latest".
+ * - `reading`: user intentionally scrolled up, jumped to a topic, or opened an in-transcript fold.
+ * - `restoring`: thread just opened with a saved `Place`; holding auto-follow until the target turn renders.
+ */
+export type ScrollMode = 'following' | 'jumping' | 'reading' | 'restoring';
+
+export interface ScrollMetrics {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+export interface ScrollMachine {
+  mode: ScrollMode;
+  lastTop: number;
+  lastHeight: number;
+  lastClientHeight: number;
+  /** Set when the user clicks an expandable control inside the transcript; consumed if content grows away from bottom. */
+  pendingFoldExpand: boolean;
+}
+
+export interface ScrollTransition {
+  /** Whether the transition just left `following`/`jumping` for `reading`. */
+  unfollowed: boolean;
+  /** Whether the transition just reached the bottom (`following`). */
+  reachedEnd: boolean;
+  /** Whether the caller should immediately snap `scrollTop = scrollHeight`. */
+  shouldPin: boolean;
+  /** Whether the "Follow/Jump to latest" pill should be shown. */
+  away: boolean;
+}
+
+export function distanceFromEnd(m: ScrollMetrics): number {
+  return Math.max(0, m.scrollHeight - m.scrollTop - m.clientHeight);
+}
+
+export function isAwayFromEnd(mode: ScrollMode, m: ScrollMetrics): boolean {
+  return mode === 'reading' && distanceFromEnd(m) > AWAY_THRESHOLD;
+}
+
+export function createScrollMachine(): ScrollMachine {
+  return {
+    mode: 'following',
+    lastTop: -Infinity,
+    lastHeight: 0,
+    lastClientHeight: Infinity,
+    pendingFoldExpand: false,
+  };
+}
+
+export function resetScrollMachine(state: ScrollMachine): void {
+  state.mode = 'following';
+  state.lastTop = -Infinity;
+  state.lastHeight = 0;
+  state.lastClientHeight = Infinity;
+  state.pendingFoldExpand = false;
+}
+
+export function syncScrollMachine(
+  state: ScrollMachine,
+  m: ScrollMetrics,
+): boolean {
+  state.lastTop = m.scrollTop;
+  state.lastHeight = m.scrollHeight;
+  state.lastClientHeight = m.clientHeight;
+
+  return isAwayFromEnd(state.mode, m);
+}
+
+/**
+ * Computes whether a `scroll` event represents genuine upward movement rather than browser clamping.
+ *
+ * When `scrollHeight` shrinks by Δh or `clientHeight` grows by Δc, the browser clamps `scrollTop` down by at most
+ * Δh + Δc (plus <1px subpixel rounding on HiDPI screens). Any drop within that bound is clamping, not user scrolling.
+ */
+export function isUpwardScroll(
+  state: ScrollMachine,
+  m: ScrollMetrics,
+): boolean {
+  const heightShrink = Math.max(0, state.lastHeight - m.scrollHeight);
+  const clientGrow = Math.max(0, m.clientHeight - state.lastClientHeight);
+  const clampDrop = heightShrink + clientGrow;
+
+  return m.scrollTop < state.lastTop - clampDrop - SCROLL_EPSILON;
+}
+
+export function applyScrollEvent(
+  state: ScrollMachine,
+  m: ScrollMetrics,
+): ScrollTransition {
+  const up = isUpwardScroll(state, m);
+  const dist = distanceFromEnd(m);
+
+  state.lastTop = m.scrollTop;
+  state.lastHeight = m.scrollHeight;
+  state.lastClientHeight = m.clientHeight;
+
+  let unfollowed = false;
+  let reachedEnd = false;
+  let shouldPin = false;
+
+  if (state.mode === 'restoring') {
+    return {unfollowed, reachedEnd, shouldPin, away: false};
+  }
+
+  if (up && state.mode !== 'jumping') {
+    if (state.mode === 'following') {
+      state.mode = 'reading';
+      state.pendingFoldExpand = false;
+      unfollowed = true;
+    }
+  } else if (state.mode === 'jumping') {
+    if (dist <= SCROLL_EPSILON) {
+      state.mode = 'following';
+      state.pendingFoldExpand = false;
+      reachedEnd = true;
+    }
+  } else if (dist <= FOLLOW_SLACK) {
+    const wasFollowing = state.mode === 'following';
+    state.mode = 'following';
+    state.pendingFoldExpand = false;
+    reachedEnd = !wasFollowing;
+  } else if (state.mode === 'following') {
+    if (state.pendingFoldExpand) {
+      state.mode = 'reading';
+      state.pendingFoldExpand = false;
+      unfollowed = true;
+    } else {
+      shouldPin = true;
+    }
+  }
+
+  return {
+    unfollowed,
+    reachedEnd,
+    shouldPin,
+    away: isAwayFromEnd(state.mode, m),
+  };
+}
+
+export function applyUserUnfollow(
+  state: ScrollMachine,
+  m: ScrollMetrics,
+): ScrollTransition {
+  const wasFollowing = state.mode === 'following' || state.mode === 'jumping';
+  state.pendingFoldExpand = false;
+
+  if (state.mode !== 'reading') {
+    state.mode = 'reading';
+  }
+
+  return {
+    unfollowed: wasFollowing,
+    reachedEnd: false,
+    shouldPin: false,
+    away: isAwayFromEnd(state.mode, m),
+  };
+}
+
+export function applyResizeEvent(
+  state: ScrollMachine,
+  source: 'scroller' | 'content',
+  m: ScrollMetrics,
+): ScrollTransition {
+  let unfollowed = false;
+  let shouldPin = false;
+
+  if (state.mode === 'following') {
+    if (source === 'content' && state.pendingFoldExpand) {
+      state.pendingFoldExpand = false;
+
+      if (distanceFromEnd(m) > FOLLOW_SLACK) {
+        state.mode = 'reading';
+        unfollowed = true;
+      } else {
+        shouldPin = true;
+      }
+    } else {
+      shouldPin = true;
+    }
+  }
+
+  if (!shouldPin) {
+    state.lastTop = m.scrollTop;
+    state.lastHeight = m.scrollHeight;
+    state.lastClientHeight = m.clientHeight;
+  }
+
+  return {
+    unfollowed,
+    reachedEnd: false,
+    shouldPin,
+    away: isAwayFromEnd(state.mode, m),
+  };
+}
+
+export function applyScrollEnd(
+  state: ScrollMachine,
+  m: ScrollMetrics,
+): ScrollTransition {
+  if (state.mode !== 'jumping') {
+    return {
+      unfollowed: false,
+      reachedEnd: false,
+      shouldPin: false,
+      away: isAwayFromEnd(state.mode, m),
+    };
+  }
+
+  state.mode = 'following';
+  state.pendingFoldExpand = false;
+
+  return {
+    unfollowed: false,
+    reachedEnd: true,
+    shouldPin: true,
+    away: false,
+  };
+}
+
+export function applyFinishRestore(
+  state: ScrollMachine,
+  m: ScrollMetrics,
+): {mode: 'following' | 'reading'; away: boolean} {
+  state.pendingFoldExpand = false;
+  const dist = distanceFromEnd(m);
+
+  if (dist <= FOLLOW_SLACK) {
+    state.mode = 'following';
+    syncScrollMachine(state, m);
+
+    return {mode: 'following', away: false};
+  }
+
+  state.mode = 'reading';
+  const away = syncScrollMachine(state, m);
+
+  return {mode: 'reading', away};
+}
+
+function readMetrics(scroller: Element, knownHeight?: number): ScrollMetrics {
+  return {
+    scrollTop: scroller.scrollTop,
+    scrollHeight: knownHeight ?? scroller.scrollHeight,
+    clientHeight: scroller.clientHeight,
+  };
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+
+  return (
+    target.isContentEditable ||
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT'
+  );
+}
+
+function isUpwardScrollKey(e: KeyboardEvent): boolean {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  if (isEditableTarget(e.target)) return false;
+
+  return (
+    e.key === 'ArrowUp' ||
+    e.key === 'PageUp' ||
+    e.key === 'Home' ||
+    (e.key === ' ' && e.shiftKey)
+  );
+}
+
+function isExpandControl(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+
+  const summary = target.closest('summary');
+
+  if (summary) {
+    const details = summary.parentElement;
+
+    return details instanceof HTMLDetailsElement && !details.open;
+  }
+
+  const expandable = target.closest('[aria-expanded]');
+
+  return expandable?.getAttribute('aria-expanded') === 'false';
+}
 
 export function turnEl(
   endEl: HTMLElement | null,
@@ -47,12 +346,13 @@ export function firstVisibleTurn(
   scroller: Element,
 ): Place | null {
   const top = viewTop(scroller);
-  const rows =
-    endEl?.parentElement?.querySelectorAll<HTMLElement>(
-      ':scope > [data-turn]',
-    ) ?? [];
+  const rows = endEl?.parentElement?.querySelectorAll<HTMLElement>(
+    ':scope > [data-turn]',
+  );
 
-  for (const row of rows) {
+  if (!rows) return null;
+
+  for (const row of Array.from(rows)) {
     const box = row.getBoundingClientRect();
     if (box.bottom <= top) continue;
 
@@ -79,7 +379,7 @@ export function useKeepPlace(
   setShown: React.Dispatch<React.SetStateAction<number>>,
   getAnchor: () => Place | null,
   setAnchor: (place: Place | null) => void,
-  onRestored: (place: Place) => void,
+  onRestored: (place: Place | null) => void,
 ): void {
   const pending = useRef<Place | null>(null);
   const shownId = useRef(threadId);
@@ -102,7 +402,7 @@ export function useKeepPlace(
 
       if (turns === 0) {
         // Uncached thread still loading: hold following until turns arrive.
-        follow.hold();
+        follow.beginRestore();
         pending.current = saved;
 
         return;
@@ -116,7 +416,7 @@ export function useKeepPlace(
         return;
       }
 
-      follow.hold();
+      follow.beginRestore();
       pending.current = saved;
       setShown(n => Math.max(n, turns - localSaved + KEEP_PLACE_BUFFER));
 
@@ -147,7 +447,7 @@ export function useKeepPlace(
     if (!want || !scroller || turns === 0) return;
 
     // User jumped to end or sent a message before the saved turn rendered: cancel pending restore.
-    if (follow.following()) {
+    if (follow.mode() !== 'restoring') {
       pending.current = null;
 
       return;
@@ -157,6 +457,8 @@ export function useKeepPlace(
 
     if (localWant < 0 || localWant >= turns) {
       pending.current = null;
+      if (localWant >= turns && threadId) places.delete(threadId);
+      follow.resume();
 
       return;
     }
@@ -164,11 +466,19 @@ export function useKeepPlace(
     const el = turnEl(end.current, want.turn, want.key);
     if (!el) return;
     pending.current = null;
-    scroller.scrollTop +=
+
+    const delta =
       el.getBoundingClientRect().top - viewTop(scroller) - want.offset;
 
-    follow.sync();
-    onRestored(firstVisibleTurn(end.current, scroller) ?? want);
+    follow.scrollBy(delta);
+    const settled = follow.finishRestore();
+
+    if (settled === 'following') {
+      if (threadId) places.delete(threadId);
+      onRestored(null);
+    } else {
+      onRestored(firstVisibleTurn(end.current, scroller) ?? want);
+    }
   });
 
   // Track the live anchor on every scroll so an in-flight prepend transition never snaps back to a stale position,
@@ -187,10 +497,25 @@ export function useKeepPlace(
     const save = () => {
       frame = 0;
       const id = shownId.current;
+
       // Ignore a rAF queued before a thread switch, or while restoring a saved place.
-      if (!id || id !== frameThread || pending.current) return;
+      if (
+        !id ||
+        id !== frameThread ||
+        pending.current ||
+        follow.mode() === 'restoring'
+      ) {
+        return;
+      }
 
       if (follow.following()) {
+        setAnchor(null);
+        places.delete(id);
+
+        return;
+      }
+
+      if (distanceFromEnd(readMetrics(scroller)) <= FOLLOW_SLACK) {
         setAnchor(null);
         places.delete(id);
 
@@ -226,31 +551,37 @@ export function useKeepPlace(
   }, [end, follow, getAnchor, setAnchor]);
 }
 
-/** Whether the transcript is following its end, and the element it scrolls in, once found. */
+/** Explicit scroll controller for the transcript. */
 export interface FollowEnd {
+  mode: () => ScrollMode;
   following: () => boolean;
   jumping: () => boolean;
   scroller: () => Element | null;
   /** The last recorded scrollHeight of the scroller. */
   lastHeight: () => number;
-  /** Stops following, e.g. to put the reader back where they were reading. */
+  /** Transitions to `reading` mode (e.g. before jumping to an earlier topic turn). */
   hold: () => void;
-  /** Resumes following when a pending restore turns out to be invalid. */
+  /** Enters `restoring` mode while waiting for a saved turn to mount. */
+  beginRestore: () => void;
+  /** Completes a saved-place restore, returning `following` if it landed at the bottom or `reading` otherwise. */
+  finishRestore: () => 'following' | 'reading';
+  /** Resumes `following` when a pending restore turns out to be invalid, and pins to the bottom. */
   resume: () => void;
-  /** Records the scroller's current position after a programmatic scroll, and refreshes `away`. */
+  /** Programmatically pins the scroller to its bottom and syncs baselines. */
+  pinToBottom: () => void;
+  /** Programmatically shifts `scrollTop` by `delta` and syncs baselines. */
+  scrollBy: (delta: number) => void;
+  /** Re-aims an active smooth jump-to-end when earlier turns prepend/unmount. */
+  retargetJump: () => void;
+  /** Records the scroller's current position after an external scroll, and refreshes `away`. */
   sync: (knownHeight?: number) => void;
   /** Smoothly scrolls back to the bottom and resumes following. */
   jumpToEnd: () => void;
 }
 
-/** How close to the bottom, in pixels, still counts as reading the latest. */
-const FOLLOW_SLACK = 32;
-/** Distance from the bottom (px) before showing the jump-to-latest pill. */
-const AWAY_THRESHOLD = 280;
-
 /**
  * Keeps the transcript scrolled to its end as items arrive while the reader is at the bottom. It lets go once they
- * scroll up to read something, and follows again when they come back down or when `restart` changes.
+ * scroll up to read something (or expand a fold), and follows again when they come back down or when `restart` changes.
  */
 export function useFollowEnd(
   end: React.RefObject<HTMLElement | null>,
@@ -259,122 +590,162 @@ export function useFollowEnd(
   onJump?: () => void,
   onUnfollow?: (scroller: Element) => void,
 ): {follow: FollowEnd; away: boolean} {
-  const following = useRef(true);
-  const jumping = useRef(false);
+  const machine = useRef<ScrollMachine>(createScrollMachine());
   const scrollerRef = useRef<Element | null>(null);
   const [away, setAway] = useState(false);
   const awayRef = useRef(false);
-  // Whether the reader has clicked or typed in the transcript since it was opened or they last sent. From then on,
-  // what grows in it is something they opened (a "Worked for…" fold, a long message), which keeps its place.
-  const touched = useRef(false);
-  // Where the last scroll event left the view, to tell the reader scrolling up from rows growing under them.
-  const lastTop = useRef(-Infinity);
-  const lastHeight = useRef(0);
   const atEnd = useRef(onAtEnd);
   const jumpCb = useRef(onJump);
   const unfollowCb = useRef(onUnfollow);
+
   useLayoutEffect(() => {
     atEnd.current = onAtEnd;
     jumpCb.current = onJump;
     unfollowCb.current = onUnfollow;
   });
 
-  const updateAway = useCallback((scroller: Element) => {
-    const distFromEnd =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-
-    const isAway =
-      !jumping.current &&
-      distFromEnd > AWAY_THRESHOLD &&
-      (!following.current || touched.current);
-
-    if (isAway !== awayRef.current) {
-      awayRef.current = isAway;
-      setAway(isAway);
+  const setAwayIfChanged = useCallback((next: boolean) => {
+    if (next !== awayRef.current) {
+      awayRef.current = next;
+      setAway(next);
     }
   }, []);
 
+  const pin = useCallback(
+    (scroller: Element) => {
+      const h = scroller.scrollHeight;
+      scroller.scrollTop = h;
+      const nextAway = syncScrollMachine(
+        machine.current,
+        readMetrics(scroller, h),
+      );
+
+      setAwayIfChanged(nextAway);
+    },
+    [setAwayIfChanged],
+  );
+
   // Read from effects only; one stable object, so effects that take it don't re-run.
   const [follow] = useState<FollowEnd>(() => ({
-    following: () => following.current,
-    jumping: () => jumping.current,
+    mode: () => machine.current.mode,
+    following: () =>
+      machine.current.mode === 'following' ||
+      machine.current.mode === 'jumping',
+    jumping: () => machine.current.mode === 'jumping',
     scroller: () => scrollerRef.current,
-    lastHeight: () => lastHeight.current,
+    lastHeight: () => machine.current.lastHeight,
     hold: () => {
-      following.current = false;
-      jumping.current = false;
+      machine.current.mode = 'reading';
+      machine.current.pendingFoldExpand = false;
+      const scroller = scrollerRef.current;
+
+      if (scroller) {
+        setAwayIfChanged(
+          syncScrollMachine(machine.current, readMetrics(scroller)),
+        );
+      }
+    },
+    beginRestore: () => {
+      machine.current.mode = 'restoring';
+      machine.current.pendingFoldExpand = false;
+      setAwayIfChanged(false);
+    },
+    finishRestore: () => {
+      const scroller = scrollerRef.current;
+
+      if (!scroller) {
+        machine.current.mode = 'reading';
+
+        return 'reading';
+      }
+
+      const settled = applyFinishRestore(
+        machine.current,
+        readMetrics(scroller),
+      );
+
+      setAwayIfChanged(settled.away);
+
+      return settled.mode;
     },
     resume: () => {
-      following.current = true;
+      machine.current.mode = 'following';
+      machine.current.pendingFoldExpand = false;
+      const scroller = scrollerRef.current;
+
+      if (scroller) {
+        pin(scroller);
+      } else {
+        setAwayIfChanged(false);
+      }
+    },
+    pinToBottom: () => {
+      const scroller = scrollerRef.current;
+      if (scroller) pin(scroller);
+    },
+    scrollBy: (delta: number) => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      if (delta !== 0) scroller.scrollTop += delta;
+      setAwayIfChanged(
+        syncScrollMachine(machine.current, readMetrics(scroller)),
+      );
+    },
+    retargetJump: () => {
+      const scroller = scrollerRef.current;
+      if (!scroller || machine.current.mode !== 'jumping') return;
+
+      scroller.scrollTo({
+        top: scroller.scrollHeight,
+        behavior: scrollBehavior(),
+      });
     },
     sync: (knownHeight?: number) => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
-      const height = knownHeight ?? scroller.scrollHeight;
-      lastHeight.current = height;
+      const nextAway = syncScrollMachine(
+        machine.current,
+        readMetrics(scroller, knownHeight),
+      );
 
-      // Record the actual clamped scrollTop (never scrollHeight) so the next scroll event doesn't look upward.
-      lastTop.current = scroller.scrollTop;
+      setAwayIfChanged(nextAway);
+    },
+    jumpToEnd: () => {
+      machine.current.pendingFoldExpand = false;
+      setAwayIfChanged(false);
+      jumpCb.current?.();
+      const scroller = scrollerRef.current;
 
-      if (following.current && !touched.current) {
-        if (awayRef.current) {
-          awayRef.current = false;
-          setAway(false);
-        }
+      if (!scroller) {
+        machine.current.mode = 'following';
+        end.current?.scrollIntoView({block: 'end', behavior: scrollBehavior()});
+        atEnd.current?.();
 
         return;
       }
 
-      lastTop.current = scroller.scrollTop;
-      updateAway(scroller);
-    },
-    jumpToEnd: () => {
-      following.current = true;
-      touched.current = false;
-      jumping.current = true;
+      const behavior = scrollBehavior();
+      const dist = distanceFromEnd(readMetrics(scroller));
 
-      if (awayRef.current) {
-        awayRef.current = false;
-        setAway(false);
-      }
-
-      jumpCb.current?.();
-      const scroller = scrollerRef.current;
-
-      if (scroller) {
-        const dist =
-          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-
-        if (dist <= FOLLOW_SLACK) {
-          jumping.current = false;
-          atEnd.current?.();
-        } else {
-          scroller.scrollTo({
-            top: scroller.scrollHeight,
-            behavior: scrollBehavior(),
-          });
-        }
-      } else {
-        jumping.current = false;
-        end.current?.scrollIntoView({block: 'end', behavior: scrollBehavior()});
+      if (dist <= FOLLOW_SLACK || behavior === 'instant') {
+        machine.current.mode = 'following';
+        pin(scroller);
         atEnd.current?.();
+      } else {
+        machine.current.mode = 'jumping';
+        scroller.scrollTo({
+          top: scroller.scrollHeight,
+          behavior,
+        });
       }
     },
   }));
 
   // Before paint and before later layout effects, so one that puts the reader back somewhere can hold it after.
   useLayoutEffect(() => {
-    following.current = true;
-    touched.current = false;
-    jumping.current = false;
-    lastTop.current = -Infinity;
-    lastHeight.current = 0;
-
-    if (awayRef.current) {
-      awayRef.current = false;
-      setAway(false);
-    }
-  }, [restart]);
+    resetScrollMachine(machine.current);
+    setAwayIfChanged(false);
+  }, [restart, setAwayIfChanged]);
 
   // Found once, before the follow effect first scrolls, and before paint, so a reader put back somewhere has it.
   useLayoutEffect(() => {
@@ -386,108 +757,148 @@ export function useFollowEnd(
     if (!scroller) return;
     const target: HTMLElement | Window = el ?? window;
 
-    // Only the reader moving up lets go. Away from the end without having moved up means rows grew below the view (a
-    // page sizing itself, earlier turns rendering in), which isn't the reader leaving; letting go then would also save
-    // that spot as where they were reading, and the thread would open there next time. A shrink in height (e.g. a
-    // "Worked for…" fold collapsing) clamps scrollTop down by the shrink amount and is not the reader scrolling up.
-    const onScroll = () => {
-      const top = scroller.scrollTop;
-      const height = scroller.scrollHeight;
-      const shrink = Math.max(0, lastHeight.current - height);
-      const up = top < lastTop.current - shrink;
-
-      lastTop.current = top;
-      lastHeight.current = height;
-      const distFromEnd = height - top - scroller.clientHeight;
-
-      if (up && !jumping.current) {
-        if (following.current) {
-          following.current = false;
-          unfollowCb.current?.(scroller);
-        }
-      } else if (distFromEnd <= FOLLOW_SLACK) {
-        following.current = true;
-        touched.current = false;
-        jumping.current = false;
-        atEnd.current?.();
-      } else if (jumping.current) {
-        // Let an active smooth jump-to-end finish without snapping or cancelling it.
-      } else if (following.current && !touched.current) {
-        scroller.scrollTop = height;
+    const commit = (t: ScrollTransition) => {
+      if (t.shouldPin) {
+        pin(scroller);
+      } else {
+        setAwayIfChanged(t.away);
       }
 
-      updateAway(scroller);
+      if (t.unfollowed) unfollowCb.current?.(scroller);
+      if (t.reachedEnd) atEnd.current?.();
+    };
+
+    const onScroll = () => {
+      commit(applyScrollEvent(machine.current, readMetrics(scroller)));
     };
 
     const onScrollEnd = () => {
-      if (!jumping.current) return;
-      jumping.current = false;
-
-      if (following.current) {
-        scroller.scrollTop = scroller.scrollHeight;
-        lastTop.current = scroller.scrollTop;
-        lastHeight.current = scroller.scrollHeight;
-        atEnd.current?.();
-      }
-
-      updateAway(scroller);
+      commit(applyScrollEnd(machine.current, readMetrics(scroller)));
     };
 
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY < 0) {
-        const wasFollowing = following.current;
-        jumping.current = false;
-        following.current = false;
-        if (wasFollowing) unfollowCb.current?.(scroller);
+        commit(applyUserUnfollow(machine.current, readMetrics(scroller)));
       }
     };
+
+    let touchY: number | null = null;
+
+    const onTouchStart = (e: TouchEvent) => {
+      touchY = e.touches[0]?.clientY ?? null;
+
+      if (machine.current.mode === 'jumping') {
+        commit(applyUserUnfollow(machine.current, readMetrics(scroller)));
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches[0]?.clientY;
+      if (touchY === null || y === undefined) return;
+
+      // Finger moving down scrolls the viewport upward.
+      if (y > touchY + 2) {
+        commit(applyUserUnfollow(machine.current, readMetrics(scroller)));
+      }
+
+      touchY = y;
+    };
+
+    const onTouchEnd = () => {
+      touchY = null;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (machine.current.mode === 'jumping') {
+        commit(applyUserUnfollow(machine.current, readMetrics(scroller)));
+
+        return;
+      }
+
+      if (machine.current.mode === 'following' && isExpandControl(e.target)) {
+        machine.current.pendingFoldExpand = true;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isUpwardScrollKey(e)) {
+        commit(applyUserUnfollow(machine.current, readMetrics(scroller)));
+
+        return;
+      }
+
+      if (
+        machine.current.mode === 'following' &&
+        (e.key === 'Enter' || e.key === ' ') &&
+        isExpandControl(e.target)
+      ) {
+        machine.current.pendingFoldExpand = true;
+      }
+    };
+
+    const content = end.current?.parentElement ?? null;
+
+    const onToggle = (e: Event) => {
+      if (
+        machine.current.mode === 'following' &&
+        e.target instanceof HTMLDetailsElement &&
+        e.target.open
+      ) {
+        machine.current.pendingFoldExpand = true;
+      }
+    };
+
+    const scrollerResized = new ResizeObserver(() => {
+      commit(
+        applyResizeEvent(machine.current, 'scroller', readMetrics(scroller)),
+      );
+    });
+
+    const contentResized = new ResizeObserver(() => {
+      commit(
+        applyResizeEvent(machine.current, 'content', readMetrics(scroller)),
+      );
+    });
 
     target.addEventListener('scroll', onScroll, {passive: true});
     target.addEventListener('scrollend', onScrollEnd, {passive: true});
-    target.addEventListener('wheel', onWheel as EventListener, {
-      passive: true,
-    });
+    const passive = {passive: true} as const;
+    target.addEventListener('wheel', onWheel as EventListener, passive);
+    target.addEventListener(
+      'touchstart',
+      onTouchStart as EventListener,
+      passive,
+    );
 
-    // Rows that size themselves after they render (inline pages, diffs, images) grow the transcript after it was
-    // scrolled to its end, leaving a just-opened thread somewhere in the middle. Follow them down too.
-    const content = end.current?.parentElement;
+    target.addEventListener('touchmove', onTouchMove as EventListener, passive);
+    target.addEventListener('touchend', onTouchEnd, passive);
+    target.addEventListener(
+      'pointerdown',
+      onPointerDown as EventListener,
+      passive,
+    );
 
-    const onTouch = () => {
-      touched.current = true;
+    target.addEventListener('keydown', onKeyDown as EventListener, passive);
+    content?.addEventListener('toggle', onToggle, true);
 
-      if (jumping.current) {
-        jumping.current = false;
-        following.current = false;
-        unfollowCb.current?.(scroller);
-      }
-    };
-
-    const resized = new ResizeObserver(() => {
-      if (following.current && !touched.current && !jumping.current) {
-        scroller.scrollTop = scroller.scrollHeight;
-      }
-
-      lastTop.current = scroller.scrollTop;
-      lastHeight.current = scroller.scrollHeight;
-      updateAway(scroller);
-    });
-
-    // On the scroller rather than the content, so dragging its scrollbar counts too.
-    target.addEventListener('pointerdown', onTouch, {passive: true});
-    target.addEventListener('keydown', onTouch, {passive: true});
-    if (content) resized.observe(content);
-    resized.observe(scroller);
+    scrollerResized.observe(scroller);
+    if (content) contentResized.observe(content);
 
     return () => {
       target.removeEventListener('scroll', onScroll);
       target.removeEventListener('scrollend', onScrollEnd);
       target.removeEventListener('wheel', onWheel as EventListener);
-      target.removeEventListener('pointerdown', onTouch);
-      target.removeEventListener('keydown', onTouch);
-      resized.disconnect();
+      target.removeEventListener('touchstart', onTouchStart as EventListener);
+      target.removeEventListener('touchmove', onTouchMove as EventListener);
+      target.removeEventListener('touchend', onTouchEnd);
+      target.removeEventListener('pointerdown', onPointerDown as EventListener);
+      target.removeEventListener('keydown', onKeyDown as EventListener);
+      content?.removeEventListener('toggle', onToggle, true);
+      scrollerResized.disconnect();
+      contentResized.disconnect();
     };
-  }, [end, updateAway]);
+  }, [end, pin, setAwayIfChanged]);
 
   return {follow, away};
 }

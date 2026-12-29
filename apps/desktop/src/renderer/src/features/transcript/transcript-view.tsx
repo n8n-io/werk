@@ -51,7 +51,7 @@ import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
-import {scrollBehavior, flash} from '@/lib/motion';
+import {flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
 import {parsePreviewErrorMessage} from '@/lib/preview-error-message';
 import {parseReviewMessage} from '@/lib/review-message';
@@ -751,9 +751,9 @@ export function TranscriptView({
     liveAnchor.current = place;
   }, []);
 
-  const onPlaceRestored = useCallback((place: Place) => {
+  const onPlaceRestored = useCallback((place: Place | null) => {
     liveAnchor.current = place;
-    restoredJustNow.current = true;
+    restoredJustNow.current = place !== null;
   }, []);
 
   const [unfollowTick, setUnfollowTick] = useState(0);
@@ -944,6 +944,7 @@ export function TranscriptView({
 
       const el = turnEl(end.current, targetTurn);
       if (!el) return;
+      follow.hold();
       flash(el);
       clearTopicJump(threadId, targetTurn);
       setPendingTurn(null);
@@ -962,6 +963,7 @@ export function TranscriptView({
     loadingEarlierEvents,
     onLoadEarlierEvents,
     threadId,
+    follow,
   ]);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
@@ -1154,7 +1156,13 @@ export function TranscriptView({
       return;
     }
 
-    if (follow.following()) {
+    const mode = follow.mode();
+
+    if (mode === 'restoring') {
+      return;
+    }
+
+    if (mode === 'following' || mode === 'jumping') {
       liveAnchor.current = null;
 
       if (
@@ -1165,20 +1173,15 @@ export function TranscriptView({
         prepending.current = null;
       }
 
-      if (follow.jumping()) {
+      if (mode === 'jumping') {
         if (prev.threadId === threadId && hidden !== prev.hidden) {
-          scroller.scrollTo({
-            top: scroller.scrollHeight,
-            behavior: scrollBehavior(),
-          });
+          follow.retargetJump();
         }
 
         return;
       }
 
-      const h = scroller.scrollHeight;
-      scroller.scrollTop = h;
-      follow.sync(h);
+      follow.pinToBottom();
 
       return;
     }
@@ -1201,10 +1204,10 @@ export function TranscriptView({
         const el = turnEl(end.current, anchor.turn, anchor.key);
 
         if (el) {
-          scroller.scrollTop +=
-            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset;
+          follow.scrollBy(
+            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset,
+          );
 
-          follow.sync();
           liveAnchor.current = firstVisibleTurn(end.current, scroller);
 
           return;
@@ -1215,12 +1218,24 @@ export function TranscriptView({
       const delta = scroller.scrollHeight - prevHeight;
 
       if (delta !== 0) {
-        scroller.scrollTop += delta;
-        follow.sync();
+        follow.scrollBy(delta);
         liveAnchor.current = firstVisibleTurn(end.current, scroller);
       }
     }
-  }, [follow, threadId, hidden, segments.length, items]);
+  }, [
+    follow,
+    threadId,
+    hidden,
+    segments.length,
+    items,
+    running,
+    showLoading,
+    modelStatus,
+    footer,
+    askedOpen.length,
+    startedIds.length,
+    teamWaiting.length,
+  ]);
 
   // A bot's work is never in view while it runs, so there's no place to keep when it folds.
   useKeepReading(
@@ -2027,8 +2042,7 @@ function useKeepReading(
     const top = block.getBoundingClientRect().top;
 
     if (top < scroller.getBoundingClientRect().top) {
-      scroller.scrollTop += first.getBoundingClientRect().top - top;
-      follow.sync();
+      follow.scrollBy(first.getBoundingClientRect().top - top);
       setAnchor(firstVisibleTurn(end.current, scroller));
     }
   }, [end, follow, expanded, threadId, lastWorked, setAnchor]);
