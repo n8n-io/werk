@@ -368,7 +368,8 @@ function cloneSelection(range: Range): {
 
 /**
  * Whether a selection goes across a diagram, rather than ending at it. Triple-clicking the paragraph above one ends the
- * range at the start of the next text, past the diagram, so an end like that counts only up to the last selected text.
+ * range at the start of the next text or image, past the diagram, so an end like that counts only up to the last
+ * selected one.
  */
 function coversDiagram(range: Range, diagram: Element): boolean {
   const whole = document.createRange();
@@ -386,7 +387,8 @@ function coversDiagram(range: Range, diagram: Element): boolean {
   const rest = after.cloneContents();
   for (const other of rest.querySelectorAll(DIAGRAM)) other.remove();
 
-  return Boolean(rest.textContent?.trim());
+  // An image is content too, though it has no text.
+  return Boolean(rest.textContent?.trim() || rest.querySelector(IMAGE));
 }
 
 /** Replaces shortened file chips in a cloned HTML fragment with their full paths for rich-text paste. */
