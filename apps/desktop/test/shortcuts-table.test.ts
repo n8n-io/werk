@@ -67,6 +67,8 @@ const NOT_SHORTCUTS: Record<string, string> = {
     'records user-defined terminal key bindings in Settings',
   'renderer/src/features/mods/mods-tab.tsx':
     "filter '/' steps aside for modified presses and Cmd/Ctrl+Enter submits the New mod dialog",
+  'renderer/src/features/transcript/use-transcript-scroll.ts':
+    'upward scroll keys step aside for modified presses',
 };
 
 const MODIFIER_CHECK =
