@@ -9,6 +9,7 @@ import {
   NETWORK_ACCESS,
   type NetworkAccess,
   type PermissionRule,
+  type ScriptRuntime,
   type SubagentAccess,
 } from '@n8n-werk/protocol';
 import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
@@ -41,6 +42,12 @@ import {platformUi} from '@/lib/platform';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
 import {useProjects} from './use-projects';
+
+const SCRIPT_RUNTIMES: Record<ScriptRuntime, string> = {
+  javascript: 'JavaScript',
+  python: 'Python',
+  luau: 'Luau',
+};
 
 const START_IN = [
   {
@@ -244,6 +251,7 @@ export function AgentTab({
   blurb: string;
   onSave: Save;
 }) {
+  const scriptRuntime = settings.scriptRuntime ?? 'javascript';
   const current = POLICIES.find(p => p.value === settings.policy);
   const subagents = SUBAGENT_ACCESS.find(
     a => a.value === settings.subagentAccess,
@@ -466,6 +474,28 @@ export function AgentTab({
         hint="How the agent handles each message you send."
       >
         <SettingsCard>
+          {import.meta.env.DEV && (
+            <SettingsRow
+              title="Script runtime"
+              description="Language the agent uses to explore workspaces. Applies across projects from the next turn."
+            >
+              <SettingsSelect
+                title="Script runtime"
+                aria-label="Script runtime"
+                label={SCRIPT_RUNTIMES[scriptRuntime]}
+                value={scriptRuntime}
+                onValueChange={value =>
+                  void onSave({scriptRuntime: value as ScriptRuntime})
+                }
+                options={Object.entries(SCRIPT_RUNTIMES).map(
+                  ([value, label]) => ({
+                    value,
+                    label,
+                  }),
+                )}
+              />
+            </SettingsRow>
+          )}
           <SettingsRow
             title="Message while the agent is working"
             description={

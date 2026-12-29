@@ -10,6 +10,8 @@ import {
   type LearnedSkillsOptions,
   skillsForSession,
 } from '../control/capabilities/skills/skill-tools.ts';
+import {luauAvailable} from '../control/capabilities/tools/luau-repl.ts';
+import {pythonAvailable} from '../control/capabilities/tools/python-repl.ts';
 import type {ToolNamespace} from '../control/capabilities/tools/tool-catalog.ts';
 import {type SubagentLimits, subagentLimits} from './defaults.ts';
 import {scriptModeProvider} from './script-mode.ts';
@@ -17,6 +19,7 @@ import {scriptModeProvider} from './script-mode.ts';
 type SkillArgs = Parameters<typeof skillsForSession>;
 
 export interface HarnessToolsOptions {
+  scriptRuntime?: 'javascript' | 'python' | 'luau';
   /** Subagents: the model they run on and where they save their progress. Leave out for none. */
   subagents?: Omit<
     AgentToolsOptions,
@@ -54,6 +57,15 @@ export async function harnessTools(
   opts: HarnessToolsOptions,
 ): Promise<ToolProvider> {
   const {skills: s, services, subagents} = opts;
+  const requested =
+    opts.scriptRuntime ??
+    (process.env.N8N_WERK_PYTHON_REPL === '1' ? 'python' : 'javascript');
+
+  let repl: 'python' | 'luau' | undefined;
+
+  if (requested === 'python' && pythonAvailable()) repl = 'python';
+  if (requested === 'luau' && luauAvailable()) repl = 'luau';
+
   const skills = await skillsForSession(
     s.projectDirs,
     s.home,
@@ -94,6 +106,7 @@ export async function harnessTools(
     ...(services ? [services.provider] : []),
     scriptModeProvider({
       namespaces: scriptNamespaces,
+      repl,
       ...(scriptLive && {liveNamespaces: scriptLive}),
     }),
   );

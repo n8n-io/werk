@@ -28,7 +28,9 @@ import {
 } from './define-tool.ts';
 import {editFile} from './edit-file.ts';
 import {listFiles} from './list-files.ts';
+import {runLuau} from './luau-repl.ts';
 import {multiEdit} from './multi-edit.ts';
+import {runPython} from './python-repl.ts';
 import {readFile} from './read-file.ts';
 import {runCommandTool, settleStopped} from './run-command.ts';
 import {
@@ -93,6 +95,7 @@ const DEADLINE_MARGIN_MS = 3_000;
 const runCommandInScript = runCommandTool();
 
 export interface RunScriptOptions {
+  repl?: 'python' | 'luau';
   /** Deferred/catalog namespaces accessible via `call(ns, tool, args)` and `ns.tool(args)`. */
   namespaces?: readonly ToolNamespace[];
   /** Live lookup for namespaces that connect mid-turn. */
@@ -180,6 +183,24 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         .min(1)
         .max(120)
         .describe('Short description of what this script does'),
+      ...(options.repl === 'luau' && {
+        luau: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Read-only Luau instead of code. Use read(path), ls(dir), grep(text, dir). Return one value. Only the state table persists.',
+          ),
+      }),
+      ...(options.repl === 'python' && {
+        python: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Read-only sandboxed Python subset instead of code. Use read(path), ls(dir), grep(text, dir) with positional strings. Last expression is returned; variables persist within the session.',
+          ),
+      }),
       code: z
         .string()
         .optional()
@@ -217,15 +238,31 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       {
         title,
         code = '',
+        python,
+        luau,
         files,
         timeout_ms = DEFAULT_TIMEOUT_MS,
         background = false,
       },
       ctx,
     ) {
+      const snippet = python ?? luau;
       const hasFiles = Boolean(files && files.length > 0);
 
-      if (!code.trim() && !hasFiles) {
+      if (
+        snippet !== undefined &&
+        (!options.repl ||
+          typeof snippet !== 'string' ||
+          !snippet.trim() ||
+          code ||
+          hasFiles ||
+          background)
+      )
+        return fail(
+          'Use one non-empty foreground snippet without code or files.',
+        );
+
+      if (snippet === undefined && !code.trim() && !hasFiles) {
         return fail('run_script requires non-empty code or files.');
       }
 
@@ -1847,6 +1884,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               }),
             )
           : undefined;
+
+        if (snippet !== undefined) {
+          const run = options.repl === 'luau' ? runLuau : runPython;
+
+          return run(snippet, sessionState, fsApi, scriptSignal, logFn);
+        }
 
         const globals: Record<string, unknown> = Object.assign(
           Object.create(null) as Record<string, unknown>,

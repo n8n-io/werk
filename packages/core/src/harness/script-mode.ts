@@ -18,6 +18,20 @@ export const SCRIPT_MODE_SECTION: PromptSection = {
   body: SCRIPT_MODE_BODY,
 };
 
+const PYTHON_SECTION: PromptSection = {
+  ...SCRIPT_MODE_SECTION,
+  body:
+    'Prefer run_script with title and python for read-only workspace exploration. Python subset: read(path) returns text, ls(dir) returns paths, grep(text, dir) returns literal matches. Directory defaults to ".". Use positional arguments. Variables persist in this session. End with an expression, not return. Use JavaScript code for everything else.\n' +
+    SCRIPT_MODE_BODY,
+};
+
+const LUAU_SECTION: PromptSection = {
+  ...SCRIPT_MODE_SECTION,
+  body:
+    'Prefer run_script with title and luau for read-only workspace exploration. Luau helpers: read(path) returns text, ls(dir) returns paths, grep(text, dir) returns literal matches. Directory defaults to ".". Put persistent JSON-compatible values in state. Use return for one result. Use JavaScript code for everything else.\n' +
+    SCRIPT_MODE_BODY,
+};
+
 /**
  * Script mode: `run_script` with its guidance. `namespaces` are the services its scripts can call, `liveNamespaces` the
  * ones connected since the session started.
@@ -25,16 +39,22 @@ export const SCRIPT_MODE_SECTION: PromptSection = {
 export function scriptModeProvider(
   opts: {
     namespaces?: readonly ToolNamespace[];
+    repl?: 'python' | 'luau';
     liveNamespaces?: () => readonly ToolNamespace[];
   } = {},
 ): ToolProvider {
   return {
     tools: {
       run_script: runScriptTool({
+        repl: opts.repl,
         namespaces: [...(opts.namespaces ?? [])],
         ...(opts.liveNamespaces && {liveNamespaces: opts.liveNamespaces}),
       }),
     },
-    sections: [SCRIPT_MODE_SECTION],
+    sections: [
+      opts.repl
+        ? {python: PYTHON_SECTION, luau: LUAU_SECTION}[opts.repl]
+        : SCRIPT_MODE_SECTION,
+    ],
   };
 }

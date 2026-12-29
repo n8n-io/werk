@@ -205,6 +205,9 @@ export type CredentialSummary = z.infer<typeof CredentialSummary>;
 export const MessageWhileRunning = z.enum(['steer', 'queue', 'interrupt']);
 export type MessageWhileRunning = z.infer<typeof MessageWhileRunning>;
 
+export const ScriptRuntime = z.enum(['javascript', 'python', 'luau']);
+export type ScriptRuntime = z.infer<typeof ScriptRuntime>;
+
 /**
  * What subagents may do: only read (`read-only`), or, with `thread`, also run as full agents that change things under the
  * approval policy of the thread that started them.
@@ -311,6 +314,7 @@ export const SettingsView = z.object({
   smallModelId: z.string().nullable(),
   /** The model subagents run on; null runs them on the thread's own model. */
   subagentModelId: z.string().nullable(),
+  scriptRuntime: ScriptRuntime.optional(),
   /** What subagents may do. */
   subagentAccess: SubagentAccess,
   /** The most model calls one subagent run makes before it stops, to be resumed if needed. */

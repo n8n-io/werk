@@ -11,6 +11,7 @@ import {
   MessageWhileRunning,
   MIN_BOT_TEAM_MAX_DEPTH,
   NetworkAccess,
+  ScriptRuntime,
   StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
@@ -69,6 +70,7 @@ export const SettingsUpdate = z.strictObject({
   /** null goes back to choosing automatically. */
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),
+  scriptRuntime: ScriptRuntime.optional(),
   subagentAccess: SubagentAccess.optional(),
   subagentMaxSteps: z.number().int().min(10).max(10_000).optional(),
   /** Up to a day. */
