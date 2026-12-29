@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -1077,4 +1078,17 @@ test('listWorktrees marks only the primary checkout as isMain and removeWorktree
   );
 
   assert.ok(existsSync(wtPath), 'linked worktree must still exist on disk');
+
+  // With expectCanonical, a path replaced by a symlink to another worktree is rejected without touching the target.
+  const symlinkPath = dir('symlink-to-wt');
+  symlinkSync(wtPath, symlinkPath, 'dir');
+  await assert.rejects(
+    () => localRepos.removeWorktree(root, symlinkPath, {expectCanonical: true}),
+    /no longer points to the same folder/,
+  );
+
+  assert.ok(
+    existsSync(wtPath),
+    'symlink target worktree must still exist on disk',
+  );
 });

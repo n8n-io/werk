@@ -956,7 +956,7 @@ async function isRepoMissing(g: Git, repoRoot: string): Promise<boolean> {
 /** Removes worktrees. Without `force`, one with uncommitted changes stops it before anything is removed. */
 export async function removeWorktrees(
   repos: WorktreeRepo[],
-  options: {deleteBranch: boolean; force: boolean},
+  options: {deleteBranch: boolean; force: boolean; expectCanonical?: boolean},
   g: Git = localRepos,
 ): Promise<Report> {
   const report: Report = {warnings: [], conflicts: []};
@@ -983,7 +983,9 @@ export async function removeWorktrees(
       continue;
     }
 
-    await g.removeWorktree(r.repoRoot, r.path);
+    await g.removeWorktree(r.repoRoot, r.path, {
+      expectCanonical: options.expectCanonical,
+    });
 
     // The default branch is never deleted: `-d` would allow it whenever it matches its upstream, e.g. for a worktree an
     // older version of the app left holding it.

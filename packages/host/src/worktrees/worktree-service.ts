@@ -1331,6 +1331,19 @@ export function worktreeService(ctx: AppContext) {
           }
 
           try {
+            // Re-verify right before removal so a path swapped for a symlink mid-batch can't redirect deletion.
+            const currentReal = await m.g.host
+              .realpath(match.path)
+              .catch(() => null);
+
+            if (!currentReal || pathKey(currentReal) !== pathKey(match.path)) {
+              warnings.push(
+                `${basename(path)}: It isn't a worktree outside n8n Werk any more.`,
+              );
+
+              continue;
+            }
+
             if ((await m.g.changedFiles(match.path)).length) {
               warnings.push(
                 `${basename(path)}: It has uncommitted changes, so it was kept.`,
@@ -1348,7 +1361,7 @@ export function worktreeService(ctx: AppContext) {
                   baseBranch: null,
                 },
               ],
-              {deleteBranch: true, force: false},
+              {deleteBranch: true, force: false, expectCanonical: true},
               m.g,
             );
 

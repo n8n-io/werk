@@ -513,7 +513,11 @@ export class Git {
   }
 
   /** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */
-  async removeWorktree(cwd: string, path: string): Promise<void> {
+  async removeWorktree(
+    cwd: string,
+    path: string,
+    options?: {expectCanonical?: boolean},
+  ): Promise<void> {
     const [realCwd, real] = await Promise.all([
       this.host.realpath(cwd).catch(() => cwd),
       this.host.realpath(path).catch(() => path),
@@ -524,18 +528,26 @@ export class Git {
         ? p.toLowerCase()
         : p;
 
-    if (key(real) === key(realCwd)) {
+    if (options?.expectCanonical && key(real) !== key(path)) {
+      throw new Error(
+        'The worktree path changed on disk and no longer points to the same folder.',
+      );
+    }
+
+    const target = options?.expectCanonical ? path : real;
+
+    if (key(real) === key(realCwd) || key(target) === key(realCwd)) {
       throw new Error("Can't remove the checkout that git is running from.");
     }
 
     try {
-      await this.git(cwd, ['worktree', 'remove', '--force', real]);
+      await this.git(cwd, ['worktree', 'remove', '--force', target]);
     } catch (err) {
       await this.git(cwd, ['worktree', 'prune']);
 
       if (
         (await this.listWorktrees(cwd)).some(
-          w => key(w.path) === key(real) || key(w.path) === key(path),
+          w => key(w.path) === key(target) || key(w.path) === key(path),
         )
       )
         throw err;
