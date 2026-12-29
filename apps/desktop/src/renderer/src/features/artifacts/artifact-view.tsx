@@ -1041,8 +1041,8 @@ function ViewportMenu({
                     choose({
                       kind: 'preset',
                       id: preset.id,
-                      width: preset.width,
-                      height: preset.height,
+                      width: shownWidth,
+                      height: shownHeight,
                     })
                   }
                   className="flex h-7 cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 type-small text-ink transition-colors hover:bg-floor-hover"
