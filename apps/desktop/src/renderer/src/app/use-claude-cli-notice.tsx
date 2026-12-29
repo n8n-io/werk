@@ -5,25 +5,38 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
 
-import {shouldShowClaudeCliNotice} from './claude-cli-notice-logic';
+import {
+  type ClaudeCliNoticePreference,
+  parseClaudeCliNoticePreference,
+  serializeClaudeCliNoticePreference,
+  shouldShowClaudeCliNotice,
+  SNOOZE_30_DAYS_MS,
+  SNOOZE_7_DAYS_MS,
+} from './claude-cli-notice-logic';
+import {ClaudeCliWhyTooltip} from './claude-cli-why-tooltip';
 
 export const CLAUDE_CLI_NOTICE_ID = 'claude-cli-update';
-const DISMISSED_STORAGE_KEY = 'n8n-werk:claude-cli-dismissed-version';
+const NOTICE_PREF_STORAGE_KEY = 'n8n-werk:claude-cli-dismissed-version';
 
 /** The version offered in this session so switching threads does not re-trigger the notice. */
 let offeredVersion: string | undefined;
 
-function readDismissedVersion(): string | null {
+function readNoticePreference(): ClaudeCliNoticePreference {
   try {
-    return localStorage.getItem(DISMISSED_STORAGE_KEY);
+    return parseClaudeCliNoticePreference(
+      localStorage.getItem(NOTICE_PREF_STORAGE_KEY),
+    );
   } catch {
-    return null;
+    return {};
   }
 }
 
-function rememberDismissedVersion(version: string): void {
+function saveNoticePreference(preference: ClaudeCliNoticePreference): void {
   try {
-    localStorage.setItem(DISMISSED_STORAGE_KEY, version);
+    localStorage.setItem(
+      NOTICE_PREF_STORAGE_KEY,
+      serializeClaudeCliNoticePreference(preference),
+    );
   } catch {
     // Ignore storage errors (e.g. private mode / quota).
   }
@@ -31,7 +44,8 @@ function rememberDismissedVersion(version: string): void {
 
 /**
  * Quietly notifies the user once per Claude CLI release when they are using a Claude subscription model
- * and a newer Claude CLI is available. Dismissing remembers that version so it does not nag.
+ * and a newer Claude CLI is available. Users can dismiss this version, snooze for 7 or 30 days, or
+ * disable the notice permanently.
  */
 export function useClaudeCliNotice(
   local: LocalApi | undefined,
@@ -63,6 +77,7 @@ export function useClaudeCliNotice(
           lines: ['Available Claude models have been refreshed.'],
         });
       } catch (err: unknown) {
+        let handledErrorDismiss = false;
         showNotice({
           id: CLAUDE_CLI_NOTICE_ID,
           sticky: true,
@@ -74,13 +89,16 @@ export function useClaudeCliNotice(
               label: 'Dismiss',
               quiet: true,
               onClick: () => {
-                rememberDismissedVersion(targetVersion);
+                handledErrorDismiss = true;
+                saveNoticePreference({dismissedVersion: targetVersion});
                 dismissNotice(CLAUDE_CLI_NOTICE_ID);
               },
             },
           ],
           onDismiss: () => {
-            rememberDismissedVersion(targetVersion);
+            if (!handledErrorDismiss) {
+              saveNoticePreference({dismissedVersion: targetVersion});
+            }
           },
         });
       }
@@ -92,14 +110,14 @@ export function useClaudeCliNotice(
         if (cancelled || !status) return;
 
         const latest = status.latestVersion;
-        const dismissedVersion = readDismissedVersion();
+        const preference = readNoticePreference();
 
         if (
           !latest ||
           !shouldShowClaudeCliNotice({
             updateAvailable: status.updateAvailable,
             latestVersion: latest,
-            dismissedVersion,
+            preference,
             offeredVersion,
           })
         ) {
@@ -108,7 +126,13 @@ export function useClaudeCliNotice(
 
         offeredVersion = latest;
 
-        let startedUpdate = false;
+        let handledDismiss = false;
+
+        const dismissWith = (nextPreference: ClaudeCliNoticePreference) => {
+          handledDismiss = true;
+          saveNoticePreference(nextPreference);
+          dismissNotice(CLAUDE_CLI_NOTICE_ID);
+        };
 
         showNotice({
           id: CLAUDE_CLI_NOTICE_ID,
@@ -116,31 +140,47 @@ export function useClaudeCliNotice(
           tone: 'info',
           title: 'Claude CLI update available',
           lines: [
-            status.installedVersion
-              ? `v${status.installedVersion} → v${latest} for the latest Claude models.`
-              : `Update to v${latest} for the latest Claude models.`,
+            <span key="claude-cli-version">
+              {status.installedVersion
+                ? `v${status.installedVersion} → v${latest}`
+                : `Update to v${latest}`}
+              <ClaudeCliWhyTooltip />
+            </span>,
           ],
           actions: [
             {
               label: 'Update',
               primary: true,
               onClick: () => {
-                startedUpdate = true;
+                handledDismiss = true;
                 void runUpdate(claudeSubscriptionCredentialId, latest);
               },
             },
             {
               label: 'Dismiss',
               quiet: true,
-              onClick: () => {
-                rememberDismissedVersion(latest);
-                dismissNotice(CLAUDE_CLI_NOTICE_ID);
-              },
+              onClick: () => dismissWith({dismissedVersion: latest}),
+              menu: [
+                {
+                  label: 'Hide for 7 days',
+                  onClick: () =>
+                    dismissWith({snoozeUntil: Date.now() + SNOOZE_7_DAYS_MS}),
+                },
+                {
+                  label: 'Hide for 30 days',
+                  onClick: () =>
+                    dismissWith({snoozeUntil: Date.now() + SNOOZE_30_DAYS_MS}),
+                },
+                {
+                  label: 'Never show again',
+                  onClick: () => dismissWith({neverShow: true}),
+                },
+              ],
             },
           ],
           onDismiss: () => {
-            if (!startedUpdate) {
-              rememberDismissedVersion(latest);
+            if (!handledDismiss) {
+              saveNoticePreference({dismissedVersion: latest});
             }
           },
         });
