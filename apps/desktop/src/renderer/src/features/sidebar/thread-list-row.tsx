@@ -445,7 +445,7 @@ export const ThreadListRow = memo(function ThreadListRow({
               finalFocus={false}
               className="min-w-48"
             >
-              {menu.open ? menuItems() : null}
+              {menuItems()}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
