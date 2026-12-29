@@ -287,19 +287,15 @@ export function expandConfig(
 ): {config: McpServerConfig; missing: string[]} {
   const missing = new Set<string>();
   const fill = (s: string, isUrl = false) =>
-    s.replace(VAR, (_, name: string, offset: number) => {
+    s.replace(VAR, (_, name: string) => {
       const value = lookup(name);
       if (value === undefined) missing.add(name);
 
       if (isUrl && value) {
         if (name === 'N8N_INSTANCE_URL') return n8nInstanceUrl(value);
+        if (name === 'BROWSERBASE_API_KEY') return encodeURIComponent(value);
         if (s.startsWith(`\${${name}}/`))
           return value.trim().replace(/\/+$/, '');
-        const queryStart = s.indexOf('?');
-
-        if (queryStart !== -1 && offset > queryStart) {
-          return encodeURIComponent(value);
-        }
       }
 
       return value ?? '';

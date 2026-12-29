@@ -146,13 +146,23 @@ test('URL host placeholders trim trailing slashes when expanded', () => {
   assert.equal(config.headers?.Authorization, 'Bearer sk-lf-123');
 });
 
-test('URL query placeholders encode secret values when expanded', () => {
+test('Browserbase API key is URL-encoded while custom query placeholders stay raw', () => {
   const entry = CURATED.find(e => e.id === 'browserbase');
   assert.ok(entry);
   const {config} = expandConfig(entry.config, () => 'bb_live_a+b&c=1');
   assert.equal(
     config.url,
     'https://mcp.browserbase.com/mcp?browserbaseApiKey=bb_live_a%2Bb%26c%3D1',
+  );
+
+  const custom = expandConfig(
+    {url: 'https://example.com/mcp?${SIGNED_QUERY}'},
+    () => 'token=abc&signature=xyz',
+  );
+
+  assert.equal(
+    custom.config.url,
+    'https://example.com/mcp?token=abc&signature=xyz',
   );
 });
 
