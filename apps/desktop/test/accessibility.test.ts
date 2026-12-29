@@ -1,5 +1,7 @@
 /// <reference lib="dom" />
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {
@@ -273,4 +275,51 @@ test('Preferences still work when the browser blocks storage', t => {
   setAccessibility({reduceMotion: true});
   assert.equal(getWords(), 'plain');
   assert.equal(reducedMotion(), true);
+});
+
+test('Reduce motion stops every animation except loading spinners', () => {
+  const css = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'src',
+      'renderer',
+      'src',
+      'styles',
+      'base.css',
+    ),
+    'utf8',
+  );
+
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([, selector = '', body = '']) => ({
+      selector: selector.replace(/\/\*[\s\S]*?\*\//g, '').trim(),
+      body,
+    }))
+    .filter(rule => rule.selector.includes('data-reduced-motion'));
+
+  const ruleFor = (declaration: string) =>
+    rules.find(rule => rule.body.includes(declaration));
+
+  const selectors = (selector: string | undefined) =>
+    (selector ?? '').split(/,(?![^(]*\))/).map(part => part.trim());
+
+  assert.deepEqual(selectors(ruleFor('animation: none !important')?.selector), [
+    ':root[data-reduced-motion]',
+    ':root[data-reduced-motion] *:not(.animate-spinner, .animate-spin)',
+    ':root[data-reduced-motion] *::before',
+    ':root[data-reduced-motion] *::after',
+  ]);
+
+  for (const declaration of [
+    'transition: none !important',
+    'scroll-behavior: auto !important',
+  ]) {
+    assert.deepEqual(selectors(ruleFor(declaration)?.selector), [
+      ':root[data-reduced-motion]',
+      ':root[data-reduced-motion] *',
+      ':root[data-reduced-motion] *::before',
+      ':root[data-reduced-motion] *::after',
+    ]);
+  }
 });

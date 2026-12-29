@@ -140,6 +140,18 @@ test('renderer files use text-attention-ink instead of low-contrast pale pink te
   );
 });
 
+test('loading spinners never opt out of turning when Reduce motion is on', () => {
+  const violations = walkFiles(rendererSrc, ['.ts', '.tsx'])
+    .filter(file => /motion-safe:animate-spin/.test(readFileSync(file, 'utf8')))
+    .map(file => relative(rendererSrc, file).split(sep).join('/'));
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Use animate-spin alone, which base.css keeps turning:\n${violations.join('\n')}`,
+  );
+});
+
 test('renderer UI chrome avoids raw Tailwind palette colors outside explicit allowlist', () => {
   const allowlist = new Set([
     // Voice HUD animated waveform gradients

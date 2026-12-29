@@ -38,8 +38,9 @@ pnpm werkctl wait-settle --task my-change
 pnpm werkctl snapshot --root main --task my-change
 ```
 
-Check for zero running animations with **Reduce motion** on. Compare screenshots
-at least four seconds apart to catch phrase changes. With **Announce progress**
+With **Reduce motion** on, check that the only running animations are the
+loading spinners' `spin`. Compare screenshots at least four seconds apart to
+catch phrase changes. With **Announce progress**
 on, the status changes from “Working.” to “Response stopped.” Check terminal
 output in the accessibility tree after you turn on **Terminal and code editor support**.
 
