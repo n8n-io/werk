@@ -9,6 +9,9 @@ import {
 } from '../mentions/mention';
 import type {ImageRef, Segment} from './segments';
 
+/** Clipboard MIME type tagging Markdown copied from a rendered user message so pasting restores chips and formatting. */
+export const MARKDOWN_CLIPBOARD_MIME = 'application/x-n8n-werk-markdown';
+
 /**
  * Sentinel tokens used while parsing Markdown so inline chips survive
  * `parseMarkdownToDoc()` intact and are turned straight back into Tiptap inline atom nodes.
@@ -1026,12 +1029,36 @@ export function pastedTextToSegments(
 }
 
 /**
- * Parses pasted plain text / Markdown (including `[@label](target)` mentions,
- * attached `[Image n]` tokens, and bare URLs) into a Tiptap JSON document.
+ * Parses pasted Markdown (such as copies from rendered user messages, including
+ * `[@label](target)` mentions, attached `[Image n]` tokens, and bare URLs)
+ * into a Tiptap JSON document.
  */
 export function pastedTextToDoc(
   text: string,
   images: readonly ImageRef[] = [],
 ): JSONContent {
   return segmentsToDoc(pastedTextToSegments(text, images), images);
+}
+
+/**
+ * Converts an external plain-text paste into literal paragraphs and hard breaks
+ * without interpreting Markdown syntax (so `# comments`, `*`, `---`, etc. stay
+ * verbatim while single and double newlines round-trip cleanly).
+ */
+export function plainTextToDoc(text: string): JSONContent {
+  const normalized = text.replace(/\r\n?/g, '\n');
+
+  if (!normalized) {
+    return {type: 'doc', content: [{type: 'paragraph'}]};
+  }
+
+  const paragraphs = normalized.split('\n\n').map(chunk => {
+    const content = linesToParagraphContent(chunk, []);
+
+    return content.length > 0
+      ? {type: 'paragraph', content}
+      : {type: 'paragraph'};
+  });
+
+  return {type: 'doc', content: paragraphs};
 }

@@ -45,7 +45,9 @@ import {cn} from '@/lib/utils';
 
 import {
   docToSegments,
+  MARKDOWN_CLIPBOARD_MIME,
   pastedTextToDoc,
+  plainTextToDoc,
   segmentsToDoc,
 } from './composer-markdown-codec';
 import {acceptsPromptSuggestion} from './prompt-suggestion';
@@ -666,6 +668,7 @@ export const ComposerInput = forwardRef<
         }
 
         const rawSegments = dt.getData(SEGMENTS_MIME);
+        const rawMarkdown = dt.getData(MARKDOWN_CLIPBOARD_MIME);
         const plain = dt.getData('text/plain');
 
         if (rawSegments && plain) {
@@ -711,6 +714,27 @@ export const ComposerInput = forwardRef<
           }
         }
 
+        if (rawMarkdown) {
+          event.preventDefault();
+          const ed = editorRef.current;
+
+          if (ed) {
+            const doc = pastedTextToDoc(rawMarkdown, imagesRef.current);
+            const blocks = doc.content ?? [];
+
+            if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
+              ed.chain()
+                .focus()
+                .insertContent(blocks[0].content ?? [])
+                .run();
+            } else if (blocks.length > 0) {
+              ed.chain().focus().insertContent(blocks).run();
+            }
+          }
+
+          return true;
+        }
+
         const trimmed = plain.trim();
 
         if (trimmed && LONE_URL_RE.test(trimmed)) {
@@ -734,14 +758,14 @@ export const ComposerInput = forwardRef<
           return false;
         }
 
-        // Plain text / Markdown paste (including copies from rendered user messages):
-        // parse Markdown structure, [@label](target) mentions, [Image n] chips, and bare URLs.
+        // External plain-text paste (terminal, Copy buttons without HTML, Cmd+Shift+V):
+        // insert literally without interpreting Markdown syntax like `# comments`.
         if (plain && !html) {
           event.preventDefault();
           const ed = editorRef.current;
 
           if (ed) {
-            const doc = pastedTextToDoc(plain, imagesRef.current);
+            const doc = plainTextToDoc(plain);
             const blocks = doc.content ?? [];
 
             if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {

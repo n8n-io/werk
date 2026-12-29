@@ -1,6 +1,7 @@
 import {type ClipboardEvent, type RefObject, useEffect} from 'react';
 
 import {serializeFileChipFragment} from '@/features/comments/reply-copy';
+import {clampRangeToContainer} from '@/lib/selection-range';
 
 /**
  * A short label for a link: its page title when known, else the domain and a short path, e.g. `eu.hex.tech/…/logic`.
@@ -59,8 +60,8 @@ function selectedTextWithUrls(root: HTMLElement): string | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0)
     return null;
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) return null;
+  const range = clampRangeToContainer(selection.getRangeAt(0), root);
+  if (!range) return null;
 
   const common = range.commonAncestorContainer;
   const inside = (
@@ -70,8 +71,13 @@ function selectedTextWithUrls(root: HTMLElement): string | null {
   if (inside) return chipUrl(inside);
 
   const fragment = document.createDocumentFragment();
-  for (let i = 0; i < selection.rangeCount; i++)
-    fragment.append(selection.getRangeAt(i).cloneContents());
+  fragment.append(range.cloneContents());
+
+  for (let i = 1; i < selection.rangeCount; i++) {
+    const extra = clampRangeToContainer(selection.getRangeAt(i), root);
+    if (extra) fragment.append(extra.cloneContents());
+  }
+
   // A chip cut by the selection's edge is cloned with its attributes, so it still gives the whole URL.
   for (const chip of fragment.querySelectorAll<HTMLElement>(CHIP_SELECTOR))
     chip.replaceWith(chipUrl(chip));
@@ -100,8 +106,8 @@ export function copyFilePaths(e: ClipboardEvent<HTMLElement>): boolean {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0)
     return false;
-  const range = selection.getRangeAt(0);
-  if (!e.currentTarget.contains(range.commonAncestorContainer)) return false;
+  const range = clampRangeToContainer(selection.getRangeAt(0), e.currentTarget);
+  if (!range) return false;
 
   const common = range.commonAncestorContainer;
   const inside = (
