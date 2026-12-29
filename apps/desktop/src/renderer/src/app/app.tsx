@@ -4220,20 +4220,28 @@ export function App() {
               ? {key: panes.key, pane: targetPane}
               : null;
 
+        const placement = isMobile ? 'tab' : newTabPlacements.browser;
+        const targetKey = target?.key ?? panes.key;
         if (showingNewArtifact) closePage('new-artifact');
         void tabs.browserTabs
           .open()
           .then(id => {
             if (!id) return;
 
-            if (
-              !isMobile &&
-              newTabPlacements.browser !== 'tab' &&
-              panes.openInSplit(id, newTabPlacements.browser, targetPane)
-            ) {
-              setActiveTabId(id);
+            if (placement !== 'tab' && targetKey) {
+              const result = panes.splitIn(id, {
+                key: targetKey,
+                beside: targetPane,
+                edge: placement,
+              });
 
-              return;
+              if (result === 'split') {
+                setActiveTabId(id);
+
+                return;
+              }
+
+              if (result === 'queued') return;
             }
 
             if (target) panes.putIn(id, target);
@@ -4260,8 +4268,19 @@ export function App() {
           ) {
             const placement = newTabPlacements.terminal;
             const targetPane = panes.focus;
+            const targetKey = panes.key;
             void tabs.openTerminalTab().then(id => {
-              if (id) panes.openInSplit(id, placement, targetPane);
+              if (!id) return;
+
+              if (targetKey) {
+                panes.splitIn(id, {
+                  key: targetKey,
+                  beside: targetPane,
+                  edge: placement,
+                });
+              } else {
+                panes.openInSplit(id, placement, targetPane);
+              }
             });
           } else {
             tabs.showTerminal();
@@ -7556,11 +7575,22 @@ export function App() {
     const placeInPane = (id: string, kind: NewTabItemKind) => {
       if (showingNewArtifact) closePage('new-artifact');
       const placement = isMobile ? 'tab' : newTabPlacements[kind];
+      const targetKey = target?.key ?? panes.key;
 
-      if (placement !== 'tab' && panes.openInSplit(id, placement, pane.id)) {
-        setActiveTabId(id);
+      if (placement !== 'tab' && targetKey) {
+        const result = panes.splitIn(id, {
+          key: targetKey,
+          beside: pane.id,
+          edge: placement,
+        });
 
-        return;
+        if (result === 'split') {
+          setActiveTabId(id);
+
+          return;
+        }
+
+        if (result === 'queued') return;
       }
 
       if (target) panes.putIn(id, target);

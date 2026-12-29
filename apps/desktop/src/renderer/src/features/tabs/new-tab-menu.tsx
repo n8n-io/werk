@@ -21,6 +21,8 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
@@ -34,6 +36,7 @@ import {ArtifactIcon} from '@/features/artifacts';
 import type {Edge} from '@/features/panes';
 import {
   DEFAULT_NEW_TAB_PLACEMENTS,
+  isNewTabPlacement,
   type NewTabItemKind,
   type NewTabPlacement,
   type NewTabPlacements,
@@ -132,52 +135,45 @@ function DefaultPlacementSub({
         <SlidersHorizontalIcon />
         <span>Default placement</span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-64 p-1.5">
-        <DropdownMenuLabel className="px-1.5 pt-1 pb-1.5">
-          Open each item in
-        </DropdownMenuLabel>
-        <div className="flex flex-col gap-0.5">
+      <DropdownMenuSubContent className="min-w-52">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Open each item in</DropdownMenuLabel>
           {items.map(item => {
             const current = placements[item.kind];
+            const currentOption = placementOption(current);
 
             return (
-              <div
-                key={item.kind}
-                className="flex h-7.5 items-center gap-2 rounded-(--radius-xs) px-1.5 type-small text-body-strong [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-ink"
-              >
-                {item.icon}
-                <span className="truncate">{item.label}</span>
-                <fieldset
-                  aria-label={`${item.label} default placement`}
-                  className="m-0 ml-auto flex items-center gap-0.5 rounded-(--radius-xs) border-0 bg-surface-card p-0.5"
-                >
-                  {PLACEMENT_OPTIONS.map(option => {
-                    const active = current === option.value;
-
-                    return (
-                      <button
+              <DropdownMenuSub key={item.kind}>
+                <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-1!">
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                  <span className={menuMetaClass}>{currentOption.label}</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="min-w-44">
+                  <DropdownMenuRadioGroup
+                    value={current}
+                    onValueChange={value => {
+                      if (isNewTabPlacement(value)) {
+                        onSetPlacement(item.kind, value);
+                      }
+                    }}
+                  >
+                    {PLACEMENT_OPTIONS.map(option => (
+                      <DropdownMenuRadioItem
                         key={option.value}
-                        type="button"
-                        title={option.label}
-                        aria-label={`${item.label}: ${option.label}`}
-                        aria-pressed={active}
-                        onClick={() => onSetPlacement(item.kind, option.value)}
-                        className={cn(
-                          'grid size-5 cursor-pointer place-items-center rounded-(--radius-xs) outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3!',
-                          active
-                            ? 'bg-selected text-ink [&_svg]:text-ink!'
-                            : 'text-muted-soft hover:bg-floor-hover hover:text-ink [&_svg]:text-muted-soft! hover:[&_svg]:text-ink!',
-                        )}
+                        value={option.value}
+                        closeOnClick={false}
                       >
                         {option.icon}
-                      </button>
-                    );
-                  })}
-                </fieldset>
-              </div>
+                        <span>{option.label}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
             );
           })}
-        </div>
+        </DropdownMenuGroup>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
