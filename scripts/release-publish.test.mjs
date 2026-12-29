@@ -474,6 +474,14 @@ test('both packaged apps need the native anonymous GitHub provider', async t => 
   write('app-update.yml', stringify(feed));
   await verifyPackagedFeed(file);
 
+  // Signed Windows builds include publisherName as a YAML list of strings.
+  write(
+    'app-update.yml',
+    stringify({...feed, publisherName: ['CN=n8n GmbH, O=n8n GmbH, C=DE']}),
+  );
+
+  await verifyPackagedFeed(file);
+
   for (const change of [
     {repo: 'werk-releases'},
     {private: true},

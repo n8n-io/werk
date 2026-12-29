@@ -89,7 +89,7 @@ function parseScalar(raw) {
   return value;
 }
 
-// Strict parser for electron-builder's flat updater manifests (latest-*.yml, app-update.yml)
+// Strict parser for electron-builder's flat updater manifests (latest-*.yml)
 // so verify and delivery jobs don't need pnpm install just to import the yaml package.
 export function parseUpdaterYaml(text) {
   const result = {};
@@ -147,7 +147,8 @@ export function parseUpdaterYaml(text) {
 }
 
 export async function verifyPackagedFeed(path) {
-  const config = parseUpdaterYaml(readFileSync(path, 'utf8'));
+  const {parse} = await import('yaml');
+  const config = parse(readFileSync(path, 'utf8'));
   assert.equal(config.provider, 'github');
   assert.equal(`${config.owner}/${config.repo}`, repository);
   assert(
