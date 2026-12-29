@@ -534,8 +534,14 @@ class FileRunStore implements LocalRunStore {
         (await this.replacedByOlderApp(id)) ||
         (await this.replacedSinceSteps(id))
       ) {
-        kept = {...kept, run: onReplaced(kept.run)};
+        kept = {
+          ...kept,
+          run: onReplaced(kept.run),
+          rev: kept.rev + 1,
+        };
+
         await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
+        this.blockedRecovery.delete(id);
         this.setAside(id);
       } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
         try {
@@ -597,6 +603,13 @@ class FileRunStore implements LocalRunStore {
         ? {...next, rev: Math.max(next.rev, ((kept as SavedRun).rev ?? 0) + 1)}
         : next;
 
+    if (options?.replaced) {
+      // The replacement conversation is already on disk. Evict the cached run before writing so
+      // even if saving the run file fails, the next load runs recovery (which sees replacedSinceSteps)
+      // instead of serving stale cached steps over the replacement conversation.
+      this.loaded.delete(id);
+    }
+
     await writeFileAtomicAsync(this.file(id), JSON.stringify(finalNext));
 
     if (options?.replaced) {
@@ -620,8 +633,8 @@ class FileRunStore implements LocalRunStore {
   }
 
   /**
-   * The thread file was explicitly replaced after the step log was last written, and the process
-   * stopped before updating the run file and removing the step log.
+   * The thread file was explicitly replaced after the step log was last written, and the run file
+   * was not updated before stopping or failing.
    */
   private async replacedSinceSteps(id: string): Promise<boolean> {
     const stepsPath = this.stepsFile(id);
@@ -631,7 +644,7 @@ class FileRunStore implements LocalRunStore {
     const replacedAt = await this.log.replacedAt(id);
     if (replacedAt === undefined) return false;
 
-    return (await this.log.version(id)) > stepsVer;
+    return (await this.log.version(id)) >= stepsVer;
   }
 
   /** Keeps the steps of a turn that was replaced, where they can still be rescued by hand. */
